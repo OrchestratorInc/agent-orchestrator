@@ -2,7 +2,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { ProjectSettingsSection as SettingsSection } from "@aoagents/product-ui";
 import type { components } from "../../api/schema";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
@@ -20,9 +20,9 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { importableProject } from "../lib/session-import";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { useUiStore } from "../stores/ui-store";
-import { newestActiveOrchestrator, type WorkspaceSession } from "../types/workspace";
+import { newestActiveOrchestrator } from "../types/workspace";
 import { conversationQueryKey, invalidateConversationProviderCatalogs } from "../hooks/useConversation";
-import { applyOrchestratorSelection, OrchestratorBusyError, OrchestratorSwitchError } from "../lib/apply-orchestrator-selection";
+import { applyOrchestratorSelection, OrchestratorBusyError } from "../lib/apply-orchestrator-selection";
 import { agentLabel } from "../lib/agent-options";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
@@ -203,18 +203,6 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const askToStopOrchestrator = (agent: string) => new Promise<boolean>((resolve) => {
 		setStopPrompt({ agent, answer: (stop) => { setStopPrompt(undefined); resolve(stop); } });
 	});
-	const failedSwitch = useRef<{ sessionId: string; agent: string; model: string } | undefined>(undefined);
-	const switchChat = async (session: WorkspaceSession, selection: { agent: string; model: string }, force = false) => {
-		try {
-			const model = await applyOrchestratorSelection(session, selection, hostId, ...(force ? [true] : []));
-			failedSwitch.current = undefined;
-			return model;
-		} catch (error) {
-			if (!force && error instanceof OrchestratorBusyError) throw error;
-			failedSwitch.current = { sessionId: session.id, ...selection };
-			throw new OrchestratorSwitchError(error);
-		}
-	};
 	const persist = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft): Promise<{ values: ProjectSettingsDraft }> => {
 		const displayName = values.displayName.trim();
 		const { model: _legacyModel, mode: _legacyMode, effort: _legacyEffort, permissions: _legacyPermissions, ...sharedAgentConfig } = config.agentConfig ?? {};
@@ -303,23 +291,20 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		if (asOrchestrator) next.digest = blankToUndefined({ ...config.digest, enabled: values.digestEnabled || undefined });
 		const selectionChanged = values.orchestratorAgent !== baseline.orchestratorAgent || values.orchestratorModel !== baseline.orchestratorModel;
 		if (selectionChanged && (hostId ? remoteProjectQuery.isPending || remoteProjectQuery.error : workspaceQuery.isPending || workspaceQuery.error)) {
-			throw new OrchestratorSwitchError(new AoError("ORCHESTRATOR_STATE_UNAVAILABLE", t(asOrchestrator ? "settings.orchestrator.stateUnavailable" : "settings.project.orchestratorStateUnavailable")));
+			throw new AoError("ORCHESTRATOR_STATE_UNAVAILABLE", t(asOrchestrator ? "settings.orchestrator.stateUnavailable" : "settings.project.orchestratorStateUnavailable"));
 		}
 		// Terminal sessions keep running; their new defaults apply on a future start.
-		const selection = { agent: values.orchestratorAgent, model: values.orchestratorModel };
-		const unfinished = failedSwitch.current;
-		const retry = unfinished !== undefined && unfinished.sessionId === activeOrchestrator?.id && unfinished.agent === selection.agent && unfinished.model === selection.model;
-		if (activeOrchestrator?.mode === "chat" && (selectionChanged || retry)) {
+		if (activeOrchestrator?.mode === "chat" && selectionChanged) {
+			const selection = { agent: values.orchestratorAgent, model: values.orchestratorModel };
 			let model: string;
 			try {
-				model = await switchChat(activeOrchestrator, selection);
+				model = await applyOrchestratorSelection(activeOrchestrator, selection, hostId);
 			} catch (error) {
 				if (!(error instanceof OrchestratorBusyError)) throw error;
 				if (!await askToStopOrchestrator(values.orchestratorAgent)) {
-					failedSwitch.current = undefined;
 					return persist({ ...values, ...orchestratorChoice(baseline) }, baseline);
 				}
-				model = await switchChat(activeOrchestrator, selection, true);
+				model = await applyOrchestratorSelection(activeOrchestrator, selection, hostId, true);
 			}
 			next.orchestrator = { ...next.orchestrator, agentConfig: { ...next.orchestrator?.agentConfig, model } };
 		}
@@ -334,7 +319,6 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			body: { displayName: asOrchestrator ? project.name : displayName, config: next },
 		});
 		if (error) throw apiErrorException(error);
-		failedSwitch.current = undefined;
 		const stored = data?.project?.config?.orchestrator;
 		return { values: { ...values, orchestratorAgent: stored?.agent ?? values.orchestratorAgent, orchestratorModel: stored?.agentConfig?.model ?? next.orchestrator?.agentConfig?.model ?? "" } };
 	};

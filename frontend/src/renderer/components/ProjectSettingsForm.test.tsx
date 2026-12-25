@@ -3039,27 +3039,6 @@ describe("ProjectSettingsForm", () => {
 		expect(postMock).not.toHaveBeenCalled();
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["project", "proj-1"] });
 	});
-
-	it.each([[false, 2], [true, 1]])("tries a failed switch again once the project names the choice, unless another Chat runs: %s", async (replaced, attempts) => {
-		const project = projectForSync();
-		mockProject(project);
-		applySelectionMock.mockRejectedValueOnce(new Error("target failed to start"));
-		const queryClient = renderSettings("proj-1", runningWorkspace(), "agents");
-		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
-		submitSettings();
-		await screen.findAllByText(/target failed to start/);
-		mockProject({ ...project, config: { ...project.config, orchestrator: { agent: "goose" }, worker: { agent: "codex", agentConfig: { model: "outside-model" } } } });
-		await act(async () => {
-			if (replaced) queryClient.setQueryData(workspaceQueryKey, runningWorkspace().map((workspace) => ({ ...workspace, sessions: workspace.sessions.map((session) => ({ ...session, id: "replacement" })) })));
-			await queryClient.invalidateQueries({ queryKey: ["project", "proj-1"] });
-		});
-		await waitFor(() => expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("outside-model"));
-		for (const [saves, approval] of [[1, "Bypass permissions"], [2, "Auto"]] as const) {
-			await chooseOption(screen.getByRole("button", { name: "Worker approval" }), approval);
-			await waitFor(() => expect(putMock).toHaveBeenCalledTimes(saves));
-			expect(applySelectionMock).toHaveBeenCalledTimes(attempts);
-		}
-	});
 });
 
 function projectForSync() {

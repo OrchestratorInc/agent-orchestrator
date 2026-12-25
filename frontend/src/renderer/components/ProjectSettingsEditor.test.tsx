@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { OrchestratorSwitchError } from "../lib/apply-orchestrator-selection";
 import { ProjectSettingsEditor, rebased, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -388,7 +387,7 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		fireEvent.submit(document.getElementById("project-settings-form")!);
 		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
 		view.rerender(refreshedEditor({ ...initialValues, ...outside }, save, onSaveState, queryClient));
-		await act(async () => fail(new OrchestratorSwitchError(new Error("switch failed"))));
+		await act(async () => fail(new Error("switch failed")));
 		view.rerender(refreshedEditor({ ...initialValues, ...outside, workerModel: "outside-model" }, save, onSaveState, queryClient));
 		await act(async () => new Promise((resolve) => setTimeout(resolve, 700)));
 		expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed", error: "switch failed", dirty }));
@@ -441,6 +440,27 @@ describe("orchestrator defaults refreshed from Chat", () => {
 			else view.rerender(refreshedEditor({ ...initialValues, workerAgent: step.read }, save, undefined, queryClient));
 		}
 		expect(worker).toHaveValue(want);
+	});
+
+	it("keeps an approval picked again after another agent reset it during the save", async () => {
+		let finish!: (result: {}) => void;
+		const save = vi.fn().mockReturnValueOnce(new Promise<{}>((resolve) => { finish = resolve; })).mockResolvedValue({});
+		const queryClient = new QueryClient();
+		const view = render(refreshedEditor(initialValues, save, undefined, queryClient));
+		const approval = () => screen.getByRole("button", { name: "Worker approval" });
+		const bypass = async () => {
+			await userEvent.click(approval());
+			await userEvent.click(await screen.findByRole("menuitem", { name: "Bypass permissions" }));
+		};
+		await bypass();
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+		view.rerender(refreshedEditor({ ...initialValues, workerAgent: "claude-code" }, save, undefined, queryClient));
+		expect(approval()).not.toHaveTextContent("Bypass permissions");
+		await act(async () => finish({}));
+		await bypass();
+		view.rerender(refreshedEditor({ ...initialValues, workerAgent: "claude-code", workerPermissions: "accept-edits" }, save, undefined, queryClient));
+		expect(approval()).toHaveTextContent("Bypass permissions");
 	});
 
 	it("takes what a save put back when another setting changed during it: a declined Chat model, a refused option", async () => {
