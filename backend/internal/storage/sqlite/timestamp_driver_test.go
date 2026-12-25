@@ -258,7 +258,7 @@ func TestStatementCacheNeverSharesAStatementWithOpenRows(t *testing.T) {
 	next := func(rows driver.Rows) any {
 		t.Helper()
 		dest := make([]driver.Value, 1)
-		if err := rows.Next(dest); err == io.EOF {
+		if err := rows.Next(dest); errors.Is(err, io.EOF) {
 			return nil
 		} else if err != nil {
 			t.Fatal(err)

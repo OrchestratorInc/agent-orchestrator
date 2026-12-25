@@ -87,12 +87,13 @@ func (c *timestampConn) QueryContext(ctx context.Context, q string, args []drive
 		return timestampResult(r, err)
 	}
 	r, err := s.QueryContext(ctx, args)
-	rows, err := timestampResult(r, err)
-	if err != nil {
+	converted, err := timestampResult(r, err)
+	rows, ok := converted.(sqliteRows)
+	if !ok {
 		c.release(q, s, false)
 		return nil, err
 	}
-	return &cachedRows{timestampRows: rows.(timestampRows), release: func(ok bool) { c.release(q, s, ok) }}, nil
+	return &cachedRows{sqliteRows: rows, release: func(ok bool) { c.release(q, s, ok) }}, nil
 }
 
 // Nil means run it uncached: the SQL is not cacheable or its rows are still open.
@@ -180,14 +181,14 @@ func cacheableStatement(q string) bool {
 }
 
 type cachedRows struct {
-	timestampRows
+	sqliteRows
 	release func(ok bool)
 	failed  bool
 }
 
 func (r *cachedRows) Next(dest []driver.Value) error {
-	err := r.timestampRows.Next(dest)
-	if err != nil && err != io.EOF {
+	err := r.sqliteRows.Next(dest)
+	if err != nil && !errors.Is(err, io.EOF) {
 		r.failed = true
 	}
 	return err
@@ -196,7 +197,7 @@ func (r *cachedRows) Close() error {
 	if r.release == nil {
 		return nil
 	}
-	err := r.timestampRows.Close()
+	err := r.sqliteRows.Close()
 	r.release(err == nil && !r.failed)
 	r.release = nil
 	return err
