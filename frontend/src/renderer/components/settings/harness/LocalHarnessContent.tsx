@@ -100,6 +100,15 @@ const INSTALL_STATE_RANK = {
 	not_installed: 2,
 } as const;
 
+function HarnessAvatar({ provider, className }: { provider: AgentId; className: string }) {
+	if (provider !== "open-interpreter") return <AgentAvatar className={className} decorative provider={provider} />;
+	return (
+		<svg aria-hidden="true" className={className} viewBox="0 0 200 200">
+			<circle cx="100" cy="100" r="86" fill="none" stroke="currentColor" strokeWidth="16" />
+		</svg>
+	);
+}
+
 export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChange, startLogin = false, showDiagnostics }: { focusAgentId?: string; hostId?: string; search: string; startLogin?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; onDetailChange?: (open: boolean) => void }) {
 	const { i18n, t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -1004,7 +1013,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 								{/* sr-only is absolutely positioned: the list is `relative` so these stay inside its scroll box instead of stretching the app shell. */}
 								<span id={statusId} className="sr-only">{details.statusLabel}</span>
 								{/* Harnesses not installed, or built in and never set up, stay in place but recede. */}
-								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !details.isInstalled ? "opacity-45 grayscale" : details.isUnusedBuiltIn && "grayscale")} decorative provider={agentId} />
+								<HarnessAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !details.isInstalled ? "opacity-45 grayscale" : details.isUnusedBuiltIn && "grayscale")} provider={agentId} />
 								<span className={cn("min-w-0 flex-1 truncate text-sm", (details.isInstalled && !details.isUnusedBuiltIn) || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
 								{/* One status slot: progress replaces the update icon while an install, update or login runs. */}
 								{details.busy ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.progressLabel}</span></span>
@@ -1037,7 +1046,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 						<div
 							className={cn("-mx-2 flex shrink-0 items-center gap-3 rounded-lg px-2 py-1 transition-[background-color,box-shadow] duration-moderate", highlightedAgentId === selectedDetails.agentId && "bg-accent-weak ring-2 ring-inset ring-accent")}
 						>
-							<AgentAvatar className="size-7 shrink-0" decorative provider={selectedDetails.agentId} />
+							<HarnessAvatar className="size-7 shrink-0" provider={selectedDetails.agentId} />
 							{/* Pane title: one step above row labels (15px), below the page heading. */}
 							<span className="min-w-0 flex-1 text-subtitle font-semibold leading-6 text-settings-label" id={`harness-agent-${selectedDetails.agentId}`}>{agentLabel(selectedDetails.agentId)}</span>
 						</div>
