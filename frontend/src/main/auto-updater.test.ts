@@ -4373,7 +4373,7 @@ describe("quitAndInstallUpdate", () => {
     vi.useFakeTimers();
     const restore = stubProcess("darwin", "/Applications/Agent Orchestrator.app/Contents/MacOS/Agent Orchestrator");
     try {
-      const { module, autoUpdater, hasInFlightMacUpdateRestart } = await importAutoUpdater(
+      const { module, autoUpdater, hasInFlightMacUpdateRestart, net } = await importAutoUpdater(
         { enabled: true, channel: "latest", nightlyAck: false, feature: null },
         { nativeReadyManually: true },
       );
@@ -4390,6 +4390,17 @@ describe("quitAndInstallUpdate", () => {
 
       await vi.advanceTimersByTimeAsync(15_000);
       expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      net.isOnline.mockReturnValue(false);
+      autoUpdater.checkForUpdates.mockRejectedValueOnce(new Error("net::ERR_INTERNET_DISCONNECTED"));
+      await module.checkForUpdatesNow(stateDir);
+      hasInFlightMacUpdateRestart.mockResolvedValueOnce(true);
+      net.isOnline.mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
       restore();

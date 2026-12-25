@@ -1917,7 +1917,7 @@ function startReconnectWatch(): void {
     }
     if (!sawOffline || automaticCheckInFlight || escalationStateDir === undefined) return;
     stopReconnectWatch();
-    runScheduledAutomaticCheck(escalationStateDir);
+    void runStartupAutomaticCheck(escalationStateDir);
   }, RECONNECT_POLL_MS);
   reconnectTimer.unref?.();
 }
@@ -2905,13 +2905,6 @@ async function runAutomaticUpdateCheck(
   return Math.min(nextIntervalMs * 2 ** automaticRetryFailures, AUTOMATIC_UPDATE_RETRY_CAP_MS);
 }
 
-function runScheduledAutomaticCheck(stateDir: string): void {
-  void requestAutomaticUpdateCheck(stateDir).then((nextIntervalMs) => {
-    if (nextIntervalMs !== undefined)
-      schedulePeriodicAutomaticUpdateCheck(stateDir, nextIntervalMs);
-  });
-}
-
 function schedulePeriodicAutomaticUpdateCheck(
   stateDir: string,
   intervalMs: number,
@@ -2924,7 +2917,12 @@ function schedulePeriodicAutomaticUpdateCheck(
   }
   stopPeriodicAutomaticUpdateCheck();
   automaticUpdateTimerIntervalMs = intervalMs;
-  automaticUpdateTimer = setInterval(() => runScheduledAutomaticCheck(stateDir), intervalMs);
+  automaticUpdateTimer = setInterval(() => {
+    void requestAutomaticUpdateCheck(stateDir).then((nextIntervalMs) => {
+      if (nextIntervalMs !== undefined)
+        schedulePeriodicAutomaticUpdateCheck(stateDir, nextIntervalMs);
+    });
+  }, intervalMs);
   automaticUpdateTimer.unref?.();
 }
 
