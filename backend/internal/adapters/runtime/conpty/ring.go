@@ -15,6 +15,10 @@ const MaxOutputBytes = 1 << 20
 // partialKeepCap is the largest partialLine buffer kept for reuse after a newline.
 const partialKeepCap = 64 << 10
 
+const partialTrimBytes = partialKeepCap
+
+var screenClears = [][]byte{[]byte("\x1b[2J"), []byte("\x1bc")}
+
 // Ring is a bounded rolling buffer of terminal output lines, ANSI codes preserved.
 // It mirrors the appendOutput state machine from pty-host.ts.
 // Concurrent Append and Snapshot/Tail calls are safe.
@@ -24,6 +28,7 @@ type Ring struct {
 	size        int
 	maxLines    int
 	partialLine []byte // appended in place; only its last MaxOutputBytes count
+	lastClear   int
 }
 
 // NewRing returns an empty Ring.
@@ -55,8 +60,26 @@ func (r *Ring) Append(raw []byte) {
 		r.pushLocked(raw[:i+1])
 		raw = raw[i+1:]
 	}
-	r.partialLine = append(r.partialLine, raw...)
+	r.appendPartialLocked(raw)
 	r.trimLocked()
+}
+
+func (r *Ring) appendPartialLocked(raw []byte) {
+	if len(raw) == 0 {
+		return
+	}
+	from := max(0, len(r.partialLine)-3)
+	r.partialLine = append(r.partialLine, raw...)
+	for _, clear := range screenClears {
+		if at := bytes.LastIndex(r.partialLine[from:], clear); at >= 0 {
+			// Offset plus one, so the zero value means no clear.
+			r.lastClear = max(r.lastClear, from+at+1)
+		}
+	}
+	if len(r.partialLine) > partialTrimBytes && r.lastClear > 1 {
+		r.partialLine = append(r.partialLine[:0], r.partialLine[r.lastClear-1:]...)
+		r.lastClear = 1
+	}
 }
 
 // pushLocked stores partialLine, ended by end, as a completed line.
@@ -68,6 +91,7 @@ func (r *Ring) pushLocked(end []byte) {
 	line.Write(end)
 	r.lines = append(r.lines, line.String())
 	r.size += line.Len()
+	r.lastClear = 0
 	if cap(r.partialLine) > partialKeepCap {
 		r.partialLine = nil
 	} else {
@@ -86,6 +110,7 @@ func (r *Ring) partialLocked() []byte {
 func (r *Ring) trimLocked() {
 	// Compact only once the dropped head is as long as the kept part, so appends stay linear.
 	if len(r.partialLine) >= 2*MaxOutputBytes {
+		r.lastClear = 0
 		r.partialLine = append(r.partialLine[:0], r.partialLocked()...)
 	}
 	partial := len(r.partialLocked())
