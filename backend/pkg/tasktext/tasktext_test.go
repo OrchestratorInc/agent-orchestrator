@@ -1,11 +1,11 @@
-package domain
+package tasktext
 
 import (
 	"strings"
 	"testing"
 )
 
-func TestSanitizeTaskDescription(t *testing.T) {
+func TestSanitizeDescription(t *testing.T) {
 	for _, tc := range []struct{ input, want string }{
 		{"npm run dev", "npm run dev"},
 		{`curl --authorization=Bearer abc --authorization=Basic def`, `curl --authorization=[redacted] --authorization=[redacted]`},
@@ -40,19 +40,19 @@ func TestSanitizeTaskDescription(t *testing.T) {
 		{"one\n\t two\u202ethree\u200b", "one twothree"},
 		{strings.Repeat("界", 250), strings.Repeat("界", 239) + "…"},
 	} {
-		if got := SanitizeTaskDescription(tc.input); got != tc.want {
+		if got := SanitizeDescription(tc.input); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)
 		}
 	}
 }
 
-func TestSanitizeTaskDescriptionCustomCredentialFlags(t *testing.T) {
+func TestSanitizeDescriptionCustomCredentialFlags(t *testing.T) {
 	for _, prefix := range []string{"github", "openai-api", "db", "vendor-subsystem", "custom_service"} {
 		for _, suffix := range []string{"key", "token", "secret", "password", "passwd", "credential"} {
 			for _, separator := range []string{" ", "="} {
 				flag := "--" + prefix + "-" + suffix + separator
 				input, want := "deploy "+flag+"supersecret", "deploy "+flag+"[redacted]"
-				if got := SanitizeTaskDescription(input); got != want || SanitizeTaskDescription(got) != got {
+				if got := SanitizeDescription(input); got != want || SanitizeDescription(got) != got {
 					t.Errorf("%q: got %q, want %q (idempotent)", input, got, want)
 				}
 			}
@@ -60,7 +60,7 @@ func TestSanitizeTaskDescriptionCustomCredentialFlags(t *testing.T) {
 	}
 }
 
-func TestSanitizeTaskCommand(t *testing.T) {
+func TestSanitizeCommand(t *testing.T) {
 	for _, tc := range []struct{ input, want string }{
 		{"npm run dev", "npm run dev"},
 		{"cat <<EOF\n\tline\nEOF", "cat <<EOF\n\tline\nEOF"},
@@ -74,7 +74,42 @@ func TestSanitizeTaskCommand(t *testing.T) {
 		{"api_key=abc APIKEY=def", "api_key=[redacted] APIKEY=[redacted]"},
 		{"curl https://user:pw@example.com\n--github-token secret", "curl https://[redacted]@example.com\n--github-token [redacted]"},
 	} {
-		if got := SanitizeTaskCommand(tc.input); got != tc.want {
+		if got := SanitizeCommand(tc.input); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestSanitizeDescriptionStrict(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{`API_KEY=abc deploy --token def up`, `API_KEY=[redacted] deploy --token [redacted] up`},
+		{`echo "it's ok" && npm run dev`, `echo "it's ok" && npm run dev`},
+		{`PASSWORD="abc\"def ghi" npm run dev`, `PASSWORD=[redacted]`},
+		{`deploy --api-key 'a b'c up`, `deploy --api-key [redacted]`},
+		{`curl -u "user:pa\"ss word" host`, `curl -u [redacted]`},
+		{`TOKEN="a b""c d" run`, `TOKEN=[redacted]`},
+		{`TOKEN=ab\ cd run`, `TOKEN=[redacted]`},
+		{`TOKEN=$(echo ab cd) run`, `TOKEN=[redacted]`},
+		{`env "TOKEN=abc def" run`, `env "TOKEN=[redacted]`},
+		{`printf '"' ; TOKEN="abc"" def" run`, `printf '"' ; TOKEN=[redacted]`},
+		{`set "PASSWORD=abc" def ghi"`, `set "PASSWORD=[redacted]`},
+		{`docker run --env="TOKEN=abc def" image`, `docker run --env="TOKEN=[redacted]`},
+		{`docker run --env=TOKEN=abc --password def image`, `docker run --env=TOKEN=[redacted]`},
+		{`list --sort-key "name" --env=MODE=dev`, `list --sort-key "name" --env=MODE=dev`},
+		{`TOKEN="abc def; API_KEY=xyz`, `TOKEN=[redacted]`},
+		{`deploy --api-key "abc def; API_KEY=xyz`, `deploy --api-key [redacted]`},
+		{`curl -u "user:pa ss; API_KEY=xyz`, `curl -u [redacted]`},
+		{`curl -H "x-api-key: abc" host`, `curl -H "x-api-key: [redacted]`},
+		{`curl -H 'Private-Token: abc' host`, `curl -H 'Private-Token: [redacted]`},
+		{`curl -H "Cookie: session=abc" host`, `curl -H "Cookie: [redacted]`},
+		{`http host X-Auth-Token:abc`, `http host X-Auth-Token:[redacted]`},
+		{`curl -H Authorization:Bearer abc`, `curl -H Authorization:Bearer [redacted]`},
+		{`GITHUB_PAT=abc npm run dev`, `GITHUB_PAT=[redacted]`},
+		{`echo ghp_abc | gh auth login`, `echo [redacted]`},
+		{`wget "https://host/f?X-Amz-Signature=abc"`, `wget "https://host/f?X-Amz-Signature=[redacted]`},
+		{`Fix auth: run COMPAT=1 test:auth:unit on keycloak:26`, `Fix auth: run COMPAT=1 test:auth:unit on keycloak:26`},
+	} {
+		if got := SanitizeDescriptionStrict(tc.input); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)
 		}
 	}

@@ -70,7 +70,7 @@ export function onboardingFailureCause(cause: unknown): OnboardingFailureCause |
 
 /**
  * How the daemon ran an install (InstallJob.method): the package manager or
- * installer it chose. System targets (gh, git, tmux) report `homebrew` on
+ * installer it chose. System targets (gh, git) report `homebrew` on
  * macOS and none on Windows, where theirs is always winget.
  */
 export const ONBOARDING_INSTALL_METHODS = [
@@ -136,7 +136,7 @@ export function parseOnboardingFailureCode(code: unknown): { action: OnboardingA
  * Sentry.
  */
 export const ONBOARDING_SENTRY_TARGETS: ReadonlySet<string> = new Set([
-	"gh", "git", "tmux",
+	"gh", "git",
 	"claude", "claude-code", "codex", "cursor", "opencode", "opencode-v2", "copilot",
 	"droid", "kimi", "kimchi", "pi", "omp", "qwen", "deepseek-harness", "unreal-agent",
 	"continue", "devin", "muse", "kilocode", "mimo-code", "prime-agent", "auggie", "agy", "autohand", "vibe",
