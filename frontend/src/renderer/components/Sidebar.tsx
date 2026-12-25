@@ -87,6 +87,7 @@ import {
 	isSessionRowWorkingIndicator,
 	sessionNeedsInput,
 } from "../lib/session-presentation";
+import { isSessionTitleNaming } from "../lib/session-branch";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
@@ -184,7 +185,7 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
-import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
+import { observeWorkingRow, SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { ProjectOrchestratorsRail, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
@@ -2648,7 +2649,7 @@ const ProjectItem = memo(function ProjectItem({
 										: t("shell.removeProjectLead", { name: workspace.name })}
 								</p>
 								{/* The lead already says a Cloud project is deleted for good. */}
-								{isCloudProject ? null : <p className="mt-1 text-xs text-muted-foreground">{t("shell.removeProjectBody")}</p>}
+								{isCloudProject ? null : <p className="mt-1 text-xs text-muted-foreground">{t(v2Bot ? "shell.removeOrchestratorBody" : "shell.removeProjectBody")}</p>}
 								{openPullRequestCount > 0 ? (
 									<p className="mt-2 text-xs font-medium text-error">
 										{t(v2Bot ? "shell.removeOrchestratorOpenPrWarning" : "shell.removeProjectOpenPrWarning", { count: openPullRequestCount })}
@@ -2756,10 +2757,10 @@ const RemoteProjectItem = memo(function RemoteProjectItem({
 	return a.goHome === b.goHome && scoped(a) === scoped(b);
 });
 
-/** Masked title shimmer for working sidebar rows, animated on the compositor. */
-const SidebarWorkingShimmer = memo(function SidebarWorkingShimmer({ title, validating = false }: { title: string; validating?: boolean }) {
+/** Masked title shimmer while a sidebar row's title is being generated, animated on the compositor. */
+const SidebarTitleShimmer = memo(function SidebarTitleShimmer({ title }: { title: string }) {
 	return (
-		<span aria-hidden="true" className={cn("sidebar-working-shimmer", validating && "sidebar-working-shimmer--validating")}>
+		<span aria-hidden="true" className="sidebar-title-shimmer" ref={observeWorkingRow}>
 			<span>
 				<span>
 					<span className="session-title-track">{title}</span>
@@ -3272,10 +3273,31 @@ const SessionRow = memo(function SessionRow({
 		{ row: "pl-10.5", rename: "pl-12", elbow: "left-9.25" },
 	][Math.min(stack?.depth ?? 0, 3)];
 	const isDragging = Boolean(dragHandle?.isDragging);
-	// The open row keeps a full-contrast title, so it gets the spinner without
-	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
-	const working = isSessionRowWorkingIndicator(indicator);
+	const naming = isSessionTitleNaming(session);
+	const wasNamingRef = useRef(naming);
+	const [titleRevealed, setTitleRevealed] = useState(false);
+	useLayoutEffect(() => {
+		const reducedMotion = typeof window !== "undefined" && typeof window.matchMedia === "function"
+			&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		if (wasNamingRef.current && !naming && !reducedMotion) setTitleRevealed(true);
+		else if (naming || reducedMotion) setTitleRevealed(false);
+		wasNamingRef.current = naming;
+	}, [naming]);
+	useEffect(() => {
+		if (!titleRevealed || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+		const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+		if (query.matches) {
+			setTitleRevealed(false);
+			return;
+		}
+		if (typeof query.addEventListener !== "function") return;
+		const clearOnReducedMotion = () => {
+			if (query.matches) setTitleRevealed(false);
+		};
+		query.addEventListener("change", clearOnReducedMotion);
+		return () => query.removeEventListener("change", clearOnReducedMotion);
+	}, [titleRevealed]);
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -3283,7 +3305,6 @@ const SessionRow = memo(function SessionRow({
 		const updated = Date.parse(session.updatedAt);
 		if (Number.isFinite(updated)) markRead(sessionReadKey(session), updated);
 	}, [active, markRead, session]);
-	const shimmer = working && !active;
 	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
 	const queryClient = useQueryClient();
 	const refreshWorkspaces = useCallback(
@@ -3458,7 +3479,7 @@ const SessionRow = memo(function SessionRow({
 					data-testid={session.hostId ? "remote-session-row" : undefined}
 					aria-keyshortcuts="F2"
 					data-telemetry-id="sidebar.session_row"
-					aria-label={t("shell.openSession", { title: [session.title, stackLabel, hostLabel, session.cloudOrigin ? t("session.cloudOrigin.badge") : undefined, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
+					aria-label={t("shell.openSession", { title: [session.title, stackLabel, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
 					className={cn(
 						"flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg py-0 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 						// In the tree the pill starts after the arm, so the dot keeps the
@@ -3523,10 +3544,12 @@ const SessionRow = memo(function SessionRow({
 								"session-title min-w-0 flex-1",
 								// Only a session that needs you reads at full brightness; the
 								// rest sit back, so the list has a clear lead.
-								active || isUrgentMarker(marker)
-									? "text-foreground"
-									: "text-muted-foreground group-hover/session-row:text-foreground",
-								shimmer && "relative",
+								naming
+									? "text-muted-foreground"
+									: active || isUrgentMarker(marker)
+										? "text-foreground"
+										: "text-muted-foreground group-hover/session-row:text-foreground",
+								naming && "relative",
 							)}
 							data-session-name=""
 							ref={titleRef}
@@ -3540,12 +3563,22 @@ const SessionRow = memo(function SessionRow({
 								lastTouchAtRef.current = now;
 							}}
 						>
-							<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
-							{shimmer ? <SidebarWorkingShimmer title={session.title} validating={indicator === "fixing_ci"} /> : null}
+							<span className="session-title-track" ref={titleTrackRef}>
+								{titleRevealed ? (
+									<span
+										className="sidebar-title-reveal"
+										onAnimationEnd={(event) => {
+											if (event.animationName === "sidebar-title-reveal") setTitleRevealed(false);
+										}}
+									>
+										{session.title}
+									</span>
+								) : session.title}
+							</span>
+							{naming ? <SidebarTitleShimmer title={session.title} /> : null}
 						</span>
 						{stack?.base ? <span className="flex shrink-0 text-muted-foreground" title={t("shell.stackBase")}><Layers aria-hidden="true" className="size-icon-xs" /></span> : null}
 						{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
-						{session.cloudOrigin ? <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-caption">{t("session.cloudOrigin.badge")}</Badge> : null}
 						{cloud ? <CloudMark /> : null}
 					</span>
 				</Pressable>

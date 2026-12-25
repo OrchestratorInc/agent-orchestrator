@@ -80,6 +80,11 @@ describe("cloud control-plane binary requests", () => {
 		expect(fetchImpl).toHaveBeenCalledOnce();
 		await expect(proxy.requestBinary({ ...base, account: "" })).rejects.toThrow(/account/);
 		expect(tokenMock).not.toHaveBeenCalled();
+		credentialMock.mockResolvedValue({ token: "token-2", userId: "user-2" });
+		const rename = { baseUrl: base.baseUrl, path: "/api/cloud/v1/me/hosts/h_a", method: "PUT", body: "{}" };
+		expect((await proxy.request({ ...rename, account: "user-1" })).status).toBe(409);
+		expect(fetchImpl).toHaveBeenCalledOnce();
+		expect((await proxy.request({ ...rename, account: "user-2" })).status).toBe(200);
 	});
 
 	it("refuses a text body and a path outside the API, and answers a body over the limit with a message, unsent", async () => {
@@ -359,5 +364,45 @@ describe("network failures keep the proxy frame that made the request", () => {
 		const own = new TypeError("fetch failed");
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: (async () => { throw own; }) as typeof fetch });
 		expect(await proxy.request(init).catch((error: unknown) => error)).toBe(own);
+	});
+});
+
+describe("requests on the connection that may send one twice", () => {
+	const transports = () => {
+		const fetchImpl = vi.fn(async () => new Response("{}"));
+		const repeatableFetchImpl = vi.fn(async () => new Response("{}"));
+		return { fetchImpl, repeatableFetchImpl, proxy: createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl }) };
+	};
+	const org = "/api/cloud/v1/orgs/o";
+	const keyed = { "idempotency-key": "send-1" };
+
+	it.each([
+		{ ...base, method: "GET" },
+		{ ...base, path: `${org}/sessions/s/messages`, headers: keyed },
+	])("carries $method $path", async (init) => {
+		const { fetchImpl, repeatableFetchImpl, proxy } = transports();
+		await proxy.request(init);
+		expect(repeatableFetchImpl).toHaveBeenCalledOnce();
+		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+
+	// "Run now" needs a key, but a second request with it starts a second run.
+	it.each([
+		{ ...base, path: `${org}/sessions/s/messages` },
+		{ ...base, path: `${org}/automations/a/runs`, headers: keyed },
+	])("never carries $path with headers $headers", async (init) => {
+		const { fetchImpl, repeatableFetchImpl, proxy } = transports();
+		await proxy.request(init);
+		expect(fetchImpl).toHaveBeenCalledOnce();
+		expect(repeatableFetchImpl).not.toHaveBeenCalled();
+	});
+
+	it("reports its time limit passing mid-answer as unreachable, not as an app fault", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const stalled = { status: 200, headers: new Headers(), text: async () => { throw new DOMException("The operation was aborted", "AbortError"); } } as unknown as Response;
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, repeatableFetchImpl: (async () => stalled) as typeof fetch });
+		const error = await proxy.request({ ...base, method: "GET" }).catch((cause: unknown) => cause);
+		expect(error).toBeInstanceOf(ExpectedIpcError);
+		expect((error as Error).message).toBe("fetch failed");
 	});
 });

@@ -7,7 +7,8 @@
 // the user arrives as one `orchestrator_message` activity on that turn: a tell
 // (a short message, more under "Show more") or a digest (a few lines it held
 // back). The chat shows the user's own turns whole, and of each wake turn only
-// that message.
+// that message. A reply marked for the digest never shows.
+import { botReplyOf } from "./botMentions";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
 import type { ControllerState, ConversationActivity, ConversationItem, ConversationTurn } from "./types";
@@ -39,8 +40,9 @@ export function orchestratorMessageOf(item: ConversationItem): OrchestratorMessa
 	return { kind: record.kind === "digest" ? "digest" : "tell", text: headline, ...(detail ? { detail } : {}), items };
 }
 
+/** What was recorded in the chat for the user: a tell, a digest or a mentioned orchestrator's answer. */
 export function isOrchestratorMessage(item: ConversationItem): boolean {
-	return orchestratorMessageOf(item) !== undefined;
+	return orchestratorMessageOf(item) !== undefined || botReplyOf(item) !== undefined;
 }
 
 /** Where a chat became an orchestrator's ("v2") or went back to a project's ("v1"). */
@@ -61,9 +63,9 @@ export function isGreetingNote(item: ConversationItem): boolean {
 	return item.kind === "message" && item.role === "user" && item.origin !== "human" && Boolean(item.clientMessageId?.startsWith("orchestrator-greeting:"));
 }
 
-/** Nothing has been said in the chat yet beyond the note that asks for its hello. */
+/** Nothing has been said or asked in the chat yet beyond the note that asks for its hello. */
 export function onlyGreetingNote(items: readonly ConversationItem[]): boolean {
-	return items.every((item) => item.kind !== "message" || isGreetingNote(item));
+	return items.every((item) => item.kind === "message" ? isGreetingNote(item) : item.activityKind !== "user_input" && item.activityKind !== "approval");
 }
 
 /** An empty chat whose orchestrator is still on its way: its agent is starting, or its hello is being written. */
@@ -74,12 +76,33 @@ export function isSettingUp(controller: ControllerState, turns: readonly Convers
 /** AO Cloud sends pull request feedback as GitHub; it reads as it is. */
 const CLOUD_PULL_REQUEST_SENDER = "GitHub";
 
+const DIGEST_MARKER = "[digest]";
+
+/**
+ * A reply the orchestrator marked for the digest (the daemon's DigestMarker, in
+ * any case, inside any Markdown marks). The daemon digests or drops it, so the
+ * chat never shows it; while it streams, a start that may become the marker counts.
+ */
+export function isDigestReply(item: ConversationItem): boolean {
+	if (item.kind !== "message" || item.role !== "assistant") return false;
+	const lead = item.text.replace(/^[\s*_>#~`-]+/, "").slice(0, DIGEST_MARKER.length).toLowerCase();
+	return lead === DIGEST_MARKER || (item.streaming && lead !== "" && DIGEST_MARKER.startsWith(lead));
+}
+
 /** A prompt AO wrote to open a turn: a wake, a batch of worker reports, a worker's message. */
 export function isDaemonLead(item: ConversationItem | undefined): boolean {
 	if (item?.kind !== "message" || item.role !== "user") return false;
 	if (isUserWritten(item) || isGreetingNote(item) || item.continuation) return false;
 	if (item.senderLabel === CLOUD_PULL_REQUEST_SENDER) return false;
 	return item.origin === "daemon" || item.origin === "automation";
+}
+
+const SUBAGENT_NOTE = "The user doesn't see this message or your subagents.";
+const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_tool", "ao_action", "approval", "user_input"]);
+
+/** AO's message bringing an orchestrator its subagents' results (the daemon's SubagentNote). No wake owns its turn, so nothing tells its reply. */
+function isSubagentResults(item: ConversationItem): boolean {
+	return item.kind === "message" && item.role === "user" && item.origin === "automation" && item.text.includes(SUBAGENT_NOTE);
 }
 
 /**
@@ -96,6 +119,19 @@ export function orchestratorEras(items: readonly ConversationItem[], tailV2: boo
 		if (mark) v2 = mark === "v2";
 		return v2;
 	});
+}
+
+/** The items where a turn crosses a V1/V2 line, so its rows on each side draw in their own version. */
+export function orchestratorEraSeams(items: readonly ConversationItem[], eras: readonly boolean[]): Set<string> {
+	const seams = new Set<string>();
+	const last = new Map<string, boolean>();
+	items.forEach((item, index) => {
+		if (!item.turnId) return;
+		const before = last.get(item.turnId);
+		if (before !== undefined && before !== eras[index]) seams.add(item.id);
+		last.set(item.turnId, eras[index]!);
+	});
+	return seams;
 }
 
 /** The turn failed on the user's account (a usage limit, a sign-in): the user has to see it. */
@@ -116,7 +152,7 @@ function isYours(item: ConversationItem): boolean {
  * own turns (without the prompts AO delivered on their side) and, of each turn
  * AO opened, only its tell or digest. Elsewhere the chat is unchanged.
  */
-export function orchestratorV2Items(items: readonly ConversationItem[], turns: readonly ConversationTurn[], tailV2 = true): ConversationItem[] {
+export function orchestratorV2Items(items: readonly ConversationItem[], turns: readonly ConversationTurn[], tailV2 = true, steps: readonly ConversationItem[] = items): ConversationItem[] {
 	const eras = orchestratorEras(items, tailV2);
 	const turnById = new Map(turns.map((turn) => [turn.id, turn]));
 	// Read before anything is dropped: a hidden prompt would make a wake read as the user's.
@@ -125,6 +161,9 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	const seen = new Set<string>();
 	const unread = new Set<string>();
 	const replies = new Map<string, string[]>();
+	const results = new Set<string>();
+	const lastStep = new Map<string, number>();
+	const lastReply = new Map<string, number>();
 	for (const item of items) {
 		if (!item.turnId) continue;
 		if (!seen.has(item.turnId)) {
@@ -132,13 +171,23 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 			// Its prompt can be on a page not loaded yet: the turn says who opened it.
 			const promptLoaded = item.kind === "message" && item.role === "user";
 			if (promptLoaded ? isDaemonLead(item) : turnById.get(item.turnId)?.hasEventPrompt) daemonTurns.add(item.turnId);
+			if (promptLoaded && isSubagentResults(item)) results.add(item.turnId);
 			if (!promptLoaded) unread.add(item.turnId);
 		} else if (unread.has(item.turnId) && item.kind === "message" && item.role === "user") {
 			unread.delete(item.turnId);
 			if (!isDaemonLead(item)) daemonTurns.delete(item.turnId);
+			if (isSubagentResults(item)) results.add(item.turnId);
 		}
 		if (isYours(item)) yourTurns.add(item.turnId);
-		if (item.kind === "message" && item.role === "assistant") replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(item.text)]);
+		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item)) replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(item.text)]);
+		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item) && item.text.trim()) lastReply.set(item.turnId, Math.max(item.sequence, lastReply.get(item.turnId) ?? -1));
+	}
+	for (const item of results.size ? steps : []) {
+		if (item.turnId && item.kind === "activity" && WORK_STEPS.has(item.activityKind)) lastStep.set(item.turnId, Math.max(item.sequence, lastStep.get(item.turnId) ?? -1));
+	}
+	// A completed subagent result that ends with an answer after its last step shows as the user's own turns do: nothing else tells it.
+	for (const turnId of results) {
+		if (turnById.get(turnId)?.state === "completed" && (lastReply.get(turnId) ?? -1) > (lastStep.get(turnId) ?? -1)) daemonTurns.delete(turnId);
 	}
 	// A wake shown whole shows its replies, and its tell is usually the last of them again.
 	const repeatsReply = (item: ConversationItem) => {
@@ -154,6 +203,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		if (next && orchestratorEraMarker(next) === "v2" && item.kind === "activity" && item.detail?.event === "context.reset") return false;
 		if (!eras[index]) return true;
 		if (item.kind === "message" && item.role === "user" && !isUserWritten(item)) return false;
+		if (isDigestReply(item)) return false;
 		const turnId = item.turnId;
 		if (turnId && daemonTurns.has(turnId) && !yourTurns.has(turnId) && !accountFailure(turnById.get(turnId))) return isOrchestratorMessage(item);
 		if (turnId && daemonTurns.has(turnId) && repeatsReply(item)) return false;
@@ -192,6 +242,17 @@ export function saidInOrchestratorChat(item: ConversationItem): boolean {
 	if (item.activityKind === "ao_action") return item.detail?.routine !== true;
 	if (item.activityKind === "plan") return false;
 	return item.detail?.event !== undefined && !compactionUnderWay(item);
+}
+
+export type StartedWorker = { sessionId: string; projectId?: string; name?: string; harness?: string };
+
+/** The worker a recorded spawn started, for its card; a subagent and a routine's hidden worker have none. */
+export function startedWorkerOf(item: ConversationItem): StartedWorker | undefined {
+	if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.status !== "completed") return undefined;
+	const { action, targetSessionId, subagent, routine, displayName, harness } = (item.detail ?? {}) as Record<string, unknown>;
+	const sessionId = text(targetSessionId);
+	if (action !== "session.spawned" || !sessionId || subagent === true || routine === true) return undefined;
+	return { sessionId, name: text(displayName) || undefined, harness: text(harness) || undefined };
 }
 
 function compactionUnderWay(item: ConversationItem): boolean {

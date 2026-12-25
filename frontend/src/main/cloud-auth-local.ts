@@ -26,8 +26,6 @@ import {
 } from "./cloud-auth";
 
 const LOCAL_AUTH_PREFIX = "/api/cloud/v1/auth/local";
-/** Opaque tokens the local CP mints all carry this prefix (never a JWT). */
-export const LOCAL_TOKEN_PREFIX = "ao_local_";
 
 // ---------------------------------------------------------------------------
 // The gate — one predicate, in one place, so it stays unit-testable.

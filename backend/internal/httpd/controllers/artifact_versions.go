@@ -50,8 +50,8 @@ type ArtifactVersionService interface {
 	// Snapshot keeps the file's current content as a version and returns its
 	// sha256, failing when it cannot be kept.
 	Snapshot(ctx context.Context, sess domain.SessionRecord, relPath string) (string, error)
-	// DeleteVersions deletes the kept versions of a file the user deleted.
-	DeleteVersions(ctx context.Context, sess domain.SessionRecord, relPath string) error
+	// DeleteArtifact forgets a file the user deleted, with its kept versions.
+	DeleteArtifact(ctx context.Context, sess domain.SessionRecord, relPath string) error
 }
 
 func artifactVersionSummary(v domain.SessionArtifactVersion) ArtifactVersionSummary {
@@ -316,6 +316,9 @@ func (c *SessionsController) restoreArtifactContent(ctx context.Context, sess do
 	defer artifactEditMu.Unlock()
 	kept, err := c.ArtifactVersions.Snapshot(ctx, sess, relPath)
 	switch {
+	case errors.Is(err, artifactversions.ErrScanFailed):
+		slog.Default().Warn("artifact versions: restore refused", "session", sess.ID, "path", relPath, "err", err)
+		return apierr.Conflict("ARTIFACT_SCAN_FAILED", "Couldn't check the artifact folder; try again in a moment", nil)
 	case errors.Is(err, fs.ErrNotExist):
 		return err
 	case errors.Is(err, artifactversions.ErrUnsettled):

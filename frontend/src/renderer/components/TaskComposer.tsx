@@ -13,7 +13,8 @@ import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
-import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
+import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
+import { installJobsQueryOptions, isActiveInstallJob, isFailedInstallJob, useUpdateAgentForChat, versionLabel, type InstallJob } from "../hooks/useHarnessUpdates";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import { clipCodeUnits } from "../lib/clip-code-units";
 import type { components } from "../../api/schema";
@@ -61,11 +62,12 @@ import { autoCompactKind, ToggleRow } from "./chat/AgentSwitchPicker";
 import { fallbackEffort } from "../lib/effort";
 import {
 	buildRankedAgentOptions,
+	listedAgentId,
+	composerAgentChoices,
 	DEFAULT_AGENT_PRIORITY_RANK,
 	isLaunchableAgent,
 	isReadyAgent,
 	unknownAgentReadiness,
-	type AgentInfo,
 } from "../lib/agent-select-options";
 import { cloudSessionsQueryKey, seedCreatedFreestyleSession, seedCreatedStandaloneAgent, useCachedProjectListed, useCloudProjectsQuery } from "../hooks/useWorkspaceQuery";
 import {
@@ -123,10 +125,14 @@ type CreateTaskInput = {
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
 };
 
+/** How long a started agent update may go unseen before it reads as interrupted. */
+const UPDATE_JOB_LOST_MS = 30_000;
+
 const CHAT_PREFLIGHT_CODES = new Set([
 	"SESSION_MODE_UNSUPPORTED",
 	"CHAT_DRIVER_UNAVAILABLE",
 	"CHAT_DRIVER_INCOMPATIBLE",
+	"CHAT_AGENT_UPDATE_REQUIRED",
 	"CHAT_AUTH_REQUIRED",
 ]);
 
@@ -339,7 +345,20 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
-	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
+	const [errorAction, setErrorAction] = useState<"install-agent" | "update-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
+	const [agentUpdate, setAgentUpdate] = useState<{ agent: AgentId; starting: boolean }>();
+	// A late update result must not overwrite a newer launch, agent or project.
+	const composerGeneration = useRef(0);
+	const [watchedUpdate, setWatchedUpdate] = useState<{ agent: AgentId; generation: number; startedAt: number }>();
+	const watchedUpdateSeenAt = useRef(0);
+	const takeOverComposer = () => {
+		composerGeneration.current += 1;
+		setWatchedUpdate(undefined);
+	};
+	// A composer the user left neither reports a pending update nor opens Settings for it.
+	useEffect(() => () => {
+		composerGeneration.current += 1;
+	}, []);
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
 	const prevHostIdRef = useRef(hostId);
@@ -354,6 +373,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const nextScope = `${hostId ?? ""}:${projectId ?? ""}`;
 		if (prevBranchScopeRef.current === nextScope) return;
 		prevBranchScopeRef.current = nextScope;
+		takeOverComposer();
 		setBranchOverride("");
 		setBranchDraft("");
 		setErrorAction(undefined);
@@ -750,10 +770,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 				agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string };
 		  }
 		| undefined;
-	const projectWorkerAgent = projectConfig?.worker?.agent ?? "";
-	const globalDefaultAgent = projectQuery.data?.agent ?? "";
-	const configuredProjectAgent = projectWorkerAgent || globalDefaultAgent;
 	const agentCatalog = agentsQuery.data;
+	const listedAgent = (id = "") => isCloudProject ? id : listedAgentId(id, agentCatalog?.agents);
+	const projectWorkerAgent = listedAgent(projectConfig?.worker?.agent);
+	const globalDefaultAgent = listedAgent(projectQuery.data?.agent);
+	const configuredProjectAgent = projectWorkerAgent || globalDefaultAgent;
 	// Cloud projects support the control-plane agents listed in CLOUD_AGENT_PROVIDERS
 	// (the single source), with readiness derived from the user's provider connections.
 	const cloudConnectionsQuery = useProviderConnections();
@@ -789,14 +810,17 @@ export function useTaskLaunch({ projectId, hostId }: {
 	}).find(isReadyAgent)?.id ?? "" : "";
 	const configuredDefaultAgent = isStandalone ? readyFallbackAgent
 		: configuredProjectAgent || (isCloudProject ? readyCloudAgent : readyFallbackAgent);
-	const rememberedAgent = persistedPreferences?.lastAgent ?? "";
+	const rememberedAgent = listedAgent(persistedPreferences?.lastAgent);
 	const availableAgents = isCloudProject ? cloudAgents : agentCatalog?.agents;
-	const agentCanRun = (id: string) => Boolean(
-		availableAgents?.some((candidate) => candidate.id === id && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
-	);
 	// A task without a project starts on the Settings default agent when it can
 	// run, else the last agent picked here; a project's own agent is unaffected.
-	const settingsAgent = isStandalone && !isCloudProject ? settings?.standaloneDefault?.agent ?? "" : "";
+	const settingsAgent = isStandalone && !isCloudProject ? listedAgent(settings?.standaloneDefault?.agent) : "";
+	const launchableLocalDefault = !hostId ? availableAgents?.find((candidate) =>
+		candidate.id === settingsAgent && candidate.installation.state === "installed" && isLaunchableAgent(candidate),
+	)?.id : undefined;
+	const agentCanRun = (id: string) => id === launchableLocalDefault || Boolean(
+		availableAgents?.some((candidate) => candidate.id === id && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
+	);
 	const defaultWorkerAgent = pickStandaloneAgent({ settingsAgent, lastAgent: rememberedAgent, available: agentCanRun, fallback: configuredDefaultAgent });
 	const selectedAgent = agentTouched ? agent : defaultWorkerAgent;
 	const accountProvider = agentAccountProviderFor(selectedAgent);
@@ -1285,6 +1309,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const effortOptions = isCloudProject && !selectedModelOrMode
 		? []
 		: effortModel?.efforts?.filter((option) => option && option.toLowerCase() !== "default") ?? [];
+	// Freebuff's native catalog enumerates each model's entire effort ladder; once it loads, an omitted ladder means the model has no effort setting.
+	const freebuffEffortsKnown = selectedAgent === "freebuff" && !isCloudProject && localCatalog !== undefined;
 	const cloudStartEffort = cloudStartShown || ((modelTouched || rememberedModelIsValid) && cloudStartOption !== "" && selectedModel === cloudStartOption)
 		? cloudNewSessionDefault?.reasoningEffort ?? "" : "";
 	const cloudDefaultEffort = !isCloudProject ? "" : effortOptions.includes(cloudStartEffort) ? cloudStartEffort : effortOptions.includes("medium") ? "medium" : "";
@@ -1295,7 +1321,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const resolvedEffort = effort !== undefined
 		? effort
 		: ((defaultEffortSupported ? defaultEffortForSelectedAgent : "") || cloudDefaultEffort);
-	const inheritedEffort = selectedAgent === configuredProjectAgent ? defaultWorkerEffort : "";
+	// A refreshed Freebuff catalog can remove a rung without changing the selected model.
+	const selectedEffort = resolvedEffort && resolvedEffort !== "default" && (!freebuffEffortsKnown || effortOptions.includes(resolvedEffort)) ? resolvedEffort : "";
+	const inheritedEffortForAgent = selectedAgent === configuredProjectAgent ? defaultWorkerEffort : "";
+	const incompatibleInheritedEffort = Boolean(inheritedEffortForAgent && freebuffEffortsKnown && !effortOptions.includes(inheritedEffortForAgent));
+	const inheritedEffort = incompatibleInheritedEffort ? "" : inheritedEffortForAgent;
 	const implicitEffort = inheritedEffort || effortModel?.defaultEffort || "";
 	const selectedAgentLabel = availableAgents?.find((item) => item.id === selectedAgent)?.label || selectedAgent;
 	useResetStaleProjectTuning({
@@ -1309,8 +1339,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	});
 	const permissionDiscovery = useChatPermissionModesQuery(hostId, usesChatPermissions ? selectedAgent : undefined);
 	const chatPermissionModes = permissionDiscovery.data?.modes.get(selectedAgent);
-	const projectPermissions = projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
-	const wantedApproval = approvalMode ?? (isCloudProject ? "bypass-permissions" : APPROVAL_MODES.includes(projectPermissions as ApprovalMode) ? projectPermissions as ApprovalMode : settings?.harnessDefaults?.[selectedAgent]?.permissions ?? "auto");
+	const projectPermissions = isCloudProject && projectWorkerAgent !== selectedAgent ? undefined
+		: projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
+	const wantedApproval = approvalMode ?? (APPROVAL_MODES.includes(projectPermissions as ApprovalMode) ? projectPermissions as ApprovalMode : isCloudProject ? "bypass-permissions" : settings?.harnessDefaults?.[selectedAgent]?.permissions ?? "auto");
 	// An inherited or stale choice cannot invent an ACP mode. Use the agent's
 	// normal approval behavior when it has no alternatives, never implicitly bypass.
 	// Keep the chosen policy intact so switching back restores it.
@@ -1321,11 +1352,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const launchApproval = usesNativePermissions ? "default" : approvalMode;
 	// With no provider default for the reported levels AO picks one, shows it as
 	// selected, and sends it, so the picker matches what the task runs with.
-	const aoDefaultEffort = requiresTuiFallback ? undefined : fallbackEffort(effortOptions, implicitEffort);
+	// Freebuff has no Chat mode, and its Terminal UI takes effort, so its Chat-to-TUI fallback keeps the picker.
+	const hidesFallbackEffort = requiresTuiFallback && selectedAgent !== "freebuff";
+	const aoDefaultEffort = hidesFallbackEffort ? undefined : fallbackEffort(effortOptions, implicitEffort);
 	const effectiveEffort = isCloudProject
 		? resolvedEffort && resolvedEffort !== "default" && (cloudEffortsUnknown || effortOptions.includes(resolvedEffort)) ? resolvedEffort : cloudDefaultEffort
-		: resolvedEffort && resolvedEffort !== "default"
-		? resolvedEffort
+		: selectedEffort
+		? selectedEffort
 		: aoDefaultEffort ?? (isStandalone && effortOptions.includes(implicitEffort) ? implicitEffort : "");
 	// Cursor's effort and thinking are part of its model id; its effort button swaps the id.
 	const cursorFamilies = listsModelVariants(selectedAgent)
@@ -1353,13 +1386,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 		// concrete effort shown by the picker even when the UI is retrying in TUI
 		// mode, otherwise the native harness may use a different default.
 		? (effectiveEffort || undefined)
+		// An empty explicit override clears an incompatible project/role value.
+		: incompatibleInheritedEffort
+			? effectiveEffort
 		: effortTouched || effortFromPreference
 			// With the model left to the daemon, a picked effort is sent even at the
 			// catalog default, or the daemon would put the Settings effort in its place.
 			? !effectiveEffort || (effectiveEffort === implicitEffort && !(effortTouched && modelFromSettings) && !(settingsEffortApplies && daemonSeesProjectEffort)) ? undefined : effectiveEffort
 			: aoDefaultEffort;
-	const effortCatalogUnavailable = !effortModel || effortModel.efforts === undefined;
-	const effortAvailability: EffortAvailability = requiresTuiFallback || effortBlockedForLaunch
+	const effortCatalogUnavailable = !freebuffEffortsKnown && (!effortModel || effortModel.efforts === undefined);
+	const effortAvailability: EffortAvailability = hidesFallbackEffort || effortBlockedForLaunch
 		? "launch-unavailable"
 		: effortCatalogUnavailable
 			? "unknown"
@@ -1556,6 +1592,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			throw new Error(remoteLoadError ?? (cloudAgentSignedOut ? t("newTask.cloudAgentSignedOut", { agent: selectedAgentLabel }) : t("newTask.unableToStart")));
 		}
 
+		takeOverComposer();
 		setIsSubmitting(true);
 		setError(undefined);
 		setStatus(undefined);
@@ -1703,6 +1740,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 						setEffortTouched(true);
 						message = t("newTask.savedEffortUnsupported", { defaultValue: "The saved effort is unavailable. The agent default is selected. Review it and start again." });
 					} else message = t("newTask.selectedEffortUnsupported", { defaultValue: "The selected effort is unavailable. Choose another level before starting." });
+				} else if (err.code === "CHAT_AGENT_UPDATE_REQUIRED") {
+					const agent = typeof err.details?.agent === "string" ? err.details.agent : "";
+					const version = typeof err.details?.minimumVersion === "string" ? err.details.minimumVersion : "";
+					// An update command means the agent's own update does not fix it (Pi's pi-acp); the daemon's message names it.
+					if (!err.details?.updateCommand && version && (AGENT_OPTIONS as readonly string[]).includes(agent)) {
+						setErrorAction("update-agent");
+						setAgentUpdate({ agent: agent as AgentId, starting: false });
+						message = t("newTask.agentUpdateRequired", { agent: agentLabel(agent), version: versionLabel(version) });
+					}
 				} else if (err.code === "AGENT_BINARY_NOT_FOUND") {
 					setErrorAction("install-agent");
 					message = t("newTask.agentNotInstalled", { defaultValue: "This agent is not installed. Open Agents settings to install it, then try again." });
@@ -1774,6 +1820,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			: launch(brief, { interfaceMode: "tui", clientRequestId, attachments: files });
 
 	const changeAgent = (value: string) => {
+		takeOverComposer();
 		setError(undefined);
 		setStatus(undefined);
 		setErrorAction(undefined);
@@ -1793,33 +1840,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setAutoCompactWindow(undefined);
 	};
 
-	// The agents the new chat page's picker offers, ranked as in New Task. Locally only
-	// installed agents whose sign-in is known to be usable: an "Auth unknown" agent may
-	// not start, so it stays in Harness settings. A remote host's readiness can be
-	// unknown without anything being wrong, so there definite failures alone are left out.
-	// The chat agents, and any installed agent that is not signed in, are still offered
-	// dimmed with the reason, so the picker opens their setup instead of hiding them.
-	const agentChoices = useMemo((): Array<{ id: string; label: string; unavailable?: string }> => {
-		const agents = isCloudProject ? cloudAgents : agentCatalog?.agents;
-		const ranked = buildRankedAgentOptions({
-			agents,
-			priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
-			fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
-		});
-		if (!agents) return ranked.map(({ id, label }) => ({ id, label }));
-		const runs = hostId ? isLaunchableAgent : startsLocally;
-		const chatAgents = chatSwitchTargets(settings?.chatHarnesses);
-		const offeredForSetup = (agent: AgentInfo) => !isCloudProject
-			&& (chatAgents.includes(agent.id) || agent.authentication.state === "unauthorized");
-		return ranked.flatMap((agent) => {
-			if (runs(agent)) return [{ id: agent.id, label: agent.label }];
-			if (!offeredForSetup(agent)) return [];
-			const unavailable = agent.installation.state === "not_installed" ? t("agentSwitch.notInstalled")
-				: agent.authentication.state === "unauthorized" ? t("agentSwitch.notSignedIn")
-				: t("agentSelector.needsSetup");
-			return [{ id: agent.id, label: agent.label, unavailable }];
-		});
-	}, [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, settings?.chatHarnesses, t]);
+	// The agents the new chat page's picker offers, ranked as in New Task.
+	const agentChoices = useMemo(() => composerAgentChoices({
+		agents: isCloudProject ? cloudAgents : agentCatalog?.agents,
+		cloud: isCloudProject,
+		hostId,
+		launchableLocalDefault,
+		chatAgents: chatSwitchTargets(settings?.chatHarnesses),
+		fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
+		reasons: { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") },
+	}), [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, launchableLocalDefault, settings?.chatHarnesses, t]);
 	const catalogProjectId = isCloudProject || isStandalone ? "" : projectId ?? "";
 	// A pick from the picker's other agents: that agent, with the model and effort chosen
 	// alongside it, if any. Its catalog is cached, since the picker lists its models.
@@ -1844,8 +1874,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 
 	// A cloud task shows the effort it sends.
-	const shownEffort = isCloudProject ? effectiveEffort : resolvedEffort;
-	const showEffort = cursorChoice ? cursorChoice.family.efforts.length > 1 : !requiresTuiFallback && !effortBlockedForLaunch && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
+	const shownEffort = isCloudProject ? effectiveEffort : selectedEffort;
+	const showEffort = cursorChoice ? cursorChoice.family.efforts.length > 1 : !hidesFallbackEffort && !effortBlockedForLaunch && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
 	// The same choices in the chat composer's shape, so the new chat page can use its settings bar.
 	// The orchestrator's model says so in the model menus.
 	const orchestratorModelHint = orchestratorModelIsValid
@@ -1896,6 +1926,61 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 	// The free hour is used: Start the trial in Checkout (the plan the free hour
 	// ran on), or choose a plan when the org can no longer start a trial.
+	const updateAgentForChat = useUpdateAgentForChat(hostId);
+	// The started job is the selected host's; its end is reported here, since a remote host's job reaches no sidebar.
+	const watchedJobs = useQuery({ ...installJobsQueryOptions(hostId), enabled: Boolean(watchedUpdate), refetchInterval: watchedUpdate ? 1_000 : false });
+	const endWatchedUpdate = (watch: NonNullable<typeof watchedUpdate>, job?: InstallJob) => {
+		setWatchedUpdate(undefined);
+		if (composerGeneration.current !== watch.generation) return;
+		setStatus(undefined);
+		if (job?.status === "succeeded") {
+			setStatus(t("newTask.agentUpdated", { agent: agentLabel(watch.agent) }));
+			return;
+		}
+		setError(job?.error || (job ? t("settings.harness.updateFailed") : t("newTask.agentUpdateInterrupted", { agent: agentLabel(watch.agent) })));
+		setErrorAction("update-agent");
+		setAgentUpdate({ agent: watch.agent, starting: false });
+	};
+	useEffect(() => {
+		if (!watchedUpdate) return;
+		const job = watchedJobs.data?.find((candidate) => candidate.target === watchedUpdate.agent);
+		// An earlier run of the same target is not this update's outcome.
+		if (job && (Date.parse(job.startedAt ?? "") || 0) >= watchedUpdate.startedAt) {
+			if (!isActiveInstallJob(job)) {
+				endWatchedUpdate(watchedUpdate, job);
+				return;
+			}
+			// Stamped with the fetch's own time, so cached data after a failed poll is never a fresh sighting.
+			watchedUpdateSeenAt.current = Math.max(watchedUpdateSeenAt.current, watchedJobs.dataUpdatedAt);
+		}
+		// A run the daemon lost (a restart), or a daemon that stopped answering, never ends on its own.
+		// Judged only at a poll, so a hidden window, where polling pauses, never reads as a lost run.
+		if (Math.max(watchedJobs.dataUpdatedAt, watchedJobs.errorUpdatedAt) - watchedUpdateSeenAt.current >= UPDATE_JOB_LOST_MS) endWatchedUpdate(watchedUpdate);
+	// oxlint-disable-next-line react-hooks/exhaustive-deps -- endWatchedUpdate is rebuilt each render; it only reads refs and setters, so it must not re-run the poll check.
+	}, [watchedJobs.dataUpdatedAt, watchedJobs.errorUpdatedAt, watchedJobs.data, watchedUpdate]);
+	const startAgentUpdate = async (agent: AgentId) => {
+		if (agentUpdate?.starting) return;
+		const generation = composerGeneration.current;
+		setAgentUpdate({ agent, starting: true });
+		const result = await updateAgentForChat(agent);
+		if (composerGeneration.current !== generation) return;
+		setAgentUpdate({ agent, starting: false });
+		if (result.job && !isFailedInstallJob(result.job)) {
+			setError(undefined);
+			setErrorAction(undefined);
+			setStatus(t("newTask.agentUpdateStarted", { agent: agentLabel(agent) }));
+			if (isActiveInstallJob(result.job)) {
+				watchedUpdateSeenAt.current = Date.now();
+				setWatchedUpdate({ agent, generation, startedAt: Date.parse(result.job.startedAt ?? "") || 0 });
+			}
+			return;
+		}
+		if (result.noUpdate || result.inUse) {
+			openGlobalSettings("harness", { focusAgentId: agent, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true });
+			return;
+		}
+		setError(result.job?.error || result.error || t("settings.harness.updateFailed"));
+	};
 	const freeCloudTrialAction = (orgId: string): { label: string; onClick: () => void; input?: undefined } => {
 		const cached = orgId === cloudOrg?.id ? cloudBillingCache.data : queryClient.getQueryData<CloudCpBillingSummary>([...cloudBillingQueryKey, orgId]);
 		const trialDays = freeCloudTrialOffer(cached)?.trialDays ?? 0;
@@ -1950,7 +2035,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
 		error,
 		status,
-		errorAction: errorAction === "install-agent" ? {
+		errorAction: errorAction === "update-agent" && agentUpdate ? {
+			label: agentUpdate.starting ? t("newTask.updatingAgent") : t("newTask.updateAgent"),
+			onClick: () => void startAgentUpdate(agentUpdate.agent),
+		} : errorAction === "install-agent" ? {
 			label: t("newTask.openHarnessSettings", { defaultValue: "Open Agents settings" }),
 			onClick: () => openGlobalSettings("harness", { focusAgentId: selectedAgent, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true }),
 		} : errorAction === "open-compute" ? {
@@ -2090,12 +2178,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 }
 
-export type TaskLaunch = ReturnType<typeof useTaskLaunch>;
-
-/** Installed, with a sign-in that works, is not needed, or has credentials not yet verified. */
-function startsLocally(agent: AgentInfo): boolean {
-	return agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
-}
 
 /** The picks a composer had for one project, parked while it shows a project of the other kind (local or Cloud). */
 type ParkedComposerPicks = {

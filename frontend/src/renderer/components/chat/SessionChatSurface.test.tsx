@@ -69,6 +69,11 @@ const {
 		echoBeforeSend: vi.fn(),
 		dropEcho: vi.fn(),
 		rollback: vi.fn(),
+		switchAndContinue: vi.fn().mockResolvedValue({ status: "ok" }),
+		switchAndContinuePending: false,
+		switchAndContinueError: undefined as string | undefined,
+		resetSwitchAndContinueError: vi.fn(),
+		promoteQueuedTurn: vi.fn(),
 	},
 	conversationState: {
 		models: [] as ChatModel[],
@@ -78,6 +83,7 @@ const {
 		isLoading: false,
 		unavailable: undefined as { message: string } | undefined,
 		error: undefined as string | undefined,
+		refreshError: undefined as string | undefined,
 		hasOlder: false,
 		isLoadingOlder: false,
 		loadOlder: vi.fn(),
@@ -113,6 +119,7 @@ const sideMocks = vi.hoisted(() => ({
 	connectorRestart: undefined as ConnectorRestart | undefined,
 	connectorsMenu: undefined as ((fullscreenSurface: HTMLElement | null) => ReactNode) | undefined,
 	rollback: undefined as unknown,
+	promoteQueuedTurn: undefined as unknown,
 	workspaceSend: undefined as
 		| undefined
 		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<unknown>),
@@ -122,6 +129,25 @@ const stageAttachmentsMock = vi.hoisted(() => vi.fn());
 // A plain function, not a vi.fn(): mock resets must not leave the lease
 // renewal without a promise to chain on.
 const updateAttachmentLeasesMock = vi.hoisted(() => async (): Promise<string[]> => []);
+const goalState = vi.hoisted(() => ({
+	supported: false,
+	unsupported: false,
+	setStatus: { mutateAsync: vi.fn(), isPending: false },
+}));
+vi.mock("../../hooks/useConversationGoal", () => ({
+	useConversationGoal: () => ({
+		supported: goalState.supported,
+		unsupported: goalState.unsupported,
+		goal: undefined,
+		start: { mutateAsync: vi.fn(), isPending: false },
+		setStatus: goalState.setStatus,
+		clear: { mutateAsync: vi.fn(), isPending: false },
+		pending: false,
+		error: null,
+		reset: vi.fn(),
+	}),
+}));
+
 vi.mock("./IndependentSideChats", () => ({
 	useIndependentSideChats: () => ({ ...sideMocks, panel: null }),
 }));
@@ -215,11 +241,15 @@ vi.mock("./ChatWorkspace", async () => {
 			onFindRequestHandled,
 			welcomeHeading,
 			onRollback,
+			onPromoteQueuedTurn,
+			hostAway,
 		}: {
+			hostAway?: boolean;
 			connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
 			welcomeHeading?: string;
 			onRollback?: unknown;
+			onPromoteQueuedTurn?: unknown;
 			importBlock?: string;
 			onSend: typeof sideMocks.workspaceSend;
 			onStageAttachments?: unknown;
@@ -256,6 +286,7 @@ vi.mock("./ChatWorkspace", async () => {
 			sideMocks.agentSwitch = agentSwitch;
 			sideMocks.retryControl = retryControl;
 			sideMocks.rollback = onRollback;
+			sideMocks.promoteQueuedTurn = onPromoteQueuedTurn;
 			const [mountedSessionId] = useState(snapshot.sessionId);
 			return (
 				<div>
@@ -307,6 +338,7 @@ vi.mock("./ChatWorkspace", async () => {
 						Open report link
 					</button>
 					{shellTarget ? <div data-testid="shell-target">{shellTarget.handleId}</div> : null}
+					<div data-testid="host-away">{String(Boolean(hostAway))}</div>
 				</div>
 			);
 		},
@@ -314,6 +346,9 @@ vi.mock("./ChatWorkspace", async () => {
 });
 
 import { sessionUiKey } from "../../lib/hosts";
+import { ShellProvider, type ShellContextValue } from "../../lib/shell-context";
+import { publishSavedRemoteHosts } from "../../lib/saved-remote-hosts";
+import type { RemoteHost } from "../../hooks/useRemoteHosts";
 import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { SessionChatSurface } from "./SessionChatSurface";
 import { rememberLaunchSettings } from "./LaunchSettingsBar";
@@ -368,10 +403,15 @@ beforeEach(() => {
 	conversationState.isLoading = false;
 	conversationState.unavailable = undefined;
 	conversationState.error = undefined;
+	conversationState.refreshError = undefined;
 	conversationState.hasOlder = false;
 	conversationState.isLoadingOlder = false;
 	conversationState.loadOlder = vi.fn();
 	conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 	conversationCommandState.restartAgent = vi.fn().mockResolvedValue(undefined);
 	conversationCommandState.busy = false;
 	conversationCommandState.resumingAgent = false;
@@ -380,6 +420,9 @@ beforeEach(() => {
 	conversationCommandState.echoBeforeSend.mockReset();
 	conversationCommandState.dropEcho.mockReset();
 	conversationCommandArgs.length = 0;
+	goalState.supported = false;
+	goalState.unsupported = false;
+	goalState.setStatus.mutateAsync = vi.fn().mockResolvedValue({ supported: true });
 	catalogObserverState.enabled = [];
 	useUiStore.setState({ inspectorSessions: {}, developerMode: false });
 });
@@ -434,6 +477,41 @@ describe("SessionChatSurface recovery", () => {
 	});
 });
 
+describe("SessionChatSurface on a host that missed its checks", () => {
+	const view = (client: QueryClient, missedCheck: boolean) => {
+		const hosts: RemoteHost[] = [{ hostId: "h_air", label: "Air", url: "https://air.example.test", status: "connected", ...(missedCheck ? { missedCheck: true as const } : {}) }];
+		act(() => publishSavedRemoteHosts(hosts));
+		return (
+			<Wrapper client={client}>
+				<ShellProvider value={{ remoteHosts: hosts, remoteHostsSettled: true } as unknown as ShellContextValue}>
+					<SessionChatSurface session={session} hostId="h_air" daemonReady />
+				</ShellProvider>
+			</Wrapper>
+		);
+	};
+	afterEach(() => { publishSavedRemoteHosts([]); });
+
+	it("says the host is reconnecting instead of showing the failed read, until the host answers again", () => {
+		conversationState.snapshot = snapshotFor(session.id);
+		conversationState.refreshError = "Could not load this remote conversation.";
+		const client = new QueryClient();
+		const { rerender } = render(view(client, true));
+		expect(screen.queryByText("Could not load this remote conversation.")).toBeNull();
+		expect(screen.getByTestId("host-away")).toHaveTextContent("true");
+		rerender(view(client, false));
+		expect(screen.getByText("Could not load this remote conversation.")).toBeVisible();
+		expect(screen.getByTestId("host-away")).toHaveTextContent("false");
+	});
+
+	it("shows the reconnecting page, not an error, for a chat with nothing kept", () => {
+		conversationState.snapshot = undefined;
+		conversationState.error = "Failed to fetch";
+		render(view(new QueryClient(), true));
+		expect(screen.getByRole("heading", { name: "Reconnecting to Air…" })).toBeVisible();
+		expect(screen.queryByText("Failed to fetch")).toBeNull();
+	});
+});
+
 describe("SessionChatSurface rollback", () => {
 	// The undo control is drawn only when ChatWorkspace gets a callback, so an
 	// agent that cannot discard history must not get one.
@@ -447,6 +525,15 @@ describe("SessionChatSurface rollback", () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), capabilities: ["rollback"] };
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		expect(sideMocks.rollback).toBe(conversationCommandState.rollback);
+	});
+});
+
+describe("SessionChatSurface queued messages", () => {
+	// Sending an idle queue is an ordinary send, so it does not wait on steering.
+	it("lets a queue be started for an agent that cannot steer", () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), capabilities: ["streaming"] };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.promoteQueuedTurn).toBe(conversationCommandState.promoteQueuedTurn);
 	});
 });
 
@@ -498,6 +585,27 @@ describe("SessionChatSurface connector restart", () => {
 		await expect(sideMocks.connectorRestart?.restart()).rejects.toThrow("Another app still has this chat open.");
 		expect(conversationCommandState.send).not.toHaveBeenCalled();
 		act(() => sideMocks.connectorRestart?.offer());
+	});
+});
+
+describe("SessionChatSurface /goal", () => {
+	it("sends /goal to the goal route while a Codex chat's goal support is still unknown", async () => {
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			await sideMocks.workspaceSend?.("/goal pause", undefined, "goal-message");
+		});
+		expect(goalState.setStatus.mutateAsync).toHaveBeenCalledWith("paused");
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
+	});
+
+	it("passes /goal to the agent as typed once it said it has no goals", async () => {
+		goalState.unsupported = true;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			await sideMocks.workspaceSend?.("/goal pause", undefined, "goal-message");
+		});
+		expect(goalState.setStatus.mutateAsync).not.toHaveBeenCalled();
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({ text: "/goal pause" }));
 	});
 });
 
@@ -948,6 +1056,10 @@ describe("SessionChatSurface pending switch effort", () => {
 		permissionModesState.known = false;
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };
 		conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		await act(async () => {
 			sideMocks.agentSwitch?.onPendingChange({ harness: "pi" });
@@ -966,6 +1078,10 @@ describe("SessionChatSurface pending switch effort", () => {
 		permissionModesState.failure = "codex app-server exited during initialize";
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
 		conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		await act(async () => {
 			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
@@ -1328,6 +1444,10 @@ describe("SessionChatSurface startup check", () => {
 	const sendDuringCheck = async (target: WorkspaceSession, cached: WorkspaceSession = target, seed?: (client: QueryClient) => void) => {
 		conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
 		conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 		const client = new QueryClient();
 		listed(client, cached);
 		seed?.(client);
@@ -1433,6 +1553,10 @@ describe("SessionChatSurface startup check", () => {
 		try {
 			conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
 			conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 			let refused = false;
 			const read = vi.fn(async () => {
@@ -1460,6 +1584,10 @@ describe("SessionChatSurface startup check", () => {
 		try {
 			conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
 			conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 			const client = new QueryClient();
 			let readiness: WorkspaceSession["statusReadiness"] = "checking";
 			const read = vi.fn(async () => [{ id: session.workspaceId, sessions: [{ ...session, statusReadiness: readiness }] }]);
@@ -2516,6 +2644,16 @@ describe("side command routing", () => {
 			);
 		},
 	);
+	it("hands /btw back where the chat has no Side chat tab, without making a side chat or sending to the agent", async () => {
+		sideMocks.create.mockReset();
+		const mainSend = vi.fn().mockResolvedValue(undefined);
+		(conversationCommandState as { send?: unknown }).send = mainSend;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} sideChatsHosted={false} /></Wrapper>);
+		await expect(sideMocks.workspaceSend!("/btw what is this?", undefined, "panel-1")).rejects.toMatchObject({ code: "CHAT_SIDE_NEEDS_SESSION_PAGE" });
+		expect(sideMocks.create).not.toHaveBeenCalled();
+		expect(mainSend).not.toHaveBeenCalled();
+		delete (conversationCommandState as { send?: unknown }).send;
+	});
 	it.each(["/side", "/side question"])("sends literal %s to the main agent even when side creation is available", async text => {
 		sideMocks.create.mockReset();
 		const mainSend=vi.fn().mockResolvedValue(undefined);
@@ -2703,5 +2841,63 @@ describe("selection side-chat operation ownership", () => {
 		view.unmount();
 		await act(async()=>{resolve({id:"old-side"});await expect(request).rejects.toThrow("no longer active");});
 		expect(sideMocks.show).not.toHaveBeenCalled();
+	});
+});
+
+describe("SessionChatSurface switch and continue", () => {
+	it("renders switch & continue notice when model changes mid-turn, reuses idempotency key, blocks on pending approval, and cancels cleanly", async () => {
+		conversationState.models = [
+			{ id: "gpt-5.3", displayName: "GPT-5.3", default: true, efforts: ["medium"] },
+			{ id: "gpt-5.4", displayName: "GPT-5.4", default: false, efforts: ["high"] },
+		];
+		conversationState.snapshot = {
+			...snapshotFor(session.id),
+			harness: "codex",
+			controller: { state: "busy" },
+			settings: { model: "gpt-5.4", approvalMode: "auto" },
+			turns: [
+				{ id: "t-run", state: "running", model: "gpt-5.3", requestedAt: "2026-08-02T10:00:00Z" },
+				{ id: "t-queued", state: "queued", requestedAt: "2026-08-02T10:00:01Z" },
+			],
+			capabilities: ["approvals"],
+		};
+		const user = userEvent.setup();
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+
+		expect(screen.getByText("Running on GPT-5.3 · Next: GPT-5.4")).toBeInTheDocument();
+		expect(screen.getByText("Preserves 1 queued messages")).toBeInTheDocument();
+
+		const switchBtn = screen.getByRole("button", { name: "Switch & continue" });
+		await user.click(switchBtn);
+		await user.click(switchBtn);
+		expect(conversationCommandState.switchAndContinue).toHaveBeenCalledTimes(2);
+		const firstCall = conversationCommandState.switchAndContinue.mock.calls[0]?.[0];
+		const secondCall = conversationCommandState.switchAndContinue.mock.calls[1]?.[0];
+		expect(firstCall).toEqual(expect.objectContaining({ expectedTurnId: "t-run", model: "gpt-5.4" }));
+		expect(firstCall.idempotencyKey).toBeTruthy();
+		expect(secondCall.idempotencyKey).toBe(firstCall.idempotencyKey);
+
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(conversationCommandState.chooseSettings).toHaveBeenCalledWith(expect.objectContaining({ model: "gpt-5.3" }));
+
+		// Pending approval blocks Switch & continue safely.
+		conversationState.snapshot = {
+			...conversationState.snapshot,
+			items: [{
+				kind: "activity",
+				id: "act-approval",
+				sequence: 1,
+				revision: 1,
+				turnId: "t-run",
+				activityKind: "approval",
+				status: "pending",
+				summary: "Approve command",
+				createdAt: "2026-08-02T10:00:00Z",
+			}],
+		};
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		expect(screen.getByText("Answer pending approval or input first")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Switch & continue" })).toBeDisabled();
 	});
 });

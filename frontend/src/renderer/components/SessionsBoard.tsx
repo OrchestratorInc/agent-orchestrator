@@ -1,3 +1,4 @@
+import { WorkerLabelContext } from "./WorkerLabelContext";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { OrchestratorStartingChat } from "./chat/OrchestratorStartingChat";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -17,6 +18,7 @@ import {
 	STANDALONE_WORKSPACE_ID,
 	type WorkspaceSession,
 	isOrchestratorSession,
+	isProjectBotWorkspace,
 	newestActiveOrchestrator,
 	orchestratorHealth,
 	workerSessions,
@@ -53,6 +55,7 @@ import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAct
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { labelForHost } from "../lib/host-clients";
 import { HostOfflineStatus } from "./HostOfflineStatus";
+import { useRemoteHostAnsweredAt } from "../lib/remote-chat-cache";
 import { offlineReason } from "../lib/remote-host-offline";
 import { cn } from "../lib/utils";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -96,12 +99,14 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const columns: KanbanColumnView[] = boardKanbanColumnOrder.map((column) => getKanbanColumnView(column, t));
 	const localWorkspaceQuery = useWorkspaceQuery();
 	const remoteProjectQuery = useRemoteProjectQuery(hostId ?? "", projectId ?? "");
+	const hostAnsweredAt = useRemoteHostAnsweredAt(hostId ?? "");
 	const all = localWorkspaceQuery.data ?? [];
 	const workspaces = hostId
 		? remoteProjectQuery.data ? [remoteProjectQuery.data] : []
 		: projectId ? all.filter((candidate) => candidate.id === projectId
 			&& (cloudScope === undefined || (candidate.kind === CLOUD_PROJECT_KIND) === cloudScope)) : all;
 	const workspace = projectId ? workspaces[0] : undefined;
+	const workerLabels = Boolean(workspace && isProjectBotWorkspace(workspace));
 	// A Freestyle or boat cloud project's orchestrator starts in place (see
 	// OrchestratorStartingChat); its session does not exist yet, so the
 	// project's provider decides, as the control plane's does.
@@ -117,7 +122,8 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const boardLabel = t("shell.board");
 	const liveSessions = workspaces.flatMap((workspace) => workerSessions(workspace.sessions)).filter((session) => !session.needsResume || isArchivedSession(session));
 	const demoWorkspaceId = projectId ?? workspaces[0]?.id;
-	const sessions = !hostId && usesPreviewWorkspaceData && demoWorkspaceId && liveSessions.length === 0
+	const isDaemonSnapshot = typeof window !== "undefined" && Boolean((window as { __aoDaemonSnapshot?: boolean }).__aoDaemonSnapshot);
+	const sessions = !hostId && usesPreviewWorkspaceData && !isDaemonSnapshot && demoWorkspaceId && liveSessions.length === 0
 		? demoBoardSessions(demoWorkspaceId)
 		: liveSessions;
 	const orchestrator = projectId ? newestActiveOrchestrator(workspaces[0]?.sessions ?? []) : undefined;
@@ -254,7 +260,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 		searchInputRef.current?.focus();
 		searchInputRef.current?.select();
 	}, true, canFocusSearch);
-	const boardLabels = sessionsBoardLabels(t);
+	const boardLabels = sessionsBoardLabels(t, workerLabels);
 	const presentation = useBoardPresentation({
 		projectId,
 		isSuccess: localWorkspaceQuery.isSuccess,
@@ -345,7 +351,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	) : hostOffline ? (
 		<>
 			{search}
-			<HostOfflineStatus host={savedHost} label={hostLabel ?? ""} updatedAt={workspace ? remoteProjectQuery.dataUpdatedAt : undefined} />
+			<HostOfflineStatus host={savedHost} hostId={hostId} label={savedHost?.label ?? ""} updatedAt={workspace ? hostAnsweredAt : undefined} />
 		</>
 	) : (
 		<>
@@ -365,6 +371,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	}
 
 	return (
+		<WorkerLabelContext.Provider value={workerLabels}>
 		<div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="board" data-telemetry-surface="board" ref={boardRef} data-host-id={hostId} data-project-id={projectId}>
 			<PageTopbar
 				data-telemetry-zone="board.topbar"
@@ -418,7 +425,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 				</div>
 			) : null}
 				{!hostId && (presentation.workspaceStartupState === "error" || localWorkspaceQuery.isError) ? (
-					<p className="py-10 text-center text-xs text-passive" data-telemetry-zone="board.empty">{t("shell.couldNotLoadSessions")}</p>
+					<p className="py-10 text-center text-xs text-passive" data-telemetry-zone="board.empty">{t(workerLabels ? "bots.sessions.loadFailed" : "shell.couldNotLoadSessions")}</p>
 				) : hostOffline && !workspace ? (
 					<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="board-host-offline-empty" data-telemetry-zone="board.empty">
 						<div className="flex w-full max-w-xl flex-col items-center px-4 pb-empty-offset-y text-center">
@@ -436,7 +443,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 				) : searchMissed ? (
 					<div className="flex h-full min-h-0 flex-col items-center justify-center gap-1 px-4 pb-empty-offset-y text-center" data-testid="board-search-empty" data-telemetry-zone="board.empty">
 						<p className="text-control font-medium text-foreground" role="status">
-							{t("board.searchNoMatches", { query: deferredSearchQuery.trim() })}
+							{t(workerLabels ? "worker.noMatches" : "board.searchNoMatches", { query: deferredSearchQuery.trim() })}
 						</p>
 						<Button type="button" variant="quiet" size="sm" onClick={clearSearch}>
 							{t("board.searchClear")}
@@ -475,10 +482,10 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 				<div className="flex shrink-0 items-center border-t border-border p-1" data-telemetry-zone="board.footer">
 					<Button
 						aria-haspopup="dialog"
-						aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}
+						aria-label={t(workerLabels ? "worker.archivedCount" : "shell.archivedSessionsAria", { count: archivedCount })}
 						data-testid="board-archive-button"
 						// The shell's archive modal, the same one the sidebar and Cmd+K open.
-						onClick={(event) => useUiStore.getState().openArchive({ projectId, hostId, cloudProject: cloudScope, returnFocus: event.currentTarget })}
+						onClick={(event) => useUiStore.getState().openArchive({ scope: workerLabels ? "workers" : undefined, projectId, hostId, cloudProject: cloudScope, returnFocus: event.currentTarget })}
 						// The xs button at 30px (no Button size is 30).
 						className="h-7.5 gap-1 px-2 text-xs"
 						size="none"
@@ -486,7 +493,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 						variant="quiet"
 					>
 						<Archive className="size-icon-sm" aria-hidden="true" />
-						{t("shell.archivedSessions")}
+						{t(workerLabels ? "worker.archived" : "shell.archivedSessions")}
 						<span className="tabular-nums text-passive">{archivedCount}</span>
 					</Button>
 				</div>
@@ -507,5 +514,6 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 				/>
 			) : null}
 		</div>
+		</WorkerLabelContext.Provider>
 	);
 }

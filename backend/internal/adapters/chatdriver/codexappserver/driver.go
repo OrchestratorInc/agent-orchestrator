@@ -208,8 +208,9 @@ func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 	}
 	minimum, _ := parseCodexVersion(minimumCodexVersion)
 	if installed.less(minimum) {
-		return nil, errors.Errorf("%w: Codex %s is older than Orchestrator's tested minimum %s",
-			ports.ErrChatDriverIncompatible, installed, minimumCodexVersion)
+		return nil, errors.WithStack(&ports.ChatAgentVersionError{
+			Harness: domain.HarnessCodex, Product: "Codex", Installed: installed.String(), Minimum: minimumCodexVersion,
+		})
 	}
 
 	// Binary presence is not protocol compatibility. Complete the same initialize
@@ -1156,7 +1157,7 @@ func spawnAppServer(ctx context.Context, bin, workdir string, env []string) (*pr
 //
 // The merge is the point. AO's map is an OVERLAY -- session id, project id, the
 // HookPATH-pinned PATH -- not a whole environment; the terminal path gets away
-// with treating it as one only because tmux inherits the daemon's env underneath.
+// with treating it as one only because the terminal host inherits the daemon's env underneath.
 // Using it as a replacement launched the provider with eight variables and no
 // HOME, USER, TMPDIR, LANG or SSH_AUTH_SOCK. The provider itself survived that
 // (its home-directory lookup falls back to the passwd database), which is why it

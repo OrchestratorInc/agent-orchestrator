@@ -522,7 +522,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		}
 	}
 	branch := requestedBranch
-	if !recovering {
+	if !recovering && !cfg.ReuseBranch {
 		branch, err = w.workspaceProjectBranch(ctx, repos, requestedBranch, cfg.FreshBranch, cfg.RequireNewBranch)
 		if err != nil {
 			return ports.WorkspaceProjectInfo{}, err
@@ -1116,18 +1116,6 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 		return "", errors.Errorf("gitworktree: worktree %q is not registered: %w", path, ports.ErrWorkspaceStale)
 	}
 
-	// Early exit for clean worktrees: nothing to preserve.
-	dirty, err := w.isDirty(ctx, path)
-	if err != nil {
-		if isNotGitRepositoryError(err) {
-			return "", errors.Errorf("gitworktree: stale worktree %q: %w", path, ports.ErrWorkspaceStale)
-		}
-		return "", errors.Errorf("gitworktree: StashUncommitted dirty check: %w", err)
-	}
-	if !dirty {
-		return "", nil
-	}
-
 	// Log the count of ignored paths that will be skipped.
 	if skipCount, err := w.countIgnoredPaths(ctx, path); err == nil {
 		slog.InfoContext(ctx, "gitworktree: StashUncommitted skipping ignored paths",
@@ -1154,25 +1142,42 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 	// Start from the real index: tracked files that an ignore rule matches, or
 	// that a sparse checkout leaves out, are not added to an empty one.
 	if err := w.copyIndex(ctx, path, tmpIdxPath); err != nil {
+		if isNotGitRepositoryError(err) {
+			return "", errors.Errorf("gitworktree: stale worktree %q: %w", path, ports.ErrWorkspaceStale)
+		}
 		return "", errors.Errorf("gitworktree: copy index: %w", err)
 	}
-	// Git omits edits marked assume-unchanged. Clear that flag only in the copy.
 	list := aoprocess.CommandContext(ctx, w.binary, "-C", path, "ls-files", "-v", "-z")
 	list.Env = append(os.Environ(), "GIT_INDEX_FILE="+tmpIdxPath)
 	entries, err := list.Output()
 	if err != nil {
 		return "", errors.Errorf("gitworktree: list index flags: %w", err)
 	}
-	var assumed bytes.Buffer
+	var assumed, skipped bytes.Buffer
 	for entry := range bytes.SplitSeq(entries, []byte{0}) {
-		if len(entry) > 2 && entry[0] >= 'a' && entry[0] <= 'z' {
+		if len(entry) <= 2 {
+			continue
+		}
+		if entry[0] >= 'a' && entry[0] <= 'z' {
 			assumed.Write(entry[2:])
 			assumed.WriteByte(0)
 		}
+		if entry[0] == 'S' || entry[0] == 's' {
+			if _, err := os.Lstat(filepath.Join(path, string(entry[2:]))); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return "", errors.Errorf("gitworktree: check skipped path: %w", err)
+			}
+			skipped.Write(entry[2:])
+			skipped.WriteByte(0)
+		}
 	}
-	if assumed.Len() > 0 {
-		clearFlags := aoprocess.CommandContext(ctx, w.binary, "-C", path, "update-index", "--no-assume-unchanged", "-z", "--stdin")
-		clearFlags.Env, clearFlags.Stdin = list.Env, &assumed
+	for flag, paths := range map[string]*bytes.Buffer{"--no-assume-unchanged": &assumed, "--no-skip-worktree": &skipped} {
+		if paths.Len() == 0 {
+			continue
+		}
+		clearFlags := aoprocess.CommandContext(ctx, w.binary, "-C", path, "update-index", flag, "-z", "--stdin")
+		clearFlags.Env, clearFlags.Stdin = list.Env, paths
 		if err := clearFlags.Run(); err != nil {
 			return "", errors.Errorf("gitworktree: clear index flags: %w", err)
 		}
@@ -1531,10 +1536,9 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 		// the directory). Fall through to recreate the worktree at path below,
 		// on the registration's own branch (not cfg.Branch), instead of
 		// returning a handle to a directory that does not exist, which
-		// previously made `cd <path> || exit` in the tmux launch command exit
-		// instantly with no diagnostic. addWorktree re-registers the stale path
-		// itself via `worktree add --force`; the registration is left in place
-		// until then.
+		// previously made the launch exit instantly with no diagnostic.
+		// addWorktree re-registers the stale path itself via
+		// `worktree add --force`; the registration is left in place until then.
 		if rec.Branch != "" {
 			recreateBranch = rec.Branch
 		}
@@ -1641,9 +1645,8 @@ func (w *Workspace) existingWorktree(ctx context.Context, repo, path string, cfg
 // session's DB row) can outlive its directory when something removes the path
 // out of band of AO's own teardown (issue #2775: session agent-orchestrator-78
 // kept its branches and worktree registration but its directory was gone, so
-// handing that path straight to the runtime made the tmux launch command's
-// `cd <path> || exit` guard exit instantly with no diagnostic). When it reports
-// true, the caller materializes a fresh worktree at the same path with
+// handing that path straight to the runtime made the launch exit instantly with
+// no diagnostic). When it reports true, the caller materializes a fresh worktree at the same path with
 // `git worktree add --force` (see worktreeAddForce), which re-registers the
 // path itself: nothing here removes or prunes a registration first.
 //

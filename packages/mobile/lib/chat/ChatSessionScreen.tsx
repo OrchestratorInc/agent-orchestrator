@@ -4,7 +4,7 @@ import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
-import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
+import { ensureOrchestratorChat, mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
 import { canRestore } from "../sessionStatus";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
@@ -12,6 +12,7 @@ import { InlineBanner, type InlineBannerProps } from "../InlineBanner";
 import { pendingSwitchFor, requestedSwitchModel, switchOffersFast, type PendingAgentSwitch } from "../agentSwitch";
 import { useAgentSwitchMenu } from "./useAgentSwitchMenu";
 import { prewarmChatAgent } from "./api";
+import { mobileDaemonVersion } from "../sentry";
 import { useAppSelector, useAppSnapshot } from "../store";
 import { useRefreshActions } from "../useRefreshActions";
 import {
@@ -32,6 +33,8 @@ import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath } from "./api";
 import { useForkOptions } from "./useForkOptions";
+import { questionInChat } from "./orchestratorQuestion";
+import { useWaitsOnAgents } from "./useWaitsOnAgents";
 import { requestDockModel } from "./requestDockModel";
 import { useConnectorRequests } from "./useConnectorRequests";
 import type { ResponseQuoteRequest } from "./responseQuotes";
@@ -68,11 +71,15 @@ import { useForeground } from "../useForeground";
 import { activeTurn, brokenMcpServers, can, queueHeldByFailure, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
 import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
-import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
+import { SettingUpPage } from "../orchestrator/SettingUpPage";
 import { onlyGreetingNote } from "./orchestratorChat";
+import { BOT_MENTION_SWITCH_COPY, BOT_MENTION_UPDATE_COPY, mentionedBots, tooOldToMention } from "./botMentions";
+import { referenceCandidates } from "./composerReferences";
+import { useComposerBots } from "./useComposerBots";
+import { useOrchestratorSetup } from "./useOrchestratorSetup";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { TimelineStartup } from "./ChatTimeline";
-import { newestSequence, type SendAnchor } from "./timelineScroll";
+import { newestSequence, OPTIMISTIC_SETTLED_MS, type SendAnchor, wakingTurnId } from "./timelineScroll";
 import { sessionStartupView, startupVisible } from "../session/sessionStartup";
 import { startSerialPoll } from "../session/serialPoll";
 import { STARTUP_POLL_MS } from "../session/startupPoll";
@@ -109,6 +116,7 @@ import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
 import { OrchestratorChatContext } from "./orchestratorChatContext";
 import { useExperiment } from "../experiments/store";
+import { isCloudHost } from "../cloud/mapping";
 import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
 import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
@@ -125,9 +133,6 @@ const COMPOSER_SETTLE_MS = 120;
 
 /** How long after an unanswered first load the chat reads again, while the app still reaches the machine. */
 export const UNANSWERED_LOAD_RETRY_MS = 10_000;
-
-/** How long a returned send's early copy is drawn while the conversation does not show it under its key. */
-const OPTIMISTIC_SETTLED_MS = 10_000;
 
 /**
  * What Resume sends with the agent picked after a usage limit (desktop's text). The request
@@ -154,7 +159,11 @@ async function dismissKeyboardBeforeSheet(keyboardVisible: boolean): Promise<voi
 	});
 }
 
-export function ChatSessionScreen({ session: boardSession }: { session: MobileChatSession }) {
+export function ChatSessionScreen({ session: boardSession, justMade = false }: {
+	session: MobileChatSession;
+	/** Opened from the page that made its orchestrator, still showing its face. */
+	justMade?: boolean;
+}) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const navigation = useNavigation();
@@ -197,12 +206,6 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const { scheme } = useThemeState();
 	const ownerOf = useWorkerOwners(currentHostId);
 	const { name: faceName, look: faceLook, character: faceCharacter } = orchestratorFace ?? {};
-	const orchestratorChat = useMemo(() => ({
-		on: orchestratorOn,
-		v2: Boolean(orchestratorLink) && orchestratorV2,
-		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
-		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
-	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme]);
 	const hasProjectWorkers = useAppSelector((state) => "projectName" in session && state.sessions.some((worker) => worker.projectId === session.projectId));
 	const refreshBoard = useCallback(() => getAppState().refresh(), [getAppState]);
 	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
@@ -291,6 +294,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const filePathsRequest = useRef<Promise<{ paths: string[]; truncated: boolean }> | null>(null);
 	const [openingShell, setOpeningShell] = useState(false);
 	const [resuming, setResuming] = useState(false);
+	// The message that wakes a stopped orchestrator, by its key.
+	const [wakingId, setWakingId] = useState<string | undefined>(undefined);
 	const [resumeError, setResumeError] = useState<string | undefined>();
 	// Banners closed this visit, by what they report. See conversationBanners.
 	const [dismissedBanners, setDismissedBanners] = useState<ReadonlySet<string>>(() => new Set());
@@ -412,6 +417,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		[pendingPermissionModes, agentSwitchMenu, pendingSwitch, switchBlocked],
 	);
 	const sendConversation = conversation.send;
+	const wakesOnSend = Boolean(orchestratorFace) && !terminated;
+	const bots = useComposerBots(orchestratorLink?.projectId, Boolean(orchestratorFace) && orchestratorV2 && !isCloudHost(currentHostId));
 	// The send under way, for the timeline to show its message and bring it up
 	// (ChatTimeline's `sendAnchor`). A plain message or steer shows the moment it
 	// is sent, before the daemon has it; one with files or quotes, and a send
@@ -460,8 +467,21 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const sendThroughPick = useCallback(
 		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], resume?: { turnId?: string; id: string }, typed?: string) => {
 			const plain = !attachments?.length && !resources?.length && !excerpts?.length;
+			const mentions = mentionedBots(text, bots);
+			if (mentions.length && pendingSwitch) throw new Error(BOT_MENTION_SWITCH_COPY);
+			if (mentions.length && tooOldToMention(mobileDaemonVersion(currentHostId))) throw new Error(BOT_MENTION_UPDATE_COPY);
 			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined, resume?.id);
+			const wakes = wakesOnSend && latestSnapshot.current?.controller.state === "stopped";
+			if (wakes) {
+				setResuming(true);
+				setResumeError(undefined);
+				setWakingId(anchor?.clientMessageId);
+			}
 			try {
+				if (wakes) {
+					if (!config) throw new Error(RECONNECTING_ACTION_COPY);
+					await resumeSessionAgent(config, session.id);
+				}
 				const id = await sendConversation(
 					text, attachments, resources, excerpts,
 					pendingSwitch ? {
@@ -477,16 +497,20 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					} : undefined,
 					anchor?.clientMessageId ?? resume?.id,
 					typed,
+					...(mentions.length ? [mentions] : []),
 				);
 				settleAnchor(anchor, id);
+				if (wakes) setWakingId(id);
 				return id;
 			} catch (cause) {
 				dropAnchor(anchor);
 				throw cause;
+			} finally {
+				if (wakes) setResuming(false);
 			}
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[agentBusy, agentSwitchMenu?.fast, pendingSwitch, sendConversation],
+		[agentBusy, agentSwitchMenu?.fast, bots, config, currentHostId, pendingSwitch, sendConversation, session.id, wakesOnSend],
 	);
 	const send = useCallback(
 		(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string) => sendThroughPick(text, attachments, resources, excerpts, undefined, typed),
@@ -679,7 +703,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// and cannot sit after this screen's early returns.
 	// Kept by identity while its data is the same, so the composer (which shows
 	// it) is not re-rendered by every snapshot.
+	const chatQuestion = questionInChat(conversation.snapshot, Boolean(orchestratorFace));
 	const request = useKeepUnchanged(requestDockModel(conversation.snapshot, {
+		inputInChat: Boolean(chatQuestion),
 		approval: conversation.pendingActions.includes("approval"),
 		input: conversation.pendingActions.includes("input"),
 	}));
@@ -722,7 +748,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [cardShowing, connectorShowing, navigation]);
 	// Android's title pill leads with the way back (see `HeaderPill`).
 	const goBack = useCallback(() => backOr(router), [router]);
-	const faceWorking = Boolean(orchestratorFace) && chatFocused && headerState === "busy" && !request;
+	const faceWorking = Boolean(orchestratorFace) && chatFocused && headerState === "busy" && !request && !chatQuestion;
 	useLayoutEffect(() => {
 		navigation.setOptions({
 			headerTitle: () => {
@@ -778,7 +804,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		if (filePathsRequest.current) return filePathsRequest.current;
 		const request = getWorkspacePaths(config, session.id)
 			.then((result) => {
-				setFilePaths(result.paths);
+				// The same list keeps its identity: a new one draws the whole conversation again.
+				setFilePaths((current) => samePaths(current, result.paths) ? current : result.paths);
 				setFilePathsTruncated(result.truncated);
 				setFilePathsLoaded(true);
 				return result;
@@ -789,6 +816,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		return request;
 	}, [config, conversation.snapshot, filePaths, filePathsTruncated, session.id]);
 	loadFilePaths.current = () => { void loadWorkspaceFiles(); };
+	const composerReferences = useCallback(
+		() => referenceCandidates(getAppState(), { id: session.id, projectId: session.projectId }, orchestratorV2 ? "v2" : "v1"),
+		[getAppState, orchestratorV2, session.id, session.projectId],
+	);
 
 	const openShell = useCallback(async () => {
 		if (!config || openingShell) return;
@@ -857,9 +888,31 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		[conversation.snapshot, session],
 	);
 	const startupShown = startupVisible(startupView, conversation.snapshot);
+	const settingUp = useOrchestratorSetup(conversation.snapshot, { orchestrator: Boolean(orchestratorFace), starting: startupShown, failed: terminated || Boolean(failedStart || startupView?.failed), justMade });
+	// A machine marks where its orchestrator's V2 stretch starts when asked for its chat, as the desktop asks on every open.
+	const linked = linkHealth === "ok" || linkHealth === "slow";
+	const markable = orchestratorFace && orchestratorV2 && !justMade && !terminated && linked && !isCloudHost(currentHostId) ? orchestratorLink?.projectId : undefined;
+	const marked = useRef("");
+	useEffect(() => {
+		if (!config || !markable || marked.current === session.id) return;
+		marked.current = session.id;
+		ensureOrchestratorChat(config, markable).catch(() => { marked.current = ""; });
+	}, [config, markable, session.id]);
+	const waitsOnAgents = useWaitsOnAgents(orchestratorFace && orchestratorLink, conversation.snapshot);
+	const orchestratorChat = useMemo(() => ({
+		on: orchestratorOn,
+		v2: Boolean(orchestratorLink) && orchestratorV2,
+		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
+		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
+		hadOrchestrator: orchestratorOn && !orchestratorV2 && Boolean(orchestratorLink?.identity),
+		settingUp,
+		waitsOnAgents,
+		lookOf: (projectId: string) => bots?.find((bot) => bot.projectId === projectId)?.look,
+	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme, settingUp, waitsOnAgents, bots]);
 	// The composer's view of the conversation: unchanged while a reply streams,
 	// so the composer does not re-render with every word (see composerSnapshot).
-	const composerSnapshot = useComposerSnapshot(conversation.snapshot, startupView?.openingTurnId);
+	const sentTurnId = startupView?.openingTurnId ?? wakingTurnId(conversation.snapshot, wakingId);
+	const composerSnapshot = useComposerSnapshot(conversation.snapshot, sentTurnId);
 	const composerChanges = useMemo(
 		() => changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined,
 		[changeSummary, filesNavigation.openChanges],
@@ -1251,8 +1304,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// end. One already in memory renders the page at once and its timeline a
 	// frame later (see useChatPushTiming).
 	const awaitingConversation = (conversation.loading && !conversation.snapshot) || holdArrivingSnapshot;
-	if (awaitingConversation && orchestratorFace && !startupView?.failed && (startupView || !orchestratorLink?.latestMessage)) {
-		return <View style={[styles.center, { paddingTop: headerOverlap }]}><SettingUpOrchestrator name={orchestratorFace.name} look={orchestratorFace.look} character={orchestratorFace.character} /></View>;
+	if (awaitingConversation && orchestratorFace && !startupView?.failed && (startupView || justMade || !orchestratorLink?.latestMessage)) {
+		return <SettingUpPage name={orchestratorFace.name} look={orchestratorFace.look} character={orchestratorFace.character} headerOverlap={headerOverlap} />;
 	}
 	if (awaitingConversation && startupView && !startupView.failed) {
 		return <View style={[styles.startupLoading, { paddingTop: space.md + headerOverlap }]}><SessionStartupStatus startup={startupView} /></View>;
@@ -1346,7 +1399,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				snapshot={snapshot}
 				// The checklist reports setup, and a failed start with its Retry, in place.
 				startFailure={startupShown ? undefined : failedStart}
-				starting={startupShown}
+				starting={startupShown || (wakesOnSend && resuming)}
 				quietStart={Boolean(orchestratorFace) && onlyGreetingNote(snapshot.items)}
 				resuming={resuming}
 				resumeError={resumeError}
@@ -1432,6 +1485,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					onJumpHandled={clearJumpToSequence}
 					answeredBelow={answeredBelow}
 					startup={timelineStartup}
+					nextTurnId={sentTurnId}
 					underHeader={headerOverlap}
 					topInset={bannersHeight}
 					bottomInset={composerHeight}
@@ -1513,6 +1567,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					config={config}
 					machine={machine}
 					machineState={machineState}
+					wakesOnSend={wakesOnSend}
+					bots={bots}
+					onReferences={isCloudHost(currentHostId) ? undefined : composerReferences}
 					onRetryMachine={() => void retryMachine()}
 					snapshot={composerSnapshot ?? snapshot}
 					changes={composerChanges}
@@ -1560,9 +1617,11 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					fieldGrowth={composerFieldGrowth}
 					cardGlide={cardGlide}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
-					openingTurnId={startupView?.openingTurnId}
+					openingTurnId={sentTurnId}
 					startingAgentName={startupShown && !startupView?.failed ? startupView?.agentName : undefined}
 					idlePlaceholder={idlePlaceholder}
+					lockedPlaceholder={settingUp ? idlePlaceholder : undefined}
+					starting={settingUp}
 				/>
 			</View>
 			</>}
@@ -1573,6 +1632,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 }
 
 const MemoChatComposer = memo(ChatComposer);
+
+function samePaths(a: readonly string[], b: readonly string[]): boolean {
+	return a.length === b.length && a.every((path, index) => path === b[index]);
+}
 
 /**
  * The composer, rendered again only when something it shows changes. Its

@@ -1,11 +1,12 @@
-import { type CSSProperties, type DragEvent, type ReactNode, memo } from "react";
+import { type CSSProperties, type DragEvent, type ReactNode, memo, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { botChatItems } from "../../lib/bot-chat";
 import { botBubbleColorVar } from "../../lib/bot-palette";
+import { botFaceKey, useShareBotFace } from "../../stores/bot-face-store";
 import { useMarkBotChatRead } from "../../stores/session-read-store";
 import type { BotChatStyle } from "../../stores/ui-store";
-import type { SideChatsState } from "../../lib/side-chats";
+import type { SideChatTabs, SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
 import { BubbleReplies, ChatBotIdentity, HideLiveStartup, HideSubagentLaunches, HideTurnChanges, LiveWorkingMarkOverride, ReportChatSetUp, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
 import { SendsDirectly } from "../chat/chatBubble";
@@ -15,6 +16,7 @@ import { BotLookPopover } from "./BotLookPopover";
 import { BotMascot } from "./BotMascot";
 import { BotRepoTray } from "./BotRepoTray";
 import { type BotView, useBotOps } from "./bot-ops";
+import { WorkingMascot } from "./useMascotPose";
 
 export type BotChatReaderProps = {
 	bot: BotView;
@@ -35,9 +37,11 @@ export type BotChatReaderProps = {
 	onRevealSubagents?: () => void;
 	/** The box in the rail's Side chat tab, where the chat draws its side chats. */
 	sideChatContainer?: HTMLDivElement | null;
+	onSideChatTabsChange?: (tabs: SideChatTabs) => void;
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** Opens the rail's Files tab on what changed. */
 	onOpenFiles?: () => void;
+	onOpenArtifact?: (target: { path: string }) => void;
 	/** Opens a web link in the rail's Browser tab. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 };
@@ -48,7 +52,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
+export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatTabsChange, onSideChatsChange, onOpenFiles, onOpenArtifact, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	// A host's chat reads through the host's own address; without it the chat shows as offline.
@@ -67,11 +71,17 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 		openDocked: true,
 		// No composer while the setup questions are open; it comes back once they are answered.
 		hideComposer: setupActive,
+		sideChatContainer,
+		onSideChatsChange,
+		onSideChatTabsChange,
 		onOpenFiles,
+		onOpenArtifact,
+		subagentContainer,
+		onRevealSubagents,
 	};
 	return (
 		// The bot's face stands in for the chat's loader ("Setting up session", "Thinking").
-		<LiveWorkingMarkOverride.Provider value={<BotMascot color={bot.color} className="size-6" />}>
+		<LiveWorkingMarkOverride.Provider value={<WorkingRowFace color={bot.color} shareKey={botFaceKey(hostId, home.id)} />}>
 			{/* Named on the line where its orchestrator became a bot. */}
 			<ChatBotIdentity.Provider value={{ name: bot.name, face: <BotMascot color={bot.color} className="size-icon-md" /> }}>
 			{/* The bot's replies offer Copy only: no Roll back or Fork. */}
@@ -98,10 +108,6 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 								{...chat}
 								pullRequestPanelSessions={ops.prSessions ?? ops.sessions.data}
 								connectorsContainer={connectorsContainer}
-								subagentContainer={subagentContainer}
-								onRevealSubagents={onRevealSubagents}
-								sideChatContainer={sideChatContainer}
-								onSideChatsChange={onSideChatsChange}
 							/>
 						)}
 						</div>
@@ -120,4 +126,10 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 function keepInPlace(event: DragEvent<HTMLDivElement>) {
 	const from = event.target instanceof Element ? event.target : (event.target as Node).parentElement;
 	if (!from?.closest('[draggable="true"]')) event.preventDefault();
+}
+
+/** The face in the bot's working row. Its other faces (the sidebar's) think and rest with it. */
+function WorkingRowFace({ color, shareKey }: { color: string; shareKey: string }) {
+	useShareBotFace(shareKey, useContext(WorkingMascot));
+	return <BotMascot color={color} className="size-6" />;
 }
