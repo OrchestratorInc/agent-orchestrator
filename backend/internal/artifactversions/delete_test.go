@@ -1,6 +1,8 @@
 package artifactversions
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 func (h *harness) dataDir() string {
@@ -199,6 +202,35 @@ func TestDeleteDeliverablesPutsEverythingBackWhenAMoveFails(t *testing.T) {
 		if !h.exists(rel) || len(h.versions(rel)) != 1 || h.row(rel).RegisteredAt == nil {
 			t.Errorf("%s, its version or its registration is gone after a failed delete", rel)
 		}
+	}
+}
+
+type failingArtifactDeletes struct{ *sqlite.Store }
+
+func (failingArtifactDeletes) DeleteSessionArtifactsWithVersions(context.Context, domain.SessionID, []string) ([]string, error) {
+	return nil, errors.New("database is locked")
+}
+
+func TestDeleteDeliverablesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) {
+	h := newHarness(t)
+	h.write("a.html", "a")
+	h.write("b.html", "b")
+	h.tick()
+	h.tick()
+	h.register("a.html")
+	h.register("b.html")
+
+	if err := New(failingArtifactDeletes{h.store}, h.dataDir(), nil).DeleteDeliverables(h.ctx, h.sess); err == nil {
+		t.Fatal("DeleteDeliverables succeeded, want the database error")
+	}
+
+	for _, rel := range []string{"a.html", "b.html"} {
+		if !h.exists(rel) || len(h.versions(rel)) != 1 || h.row(rel).RegisteredAt == nil {
+			t.Errorf("%s, its version or its registration is gone after a failed delete", rel)
+		}
+	}
+	if trash, _ := os.ReadDir(filepath.Join(h.dataDir(), trashDir)); len(trash) != 0 {
+		t.Fatalf("trash entries = %v, want none left for a later delete to empty", trash)
 	}
 }
 
