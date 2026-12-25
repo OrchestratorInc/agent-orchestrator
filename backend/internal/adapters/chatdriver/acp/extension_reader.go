@@ -9,9 +9,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-const maxACPFrameSize = 10 * 1024 * 1024
+// Claude reads PDFs up to 20 MB, and its adapter sends each one twice in base64.
+const maxACPFrameSize = 64 << 20
 
-var errACPFrameTooLarge = errors.New("ACP frame exceeds 10 MiB limit")
+var errACPFrameTooLarge = errors.New("ACP frame exceeds 64 MiB limit")
 
 // extensionMethodReader aliases explicitly configured legacy method names into
 // ACP's underscore extension namespace. The SDK owns JSON-RPC requests and
@@ -77,6 +78,18 @@ func (r *extensionMethodReader) readFrame() ([]byte, error) {
 			return frame, err
 		}
 	}
+}
+
+// withoutFileData empties strings that hold a file in base64, which has no quotes,
+// backslashes, spaces or commas. AO never shows them, and decoding them is costly.
+func withoutFileData(frame []byte) []byte {
+	parts := bytes.Split(frame, []byte(`"`))
+	for i, part := range parts {
+		if len(part) > 1<<20 && !bytes.ContainsAny(part, `\ ,`) {
+			parts[i] = nil
+		}
+	}
+	return bytes.Join(parts, []byte(`"`))
 }
 
 func (r *extensionMethodReader) rewrite(line []byte) []byte {

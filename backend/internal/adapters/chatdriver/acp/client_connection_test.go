@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -203,6 +204,26 @@ func TestExtensionMethodReaderRejectsOversizedFrames(t *testing.T) {
 				t.Fatalf("ReadAll returned %d bytes from rejected frame", len(output))
 			}
 		})
+	}
+}
+
+func TestUpdateHoldingALargeFileKeepsTheConversationOpen(t *testing.T) {
+	file := strings.Repeat("QUJD", 7<<20)
+	source := strings.NewReader(`{"jsonrpc":"2.0","method":"session/update","params":{"content":"` + file + `","rawOutput":"` + file + `","status":"completed"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"text":"the answer"}}
+`)
+	transport, _, rest := newLegacyACPTransport(nil)
+	var updates []string
+	go transport.forward(source, func(_ string, params json.RawMessage) bool {
+		updates = append(updates, string(params))
+		return true
+	})
+	if _, err := io.ReadAll(rest); err != nil {
+		t.Fatalf("connection closed with %v", err)
+	}
+	want := []string{`{"content":"","rawOutput":"","status":"completed"}`, `{"text":"the answer"}`}
+	if !slices.Equal(updates, want) {
+		t.Fatalf("got %d updates, want the shortened tool result and the answer", len(updates))
 	}
 }
 

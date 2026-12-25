@@ -106,6 +106,9 @@ func (t *legacyACPTransport) forward(source io.Reader, notification func(string,
 	defer func() { _ = t.output.Close() }()
 	for {
 		line, err := reader.readFrame()
+		if len(line) > 10<<20 {
+			line = withoutFileData(line)
+		}
 		if len(line) > 0 && !t.intercept(line, notification) {
 			if _, writeErr := t.output.Write(line); writeErr != nil {
 				_ = t.output.CloseWithError(writeErr)
