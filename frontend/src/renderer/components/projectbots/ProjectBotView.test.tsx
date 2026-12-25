@@ -7,10 +7,13 @@ const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
 	ensureEnabled: vi.fn(),
 	state: {
 		workspace: undefined as object | undefined,
-		ensure: { data: undefined as object | undefined, error: null as object | null },
+		ensure: { data: undefined as object | undefined, error: null as object | null, isFetching: false },
 		agents: [] as string[],
 		hosts: [] as object[],
 		cloudLoading: false,
+		// The place the orchestrator runs on, when that is another project than the page's.
+		home: undefined as object | undefined,
+		settling: false,
 	},
 	navigate: vi.fn(),
 	setBot: vi.fn(),
@@ -27,12 +30,18 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
 	useRemoteHostWorkspacesQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
 }));
+vi.mock("../../hooks/useOrchestratorPlaces", () => ({
+	useOrchestratorHome: (project?: { sessions: object[] }) => ({ home: state.home ?? project, sessions: project?.sessions, settling: state.settling }),
+}));
+vi.mock("../../hooks/useRunsOn", () => ({ useRunsOn: () => undefined }));
+vi.mock("../CombineOrchestrators", () => ({ CombineOffer: () => null }));
 vi.mock("../../hooks/useProjectBot", async (importOriginal) => ({
 	orchestratorTargetKey: (await importOriginal<typeof import("../../hooks/useProjectBot")>()).orchestratorTargetKey,
 	useEnsureChatOrchestrator: (_id: string, _target: object, enabled: boolean) => {
 		ensureEnabled(enabled);
 		return { ...state.ensure, refetch };
 	},
+	useForgetEnsuredChats: () => undefined,
 	useSetOrchestratorIdentity: () => ({ mutate: setBot, isPending: false, error: null }),
 	useProjectRepos: () => ({ data: [] }),
 }));
@@ -66,9 +75,43 @@ describe("ProjectBotView", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: bot };
-		state.ensure = { data: undefined, error: null };
+		state.ensure = { data: undefined, error: null, isFetching: false };
 		state.hosts = [];
 		state.cloudLoading = false;
+		state.home = undefined;
+		state.settling = false;
+	});
+
+	it("goes to the place the orchestrator runs on, and never starts a second one here", () => {
+		state.workspace = { ...state.workspace, identity: { ...bot, setUp: false } };
+		state.home = { id: "ao-cloud", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", sessions: [], identity: bot };
+		show();
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "ao-cloud" }, search: {}, replace: true });
+		expect(ensureEnabled).not.toHaveBeenCalledWith(true);
+		expect(setBot).not.toHaveBeenCalled();
+	});
+
+	it("goes to a remote host's page with its host", () => {
+		state.home = { id: "ao-far", name: "ao", path: "/code/ao", hostId: "h1", sessions: [], identity: bot };
+		show();
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "ao-far" }, search: { host: "h1" }, replace: true });
+	});
+
+	it("stays, and starts nothing, until it knows where the orchestrator runs", () => {
+		state.workspace = { ...state.workspace, identity: { ...bot, setUp: false } };
+		state.settling = true;
+		show();
+		expect(navigate).not.toHaveBeenCalled();
+		expect(ensureEnabled).not.toHaveBeenCalledWith(true);
+		expect(setBot).not.toHaveBeenCalled();
+	});
+
+	it("stays on the page of the place itself, though each list has its own copy of a project", () => {
+		state.workspace = { ...state.workspace, identity: { ...bot, setUp: false } };
+		state.home = { ...state.workspace };
+		show();
+		expect(navigate).not.toHaveBeenCalled();
+		expect(ensureEnabled).toHaveBeenCalledWith(true);
 	});
 
 	it("is still loading a project not found while the Cloud projects are read", () => {
@@ -97,6 +140,15 @@ describe("ProjectBotView", () => {
 		show();
 		expect(screen.getByText("chat ao-orchestrator-1")).toBeInTheDocument();
 		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("says it runs in Cloud only once that is asked again, as it may just have come back", () => {
+		state.ensure = { data: { state: "elsewhere" }, error: null, isFetching: true };
+		const { rerender } = show();
+		expect(screen.queryByText(/runs in Cloud/)).toBeNull();
+		state.ensure.isFetching = false;
+		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(screen.getByText("Ops runs in Cloud. Sign in to Orchestrator Cloud to open it.")).toBeInTheDocument();
 	});
 
 	it("shows why the switch failed with a retry, never a terminal", async () => {
@@ -160,7 +212,7 @@ describe("ProjectBotView after ready", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		state.hosts = [];
-		state.ensure = { data: { state: "ready", session: { id: "ao-1" } }, error: null };
+		state.ensure = { data: { state: "ready", session: { id: "ao-1" } }, error: null, isFetching: false };
 	});
 
 	it("asks again when another window ends the orchestrator it shows", () => {
@@ -172,6 +224,17 @@ describe("ProjectBotView after ready", () => {
 		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
 		expect(refetch).toHaveBeenCalledTimes(1);
 	});
+
+	it("starts none in the place the orchestrator just left", () => {
+		const orchestrator = { id: "ao-1", kind: "orchestrator", mode: "chat", isTerminated: false };
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [orchestrator], identity: bot };
+		const { rerender } = show();
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ ...orchestrator, isTerminated: true }], identity: bot };
+		state.home = { id: "ao-cloud", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", sessions: [], identity: bot };
+		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(navigate).toHaveBeenCalledTimes(1);
+		expect(refetch).not.toHaveBeenCalled();
+	});
 });
 
 describe("ProjectBotView for a guest of a project shared from another organization", () => {
@@ -179,7 +242,7 @@ describe("ProjectBotView for a guest of a project shared from another organizati
 
 	beforeEach(() => {
 		vi.clearAllMocks();
-		state.ensure = { data: undefined, error: null };
+		state.ensure = { data: undefined, error: null, isFetching: false };
 	});
 
 	it("joins the running orchestrator without starting it or asking to set it up", () => {

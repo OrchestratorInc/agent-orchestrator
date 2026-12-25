@@ -11,7 +11,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
@@ -75,6 +78,48 @@ func (c *MobileController) IssueAccountToken(w http.ResponseWriter, r *http.Requ
 	}
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "REMOTE_HOST_ACCOUNT_TOKEN", "connection password required", nil)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	envelope.WriteJSON(w, http.StatusOK, result)
+}
+
+// ConnectProjectsRequest names the AO account that keeps this computer's
+// linked projects in step.
+type ConnectProjectsRequest struct {
+	AccountID string `json:"accountId" minLength:"1" maxLength:"256"`
+}
+
+// ConnectProjectsResponse is what the account lists this computer with.
+type ConnectProjectsResponse struct {
+	HostID       string `json:"hostId"`
+	Token        string `json:"token"`
+	HostKey      string `json:"hostKey" description:"The computer's Ed25519 public key, unpadded base64url."`
+	RemoteAccess bool   `json:"remoteAccess" description:"Remote access is on. When it is off, list the computer with syncOnly."`
+}
+
+// ConnectProjects handles POST /api/v1/linked-projects/connect. It hands out a
+// credential, so only the person on this computer may call it.
+func (c *MobileController) ConnectProjects(w http.ResponseWriter, r *http.Request) {
+	bridge, ok := c.Bridge.(interface {
+		ConnectProjects(accountID string) (ConnectProjectsResponse, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/linked-projects/connect")
+		return
+	}
+	if access.CallerFrom(r.Context()).Kind != access.CallerUser {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "PERSON_REQUIRED", "Only the person using this computer can connect it to their account.", nil)
+		return
+	}
+	var in ConnectProjectsRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeInvalidJSON(w, r)
+		return
+	}
+	result, err := bridge.ConnectProjects(in.AccountID)
+	if err != nil {
+		envelope.WriteError(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -538,6 +583,7 @@ func (b *BridgeService) Status() MobileStatusResponse {
 		AccountLinked:       st.AccountTokenHash != "",
 		AccountLinkRefused:  b.accountLinkRefused(st.AccountTokenHash),
 		AccountOwner:        accountOwner(st),
+		ProjectSync:         st.ProjectSync && st.AccountTokenHash != "",
 		LoopbackOnly:        st.LoopbackOnly,
 		NoPublicTunnel:      st.NoPublicTunnel,
 		UseTailscale:        st.UseTailscale,
@@ -1012,7 +1058,7 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 		accountToken = ""
 		accountTokenOwner = ""
 	}
-	nextSt := mobilebridge.State{Enabled: true, Password: pw, LastPort: port, RetiredPasswordHash: retired, AccountTokenHash: accountTokenHash, AccountToken: accountToken, AccountTokenOwner: accountTokenOwner, RequireDeviceCredentials: prevSt.RequireDeviceCredentials, SecurePairing: prevSt.SecurePairing, ServeCleanupPending: prevSt.ServeCleanupPending, ServePort: prevSt.ServePort, KeepAwake: prevSt.KeepAwake, KeepAwakeLid: prevSt.KeepAwakeLid, BrowserRemoteAccess: prevSt.BrowserRemoteAccess, NoPublicTunnel: noPublicTunnel || prevSt.UseTailscale, UseTailscale: prevSt.UseTailscale, LoopbackOnly: loopbackOnly}
+	nextSt := mobilebridge.State{Enabled: true, Password: pw, LastPort: port, RetiredPasswordHash: retired, AccountTokenHash: accountTokenHash, AccountToken: accountToken, AccountTokenOwner: accountTokenOwner, ProjectSync: prevSt.ProjectSync, RequireDeviceCredentials: prevSt.RequireDeviceCredentials, SecurePairing: prevSt.SecurePairing, ServeCleanupPending: prevSt.ServeCleanupPending, ServePort: prevSt.ServePort, KeepAwake: prevSt.KeepAwake, KeepAwakeLid: prevSt.KeepAwakeLid, BrowserRemoteAccess: prevSt.BrowserRemoteAccess, NoPublicTunnel: noPublicTunnel || prevSt.UseTailscale, UseTailscale: prevSt.UseTailscale, LoopbackOnly: loopbackOnly}
 	if err := mobilebridge.Save(b.ConfigPath, nextSt); err != nil {
 		// Persist failed after the listener came up. A running listener still
 		// serves the old hash; a fresh enable must tear the listener back down.
@@ -1032,10 +1078,12 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 	if wasRunning {
 		b.LAN.SetPasswordHash(nextHash)
 	}
-	if accountTokenHash != prevSt.AccountTokenHash {
+	if accountTokenHash != prevSt.AccountTokenHash || !wasRunning {
 		if setter, ok := b.LAN.(interface{ SetAccountTokenHash(string) }); ok {
 			setter.SetAccountTokenHash(accountTokenHash)
 		}
+	}
+	if accountTokenHash != prevSt.AccountTokenHash {
 		b.nudgeTunnel() // the new password revoked the account link
 	}
 	// Re-point the proxy at the port Start actually bound. This runs on every
@@ -1182,6 +1230,12 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 		mobilebridge.PasswordMatches(state.AccountTokenHash, state.AccountToken) {
 		return RemoteHostAccountTokenResponse{HostID: b.HostID, Token: state.AccountToken, HostKey: b.hostPublicKey()}, nil
 	}
+	return b.newAccountTokenLocked(state, accountID)
+}
+
+// newAccountTokenLocked replaces the account token and saves state with it. The
+// caller owns transitionMu.
+func (b *BridgeService) newAccountTokenLocked(state mobilebridge.State, accountID string) (RemoteHostAccountTokenResponse, error) {
 	setter, ok := b.LAN.(interface{ SetAccountTokenHash(string) })
 	if !ok {
 		return RemoteHostAccountTokenResponse{}, errors.New("account pairing is unavailable")
@@ -1204,6 +1258,45 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 	// Cloud's refusal as a link on its way and keeps serving.
 	b.nudgeTunnel()
 	return RemoteHostAccountTokenResponse{HostID: b.HostID, Token: token, HostKey: b.hostPublicKey()}, nil
+}
+
+// ConnectProjects gives the account the credential this computer keeps its
+// linked projects in step with, whether or not remote access is on. It starts
+// no listener and no tunnel. A token that no account is named for counts as
+// this account's; one of another account is never replaced.
+func (b *BridgeService) ConnectProjects(accountID string) (ConnectProjectsResponse, error) {
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" || len(accountID) > 256 {
+		return ConnectProjectsResponse{}, apierr.Invalid("ACCOUNT_REQUIRED", "accountId is required", nil)
+	}
+	b.transitionMu.Lock()
+	defer b.transitionMu.Unlock()
+	state, err := mobilebridge.Load(b.ConfigPath)
+	if err != nil {
+		return ConnectProjectsResponse{}, err
+	}
+	if state.AccountTokenHash != "" && state.AccountTokenOwner != "" && state.AccountTokenOwner != accountID {
+		return ConnectProjectsResponse{}, apierr.Conflict("HELD_BY_OTHER_ACCOUNT",
+			"This computer is connected to another account. Sign it out of that account first.", nil)
+	}
+	hostKey, err := mobilebridge.HostPublicKey(b.ConfigPath)
+	if err != nil {
+		return ConnectProjectsResponse{}, err
+	}
+	issued := RemoteHostAccountTokenResponse{HostID: b.HostID, Token: state.AccountToken}
+	wanted := state
+	wanted.ProjectSync, wanted.AccountTokenOwner = true, accountID
+	switch {
+	case state.AccountToken == "" || !mobilebridge.PasswordMatches(state.AccountTokenHash, state.AccountToken):
+		if issued, err = b.newAccountTokenLocked(wanted, accountID); err != nil {
+			return ConnectProjectsResponse{}, err
+		}
+	case wanted != state:
+		if err := mobilebridge.Save(b.ConfigPath, wanted); err != nil {
+			return ConnectProjectsResponse{}, err
+		}
+	}
+	return ConnectProjectsResponse{HostID: issued.HostID, Token: issued.Token, HostKey: hostKey, RemoteAccess: state.Enabled}, nil
 }
 
 var (
@@ -1345,10 +1438,10 @@ func (b *BridgeService) UnlinkAccount() error {
 	if err != nil {
 		return err
 	}
-	if st.AccountTokenHash == "" {
+	if st.AccountTokenHash == "" && !st.ProjectSync {
 		return nil
 	}
-	st.AccountTokenHash, st.AccountToken, st.AccountTokenOwner = "", "", ""
+	st.AccountTokenHash, st.AccountToken, st.AccountTokenOwner, st.ProjectSync = "", "", "", false
 	if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
 		return err
 	}

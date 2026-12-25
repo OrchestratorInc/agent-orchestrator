@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readBotSetup, resetBotSetupCache } from "../../lib/bot-setup";
@@ -27,6 +27,7 @@ vi.mock("../SessionInspectorRail", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../SessionInspectorRail")>()),
 	SessionInspectorRail: () => null,
 }));
+vi.mock("../CloudSessionStartupError", () => ({ CloudSessionStartupError: ({ sessionId, problem }: { sessionId: string; problem: { message: string } }) => <p role="alert">{sessionId}: {problem.message}</p> }));
 vi.mock("./BotInspector", () => ({ useBotInspector: () => ({ enabled: false }) }));
 vi.mock("./BotPanel", () => ({ BotPanel: () => null }));
 vi.mock("./BotChatReader", () => ({
@@ -68,6 +69,18 @@ describe("BotChatSurface", () => {
 
 	it("asks a new orchestrator's setup inside its chat", () => {
 		expect(show()).toContainElement(screen.getByTestId("setup"));
+	});
+
+	// After its move here an orchestrator's new session has no message yet, and its page may still be reading its repos.
+	it("never sets up an orchestrator whose repos are not read yet", () => {
+		const page = (bot: Partial<BotView>) => <BotChatSurface bot={{ ...orchestrator, ...bot }} panelOpen={false} onPanelOpenChange={vi.fn()} />;
+		const { rerender } = render(page({ reposUnread: "loading" }));
+		expect(screen.queryByTestId("chat")).not.toBeInTheDocument();
+		rerender(page({ repos: [{ id: "web", name: "web", path: "/web", fixed: true }] }));
+		expect(screen.getByTestId("chat")).toBeEmptyDOMElement();
+		rerender(page({ reposUnread: "failed" }));
+		expect(screen.getByTestId("chat")).toBeEmptyDOMElement();
+		expect(readBotSetup("p1")).toBeUndefined();
 	});
 
 	it("leaves the opening of a chat made in the onboarding on this computer to the orchestrator itself", () => {
@@ -167,6 +180,22 @@ describe("BotChatSurface", () => {
 		rerender(page("home-3"));
 		expect(screen.getByText("Setting up Web")).toBeInTheDocument();
 		vi.useRealTimers();
+	});
+
+	it("says why a Cloud orchestrator's machine did not start, as a session's page does", () => {
+		state.cloud = { orgId: "org-1", orchestratorV2: true, desiredState: "running", runtimeState: "terminated", startupError: { code: "workspace_not_ready", message: "The sandbox did not become ready.", at: "2026-12-25T03:50:32Z" } };
+		show({ page: true, done: true });
+		expect(screen.getByRole("alert")).toHaveTextContent("home-1: The sandbox did not become ready.");
+	});
+
+	it("leaves a failed checkout to the chat, and a start that AO still repeats to its loader", () => {
+		state.cloud = { orgId: "org-1", orchestratorV2: true, desiredState: "running", runtimeState: "running", startupError: { code: "repository_checkout_failed", message: "git said no", at: "2026-12-25T03:50:32Z" } };
+		show({ page: true, done: true });
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		cleanup();
+		state.cloud = { orgId: "org-1", orchestratorV2: true, desiredState: "running", runtimeState: "provisioning", startupError: { code: "workspace_not_ready", message: "The sandbox did not become ready.", at: "2026-12-25T03:50:32Z" } };
+		show({ page: true, done: true });
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
 	it("does not cover a start that failed", () => {

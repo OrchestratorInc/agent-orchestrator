@@ -1627,6 +1627,16 @@ describe("messages an outside tool relayed", () => {
 		expect(slash!.querySelector("img")).toBeNull();
 	});
 
+	it("names a session of another place once", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, '[from orchestrator 5f1c on Cloud, "Checkout"] Ship [it].'), senderDisplayName: "Checkout" },
+			reply("t1", 2, "Shipped."),
+		], vi.fn(), [], "worker");
+
+		expect(screen.getByTestId("agent-message")).toHaveTextContent(/^Checkout(?!.*(?:Checkout|from)).*Ship \[it\]\.$/);
+		expect(screen.queryByText(/5f1c/)).not.toBeInTheDocument();
+	});
+
 	it("names the automation behind a run's prompt, whether it opened the session or resumed it", () => {
 		renderOrchestrator([
 			{ ...automation("t1", 1, ask), origin: "human", senderDisplayName: "Nightly triage", clientMessageId: "automation-run-1" },
@@ -1924,6 +1934,24 @@ describe("Orchestrator V2 chat", () => {
 		], bubbles);
 		expect(screen.getByText("Seconds fix is up for review.")).toBeInTheDocument();
 		expect(screen.queryByText(/The seconds fix is ready for review/)).not.toBeInTheDocument();
+	});
+
+	it.each([[true, 0], [false, 1]])("says nothing of where an orchestrator's earlier turns come from (bubbles %s)", (bubbles, notes) => {
+		const all: ConversationItem[] = [human("t1", 1, "Remember the word."), reply("t1", 1, "I will.")];
+		const recovered = snapshot(all);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<BubbleReplies.Provider value={bubbles}>
+						<ChatWorkspace snapshot={{ ...recovered, turns: recovered.turns.map((turn) => ({ ...turn, state: "recovered" as const })) }} sessionRole="orchestrator" />
+					</BubbleReplies.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		expect(screen.getByText("I will.")).toBeInTheDocument();
+		expect(screen.queryAllByText("This turn was recovered from an earlier session")).toHaveLength(notes);
 	});
 
 	it("draws the link of a tell that an older daemon cut inside it", () => {

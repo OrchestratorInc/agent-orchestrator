@@ -1,9 +1,9 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudMeQueryKey } from "../lib/cloud-offering";
-import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject } from "./useProjectBot";
+import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject, useEnsureChatOrchestrator, useForgetEnsuredChats } from "./useProjectBot";
 
 const { postMock, getMock, deleteMock, hostPost } = vi.hoisted(() => ({ postMock: vi.fn(), deleteMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn() }));
 
@@ -208,4 +208,25 @@ it("adds one at a time again once a retry removes the Cloud orchestrator's only 
 	await vi.waitFor(() => expect([...pending.keys()]).toEqual(["b", "c"]));
 	pending.get("c")!();
 	await added;
+});
+
+describe("useForgetEnsuredChats", () => {
+	const client = new QueryClient();
+	const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
+
+	it("asks a place again once the orchestrator comes back, instead of showing the one that left", async () => {
+		postMock.mockReset().mockResolvedValueOnce({ data: { state: "ready", session: { id: "before" } } });
+		const { result, rerender } = renderHook(({ away }: { away: boolean }) => {
+			useForgetEnsuredChats(away ? [{ projectId: "here", target: {} }] : []);
+			return useEnsureChatOrchestrator(away ? "" : "here");
+		}, { wrapper, initialProps: { away: false } });
+		await waitFor(() => expect(result.current.data?.session?.id).toBe("before"));
+		rerender({ away: true });
+		let answer = (_: object) => {};
+		postMock.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+		rerender({ away: false });
+		expect(result.current.data).toBeUndefined();
+		await act(async () => answer({ data: { state: "ready", session: { id: "after" } } }));
+		await waitFor(() => expect(result.current.data?.session?.id).toBe("after"));
+	});
 });

@@ -99,6 +99,8 @@ type fixture struct {
 	origin  domain.SessionID
 	target  domain.SessionID
 	now     time.Time
+	// elsewhere are the projects whose orchestrator another place runs.
+	elsewhere []domain.ProjectID
 }
 
 func must(t *testing.T, err error) {
@@ -143,6 +145,9 @@ func (f *fixture) newService(deliveryTimeout time.Duration) *botmention.Service 
 	return botmention.New(botmention.Deps{
 		Store: f.store, Chat: f.chat, Now: func() time.Time { return f.now }, DeliveryTimeout: deliveryTimeout,
 		Mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 },
+		Elsewhere: func(_ context.Context, id domain.ProjectID) (bool, error) {
+			return slices.Contains(f.elsewhere, id), nil
+		},
 	})
 }
 
@@ -287,6 +292,35 @@ func TestUnreachableBotRefusesTheWholeMessage(t *testing.T) {
 	project.Config.Paused = true
 	must(t, f.store.UpsertProject(ctx, project))
 	refused(botmention.Mention{ProjectID: "web"}, "Bo is paused")
+}
+
+// "Open its chat to start it" would never help with one that another place runs.
+func TestAMentionSaysWhenTheOrchestratorRunsElsewhere(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	prepare := func() string {
+		t.Helper()
+		_, err := f.service.Prepare(ctx, f.origin, "m1", []botmention.Mention{{ProjectID: "web", Name: "Bo"}})
+		if err == nil {
+			return ""
+		}
+		return err.Error()
+	}
+	f.elsewhere = []domain.ProjectID{"web"}
+	if got := prepare(); got != "" {
+		t.Fatalf("one that runs here is refused: %s", got)
+	}
+	target, _, err := f.store.GetSession(ctx, f.target)
+	must(t, err)
+	target.IsTerminated = true
+	must(t, f.store.UpdateSession(ctx, target))
+	if got := prepare(); !strings.Contains(got, "Bo doesn't run on this computer now") {
+		t.Fatalf("one that moved: %q", got)
+	}
+	f.elsewhere = nil
+	if got := prepare(); !strings.Contains(got, "Open its chat to start it") {
+		t.Fatalf("one that ended here: %q", got)
+	}
 }
 
 func TestALateDeliveryIsStillAnswered(t *testing.T) {

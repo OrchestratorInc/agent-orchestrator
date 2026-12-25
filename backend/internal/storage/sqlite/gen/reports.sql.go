@@ -508,7 +508,7 @@ func (q *Queries) DeferReportBatch(ctx context.Context, arg DeferReportBatchPara
 
 const deleteReportsByIDs = `-- name: DeleteReportsByIDs :execrows
 DELETE FROM reports
-WHERE delivery_state = 'acknowledged' AND id IN (/*SLICE:ids*/?)
+WHERE (delivery_state = 'acknowledged' OR (delivery_state = 'abandoned' AND target_session_id = '')) AND id IN (/*SLICE:ids*/?)
 `
 
 func (q *Queries) DeleteReportsByIDs(ctx context.Context, ids []string) (int64, error) {
@@ -1334,7 +1334,8 @@ func (q *Queries) ListReportsBySession(ctx context.Context, sessionID string) ([
 
 const listRetainableReportIDs = `-- name: ListRetainableReportIDs :many
 SELECT id FROM reports
-WHERE project_id = ?1 AND created_at < ?2 AND delivery_state = 'acknowledged'
+WHERE project_id = ?1 AND created_at < ?2
+  AND (delivery_state = 'acknowledged' OR (delivery_state = 'abandoned' AND target_session_id = ''))
 ORDER BY created_at, id
 LIMIT ?3
 `
@@ -1345,6 +1346,7 @@ type ListRetainableReportIDsParams struct {
 	RowLimit  int64
 }
 
+// Delivered reports, and those left to an orchestrator in another place.
 func (q *Queries) ListRetainableReportIDs(ctx context.Context, arg ListRetainableReportIDsParams) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listRetainableReportIDs, arg.ProjectID, arg.Cutoff, arg.RowLimit)
 	if err != nil {

@@ -1,9 +1,11 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
-import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
+import { useOrchestratorHome } from "../../hooks/useOrchestratorPlaces";
+import { useRunsOn } from "../../hooks/useRunsOn";
+import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useForgetEnsuredChats, useProjectRepos, useSetOrchestratorIdentity, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
 import { useProviderConnections } from "../../hooks/useProviderConnections";
 import { useRemoteHosts } from "../../hooks/useRemoteHosts";
 import { useCloudWorkspacesLoading, useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -13,12 +15,16 @@ import { PLAN_LIMIT_CODES } from "../../lib/cloud-error-copy";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { useUiStore } from "../../stores/ui-store";
-import { newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
+import { newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
+import { placeOf, RUNS_ON_CLOUD } from "../../lib/runs-on";
+import { CombineOffer } from "../CombineOrchestrators";
+import { useMoveSignIn } from "../MoveCloudAccess";
 import { BotMascot } from "../bots/BotMascot";
-import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
+import { BotOpsProvider, type BotView, projectBotView, useProjectBotOps } from "../bots/bot-ops";
 import { CloudMark } from "../CloudMark";
 import { Button } from "../ui/button";
+import { projectBotTarget } from "./ProjectBotsSidebar";
 
 /** Where a project's orchestrator lives: its host's daemon, this machine's, or Orchestrator Cloud. */
 export function orchestratorTargetOf(workspace: Pick<WorkspaceSummary, "kind" | "cloudOrgId"> | undefined, hostId?: string): OrchestratorTarget {
@@ -84,8 +90,16 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const target = orchestratorTargetOf(workspace, hostId);
 	// A guest can't start the orchestrator, only join the one that is running.
 	const guest = Boolean(workspace?.shared);
-	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest, mode === "v2" && workspace?.cloudOrchestratorMode === "v1");
-	useMarkOrchestratorSetUp(offline || guest ? undefined : bot, projectId, target);
+	// The orchestrator may run in another of its places: this page then goes there, and never starts a second one here.
+	const { home, sessions, left, settling } = useOrchestratorHome(workspace);
+	// By id: each reader of the projects has its own copy of the Cloud ones.
+	const elsewhere = home && (home.id !== workspace?.id || home.hostId !== workspace.hostId) ? home : undefined;
+	useEffect(() => {
+		if (elsewhere) void navigate({ ...projectBotTarget(elsewhere), replace: true });
+	}, [elsewhere, navigate]);
+	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest && !elsewhere && !settling, mode === "v2" && workspace?.cloudOrchestratorMode === "v1");
+	useForgetEnsuredChats(left?.map((place) => ({ projectId: place.id, target: orchestratorTargetOf(place, place.hostId) })) ?? []);
+	useMarkOrchestratorSetUp(offline || guest || elsewhere || settling ? undefined : bot, projectId, target);
 	const guestHomeId = guest ? newestActiveOrchestrator(workspace?.sessions.filter((session) => session.mode === "chat") ?? [])?.id ?? "" : "";
 	// Until ensure-chat answers, the orchestrator it would answer with: the newest live one, already in Chat.
 	const listedHome = target.cloudOrgId ? undefined : newestActiveOrchestrator(workspace?.sessions ?? []);
@@ -108,6 +122,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const agentConnected = connections.isSuccess && Boolean(selectCloudOrchestratorHarness(connections.data));
 	const agentMissing = Boolean(target.cloudOrgId) && !guest && startRefused && connections.isSuccess && !agentConnected;
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
+	const signIn = useMoveSignIn();
 	const agentWasMissing = useRef(false);
 	useEffect(() => {
 		agentWasMissing.current = false;
@@ -124,14 +139,15 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	}, [agentConnected, agentMissing, connections.isSuccess, projectId, refetchEnsure, startFailed]);
 	const homeWasLive = useRef({ id: "", live: false });
 	useEffect(() => {
-		if (guest) return;
+		// The place this page is leaving must not start another one.
+		if (guest || elsewhere) return;
 		const seen = homeWasLive.current;
 		if (seen.id !== homeId) homeWasLive.current = { id: homeId, live: homeStillLive };
 		else if (seen.live && !homeStillLive) {
 			homeWasLive.current = { id: homeId, live: false };
 			void refetchEnsure();
 		} else if (homeStillLive) homeWasLive.current = { id: homeId, live: true };
-	}, [guest, homeId, homeStillLive, refetchEnsure]);
+	}, [elsewhere, guest, homeId, homeStillLive, refetchEnsure]);
 	const gone = !loading && !workspace;
 	useEffect(() => {
 		if (gone) void navigate({ to: "/" });
@@ -162,6 +178,10 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		<BotNotice alert action={retry}>{apiErrorMessage(ensure.error, t("projectBots.chat.failed"))}</BotNotice>
 	) : ensure.data?.state === "failed" ? (
 		<BotNotice alert action={retry}>{ensure.data.reason || t("projectBots.chat.failed")}</BotNotice>
+	) : ensure.data?.state === "elsewhere" && !ensure.isFetching ? (
+		// It moved to Cloud, whose projects are not listed here: signed out, or another account.
+		// The answer kept from before it came back is asked again first.
+		<BotNotice action={<Button size="sm" variant="primary" loading={signIn.waiting} loadingLabel={t("cloudSuggest.signingInShort")} disabled={signIn.disabled} onClick={signIn.start}>{t("move.signInShort")}</Button>}>{t("projectBots.chat.elsewhere", { name: bot.name })}</BotNotice>
 	) : ensure.data?.state === "waiting" ? (
 		<BotNotice>{t("projectBots.chat.waiting")}</BotNotice>
 	) : (
@@ -170,8 +190,10 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const noHomeFailed = guest || Boolean(ensure.error) || ensure.data?.state === "failed";
 	return (
 		<>
+			<CombineOffer project={workspace} />
 			<ProjectOrchestrator
 				workspace={workspace}
+				sessions={sessions}
 				bot={bot}
 				target={target}
 				hostLabel={host?.label}
@@ -186,8 +208,10 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	);
 }
 
-function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, noHomeFailed, panelOpen, onPanelOpenChange }: {
+function ProjectOrchestrator({ workspace, sessions, bot, target, hostLabel, homeId, noHome, noHomeFailed, panelOpen, onPanelOpenChange }: {
 	workspace: WorkspaceSummary;
+	/** Its sessions in every place it has. */
+	sessions?: readonly WorkspaceSession[];
 	bot: OrchestratorIdentityView;
 	target: OrchestratorTarget;
 	hostLabel?: string;
@@ -198,9 +222,14 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 	onPanelOpenChange: (open: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const ops = useProjectBotOps(workspace, target, homeId || undefined, hostLabel);
-	const repos = useProjectRepos(workspace.id, target, !workspace.shared).data ?? [];
-	const view = projectBotView(workspace, bot, repos, homeId || undefined);
+	const projectOps = useProjectBotOps(workspace, target, homeId || undefined, hostLabel, { sessions });
+	const runsOn = useRunsOn(workspace.id, target.hostId);
+	const ops = useMemo(() => (runsOn && (runsOn.options.length > 1 || placeOf(runsOn.home) === RUNS_ON_CLOUD) ? { ...projectOps, runsOn } : projectOps), [projectOps, runsOn]);
+	const repos = useProjectRepos(workspace.id, target, !workspace.shared);
+	const view: BotView = {
+		...projectBotView(workspace, bot, repos.data ?? [], homeId || undefined),
+		reposUnread: repos.data ? undefined : repos.isLoading ? "loading" : repos.isError ? "failed" : undefined,
+	};
 	return (
 		<BotOpsProvider ops={ops}>
 			<BotChatSurface

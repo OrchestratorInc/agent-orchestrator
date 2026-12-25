@@ -20,7 +20,7 @@ func TestPackAndUnpackMoveAChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	root, cwd := t.TempDir(), t.TempDir()
-	id, err := Unpack(context.Background(), root, &packed, cwd)
+	id, err := Unpack(context.Background(), root, &packed, cwd, "")
 	if err != nil || id != testID {
 		t.Fatalf("Unpack = %q, %v", id, err)
 	}
@@ -65,10 +65,63 @@ func TestUnpackAppliesTheWAL(t *testing.T) {
 	}
 	_ = tw.Close()
 	root, cwd := t.TempDir(), t.TempDir()
-	if _, err := Unpack(context.Background(), root, &packed, cwd); err != nil {
+	if _, err := Unpack(context.Background(), root, &packed, cwd, ""); err != nil {
 		t.Fatal(err)
 	}
 	assertResumable(t, root, cwd, "Renamed in Cloud")
+}
+
+// An orchestrator that moves away and back has the same directory again, with
+// its chat from before it left.
+func TestUnpackReplacesAnOlderChatItBacksUp(t *testing.T) {
+	pack := func(title string) []byte {
+		source := fixture(t, t.TempDir(), t.TempDir())
+		db, err := sql.Open("sqlite", source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = db.Close() }()
+		var metaHex string
+		if err := db.QueryRow("SELECT value FROM meta WHERE key='0'").Scan(&metaHex); err != nil {
+			t.Fatal(err)
+		}
+		was, _ := hex.DecodeString(metaHex)
+		var meta map[string]any
+		if err := json.Unmarshal(was, &meta); err != nil {
+			t.Fatal(err)
+		}
+		meta["name"] = title
+		raw, _ := json.Marshal(meta)
+		if _, err := db.Exec("UPDATE meta SET value=? WHERE key='0'", hex.EncodeToString(raw)); err != nil {
+			t.Fatal(err)
+		}
+		var packed bytes.Buffer
+		if _, err := Pack(context.Background(), filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(source)))), source, &packed); err != nil {
+			t.Fatal(err)
+		}
+		return packed.Bytes()
+	}
+	root, cwd, backups := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "cursor")
+	unpack := func(title, backupDir string) error {
+		_, err := Unpack(context.Background(), root, bytes.NewReader(pack(title)), cwd, backupDir)
+		return err
+	}
+	if err := unpack("Before it left", backups); err != nil {
+		t.Fatal(err)
+	}
+	if err := unpack("After", ""); err == nil {
+		t.Fatal("replaced a chat with nowhere to keep it")
+	}
+	assertResumable(t, root, cwd, "Before it left")
+	if err := unpack("After", backups); err != nil {
+		t.Fatal(err)
+	}
+	assertResumable(t, root, cwd, "After")
+	kept, _ := filepath.Glob(filepath.Join(backups, testID+"-*", "store.db"))
+	left, _ := filepath.Glob(filepath.Join(root, ".cursor-move-*"))
+	if len(kept) != 1 || len(left) != 0 {
+		t.Fatalf("backups %v, left over %v", kept, left)
+	}
 }
 
 func assertResumable(t *testing.T, root, cwd, title string) {

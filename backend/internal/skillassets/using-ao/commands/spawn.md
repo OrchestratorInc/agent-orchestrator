@@ -38,6 +38,7 @@ ao spawn [flags]
 | `-p, --project string` | Project id to spawn the session in | Optional when `--standalone` is used; defaults to `AO_PROJECT_ID` or the current repo's registered project |
 | `--standalone` | Spawn a projectless worker session in an Orchestrator-managed directory | Disabled when `--project` is set |
 | `--prompt string` | Initial prompt for the agent | - |
+| `--runs-on string` | Where a project's worker runs: `auto`, `here` (this computer), `cloud`, or the name of another of the user's computers that has the project. See [Where the worker runs](#where-the-worker-runs) | The orchestrator's setting, else `auto` |
 | `--temporary-browser` | Start the session's browser signed out and separate from every other session; its data is cleared when the session ends. See [Which browser a worker gets](#which-browser-a-worker-gets) | The project's browser setting, otherwise the user's shared, signed-in profile |
 | `--skip-agent-check` | Skip CLI readiness warnings; the daemon still validates launch readiness | - |
 | `--tracker-provider string` | Issue tracker provider: `github` or `gitlab` | `github` |
@@ -49,6 +50,31 @@ It prints `spawned session <id> "<name>" (<status>)`; with `--json`,
 fields marked `?` are left out when empty. If the command exits with an error,
 a session may or may not exist: check `ao session ls` before spawning again, and
 follow the error's own retry advice. Pass the session id to `ao session wait`.
+
+## Where the worker runs
+
+On a computer that is connected to Orchestrator Cloud, a project's workers can
+run on this computer, in Cloud, or on another of the user's computers. They
+report to the project's orchestrator from every place. `ao spawn` then prints
+where the worker runs, and why when nobody said it; with `--json` that is
+`runsOn: {place, name, why?}`.
+
+- Pass `--runs-on` when the user says where. Without it the orchestrator's own
+  setting decides (`ao orchestrator set-config <id> --workers-run-on ...`), and
+  without a setting `auto` does: this computer, or Cloud while this computer is
+  busy and Cloud can take the worker. `auto` never picks another computer.
+- `--runs-on cloud` makes the project's place in Cloud when it has none. It
+  needs Orchestrator's GitHub App on the project's repositories, and a sign-in
+  to Orchestrator Cloud: the open Orchestrator app's, or else `ao login`.
+- Exit `5` with "Cloud has no room" means that nothing started: the user's plan
+  is full, and either they want the worker in Cloud or this computer is busy too.
+  Ask them: wait until a worker finishes, run it here anyway (`--runs-on here`),
+  or upgrade the plan. Don't choose for them.
+- `--branch`, `--base`, `--issue`, `--claim-pr`, `--account` and `--mode tui`
+  work only on this computer. `--temporary-browser` works on any of the user's
+  computers, not in Cloud; with `auto` the worker then stays on this computer.
+
+Without that connection every worker runs on this computer.
 
 Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`, `grok`, `droid`, `amp`, `agy`, `crush`, `cursor`, `qwen`, `gemini`, `copilot`, `goose`, `auggie`, `continue`, `devin`, `cline`, `kimi`, `muse`, `kiro`, `kilocode`, `vibe`, `pi`, `kimchi`, `prime-agent`, `autohand`, `omp`, `fx`, `unreal-agent`, `codewhale`, `mimo-code`, `deepseek-harness`, `openhands`, `command-code`, `mastra-code`, `docker-agent`, `minimax-code`, `memcode`, `hermes`, `stakpak`, `open-interpreter`, `tau`, `perplexity`, `freebuff`. Check `ao agent ls --refresh` for readiness on the installed build. `unreal-agent` and `docker-agent` are Chat-only.
 

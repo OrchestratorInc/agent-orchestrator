@@ -12,7 +12,7 @@ type TestBot = { id: string; repos: { name: string; path: string }[] };
 export function TestBotOps({ bot, saveRepos = async () => undefined, update = () => undefined, sessions, failed, recentRepos = [], host, children }: {
 	bot: TestBot;
 	saveRepos?: (input: { botId: string; repos: { name?: string; path: string }[] }) => Promise<unknown>;
-	update?: (input: { botId: string; name?: string; color?: string }) => void;
+	update?: (input: { botId: string; name?: string; color?: string; workersRunOn?: string }) => void;
 	sessions?: WorkspaceSession[];
 	failed?: boolean;
 	recentRepos?: BotRecentRepo[];

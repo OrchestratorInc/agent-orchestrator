@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -58,6 +59,10 @@ import { cn } from "../lib/utils";
 import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { TryCloudNudge } from "./nudges/Nudges";
+import { RunsOnPicker } from "./RunsOnPicker";
+import { useOrchestratorPlaces } from "../hooks/useOrchestratorPlaces";
+import { useRunsOn } from "../hooks/useRunsOn";
+import { holdRunsOnPick, type RunsOnGate, useRunsOnPick } from "../lib/runs-on";
 
 /**
  * New task as a chat that has no session yet. The first send creates the
@@ -113,7 +118,6 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const hostKey = hostId ?? "local";
 	const { baseUrl: remoteBase } = useHostConnection(hostId);
 	const draftId = `new-chat:${hostKey}`;
-	const developerMode = useUiStore((state) => state.developerMode);
 	const draftRevision = useUiStore((state) => state.newChatDraftRevision);
 	const draftScope = useMemo(() => newChatDraftScope(hostId), [hostId]);
 	// Drafts are kept per computer, so the typed brief follows the switch and
@@ -423,6 +427,8 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 
 	// On a New Task request, the send the composer waits on lets go and finishes in the background.
 	const liveSend = useRef<LiveSend | null>(null);
+	const runsOnGate = useRef<RunsOnGate | undefined>(undefined);
+	useEffect(holdRunsOnPick, []);
 	const send = (text: string, attachments?: FileAttachmentPayload[], clientMessageId: string = crypto.randomUUID()) => {
 		let release!: () => void;
 		const released = new Promise<void>((resolve) => { release = resolve; });
@@ -453,13 +459,21 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		useUiStore.setState((state) => ({ newChatBackgroundStarts: [...state.newChatBackgroundStarts, { id: live.id, hostKey, name: live.name }] }));
 		live.release();
 		// Once the composer has settled the released send, a fresh page takes over.
-		setTimeout(() => useUiStore.setState((state) => ({ newChatPageKey: state.newChatPageKey + 1 })), 0);
+		setTimeout(() => {
+			useRunsOnPick.setState({ key: "" }, true);
+			useUiStore.setState((state) => ({ newChatPageKey: state.newChatPageKey + 1 }));
+		}, 0);
 	};
 
 	const startTask = async (text: string, attachments: FileAttachmentPayload[] | undefined, clientMessageId: string, live: LiveSend) => {
 		const target = { ...targetRef.current };
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		live.retry = Boolean(saved);
+		// Asked now: the picker leaves the page while the task starts.
+		const asksWhenFull = Boolean(runsOnGate.current);
+		if (!saved && runsOnGate.current && !await runsOnGate.current.before()) {
+			throw new AoError("TASK_CREATE_FAILED", t("runsOn.waiting"));
+		}
 		const opening = openingAttachments(text, attachments);
 		const brief = { clientMessageId, text: opening.text, createdAt: new Date().toISOString() };
 		setEcho(brief);
@@ -491,7 +505,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
-			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
+			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments, ...(asksWhenFull ? { explainsPlanRefusal: true } : {}) });
 			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			live.inFlight = true;
 			if (live.resetRequested) detach(live);
@@ -517,6 +531,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			keepFollowUpBelowBrief();
 			const refused = Object.assign(apiErrorException(error, t("newTask.unableToStart")), { code: "TASK_CREATE_FAILED" });
 			setReportedSendError(refused.message);
+			if (asksWhenFull && error instanceof Error && "code" in error && typeof error.code === "string") useRunsOnPick.setState({ refused: error.code });
 			throw refused;
 		} finally {
 			if (live.detached) useUiStore.setState((state) => ({ newChatBackgroundStarts: state.newChatBackgroundStarts.filter((start) => start.id !== clientMessageId) }));
@@ -724,7 +739,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				composerTray={
 					<>
 						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: pagePath, search: { project, host: hostId }, replace: true })} />
-						{developerMode ? <NewChatHostPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={switchHost} /> : null}
+						<NewChatRunsOn projectId={projectId} hostId={hostId} disabled={frozen || report} gate={runsOnGate} onChange={switchHost} />
 						{hostId ? null : <MobileConnected />}
 					</>
 				}
@@ -970,8 +985,16 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 	// Scratchpads, the local one and Cloud standalone agents' projects, are not projects to pick,
 	// nor a Cloud project shared from another organization: a new task launches only in
 	// the person's own Cloud projects (useTaskLaunch).
+	const places = useOrchestratorPlaces(localWorkspaces, remoteWorkspaces);
+	// An orchestrator with several places is one entry: the place it runs on, or its first one listed here.
+	const listed = new Map(workspaces.map((workspace) => {
+		const all = places.placesOf(workspace);
+		const home = places.homeOf(workspace);
+		return [workspace.id, workspaces.includes(home) ? home : all.find((place) => workspaces.includes(place)) ?? workspace];
+	}));
+	const entryId = listed.get(projectId)?.id ?? projectId;
 	const projects = workspaces
-		.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !isScratchpadWorkspace(workspace) && !workspace.shared)
+		.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !isScratchpadWorkspace(workspace) && !workspace.shared && listed.get(workspace.id) === workspace)
 		.map((workspace) => ({ workspace, at: projectActivityAt(workspace) }))
 		.sort((left, right) => right.at - left.at)
 		.map(({ workspace }) => workspace);
@@ -992,7 +1015,7 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 		? t("standalone.sessionOption")
 		: projectId === CLOUD_STANDALONE_WORKSPACE_ID
 			? t("standalone.cloudWorkspaceName")
-			: projects.find((project) => project.id === projectId)?.name ?? t(orchestrators ? "newTask.selectOrchestrator" : "newTask.selectProject");
+			: projects.find((project) => project.id === entryId)?.name ?? t(orchestrators ? "newTask.selectOrchestrator" : "newTask.selectProject");
 	const hostLabel = hostId ? labelForHost(hostId) ?? hostId : undefined;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const projectAvatars = useProjectAvatars(projects);
@@ -1003,7 +1026,7 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 	return (
 		<SettingsOptionMenu
 			aria-label={`${t(orchestrators ? "newTask.orchestrator" : "newTask.project")}: ${selectedProjectName}`}
-			value={projectId}
+			value={entryId}
 			options={projectOptions}
 			onChange={onChange}
 			disabled={disabled}
@@ -1037,6 +1060,18 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 			)}
 		/>
 	);
+}
+
+/** Where the task runs: by place for an orchestrator whose work may run in several, else the developer's machine picker. */
+function NewChatRunsOn(props: { projectId: string; hostId?: string; disabled?: boolean; gate: RefObject<RunsOnGate | undefined>; onChange: (hostId: string | undefined, projectId: string) => void }) {
+	const { projectId, hostId, disabled, gate, onChange } = props;
+	const developerMode = useUiStore((state) => state.developerMode);
+	const choices = useRunsOn(projectId, hostId);
+	const project = choices?.options.find((option) => option.project?.id === projectId && option.project.hostId === hostId)?.project;
+	if (choices && project && choices.options.length > 1) {
+		return <RunsOnPicker choices={choices} project={project} disabled={disabled} triggerClassName={TRIGGER_CLASS} gate={gate} onGo={onChange} />;
+	}
+	return developerMode ? <NewChatHostPicker {...props} /> : null;
 }
 
 /** Picks which computer runs the task, among those with a project for this repository. */

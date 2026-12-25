@@ -123,6 +123,8 @@ func (h *HealthLoop) checkRoutineWorker(ctx context.Context, rec domain.SessionR
 		return err
 	}
 	resultDelivered := found && latest.State == domain.ReportDone && latest.DeliveryState == domain.ReportAcknowledged
+	// Its orchestrator moved to another place, which reads the result there.
+	resultLeft := found && latest.State == domain.ReportDone && latest.DeliveryState == domain.ReportAbandoned
 	if rec.IsTerminated {
 		pending, err := h.store.ListPendingReportsBySession(ctx, rec.ID)
 		if err != nil || len(pending) > 0 {
@@ -136,6 +138,10 @@ func (h *HealthLoop) checkRoutineWorker(ctx context.Context, rec domain.SessionR
 	switch {
 	case resultDelivered:
 		if t.now.Sub(latest.AcknowledgedAt) >= RoutineWorkerKeep {
+			return h.workers.Stop(ctx, rec.ID)
+		}
+	case resultLeft:
+		if t.now.Sub(latest.CreatedAt) >= RoutineWorkerKeep {
 			return h.workers.Stop(ctx, rec.ID)
 		}
 	case found && latest.State == domain.ReportDone:

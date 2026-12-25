@@ -481,6 +481,7 @@ type Manager struct {
 	chatUsageRoute      ChatUsageRouteRecorder
 	chatRouteMu         sync.Mutex
 	chatRouteSeq        map[domain.SessionID]uint64
+	linkedProjects      LinkedProjects
 	usageFlusher        UsageFlusher
 	importArchive       ImportArchiveRefresher
 	branchStates        BranchStateRecorder
@@ -1059,6 +1060,31 @@ func (m *Manager) recordChatUsageRoute(
 // UsageFlusher stores the usage AO has not read yet.
 type UsageFlusher interface {
 	Flush(ctx context.Context)
+}
+
+// LinkedProjects knows the other places of the projects that are linked with some.
+type LinkedProjects interface {
+	RunsOn(ctx context.Context, project domain.ProjectID, hostID string) bool
+	// MovedHere records the session that one which moved here still reports to.
+	MovedHere(ctx context.Context, id domain.SessionID, parent *domain.SessionRef) error
+	// OrchestratorAddress is what `ao send --session` takes to reach the
+	// orchestrator in another place that a worker here reports to, or empty.
+	OrchestratorAddress(ctx context.Context, worker domain.SessionRecord) (string, error)
+	// NewWorkers names where new workers of a project run under its setting, or
+	// is empty while its sessions can run on this computer only.
+	NewWorkers(ctx context.Context, project domain.ProjectID, runOn string) string
+}
+
+// SetLinkedProjects wires what linked projects know. Set it before request handling begins.
+func (m *Manager) SetLinkedProjects(linked LinkedProjects) {
+	m.linkedProjects = linked
+}
+
+func (m *Manager) orchestratorAddress(ctx context.Context, worker domain.SessionRecord) (string, error) {
+	if m.linkedProjects == nil {
+		return "", nil
+	}
+	return m.linkedProjects.OrchestratorAddress(ctx, worker)
 }
 
 // SetUsageFlusher completes daemon wiring before request handling begins.
@@ -1701,6 +1727,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// A V2 orchestrator never falls back to TUI: it runs in Chat or does not start.
 	modeExplicitlyRequested := cfg.RequestedMode.Valid() || m.chatOnlyOrchestrator(ctx, cfg.Kind)
 	mode := m.resolveSessionMode(ctx, cfg.Kind, cfg.RequestedMode)
+	if cfg.Transfer != nil && cfg.Transfer.NativeArchive != "" {
+		// Chat would start a new conversation. Whoever moved it switches it to
+		// Chat once it has resumed; a V2 orchestrator too.
+		mode = domain.SessionModeTUI
+	}
 	if mode == domain.SessionModeChat && m.chat != nil && cfg.AgentConfig.Permissions == "" &&
 		effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config).Permissions == "" {
 		// Auto is AO's generic default, not a provider capability. An agent
@@ -1862,6 +1893,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
+		}
+		if cfg.ReportsTo != nil && m.linkedProjects != nil {
+			// The agent's first prompt names whom it reports to.
+			if err := m.linkedProjects.MovedHere(ctx, rec.ID, cfg.ReportsTo); err != nil {
+				m.rollbackSpawnSeedRow(ctx, rec.ID)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
+			}
 		}
 	}
 	id := rec.ID
@@ -2271,6 +2309,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Transfer != nil {
 		if cfg.Transfer.NativeArchive != "" {
 			transferNativeID, err = m.placeTransferConversation(ctx, cfg.Harness, ws.Path, env, cfg.Transfer.NativeArchive)
+			if err != nil && cfg.Transfer.ConversationRequired {
+				m.logger.Warn("spawn: moved conversation cannot be resumed", "sessionID", id, "error", err)
+				m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, errors.Join(ports.ErrTransferConversation, err))
+			}
 			if err != nil {
 				m.logger.Warn("spawn: moved conversation cannot be resumed; starting from the handoff note", "sessionID", id, "error", err)
 				transferNativeID = ""
@@ -2605,9 +2648,13 @@ type startedByUserKey struct{}
 // startedByUser reports a worker the user started themselves, with New task or the CLI outside any session.
 // Anything uncertain is not, so its reports still reach the orchestrator.
 func startedByUser(ctx context.Context, cfg ports.SpawnConfig) bool {
-	return cfg.Kind == domain.KindWorker && cfg.CreatedBy == domain.SessionCreatedByUser &&
-		cfg.ParentSessionID == "" && caller.From(ctx) == "" && cfg.AutomationRunID == nil &&
-		cfg.Transfer == nil && !cfg.MovedHere
+	own := cfg.Transfer == nil
+	if cfg.MovedHere {
+		// It brings its conversation, and whose it was where it ran.
+		own = cfg.StartedByUser && cfg.ReportsTo == nil
+	}
+	return own && cfg.Kind == domain.KindWorker && cfg.CreatedBy == domain.SessionCreatedByUser &&
+		cfg.ParentSessionID == "" && caller.From(ctx) == "" && cfg.AutomationRunID == nil
 }
 
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
@@ -5213,6 +5260,9 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 	}
 	result, err = m.resumeAgentRecordWithPolicy(ctx, "resume agent", rec,
 		requireNativeHistory || (rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt != nil))
+	if err == nil {
+		m.clearStartForMessage(id)
+	}
 	if err == nil && m.chat != nil && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat &&
 		rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt != nil {
 		// A failed move to a new release kept the user's queued messages for
@@ -7155,7 +7205,13 @@ func (m *Manager) SendWithDeliveryState(ctx context.Context, id domain.SessionID
 // caller can later read whether that exact message reached the agent, was
 // queued for a sleeping session, or failed. Terminal sessions deliver as Send.
 func (m *Manager) SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, clientMessageID string) error {
-	return m.send(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock()})
+	return m.SendFrom(ctx, id, "", message, clientMessageID)
+}
+
+// SendFrom is SendWithClientMessageID for a message with a named sender that is
+// no session of this computer.
+func (m *Manager) SendFrom(ctx context.Context, id domain.SessionID, sender, message, clientMessageID string) error {
+	return m.send(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), SenderName: sender})
 }
 
 // SendAutomationPrompt delivers a run's prompt under its automation's name. One a
@@ -8551,6 +8607,13 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		}
 		starting, _ := ctx.Value(startedByUserKey{}).(bool)
 		cfg.StartedByUser = rec.StartedByUser || starting
+		elsewhere, err := m.orchestratorAddress(ctx, rec)
+		if err != nil {
+			return "", errors.Errorf("orchestrator of %s: %w", sessionID, err)
+		}
+		if elsewhere != "" {
+			cfg.OrchestratorSessionID, cfg.StartedByUser = elsewhere, false
+		}
 		rules, err := buildProjectRules(projectRulesConfig{
 			ProjectPath:    project.Path,
 			Rules:          project.Config.AgentRules,
@@ -8593,6 +8656,11 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if pointer := strings.TrimSpace(pointer); pointer != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, pointer)
+	}
+	if v2Orchestrator {
+		if places := m.workerPlacesPrompt(ctx, projectID, project); places != "" {
+			cfg.AdditionalSections = append(cfg.AdditionalSections, places)
+		}
 	}
 	if skills := m.skillIndexPrompt(ctx, sessionID, chat); skills != "" && !v2Orchestrator {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, skills)

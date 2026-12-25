@@ -97,11 +97,13 @@ func TestSpawnTransferResumesOrFallsBackToTheNote(t *testing.T) {
 		name       string
 		harness    domain.AgentHarness
 		archive    string
+		kind       domain.SessionKind
 		wantResume string
 	}{
-		{"placed", domain.HarnessClaudeCode, archive, id},
-		{"codex placed", domain.HarnessCodex, rollout, codexID},
-		{"archive missing", domain.HarnessClaudeCode, filepath.Join(t.TempDir(), "missing.tgz"), ""},
+		{"placed", domain.HarnessClaudeCode, archive, domain.KindWorker, id},
+		{"codex placed", domain.HarnessCodex, rollout, domain.KindWorker, codexID},
+		{"a V2 orchestrator's placed", domain.HarnessClaudeCode, archive, domain.KindOrchestrator, id},
+		{"archive missing", domain.HarnessClaudeCode, filepath.Join(t.TempDir(), "missing.tgz"), domain.KindWorker, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
@@ -116,8 +118,9 @@ func TestSpawnTransferResumesOrFallsBackToTheNote(t *testing.T) {
 				Lifecycle: &fakeLCM{store: st},
 				LookPath:  func(string) (string, error) { return "/bin/true", nil },
 			})
+			setOrchestratorMode(m, domain.OrchestratorModeV2)
 			rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
-				ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness,
+				ProjectID: "mer", Kind: tc.kind, Harness: tc.harness,
 				Transfer: &ports.SpawnTransfer{NativeArchive: tc.archive, FallbackPrompt: "NOTE", SystemNote: "MOVE-WIP-NOTE"},
 			})
 			if err != nil {
@@ -155,6 +158,34 @@ func TestSpawnTransferResumesOrFallsBackToTheNote(t *testing.T) {
 				t.Fatalf("recorded conversation = %q, want none", rec.Metadata.AgentSessionID)
 			}
 		})
+	}
+}
+
+// A start that needs its conversation leaves nothing behind without it.
+func TestSpawnTransferNeedsItsConversation(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	agent := &recordingAgent{}
+	m := New(Deps{
+		Runtime:   &fakeRuntime{},
+		Agents:    singleAgent{agent: nativeConfigAgent{recordingAgent: agent, dir: t.TempDir()}},
+		Workspace: &fakeWorkspace{path: t.TempDir()},
+		Store:     st,
+		Messenger: &fakeMessenger{},
+		Lifecycle: &fakeLCM{store: st},
+		LookPath:  func(string) (string, error) { return "/bin/true", nil },
+	})
+	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+		ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		Transfer: &ports.SpawnTransfer{NativeArchive: filepath.Join(t.TempDir(), "missing.tgz"), FallbackPrompt: "NOTE", ConversationRequired: true},
+	})
+	if !errors.Is(err, ports.ErrTransferConversation) || agent.launchCalls+agent.restoreCalls != 0 {
+		t.Fatalf("err = %v, %d agents started", err, agent.launchCalls+agent.restoreCalls)
+	}
+	for id, rec := range st.sessions {
+		if !rec.IsTerminated {
+			t.Errorf("session %s is left running", id)
+		}
 	}
 }
 
@@ -296,8 +327,15 @@ func TestMoveToCloudLeavesTheConversationHere(t *testing.T) {
 // A moved Claude Code conversation is not placed over a copy of the same
 // conversation already in the new worktree's project folder: that copy
 // predates the move, so the session starts from the note instead of resuming
-// it and dropping the turns taken since.
+// it and dropping the turns taken since. With a data dir to keep the copy in,
+// the moved one takes its place: an orchestrator has one folder for good, so
+// it finds its older chat there each time it comes back.
 func TestSpawnTransferDoesNotResumeAStaleCopyHere(t *testing.T) {
+	t.Run("without a place to keep it", func(t *testing.T) { spawnOverAStaleCopy(t, "") })
+	t.Run("with one", func(t *testing.T) { spawnOverAStaleCopy(t, t.TempDir()) })
+}
+
+func spawnOverAStaleCopy(t *testing.T, dataDir string) {
 	const id = "0b5a6c1e-3f2d-4c8a-9e7b-1d2c3b4a5f60"
 	inbox := filepath.Join(t.TempDir(), id+".jsonl")
 	if err := os.WriteFile(inbox, []byte(`{"type":"user","cwd":"/workspace/repository","sessionId":"`+id+`","message":{"role":"user","content":"moved"}}`+"\n"), 0o600); err != nil {
@@ -340,6 +378,7 @@ func TestSpawnTransferDoesNotResumeAStaleCopyHere(t *testing.T) {
 		Store:     st,
 		Messenger: &fakeMessenger{},
 		Lifecycle: &fakeLCM{store: st},
+		DataDir:   dataDir,
 		LookPath:  func(string) (string, error) { return "/bin/true", nil },
 	})
 	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
@@ -348,6 +387,22 @@ func TestSpawnTransferDoesNotResumeAStaleCopyHere(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if dataDir != "" {
+		if agent.restoreCalls != 1 || rec.Metadata.AgentSessionID != id {
+			t.Fatalf("restore calls %d, conversation %q; want the moved one resumed", agent.restoreCalls, rec.Metadata.AgentSessionID)
+		}
+		if data, _ := os.ReadFile(stale); !strings.Contains(string(data), `"moved"`) {
+			t.Fatalf("resumed over %s", data)
+		}
+		kept, _ := filepath.Glob(filepath.Join(dataDir, "move-backups", "claude", id+"-*", id+".jsonl"))
+		if len(kept) != 1 {
+			t.Fatalf("kept %v", kept)
+		}
+		if data, _ := os.ReadFile(kept[0]); !strings.Contains(string(data), `"stale"`) {
+			t.Fatalf("kept %s", data)
+		}
+		return
 	}
 	if agent.restoreCalls != 0 || agent.launchCalls != 1 || agent.lastLaunch.Prompt != "NOTE" {
 		t.Fatalf("restore calls %d, launch calls %d, prompt %q; want a launch from the note", agent.restoreCalls, agent.launchCalls, agent.lastLaunch.Prompt)

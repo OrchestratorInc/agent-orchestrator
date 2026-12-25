@@ -5,7 +5,7 @@ const { requestBinary, cancelBinary } = vi.hoisted(() => ({ requestBinary: vi.fn
 vi.mock("./bridge", () => ({ aoBridge: { cloudCp: { requestBinary, cancelBinary } } }));
 
 import { captureFileReference, formatCapturedFileReferences } from "../../shared/chat-file-reference";
-import { cloudAttachmentReference, cloudMessageAttachments, fetchCloudAttachment, placeCloudAttachment, splitCloudAttachmentReferences, uploadCloudAttachment, uploadTimeoutMs } from "./cloud-attachments";
+import { cloudAttachmentReference, cloudMessageAttachments, cloudTranscriptImportId, fetchCloudAttachment, placeCloudAttachment, splitCloudAttachmentReferences, uploadCloudAttachment, uploadTimeoutMs } from "./cloud-attachments";
 
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 
@@ -29,6 +29,16 @@ describe("cloud attachment references", () => {
 	it("keeps a message of only files", () => {
 		const message = `Attached files (read these files in the workspace):\n- ${cloudAttachmentReference({ id: "id-3", fileName: "a.txt" })}`;
 		expect(splitCloudAttachmentReferences(message)).toEqual({ text: "", attachmentIds: ["id-3"] });
+	});
+});
+
+describe("the import id of a moving conversation", () => {
+	it("is a UUID that stays the same for one person's conversation in an organization, and only for it", async () => {
+		const id = await cloudTranscriptImportId("org-1", "user-1", "aid-1");
+		expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/);
+		expect(await cloudTranscriptImportId("org-1", "user-1", "aid-1")).toBe(id);
+		const others = await Promise.all([["org-2", "user-1", "aid-1"], ["org-1", "user-2", "aid-1"], ["org-1", "user-1", "aid-2"]].map(([org, user, agent]) => cloudTranscriptImportId(org, user, agent)));
+		expect(new Set([id, ...others]).size).toBe(4);
 	});
 });
 

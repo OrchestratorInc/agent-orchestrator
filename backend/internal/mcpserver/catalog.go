@@ -144,7 +144,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 			return mcpToolError(errors.Errorf("%s is required", name))
 		}
 	}
-	if t.notSelf && args["sessionId"] == s.cfg.callerSession() {
+	if t.notSelf && !inOtherPlace(args) && args["sessionId"] == s.cfg.callerSession() {
 		return mcpToolError(errors.New("sessionId is this session; this tool acts on another session"))
 	}
 	if t.act && !t.ungated {
@@ -481,8 +481,15 @@ func otherSession(t catalogTool) catalogTool {
 }
 
 func onSubagents(t catalogTool) catalogTool {
-	t.ownSubagent = func(map[string]any) bool { return true }
+	t.ownSubagent = func(args map[string]any) bool { return !inOtherPlace(args) }
 	return t
+}
+
+// inOtherPlace reports a session named with the place it runs in: one here can have the same id.
+func inOtherPlace(args map[string]any) bool {
+	place, _ := args["place"].(string)
+	place = strings.TrimSpace(place)
+	return place != "" && !strings.EqualFold(place, "here")
 }
 
 func destructive(t catalogTool) catalogTool {
@@ -565,6 +572,9 @@ var catalog = []catalogTool{
 					}
 					return row
 				})
+				if n, linked := m["elsewhere"]; linked {
+					out["elsewhere"] = fmt.Sprintf("%v more run in Cloud or on the user's other computers. `ao session ls --everywhere --all` lists them; session_send reaches them.", n)
+				}
 				return out
 			}}),
 	routed("session_get", "Get a session", "Returns one session's status, activity, agent, model and branch.", false,
@@ -690,10 +700,19 @@ var catalog = []catalogTool{
 		call:     callSessionSpawn,
 	},
 	onSubagents(otherSession(routed("session_send", "Send a message to a session", "Sends a message to another session's agent. The agent reads it as its next instruction.", true,
-		map[string]any{"sessionId": otherSessionProp, "message": stringProp("The message, at most 4096 bytes.")},
+		map[string]any{
+			"sessionId": otherSessionProp, "message": stringProp("The message, at most 4096 bytes."),
+			"place": stringProp("Where the session runs, needed only when an error says that several places have this id: here, cloud, or a computer's name."),
+		},
 		[]string{"sessionId", "message"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/send",
-			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"senderSessionId": caller} }}))),
+			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"senderSessionId": caller} },
+			pick: func(m map[string]any) any {
+				if m["state"] == "waiting" {
+					m["state"] = "waiting for that computer, for up to 24 hours. It arrives once, unless that session ends or someone stops its agent first."
+				}
+				return m
+			}}))),
 	destructive(onSubagents(otherSession(routed("session_interrupt", "Interrupt a session's turn", "Stops the turn a session runs now. The session stays, and a later message starts it again.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/stop-turn"})))),

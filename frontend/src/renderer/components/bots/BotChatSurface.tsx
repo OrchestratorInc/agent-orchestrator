@@ -8,9 +8,10 @@ import { readsSessionChatHistory, useHistoryReadHold } from "../../hooks/useSwit
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
 import { OpenSessionInPanel } from "../../lib/bot-navigation";
 import { useBotSetupRecord } from "../../lib/bot-setup";
-import { cloudStartupProblem } from "../../lib/cloud-lifecycle";
+import { cloudStartupProblem, isWorkspaceFailure } from "../../lib/cloud-lifecycle";
 import { useBotChatStyle } from "../../stores/ui-store";
 import { inspectorMaxWidthCss } from "../../lib/inspector-width";
+import { CloudSessionStartupError } from "../CloudSessionStartupError";
 import { noDragStyle, PageTopbar, PageTopbarTrailingAction } from "../PageTopbar";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
@@ -101,9 +102,11 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	const readOnly = useOptionalBotOps()?.readOnly === true;
 	// A chat someone wrote to is not new, whatever its last-message read finds.
 	const writtenTo = Boolean(home?.lastUserMessageAt);
-	const isNew = !readOnly && !writtenTo && bot.repos.length === 0 && lastMessage.isSuccess && !lastMessage.data;
+	// One that moved here, or started over, has no message either: only its repos tell it apart, so they must be read.
+	const isNew = !readOnly && !writtenTo && bot.repos.length === 0 && !bot.reposUnread && lastMessage.isSuccess && !lastMessage.data;
 	const setupActive = setupRecord && !readOnly ? !setupRecord.done : isNew;
-	const setupUnknown = !setupRecord && !writtenTo && lastMessage.isPending && Boolean(homeSessionId);
+	const setupUnknown = !setupRecord && !writtenTo && Boolean(homeSessionId) &&
+		(lastMessage.isPending || (bot.reposUnread === "loading" && !lastMessage.data));
 	useEffect(() => {
 		if (setupActive && !setupRecord) setSetupRecord({});
 	}, [setupActive, setupRecord, setSetupRecord]);
@@ -128,8 +131,11 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 		);
 	}, [bot, greetsItself, setupActive, setupRecord, setSetupRecord]);
 	const hideStartup = setupActive || (!greetsItself && lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
+	const startupProblem = cloudStartupProblem(home);
+	// As on a session's page: why its machine did not start, with Retry. The chat itself says it of a checkout or Setup.
+	const startupFailure = startupProblem?.phase === "failed" && home?.isTerminated !== true && !isWorkspaceFailure(startupProblem) ? startupProblem : undefined;
 	const startFailed = noHomeFailed || homeMissing || home?.provisionState === "failed" || home?.isTerminated === true ||
-		Boolean(home?.cloud && ((home.cloud.desiredState ?? "running") !== "running" || ["failed", "unavailable"].includes(cloudStartupProblem(home)?.phase ?? "")));
+		Boolean(home?.cloud && ((home.cloud.desiredState ?? "running") !== "running" || ["failed", "unavailable"].includes(startupProblem?.phase ?? "")));
 	const settingUp = Boolean(setupRecord?.starting) && greetsItself && !readOnly && !startFailed;
 	const finishSettingUp = useCallback(() => {
 		if (setupRecord?.starting) setSetupRecord({ ...setupRecord, starting: false });
@@ -217,6 +223,9 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 							<div className="absolute inset-0 z-chrome bg-background">
 								<BotSettingUp bot={bot} />
 							</div>
+						) : null}
+						{startupFailure && home?.cloud ? (
+							<CloudSessionStartupError coderWorkspaceUrl={home.cloud.coderWorkspaceUrl} compute={home.cloud.compute} startupError={home.cloud.startupError} orgId={home.cloud.orgId} problem={startupFailure} sessionId={home.id} />
 						) : null}
 					</div>
 				</div>

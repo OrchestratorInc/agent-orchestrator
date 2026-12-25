@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
@@ -207,6 +208,77 @@ func TestIssueAccountTokenReusesCredentialForSameAccount(t *testing.T) {
 	}
 	if got, err := bridge.IssueAccountToken(third.Token, "user-b"); err != nil || got.Token != third.Token {
 		t.Fatalf("current token retry = %+v, %v; want current credential", got, err)
+	}
+}
+
+// Project sync needs the account's credential and nothing that lets others in.
+func TestConnectProjectsOpensNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mobile", "config.json")
+	lan := &fakeLAN{}
+	bridge := &BridgeService{LAN: lan, ConfigPath: path, HostID: "h_test", DefaultPort: 3011}
+	first, err := bridge.ConnectProjects(" user-a ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, err := mobilebridge.HostPublicKey(path); err != nil || first.HostKey != want || first.HostID != "h_test" || len(first.Token) != 64 || first.RemoteAccess {
+		t.Fatalf("connected = %+v (%v)", first, err)
+	}
+	if status := bridge.Status(); lan.running || status.Enabled || !status.ProjectSync {
+		t.Fatalf("listener running %v, status %+v", lan.running, status)
+	}
+	same := func(when string, remote bool) {
+		t.Helper()
+		again, err := bridge.ConnectProjects("user-a")
+		if err != nil || again.Token != first.Token || again.RemoteAccess != remote {
+			t.Fatalf("%s: %+v, %v", when, again, err)
+		}
+		if state, err := mobilebridge.Load(path); err != nil || !state.ProjectSync || state.AccountTokenOwner != "user-a" || state.Enabled != remote {
+			t.Fatalf("%s: %+v, %v", when, state, err)
+		}
+	}
+	same("a second time", false)
+	bridge = &BridgeService{LAN: lan, ConfigPath: path, HostID: "h_test", DefaultPort: 3011}
+	same("after a restart", false)
+	if _, err := bridge.Enable(); err != nil {
+		t.Fatal(err)
+	}
+	same("with remote access on", true)
+	if err := bridge.Disable(); err != nil {
+		t.Fatal(err)
+	}
+	same("with remote access off again", false)
+
+	_, err = bridge.ConnectProjects("user-b")
+	var refusal *apierr.Error
+	if !errors.As(err, &refusal) || refusal.Code != "HELD_BY_OTHER_ACCOUNT" {
+		t.Fatalf("another account: %v", err)
+	}
+	same("after another account asked", false)
+
+	if err := bridge.UnlinkAccount(); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := mobilebridge.Load(path); err != nil || state.ProjectSync || state.AccountToken != "" || bridge.Status().ProjectSync || lan.accountHash != "" {
+		t.Fatalf("after the person signed out: %+v, %v", state, err)
+	}
+	if other, err := bridge.ConnectProjects("user-b"); err != nil || other.Token == first.Token {
+		t.Fatalf("the next account: %+v, %v", other, err)
+	}
+}
+
+func TestConnectProjectsKeepsATokenWithNoNamedAccount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mobile", "config.json")
+	bridge := &BridgeService{LAN: &fakeLAN{}, ConfigPath: path, HostID: "h_test"}
+	token := strings.Repeat("a", 64)
+	if err := mobilebridge.Save(path, mobilebridge.State{Enabled: true, Password: "secret12", AccountToken: token, AccountTokenHash: mobilebridge.HashPassword(token)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := bridge.ConnectProjects("user-a"); err != nil || got.Token != token || !got.RemoteAccess {
+		t.Fatalf("connected = %+v, %v", got, err)
+	}
+	var refusal *apierr.Error
+	if _, err := bridge.ConnectProjects(""); !errors.As(err, &refusal) || refusal.Code != "ACCOUNT_REQUIRED" {
+		t.Fatalf("no account: %v", err)
 	}
 }
 

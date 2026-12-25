@@ -42,6 +42,9 @@ type State struct {
 	// AccountTokenOwner makes issuance idempotent for retries by the same AO
 	// account while still allowing an intentional re-link by another account.
 	AccountTokenOwner string `json:"accountTokenOwner,omitempty"`
+	// ProjectSync lets this computer use its account token to keep linked
+	// projects in step while remote access is off. Nothing listens for it.
+	ProjectSync bool `json:"projectSync,omitempty"`
 	// RequireDeviceCredentials makes the remote listener refuse the pairing password.
 	RequireDeviceCredentials bool `json:"requireDeviceCredentials,omitempty"`
 	// NoPublicTunnel keeps the self-hosted remote listener off the managed

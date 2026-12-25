@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
 
@@ -288,10 +289,15 @@ func TestPrepareTransferCarriesACodexConversation(t *testing.T) {
 	if err := dest.StoreTransferArchive(transfer.TransferID, f); err != nil {
 		t.Fatal(err)
 	}
+	dest.SetLinkedProjects(&linkedWithLaptop{})
+	transfer.Parent = parentOnLaptop
 	const note = "This session just moved to another computer."
 	received, err := dest.ReceiveTransfer(ctx, "web", transfer, note)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(agent.lastRestore.SystemPrompt, sendToLaptop) {
+		t.Errorf("a resumed conversation's instructions do not name the orchestrator it keeps:\n%s", agent.lastRestore.SystemPrompt)
 	}
 	if received.Metadata.AgentSessionID != codexID {
 		t.Fatalf("received conversation %q, want %q", received.Metadata.AgentSessionID, codexID)
@@ -795,6 +801,40 @@ func TestTransferCarriesARenamedRepositoryUnderBothNames(t *testing.T) {
 		}, "")
 		if !errors.Is(err, tc.want) {
 			t.Fatalf("case %d: receive into %s = %v, want %v", i, tc.origin, err, tc.want)
+		}
+	}
+}
+
+func TestTheOrchestratorLearnsWhetherAMovedWorkerCanBeReached(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		m, store, _, _ := newMoveManager(t)
+		m.agents = fakeAgents{}
+		messages := &fakeMessenger{}
+		m.messenger = sessionguard.New(store, messages, m.logger)
+		store.sessions["mer-2"] = pastStartupGate(domain.SessionRecord{
+			ID: "mer-2", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode, Activity: domain.Activity{State: domain.ActivityIdle},
+			Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-2", Branch: "ao/mer-2", RuntimeHandleID: "tmux-mer-1", RuntimeLaunchID: "launch-2"},
+		})
+		if linked {
+			m.SetLinkedProjects(&linkedWithLaptop{})
+		}
+		if _, err := m.PrepareTransfer(ctx, "mer-1", "trnote000", toB, false); err != nil {
+			t.Fatal(err)
+		}
+		done := toB
+		done.SessionID = "web-3"
+		if _, err := m.CommitTransfer(ctx, "mer-1", "trnote000", done); err != nil {
+			t.Fatal(err)
+		}
+		want := "Worker mer-1 moved to MacBook B and continues there as session web-3. It cannot be messaged from here. Do not respawn its work."
+		if linked {
+			want = "Worker mer-1 moved to MacBook B and continues there as session web-3. `ao send` still reaches it there. Do not respawn its work."
+		}
+		if got := strings.Join(messages.msgs, "\n"); !strings.Contains(got, want) {
+			t.Errorf("linked %v: told %q", linked, got)
+		}
+		if !domain.IsOrchestratorNote(want) {
+			t.Errorf("linked %v: the note would read as the person's message", linked)
 		}
 	}
 }

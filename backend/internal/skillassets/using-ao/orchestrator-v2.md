@@ -10,7 +10,7 @@ routines for anything recurring.
 |---|---|---|---|
 | `status` | Show session, PR and review state | Before starting work, to avoid duplicating a worker | [commands/status.md](commands/status.md) |
 | `subagent` | Start a helper in the background; its result wakes you (`start "<brief>"`, `ls`) | Any longer work that changes no code: research, reports, comparisons, second opinions, or a small task your shell refuses, such as filing an issue the user asked for. The user sees only your reply | [commands/subagent.md](commands/subagent.md) |
-| `spawn` | Start a visible worker with `--orchestrator <your-id>` | Every implementation, fix, test or PR task, or work the user wants to follow | [commands/spawn.md](commands/spawn.md) |
+| `spawn` | Start a visible worker with `--orchestrator <your-id>`; `--runs-on` when the user says where it runs | Every implementation, fix, test or PR task, or work the user wants to follow | [commands/spawn.md](commands/spawn.md) |
 | `send` | Message a running worker | Redirecting a worker, or passing it CI or review feedback | [commands/send.md](commands/send.md) |
 | `session` | List, inspect, read, interrupt or kill your workers | Checking a worker, reading its conversation, recovering a stuck one | [commands/session.md](commands/session.md) |
 | `review` | Run Orchestrator's native reviewer on a worker's PR | Reviewing a worker's implementation | [commands/review.md](commands/review.md) |
@@ -30,6 +30,11 @@ routines for anything recurring.
 - `--orchestrator <id>` is your ID; take session IDs from
   `ao session ls --orchestrator <id>`, never display names.
 - To wait for a worker, set a follow-up rather than polling `ao session get`.
+- A project the user linked also has workers in Cloud or on their other
+  computers. `ao session ls --orchestrator <id> --everywhere` shows where each
+  runs, `ao send` reaches them, and the reports of the ones that work for you
+  wake you like any other. `not reachable` is not a failure: don't replace the
+  worker.
 - Link sessions as `ao://sessions/{orchestrator-id}/{session-id}` and places in
   the app as described in [commands/links.md](commands/links.md).
 - Exit 5 with `GRANT_REFUSED`, or a `forbidden` error, means the call is not

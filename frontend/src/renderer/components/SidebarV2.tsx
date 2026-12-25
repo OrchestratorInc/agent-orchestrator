@@ -1,3 +1,6 @@
+import { useOrchestratorPlaces, useProjectComputers } from "../hooks/useOrchestratorPlaces";
+import { WorkerPlaceLabel } from "./WorkerPlace";
+import type { OrchestratorPlaces } from "../lib/orchestrator-places";
 import { WorkerLabelContext, useWorkerLabels } from "./WorkerLabelContext";
 import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestionSidebarBanner";
 import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
@@ -132,7 +135,7 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight
 import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
-import { type BotWorkspace, isProjectBotWorkspace, ProjectOrchestratorsRail, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
+import { type BotWorkspace, isProjectBotWorkspace, placesActivityAt, ProjectOrchestratorsRail, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
@@ -781,11 +784,12 @@ export const SidebarV2 = memo(function SidebarV2({
 	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
 	const orchestratorSort = useSidebarViewStore((state) => state.orchestratorSort);
 	const pinnedOrchestratorIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
-	const workerOwners = useMemo(() => sidebarWorkerOwners([...workspaces, ...remoteWorkspaces]), [workspaces, remoteWorkspaces]);
+	const places = useOrchestratorPlaces(workspaces, remoteWorkspaces);
+	const workerOwners = useMemo(() => sidebarWorkerOwners([...workspaces, ...remoteWorkspaces], places), [workspaces, remoteWorkspaces, places]);
 	const cloudUserId = useCloudMeUserId();
 	const listedBots = useMemo(
-		() => sidebarOrchestrators(projectWorkspaces, remoteWorkspaces, { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId }, workerOwners),
-		[projectWorkspaces, remoteWorkspaces, orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId, workerOwners],
+		() => sidebarOrchestrators(projectWorkspaces, remoteWorkspaces, { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId }, places, workerOwners),
+		[projectWorkspaces, remoteWorkspaces, orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId, places, workerOwners],
 	);
 	const projectAvatars = useProjectAvatars(projectWorkspaces);
 	const { mutate: pinSessionMutate } = usePinSession();
@@ -812,7 +816,7 @@ export const SidebarV2 = memo(function SidebarV2({
 
 	const { listEntries, nestedOwners, workersByProject } = useMemo(() => {
 		const workersByProject = new Map<string, SidebarListEntry[]>();
-		const listedOwners = new Map<WorkspaceSummary, string>(listedBots.map((project) => [project, sessionUiKey(project.id, project.hostId)]));
+		const listedOwners = new Map<WorkspaceSummary, string>(listedBots.map((project) => [project, places.rowKey(sessionUiKey(project.id, project.hostId))]));
 		const nestedOwners = new Map<string, string>();
 		const hostLabels = new Map(remoteHosts.map((host) => [host.hostId, host.label]));
 		const scratchpads = new Set(ownScratchpadWorkspaces(workspaces));
@@ -823,7 +827,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				if (isArchivedSession(session)) continue;
 				const hostId = session.hostId ?? workspace.hostId;
 				const key = sessionUiKey(session.id, hostId);
-				if (seen.has(key)) continue;
+				if (seen.has(key) || places.copies.has(key)) continue;
 				seen.add(key);
 				const project = workerOwners.get(key);
 				const owner = project && listedOwners.get(project);
@@ -853,7 +857,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		for (const workspace of remoteWorkspaces) add(workspace, () => workspace.id);
 		for (const workers of workersByProject.values()) workers.sort(compareListEntries);
 		return { listEntries: entries.sort(compareListEntries), nestedOwners, workersByProject };
-	}, [listedBots, remoteHosts, remoteWorkspaces, workerOwners, workspaces]);
+	}, [listedBots, places, remoteHosts, remoteWorkspaces, workerOwners, workspaces]);
 	const activeListKey = selection.activeRemoteHostId && selection.activeRemoteSessionId
 		? sessionUiKey(selection.activeRemoteSessionId, selection.activeRemoteHostId)
 		: selection.activeSessionId;
@@ -883,7 +887,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		const visible: string[] = [];
 		const all: string[] = [];
 		for (const project of listedBots) {
-			const key = sessionUiKey(project.id, project.hostId);
+			const key = places.rowKey(sessionUiKey(project.id, project.hostId));
 			for (const worker of workersByProject.get(key) ?? []) {
 				all.push(worker.key);
 				if (expandedBots.get(key)) visible.push(worker.key);
@@ -897,15 +901,17 @@ export const SidebarV2 = memo(function SidebarV2({
 			clearSessionOrder(FLAT_SESSION_ORDER_KEY);
 			clearSessionOrder(FLAT_ATTENTION_ORDER_KEY);
 		};
-	}, [expandedBots, listedBots, listEntries, sessionsOpen, workersByProject]);
+	}, [expandedBots, listedBots, listEntries, places, sessionsOpen, workersByProject]);
 	const openListEntry = useLatestCallback((entry: SidebarListEntry) => {
 		recordManualWorkerOpen(entry.key);
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
 		else selection.goSession(entry.routeProjectId, entry.session.id);
 	});
-	const removeOrchestratorProject = useLatestCallback((project: BotWorkspace) => project.hostId
-		? onRemoveRemoteProject(project.hostId, project.id)
-		: onRemoveProject(project.id, project.kind === CLOUD_PROJECT_KIND));
+	const removeOrchestratorProject = useLatestCallback((project: BotWorkspace) => {
+		if (project.hostId) return onRemoveRemoteProject(project.hostId, project.id);
+		// Its places on this computer and in Cloud are one orchestrator, so they go together.
+		for (const place of places.placesOf(project)) if (!place.hostId) onRemoveProject(place.id, place.kind === CLOUD_PROJECT_KIND);
+	});
 	const openOrchestratorSettings = useLatestCallback((projectId: string, cloudOrgId?: string, hostId?: string) =>
 		hostId ? onConfigureRemoteProject(hostId, projectId) : selection.goSettings(projectId, cloudOrgId));
 	const handleListEntryKilled = useLatestCallback((killed: WorkspaceSession) => {
@@ -1188,11 +1194,11 @@ export const SidebarV2 = memo(function SidebarV2({
 								workersByProject={workersByProject}
 								onOpenEntry={openListEntry}
 								onRemoveProject={removeOrchestratorProject}
-								activeSessionId={selection.activeSessionId}
 								onOpenSettings={openOrchestratorSettings}
 								listed={listedBots}
+								places={places}
 								remoteProjects={remoteProjects}
-								selection={selection}
+								activeKey={activeListKey}
 							/>
 							) : null}
 						>
@@ -1384,13 +1390,13 @@ export const SidebarV2 = memo(function SidebarV2({
 	);
 });
 
-type Selection = ReturnType<typeof useSelection>;
-
 function useProjectRowMenu({
 	workspace, v2Bot, hasOrchestrator, busy, isProjectRestarting, openOrchestrator, openBoard,
-	openSettings, isPinned, togglePinned, leaveOrgId, onRemove,
+	openSettings, isPinned, togglePinned, leaveOrgId, everywhere, onRemove,
 }: {
 	workspace: WorkspaceSummary;
+	/** It also has a place on this computer or in Cloud, which is removed with it. */
+	everywhere?: boolean;
 	v2Bot: boolean;
 	hasOrchestrator: boolean;
 	busy: boolean;
@@ -1556,6 +1562,7 @@ function useProjectRowMenu({
 							? t("shell.deleteCloudProjectLead", { name: workspace.name })
 							: t("shell.removeProjectLead", { name: workspace.name })}
 					</p>
+					{everywhere ? <p className="mt-1 text-xs text-muted-foreground">{t("shell.removeOrchestratorEverywhere")}</p> : null}
 					{/* The lead already says a Cloud project is deleted for good. */}
 					{isCloudProject ? null : <p className="mt-1 text-xs text-muted-foreground">{t(v2Bot ? "shell.removeOrchestratorBody" : "shell.removeProjectBody")}</p>}
 					{openPullRequestCount > 0 ? (
@@ -1586,9 +1593,9 @@ function OrchestratorsSection({
 	onOpenEntry,
 	onRemoveProject,
 	listed,
+	places,
 	remoteProjects,
-	selection,
-	activeSessionId,
+	activeKey,
 	onOpenSettings,
 }: {
 	expandedBots: ReadonlyMap<string, boolean>;
@@ -1597,25 +1604,33 @@ function OrchestratorsSection({
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onRemoveProject: (project: BotWorkspace) => void;
 	listed: readonly BotWorkspace[];
+	places: OrchestratorPlaces;
 	/** Self-hosted machines' projects, which V2 lists beside this computer's. */
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
-	selection: Pick<Selection, "activeRemoteHostId" | "activeRemoteSessionId">;
-	activeSessionId?: string;
+	/** The open session, keyed with its host. */
+	activeKey?: string;
 	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
 }) {
 	const { t } = useTranslation();
 	const density = useSidebarViewStore((state) => state.orchestratorDensity);
 	const setDensity = useSidebarViewStore((state) => state.setOrchestratorDensity);
 	const detailed = density === "detailed";
+	const placeLabels = useProjectComputers();
 	const sort = useSidebarViewStore((state) => state.orchestratorSort);
 	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
 	const openNewOrchestrator = useUiStore((state) => state.openNewOrchestrator);
 	const touchOrchestrator = useSidebarViewStore((state) => state.touchOrchestrator);
 	const setSort = useSidebarViewStore((state) => state.setOrchestratorSort);
 	const setOrchestratorOrder = useSidebarViewStore((state) => state.setOrchestratorOrder);
-	const pinnedIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
-	const setOrchestratorPinned = useSidebarViewStore((state) => state.setOrchestratorPinned);
-	const listedIds = useMemo(() => listed.map((project) => sessionUiKey(project.id, project.hostId)), [listed]);
+	const savedPins = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
+	const pinnedIds = useMemo(() => savedPins.map(places.rowKey), [places, savedPins]);
+	const setPinned = useLatestCallback((key: string, pinned: boolean) => {
+		const { setOrchestratorPinned } = useSidebarViewStore.getState();
+		if (pinned) setOrchestratorPinned(key, true);
+		// A pin may have been kept under another place of the same orchestrator.
+		else for (const id of savedPins) if (places.rowKey(id) === key) setOrchestratorPinned(id, false);
+	});
+	const listedIds = useMemo(() => listed.map((project) => places.rowKey(sessionUiKey(project.id, project.hostId))), [listed, places]);
 	const sensors = useReorderSensors();
 	const dragClickGuard = usePostDragClickGuard();
 	const [listDragging, setListDragging] = useState(false);
@@ -1738,25 +1753,29 @@ function OrchestratorsSection({
 					<SortableContext items={listedIds} strategy={verticalListSortingStrategy}>
 						<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5")} ref={listRef}>
 							{listed.map((project) => {
-								const key = sessionUiKey(project.id, project.hostId);
+								const key = places.rowKey(sessionUiKey(project.id, project.hostId));
 								return (
 									<SortableOrchestratorListRow
+										rowKey={key}
+										placeLabels={placeLabels}
+										everywhere={places.placesOf(project).filter((place) => !place.hostId).length > 1}
 										detailed={detailed}
 										expanded={expandedBots.get(key) === true}
 										toggleWorkers={toggleWorkers}
 										workers={workersByProject.get(key)}
 										onOpenEntry={onOpenEntry}
 										onRemoveProject={onRemoveProject}
-										activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
+										activeKey={activeKey}
 										consumeDragClick={dragClickGuard.consumeClick}
 										dropTransitionDisabled={dropTransitionDisabledId === key}
 										hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
-										key={JSON.stringify([key, project.kind, project.cloudOrgId])}
+										// Not remounted when its orchestrator moves, so the row stays open and in place.
+										key={places.placesOf(project).length > 1 ? key : JSON.stringify([key, project.kind, project.cloudOrgId])}
 										listIsDragging={listDragging}
 										onActivity={touchOrchestrator}
 										onOpenSettings={onOpenSettings}
-										onPinnedChange={setOrchestratorPinned}
-										optimisticActivityAt={orchestratorActivityAt[key]}
+										onPinnedChange={setPinned}
+										optimisticActivityAt={placesActivityAt(project, places, orchestratorActivityAt)}
 										pinned={pinnedIds.includes(key)}
 										project={project}
 									/>
@@ -1866,9 +1885,9 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	dropTransitionDisabled,
 	...row
 }: Omit<ComponentProps<typeof OrchestratorListRow>, "reorder"> & { dropTransitionDisabled: boolean }) {
-	const { project } = row;
+	const { rowKey } = row;
 	const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({
-		id: sessionUiKey(project.id, project.hostId),
+		id: rowKey,
 	});
 	const reorder = useMemo(
 		() => ({ attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition, dropTransitionDisabled }),
@@ -1881,7 +1900,10 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 const OrchestratorListRow = memo(function OrchestratorListRow({
 	detailed,
 	project,
-	activeSessionId,
+	rowKey,
+	placeLabels,
+	everywhere,
+	activeKey,
 	optimisticActivityAt,
 	onActivity,
 	onOpenSettings,
@@ -1898,10 +1920,17 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	hostLabel,
 }: {
 	project: BotWorkspace;
+	/** The row's own key, the same wherever its orchestrator runs. */
+	rowKey: string;
+	/** Its workers say where they run, with a menu that moves them. */
+	placeLabels: boolean;
+	/** It has a place both on this computer and in Cloud. */
+	everywhere: boolean;
 	/** The self-hosted machine it runs on, when not this computer. */
 	hostLabel?: string;
 	detailed: boolean;
-	activeSessionId?: string;
+	/** The open session, keyed with its host. */
+	activeKey?: string;
 	optimisticActivityAt?: number;
 	onActivity: (projectKey: string, at: number) => void;
 	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
@@ -1917,7 +1946,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	reorder?: SessionReorder;
 }) {
 	const { t } = useTranslation();
-	const workerDisplay = useMemo((): SessionRowDisplay => ({ detailed, nested: true }), [detailed]);
+	const workerDisplay = useMemo((): SessionRowDisplay => ({ detailed, nested: true, placeLabels }), [detailed, placeLabels]);
 	const orchestrator = newestActiveOrchestrator(project.sessions);
 	const lastMessage = useBotLastMessage(orchestrator?.id, project.hostId, orchestrator?.cloud?.orgId, orchestrator?.cloud?.orchestratorV2).data;
 	const action = useProjectOrchestratorAction({
@@ -1928,7 +1957,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		hostId: project.hostId,
 	});
 	const bot = project.identity;
-	const activeWorker = workers?.find((entry) => entry.session.id === activeSessionId);
+	const activeWorker = workers?.find((entry) => entry.key === activeKey);
 	const navigate = useNavigate();
 	const openBoard = () => void navigate(project.hostId
 		? projectNavigateTarget(project.id, project.hostId)
@@ -1948,7 +1977,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		clearTimeout(chatReadTimerRef.current);
 		chatReadTimerRef.current = setTimeout(readChat, CHAT_PREFETCH_REST_MS);
 	};
-	const sessionOpen = Boolean(orchestrator && orchestrator.id === activeSessionId);
+	const sessionOpen = Boolean(orchestrator && sessionUiKey(orchestrator.id, project.hostId) === activeKey);
 	const active = botViewActive || sessionOpen;
 	useMarkBotChatRead(sessionOpen ? orchestrator : undefined, lastMessage?.assistantMessageTimes);
 	const readKey = orchestrator ? sessionReadKey(orchestrator) : "";
@@ -1964,7 +1993,6 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const sharedFace = useBotFace(orchestrator ? botFaceKey(project.hostId, orchestrator.id) : undefined);
 	const faceWorking = sharedFace ? sharedFace === "working" : busy || isSessionRowWorkingIndicator(indicator);
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
-	const rowKey = sessionUiKey(project.id, project.hostId);
 	const previewAt = lastMessage?.at ? Date.parse(lastMessage.at) : 0;
 	useEffect(() => {
 		if (!Number.isFinite(previewAt) || previewAt <= 0) return;
@@ -2013,6 +2041,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		openSettings: () => onOpenSettings(project.id, project.cloudOrgId, project.hostId),
 		isPinned: pinned,
 		togglePinned: () => onPinnedChange(rowKey, !pinned),
+		everywhere: everywhere && !project.hostId,
 		onRemove: () => onRemoveProject(project),
 	});
 	const restingMarkClass = cn(
@@ -2191,6 +2220,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							bot={bot}
 							hostLabel={hostLabel}
 							orchestrator={orchestrator}
+							// Its workers may run in other places than the orchestrator.
+							sessions={workers?.some(({ session }) => session.workspaceId !== project.id) ? workers.map(({ session }) => session) : project.sessions}
 							project={project}
 							working={faceWorking}
 						/>
@@ -2214,7 +2245,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								active={entry === activeWorker}
 								entry={entry}
 								key={entry.key}
-								onKilled={(session) => { if (session.id === activeSessionId) openBotView(); }}
+								onKilled={(session) => { if (sessionUiKey(session.id, session.hostId) === activeKey) openBotView(); }}
 								onOpenEntry={onOpenEntry}
 								tree
 							/>
@@ -2239,6 +2270,7 @@ const ORCHESTRATOR_PREVIEW_WORKERS = 3;
  */
 function OrchestratorPreviewCard({
 	project,
+	sessions,
 	bot,
 	working,
 	orchestrator,
@@ -2246,6 +2278,7 @@ function OrchestratorPreviewCard({
 	hostLabel,
 }: {
 	project: WorkspaceSummary;
+	sessions: readonly WorkspaceSession[];
 	bot: { name: string; color: string };
 	working: boolean;
 	orchestrator?: WorkspaceSession;
@@ -2254,7 +2287,7 @@ function OrchestratorPreviewCard({
 	hostLabel?: string;
 }) {
 	const { t } = useTranslation();
-	const workers = sortedWorkerSessions(project.sessions).filter(sessionIsActive);
+	const workers = sortedWorkerSessions([...sessions]).filter(sessionIsActive);
 	const shown = workers.slice(0, ORCHESTRATOR_PREVIEW_WORKERS);
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
 	return (
@@ -2336,6 +2369,8 @@ type SessionRowProject = { name: string; seed: string; avatarUrl?: string; botCo
 /** How the Sessions list draws its rows, set from the ⋯ menu. */
 type SessionRowDisplay = {
 	detailed: boolean;
+	/** Each row says where its worker runs, with a menu that moves it. */
+	placeLabels?: boolean;
 	/** The row's project. */
 	projectOf?: (session: WorkspaceSession) => SessionRowProject | undefined;
 	/** Listed under its orchestrator, so the second line leads with the latest message instead of the branch. */
@@ -2965,9 +3000,10 @@ const SessionRow = memo(function SessionRow({
 				<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
 				{shimmer ? <span aria-hidden="true" className={cn("sidebar-working-shimmer", indicator === "fixing_ci" && "sidebar-working-shimmer--validating")}><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
 			</span>
-			{hostLabel && !detailed ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
+			{display.placeLabels && (hostLabel || cloud || display.nested) ? <WorkerPlaceLabel cloud={cloud} hostLabel={hostLabel} session={session} /> : null}
+			{hostLabel && !detailed && !display.placeLabels ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 			{session.cloudOrigin ? <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-caption">{t("session.cloudOrigin.badge")}</Badge> : null}
-			{cloud && !detailed ? <CloudMark /> : null}
+			{cloud && !detailed && !display.placeLabels ? <CloudMark /> : null}
 			</>
 	);
 
@@ -3014,7 +3050,7 @@ const SessionRow = memo(function SessionRow({
 							<span className={titleLineClass}>
 								{input}
 							</span>
-							<SessionRowDetail cloud={cloud} hostLabel={hostLabel} nested={display.nested} project={project} session={session} />
+							<SessionRowDetail cloud={cloud && !display.placeLabels} hostLabel={display.placeLabels ? undefined : hostLabel} nested={display.nested} project={project} session={session} />
 						</span>
 					) : (
 						<>
@@ -3164,7 +3200,7 @@ const SessionRow = memo(function SessionRow({
 										{titleLine}
 										{actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel pinned={session.isPinned === true} session={session} />}
 									</span>
-									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} nested={display.nested} project={project} session={session} />
+									<SessionRowDetail cloud={cloud && !display.placeLabels} hostLabel={display.placeLabels ? undefined : hostLabel} nested={display.nested} project={project} session={session} />
 								</span>
 							) : (
 								<>

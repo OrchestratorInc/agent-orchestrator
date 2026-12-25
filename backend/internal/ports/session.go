@@ -46,8 +46,12 @@ type SpawnConfig struct {
 	// AutomationRunID is scheduled, a parent orchestrator is orchestrator, any
 	// other parent session is automation, and everything else is user.
 	CreatedBy domain.SessionCreator
-	// MovedHere marks a session that continues one from another computer or Cloud, whose starter is unknown here.
-	MovedHere bool
+	// MovedHere marks a session that continues one from another computer or Cloud, whose starter is unknown here
+	// unless StartedByUser says that the user started it there.
+	MovedHere     bool
+	StartedByUser bool
+	// ReportsTo is the session in another place that a moved one still reports to.
+	ReportsTo *domain.SessionRef
 	// TrackerProvider is the issue-tracker provider hint from the CLI's
 	// --tracker-provider flag (defaults to "github"). It is used as a fallback
 	// when the project's SCM origin cannot be classified by the configured
@@ -234,6 +238,9 @@ type SpawnTransfer struct {
 	// FallbackPrompt starts the agent on a new conversation when the moved
 	// one cannot be resumed here.
 	FallbackPrompt string
+	// ConversationRequired refuses the start with ErrTransferConversation
+	// instead of falling back.
+	ConversationRequired bool
 	// SystemNote is added to the launch's system prompt: what the agent must
 	// know about the move, such as the WIP commit it made, without a turn
 	// being sent to the resumed conversation.

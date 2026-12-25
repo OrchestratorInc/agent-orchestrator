@@ -2715,6 +2715,33 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("model");
 	});
 
+	it("names the model a session that just moved runs, before and after its worker lists the models, whatever effort is picked", async () => {
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		const models = [
+			{ id: "gpt-6-luna", displayName: "GPT-6-Luna", default: true, efforts: ["low", "medium"], defaultEffort: "medium" },
+			{ id: "gpt-5.6-terra", displayName: "GPT-5.6-Terra", default: false, efforts: ["low", "medium"], defaultEffort: "medium" },
+		];
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ model: "gpt-5.6-terra", models });
+		cloudMocks.resumeSession.mockReset().mockResolvedValue({});
+		cloudMocks.listUserAgentModels.mockResolvedValue({ models });
+		cloudMocks.chatProps.mockClear();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const chat = (runtimeConnected: boolean) => (
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "codex", runtimeConnected, cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "gpt-5.6-terra" } }} />
+			</QueryClientProvider>
+		);
+		const view = render(chat(false));
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(props().snapshot.settings.model).toBe("gpt-5.6-terra"));
+		// The effort picked meanwhile leaves the model alone.
+		act(() => props().onChooseSettings({ ...props().snapshot.settings, reasoningEffort: "low" }));
+		view.rerender(chat(true));
+		await waitFor(() => expect(queryClient.getQueryCache().findAll({ queryKey: ["cloud-chat-models"] }).some((query) => query.state.data)).toBe(true));
+		await act(async () => {});
+		expect(props().snapshot.settings).toMatchObject({ model: "gpt-5.6-terra", reasoningEffort: "low" });
+	});
+
 	it("names no model while the catalog stands in until the session's messages have loaded", async () => {
 		cloudMocks.listChatEvents.mockReset().mockReturnValue(new Promise(() => {}));
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });

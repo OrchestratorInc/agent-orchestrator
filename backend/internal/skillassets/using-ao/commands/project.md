@@ -144,6 +144,39 @@ ao project get <id> [flags]
 ao project get agent-orchestrator
 ```
 
+A linked project (see below) also shows its Cloud project and each other place
+it runs in, with when that place was last seen (`link` with `--json`).
+
+---
+
+### ao project link, ao project unlink
+
+Say that a project on one of the user's computers and a project on Orchestrator
+Cloud are the same work. Every place that has the project then lists the
+sessions of the others (`ao session ls --everywhere`), `ao send` reaches them,
+and a worker's reports reach its orchestrator wherever it runs. Nothing moves.
+Two computers linked to the same Cloud project share it too, without any
+session in Cloud.
+
+Only the user can link or unlink: inside a session the command exits `5`. Ask
+the user to run it in their own terminal, after `ao login`.
+
+**Syntax:**
+```
+ao project link <project> (--cloud-project <id> | --new) [flags]
+ao project unlink <project> [flags]
+```
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--cloud-project string` | The Cloud project's id, from `ao project ls --host cloud`. It must be the user's alone | This or `--new` |
+| `--new` | Make a private Cloud project with this project's orchestrator name, color and objective, and no repository | - |
+| `--computer string` | The computer that has the project, by name or ID from `ao hosts`. `<project>` is its id there | This computer |
+| `--org string` | The Cloud project's organization | The active one |
+| `--json` | Output as JSON | - |
+
 ---
 
 ### ao project move
@@ -242,6 +275,7 @@ ao project set-config <id> [flags]
 | `--reviewer stringArray` | Reviewer harness for worker PRs; only the first one given runs | - |
 | `--paused true\|false` | Orchestrator V2: hold every wake of the project's orchestrator except the user's messages; `false` sends one message with everything held. Takes effect at once, without a restart | `false` |
 | `--worker-agent string` | Harness override for worker sessions | - |
+| `--workers-run-on string` | Orchestrator V2: where its new workers run when nobody says: `auto`, `here` (this computer), `cloud`, or the name of another computer that has the project. See [`ao spawn`](spawn.md#where-the-worker-runs) | `auto` |
 
 Use `--config-json` for fields without a dedicated flag, including
 `trackerIntake.provider`, `autoReview`, `containerReap.disabled`,

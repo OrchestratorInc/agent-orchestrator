@@ -10,6 +10,9 @@ import { rememberChatSettingsTemplate } from "../lib/chat-settings-template";
 import type { AgentSwitchProps, PickerSource } from "./chat/AgentSwitchPicker";
 import type { ChatWorkspaceProps } from "./chat/ChatWorkspace";
 import { NewChatPage } from "./NewChatPage";
+import type { RunsOnChoices } from "../hooks/useRunsOn";
+import { SEPARATE_PLACES } from "../lib/orchestrator-places";
+import { useRunsOnPick } from "../lib/runs-on";
 import { useUiStore } from "../stores/ui-store";
 import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID } from "../types/workspace";
@@ -39,6 +42,7 @@ const h = vi.hoisted(() => ({
 	modelWarningRetries: true,
 	offering: { ready: false, loaded: false, org: undefined as { id: string } | undefined, features: [] as string[], maxAttachmentBytes: undefined as number | undefined },
 	workspaces: [] as Array<Record<string, unknown>>,
+	runsOn: undefined as RunsOnChoices | undefined,
 	preparedSessionId: "",
 	autoCompact: undefined as { value?: "200k" | "1m" | "off"; beforeStart?: boolean; onChange: (value?: "200k" | "1m" | "off") => void } | undefined,
 }));
@@ -64,7 +68,8 @@ vi.mock("./settings/MobileDevicesSection", () => ({ mobileDevicesQueryKey: ["mob
 vi.mock("./chat/ChatWorkspace", () => ({
 	ChatWorkspace: (props: ChatWorkspaceProps) => {
 		h.workspace = props;
-		return <>{props.draftNotice}</>;
+		// As on the page, a task on its way takes the tray's place.
+		return <>{props.draftNotice}{h.runsOn && !props.localEchos ? props.composerTray : null}</>;
 	},
 }));
 vi.mock("./TaskComposer", () => ({
@@ -104,6 +109,7 @@ vi.mock("./TaskComposer", () => ({
 		renderEffortControl: () => null,
 	}),
 }));
+vi.mock("../hooks/useRunsOn", async (original) => ({ ...(await original<typeof import("../hooks/useRunsOn")>()), useRunsOn: () => h.runsOn }));
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
@@ -130,6 +136,7 @@ beforeEach(() => {
 	window.localStorage.removeItem("ao.newTask.pendingLaunch.v1");
 	h.navigate.mockReset();
 	h.launch.mockReset();
+	h.runsOn = undefined;
 	h.launchFallback.mockReset();
 	h.chooseTurnSettings.mockReset();
 	h.switchAgent.mockReset();
@@ -294,6 +301,28 @@ describe("NewChatPage", () => {
 		h.isCloudProject = true;
 		renderPage();
 		expect(h.workspace?.followUpWhileOpening).toBe(false);
+	});
+
+	it("asks what to do when Cloud was picked and refuses the task for its plan, with the task and the pick kept", async () => {
+		h.isCloudProject = true;
+		const here = { id: "proj-0", name: "Shop", path: "/shop", sessions: [] };
+		const cloud = { id: "proj-1", name: "Shop", path: "", kind: "cloud", sessions: [] };
+		h.workspaces = [here, cloud];
+		h.runsOn = {
+			places: SEPARATE_PLACES, home: here, setting: "", auto: { place: "computer" }, full: undefined, stillFull: async () => undefined,
+			options: [{ id: "computer", kind: "computer", project: here }, { id: "cloud", kind: "cloud", project: cloud }],
+		} as unknown as RunsOnChoices;
+		useRunsOnPick.setState({ key: "proj-0", picked: "cloud" }, true);
+		h.launch.mockRejectedValue(Object.assign(new Error("Every Cloud session of your plan is in use."), { code: "SESSION_LIMIT_REACHED" }));
+		renderPage();
+		expect(screen.getByRole("button", { name: "Runs on: Cloud" })).toBeTruthy();
+		await act(async () => { await Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch(() => undefined); });
+		expect(h.launch).toHaveBeenCalledWith("Fix the build", expect.objectContaining({ explainsPlanRefusal: true }));
+		expect(await screen.findByRole("heading", { name: "Your Cloud plan is full" })).toBeTruthy();
+		expect(h.navigate).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("button", { name: "Wait" }));
+		expect(screen.getByRole("button", { name: "Runs on: Cloud" })).toBeTruthy();
+		useRunsOnPick.setState({ key: "" }, true);
 	});
 
 	it("starts a cloud project's task on the page, with its approval mode and without attachments", async () => {

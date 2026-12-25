@@ -41,3 +41,9 @@ export function useNavigateToSession(): (projectId: string | undefined, sessionI
 		[navigate],
 	);
 }
+
+/** Opens an orchestrator's own page, whichever place it runs in. */
+export function useOpenOrchestrator(): (projectId: string) => void {
+	const navigate = useNavigate();
+	return useCallback((projectId: string) => void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId } }), [navigate]);
+}

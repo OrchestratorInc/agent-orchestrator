@@ -59,6 +59,19 @@ describe("moveSession", () => {
 		expect(completeBody).toEqual({ moveId: "m-2", orgId: "org-1", sessionId: "cloud-9" });
 	});
 
+	it("tells Cloud that a worker keeps its orchestrator, but not one the person started", async () => {
+		for (const [input, startedByUser, want] of [[{ together: true }, false, true], [{ together: true }, true, undefined], [{}, false, undefined]] as const) {
+			const cp = cloud();
+			const source = fakeDaemon({
+				"/api/v1/sessions/{sessionId}/exit-agent": ok(),
+				"/api/v1/sessions/{sessionId}/move/export": ok({ ...exported, manifest: { ...exported.manifest, ...(startedByUser ? { startedByUser } : {}) } }),
+				"/api/v1/sessions/{sessionId}/move/complete": ok(),
+			}, []);
+			await moveSession({ sessionId: "app-1", moveId: "m-2", target, ...input }, { source, cloud: cp });
+			expect(cp.createSession.mock.calls[0][1].forOrchestrator).toBe(want);
+		}
+	});
+
 	it("caps the carried-over name at 100 code units without splitting an emoji", async () => {
 		const moveNamed = async (displayName: string) => {
 			const source = fakeDaemon({
@@ -529,6 +542,23 @@ describe("moveSession", () => {
 		expect(calls).not.toContain("/api/v1/sessions/{sessionId}/resume-agent");
 	});
 
+	it("stops nothing when Cloud has no room, and says which session it started otherwise", async () => {
+		const calls: string[] = [];
+		const cp = cloud();
+		const onStarted = vi.fn();
+		const source = fakeDaemon({
+			"/api/v1/sessions/{sessionId}/exit-agent": ok(),
+			"/api/v1/sessions/{sessionId}/move/export": ok(exported),
+			"/api/v1/sessions/{sessionId}/move/complete": ok(),
+		}, calls);
+		await expect(moveSession({ sessionId: "app-1", target }, { source, cloud: cp, onStarted, refusedAhead: async () => "WORKER_SLOTS_FULL" }))
+			.rejects.toMatchObject({ code: "WORKER_SLOTS_FULL", step: "stop", rolledBack: true });
+		expect(calls).toEqual([]);
+		expect(cp.createSession).not.toHaveBeenCalled();
+		await moveSession({ sessionId: "app-1", target }, { source, cloud: cp, onStarted, refusedAhead: async () => undefined });
+		expect(onStarted).toHaveBeenCalledWith({ id: "cloud-9" });
+	});
+
 	describe("the agent's conversation", () => {
 		const replies = {
 			"/api/v1/sessions/{sessionId}/exit-agent": ok(),
@@ -549,6 +579,18 @@ describe("moveSession", () => {
 			expect([importId, harness, agentSessionId, Array.from(gzip)]).toEqual(["m-5", "claude-code", "aid-1", [103, 122]]);
 			// The note stays the prompt: Cloud starts from it if it cannot place the conversation.
 			expect(cp.createSession.mock.calls[0][1]).toMatchObject({ transcriptImportId: "m-5", prompt: exported.handoffNote });
+		});
+
+		it("uploads a conversation under one id for every try, so a refused one leaves none waiting", async () => {
+			const uploadTranscript = vi.fn(async () => {});
+			const cp = cloud(async () => { throw new CloudCpError("Full.", { status: 409, code: "WORKER_SLOTS_FULL" }); });
+			const cloudRequest = {};
+			const deps = { source: fakeDaemon(replies, []), cloud: cp, cloudRequest, uploadTranscript, transcriptImportId: async (agentSessionId: string) => `import-of-${agentSessionId}` };
+			for (let attempt = 0; attempt < 2; attempt++) await expect(moveSession({ sessionId: "app-1", moveId: "m-5", target }, deps)).rejects.toMatchObject({ code: "WORKER_SLOTS_FULL", rolledBack: true });
+			expect((uploadTranscript.mock.calls as unknown as string[][]).map(([importId]) => importId)).toEqual(["import-of-aid-1", "import-of-aid-1"]);
+			expect(cp.createSession.mock.calls.map(([, request]) => request.transcriptImportId)).toEqual(["import-of-aid-1", "import-of-aid-1"]);
+			// Each try is a request of its own all the same.
+			expect(new Set(cp.createSession.mock.calls.map(([, , options]) => options.idempotencyKey)).size).toBe(2);
 		});
 
 		it("uploads the sidecar folder after the transcript, and moves the transcript when that fails", async () => {

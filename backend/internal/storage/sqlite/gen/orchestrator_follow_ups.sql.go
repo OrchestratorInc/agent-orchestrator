@@ -74,9 +74,9 @@ func (q *Queries) CountOrchestratorFollowUpAttempt(ctx context.Context, id strin
 const createOrchestratorFollowUp = `-- name: CreateOrchestratorFollowUp :one
 INSERT INTO orchestrator_follow_ups (
     id, project_id, kind, target_session_id, due_at, match_state, instruction,
-    created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts, pr_seen
+    created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts, pr_seen, attempts
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome
 `
 
@@ -96,6 +96,7 @@ type CreateOrchestratorFollowUpParams struct {
 	RelatedRef         string
 	MaxAttempts        int64
 	PRSeen             string
+	Attempts           int64
 }
 
 func (q *Queries) CreateOrchestratorFollowUp(ctx context.Context, arg CreateOrchestratorFollowUpParams) (OrchestratorFollowUp, error) {
@@ -115,6 +116,7 @@ func (q *Queries) CreateOrchestratorFollowUp(ctx context.Context, arg CreateOrch
 		arg.RelatedRef,
 		arg.MaxAttempts,
 		arg.PRSeen,
+		arg.Attempts,
 	)
 	var i OrchestratorFollowUp
 	err := row.Scan(
@@ -140,6 +142,25 @@ func (q *Queries) CreateOrchestratorFollowUp(ctx context.Context, arg CreateOrch
 		&i.Outcome,
 	)
 	return i, err
+}
+
+const deleteOpenOrchestratorFollowUp = `-- name: DeleteOpenOrchestratorFollowUp :exec
+DELETE FROM orchestrator_follow_ups WHERE id = ? AND status = 'open'
+`
+
+// A follow-up that moves away with its orchestrator, unlike a canceled one, can come back.
+func (q *Queries) DeleteOpenOrchestratorFollowUp(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteOpenOrchestratorFollowUp, id)
+	return err
+}
+
+const deleteOpenOrchestratorFollowUpsByProject = `-- name: DeleteOpenOrchestratorFollowUpsByProject :exec
+DELETE FROM orchestrator_follow_ups WHERE project_id = ? AND status = 'open'
+`
+
+func (q *Queries) DeleteOpenOrchestratorFollowUpsByProject(ctx context.Context, projectID string) error {
+	_, err := q.db.ExecContext(ctx, deleteOpenOrchestratorFollowUpsByProject, projectID)
+	return err
 }
 
 const getNextOrchestratorFollowUpDue = `-- name: GetNextOrchestratorFollowUpDue :one

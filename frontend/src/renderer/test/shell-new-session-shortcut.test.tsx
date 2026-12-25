@@ -334,6 +334,14 @@ vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => undefined 
 // Holds Cloud model lists through react-query, which this provider-free harness stubs out.
 vi.mock("../components/CloudModelCatalogWarmer", () => ({ CloudModelCatalogWarmer: () => null }));
 
+// Where projects run is read through react-query too; here each runs in one place.
+vi.mock("../hooks/useOrchestratorPlaces", async () => {
+	const { SEPARATE_PLACES } = await import("../lib/orchestrator-places");
+	return { useOrchestratorPlaces: () => SEPARATE_PLACES };
+});
+vi.mock("../hooks/useKeepProjectsTogether", () => ({ useKeepProjectsTogether: () => undefined }));
+vi.mock("../hooks/useAgentCloudWorkers", () => ({ AgentCloudWorkers: () => null }));
+
 vi.mock("../hooks/useCloudOrg", () => ({
 	useCloudOrg: () => {
 		useShellMockState();

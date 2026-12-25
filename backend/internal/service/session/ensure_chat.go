@@ -29,11 +29,23 @@ const (
 	EnsureChatWaiting EnsureChatState = "waiting"
 	// EnsureChatFailed means the switch cannot go ahead; ReasonCode says why.
 	EnsureChatFailed EnsureChatState = "failed"
+	// EnsureChatElsewhere means the orchestrator moved and runs in another
+	// place; nothing starts here.
+	EnsureChatElsewhere EnsureChatState = "elsewhere"
 )
+
+// OrchestratorElsewhere is where a project's orchestrator moved to.
+type OrchestratorElsewhere struct {
+	Place     string    `json:"place" description:"cloud, or another computer's hostId when it moved on to that."`
+	OrgID     string    `json:"orgId,omitempty" description:"The organization in Cloud, with place cloud."`
+	SessionID string    `json:"sessionId"`
+	MovedAt   time.Time `json:"movedAt"`
+}
 
 // EnsureChatResult reports a project's orchestrator and its way to Chat.
 type EnsureChatResult struct {
-	State      EnsureChatState                    `json:"state" enum:"ready,switching,waiting,failed"`
+	State EnsureChatState `json:"state" enum:"ready,switching,waiting,failed,elsewhere"`
+	// Session is the orchestrator here; with state elsewhere, the ended one that moved away.
 	Session    *domain.Session                    `json:"session,omitempty"`
 	Transition *domain.SessionInterfaceTransition `json:"transition,omitempty"`
 	ReasonCode string                             `json:"reasonCode,omitempty"`
@@ -41,6 +53,8 @@ type EnsureChatResult struct {
 	// Replaced is set when the old orchestrator's agent could not run in Chat
 	// and a new Chat orchestrator took its place.
 	Replaced bool `json:"replaced,omitempty"`
+	// Elsewhere is set with state elsewhere.
+	Elsewhere *OrchestratorElsewhere `json:"elsewhere,omitempty"`
 }
 
 // chatHarnessChecker reports whether an agent can run in Chat on this machine.
@@ -274,6 +288,11 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 		return EnsureChatResult{}, err
 	}
 	if len(existing) == 0 {
+		if at, moved, err := s.orchestratorElsewhere(ctx, projectID); err != nil {
+			return EnsureChatResult{}, err
+		} else if at != nil {
+			return EnsureChatResult{State: EnsureChatElsewhere, Session: moved, Elsewhere: at}, nil
+		}
 		// The orchestrator keeps its conversation: an ended one comes back
 		// before a new one starts.
 		restored, ok := s.restoreEndedOrchestrator(ctx, project, "", true)
@@ -284,6 +303,11 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 	}
 	home := newestSession(existing)
 	if domain.NormalizeSessionMode(home.Mode) == domain.SessionModeChat {
+		// A switch marks the session as Chat a moment before its agent runs there.
+		if status, err := s.InterfaceTransitionStatus(ctx, home.ID); err == nil && status.Transition != nil &&
+			status.Transition.Active() && status.Transition.TargetMode == domain.SessionModeChat {
+			return EnsureChatResult{State: EnsureChatSwitching, Session: &home, Transition: status.Transition}, nil
+		}
 		return EnsureChatResult{State: EnsureChatReady, Session: &home}, nil
 	}
 	status, err := s.InterfaceTransitionStatus(ctx, home.ID)
@@ -329,6 +353,32 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 	}
 	result.State, result.Transition = EnsureChatSwitching, &transition
 	return result, nil
+}
+
+// orchestratorElsewhere says where the project's orchestrator runs when its
+// latest one here moved away, with the one that moved.
+func (s *Service) orchestratorElsewhere(ctx context.Context, projectID domain.ProjectID) (*OrchestratorElsewhere, *domain.Session, error) {
+	all, err := s.List(ctx, ListFilter{ProjectID: projectID, OrchestratorOnly: true})
+	if err != nil || len(all) == 0 {
+		return nil, nil, err
+	}
+	latest := newestSession(all)
+	if latest.MovedTo == nil {
+		return nil, nil, nil
+	}
+	at := &OrchestratorElsewhere{Place: domain.PlaceCloud, OrgID: latest.MovedTo.OrgID, SessionID: latest.MovedTo.SessionID, MovedAt: latest.MovedTo.At}
+	if s.moveParents != nil {
+		now, err := s.moveParents.OrchestratorNow(ctx, projectID, *latest.MovedTo)
+		if err != nil || now == nil {
+			return nil, nil, err
+		}
+		if now.Place != domain.PlaceCloud {
+			at.Place, at.OrgID, at.SessionID = now.Place, "", now.SessionID
+		} else {
+			at.SessionID = now.SessionID
+		}
+	}
+	return at, &latest, nil
 }
 
 // restoreEndedOrchestrator brings back the project's most recently ended

@@ -98,7 +98,9 @@ type taskResult struct {
 	Agent      *taskPick `json:"agent,omitempty"`
 	Model      *taskPick `json:"model,omitempty"`
 	Effort     *taskPick `json:"effort,omitempty"`
-	Reply      string    `json:"reply,omitempty"`
+	// RunsOn is where a --worker task runs.
+	RunsOn *workerPlace `json:"runsOn,omitempty"`
+	Reply  string       `json:"reply,omitempty"`
 	// phase is the reading behind Status (not printed), so `start --wait`
 	// carries what the start already saw into the wait.
 	phase string
@@ -132,6 +134,7 @@ type taskStartOptions struct {
 	base    string
 	worker  bool
 	wait    bool
+	runsOn  string
 	timeout time.Duration
 	json    bool
 }
@@ -195,6 +198,9 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			if !opts.worker && (strings.TrimSpace(opts.agent) != "" || strings.TrimSpace(opts.base) != "") {
 				return usageError{fmt.Errorf("--agent and --base apply only with --worker; the orchestrator chooses agents and branches for its workers (set project defaults with `ao project set-config <id> --worker-agent <agent> --default-branch <branch>`)")}
 			}
+			if !opts.worker && strings.TrimSpace(opts.runsOn) != "" {
+				return usageError{errors.New("--runs-on applies only with --worker; the orchestrator decides where its workers run (say it in the brief)")}
+			}
 			if ctx.onCloud() && strings.TrimSpace(opts.base) != "" {
 				return usageError{errors.New("--base is not available on Orchestrator Cloud")}
 			}
@@ -226,6 +232,7 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&opts.worker, "worker", false, "Start one worker session on the task instead of sending it to the orchestrator")
 	f.StringVar(&opts.agent, "agent", "", "Agent for the worker (requires --worker; default: the project's worker agent)")
 	f.StringVar(&opts.base, "base", "", "Base branch for the worker (requires --worker; default: the project's default branch)")
+	f.StringVar(&opts.runsOn, "runs-on", "", runsOnUsage+"; requires --worker")
 	f.BoolVar(&opts.wait, "wait", false, "Wait until the task has started, failed, or needs the user")
 	f.DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long --wait waits before failing")
 	ctx.bindJSON(cmd, &opts.json)
@@ -493,6 +500,11 @@ func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJ
 				return err
 			}
 		}
+		if res.RunsOn != nil {
+			if _, err := fmt.Fprintf(out, "  %s\n", res.RunsOn); err != nil {
+				return err
+			}
+		}
 		if res.Fix != "" {
 			if _, err := fmt.Fprintf(out, "  fix: %s\n", res.Fix); err != nil {
 				return err
@@ -639,6 +651,28 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 	preflight := func(agent string) *taskResult { return probe(agent, workerFix) }
 
 	if opts.worker {
+		w := newWorker{name: taskName(brief), prompt: brief, harness: workerAgent, harnessAsked: strings.TrimSpace(opts.agent) != ""}
+		if strings.TrimSpace(opts.base) != "" {
+			w.hereOnly = []string{"--base"}
+		}
+		place, started, err := c.placeWorker(ctx, project, opts.runsOn, w)
+		if err != nil {
+			return failedTask("", nil, err.Error(), "").withCause(err)
+		}
+		defer func() { created.RunsOn = place }()
+		if started != "" {
+			if place.Place == runsOnCloud {
+				if _, err := c.cloudLogin(ctx, false); errors.Is(err, errNotSignedIn) {
+					// The app started it, and only its card on this computer can be read.
+					return taskResult{Status: taskStatusStarting, TaskID: started, SessionIDs: []string{started}, waitTimedOut: opts.wait,
+						Reason: "the worker starts in Cloud; this CLI is not signed in there, so it cannot follow the task",
+						Fix:    "read it with `ao session get " + started + " --place cloud`, or run `ao login` to follow tasks in Cloud"}
+				}
+			}
+			// Its status, and every command the result names, are for that place.
+			c.host = place.Place
+			return c.createdTaskStatus(ctx, taskID{session: started})
+		}
 		if res := preflight(workerAgent); res != nil {
 			return *res
 		}
@@ -653,7 +687,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			BaseBranch      string `json:"baseBranch,omitempty"`
 		}{ClientRequestID: newTaskClientMessageID(), ProjectID: project.ID, Brief: brief, Agent: strings.TrimSpace(opts.agent), BaseBranch: strings.TrimSpace(opts.base)}
 		// The desktop's new-task route: one worker, named from the brief.
-		err := c.postSetupJSON(ctx, "orchestrators/delegate", req, &out)
+		err = c.postSetupJSON(ctx, "orchestrators/delegate", req, &out)
 		var apiErr apiResponseError
 		lostReply := err != nil && !errors.As(err, &apiErr)
 		if lostReply && ctx.Err() == nil {
@@ -800,6 +834,12 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 // starts it only when there is none.
 type spawnOrchestratorAPIRequest struct {
 	ProjectID string `json:"projectId"`
+}
+
+// taskName names a worker after its brief.
+func taskName(brief string) string {
+	name := []rune(oneLine(brief))
+	return strings.TrimSpace(string(name[:min(len(name), 100)]))
 }
 
 func newTaskClientMessageID() string {

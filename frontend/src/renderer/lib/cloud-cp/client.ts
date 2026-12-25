@@ -59,6 +59,10 @@ import type { CloudCpCreditLedger,
 	CloudCpCreateGitHubRepositoryResponse,
 	CloudCpCreateStandaloneProjectRequest,
 	CloudCpCreateOrchestratorRequest,
+	CloudCpProjectComputer,
+	CloudCpLinkProjectComputerRequest,
+	CloudCpOrchestratorState,
+	CloudCpPutOrchestratorStateRequest,
 	CloudCpSetOrchestratorIdentityRequest,
 	CloudCpProjectRepository,
 	CloudCpProjectRoutineList,
@@ -257,7 +261,7 @@ export interface CloudCpClientOptions {
 	 * method and path (under /api/cloud/v1, without the query), so a refusal can
 	 * be tied to the session it named.
 	 */
-	onPlanRefused?: (code: string, request: { method: string; path: string }) => void;
+	onPlanRefused?: (code: string, request: { method: string; path: string; explained?: boolean }) => void;
 }
 
 export interface CloudCpRequestOptions {
@@ -285,6 +289,8 @@ export interface CloudCpWorkspaceRequestOptions extends CloudCpRequestOptions {
  */
 export interface CloudCpMutationOptions extends CloudCpRequestOptions {
 	idempotencyKey?: string;
+	/** The caller tells the person about a refusal for the plan itself, so the app does not open Upgrade over what they are doing. */
+	explainsPlanRefusal?: boolean;
 }
 
 export interface CloudCpArtifactCommentsListOptions extends CloudCpRequestOptions {
@@ -1066,6 +1072,11 @@ export interface CloudCpClient {
 	/** An Orchestrator V2 orchestrator: a project with no repository yet, the caller's own (POST /orgs/{orgId}/orchestrators). */
 	createOrchestrator(orgId: string, body: CloudCpCreateOrchestratorRequest, options?: CloudCpMutationOptions): Promise<CloudCpProjectResponse>;
 	/** PATCH /orgs/{orgId}/projects/{projectId}/bot: the orchestrator's name, look, objective and setup state. */
+	/** Links a project of one of the caller's computers to this Cloud project. */
+	linkProjectComputer(orgId: string, projectId: string, hostId: string, body: CloudCpLinkProjectComputerRequest, options?: CloudCpRequestOptions): Promise<{ computer: CloudCpProjectComputer }>;
+	/** What an orchestrator has besides its chat: routines, reminders and settings. */
+	getOrchestratorState(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrchestratorState>;
+	putOrchestratorState(orgId: string, projectId: string, state: CloudCpPutOrchestratorStateRequest, options?: CloudCpRequestOptions): Promise<CloudCpOrchestratorState>;
 	setOrchestratorIdentity(orgId: string, projectId: string, body: CloudCpSetOrchestratorIdentityRequest, options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
 	/** PATCH /orgs/{orgId}/projects/{projectId}/orchestrator-mode: V1 or V2, for everyone in the project. */
 	setOrchestratorMode(orgId: string, projectId: string, mode: "v1" | "v2", options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
@@ -1094,6 +1105,8 @@ type QueryParams = Record<string, string | number | readonly string[] | undefine
 
 interface SendOptions {
 	body?: unknown;
+	/** CloudCpMutationOptions.explainsPlanRefusal. */
+	explainsPlanRefusal?: boolean;
 	query?: QueryParams;
 	signal?: AbortSignal;
 	idempotencyKey?: string;
@@ -1274,7 +1287,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			// org-scoped call. Fire before throwing so callers still see the error.
 			if (response.status === 403 && init.resourceForbidden !== true) onForbidden?.();
 			const error = await errorFromResponse(response);
-			if (error.code && PLAN_REFUSAL_CODES.has(error.code)) onPlanRefused?.(error.code, { method, path });
+			if (error.code && PLAN_REFUSAL_CODES.has(error.code)) onPlanRefused?.(error.code, { method, path, ...(init.explainsPlanRefusal ? { explained: true } : {}) });
 			throw error;
 		}
 		return response;
@@ -1501,6 +1514,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				body,
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+				explainsPlanRefusal: o?.explainsPlanRefusal,
 			}),
 		getSession: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, { signal: o?.signal }),
@@ -2146,6 +2160,12 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
+		linkProjectComputer: (orgId, projectId, hostId, body, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/computers/${seg(hostId)}`, { body, signal: o?.signal }),
+		getOrchestratorState: (orgId, projectId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator/state`, { signal: o?.signal }),
+		putOrchestratorState: (orgId, projectId, state, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator/state`, { body: state, signal: o?.signal }),
 		setOrchestratorIdentity: (orgId, projectId, body, o) =>
 			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/identity`, { body, signal: o?.signal }),
 		setOrchestratorMode: (orgId, projectId, mode, o) =>

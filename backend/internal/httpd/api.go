@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudworker"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/codexplugins"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
@@ -85,6 +86,7 @@ type APIDeps struct {
 	Reports            controllers.ReportService
 	FollowUps          controllers.FollowUpService
 	Routines           controllers.RoutineStatusService
+	OrchestratorState  controllers.OrchestratorStateService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
 	// Attention records whether the person is at a desktop app; nil answers 501.
@@ -102,6 +104,8 @@ type APIDeps struct {
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
 	BotMentions   controllers.BotMentioner
+	// LinkedProjects knows projects that also run in other places; nil answers 501 and sends only here.
+	LinkedProjects controllers.LinkedProjectService
 	// ConversationSearch is the chat full-text index; nil answers 501.
 	ConversationSearch controllers.ConversationSearch
 	// TaskStatus evaluates GET /sessions/{id}/task; nil answers 501.
@@ -132,6 +136,8 @@ type APIDeps struct {
 	Panes controllers.PaneService
 	// CloudSuggestions relays cloud suggestions between agents and the desktop app.
 	CloudSuggestions controllers.CloudSuggestionService
+	// CloudWorkers lets agents start workers in Orchestrator Cloud through the desktop app.
+	CloudWorkers controllers.CloudWorkerService
 	// PaneTerminals lets an agent type into and read its session's shell terminals.
 	PaneTerminals controllers.PaneTerminalService
 	// Devices serves simulators and emulators to sessions; nil answers 501.
@@ -241,7 +247,9 @@ type API struct {
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
 	followUps     *controllers.FollowUpsController
+	places        *controllers.LinkedProjectsController
 	routines      *controllers.RoutinesController
+	state         *controllers.OrchestratorStateController
 	push          *controllers.PushController
 	webhook       *controllers.WebhookController
 	attention     *controllers.AttentionController
@@ -259,6 +267,7 @@ type API struct {
 	browser       *controllers.BrowserController
 	panes         *controllers.PanesController
 	cloudSuggest  *controllers.CloudSuggestionsController
+	cloudWorkers  *controllers.CloudWorkersController
 	system        *controllers.SystemController
 	identity      *controllers.IdentityController
 	endpoints     *controllers.EndpointsController
@@ -305,6 +314,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			DataDir:                  cfg.DataDir,
 			Usage:                    deps.UsageHooks,
 			Attachments:              attachmentstore.New(cfg.DataDir),
+			Places:                   deps.LinkedProjects,
 			PreviewServer:            deps.PreviewServer,
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
@@ -327,7 +337,9 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
+		places:        &controllers.LinkedProjectsController{Svc: deps.LinkedProjects, HostID: deps.HostID},
 		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
+		state:         &controllers.OrchestratorStateController{Svc: deps.OrchestratorState},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
 		webhook:       &controllers.WebhookController{Svc: deps.Webhook, Owners: sessionOwners(deps.Sessions)},
 		attention:     &controllers.AttentionController{Tracker: deps.Attention},
@@ -346,6 +358,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		devices:       &controllers.DevicesController{Svc: deps.Devices, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		cloudSuggest:  &controllers.CloudSuggestionsController{Svc: deps.CloudSuggestions, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
+		cloudWorkers:  &controllers.CloudWorkersController{Svc: deps.CloudWorkers, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities, Places: deps.LinkedProjects},
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
@@ -467,6 +480,7 @@ func (a *API) Register(root chi.Router) {
 				clone := middleware.Timeout(max(timeout, 30*time.Minute))(next)
 				computerUse := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				question := middleware.Timeout(max(timeout, 2*time.Minute))(next)
+				cloudWorker := middleware.Timeout(max(timeout, cloudworker.AnswerWait+10*time.Second))(next)
 				stackMerge := middleware.Timeout(max(timeout, 3*time.Minute))(next)
 				connectorTest := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				browserCommand := middleware.Timeout(max(timeout, browserCommandBudget))(next)
@@ -514,6 +528,10 @@ func (a *API) Register(root chi.Router) {
 					}
 					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/conversation/questions" {
 						question.ServeHTTP(w, req)
+						return
+					}
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/desktop/cloud-workers/sessions/{sessionId}/requests" {
+						cloudWorker.ServeHTTP(w, req)
 						return
 					}
 					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/prs/{id}/stack/merge" {
@@ -595,7 +613,9 @@ func (a *API) Register(root chi.Router) {
 			a.notifications.Register(r)
 			a.reports.Register(r)
 			a.followUps.Register(r)
+			a.places.Register(r)
 			a.routines.Register(r)
+			a.state.Register(r)
 			a.push.Register(r)
 			a.webhook.Register(r)
 			a.attention.Register(r)
@@ -613,6 +633,7 @@ func (a *API) Register(root chi.Router) {
 			a.devices.Register(r)
 			a.panes.Register(r)
 			a.cloudSuggest.Register(r)
+			a.cloudWorkers.Register(r)
 			a.system.Register(r)
 			a.identity.Register(r)
 			a.endpoints.Register(r)

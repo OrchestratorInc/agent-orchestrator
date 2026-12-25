@@ -1,10 +1,17 @@
 -- name: CreateOrchestratorFollowUp :one
 INSERT INTO orchestrator_follow_ups (
     id, project_id, kind, target_session_id, due_at, match_state, instruction,
-    created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts, pr_seen
+    created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts, pr_seen, attempts
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
+
+-- name: DeleteOpenOrchestratorFollowUp :exec
+-- A follow-up that moves away with its orchestrator, unlike a canceled one, can come back.
+DELETE FROM orchestrator_follow_ups WHERE id = ? AND status = 'open';
+
+-- name: DeleteOpenOrchestratorFollowUpsByProject :exec
+DELETE FROM orchestrator_follow_ups WHERE project_id = ? AND status = 'open';
 
 -- name: GetOrchestratorFollowUp :one
 SELECT * FROM orchestrator_follow_ups WHERE id = ?;

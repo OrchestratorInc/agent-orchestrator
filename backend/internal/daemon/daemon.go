@@ -91,6 +91,7 @@ import (
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudsuggest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudworker"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/codexplugins"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
@@ -100,6 +101,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/hookprocess"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/linkedproject"
 	linkpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/linkpreview"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
 	orchestratorevent "github.com/aoagents/agent-orchestrator/backend/internal/service/orchestratorevent"
@@ -823,6 +825,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	agentSvc = agentsvc.NewWithDeps(agentDeps)
 
 	persistentHostsReconciled := make(chan struct{})
+	sessionsReconciled := make(chan struct{})
 	reviewerChatsRecovered := make(chan struct{})
 	reviewers, err := reviewer.NewResolver()
 	if err != nil {
@@ -1114,19 +1117,36 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		},
 	})
 	wakeFilter := orchestratorevent.NewFilter(store, reportCoordinator, nil)
-	reportCoordinator.SetEventSource(wakeFilter)
 	orchestratorEvents := orchestratorevent.New(orchestratorevent.Deps{
 		Mode:     settingsSvc.OrchestratorMode,
 		Sink:     wakeFilter.Handle,
 		V1Report: func(context.Context, domain.ReportRecord) { reportCoordinator.Wake() },
 		Logger:   log,
 	})
-	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: orchestratorEvents.ReportCreated, Serialize: reportCoordinator.Exclusive, RoutineOutputs: sessionSvc, Mode: settingsSvc.OrchestratorMode,
+	placeSender, ok := sessMgr.(placeMessageSender)
+	if !ok {
+		return errors.New("wire linked projects: session manager cannot deliver messages")
+	}
+	cloudWorkers := cloudworker.NewBroker()
+	linkedProjects := linkedproject.New(linkedproject.Deps{
+		Store: store, Sessions: sessionSvc, HostID: hostIdentity.HostID, Logger: log,
+		Cloud:   cloudProjects{client: newHostClient(), controlPlaneURL: cfg.CloudControlPlaneURL, hostID: hostIdentity.HostID, statePath: mobilebridge.Path(cfg.DataDir)},
+		Deliver: deliverPlaceMessage(placeSender), AppStartsWorkers: cloudWorkers.Listening,
+	})
+	remoteReports := orchestratorevent.NewRemoteReports(store, linkedProjects, reportCoordinator, settingsSvc.OrchestratorMode)
+	reportCoordinator.SetEventSource(orchestratorevent.DueEventSources{wakeFilter, remoteReports})
+	reportCoordinator.SetReportsElsewhere(linkedProjects.OrchestratorElsewhere)
+	reportCreated := func(ctx context.Context, rec domain.ReportRecord) {
+		orchestratorEvents.ReportCreated(ctx, rec)
+		linkedProjects.ProjectChanged(rec.ProjectID)
+	}
+	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: reportCreated, Serialize: reportCoordinator.Exclusive, RoutineOutputs: sessionSvc, Mode: settingsSvc.OrchestratorMode,
 		Orchestrated: func(ctx context.Context, projectID domain.ProjectID) bool {
 			active := true
 			orchestrators, err := sessionSvc.List(ctx, sessionsvc.ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
 			return err == nil && len(orchestrators) > 0
-		}})
+		},
+		LeftElsewhere: linkedProjects.LeftElsewhere})
 	followUpSvc := orchestratorevent.NewFollowUps(store, settingsSvc.OrchestratorMode, func(ctx context.Context, id domain.SessionID, message string) error {
 		return sessionSvc.Send(ctx, id, message, nil)
 	}, nil)
@@ -1157,15 +1177,21 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	subagentsDone := subagents.Start(ctx)
 	healthLoop := orchestratorevent.NewHealthLoop(store, wakeFilter.Handle, settingsSvc.OrchestratorMode, nil, log)
 	followUpSvc.OnCreated(healthLoop.Poke)
+	followUpSvc.SetLinkedProjects(linkedProjects)
+	sessionSvc.SetMoveParents(linkedProjects)
+	projectSvc.SetOtherPlaces(linkedProjects.Offered)
+	sessMgr.SetLinkedProjects(linkedProjects)
+	healthLoop.SetLinkedProjects(linkedProjects)
 	healthLoop.SetRoutineWorkers(routineWorkers{sessions: sessionSvc})
 	wakeOutcomes := orchestratorevent.NewOutcomes(orchestratorevent.OutcomeDeps{
 		Store: store, Mode: settingsSvc.OrchestratorMode, Notify: notificationWriter.Notify,
 		Record: chatSvc.RecordOrchestratorMessage, Attended: desktopAttention.Attended, Poke: healthLoop.Poke, Logger: log,
 		Notifications: settingsSvc.OrchestratorNotifications,
 		ArtifactDir:   func(id domain.SessionID) string { return sessionartifacts.Dir(cfg.DataDir, id) },
+		Linked:        linkedProjects,
 	})
 	reportCoordinator.SetWakeComposer(wakeOutcomes)
-	botMentions := botmention.New(botmention.Deps{Store: store, Chat: chatSvc, Mode: settingsSvc.OrchestratorMode, Logger: log})
+	botMentions := botmention.New(botmention.Deps{Store: store, Chat: chatSvc, Mode: settingsSvc.OrchestratorMode, Elsewhere: linkedProjects.RunsElsewhere, Logger: log})
 	chatSvc.SetOrchestratorUserMessage(joinUserMessageNotes(wakeOutcomes.UserMessage, botMentions.UserMessage))
 	chatSvc.SetOrchestratorReply(wakeOutcomes.TurnReplied)
 	botMentionsDone := botMentions.Start(ctx)
@@ -1173,14 +1199,32 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	healthLoop.AddTickHook(wakeOutcomes)
 	lcStack.SetOrchestratorTurnEnded(func(rec domain.SessionRecord) { wakeOutcomes.TurnEnded(ctx, rec) })
 	healthLoop.AddAnyModeTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
+	healthLoop.AddAnyModeTickHook(remoteReports)
+	healthLoop.AddAnyModeTickHook(orchestratorevent.NewSilentElsewhere(store, linkedProjects, reportCoordinator.Exclusive))
+	healthLoop.AddAnyModeTickHook(orchestratorevent.NewTakeOver(store, linkedProjects, reportCoordinator.Exclusive, orchestratorEvents.ReportCreated))
+	linkedProjects.OnCards(healthLoop.Poke)
+	orchestratorStates := orchestratorevent.NewStates(orchestratorevent.StateDeps{
+		Store: store, Mode: settingsSvc.OrchestratorMode, WatchesPRs: followUpSvc.WatchesPRs,
+		ZoneName: func(ctx context.Context) string { return sessionmanager.MachineZoneName(ctx, cfg.DataDir) },
+		Changed: func(ctx context.Context, project domain.ProjectID) {
+			healthLoop.Poke()
+			if err := sessMgr.WriteProjectFiles(ctx, project); err != nil {
+				log.Warn("orchestrator state: rewrite the project's files", "project", project, "err", err)
+			}
+		},
+	})
 	healthDone := healthLoop.Start(ctx)
+	unsubscribeLinkedProjects := cdcPipe.Broadcaster.Subscribe(linkedProjects.Observe)
+	linkedProjectsDone := linkedProjects.Start(ctx, sessionsReconciled)
 	defer func() {
 		unsubscribeReportActivity()
 		unsubscribeSubagents()
+		unsubscribeLinkedProjects()
 		stop()
 		<-reportDeliveryDone
 		<-subagentsDone
 		<-botMentionsDone
+		<-linkedProjectsDone
 		<-healthDone
 	}()
 	lcStack.trackerDone = startTrackerIntake(ctx, cfg, store, sessionSvc, tracker, log)
@@ -1725,6 +1769,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,
 		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
+		OrchestratorState:  orchestratorStates,
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
 		Webhook:            webhooks,
@@ -1766,6 +1811,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		GitHubRepos:        githubRepos,
 		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr, subagents: subagents},
 		BotMentions:        botMentions,
+		LinkedProjects:     linkedProjects,
 		ConversationSearch: store,
 		TaskStatus:         taskStatus,
 		Settings:           settingsSvc,
@@ -1818,6 +1864,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		BrowserChrome:            browserChrome,
 		Panes:                    paneBroker,
 		CloudSuggestions:         cloudsuggest.NewBroker(),
+		CloudWorkers:             cloudWorkers,
 		LinkPreview:              linkpreviewsvc.New(nil),
 		PRPreview:                prPreview,
 		SessionSearch:            sessionSearchSvc,
@@ -1954,7 +2001,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				}, log)
 			}()
 		}
-		done := make(chan struct{})
+		done := sessionsReconciled
 		startupReconcileDone = done
 		go func() {
 			defer sentryobs.RecoverBackground()

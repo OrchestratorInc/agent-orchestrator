@@ -133,6 +133,20 @@ export function daemonTurnIds(items: readonly ConversationItem[]): ReadonlySet<s
 	return daemon;
 }
 
+const MOVED_WORKER_NOTE = /^Worker \S+ moved (?:to|here from) [\s\S]+ Do not respawn (?:it|its work)\.$/;
+
+/**
+ * A wake read back from the agent's transcript, as those of an orchestrator
+ * that moved here are, has no recorded outcome: the text it ended with is what
+ * the user was told. A worker's move was not news for them.
+ */
+function recoveredReply(items: readonly ConversationItem[]): readonly ConversationItem[] {
+	const lead = items[0];
+	if (lead?.kind === "message" && MOVED_WORKER_NOTE.test(lead.text.trim())) return [];
+	const last = items.findLast((item) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "");
+	return last && !isDigestReply(last) ? [last] : [];
+}
+
 /**
  * What Orchestrator V2 shows of a turn: all of the user's own turns, and of a
  * turn AO opened only the tell or digest its outcome sent the user. The
@@ -145,7 +159,10 @@ export function shownWakeItems(items: readonly ConversationItem[], outcome: Outc
 	const said = items.some(isDigestReply) ? items.filter((item) => !isDigestReply(item)) : items;
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return said;
-	if (!said.some(isYours) && !(outcome && accountFailure(outcome))) return items.filter(isOrchestratorMessage);
+	if (!said.some(isYours) && !(outcome && accountFailure(outcome))) {
+		const told = items.filter(isOrchestratorMessage);
+		return told.length === 0 && outcome?.state === "recovered" ? recoveredReply(items) : told;
+	}
 	const replies = said.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
 	const shown = said.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
 	return shown.length === items.length && shown.every((item, index) => item === items[index]) ? items : shown;

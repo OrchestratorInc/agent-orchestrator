@@ -23,12 +23,19 @@ func TestStartedByUser(t *testing.T) {
 		cfg  ports.SpawnConfig
 		want bool
 	}{
-		"new task":         {context.Background(), base, true},
-		"orchestrator":     {context.Background(), with(func(c *ports.SpawnConfig) { c.ParentSessionID = "p-1" }), false},
-		"unnamed caller":   {caller.With(context.Background(), "p-1"), base, false},
-		"issue intake":     {context.Background(), with(func(c *ports.SpawnConfig) { c.CreatedBy = domain.SessionCreatedByAutomation }), false},
-		"run now":          {context.Background(), with(func(c *ports.SpawnConfig) { c.AutomationRunID = &run }), false},
-		"moved here":       {context.Background(), with(func(c *ports.SpawnConfig) { c.MovedHere = true }), false},
+		"new task":        {context.Background(), base, true},
+		"orchestrator":    {context.Background(), with(func(c *ports.SpawnConfig) { c.ParentSessionID = "p-1" }), false},
+		"unnamed caller":  {caller.With(context.Background(), "p-1"), base, false},
+		"issue intake":    {context.Background(), with(func(c *ports.SpawnConfig) { c.CreatedBy = domain.SessionCreatedByAutomation }), false},
+		"run now":         {context.Background(), with(func(c *ports.SpawnConfig) { c.AutomationRunID = &run }), false},
+		"moved here":      {context.Background(), with(func(c *ports.SpawnConfig) { c.MovedHere = true }), false},
+		"own, moved here": {context.Background(), with(func(c *ports.SpawnConfig) { c.MovedHere, c.StartedByUser = true, true }), true},
+		"own, moved here with its conversation": {context.Background(), with(func(c *ports.SpawnConfig) {
+			c.MovedHere, c.StartedByUser, c.Transfer = true, true, &ports.SpawnTransfer{}
+		}), true},
+		"reports elsewhere": {context.Background(), with(func(c *ports.SpawnConfig) {
+			c.MovedHere, c.StartedByUser, c.ReportsTo = true, true, &domain.SessionRef{Place: domain.PlaceCloud, SessionID: "s1"}
+		}), false},
 		"unknown creator":  {context.Background(), with(func(c *ports.SpawnConfig) { c.CreatedBy = "" }), false},
 		"new orchestrator": {context.Background(), with(func(c *ports.SpawnConfig) { c.Kind = domain.KindOrchestrator }), false},
 	} {

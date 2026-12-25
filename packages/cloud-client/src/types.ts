@@ -1,4 +1,4 @@
-import type { components } from "./schema.js";
+import type { components, operations } from "./schema.js";
 
 type Schemas = components["schemas"];
 
@@ -43,6 +43,10 @@ export type OrchestratorMode = Schemas["OrchestratorMode"];
 export type ProjectRoutine = Schemas["ProjectRoutine"];
 export type ProjectRoutineList = Schemas["ProjectRoutineList"];
 export type SetOrchestratorIdentityInput = Schemas["SetOrchestratorIdentityInput"];
+export type ProjectComputer = Schemas["ProjectComputer"];
+export type LinkProjectComputerInput = NonNullable<operations["linkProjectComputer"]["requestBody"]>["content"]["application/json"];
+export type OrchestratorState = Schemas["OrchestratorState"];
+export type PutOrchestratorStateInput = Schemas["PutOrchestratorStateInput"];
 export type ProjectRepositoryEntry = Schemas["ProjectRepositoryEntry"];
 export type ProjectRepositoryList = Schemas["ProjectRepositoryList"];
 export type ProjectRepositoryChange = Schemas["ProjectRepositoryChange"];

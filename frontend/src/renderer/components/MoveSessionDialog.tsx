@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trans, useTranslation } from "react-i18next";
-import { Check, CircleAlert, Loader2 } from "@/components/app-icons";
+import { Loader2 } from "@/components/app-icons";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
+import { useLocalPlace } from "../hooks/useOrchestratorPlaces";
 import { MOVE_STEPS, planRefused, useSessionMove } from "../hooks/useSessionMove";
 
 export { moveNeedsPlan } from "../hooks/useSessionMove";
@@ -23,9 +24,10 @@ import { useNavigateToSession } from "../lib/navigate-to-session";
 import { gitHubFullName, gitHubRepositoryNameFromFolder } from "../lib/cloud-project-repos";
 import { repoKey } from "../lib/repo-key";
 import { moveErrorText, withMoveStateText } from "../lib/cloud-move-state";
+import { cloudWorkerStartingDelay, isCloudWorkerNotReady } from "../lib/cloud-worker-starting";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
-import type { WorkspaceSession } from "../types/workspace";
+import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 import { formatBytes } from "./ReadOnlyFileView";
 import { LAST_CLONE_DESTINATION_KEY } from "./CloneRepositoryDialog";
 import { Button } from "./ui/button";
@@ -42,12 +44,19 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { MoveCloudAccess, useMoveSignIn } from "./MoveCloudAccess";
 import { MoveIllustration } from "./MoveIllustration";
+import { MoveOrchestratorHere, MoveOrchestratorToCloud } from "./MoveOrchestratorDialog";
+import { keptInCloudNotes, moveFailureNote, MoveStepList } from "./MoveSteps";
 
 /** The session the Move to AO Cloud dialog is open for, mounted once in the shell. */
 export function MoveSessionDialog() {
 	const session = useUiStore((state) => state.moveSessionTarget);
 	const close = useUiStore((state) => state.closeMoveSession);
 	if (!session) return null;
+	if (isOrchestratorSession(session)) {
+		return session.cloud
+			? <MoveOrchestratorHere key={session.id} session={session} orgId={session.cloud.orgId} onClose={close} />
+			: <MoveOrchestratorToCloud key={session.id} session={session} onClose={close} />;
+	}
 	return session.cloud ? (
 		<MoveHereDialogBody key={session.id} session={session} orgId={session.cloud.orgId} onClose={close} />
 	) : (
@@ -66,7 +75,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const move = useSessionMove(session);
-	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, access, accessRepos, needsPlan, repoName, repoNames, renamedFolders, project, newProject, branch, target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, carriesTranscript } = move;
+	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, access, accessRepos, needsPlan, repoName, repoNames, renamedFolders, project, newProject, branch, target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, carriesTranscript, together } = move;
 	const offering = useCloudOffering();
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const choosePlan = () => {
@@ -95,7 +104,9 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	// The move can run: nothing in the way, so the footer offers it.
 	const ready = step !== undefined || (!loading && !access && !unavailable);
 	const projectName = project?.displayName ?? newProject?.request.displayName ?? "";
-	const summaryKey = project
+	const summaryKey = together
+		? carriesTranscript ? "move.summaryTogether" : "move.summaryTogetherNote"
+		: project
 		? carriesTranscript ? "move.summaryExisting" : "move.summaryExistingNote"
 		: carriesTranscript ? "move.summaryNew" : "move.summaryNewNote";
 	const summary = (
@@ -130,6 +141,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 						seed={workspace?.path || session.workspaceId}
 						state={result ? "done" : "idle"}
 						title={session.title}
+						together={together}
 						working={agentWorking}
 					/>
 				) : null}
@@ -351,60 +363,6 @@ function UncommittedList({ changes }: { changes: { path: string; status: keyof t
 	);
 }
 
-
-/** The move's four steps; finished is set once the session runs at its destination. */
-/** A few file names for a notice, and that there are more. */
-function nameFiles(paths: readonly string[]): string {
-	return paths.slice(0, 5).join(", ") + (paths.length > 5 ? ", …" : "");
-}
-
-function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, artifactsProgress, label }: {
-	steps?: MoveStep[];
-	step: MoveStep;
-	error?: Error;
-	finished: boolean;
-	lastFailed: boolean;
-	artifactsProgress?: { doneBytes: number; totalBytes: number };
-	label: (step: MoveStep) => string;
-}) {
-	const { t } = useTranslation();
-	const current = steps.indexOf(step);
-	const stepState = (candidate: MoveStep): "done" | "running" | "failed" | "pending" => {
-		const index = steps.indexOf(candidate);
-		if (error instanceof MoveError && error.step === candidate) return "failed";
-		if (finished && candidate === "complete" && lastFailed) return "failed";
-		if (index < current || (finished && index <= current)) return "done";
-		return index === current && !error ? "running" : "pending";
-	};
-	return (
-		<ol className="flex flex-col gap-2" aria-live="polite">
-			{steps.map((candidate) => {
-				const state = stepState(candidate);
-				return (
-					<li key={candidate} className="flex items-center gap-2.5 text-sm">
-						{state === "done" ? (
-							<Check className="size-icon-sm text-success" aria-hidden="true" />
-						) : state === "running" ? (
-							<Loader2 className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" />
-						) : state === "failed" ? (
-							<CircleAlert className="size-icon-sm text-destructive" aria-hidden="true" />
-						) : (
-							<span className="size-icon-sm" aria-hidden="true" />
-						)}
-						<span className={state === "pending" ? "text-settings-muted" : "text-settings-label"}>{label(candidate)}</span>
-						{candidate === "artifacts" && state === "running" && artifactsProgress?.totalBytes ? (
-							// Read out once per step, not at every chunk.
-							<span aria-live="off" className="text-settings-muted tabular-nums">
-								{t("move.artifactsProgress", { done: formatBytes(artifactsProgress.doneBytes), total: formatBytes(artifactsProgress.totalBytes) })}
-							</span>
-						) : null}
-					</li>
-				);
-			})}
-		</ol>
-	);
-}
-
 /** Moves an AO Cloud session to a project on this computer. */
 function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSession; orgId: string; onClose: () => void }) {
 	const { t, i18n } = useTranslation();
@@ -458,7 +416,9 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			throw withMoveStateText(error);
 		}),
 		enabled: Boolean(cloudClient),
-		retry: false,
+		// A session that is not ready yet is asked again until it can answer.
+		retry: (_failures, error) => isCloudWorkerNotReady(error),
+		retryDelay: (_failures, error) => cloudWorkerStartingDelay(1, error),
 		gcTime: 0,
 	});
 	const branch = preview.data?.branch ?? "";
@@ -490,7 +450,12 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	// The targets query stops once a move starts; a clone then changes its key, leaving it pending.
 	const loading = Boolean(cloudClient) && (preview.isPending || cloudProjects.isPending || (step === undefined && Boolean(repo && branch) && targets.isPending));
 	const candidates = targets.data ?? [];
-	const target = candidates.find((candidate) => candidate.projectId === chosen) ?? candidates.find((candidate) => !candidate.refusal) ?? candidates[0];
+	// Its orchestrator's own project here comes first, so the session stays with it.
+	const home = useLocalPlace(session.workspaceId);
+	const target = candidates.find((candidate) => candidate.projectId === chosen)
+		?? candidates.find((candidate) => candidate.projectId === home && !candidate.refusal)
+		?? candidates.find((candidate) => !candidate.refusal)
+		?? candidates[0];
 	// No project here has the repository: the move clones it first.
 	const cloneInto = !loading && targets.isSuccess && candidates.length === 0 ? cloneParent : undefined;
 	const unavailable = !cloudClient
@@ -596,10 +561,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			}
 			onClose();
 			navigateToSession(moved.projectId, moved.sessionId);
-			const body = [t("moveHere.doneBody", { title: session.title, project: target?.name ?? cloneName }), ...(moved.copyInUse ? [t("moveHere.keptInUse")] : moved.keptInCloud ? [t("moveHere.doneKeptInCloud")] : []),
-				...(moved.artifactsLeft ? [t("moveHere.artifactsLeft", { count: moved.artifactsLeft.files, size: formatBytes(moved.artifactsLeft.bytes) }), nameFiles(moved.artifactsLeft.paths ?? [])] : []),
-				...(moved.artifactsUnconfirmed ? [t("moveHere.artifactsUnconfirmed")] : []),
-				...(moved.artifactsUnlisted ? [t("moveHere.artifactsUnlisted")] : []),
+			const body = [t("moveHere.doneBody", { title: session.title, project: target?.name ?? cloneName }), ...keptInCloudNotes(t, moved),
 				...moved.warnings];
 			// Files that are only in Cloud are said until the person has read it.
 			showGlobalToast(t("moveHere.done"), body.join(" "), { tone: "success", ...(moved.artifactsLeft || moved.artifactsUnconfirmed || moved.artifactsUnlisted ? { durationMs: 0, dismissible: true } : {}) });
@@ -639,7 +601,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 						loading ? (
 							<p role="status" className="flex items-center gap-2 text-sm text-settings-muted">
 								<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-								{t("move.loading")}
+								{t(isCloudWorkerNotReady(preview.failureReason) ? "moveHere.starting" : "move.loading")}
 							</p>
 						) : (
 							<>
@@ -800,25 +762,6 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			</DialogContent>
 		</Dialog>
 	);
-}
-
-/**
- * The line under a failed move's error that says where the session stands.
- * Nothing is claimed for a failure that is not a MoveError, and a MoveError
- * whose message already says what to do (Try again finishes the move, or
- * check the session) gets no line that could contradict it.
- */
-function moveFailureNote(error: Error, notes: { unknown: string; notRolledBack: string; resumed: string; rolledBack: string }) {
-	const note = !(error instanceof MoveError)
-		? notes.unknown
-		: error.followUp
-			? undefined
-			: !error.rolledBack
-				? notes.notRolledBack
-				: error.pushed
-					? notes.resumed
-					: notes.rolledBack;
-	return note ? <p className="text-settings-muted">{note}</p> : null;
 }
 
 function homePath(path: string): string {

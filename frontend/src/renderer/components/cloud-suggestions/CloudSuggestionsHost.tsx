@@ -13,6 +13,7 @@ import { aoBridge } from "../../lib/bridge";
 import { useFreeCloud, usePublicFreeCloud } from "../../lib/cloud-free";
 import { useCloudSession } from "../../lib/cloud-session";
 import { cloudSuggestionsConfigFor } from "../../lib/cloud-suggestions/config";
+import { PROJECT_COMPUTERS_FEATURE } from "../../lib/orchestrator-places";
 import { agentRequestsQueryKey, fetchAgentRequests, reportRequestOutcome, reportState } from "../../lib/cloud-suggestions/daemon";
 import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
 import { evaluateSuggestions } from "../../lib/cloud-suggestions/engine";
@@ -197,8 +198,9 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 
 	// Nor while the server has suggestions off, or no local session runs that a
 	// suggestion could be about: the reading then only feeds advise, which
-	// answers blocked or not applicable without it.
-	const readsLoad = !idle && anyLocalRunning && cloudSuggestionsConfigFor(offering.org?.offering, signedIn).enabled;
+	// answers blocked or not applicable without it. Work that may run in several
+	// places needs it whatever the suggestions do: Auto asks if this computer is busy.
+	const readsLoad = cloudEnabled && anyLocalRunning && (offering.features.includes(PROJECT_COMPUTERS_FEATURE) || (userEnabled && cloudSuggestionsConfigFor(offering.org?.offering, signedIn).enabled));
 	const env: SignalEnvironment = {
 		...(readsLoad ? { readSystemLoad, readBattery } : {}),
 		workspaces: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryOptions.queryKey),

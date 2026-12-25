@@ -22,7 +22,7 @@ import { isSteer, type BatchedDelivery, type ConversationItem, type Conversation
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces, UserMarkdown } from "./ChatMarkdown";
-import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, USER_BODY_CLASS, withoutBotContext } from "./ChatTimelineItems";
+import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, USER_BODY_CLASS, withoutBotContext, withoutCloudNews } from "./ChatTimelineItems";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { ConversationContentItems } from "./ConversationContentItems";
 import { CopyButton } from "./CopyButton";
@@ -61,6 +61,8 @@ const SENDER_PREFIX = /^\[from (?:worker\s+)?([\w.-]+)(?:\s+"([^"]*)")?\]/;
 // The `[via <tool>]` or `[via <tool> #<tag>]` prefix an outside tool puts on what it sends through AO's API,
 // as integrations/grok-bot does. The tag only lets the tool find its reply.
 const VIA_PREFIX = /^\[via ([^\]#\n]{1,60}?)(?: #[^\]\n]*)?\]\s*/;
+// The `[from <session> on <place>, "<name>"]` prefix of a message from a session in another place, which the row names already.
+const PLACE_PREFIX = /^\[from [^\]\n]*\]\s*/;
 // The daemon sends an automation run's prompt under the run's own id.
 const AUTOMATION_RUN_PREFIX = "automation-run-";
 // The prompt AO used to send the orchestrator to name a new task, and the command it answered with.
@@ -159,7 +161,7 @@ export const relayedVia = cachedBy((item): { name: string; body: string; automat
 	const name = stored?.trim() || via?.[1]?.trim();
 	const clientMessageId = item.kind === "message" ? item.clientMessageId : item.detail?.clientMessageId;
 	if (clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return { name: stored?.trim() ?? "", body: text, automation: true };
-	return name ? { name, body: via ? text.slice(via[0].length) : text } : null;
+	return name ? { name, body: via ? text.slice(via[0].length) : text.replace(PLACE_PREFIX, "") } : null;
 });
 
 export function isTaskTitleUpdate(item: ConversationItem): boolean {
@@ -195,7 +197,7 @@ export const piggybackedUpdates = cachedBy((item): WorkerUpdate[] => {
 		? item.role === "user" && item.origin === "human" ? item.text : undefined
 		: isSteer(item) && !item.detail?.senderSessionId?.trim() ? item.detail?.text ?? item.summary : undefined;
 	if (text === undefined) return [];
-	const withReports = withoutBotContext(text);
+	const withReports = withoutCloudNews(withoutBotContext(text));
 	const visible = humanVisibleText(withReports);
 	if (visible === withReports) return [];
 	const envelope = withReports

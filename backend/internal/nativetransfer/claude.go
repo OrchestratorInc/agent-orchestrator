@@ -9,9 +9,12 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -222,14 +225,19 @@ type ClaudeImportOptions struct {
 	ConfigDir string
 	// LaunchCwd is the working directory Claude Code will run in. It must exist.
 	LaunchCwd string
+	// BackupDir is where files this machine already has for the conversation
+	// are copied before they are replaced (under ~/.ao). Without one, a
+	// transcript already in place stays.
+	BackupDir string
 }
 
 // ImportResult describes a placed conversation.
 type ImportResult struct {
 	NativeID       string `json:"nativeId"`
 	TranscriptPath string `json:"transcriptPath"`
-	// Existing is true when a transcript was already in place. It is kept
-	// untouched, because after a resume it holds turns the archive lacks.
+	// Existing is true when a transcript was already in place and there is no
+	// BackupDir. It is kept untouched, because after a resume it holds turns
+	// the archive lacks.
 	Existing bool `json:"existing"`
 	// RewrittenLines counts records whose source paths were replaced.
 	RewrittenLines int `json:"rewrittenLines"`
@@ -270,7 +278,9 @@ func ImportClaude(ctx context.Context, r io.Reader, opts ClaudeImportOptions) (I
 	}
 	projectDir := filepath.Join(opts.ConfigDir, "projects", dirName)
 	result := ImportResult{NativeID: id, TranscriptPath: filepath.Join(projectDir, transcriptRel)}
-	if _, err := os.Lstat(result.TranscriptPath); err == nil {
+	_, err = os.Lstat(result.TranscriptPath)
+	replaces := err == nil
+	if replaces && opts.BackupDir == "" {
 		result.Existing = true
 		return result, nil
 	}
@@ -317,6 +327,11 @@ func ImportClaude(ctx context.Context, r io.Reader, opts ClaudeImportOptions) (I
 	if len(staged) != len(m.Files) {
 		return ImportResult{}, errors.New("nativetransfer: archive is missing files listed in its manifest")
 	}
+	if replaces {
+		if err := backUpClaude(projectDir, id, slices.Collect(maps.Keys(staged)), opts.BackupDir); err != nil {
+			return ImportResult{}, err
+		}
+	}
 	for rel, tmp := range staged {
 		if rel == transcriptRel {
 			continue
@@ -325,6 +340,13 @@ func ImportClaude(ctx context.Context, r io.Reader, opts ClaudeImportOptions) (I
 			return ImportResult{}, err
 		}
 		delete(staged, rel)
+	}
+	if replaces {
+		if err := os.Rename(staged[transcriptRel], result.TranscriptPath); err != nil {
+			return ImportResult{}, err
+		}
+		delete(staged, transcriptRel)
+		return result, nil
 	}
 	// Link refuses to replace a transcript that appeared meanwhile.
 	if err := os.Link(staged[transcriptRel], result.TranscriptPath); err != nil {
@@ -335,6 +357,25 @@ func ImportClaude(ctx context.Context, r io.Reader, opts ClaudeImportOptions) (I
 		return ImportResult{}, err
 	}
 	return result, nil
+}
+
+// backUpClaude copies those of a conversation's files that are in place into a
+// folder of its own under backupDir, before an import replaces them.
+func backUpClaude(projectDir, id string, files []string, backupDir string) error {
+	dir := filepath.Join(backupDir, id+"-"+strconv.FormatInt(time.Now().UnixNano(), 10))
+	for _, rel := range files {
+		from, to := filepath.Join(projectDir, filepath.FromSlash(rel)), filepath.Join(dir, filepath.FromSlash(rel))
+		if _, err := os.Lstat(from); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+			return errors.Errorf("nativetransfer: back up the Claude transcript here: %w", err)
+		}
+		if err := copyFileExclusive(from, to); err != nil {
+			return errors.Errorf("nativetransfer: back up the Claude transcript here: %w", err)
+		}
+	}
+	return nil
 }
 
 // stageFile writes one archive entry to a private temp file in its final

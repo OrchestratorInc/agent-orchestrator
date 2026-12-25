@@ -94,6 +94,10 @@ func TestIdentityRevisionCountsNameObjectiveAndRepoChangesOnly(t *testing.T) {
 			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Release", Color: "green.drummer", SetUp: true, Objective: "Keep CI green"}, nil)
 			return err
 		}, true},
+		{"where its workers run", func() error {
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Release", Color: "green.drummer", SetUp: true, Objective: "Keep CI green", WorkersRunOn: "cloud"}, nil)
+			return err
+		}, true},
 		{"repo added", func() error {
 			return s.AddWorkspaceRepo(ctx, "web", domain.WorkspaceRepoRecord{Name: "api", RelativePath: "api", SourcePath: "/src/api", Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()})
 		}, true},

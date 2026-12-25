@@ -31,6 +31,10 @@ func New(d Deps) *Router {
 
 // ReportCreated routes a worker report that is already stored.
 func (r *Router) ReportCreated(ctx context.Context, rec domain.ReportRecord) {
+	// Its orchestrator runs in another place.
+	if rec.DeliveryState == domain.ReportAbandoned && rec.TargetSessionID == "" {
+		return
+	}
 	if r.d.Mode != nil && r.d.Sink != nil && r.d.Mode(ctx).WithDefault() == domain.OrchestratorModeV2 {
 		event, err := domain.EventFromReport(rec)
 		if err == nil {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	eventStreamBaseUrl,
+	heldRequestBaseUrl,
 	mediaBaseUrl,
 	apiClient,
 	apiErrorDetails,
@@ -623,4 +624,12 @@ describe("mediaBaseUrl", () => {
 	it("leaves remote hosts alone", () => {
 		expect(mediaBaseUrl("https://box-a.example.ts.net:8443/", true)).toBe("https://box-a.example.ts.net:8443");
 	});
+});
+
+// A held request would take one of the six connections the API has.
+it("holds a request only on a host of its own", () => {
+	expect(heldRequestBaseUrl("http://127.0.0.1:3001/", true)).toBe("http://ao-requests.localhost:3001");
+	expect(heldRequestBaseUrl("http://127.0.0.1:3001", false)).toBeUndefined();
+	expect(heldRequestBaseUrl("https://box-a.example.ts.net:8443/", true)).toBeUndefined();
+	expect(heldRequestBaseUrl("", true)).toBeUndefined();
 });

@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
@@ -16,6 +17,26 @@ func orchestratorV2SystemPrompt(project promptProject) string {
 		Host: orchestratorv2.Local, Name: projectName(project), ID: project.ID,
 		Repo: projectValue(project.Repo), Branch: projectValue(project.DefaultBranch), Path: projectValue(project.Path),
 	})
+}
+
+// workerPlacesPrompt tells a V2 orchestrator where its workers can run, once
+// that is not only this computer.
+func (m *Manager) workerPlacesPrompt(ctx context.Context, projectID domain.ProjectID, project domain.ProjectRecord) string {
+	if m.linkedProjects == nil || projectID == "" {
+		return ""
+	}
+	runOn := domain.WorkersRunOnAuto
+	if identity := project.Config.Identity; identity != nil {
+		runOn = identity.WorkersRunOn
+	}
+	places := m.linkedProjects.NewWorkers(ctx, projectID, runOn)
+	if places == "" {
+		return ""
+	}
+	return "## Where Your Workers Run\n\n" +
+		"Your workers can run on this computer or in Cloud, and they report to you from both. New ones run " + places + ": that is the user's setting. " +
+		"`ao spawn` follows it and says where the worker runs. When the user says where, their words win: pass `--runs-on here`, `--runs-on cloud`, or the name of another of their computers. " +
+		"When it starts nothing because Cloud is full, ask the user: wait, run it here anyway or upgrade."
 }
 
 // builtInV2PromptHash identifies the text this build ships for V2 orchestrators. Fixed placeholders stand in for the

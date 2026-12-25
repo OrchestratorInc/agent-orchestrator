@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -58,8 +60,9 @@ var chatFiles = map[string]string{"store.db": "store.db", "store.db-wal": "store
 
 // Unpack places a chat packed by Pack, or by AO Cloud's worker (which may add
 // store.db-wal), where the terminal CLI resumes it from cwd, under root, and
-// returns its id.
-func Unpack(ctx context.Context, root string, r io.Reader, cwd string) (string, error) {
+// returns its id. A copy of the chat already there is older: it is kept in a
+// folder under backupDir and replaced.
+func Unpack(ctx context.Context, root string, r io.Reader, cwd, backupDir string) (string, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", err
 	}
@@ -119,7 +122,27 @@ func Unpack(ctx context.Context, root string, r io.Reader, cwd string) (string, 
 			return "", err
 		}
 	}
+	target, err := SessionPath(root, cwd, id)
+	if err != nil {
+		return "", err
+	}
+	here, before := filepath.Dir(target), filepath.Join(stage, "before")
+	if _, err := os.Lstat(here); err == nil {
+		if backupDir == "" {
+			return "", errors.Errorf("cursor chat %s is already here and there is nowhere to back it up, so it was not replaced", id)
+		}
+		if err := os.MkdirAll(backupDir, 0o700); err != nil {
+			return "", err
+		}
+		if err := os.CopyFS(filepath.Join(backupDir, id+"-"+strconv.FormatInt(time.Now().UnixNano(), 10)), os.DirFS(here)); err != nil {
+			return "", errors.Errorf("back up the cursor chat here: %w", err)
+		}
+		if err := os.Rename(here, before); err != nil {
+			return "", err
+		}
+	}
 	if _, err := CopySelectedIn(ctx, LayoutTerminal, root, filepath.Join(source, "store.db"), cwd, ""); err != nil {
+		_ = os.Rename(before, here) // does nothing without an older one
 		return "", err
 	}
 	return id, nil

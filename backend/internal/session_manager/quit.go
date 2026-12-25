@@ -16,6 +16,7 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 	if err != nil {
 		return errors.Errorf("stop agents for quit: %w", err)
 	}
+	linked := m.projectsWithLinks(ctx)
 	errs := make(chan error, len(records))
 	var workers sync.WaitGroup
 	for _, rec := range records {
@@ -38,6 +39,11 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 				}
 			} else {
 				m.clearStartAfterRestart(rec.ID)
+			}
+			if linked[rec.ProjectID] {
+				if err := m.noteStartForMessage(rec); err != nil && m.logger != nil {
+					m.logger.Warn("record an agent to start for a message", "sessionID", rec.ID, "error", err)
+				}
 			}
 			// A session not mid-turn now drops a marker an earlier quit left.
 			if rec.Activity.State == domain.ActivityActive {

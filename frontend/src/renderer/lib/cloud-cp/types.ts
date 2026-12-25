@@ -626,7 +626,7 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, ProjectComputer, LinkProjectComputerInput, OrchestratorState, PutOrchestratorStateInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput } from "../../../../../packages/cloud-client/src/types";
 export type { ProjectRoutineList as CloudCpProjectRoutineList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -788,6 +788,12 @@ export interface CloudCpProject {
 export type CloudCpOrchestratorIdentity = CloudOrchestratorIdentitySchema;
 /** PATCH /orgs/{orgId}/projects/{projectId}/identity: omitted and null fields are kept. */
 export type CloudCpSetOrchestratorIdentityRequest = SetOrchestratorIdentityInput;
+/** One of the caller's computers that holds a project (PUT .../computers/{hostId}). */
+export type CloudCpProjectComputer = ProjectComputer;
+export type CloudCpLinkProjectComputerRequest = LinkProjectComputerInput;
+/** An orchestrator's routines, reminders and settings, as they move between places. */
+export type CloudCpOrchestratorState = OrchestratorState;
+export type CloudCpPutOrchestratorStateRequest = PutOrchestratorStateInput;
 /** POST /orgs/{orgId}/orchestrators (requires an Idempotency-Key header). */
 export type CloudCpCreateOrchestratorRequest = Omit<CreateOrchestratorInput, "config"> & { config?: Record<string, unknown> };
 /** One repository of a project, its main one first (GET .../repos). */
@@ -955,6 +961,11 @@ export interface CloudCpCreateSessionRequest {
 	/** Artifact files uploaded to artifact-imports/{id}; only when offering.features lists session.artifactImport. */
 	artifactImportId?: string;
 	repositories?: { url: string; commit: string }[];
+	/**
+	 * The project's orchestrator on a linked computer asked for this worker, which reports to it.
+	 * Send it only when the offering lists project-computers.
+	 */
+	forOrchestrator?: boolean;
 }
 
 export interface CloudCpSessionStartResponse {
@@ -2356,6 +2367,8 @@ export interface CloudCpListSessionsQuery extends CloudCpListQuery {
 
 /** GET /orgs/{orgId}/sessions/{sessionId}/move/preview: what move/export would push now. */
 export interface CloudCpMovePreviewResponse {
+	/** An orchestrator: only its conversation moves, so branch is empty. */
+	conversationOnly?: boolean;
 	branch: string;
 	/** untracked marks a file git did not track in the sandbox; absent from a control plane that does not say. */
 	changes: { path: string; status: "added" | "modified" | "deleted"; untracked?: boolean; repository?: string }[];
@@ -2370,6 +2383,10 @@ export interface CloudCpMovePreviewResponse {
 export interface CloudCpMoveExportResponse {
 	/** The export this answers. */
 	moveId?: string;
+	/** An orchestrator: only its conversation moves. */
+	conversationOnly?: boolean;
+	/** With conversationOnly, its live workers in Cloud, which keep running. */
+	workers?: string[];
 	manifest: {
 		sourceSessionId: string;
 		sourceLabel: string;
@@ -2388,6 +2405,8 @@ export interface CloudCpMoveExportResponse {
 		issueId?: string;
 		/** URLs of the session's open pull requests. */
 		pullRequests?: string[];
+		/** The person started this worker themselves. */
+		startedByUser?: boolean;
 		repositories?: { repoKey: string; url: string; directory: string; main?: boolean; tip?: string; wip?: boolean }[];
 	};
 	handoffNote: string;

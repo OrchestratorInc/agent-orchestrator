@@ -1138,7 +1138,8 @@ func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool) 
 func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)            {}
 func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
 }
-func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context) {}
+func (*fakeSessionLifecycle) SetLinkedProjects(sessionmanager.LinkedProjects) {}
+func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context)           {}
 func (*fakeSessionLifecycle) ClaudeInChromeProgress() domain.ClaudeInChromeProgress {
 	return domain.ClaudeInChromeProgress{}
 }

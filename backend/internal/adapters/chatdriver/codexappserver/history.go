@@ -225,6 +225,9 @@ func (c *conversation) RefreshHistory(ctx context.Context) ([]ports.ChatEvent, e
 func (c *conversation) InheritedHistory(ctx context.Context, ancestor domain.ConversationBranch, events []ports.ChatEvent) ([]ports.ChatEvent, error) {
 	c.mu.Lock()
 	parent := c.historyParentID
+	if ancestor.ProviderConversationID == c.threadID {
+		parent = c.threadID // the same thread, back in a new scope
+	}
 	c.mu.Unlock()
 	seen := map[string]bool{c.threadID: true}
 	for parent != "" && parent != ancestor.ProviderConversationID {

@@ -41,8 +41,10 @@ type systemPromptConfig struct {
 	Role       sessionPromptRole
 	Standalone bool
 	// Chat says the agent has the ao tools, which only a chat session gets.
-	Chat                  bool
-	Project               promptProject
+	Chat    bool
+	Project promptProject
+	// OrchestratorSessionID is what `ao send --session` takes to reach the
+	// orchestrator, with --place after it for one in another place.
 	OrchestratorSessionID string
 	ParentSessionID       string
 	HasParent             bool

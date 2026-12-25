@@ -3,7 +3,9 @@ import { useEffect } from "react";
 import { KeepRecentAlive } from "../components/KeepRecentAlive";
 import { PageTopbarTrailingScope } from "../components/PageTopbar";
 import { ProjectBotView, useProjectWorkspace } from "../components/projectbots/ProjectBotView";
+import { useOrchestratorHome } from "../hooks/useOrchestratorPlaces";
 import { useSettings } from "../hooks/useSettings";
+import { sessionUiKey } from "../lib/hosts";
 import { recordProjectOpened } from "../lib/project-history";
 
 type OrchestratorSearch = { panel?: boolean; host?: string };
@@ -26,6 +28,7 @@ function OrchestratorRoute() {
 	const { settings } = useSettings();
 	const onPanelOpenChange = (open: boolean) => void navigate({ search: { ...(open ? { panel: true } : {}), ...(host ? { host } : {}) }, replace: true });
 	const { workspace, loading } = useProjectWorkspace(orchestratorId, host);
+	const { key } = useOrchestratorHome(workspace);
 	useEffect(() => {
 		if (!host) recordProjectOpened(orchestratorId);
 	}, [host, orchestratorId]);
@@ -38,8 +41,9 @@ function OrchestratorRoute() {
 			? <Navigate to="/host/$hostId/project/$projectId" params={{ hostId: host, projectId: orchestratorId }} replace />
 			: <Navigate to="/projects/$projectId" params={{ projectId: orchestratorId }} replace />;
 	}
+	// One view per orchestrator: kept one per place, the place it moved back to would first show the chat it left there.
 	return (
-		<KeepRecentAlive activeKey={`${host ?? ""}:${orchestratorId}`}>
+		<KeepRecentAlive activeKey={key ?? sessionUiKey(orchestratorId, host)}>
 			<PageTopbarTrailingScope>
 				<ProjectBotView projectId={orchestratorId} hostId={host} panelOpen={Boolean(panel)} onPanelOpenChange={onPanelOpenChange} />
 			</PageTopbarTrailingScope>

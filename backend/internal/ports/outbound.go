@@ -621,6 +621,9 @@ var (
 	// ErrTransferBranchDiverged is returned when this machine already has the
 	// moved session's branch and it does not lead to the moved head.
 	ErrTransferBranchDiverged = errors.New("workspace: local branch has commits the moved session does not")
+	// ErrTransferConversation is a moved conversation that cannot go on here,
+	// for a session that starts only with it.
+	ErrTransferConversation = errors.New("the moved conversation cannot go on here")
 	// ErrTransferGitBusy is returned when a moved session's worktree is in the
 	// middle of a merge, rebase or similar, or has unresolved conflicts.
 	ErrTransferGitBusy = errors.New("workspace: a git operation is unfinished")

@@ -949,6 +949,7 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		EffortOverride:    t.EffortPinned || t.Effort != "",
 		ClientRequestID:   clientRequestID,
 		ClientRequestHash: transferRequestHash(t),
+		ReportsTo:         t.Parent,
 		Transfer: &ports.SpawnTransfer{
 			ExpectedHead:  expectedHead,
 			PreservedRef:  t.PreservedRef,
@@ -1022,9 +1023,13 @@ func (m *Manager) ProjectOrchestrator(ctx context.Context, project domain.Projec
 }
 
 // tellOrchestratorAboutArrival lets the project's live orchestrator know that a
-// worker it did not spawn now runs here. Delivery waits for the orchestrator,
+// worker it did not spawn now runs here, unless that one keeps reporting to an
+// orchestrator in another place. Delivery waits for the orchestrator,
 // so it runs after the receive has answered.
 func (m *Manager) tellOrchestratorAboutArrival(ctx context.Context, rec domain.SessionRecord, t domain.SessionTransfer) {
+	if elsewhere, err := m.orchestratorAddress(ctx, rec); err != nil || elsewhere != "" {
+		return
+	}
 	orchestrator, ok, err := m.activeOrchestratorSessionID(ctx, rec.ProjectID)
 	if err != nil || !ok || orchestrator == rec.ID {
 		return
@@ -1133,7 +1138,11 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 			return moved, errors.Errorf("commit transfer %s: end session: %w", id, err)
 		}
 		if orchestrator, ok, err := m.activeOrchestratorSessionID(ctx, rec.ProjectID); err == nil && ok && orchestrator != id {
-			note := fmt.Sprintf("Worker %s moved to %s and continues there as session %s. It cannot be messaged from here. Do not respawn its work.", id, moved.Label, moved.SessionID)
+			reach := "It cannot be messaged from here."
+			if m.linkedProjects != nil && m.linkedProjects.RunsOn(ctx, rec.ProjectID, moved.HostID) {
+				reach = "`ao send` still reaches it there."
+			}
+			note := fmt.Sprintf("Worker %s moved to %s and continues there as session %s. %s Do not respawn its work.", id, moved.Label, moved.SessionID, reach)
 			if err := m.Send(ctx, orchestrator, note, nil); err != nil {
 				m.logger.Warn("transfer: could not tell the orchestrator", "sessionID", id, "orchestrator", orchestrator, "error", err)
 			}

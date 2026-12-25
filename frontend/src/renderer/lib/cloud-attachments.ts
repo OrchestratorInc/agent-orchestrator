@@ -152,6 +152,16 @@ export async function uploadCloudTranscript(
 	if (response.status !== 204) throw new AoError("CLOUD_TRANSCRIPT_UPLOAD_FAILED", errorMessage(response.body, response.status));
 }
 
+/**
+ * The import id of one person's conversation in an organization, as a UUID made
+ * from the three: uploading it again replaces the last upload, whichever try
+ * or dialog made it.
+ */
+export async function cloudTranscriptImportId(orgId: string, accountId: string, agentSessionId: string): Promise<string> {
+	const hex = await sha256Hex(new TextEncoder().encode(`${orgId}/${accountId}/${agentSessionId}`));
+	return [hex.slice(0, 8), hex.slice(8, 12), `8${hex.slice(13, 16)}`, `a${hex.slice(17, 20)}`, hex.slice(20, 32)].join("-");
+}
+
 /** Upload a moving conversation's sidecar folder, a gzipped tar, to its import. */
 export async function uploadCloudTranscriptSidecar(baseUrl: string, orgId: string, importId: string, gzip: Uint8Array): Promise<void> {
 	const response = await binaryRequest({

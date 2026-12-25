@@ -9,8 +9,12 @@ import { askMove, clearMove, moveKey, moveShown, runMove, useMoveStore, type Mov
 import { cancelMove, commitMove, resumeSource, type MoveInput, type MoveResult } from "../lib/host-move";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { projectsWithRepo } from "../lib/repo-hosts";
+import { useWantedLinks } from "../lib/project-links";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { useCloudCp } from "./useCloudCp";
+import { useCloudOrg } from "./useCloudOrg";
+import { useProjectComputers } from "./useOrchestratorPlaces";
 import { toWorkspaceSession, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 type Project = components["schemas"]["Project"];
@@ -45,6 +49,10 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const together = useProjectComputers();
+	const { userId } = useCloudCp(together);
+	const { org } = useCloudOrg(together);
+	const wantLink = useWantedLinks((state) => state.want);
 	if (!session) return undefined;
 	const key = moveKey(session.hostId, session.id);
 	const sourceHost: HostId = session.hostId ?? LOCAL_HOST;
@@ -64,6 +72,15 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 	};
 	const open = (target: MoveTarget, sessionId: string) => void navigate(sessionNavigateTarget(target.projectId, sessionId, target.hostId));
 
+	// The worker stays with the orchestrator it left: its project on that computer joins this one's.
+	const keepTogether = (target: MoveTarget) => {
+		if (!together || !org || !userId || sourceHost !== LOCAL_HOST || target.hostId === LOCAL_HOST || isOrchestratorSession(session)) return;
+		const there = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(target.hostId))?.find((project) => project.id === target.projectId);
+		// An orchestrator that runs there keeps its own project.
+		if (there?.sessions.some((other) => isOrchestratorSession(other) && sessionIsActive(other))) return;
+		wantLink({ projectId: session.workspaceId, cloudProjectId: "", orgId: org.id, accountId: userId, host: { hostId: target.hostId, projectId: target.projectId } });
+	};
+
 	/** An offline host has no client, so the click says so instead of doing nothing. */
 	const connected = <T>(label: string, make: () => T): T | undefined => {
 		try {
@@ -76,6 +93,7 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 
 	const finish = (target: MoveTarget, result: MoveResult) => {
 		clearMove(key);
+		keepTogether(target);
 		const title = t("moveSession.toastDone", { host: target.label });
 		const summary = [...(result.resumed ? [] : [t("moveSession.summaryBody")]), ...result.warnings].join(" ") || undefined;
 		// What the move left behind stays on screen until it is read.

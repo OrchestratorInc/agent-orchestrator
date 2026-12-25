@@ -23,6 +23,7 @@ import {
 	MAX_SEARCH_RESULTS,
 	type CommandItem,
 } from "./command-palette";
+import { joinOrchestratorPlaces } from "./orchestrator-places";
 import type { PRReviewState } from "./session-reviews";
 import {
 	CLOUD_PROJECT_KIND,
@@ -112,6 +113,22 @@ describe("session import commands", () => {
 		const items = byId(buildCommands({ workspaces: [workspace], currentProjectId: workspace.id, currentHostId: workspace.hostId }));
 		expect(items.has("current-import-sessions")).toBe(false);
 		expect(items.get("global-import-sessions")?.action).toEqual({ kind: "open-session-import" });
+	});
+});
+
+describe("an orchestrator with several places", () => {
+	it("is listed once, where it runs, and found by the name and folder of each place", () => {
+		const place = (id: string, over: Partial<WorkspaceSummary>, sessions: WorkspaceSession[] = []) =>
+			({ id, name: id, path: "", sessions, identity: { name: "Ops", color: "blue", setUp: true, nameSet: true, orchestratorId: "orc_1" }, ...over }) as WorkspaceSummary;
+		const all = [
+			place("here", { path: "/code/shop" }),
+			place("there", { kind: CLOUD_PROJECT_KIND, cloudOrgId: "org", cloudCreatedByUserId: "me" }, [session({ id: "c1", kind: "orchestrator" })]),
+		];
+		const projects = (items: CommandItem[]) => items.filter((item) => item.group === "projects");
+		const listed = projects(buildCommands({ workspaces: all, orchestrators: true, places: joinOrchestratorPlaces(all, { cloudUserId: "me" }) }));
+		expect(listed.map((item) => item.id)).toEqual(["project:there"]);
+		expect(listed[0].keywords).toEqual(expect.arrayContaining(["/code/shop", "here"]));
+		expect(projects(buildCommands({ workspaces: all })).map((item) => item.id)).toEqual(["project:here", "project:there"]);
 	});
 });
 

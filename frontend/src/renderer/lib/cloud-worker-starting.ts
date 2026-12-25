@@ -52,6 +52,9 @@ export function isCloudWorkerTimeout(error: unknown): error is CloudCpError {
 	return startingAnswer(error) === "timeout";
 }
 
+/** Whether the control plane says that a session's machine is still being made ready, or that its worker has not connected yet. */
+export const isCloudWorkerNotReady = (error: unknown): boolean => startingAnswer(error) === "starting";
+
 const FIRST_WAIT_MS = 5_000;
 const MAX_WAIT_MS = 60_000;
 const MIN_RETRY_AFTER_MS = 1_000;

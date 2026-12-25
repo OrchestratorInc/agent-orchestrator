@@ -8,24 +8,29 @@ import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useCloudOffering } from "./useCloudOffering";
 import { useCloudOrg } from "./useCloudOrg";
 import { useProviderConnections } from "./useProviderConnections";
-import { cloudProjectsQueryKey, cloudSessionsQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { cloudProjectsQueryKey, cloudSessionsQueryKey, seedCreatedFreestyleSession, useCloudProjectsQuery, useCloudSessionsQuery, useWorkspaceQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { apiErrorCode, apiErrorDetails } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
-import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
-import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
+import { cloudTranscriptImportId, uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
+import { unsettledMoveKey, useMovingToCloudStore, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
 import { agentLabel } from "../lib/agent-options";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../lib/cloud-agents";
 import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
-import type { CloudCpBillingSummary } from "../lib/cloud-cp";
+import type { CloudCpBillingSummary, CloudCpSession } from "../lib/cloud-cp";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { artifactUploader } from "../lib/move-artifacts";
 import { canManageBilling } from "../lib/cloud-offering";
 import { canonicalGitHubUrl, CLOUD_WORKSPACE_LAYOUT, gitHubFullName, MAX_WORKSPACE_REPOSITORIES, repoDirName, workspaceRepositoriesProblem } from "../lib/cloud-project-repos";
-import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, cloudHarness, matchCloudWorkspace, MoveError, moveSession, stepsReaching, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
+import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, cloudHarness, hasExactlyRepositories, matchCloudWorkspace, MoveError, moveSession, stepsReaching, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
 import { repoKey } from "../lib/repo-key";
 import { additionalReposProblemMessage } from "../components/CloudAdditionalReposEditor";
-import type { WorkspaceSession } from "../types/workspace";
+import { useWantedLinks } from "../lib/project-links";
+import { slotRefusal } from "../lib/runs-on";
+import { cloudPlaceOf, useEnsureCloudTwin } from "./useCloudTwin";
+import { useOrchestratorPlaces, useProjectComputers } from "./useOrchestratorPlaces";
+import { useProjectRepos } from "./useProjectBot";
+import { CLOUD_PROJECT_KIND, isOrchestratorSession, isProjectBotWorkspace, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 
 /** The feature AO Cloud advertises once a moved session can resume its conversation. */
 export const CLOUD_TRANSCRIPT_FEATURE = "session.transcriptImport";
@@ -63,6 +68,25 @@ export function planRefused(error: unknown): boolean {
 	return error instanceof MoveError && error.code !== undefined && PLAN_REFUSAL_CODES.has(error.code);
 }
 
+const NO_WORKSPACES: readonly WorkspaceSummary[] = [];
+
+/** The orchestrator a session of this computer belongs to, and its place in Cloud when it has one, where Cloud keeps an orchestrator's places together. */
+function useMoveHome(session: WorkspaceSession): { together: boolean; workspace?: WorkspaceSummary; twin?: WorkspaceSummary; /** Its live workers in Cloud that no orchestrator there has. */ cloudWorkers: string[] } {
+	const enabled = useProjectComputers() && !session.hostId;
+	const workspaces = useWorkspaceQuery({ enabled, subscribed: enabled }).data ?? NO_WORKSPACES;
+	const places = useOrchestratorPlaces(workspaces);
+	const workspace = enabled
+		? workspaces.find((candidate) => candidate.id === session.workspaceId && candidate.kind !== CLOUD_PROJECT_KIND && !candidate.hostId && isProjectBotWorkspace(candidate))
+		: undefined;
+	const twin = workspace && cloudPlaceOf(places, workspace);
+	return {
+		together: Boolean(workspace),
+		workspace,
+		twin,
+		cloudWorkers: (twin?.sessions ?? []).filter((other) => !isOrchestratorSession(other) && sessionIsActive(other) && !other.parentSessionId).map((other) => other.id),
+	};
+}
+
 /**
  * One session's move to Orchestrator Cloud: what it would push, why it cannot
  * move, and the move itself. Shared by the Move to Orchestrator Cloud dialog
@@ -71,6 +95,8 @@ export function planRefused(error: unknown): boolean {
  * failed (error says why) or cannot start.
  */
 export function useSessionMove(session: WorkspaceSession) {
+	// An orchestrator moves its conversation, rules, routines and reminders, never a branch.
+	const orchestrator = isOrchestratorSession(session);
 	const { t, i18n } = useTranslation();
 	const queryClient = useQueryClient();
 	const { client: cloudClient, baseUrl: cloudBaseUrl, userId } = useCloudCp();
@@ -88,6 +114,7 @@ export function useSessionMove(session: WorkspaceSession) {
 		const text = t("move.unpushedBranch", { branch: details.branch });
 		return typeof details.repository === "string" ? `${details.repository.split("/").slice(1).join("/")}: ${text}` : text;
 	};
+	const wantLink = useWantedLinks((state) => state.want);
 	const [step, setStep] = useState<MoveStep>();
 	const [result, setResult] = useState<MoveResult>();
 	const [error, setError] = useState<MoveError | Error>();
@@ -143,6 +170,8 @@ export function useSessionMove(session: WorkspaceSession) {
 	// Finishing an earlier move needs neither a new preview nor its checks.
 	const finishing = step !== undefined || Boolean(saved);
 
+	const home = useMoveHome(session);
+	const ensureTwin = useEnsureCloudTwin();
 	const sourceRepo = useQuery({
 		queryKey: ["move-source-repo", sourceHost, session.workspaceId],
 		queryFn: async () => {
@@ -155,7 +184,7 @@ export function useSessionMove(session: WorkspaceSession) {
 		queryKey: ["move-preview", sourceHost, session.id],
 		queryFn: async () => {
 			const { data, error: failure } = await clientForSessionHost(sourceHost).GET("/api/v1/sessions/{sessionId}/move/preview", {
-				params: { path: { sessionId: session.id }, query: { repositories: true } },
+				params: { path: { sessionId: session.id }, query: orchestrator ? { conversationOnly: true } : { repositories: true } },
 			});
 			if (failure || !data) throw apiErrorException(failure, "Could not read the session's changes");
 			return data;
@@ -183,12 +212,27 @@ export function useSessionMove(session: WorkspaceSession) {
 		? repositories.map((candidate) => gitHubFullName(candidate.url) ?? candidate.repoKey)
 		: [repo.split("/").slice(1).join("/")].filter(Boolean);
 	const repoName = new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(repoNames);
-	const project = several
-		? matchCloudWorkspace(cloudProjects.data ?? [], workspaceKeys)
-		: repo ? (cloudProjects.data ?? []).find((candidate) => repoKeys.has(repoKey(candidate.repositoryUrl))) : undefined;
+	// An orchestrator whose places stay together moves its sessions into its own
+	// place in Cloud, never into another project of the repository. In a project
+	// of several repositories a branch goes to its main one, so a session of
+	// another one keeps the project its repository has.
+	const twin = (cloudProjects.data ?? []).find((candidate) => candidate.id === home.twin?.id);
+	const intoTwin = home.together && (orchestrator || !twin?.repositoryUrl || several || repoKeys.has(repoKey(twin.repositoryUrl)));
+	// Its project's repositories go with an orchestrator: making sure of them is a step of the move.
+	const ownRepos = useProjectRepos(session.workspaceId, {}, orchestrator && home.together);
+	const orchestratorKeys = orchestrator ? [...new Set((ownRepos.data ?? []).map((candidate) => repoKey(candidate.repo)).filter(Boolean))] : [];
+	const project = orchestrator
+		? undefined
+		: intoTwin
+		? twin && (several ? hasExactlyRepositories(twin, workspaceKeys) : Boolean(twin.repositoryUrl)) ? twin : undefined
+		: several
+			? matchCloudWorkspace(cloudProjects.data ?? [], workspaceKeys)
+			: repo ? (cloudProjects.data ?? []).find((candidate) => repoKeys.has(repoKey(candidate.repositoryUrl))) : undefined;
 	// Cloud has no project for this GitHub repository: the move connects the
 	// repository to Cloud first, through the organization's GitHub App.
-	const needsProject = signedIn && !sourceRepo.isPending && !cloudProjects.isPending && !project && Boolean(repo) && repo.split(" ").every((key) => key.startsWith("github.com/"));
+	const needsProject = signedIn && !sourceRepo.isPending && !cloudProjects.isPending && (orchestrator
+		? home.together && orchestratorKeys.length > 0
+		: !project && Boolean(repo) && repo.split(" ").every((key) => key.startsWith("github.com/")));
 	// Checked before anything is pushed, so the dialog can offer to connect
 	// GitHub instead of failing after the push.
 	const githubRepos = useCloudGitHubAppRepositories(org?.id, needsProject && !finishing, { retry: false });
@@ -196,7 +240,11 @@ export function useSessionMove(session: WorkspaceSession) {
 	// has not caught up with, then by name.
 	const canonicalId = sourceRepo.data?.canonicalId;
 	const grantFor = (key: string) => githubRepos.data?.find((candidate) => repoKey(candidate.htmlUrl || `https://github.com/${candidate.fullName}`) === key);
-	const missingRepos = needsProject && several ? repoNames.filter((_, index) => !grantFor(workspaceKeys[index])) : [];
+	const missingRepos = !needsProject
+		? []
+		: orchestrator
+			? orchestratorKeys.filter((key) => !grantFor(key)).map((key) => key.split("/").slice(1).join("/"))
+			: several ? repoNames.filter((_, index) => !grantFor(workspaceKeys[index])) : [];
 	// Cloud keeps one project per main repository, so lead with one none has yet.
 	const leading = several ? repositories.find((candidate) => !(cloudProjects.data ?? []).some((existing) => repoKey(existing.repositoryUrl) === candidate.repoKey)) : undefined;
 	const grant = needsProject && !several
@@ -208,7 +256,7 @@ export function useSessionMove(session: WorkspaceSession) {
 	// session only after the agent stopped and the branch was pushed. A summary
 	// that cannot be read refuses nothing here; Cloud still decides.
 	const billingPending = offering.selfServeBilling && billing.isPending && !billing.isError;
-	const loading = signedIn && (sourceRepo.isPending || cloudProjects.isPending || cloudSessions.isPending || preview.isPending || connections.isPending || billingPending);
+	const loading = signedIn && ((orchestrator && home.together && ownRepos.isPending) || sourceRepo.isPending || cloudProjects.isPending || cloudSessions.isPending || preview.isPending || connections.isPending || billingPending);
 	// The repository's default branch: the daemon resolves it from origin when
 	// the project only knows it as "auto", which Cloud would take literally.
 	const localDefault = sourceRepo.data?.defaultBranch === "auto" ? "" : sourceRepo.data?.defaultBranch;
@@ -218,8 +266,12 @@ export function useSessionMove(session: WorkspaceSession) {
 	// GitHub App when it grants the repository, else from its URL for someone
 	// who still has a GitHub token saved in Cloud from before the App.
 	const leadingGrant = leading ? grantFor(leading.repoKey) : undefined;
-	const newProject: MoveNewProject | undefined = !loading && !githubPending && needsProject
-		? several
+	const newProject: MoveNewProject | undefined = !loading && !githubPending && (needsProject || orchestrator)
+		? intoTwin
+			? home.workspace && (several || orchestrator ? missingRepos.length === 0 : grant)
+				? { kind: "orchestrator", repositoryKey: repo, request: { displayName: home.workspace.identity?.name || displayName }, ensure: () => ensureTwin(home.workspace as WorkspaceSummary, home.twin) }
+				: undefined
+			: several
 			? leading && leadingGrant && missingRepos.length === 0
 				? {
 					kind: "github", repositoryKey: leading.repoKey, workspaceKeys,
@@ -242,8 +294,8 @@ export function useSessionMove(session: WorkspaceSession) {
 	/** What the person must do before this move can run: sign in, or let Cloud's GitHub App reach the repository. */
 	const access: MoveAccess | undefined = !signedIn
 		? (authenticated ? undefined : "sign_in")
-		: needsProject && !finishing && !loading && !githubPending && !newProject && (!several || missingRepos.length > 0) ? "github" : undefined;
-	const accessRepos = several ? missingRepos : repoNames;
+		: needsProject && !finishing && !loading && !githubPending && !newProject && (!(several || orchestrator) || missingRepos.length > 0) ? "github" : undefined;
+	const accessRepos = several || orchestrator ? missingRepos : repoNames;
 	const workspaceProblem = several && !project ? workspaceRepositoriesProblem(repositories.map((candidate) => candidate.url)) : undefined;
 	const severalUnavailable = !several || finishing
 		? undefined
@@ -255,7 +307,7 @@ export function useSessionMove(session: WorkspaceSession) {
 					? undefined
 					: org?.role !== undefined && !canManageBilling(org)
 						? t("move.repositoriesNeedAdmin", { repos: repoName })
-						: needsProject && !leading ? t("move.repositoriesTaken") : undefined;
+						: needsProject && !leading && !intoTwin ? t("move.repositoriesTaken") : undefined;
 	const harness = cloudHarness(session.provider);
 	const branch = preview.data?.branch ?? "";
 	// Cloud refuses a second live session on a branch, but only after the push.
@@ -266,7 +318,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			: undefined;
 	// Refused here so nothing is pushed: Cloud would start the session on the
 	// project's default branch, and the push would land the work on it.
-	const cloudDefault = project?.defaultBranch ?? (newProject?.kind === "github" ? grant?.defaultBranch : undefined);
+	const cloudDefault = project?.defaultBranch ?? (newProject && newProject.kind !== "token" ? grant?.defaultBranch : undefined);
 	const onCloudDefault = Boolean(cloudDefault && branch && cloudDefault === branch);
 	// An earlier move being finished is not refused: Cloud may already hold its session.
 	const needsPlan = signedIn && !loading && !finishing && moveNeedsPlan(offering.selfServeBilling, billing.data);
@@ -294,6 +346,8 @@ export function useSessionMove(session: WorkspaceSession) {
 							? t("move.cloudAgentUnsupported", { agent: harness })
 							: !isCloudHarnessConnected(connections.data, harness)
 								? t("move.cloudAgentNotConnected", { agent: agentLabel(harness) })
+								: orchestrator && !offering.chatHarnesses.includes(harness)
+									? t("move.cloudAgentUnsupported", { agent: agentLabel(harness) })
 								: previewError
 									? previewError
 									: onCloudDefault
@@ -340,6 +394,8 @@ export function useSessionMove(session: WorkspaceSession) {
 		setArtifactsProgress(undefined);
 		setError(undefined);
 		setResult(undefined);
+		let settle: (() => void) | undefined;
+		useMovingToCloudStore.getState().set(attemptKey, true);
 		try {
 			const moved = await moveSession(
 				{
@@ -348,6 +404,8 @@ export function useSessionMove(session: WorkspaceSession) {
 					target: { ...target, projectId },
 					...(artifacts ? { artifacts } : {}),
 					...(several ? { repositories: true } : {}),
+					...(home.together ? { together: true } : {}),
+					...(orchestrator ? { orchestrator: { projectId: session.workspaceId, name: home.workspace?.identity?.name || displayName, adoptWorkers: home.cloudWorkers } } : {}),
 					...(projectId || !newProject ? {} : { createProject: newProject }),
 					...(hostLabel ? { sourceLabel: hostLabel } : {}),
 				},
@@ -362,6 +420,22 @@ export function useSessionMove(session: WorkspaceSession) {
 						createdProject.current = id;
 					},
 					cloudRequest,
+					...(home.together
+						? {
+							// Read again, since a slot may have come free since: Cloud has the last word.
+							refusedAhead: async () => {
+								if (!offering.selfServeBilling) return undefined;
+								const read = await billing.refetch();
+								return read.isSuccess ? slotRefusal(read.data, orchestrator ? "orchestrator" : "worker") : undefined;
+							},
+							// Listed at once, so its row is there when this computer's goes.
+							onStarted: (started: CloudCpSession) => {
+								seedCreatedFreestyleSession(queryClient, cloudBaseUrl, target.orgId, started);
+								// From now on it is one orchestrator in two places, whose messages and reports go between them.
+								if (intoTwin && home.workspace) wantLink({ projectId: home.workspace.id, cloudProjectId: started.projectId, orgId: target.orgId, accountId: userId });
+							},
+						}
+						: {}),
 					sourceErrorText,
 					...(hostLabel ? { noAnswerText: t("move.hostNoAnswer", { host: hostLabel }) } : {}),
 					onCreate: ({ request, key, pushed, artifacts, agentWasRunning }) => {
@@ -374,13 +448,16 @@ export function useSessionMove(session: WorkspaceSession) {
 						: {}),
 					...(carriesTranscript
 						? {
+							transcriptImportId: (agentSessionId: string) => cloudTranscriptImportId(target.orgId, userId, agentSessionId),
 							uploadTranscript: (importId: string, harness: string, agentSessionId: string, gzip: Uint8Array) => uploadCloudTranscript(cloudBaseUrl, target.orgId, importId, harness, agentSessionId, gzip),
 							uploadTranscriptSidecar: (importId: string, gzip: Uint8Array) => uploadCloudTranscriptSidecar(cloudBaseUrl, target.orgId, importId, gzip),
 						}
 						: {}),
 				},
 			);
-			useUnsettledMoveStore.getState().set(attemptKey, undefined);
+			// The row here covers the one in Cloud until this computer's list has let go of it.
+			settle = () => useUnsettledMoveStore.getState().set(attemptKey, undefined);
+			if (!home.together) settle();
 			if (moved.completeError) {
 				// The session runs in Cloud; recording that here is retried until it lands.
 				useUnfinishedMoveStore.getState().add({
@@ -401,7 +478,10 @@ export function useSessionMove(session: WorkspaceSession) {
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
 			return undefined;
 		} finally {
-			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(sourceHost) });
+			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(sourceHost) }).finally(() => {
+				settle?.();
+				useMovingToCloudStore.getState().set(attemptKey, false);
+			});
 			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 		}
@@ -411,6 +491,8 @@ export function useSessionMove(session: WorkspaceSession) {
 	return {
 		sourceHost, hostLabel, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access: severalUnavailable ? undefined : access, accessRepos, needsPlan, repo, repoName, repoNames, renamedFolders, project, newProject, branch,
 		target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, carriesTranscript, start,
+		/** It stays with its orchestrator, which has its place in Cloud. */
+		together: intoTwin,
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,
 	};

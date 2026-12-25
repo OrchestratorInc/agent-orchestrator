@@ -61,7 +61,8 @@ func TestRoutineScheduleMustBeValidAndAtMostEvery15Minutes(t *testing.T) {
 
 func TestValidateRoutines(t *testing.T) {
 	good := OrchestratorRoutine{ID: "rt_abc123", Name: "Morning brief", Schedule: "0 9 * * *", Instruction: "Summarize"}
-	if err := ValidateRoutines([]OrchestratorRoutine{good}); err != nil {
+	zoned := OrchestratorRoutine{ID: "rt_abc124", Name: "London brief", Schedule: "0 9 * * *", Instruction: "Summarize", Timezone: "Europe/London"}
+	if err := ValidateRoutines([]OrchestratorRoutine{good, zoned}); err != nil {
 		t.Fatal(err)
 	}
 	for name, routines := range map[string][]OrchestratorRoutine{
@@ -72,6 +73,8 @@ func TestValidateRoutines(t *testing.T) {
 		"too often":       {{ID: "rt_a", Name: "x", Schedule: "*/10 * * * *", Instruction: "x"}},
 		"multi-line name": {{ID: "rt_a", Name: "a\nb", Schedule: "0 9 * * *", Instruction: "x"}},
 		"bad runAs":       {{ID: "rt_a", Name: "x", Schedule: "0 9 * * *", Instruction: "x", RunAs: "bot"}},
+		"bad timezone":    {{ID: "rt_a", Name: "x", Schedule: "0 9 * * *", Instruction: "x", Timezone: "Mars/Base"}},
+		"Local timezone":  {{ID: "rt_a", Name: "x", Schedule: "0 9 * * *", Instruction: "x", Timezone: "Local"}},
 	} {
 		if err := (ProjectConfig{Routines: routines}).Validate(); err == nil {
 			t.Fatalf("%s: accepted", name)

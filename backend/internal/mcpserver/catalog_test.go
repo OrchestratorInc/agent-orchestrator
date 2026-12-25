@@ -316,6 +316,16 @@ func TestReadToolCallsItsRouteAndTrimsTheAnswer(t *testing.T) {
 	}
 }
 
+func TestSessionListCountsSessionsInOtherPlaces(t *testing.T) {
+	for body, want := range map[string]bool{`{"sessions":[],"elsewhere":2}`: true, `{"sessions":[]}`: false} {
+		startFakeDaemon(t, map[string]func() (int, string){"GET /api/v1/sessions": fixed(200, body)})
+		text, isError := callTool(t, "session_list", nil)
+		if isError || strings.Contains(text, `"elsewhere":"2 more run in Cloud or on`) != want || strings.Contains(text, "elsewhere") != want {
+			t.Errorf("%s: isError = %v, answer = %s", body, isError, text)
+		}
+	}
+}
+
 func TestActToolNeedsFullAccess(t *testing.T) {
 	for _, tc := range []struct {
 		name, conversation string
@@ -372,6 +382,8 @@ func TestASessionCanStartAndSteerItsOwnSubagentsInAnyModeButPlan(t *testing.T) {
 		{"stop its subagent", auto, "session_interrupt", map[string]any{"sessionId": "ao-9"}, "POST /api/v1/sessions/ao-9/stop-turn"},
 		{"message another's subagent", auto, "session_send", map[string]any{"sessionId": "ao-8", "message": "x"}, ""},
 		{"message a worker it started", auto, "session_send", map[string]any{"sessionId": "ao-7", "message": "x"}, ""},
+		{"message its subagent here", auto, "session_send", map[string]any{"sessionId": "ao-9", "message": "x", "place": "here"}, "POST /api/v1/sessions/ao-9/send"},
+		{"message another place's session with that id", auto, "session_send", map[string]any{"sessionId": "ao-9", "message": "x", "place": "Studio"}, ""},
 		{"answer its subagent's question", auto, "pending_respond", map[string]any{"sessionId": "ao-9", "requestId": "r", "action": "decline"}, "POST /api/v1/sessions/ao-9/conversation/inputs/r/resolve"},
 		{"approve for its subagent", auto, "pending_respond", map[string]any{"sessionId": "ao-9", "requestId": "r", "decisionId": "allow"}, ""},
 	} {
@@ -1011,6 +1023,27 @@ func TestToolsForAnotherSessionRefuseThisSession(t *testing.T) {
 				t.Fatalf("isError = %v, calls = %+v, text = %s", isError, daemon.seen(), text)
 			}
 		})
+	}
+}
+
+func TestSessionSendReachesTheSessionWithThisIdInAnotherPlace(t *testing.T) {
+	for place, want := range map[string]bool{"Studio": true, "cloud": true, "here": false, " HERE ": false, " ": false} {
+		daemon := startFakeDaemon(t, map[string]func() (int, string){
+			"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+			"POST /api/v1/sessions/ao-1/send":        fixed(200, `{"ok":true,"sessionId":"ao-1","place":"h_b","placeName":"Studio","state":"waiting"}`),
+		})
+		text, isError := callTool(t, "session_send", map[string]any{"sessionId": "ao-1", "message": "hi", "place": place})
+		if isError == want {
+			t.Errorf("place %q: isError = %v, text = %s", place, isError, text)
+			continue
+		}
+		if !want {
+			continue
+		}
+		if body := daemon.last(t, "POST", "/api/v1/sessions/ao-1/send").body; !strings.Contains(body, `"place":"`+place+`"`) || !strings.Contains(body, `"senderSessionId":"ao-1"`) || !strings.Contains(text, `"placeName":"Studio"`) ||
+			!strings.Contains(text, `"state":"waiting for that computer, for up to 24 hours. It arrives once, unless that session ends or someone stops its agent first."`) {
+			t.Errorf("place %q: body = %s, answer = %s", place, body, text)
+		}
 	}
 }
 

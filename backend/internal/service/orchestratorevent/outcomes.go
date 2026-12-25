@@ -75,6 +75,8 @@ type OutcomeDeps struct {
 	NewKey func() string
 	// ArtifactDir is a session's default artifact directory, where a routine's handed-over files are linked from.
 	ArtifactDir func(domain.SessionID) string
+	// Linked is nil without linked projects.
+	Linked LinkedProjects
 }
 
 // Outcomes builds every V2 wake, tracks it until the orchestrator says how it ended, and applies that outcome.
@@ -298,7 +300,13 @@ func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) strin
 			continue
 		}
 		line := "- " + statusLink(projectID, rec)
-		if rec.StartedByUser {
+		var orchestrator *domain.RemoteSession
+		if o.d.Linked != nil {
+			orchestrator, _ = o.d.Linked.OrchestratorElsewhere(ctx, rec)
+		}
+		if orchestrator != nil {
+			line += fmt.Sprintf(" (reports to %q %s, not to you)", orchestrator.Title, orchestrator.Where())
+		} else if rec.StartedByUser {
 			line += " (started by the user)"
 		}
 		line += ": " + activityText(rec)
@@ -310,9 +318,11 @@ func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) strin
 	if workers > maxStatusWorkers {
 		lines = append(lines, fmt.Sprintf("- and %d more workers (ao session ls)", workers-maxStatusWorkers))
 	}
-	if workers == 0 {
+	elsewhere := o.remoteStatus(ctx, projectID, now)
+	if workers == 0 && len(elsewhere) == 0 {
 		lines = append(lines, "- No workers running.")
 	}
+	lines = append(lines, elsewhere...)
 	if repos, err := o.d.Store.ListWorkspaceRepos(ctx, string(projectID)); err == nil {
 		lines = append(lines, "Repos: "+repoList(repoNames(repos)))
 	}
@@ -330,6 +340,57 @@ func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) strin
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// remoteStatus is one line per worker in another place that is this orchestrator's or the user's own, then how many other
+// sessions there are.
+func (o *Outcomes) remoteStatus(ctx context.Context, projectID domain.ProjectID, now time.Time) []string {
+	if o.d.Linked == nil {
+		return nil
+	}
+	sessions, err := o.d.Linked.RemoteSessions(ctx, projectID)
+	if err != nil {
+		return []string{"- (workers in other places unavailable)"}
+	}
+	var lines []string
+	workers, others := 0, 0
+	for _, s := range sessions {
+		if s.Ended {
+			continue
+		}
+		if !s.ReportsHere && !s.UsersOwn() {
+			others++
+			continue
+		}
+		workers++
+		if workers > maxStatusWorkers {
+			continue
+		}
+		line := fmt.Sprintf("- %q (session %s, runs %s): ", s.Title, s.ID, s.Where())
+		if s.UsersOwn() {
+			line = fmt.Sprintf("- %q (session %s, runs %s, started by the user): ", s.Title, s.ID, s.Where())
+		}
+		if s.Reachable {
+			line += strings.ReplaceAll(s.Status, "_", " ")
+		} else {
+			line += "not reachable"
+			if s.SyncedAt != nil {
+				line += " for " + shortDuration(now.Sub(*s.SyncedAt))
+			}
+			line += ", last known " + strings.ReplaceAll(s.Status, "_", " ") + "; it may still be running, so don't replace it"
+		}
+		if s.LastReport != nil {
+			line += fmt.Sprintf("; last report %s %s ago", cmp.Or(s.LastReport.State, "information"), shortDuration(now.Sub(s.LastReport.At)))
+		}
+		lines = append(lines, line)
+	}
+	if workers > maxStatusWorkers {
+		lines = append(lines, fmt.Sprintf("- and %d more workers in other places (ao session ls --everywhere)", workers-maxStatusWorkers))
+	}
+	if others > 0 {
+		lines = append(lines, fmt.Sprintf("- %d more running in other places that do not report to you (ao session ls --everywhere --all)", others))
+	}
+	return lines
 }
 
 func statusLink(projectID domain.ProjectID, rec domain.SessionRecord) string {
@@ -412,6 +473,7 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 	}
 	for _, e := range in.Events {
 		wake.EventIDs = append(wake.EventIDs, e.Key)
+		wake.Facts = append(wake.Facts, e.Facts...)
 	}
 	if wake.TriggerRef == "" && len(wake.ReportIDs) > 0 {
 		wake.TriggerRef = wake.ReportIDs[0]

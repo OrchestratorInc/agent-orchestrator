@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -149,4 +150,112 @@ func (*receivingCommander) ConfirmReceive(_ context.Context, t domain.SessionTra
 		}
 	}
 	return t.Native != nil && t.Native.NativeID == rec.Metadata.AgentSessionID, warnings, nil
+}
+
+// linkedMoves is a project whose workers report to web-1 on MacBook A.
+type linkedMoves struct{}
+
+var parentOnA, endedOnA = &domain.SessionRef{Place: "h_a", SessionID: "web-1"}, &domain.SessionRef{Place: "h_a", SessionID: "web-0"}
+
+func (linkedMoves) ParentForMove(context.Context, domain.SessionID) (*domain.SessionRef, error) {
+	return parentOnA, nil
+}
+
+func (linkedMoves) ParentInCloud(_ context.Context, _ domain.ProjectID, cloudSession string) (*domain.SessionRef, error) {
+	parents := map[string]*domain.SessionRef{"s1": parentOnA, "s0": endedOnA}
+	if parent := parents[cloudSession]; parent != nil {
+		return parent, nil
+	}
+	return nil, errors.New("disk full")
+}
+
+func (linkedMoves) OrchestratorOf(_ context.Context, _ domain.ProjectID, parent *domain.SessionRef) (*domain.RemoteSession, error) {
+	if parent == nil || parent == endedOnA {
+		return nil, nil
+	}
+	return &domain.RemoteSession{SessionCard: domain.SessionCard{ID: parent.SessionID, Place: parent.Place}, PlaceName: "MacBook A"}, nil
+}
+
+func (linkedMoves) OrchestratorNow(_ context.Context, _ domain.ProjectID, move domain.SessionMove) (*domain.SessionRef, error) {
+	return &domain.SessionRef{Place: domain.PlaceCloud, SessionID: move.SessionID}, nil
+}
+
+func (linkedMoves) StartedElsewhere(context.Context, domain.ProjectID, domain.SessionRef) error {
+	return nil
+}
+
+// promptCommander keeps what a moved session is told.
+type promptCommander struct {
+	*receivingCommander
+	prompt, note string
+	parent       *domain.SessionRef
+}
+
+func (c *promptCommander) ReceiveTransfer(ctx context.Context, project domain.ProjectID, t domain.SessionTransfer, prompt string) (domain.SessionRecord, error) {
+	c.prompt, c.note, c.parent = prompt, t.HandoffNote, t.Parent
+	return c.receivingCommander.ReceiveTransfer(ctx, project, t, prompt)
+}
+
+func TestAMoveKeepsWhoTheWorkerReportsTo(t *testing.T) {
+	ctx, st := context.Background(), newFakeStore()
+	rec := domain.SessionRecord{ID: "mer-9", ProjectID: "mer", Kind: domain.KindWorker}
+	st.sessions[rec.ID] = rec
+	fc := &promptCommander{receivingCommander: &receivingCommander{chatMoveCommander: &chatMoveCommander{fakeCommander: &fakeCommander{}}, received: rec}}
+	svc := NewWithDeps(Deps{Manager: fc, Store: st})
+	if sent, err := svc.PrepareTransfer(ctx, rec.ID, "tr", "MacBook A", domain.SessionTransferDestination{}, false); err != nil || sent.Parent != nil {
+		t.Fatalf("a project with no link sends parent %+v, %v", sent.Parent, err)
+	}
+	svc.SetMoveParents(linkedMoves{})
+	sent, err := svc.PrepareTransfer(ctx, rec.ID, "tr", "MacBook A", domain.SessionTransferDestination{}, false)
+	if err != nil || sent.Parent != parentOnA {
+		t.Fatalf("sent parent %+v, %v", sent.Parent, err)
+	}
+	const still, now = "You still report to the orchestrator web-1, which runs on MacBook A; `ao report` and `ao send` reach it from here.", "and the one on MacBook A cannot be reached from here."
+	for _, tt := range []struct {
+		name      string
+		parent    *domain.SessionRef
+		kind      domain.SessionKind
+		says, not string
+		note      string
+	}{
+		{"linked", parentOnA, domain.KindWorker, still, now, "NOTE\n\n" + still},
+		{"linked, but nothing runs there", endedOnA, domain.KindWorker, now, still, "NOTE"},
+		{"from an app that sends no parent", nil, domain.KindWorker, now, still, "NOTE"},
+		{"the orchestrator itself", parentOnA, domain.KindOrchestrator, "This orchestrator just moved", still, "NOTE"},
+	} {
+		transfer := domain.SessionTransfer{Source: domain.SessionTransferSource{Label: "MacBook A"}, Kind: tt.kind, Branch: "feat/x", Parent: tt.parent, HandoffNote: "NOTE"}
+		if _, _, _, err := svc.ReceiveTransfer(ctx, "mer", transfer); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(fc.prompt, tt.says) || strings.Contains(fc.prompt, tt.not) || fc.parent != tt.parent || fc.note != tt.note {
+			t.Errorf("%s: received with parent %+v, told:\n%s\nor, on a new conversation:\n%s", tt.name, fc.parent, fc.prompt, fc.note)
+		}
+	}
+}
+
+func TestAMoveFromCloudKeepsWhoTheWorkerReportsTo(t *testing.T) {
+	const still = "You still report to the orchestrator web-1, which runs on MacBook A; `ao report` and `ao send` reach it from here."
+	for from, want := range map[domain.SessionID]*domain.SessionRef{"s1": parentOnA, "s0": endedOnA, "unread": nil} {
+		clone, tip := pushedBranch(t)
+		st := newFakeStore()
+		st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: clone, RepoOriginURL: "https://github.com/acme/app"}
+		var spawned ports.SpawnConfig
+		fc := &fakeCommander{spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+			spawned = cfg
+			return domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker}
+		}}
+		svc := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: st}})
+		svc.SetMoveParents(linkedMoves{})
+		manifest := importManifest(tip)
+		manifest.SourceSessionID, manifest.StartedByUser = from, from == "unread"
+		if _, err := svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "mer", MoveID: "m-1", Manifest: manifest, HandoffNote: "NOTE"}); err != nil {
+			t.Fatal(err)
+		}
+		if spawned.ReportsTo != want || strings.HasSuffix(spawned.Prompt, "\n\n"+still) != (want == parentOnA) || !strings.HasPrefix(spawned.Prompt, "NOTE") {
+			t.Errorf("from %s: reports to %+v, told:\n%s", from, spawned.ReportsTo, spawned.Prompt)
+		}
+		if spawned.StartedByUser != (from == "unread") {
+			t.Errorf("from %s: the user's own: %v", from, spawned.StartedByUser)
+		}
+	}
 }

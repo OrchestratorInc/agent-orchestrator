@@ -59,6 +59,9 @@ import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
 import { useHostUpdatePolling } from "../hooks/useHostUpdates";
 import { useSettingsPolling } from "../hooks/useSettings";
+import { useOrchestratorPlaces } from "../hooks/useOrchestratorPlaces";
+import { useKeepProjectsTogether } from "../hooks/useKeepProjectsTogether";
+import { AgentCloudWorkers } from "../hooks/useAgentCloudWorkers";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { TitlebarNav, useCanGoForward } from "../components/TitlebarNav";
 import { SwipeNavigation } from "../components/SwipeNavigation";
@@ -493,6 +496,10 @@ function ShellLayout() {
 	// those subscriptions for every streamed activity update is avoidable.
 	const workspacesRef = useRef(workspaces);
 	workspacesRef.current = workspaces;
+	const orchestratorPlaces = useOrchestratorPlaces(workspaces, remoteWorkspaces);
+	useKeepProjectsTogether(workspaces);
+	const orchestratorPlacesRef = useRef(orchestratorPlaces);
+	orchestratorPlacesRef.current = orchestratorPlaces;
 	const remoteWorkspacesRef = useRef(remoteWorkspaces);
 	remoteWorkspacesRef.current = remoteWorkspaces;
 	const daemonStatus = useDaemonStatus(queryClient);
@@ -1471,7 +1478,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (sidebarV2) {
 			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
 			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
-			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...useSidebarViewStore.getState(), cloudUserId: cloudMeUserId })[index];
+			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...useSidebarViewStore.getState(), cloudUserId: cloudMeUserId }, orchestratorPlacesRef.current)[index];
 			if (bot) void navigate(projectBotTarget(bot));
 			return;
 		}
@@ -1923,6 +1930,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<MoveSessionDialog />
 				<NewOrchestratorDialog />
 				<CloudSuggestionsHost />
+				<AgentCloudWorkers projects={workspaces} places={orchestratorPlaces} />
 				<LeaveShareDialog />
 				<UnfinishedMoves />
 				{quitConfirmDialog}

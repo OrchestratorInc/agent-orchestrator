@@ -15,6 +15,7 @@ import { BotRepoAdder } from "./BotRepoAdder";
 import { CloudRepoAddRow } from "./CloudRepoSources";
 import { useBotRepoAdd } from "./BotRepoSetup";
 import { BotSessionList, matchingBotSessions } from "./BotSessionList";
+import { RunsOnSection } from "./RunsOnSection";
 import { BOT_PANEL_LIST_LIMIT, ShowMoreRow } from "./ShowMoreRow";
 import { type BotView, useBotOps } from "./bot-ops";
 
@@ -273,6 +274,7 @@ export function BotPanel({ bot, className, open = true }: {
 					<BotSessionList filters={filters} onFilters={setFilters} />
 				</Section>
 			) : null}
+			{ops.readOnly || !ops.runsOn ? null : <RunsOnSection runsOn={ops.runsOn} />}
 			{ops.readOnly ? null : <BotReposSection bot={bot} capped />}
 		</div>
 	);
