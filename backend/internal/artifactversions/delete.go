@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,14 +75,20 @@ func (c *Capturer) DeleteSession(ctx context.Context, id domain.SessionID) error
 	return nil
 }
 
-// DeleteEntries deletes the artifact entries at paths, the files and bundle
-// directories the archive dialog counted, with their version history, and keeps
-// every other file. A path the lists do not show as an entry is skipped, so a
-// file already gone or a repeated request never widens the delete. It holds the
-// capture and track locks, so no capture or read sees a folder half deleted,
-// and a failed move or database write puts the files back: it deletes all or
-// none.
-func (c *Capturer) DeleteEntries(ctx context.Context, sess domain.SessionRecord, paths []string) error {
+// DeleteFiles deletes the artifact files the archive dialog counted, with their
+// version history, and keeps every other file. ids maps each counted file's
+// path to its artifact ID; a file inside a bundle goes with its bundle
+// directory, so ids names every file of the bundle. It deletes nothing when a
+// counted file is no longer at its path with that ID, because it was removed,
+// renamed or replaced since, or when a counted bundle holds a file ids does not
+// name: the person confirmed the files the dialog listed, not what the folder
+// holds now.
+//
+// It holds the capture and track locks, so no capture or read sees a folder
+// half deleted. After a failed move or database write it tries to put the
+// files back; a file it cannot put back stays in the trash under a .pending
+// entry, which no later delete removes.
+func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if sessionartifacts.Dir(c.dataDir, sess.ID) == "" {
@@ -91,19 +98,9 @@ func (c *Capturer) DeleteEntries(ctx context.Context, sess domain.SessionRecord,
 	if err != nil {
 		return err
 	}
-	listed := make(map[string]bool, len(files))
-	for _, file := range files {
-		listed[cmp.Or(sessionartifacts.BundleOf(file.Path), file.Path)] = true
-	}
-	var entries []string
-	for _, entry := range paths {
-		if listed[entry] {
-			delete(listed, entry)
-			entries = append(entries, entry)
-		}
-	}
-	if len(entries) == 0 {
-		return nil
+	entries, err := countedEntries(files, ids)
+	if err != nil {
+		return errors.Errorf("delete artifacts %s: %w", sess.ID, err)
 	}
 	c.trackMu.Lock()
 	defer c.trackMu.Unlock()
@@ -130,9 +127,37 @@ func (c *Capturer) DeleteEntries(ctx context.Context, sess domain.SessionRecord,
 	return nil
 }
 
+// countedEntries returns the entries, files and bundle directories, that hold
+// the counted files ids names and no other listed file, or why it cannot.
+func countedEntries(files []domain.SessionArtifactFile, ids map[string]string) ([]string, error) {
+	entryOf := func(path string) string { return cmp.Or(sessionartifacts.BundleOf(path), path) }
+	entries := make(map[string]bool, len(ids))
+	for path := range ids {
+		entries[entryOf(path)] = true
+	}
+	found := 0
+	for _, file := range files {
+		if !entries[entryOf(file.Path)] {
+			continue
+		}
+		id, counted := ids[file.Path]
+		if !counted {
+			return nil, errors.Errorf("%q was not counted", file.Path)
+		}
+		if id == "" || id != file.ID {
+			return nil, errors.Errorf("%q is not the file that was counted", file.Path)
+		}
+		found++
+	}
+	if found < len(ids) {
+		return nil, errors.New("a counted file is no longer there")
+	}
+	return slices.Sorted(maps.Keys(entries)), nil
+}
+
 // moveEntries moves each entry, a path inside dir, to the same path inside
-// trash, and returns those it moved. An entry already gone is skipped; after a
-// failed move the moved ones go back.
+// trash, and returns those it moved. If a move fails, for an entry gone since
+// it was listed too, the moved ones go back.
 func moveEntries(dir, trash string, entries []string) ([]string, error) {
 	var moved []string
 	for _, entry := range entries {
@@ -140,9 +165,6 @@ func moveEntries(dir, trash string, entries []string) ([]string, error) {
 		err := os.MkdirAll(filepath.Dir(to), 0o700)
 		if err == nil {
 			err = os.Rename(filepath.Join(dir, filepath.FromSlash(entry)), to)
-		}
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
 		}
 		if err != nil {
 			return nil, errors.Join(err, putBack(dir, trash, moved))

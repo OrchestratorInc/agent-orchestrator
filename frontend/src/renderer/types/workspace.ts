@@ -532,12 +532,8 @@ export function sessionDeliverables(session: WorkspaceSession): Deliverable<Sess
 export function sessionArchiveDeletedFiles(session: WorkspaceSession): SessionArtifact[] {
 	const files = sessionArtifacts(session);
 	if (!session.artifactDeleteKeepsOtherFiles) return files;
-	const entries = new Set(sessionArchiveEntries(session));
-	return files.filter((file) => entries.has(bundleDirectory(file.path) ?? file.path));
-}
-
-export function sessionArchiveEntries(session: WorkspaceSession): string[] {
-	return sessionDeliverables(session).map((artifact) => artifact.bundle?.path ?? artifact.path);
+	const listed = new Set(deliverableArtifacts(files).map((artifact) => artifact.bundle?.path ?? artifact.path));
+	return files.filter((file) => listed.has(bundleDirectory(file.path) ?? file.path));
 }
 
 export function isOrchestratorSession(session: Pick<WorkspaceSession, "id" | "kind">): boolean {

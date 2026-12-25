@@ -3,6 +3,8 @@ package artifactversions
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -97,18 +99,47 @@ func (h *harness) exists(rel string) bool {
 	return err == nil
 }
 
-func TestDeleteEntriesDeletesTheGivenEntriesAndKeepsTheRest(t *testing.T) {
+// counted maps each path to its artifact ID, as the archive dialog sends them.
+func (h *harness) counted(paths ...string) map[string]string {
+	h.t.Helper()
+	ids := make(map[string]string, len(paths))
+	for _, path := range paths {
+		ids[path] = h.row(path).ID
+	}
+	return ids
+}
+
+// files reads every file in the artifact directory, saved versions included.
+func (h *harness) files() map[string]string {
+	h.t.Helper()
+	files := make(map[string]string)
+	err := filepath.WalkDir(h.dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(h.dir, path)
+		files[filepath.ToSlash(rel)] = string(data)
+		return err
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return files
+}
+
+func TestDeleteFilesDeletesTheCountedFilesAndKeepsTheRest(t *testing.T) {
 	h := newHarness(t)
 	h.write("report.html", "<h1>v1</h1>")
 	h.write("copy.html", "<h1>v1</h1>")
 	h.write("Brand.icon/icon.json", "{}")
+	h.write("Brand.icon/Assets/logo.png", "png")
 	h.write("start.sh", "echo start")
 	h.write("notes/draft.md", "# draft")
 	h.write("node_modules/tool/index.js", "module.exports = 1")
-	outside := filepath.Join(filepath.Dir(h.dir), "outside.txt")
-	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	h.tick()
 	h.tick()
 	h.write("report.html", "<h1>v2</h1>")
@@ -116,9 +147,9 @@ func TestDeleteEntriesDeletesTheGivenEntriesAndKeepsTheRest(t *testing.T) {
 	h.tick()
 	own := h.versions("report.html")[0].SHA256
 	shared := h.versions("copy.html")[0].SHA256
+	counted := h.counted("report.html", "Brand.icon/icon.json", "Brand.icon/Assets/logo.png")
 
-	paths := []string{"report.html", "Brand.icon", "notes", "node_modules/tool/index.js", ".versions", "../outside.txt"}
-	if err := h.cap.DeleteEntries(h.ctx, h.sess, paths); err != nil {
+	if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err != nil {
 		t.Fatal(err)
 	}
 
@@ -132,11 +163,10 @@ func TestDeleteEntriesDeletesTheGivenEntriesAndKeepsTheRest(t *testing.T) {
 			t.Errorf("%s was deleted, want it kept", kept)
 		}
 	}
-	if _, err := os.Stat(outside); err != nil {
-		t.Errorf("a file outside the artifact directory was deleted: %v", err)
-	}
-	if len(h.versions("report.html")) != 0 || len(h.versions("Brand.icon/icon.json")) != 0 || h.row("report.html").ID != "" || h.row("Brand.icon").ID != "" {
-		t.Fatal("a deleted artifact kept its row or versions")
+	for path := range counted {
+		if len(h.versions(path)) != 0 || h.row(path).ID != "" {
+			t.Fatalf("deleted %s kept its row or versions", path)
+		}
 	}
 	if _, ok := h.blob(own); ok {
 		t.Fatal("blob only report.html used is still stored")
@@ -150,6 +180,13 @@ func TestDeleteEntriesDeletesTheGivenEntriesAndKeepsTheRest(t *testing.T) {
 	if trash, _ := os.ReadDir(filepath.Join(h.dataDir(), trashDir)); len(trash) != 0 {
 		t.Fatalf("trash entries = %v, want the moved files removed", trash)
 	}
+	kept := h.files()
+	if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+		t.Fatal("a repeated delete of files already gone succeeded, want it refused")
+	}
+	if got := h.files(); !maps.Equal(got, kept) {
+		t.Fatalf("files after a repeated delete = %v, want %v", got, kept)
+	}
 	h.tick()
 	h.tick()
 	if vs := h.versions("report.html"); len(vs) != 0 {
@@ -157,32 +194,51 @@ func TestDeleteEntriesDeletesTheGivenEntriesAndKeepsTheRest(t *testing.T) {
 	}
 }
 
-func TestDeleteEntriesSkipsAGoneEntryInsteadOfWidening(t *testing.T) {
-	h := newHarness(t)
-	h.write("report.html", "<h1>v1</h1>")
-	h.write("start.sh", "echo start")
-	h.write("backup.sql", "-- dump")
-	h.tick()
-	h.tick()
-	h.register("report.html")
+func TestDeleteFilesDeletesNothingWhenACountedFileChanged(t *testing.T) {
+	for name, change := range map[string]func(h *harness){
+		"removed": func(h *harness) {
+			if err := os.Remove(filepath.Join(h.dir, "notes.md")); err != nil {
+				h.t.Fatal(err)
+			}
+		},
+		"renamed": func(h *harness) { h.rename("notes.md", "notes-old.md") },
+		"swapped": func(h *harness) {
+			h.needsFileIdentity()
+			h.rename("notes.md", "tmp")
+			h.rename("other.md", "notes.md")
+			h.rename("tmp", "other.md")
+		},
+		"bundle gained a file": func(h *harness) { h.write("Brand.icon/extra.png", "png") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.write("report.html", "report")
+			h.write("notes.md", "notes")
+			h.write("other.md", "other")
+			h.write("Brand.icon/icon.json", "{}")
+			h.tick()
+			h.tick()
+			counted := h.counted("report.html", "notes.md", "Brand.icon/icon.json")
+			change(h)
+			before := h.files()
 
-	for range 2 {
-		if err := h.cap.DeleteEntries(h.ctx, h.sess, []string{"report.html"}); err != nil {
-			t.Fatal(err)
-		}
-	}
+			if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+				t.Fatal("DeleteFiles succeeded, want it to delete nothing")
+			}
 
-	if h.exists("report.html") {
-		t.Error("report.html is still there, want it deleted")
-	}
-	for _, kept := range []string{"start.sh", "backup.sql"} {
-		if !h.exists(kept) || len(h.versions(kept)) != 1 {
-			t.Errorf("%s or its version was deleted by the repeated delete, want both kept", kept)
-		}
+			if got := h.files(); !maps.Equal(got, before) {
+				t.Fatalf("files after a refused delete = %v, want %v", got, before)
+			}
+			for _, rel := range []string{"report.html", "Brand.icon/icon.json"} {
+				if h.row(rel).ID != counted[rel] || len(h.versions(rel)) != 1 {
+					t.Errorf("%s lost its artifact or its version, want both kept", rel)
+				}
+			}
+		})
 	}
 }
 
-func TestDeleteEntriesPutsEverythingBackWhenAMoveFails(t *testing.T) {
+func TestDeleteFilesPutsEverythingBackWhenAMoveFails(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a directory this user cannot change")
 	}
@@ -199,8 +255,8 @@ func TestDeleteEntriesPutsEverythingBackWhenAMoveFails(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 
-	if err := h.cap.DeleteEntries(h.ctx, h.sess, []string{"a.html", "locked/b.html"}); err == nil {
-		t.Fatal("DeleteEntries succeeded, want the failed move's error")
+	if err := h.cap.DeleteFiles(h.ctx, h.sess, h.counted("a.html", "locked/b.html")); err == nil {
+		t.Fatal("DeleteFiles succeeded, want the failed move's error")
 	}
 
 	for _, rel := range []string{"a.html", "locked/b.html"} {
@@ -222,7 +278,7 @@ func (s failingArtifactDeletes) DeleteSessionArtifactsWithVersions(context.Conte
 	return nil, errors.New("database is locked")
 }
 
-func TestDeleteEntriesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) {
+func TestDeleteFilesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) {
 	h := newHarness(t)
 	h.write("a.html", "a")
 	h.write("b.html", "b")
@@ -231,8 +287,8 @@ func TestDeleteEntriesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) {
 	h.register("a.html")
 	h.register("b.html")
 
-	if err := New(failingArtifactDeletes{Store: h.store}, h.dataDir(), nil).DeleteEntries(h.ctx, h.sess, []string{"a.html", "b.html"}); err == nil {
-		t.Fatal("DeleteEntries succeeded, want the database error")
+	if err := New(failingArtifactDeletes{Store: h.store}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html", "b.html")); err == nil {
+		t.Fatal("DeleteFiles succeeded, want the database error")
 	}
 
 	for _, rel := range []string{"a.html", "b.html"} {
@@ -245,7 +301,7 @@ func TestDeleteEntriesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) {
 	}
 }
 
-func TestDeleteEntriesKeepsFilesItCannotPutBackFromLaterDeletes(t *testing.T) {
+func TestDeleteFilesKeepsFilesItCannotPutBackFromLaterDeletes(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a directory this user cannot change")
 	}
@@ -257,8 +313,8 @@ func TestDeleteEntriesKeepsFilesItCannotPutBackFromLaterDeletes(t *testing.T) {
 	lock := func() { _ = os.Chmod(h.dir, 0o500) }
 	t.Cleanup(func() { _ = os.Chmod(h.dir, 0o700) })
 
-	if err := New(failingArtifactDeletes{Store: h.store, before: lock}, h.dataDir(), nil).DeleteEntries(h.ctx, h.sess, []string{"a.html"}); err == nil {
-		t.Fatal("DeleteEntries succeeded, want the database error")
+	if err := New(failingArtifactDeletes{Store: h.store, before: lock}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html")); err == nil {
+		t.Fatal("DeleteFiles succeeded, want the database error")
 	}
 	if err := os.Chmod(h.dir, 0o700); err != nil {
 		t.Fatal(err)

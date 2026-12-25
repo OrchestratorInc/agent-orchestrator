@@ -2,7 +2,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { useCallback, useSyncExternalStore } from "react";
 import { hashKey, type QueryClient, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { sessionArchiveDeletedFiles, sessionArchiveEntries, sessionArtifacts, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { sessionArchiveDeletedFiles, sessionArtifacts, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { cloudSessionsQueryKey, remoteSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import {
 	applyTerminatedSession,
@@ -101,9 +101,10 @@ async function archiveSession(queryClient: QueryClient, session: TerminateSessio
 	return data?.artifactsDeleted === true;
 }
 
-/** Names the counted entries, so a file that changed since the dialog never widens the delete. */
+/** Names each counted file by its path and ID, so the daemon deletes nothing when one changed since the dialog. */
 function deleteArtifactsBody(session: WorkspaceSession) {
-	return session.artifactDeleteKeepsOtherFiles ? { deleteArtifactPaths: sessionArchiveEntries(session) } : { deleteArtifacts: true };
+	if (!session.artifactDeleteKeepsOtherFiles) return { deleteArtifacts: true };
+	return { deleteArtifactFiles: sessionArchiveDeletedFiles(session).map(({ path, id }) => ({ path, id: id ?? "" })) };
 }
 
 // The merged board recomputes cloud cards from cloudSessionsQueryKey, NOT from

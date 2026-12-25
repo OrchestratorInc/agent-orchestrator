@@ -159,7 +159,7 @@ describe("useTerminateSession", () => {
 			expect(useUiStore.getState().globalToasts.map((toast) => toast.title)).toContain("1 public link still works");
 		});
 
-		it("unpublishes and forgets only the files deleted by a daemon that keeps the others", async () => {
+		it("names each counted file and forgets only those once a daemon that keeps the others deletes them", async () => {
 			const pruneSession = vi.spyOn(useArtifactCommentsStore.getState(), "pruneSession");
 			const pruneArtifact = vi.spyOn(useArtifactCommentsStore.getState(), "pruneArtifact");
 			onTestFinished(() => {
@@ -167,7 +167,7 @@ describe("useTerminateSession", () => {
 				pruneArtifact.mockRestore();
 			});
 			vi.mocked(aoBridge.cloudShare.inspect).mockImplementation(async (file) => ({ name: file.path, unsupported: false, fingerprint: "f", shareId: `share-${file.path}` }));
-			await archive({
+			const archiveCounted = () => archive({
 				...published,
 				artifactDeleteKeepsOtherFiles: true,
 				artifactFiles: [
@@ -176,7 +176,12 @@ describe("useTerminateSession", () => {
 				],
 				deleteArtifacts: true,
 			});
-			expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId: "session-1" } }, body: { deleteArtifactPaths: ["a.md"] } });
+			postMock.mockResolvedValueOnce({ data: { ok: true, artifactsDeleted: false }, error: undefined });
+			await archiveCounted();
+			expect(aoBridge.cloudShare.unpublish).not.toHaveBeenCalled();
+			expect(pruneArtifact).not.toHaveBeenCalled();
+			await archiveCounted();
+			expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId: "session-1" } }, body: { deleteArtifactFiles: [{ path: "a.md", id: "art-1" }] } });
 			expect(aoBridge.cloudShare.unpublish).toHaveBeenCalledExactlyOnceWith("https://cp.example.com", "share-a.md");
 			expect(pruneSession).not.toHaveBeenCalled();
 			expect(pruneArtifact).toHaveBeenCalledExactlyOnceWith("session-1", "a.md", undefined, "art-1", false);

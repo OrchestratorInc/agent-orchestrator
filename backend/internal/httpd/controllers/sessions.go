@@ -108,7 +108,7 @@ type SessionService interface {
 	ExitAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ExitAgentOutcome, error)
 	ResumeAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error)
 	RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error)
-	DeleteArtifacts(ctx context.Context, id domain.SessionID, paths []string) error
+	DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]string) error
 	RegisterArtifacts(ctx context.Context, id domain.SessionID, workingDir string, references []string) (sessionsvc.ArtifactRegistration, error)
 	UnregisterArtifact(ctx context.Context, id domain.SessionID, path string) error
 	RollbackSpawn(ctx context.Context, id domain.SessionID) (sessionsvc.RollbackOutcome, error)
@@ -2685,9 +2685,13 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 	// The session is already archived here, so a failed delete must not fail
 	// the request: the caller would roll back an archive that happened. The
 	// response reports it instead and the files stay on disk.
+	ids := make(map[string]string, len(in.DeleteArtifactFiles))
+	for _, file := range in.DeleteArtifactFiles {
+		ids[file.Path] = file.ID
+	}
 	artifactsDeleted := false
-	if in.DeleteArtifacts || len(in.DeleteArtifactPaths) > 0 {
-		if err := c.Svc.DeleteArtifacts(r.Context(), sessionID(r), in.DeleteArtifactPaths); err != nil {
+	if in.DeleteArtifacts || len(ids) > 0 {
+		if err := c.Svc.DeleteArtifacts(r.Context(), sessionID(r), ids); err != nil {
 			slog.WarnContext(r.Context(), "delete session artifacts after archive", "session", sessionID(r), "err", err)
 		} else {
 			artifactsDeleted = true
