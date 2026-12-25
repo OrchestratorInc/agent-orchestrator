@@ -82,6 +82,7 @@ native() {
 			built=android/app/build/outputs/apk/release/app-release.apk
 		fi
 		cp -R "$built" "$out"
+		rm -rf ios/build android/build android/app/build android/app/.cxx
 	fi
 	echo "$out"
 }
