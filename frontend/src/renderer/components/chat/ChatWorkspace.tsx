@@ -201,7 +201,6 @@ import {
 	BubbleReplies,
 	HideSubagentLaunches,
 	ChatHostId,
-	ChatDraftSessionId,
 	FirstNewMessage,
 	TimeStampedMessages,
 	useTimeStamps,
@@ -3234,7 +3233,6 @@ function ChatWorkspaceContent({
 						>
 							<ChatImageSourceProvider sessionId={assetSessionId ?? snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} hostId={activeRemoteHostId} artifacts={session?.artifactFiles} artifactsLoaded={Boolean(session)} cloud={session?.cloud}>
 							<ChatHostId.Provider value={activeRemoteHostId}>
-							<ChatDraftSessionId.Provider value={draftScope.sessionId}>
 							<ChatTokenSkills.Provider value={skills ?? NO_SKILLS}>
 							<ChatReviewerProvider onOpenReviewer={openReviewerTab}>
 
@@ -3321,7 +3319,6 @@ function ChatWorkspaceContent({
 								</BotQuestion.Provider>
 							</ChatReviewerProvider>
 							</ChatTokenSkills.Provider>
-							</ChatDraftSessionId.Provider>
 							</ChatHostId.Provider>
 							</ChatImageSourceProvider>
 						</ChatLinkProvider>
@@ -8455,7 +8452,6 @@ const TurnGroup = memo(function TurnGroup({
 			newHumanMessageIds={newHumanMessageIds}
 			showCopy={!endsWithOutcome && run.items[0]?.id === copyableMessageId}
 			live={group.live}
-			claudeDelivery={group.claudeDelivery}
 			onRollback={
 				canRollback && !endsWithOutcome && run.items[0]?.id === copyableMessageId
 					? handleTurnRollback
@@ -8806,7 +8802,6 @@ const TimelineItem = memo(function TimelineItem({
 	newHumanMessageIds,
 	showCopy,
 	live,
-	claudeDelivery,
 	onRollback,
 	rollbackDisabled,
 	retry,
@@ -8852,7 +8847,6 @@ const TimelineItem = memo(function TimelineItem({
 	/** This is the final assistant response of a turn that has finished. */
 	showCopy?: boolean;
 	live?: boolean;
-	claudeDelivery?: TimelineGroup["claudeDelivery"];
 	/** Undo this finished turn from the answer that owns its copy action. */
 	onRollback?: () => void;
 	/** Keep the action row mounted while another turn is running. */
@@ -9001,13 +8995,7 @@ const TimelineItem = memo(function TimelineItem({
 					<SteeredPullRequestEvent activity={item} />
 				) : (
 					<CommentTarget asideId={item.detail?.asideId} finished kind="steer" sequence={item.sequence} text={item.detail?.text ?? ""}>
-						<SteerMessage
-							activity={item}
-							sessionId={sessionId}
-							apiBaseUrl={apiBaseUrl}
-							onSelectAnnotation={onSelectAnnotation}
-							claudeDelivery={claudeDelivery}
-						/>
+						<SteerMessage activity={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} onSelectAnnotation={onSelectAnnotation} />
 					</CommentTarget>
 				)}
 			</FromAgent>
@@ -9082,10 +9070,6 @@ function withResponseSwitches(groups: TimelineGroup[], snapshot: ConversationSna
 		for (let i = group.items.length - 1; i >= 0; i--) {
 			const item = group.items[i];
 			if (item?.kind === "activity" && item.detail?.event === "provider_switch") harness = item.detail.sourceHarness ?? harness;
-		}
-		if (first && isSteer(first) && harness === "claude-code") {
-			const outcome = group.owningTurnOutcome ?? group.outcome?.state;
-			group.claudeDelivery = outcome && outcome !== "completed" ? "uncertain" : "sent";
 		}
 		if (first?.kind !== "message" || !first.continuation || !first.clientMessageId?.startsWith("switch-continue:")) continue;
 		const previous = groups[index - 1];
@@ -9254,7 +9238,6 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		sameContent(a.responseSwitch, b.responseSwitch) &&
 		a.liveStartupLabel === b.liveStartupLabel &&
 		a.rollbackable === b.rollbackable &&
-		a.claudeDelivery === b.claudeDelivery &&
 		sameContent(a.outcome, b.outcome) &&
 		sameContent(a.diff, b.diff) &&
 		sameContent(a.plan, b.plan) &&
@@ -9567,8 +9550,6 @@ type SettleAnchor = {
 const LOGIN_RETRY_WINDOW_MS = 60_000;
 
 type TimelineGroup = {
-	claudeDelivery?: "sent" | "uncertain";
-	owningTurnOutcome?: NonNullable<TimelineGroup["outcome"]>["state"];
 	key: string;
 	turnId?: string;
 	/** Where this group sits in the timeline: the lowest sequence it contains. */
@@ -10654,7 +10635,6 @@ function splitTurn(group: TimelineGroup, beside: readonly TimelineGroup[]): Time
 			turnId: group.turnId,
 			anchor,
 			items,
-			owningTurnOutcome: group.outcome?.state,
 			outcome: {
 				state: "completed" as const,
 				durationMs:
