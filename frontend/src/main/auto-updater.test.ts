@@ -339,6 +339,7 @@ async function importAutoUpdater(
   const updaterEvents = new Map<string, UpdaterEventHandler>();
   const autoUpdater = createAutoUpdaterMock();
   const powerMonitor = new EventEmitter();
+  const net = { isOnline: vi.fn(() => true) };
   const nativeUpdaterEvents = new Map<string, UpdaterEventHandler>();
   const nativeAutoUpdater = new EventEmitter();
   // Record each native handler so a test can fire it directly with explicit
@@ -393,6 +394,7 @@ async function importAutoUpdater(
   }));
   vi.doMock("electron-updater", () => ({ autoUpdater }));
   vi.doMock("electron", () => ({
+    net,
     powerMonitor,
     autoUpdater: nativeAutoUpdater,
     app: {
@@ -445,6 +447,7 @@ async function importAutoUpdater(
   // the staging preflight in tests that have nothing to do with disk space.
   module.__setStagingProbesForTesting({ stagingDiskIsFull: () => false });
   return {
+    net,
     powerMonitor,
     nativeAutoUpdater,
     startMacUpdateProgress,
@@ -2376,6 +2379,54 @@ describe("startAutoUpdates", () => {
     await module.startAutoUpdates(stateDir);
 
     expect(module.getUpdateStatus()).toMatchObject({ state: "not-available", checkedAt: expect.any(Number) });
+  });
+
+  it("reports offline instead of restart advice and checks again on reconnect (#12850)", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { module, autoUpdater, updaterEvents, net } = await importAutoUpdater();
+    const succeed = () => {
+      updaterEvents.get("checking-for-update")?.();
+      updaterEvents.get("update-not-available")?.();
+      return Promise.resolve();
+    };
+    const failWith = (message: string) => () => {
+      updaterEvents.get("checking-for-update")?.();
+      updaterEvents.get("error")?.(new Error(message));
+      return Promise.reject(new Error(message));
+    };
+    autoUpdater.checkForUpdates.mockImplementation(succeed);
+    await module.startAutoUpdates(stateDir);
+    const { checkedAt } = module.getUpdateStatus();
+
+    net.isOnline.mockReturnValue(false);
+    autoUpdater.checkForUpdates.mockImplementation(failWith("net::ERR_INTERNET_DISCONNECTED"));
+    await vi.advanceTimersByTimeAsync(4 * 15 * 60_000);
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(5);
+    expect(module.getUpdateStatus()).toMatchObject({ state: "not-available", offline: true, checkedAt });
+    expect(module.getUpdateStatus().staleCheckNudge).toBeUndefined();
+    expect(module.getUpdateStatus().checksFailing).toBeUndefined();
+
+    net.isOnline.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(6);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(6);
+
+    autoUpdater.checkForUpdates.mockImplementation(failWith("net::ERR_FAILED"));
+    await module.startAutoUpdates(stateDir);
+    expect(module.getUpdateStatus().offline).toBeUndefined();
+
+    autoUpdater.checkForUpdates.mockImplementation(failWith("net::ERR_INTERNET_DISCONNECTED"));
+    await module.checkForUpdatesNow(stateDir);
+    expect(module.getUpdateStatus()).toMatchObject({ state: "error", offline: true });
+    expect(module.getUpdateStatus().netError).toBeUndefined();
+
+    autoUpdater.checkForUpdates.mockImplementation(succeed);
+    await module.startAutoUpdates(stateDir);
+    expect(module.getUpdateStatus().state).toBe("not-available");
+    expect(module.getUpdateStatus().offline).toBeUndefined();
+    expect(module.getUpdateStatus().checkError).toBeUndefined();
   });
 
   it("logs settings failures during automatic checks and retries on later ticks", async () => {

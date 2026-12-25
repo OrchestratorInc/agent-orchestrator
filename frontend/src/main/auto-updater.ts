@@ -4,7 +4,7 @@ import { MacDifferentialV2Updater } from "./mac-differential-v2-updater";
 import macV2TrustedKeys from "../../scripts/mac-differential-v2-trust.json";
 import macDifferentialRollout from "../../scripts/mac-differential-rollout.json";
 import { CancellationToken } from "builder-util-runtime";
-import { app, powerMonitor, autoUpdater as nativeAutoUpdater } from "electron";
+import { app, net, powerMonitor, autoUpdater as nativeAutoUpdater } from "electron";
 import { hasInFlightMacUpdateRestart, startMacUpdateProgress } from "./mac-update-progress";
 import { markUpdateRelaunch } from "./update-relaunch-flag";
 import { createUpdateDiagnostics } from "./update-diagnostics";
@@ -33,6 +33,7 @@ import { evaluateEscalation } from "./escalation-evaluator";
 import {
   boundPlainReleaseNotes,
   isNetErrorMessage,
+  isOfflineErrorMessage,
   normalizeReleaseNotes,
   updateFailureOutcome,
   updateFailureCategory,
@@ -695,7 +696,10 @@ function stagingDiagnosticSnapshot(): Record<string, number | boolean | undefine
 // release we published took up to 24h to reach users who keep the app running.
 const AUTOMATIC_UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 const AUTOMATIC_UPDATE_RETRY_CAP_MS = 4 * 60 * 60 * 1000;
+const RECONNECT_POLL_MS = 30_000;
 let automaticRetryFailures = 0;
+let lastCheckOffline = false;
+let reconnectTimer: ReturnType<typeof setInterval> | undefined;
 let automaticUpdateTimer: ReturnType<typeof setInterval> | undefined;
 let deferredStartupCheckTimer: ReturnType<typeof setTimeout> | undefined;
 let automaticUpdateTimerIntervalMs: number | undefined;
@@ -869,18 +873,12 @@ function broadcast(
     lastCheckedAtMs === undefined || safeStatus.checkedAt !== undefined
       ? safeStatus
       : { ...safeStatus, checkedAt: lastCheckedAtMs };
-  const { releaseNotes: _ignored, ...statusWithoutNotes } = statusWithCheckTime;
+  const statusWithoutNotes = withoutDerivedFields(statusWithCheckTime);
   const stamped: UpdateStatus = {
     ...statusWithoutNotes,
     ...stagedStamp(),
     ...releaseNotesFor(safeStatus),
-    ...checkErrorFields(),
-    ...(consecutiveAutomaticNetFailures >= STALE_CHECK_NUDGE_THRESHOLD
-      ? { staleCheckNudge: true }
-      : {}),
-    ...(consecutiveAutomaticCheckFailures >= FAILING_CHECK_THRESHOLD
-      ? { checksFailing: true }
-      : {}),
+    ...checkHealthFields(),
   };
   if (owner === "independent") {
     independentStatusRevision += 1;
@@ -921,6 +919,7 @@ function broadcastCompletedCheck(
   if (checkSucceeded) {
     lastCheckedAtMs = Date.now();
     lastCheckError = undefined;
+    setLastCheckOffline(false);
   }
   broadcastUpdaterStatus(status);
 }
@@ -1887,6 +1886,41 @@ function isNetError(err: unknown): boolean {
   return isNetErrorMessage(updateErrorText(err));
 }
 
+function isWedgedNetError(err: unknown): boolean {
+  return isNetError(err) && !isOfflineErrorMessage(updateErrorText(err));
+}
+
+function recordCheckConnectivity(err: unknown): void {
+  setLastCheckOffline(isOfflineErrorMessage(updateErrorText(err)));
+}
+
+function setLastCheckOffline(offline: boolean): void {
+  lastCheckOffline = offline;
+  if (!offline) stopReconnectWatch();
+  else if (reconnectTimer === undefined) startReconnectWatch();
+}
+
+function stopReconnectWatch(): void {
+  if (reconnectTimer !== undefined) clearInterval(reconnectTimer);
+  reconnectTimer = undefined;
+}
+
+// net.isOnline() may be true while requests still fail as offline, so only an
+// offline-to-online change triggers a check; the periodic check covers the rest.
+function startReconnectWatch(): void {
+  let sawOffline = !net.isOnline();
+  reconnectTimer = setInterval(() => {
+    if (!net.isOnline()) {
+      sawOffline = true;
+      return;
+    }
+    if (!sawOffline || automaticCheckInFlight || escalationStateDir === undefined) return;
+    stopReconnectWatch();
+    runScheduledAutomaticCheck(escalationStateDir);
+  }, RECONNECT_POLL_MS);
+  reconnectTimer.unref?.();
+}
+
 // recordAutomaticNetFailure counts one net-level automatic-check failure,
 // guarding against the same check surfacing as both an "error" event and a
 // checkForUpdates() rejection. The flag is re-armed per operation in
@@ -1901,11 +1935,13 @@ function recordAutomaticNetFailure(): void {
 // consecutive net:: streak. A net error extends it; any other failure (HTTP
 // status, manifest 404, signature error, …) proves the network stack reached a
 // server and so breaks the streak — otherwise a single interleaving non-net
-// error would let a stale streak still trip the nudge (#3526).
+// error would let a stale streak still trip the nudge (#3526). Being offline
+// says nothing about the network stack, so it leaves the streak alone (#12850).
 function recordAutomaticCheckFailure(err: unknown): void {
   lastCheckError = describeUpdateFailure(err, "check");
-  if (isNetError(err)) recordAutomaticNetFailure();
-  else consecutiveAutomaticNetFailures = 0;
+  recordCheckConnectivity(err);
+  if (isWedgedNetError(err)) recordAutomaticNetFailure();
+  else if (!lastCheckOffline) consecutiveAutomaticNetFailures = 0;
   // Guarded like the net streak: one check can surface as both an "error" event
   // and a checkForUpdates() rejection, and that is one failure, not two.
   if (!automaticCheckFailureCounted) {
@@ -2246,6 +2282,27 @@ function installE2EUpdateSentinel(): void {
       console.error("[e2e] failed to write update sentinel:", err);
     }
   });
+}
+
+function checkHealthFields(): Pick<UpdateStatus, "checkError" | "checkErrorInfo" | "offline" | "staleCheckNudge" | "checksFailing"> {
+  if (lastCheckOffline) return { ...checkErrorFields(), offline: true };
+  return {
+    ...checkErrorFields(),
+    ...(consecutiveAutomaticNetFailures >= STALE_CHECK_NUDGE_THRESHOLD ? { staleCheckNudge: true } : {}),
+    ...(consecutiveAutomaticCheckFailures >= FAILING_CHECK_THRESHOLD ? { checksFailing: true } : {}),
+  };
+}
+
+// A restored status was stamped by an earlier broadcast; its flags may be outdated.
+function withoutDerivedFields(status: UpdateStatus): UpdateStatus {
+  const next = { ...status };
+  delete next.releaseNotes;
+  delete next.checkError;
+  delete next.checkErrorInfo;
+  delete next.offline;
+  delete next.staleCheckNudge;
+  delete next.checksFailing;
+  return next;
 }
 
 // wireUpdaterEvents registers electron-updater listeners once and forwards each
@@ -2638,6 +2695,7 @@ function wireUpdaterEvents(): void {
       publishFailingChecks();
       return;
     }
+    if (activeUpdaterPhase === "check") recordCheckConnectivity(err);
     // Manifest 404 (missing latest-mac.yml etc.) is a routine condition,
     // not an actionable error — log and broadcast a terminal state so
     // the renderer does not hang.
@@ -2667,7 +2725,7 @@ function wireUpdaterEvents(): void {
     const status: UpdateStatus = {
       state: "error",
       ...updateErrorFields(err, failedAs),
-      ...(isNetError(err) ? { netError: true } : {}),
+      ...(isWedgedNetError(err) ? { netError: true } : {}),
     };
     if (activeUpdaterPhase === "check") broadcastCompletedCheck(status);
     else broadcast(withActiveRequest(status));
@@ -2678,18 +2736,12 @@ export function getUpdateStatus(): UpdateStatus {
   // Derive the nudge at read time: a streak can cross the threshold without
   // any broadcast (no checking-for-update → restore no-ops), and Settings
   // seeds from this getter (#3526).
-  const { releaseNotes: _ignored, ...statusWithoutNotes } = lastStatus;
+  const statusWithoutNotes = withoutDerivedFields(lastStatus);
   return {
     ...statusWithoutNotes,
     ...stagedStamp(),
     ...releaseNotesFor(lastStatus),
-    ...checkErrorFields(),
-    ...(consecutiveAutomaticNetFailures >= STALE_CHECK_NUDGE_THRESHOLD
-      ? { staleCheckNudge: true }
-      : {}),
-    ...(consecutiveAutomaticCheckFailures >= FAILING_CHECK_THRESHOLD
-      ? { checksFailing: true }
-      : {}),
+    ...checkHealthFields(),
   };
 }
 
@@ -2842,12 +2894,21 @@ async function runAutomaticUpdateCheck(
     console.error("auto-update check failed:", err);
     reportUpdateFailure(err, "check");
   }
-  if (failed || automaticCheckFailureCounted) {
+  if (lastCheckOffline) {
+    automaticRetryFailures = 0;
+  } else if (failed || automaticCheckFailureCounted) {
     automaticRetryFailures = Math.min(automaticRetryFailures + 1, 5);
   } else {
     automaticRetryFailures = 0;
   }
   return Math.min(nextIntervalMs * 2 ** automaticRetryFailures, AUTOMATIC_UPDATE_RETRY_CAP_MS);
+}
+
+function runScheduledAutomaticCheck(stateDir: string): void {
+  void requestAutomaticUpdateCheck(stateDir).then((nextIntervalMs) => {
+    if (nextIntervalMs !== undefined)
+      schedulePeriodicAutomaticUpdateCheck(stateDir, nextIntervalMs);
+  });
 }
 
 function schedulePeriodicAutomaticUpdateCheck(
@@ -2862,12 +2923,7 @@ function schedulePeriodicAutomaticUpdateCheck(
   }
   stopPeriodicAutomaticUpdateCheck();
   automaticUpdateTimerIntervalMs = intervalMs;
-  automaticUpdateTimer = setInterval(() => {
-    void requestAutomaticUpdateCheck(stateDir).then((nextIntervalMs) => {
-      if (nextIntervalMs !== undefined)
-        schedulePeriodicAutomaticUpdateCheck(stateDir, nextIntervalMs);
-    });
-  }, intervalMs);
+  automaticUpdateTimer = setInterval(() => runScheduledAutomaticCheck(stateDir), intervalMs);
   automaticUpdateTimer.unref?.();
 }
 
@@ -3078,6 +3134,7 @@ export async function checkForUpdatesNow(
       settleWithoutFailure();
       return;
     }
+    if (failed.phase === "check") recordCheckConnectivity(err);
     if (isManifest404Error(err)) {
       console.info(`manual update ${failed.phase} failed:`, err);
       const failure = describeUpdateFailure(err, failed.phase);
@@ -3096,7 +3153,7 @@ export async function checkForUpdatesNow(
       broadcastCompletedCheck({
         state: "error",
         ...updateErrorFields(err, failed.phase),
-        ...(isNetError(err) ? { netError: true } : {}),
+        ...(isWedgedNetError(err) ? { netError: true } : {}),
         ...(options.requestId === undefined ? {} : { requestId: options.requestId }),
       });
     }

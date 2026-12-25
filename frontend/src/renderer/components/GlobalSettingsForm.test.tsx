@@ -1030,8 +1030,8 @@ describe("GlobalSettingsForm", () => {
 			"Updates haven't been able to check for a while — restarting the app usually fixes this.",
 		);
 		expect(nudge).toBeInTheDocument();
-		// The nudge is a warning, not an error, and the normal status still shows.
-		expect(screen.getByText("You're on the latest version.")).toBeInTheDocument();
+		expect(screen.getByText("Couldn't confirm you're on the latest version.")).toBeInTheDocument();
+		expect(screen.queryByText("You're on the latest version.")).not.toBeInTheDocument();
 	});
 
 	it("shows localized restart guidance for a net:: error status", async () => {
