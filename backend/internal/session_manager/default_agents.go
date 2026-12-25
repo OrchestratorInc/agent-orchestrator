@@ -50,6 +50,9 @@ func (m *Manager) defaultRoleAgent(ctx context.Context, id domain.ProjectID, kin
 }
 
 func (m *Manager) defaultReviewer(ctx context.Context, id domain.ProjectID, cfg domain.ProjectConfig) domain.DefaultAgent {
+	if len(cfg.Reviewers) == 0 && cfg.Worker.Harness == "" {
+		return domain.DefaultAgent{}
+	}
 	var harness domain.ReviewerHarness
 	var config domain.AgentConfig
 	source := domain.DefaultSourceRole

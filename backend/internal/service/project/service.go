@@ -1,6 +1,7 @@
 package project
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -949,6 +950,9 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := in.Config.Validate(); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	// The same locked checks as SetConfig.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
 	row, ok, err := m.store.GetProject(ctx, string(id))
 	if err != nil {
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
@@ -967,9 +971,6 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
-	// Routine runs are kept by routine id, so the same locked check as SetConfig.
-	m.addMu.Lock()
-	defer m.addMu.Unlock()
 	if err := m.routineIDsFree(ctx, string(id), in.Config.Routines); err != nil {
 		return Project{}, err
 	}
@@ -1008,6 +1009,10 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := in.Config.Validate(); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	// addMu keeps another save from landing between a check and the write: a routine id may
+	// belong to one project only, and a change is judged against the config it replaces.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
 	row, ok, err := m.store.GetProject(ctx, string(id))
 	if err != nil {
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
@@ -1023,9 +1028,6 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
-	// Routine runs are kept by routine id, so an id may belong to one project only; addMu keeps two saves from both passing.
-	m.addMu.Lock()
-	defer m.addMu.Unlock()
 	if err := m.routineIDsFree(ctx, row.ID, in.Config.Routines); err != nil {
 		return Project{}, err
 	}
@@ -1035,7 +1037,7 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := m.checkDefaultAgents(ctx, row, in.Config); err != nil {
 		return Project{}, err
 	}
-	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, in.BaseRevision, in.Config)
+	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, cmp.Or(in.BaseRevision, row.ConfigRevision), in.Config)
 	if errors.Is(err, domain.ErrProjectConfigChanged) {
 		return Project{}, apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed since it was read; read it again and retry", nil)
 	}

@@ -389,14 +389,18 @@ func TestProjectSetConfig_FlagsUpdateOnlyChangedFields(t *testing.T) {
 func TestProjectDefaultAgentsAreShownAndPinned(t *testing.T) {
 	cfg := setConfigEnv(t)
 	var put []byte
+	defaults := `{"worker":{"agent":"codex","model":"gpt-6","modelSource":"role","effort":"medium","effortSource":"agent"},"orchestrator":{},
+		"reviewer":{"agent":"codex","model":"gpt-6","modelSource":"worker","effort":"medium","effortSource":"agent"}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v1/projects/demo":
 			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","config":{"worker":{"agent":"codex","agentConfig":{"model":"gpt-6"}}}}}`)
 		case "GET /api/v1/projects/demo/default-agents":
-			_, _ = io.WriteString(w, `{"worker":{"agent":"codex","model":"gpt-6","modelSource":"role","effort":"medium","effortSource":"agent"},"orchestrator":{},
-				"reviewer":{"agent":"codex","model":"gpt-6","modelSource":"worker","effort":"medium","effortSource":"agent"}}`)
+			if defaults == "" {
+				w.WriteHeader(http.StatusForbidden)
+			}
+			_, _ = io.WriteString(w, defaults)
 		case "PUT /api/v1/projects/demo/config":
 			put, _ = io.ReadAll(r.Body)
 			_, _ = io.WriteString(w, `{"project":{"id":"demo"}}`)
@@ -426,6 +430,20 @@ func TestProjectDefaultAgentsAreShownAndPinned(t *testing.T) {
 	}
 	if _, _, err := executeCLI(t, deps, "orchestrator", "set-config", "demo", "--reviewer", "codex", "--reviewer-model", "gpt-6"); ExitCode(err) != 2 {
 		t.Fatalf("two reviewer settings at once: %v", err)
+	}
+	if _, errOut, err := executeCLI(t, deps, "orchestrator", "set-config", "demo", "--worker-agent", "claude-code", "--reviewer-effort", "high"); err != nil {
+		t.Fatalf("%v\n%s", err, errOut)
+	}
+	if got := putConfig(t, &projectConfigCapture{putBody: put}); len(got.Reviewers) != 1 || got.Reviewers[0].Harness != "claude-code" {
+		t.Fatalf("reviewers after the worker's agent changed too = %+v", got.Reviewers)
+	}
+	put = nil
+	if _, _, err := executeCLI(t, deps, "orchestrator", "set-config", "demo", "--worker-agent", "", "--reviewer-effort", "high"); err == nil || put != nil {
+		t.Fatalf("pinned a reviewer nobody named: %v, %s", err, put)
+	}
+	defaults = ""
+	if out, errOut, err := executeCLI(t, deps, "orchestrator", "get", "demo"); err != nil || !strings.Contains(out, "gpt-6") || !strings.Contains(errOut, "default agents not shown") {
+		t.Fatalf("get without its default agents: %v\n%s\n%s", err, out, errOut)
 	}
 }
 

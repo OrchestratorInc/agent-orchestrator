@@ -332,7 +332,7 @@ func newConfigGetCommand(ctx *commandContext, noun, short string) *cobra.Command
 			if res.Status != "degraded" {
 				agents, err := ctx.projectDefaultAgents(cmd.Context(), id)
 				if err != nil {
-					return err
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "default agents not shown: %v\n", err)
 				}
 				res.DefaultAgents = agents
 			}
@@ -453,23 +453,24 @@ func newConfigSetCommand(ctx *commandContext, noun, short, long string) *cobra.C
 		Args:  configIDArg(noun),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
-			current := func() (projectConfig, error) {
-				return ctx.currentProjectConfig(cmd.Context(), id)
-			}
-			config, err := buildProjectConfig(opts, cmd.Flags().Changed, current)
-			if err != nil {
-				return err
-			}
-			if !opts.clear && opts.configJSON == "" && slices.ContainsFunc(reviewerFlags, cmd.Flags().Changed) {
-				if err := setReviewer(&config, opts, cmd.Flags().Changed, func() (*domain.DefaultAgents, error) {
-					return ctx.projectDefaultAgents(cmd.Context(), id)
-				}); err != nil {
+			var res projectResult
+			err := saveConfigEdit(func() error {
+				revision := ""
+				config, err := buildProjectConfig(opts, cmd.Flags().Changed, func() (cfg projectConfig, err error) {
+					cfg, revision, err = ctx.currentProjectConfigAt(cmd.Context(), id)
+					return cfg, err
+				})
+				if err != nil {
 					return err
 				}
-			}
-			req := setConfigRequest{Config: config}
-			var res projectResult
-			if err := ctx.putJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/config", req, &res); err != nil {
+				if !opts.clear && opts.configJSON == "" && slices.ContainsFunc(reviewerFlags, cmd.Flags().Changed) {
+					if err := setReviewer(&config, opts, cmd.Flags().Changed); err != nil {
+						return err
+					}
+				}
+				return ctx.putJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/config", setConfigRequest{Config: config, BaseRevision: revision}, &res)
+			})
+			if err != nil {
 				return err
 			}
 			if opts.json {
@@ -648,8 +649,8 @@ func (r *roleOverride) setAgent(agent string, project agentConfig) {
 }
 
 // setReviewer edits the reviewer. When the project names none, the one that
-// runs is pinned first, as the settings page does.
-func setReviewer(cfg *projectConfig, opts projectSetConfigOptions, changed func(string) bool, agents func() (*domain.DefaultAgents, error)) error {
+// would run after this edit is pinned first, as the settings page does.
+func setReviewer(cfg *projectConfig, opts projectSetConfigOptions, changed func(string) bool) error {
 	var reviewer reviewerConfig
 	if len(cfg.Reviewers) > 0 {
 		reviewer = cfg.Reviewers[0]
@@ -668,21 +669,15 @@ func setReviewer(cfg *projectConfig, opts projectSetConfigOptions, changed func(
 		}
 	}
 	if reviewer.Harness == "" {
-		running, err := agents()
-		if err != nil {
-			return err
+		if cfg.Worker.Agent == "" {
+			return errors.New("reviews follow each worker's agent, as the project names no worker agent; name a reviewer with --reviewer-agent")
 		}
-		if running == nil {
-			return errors.New("the daemon does not report which agent reviews here; name one with --reviewer-agent")
+		runs := domain.ProjectConfig{AgentConfig: cfg.AgentConfig, Worker: domain.RoleOverride{Harness: domain.AgentHarness(cfg.Worker.Agent), AgentConfig: cfg.Worker.AgentConfig}}
+		harness, config := runs.DefaultWorkerReviewer()
+		if harness == "" {
+			harness = runs.ResolveReviewerHarness(runs.Worker.Harness)
 		}
-		reviewer.Harness = running.Reviewer.Agent
-		reviewer.AgentConfig = &agentConfig{}
-		if running.Reviewer.ModelSource == domain.DefaultSourceWorker {
-			reviewer.AgentConfig.Model = running.Reviewer.Model
-		}
-		if running.Reviewer.EffortSource == domain.DefaultSourceWorker {
-			reviewer.AgentConfig.Effort = running.Reviewer.Effort
-		}
+		reviewer = reviewerConfig{Harness: string(harness), AgentConfig: &config}
 	}
 	config := agentConfig{}
 	if reviewer.AgentConfig != nil {
@@ -732,10 +727,14 @@ func writeDefaultAgents(out io.Writer, agents domain.DefaultAgents) error {
 	}
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	for _, role := range []struct {
-		name  string
-		agent domain.DefaultAgent
-	}{{"worker", agents.Worker}, {"orchestrator", agents.Orchestrator}, {"reviewer", agents.Reviewer}} {
-		line := "not set; the first session picks an installed agent"
+		name, unset string
+		agent       domain.DefaultAgent
+	}{
+		{"worker", "not set; the first session picks an installed agent", agents.Worker},
+		{"orchestrator", "not set; the first session picks an installed agent", agents.Orchestrator},
+		{"reviewer", "not set; follows the agent of the worker it reviews", agents.Reviewer},
+	} {
+		line := role.unset
 		if role.agent.Agent != "" {
 			line = role.agent.Agent + "\tmodel: " + value(role.agent.Model, role.agent.ModelSource) + "\teffort: " + value(role.agent.Effort, role.agent.EffortSource)
 		}
@@ -755,21 +754,28 @@ const configEditAttempts = 5
 // editProjectConfig reads a project's current config, applies edit, and saves
 // the whole config back only if nothing changed it in between, retrying on a fresh read.
 func (c *commandContext) editProjectConfig(ctx context.Context, id string, edit func(*projectConfig) error) (projectResult, error) {
-	for attempt := 1; ; attempt++ {
-		var res projectResult
+	var res projectResult
+	err := saveConfigEdit(func() error {
 		cfg, revision, err := c.currentProjectConfigAt(ctx, id)
 		if err != nil {
-			return res, err
+			return err
 		}
 		if err := edit(&cfg); err != nil {
-			return res, err
+			return err
 		}
-		err = c.putJSON(ctx, "projects/"+url.PathEscape(id)+"/config", setConfigRequest{Config: cfg, BaseRevision: revision}, &res)
+		return c.putJSON(ctx, "projects/"+url.PathEscape(id)+"/config", setConfigRequest{Config: cfg, BaseRevision: revision}, &res)
+	})
+	return res, err
+}
+
+// saveConfigEdit repeats save while another edit wins between its read and its write.
+func saveConfigEdit(save func() error) error {
+	for attempt := 1; ; attempt++ {
+		err := save()
 		var apiErr apiResponseError
-		if attempt < configEditAttempts && errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "PROJECT_CONFIG_CHANGED" {
-			continue
+		if attempt == configEditAttempts || !errors.As(err, &apiErr) || apiErr.ErrorBody.Code != "PROJECT_CONFIG_CHANGED" {
+			return err
 		}
-		return res, err
 	}
 }
 

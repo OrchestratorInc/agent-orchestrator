@@ -111,12 +111,13 @@ func TestManager_OnlyTheProjectsOwnOrchestratorChangesItsDefaultAgents(t *testin
 	sessions := map[domain.SessionID]domain.SessionRecord{
 		"orchestrator": {ProjectID: "web", Kind: domain.KindOrchestrator},
 		"elsewhere":    {ProjectID: "api", Kind: domain.KindOrchestrator},
+		"replaced":     {ProjectID: "web", Kind: domain.KindOrchestrator, IsTerminated: true},
 		"worker":       {ProjectID: "web", Kind: domain.KindWorker},
 		"helper":       {ProjectID: "web", Kind: domain.KindSubagent},
 	}
-	mode := domain.OrchestratorModeV1
+	mode, duringCheck := domain.OrchestratorModeV1, func() {}
 	m := project.NewWithDeps(project.Deps{Store: store,
-		OrchestratorMode: func(context.Context) (domain.OrchestratorMode, error) { return mode, nil },
+		OrchestratorMode: func(context.Context) (domain.OrchestratorMode, error) { duringCheck(); return mode, nil },
 		Session: func(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
 			rec, ok := sessions[id]
 			return rec, ok, nil
@@ -153,7 +154,7 @@ func TestManager_OnlyTheProjectsOwnOrchestratorChangesItsDefaultAgents(t *testin
 	} {
 		for _, mode = range []domain.OrchestratorMode{domain.OrchestratorModeV1, domain.OrchestratorModeV2} {
 			for route, write := range routes {
-				for _, id := range []string{"worker", "helper", "elsewhere", "gone"} {
+				for _, id := range []string{"worker", "helper", "elsewhere", "replaced", "gone"} {
 					wantCode(t, write(caller.With(user, id), edited(change)), "DEFAULT_AGENTS_ORCHESTRATOR_ONLY")
 				}
 				for _, ctx := range []context.Context{user, caller.With(user, "orchestrator")} {
@@ -170,4 +171,10 @@ func TestManager_OnlyTheProjectsOwnOrchestratorChangesItsDefaultAgents(t *testin
 			t.Fatalf("a worker's rules change through %s: %v", route, err)
 		}
 	}
+	duringCheck = func() {
+		if _, err := store.SetProjectOrchestratorAgent(user, "web", domain.HarnessCodex); err != nil {
+			t.Error(err)
+		}
+	}
+	wantCode(t, routes["PUT /projects/{id}/config"](caller.With(user, "worker"), edited(func(c *domain.ProjectConfig) { c.AgentRules = "be clear" })), "PROJECT_CONFIG_CHANGED")
 }

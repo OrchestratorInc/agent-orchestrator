@@ -11,6 +11,27 @@ import (
 )
 
 func TestConfigEditRetriesOnAFreshReadWhenAnotherEditWon(t *testing.T) {
+	t.Run("routine add", func(t *testing.T) {
+		stored, out := configAfterALostRace(t, "orchestrator", "routine", "add", "demo", "--name", "Morning brief", "--schedule", "0 9 * * *", "Summarize")
+		routines, _ := stored["routines"].([]any)
+		if len(routines) != 2 {
+			t.Fatalf("routines = %+v, want the other one and the added one", routines)
+		}
+		added, _ := routines[1].(map[string]any)
+		if id, _ := added["id"].(string); id == "" || !strings.Contains(out, "added routine "+id) {
+			t.Fatalf("output = %q, want the saved routine's id %v", out, added["id"])
+		}
+	})
+	t.Run("set-config", func(t *testing.T) {
+		if stored, _ := configAfterALostRace(t, "orchestrator", "set-config", "demo", "--agent-rules", "Be brief."); stored["agentRules"] != "Be brief." {
+			t.Fatalf("agentRules = %v", stored["agentRules"])
+		}
+	})
+}
+
+// configAfterALostRace runs an edit while another one pauses the project and adds a routine after its first read.
+func configAfterALostRace(t *testing.T, args ...string) (map[string]any, string) {
+	t.Helper()
 	cfg := setConfigEnv(t)
 	var (
 		mu       sync.Mutex
@@ -53,10 +74,9 @@ func TestConfigEditRetriesOnAFreshReadWhenAnotherEditWon(t *testing.T) {
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
 
-	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
-		"orchestrator", "routine", "add", "demo", "--name", "Morning brief", "--schedule", "0 9 * * *", "Summarize")
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
 	if err != nil {
-		t.Fatalf("routine add failed: %v\nstderr=%s", err, errOut)
+		t.Fatalf("edit failed: %v\nstderr=%s", err, errOut)
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -64,17 +84,14 @@ func TestConfigEditRetriesOnAFreshReadWhenAnotherEditWon(t *testing.T) {
 		t.Fatalf("PUT base revisions = %q, want a stale write then a retry on the fresh read", puts)
 	}
 	routines, _ := stored["routines"].([]any)
-	if stored["paused"] != true || len(routines) != 2 {
-		t.Fatalf("stored config = %+v, want the other edit kept and the routine added", stored)
+	if stored["paused"] != true || len(routines) == 0 {
+		t.Fatalf("stored config = %+v, want the other edit kept", stored)
 	}
 	other, _ := routines[0].(map[string]any)
-	added, _ := routines[1].(map[string]any)
 	if other["id"] != "rt_other" || other["schedule"] != "0 8 * * *" || other["instruction"] != "Other" {
 		t.Fatalf("other routine = %+v, want it unchanged", other)
 	}
-	if id, _ := added["id"].(string); id == "" || !strings.Contains(out, "added routine "+id) {
-		t.Fatalf("output = %q, want the saved routine's id %v", out, added["id"])
-	}
+	return stored, out
 }
 
 func TestRoutinePauseFindsTheRoutineAndCallsThePauseRoute(t *testing.T) {

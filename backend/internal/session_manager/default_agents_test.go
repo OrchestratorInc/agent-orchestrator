@@ -27,9 +27,7 @@ func TestDefaultAgentsNamesInheritedValues(t *testing.T) {
 		cfg  domain.ProjectConfig
 		want domain.DefaultAgents
 	}{
-		"nothing set": {domain.ProjectConfig{}, domain.DefaultAgents{
-			Reviewer: domain.DefaultAgent{Agent: "claude-code", Model: "opus-5", ModelSource: agent, Effort: "high", EffortSource: agent},
-		}},
+		"nothing set": {domain.ProjectConfig{}, domain.DefaultAgents{}},
 		"app settings, and a reviewer that takes the worker's agent but not them": {domain.ProjectConfig{
 			Worker: domain.RoleOverride{Harness: claude}, Orchestrator: domain.RoleOverride{Harness: codex},
 		}, domain.DefaultAgents{

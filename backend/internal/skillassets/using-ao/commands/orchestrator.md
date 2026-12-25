@@ -46,6 +46,10 @@ orchestrator and review run on, and where each value comes from: `set here`
 for the role itself, `project default`, `app settings`, `from worker` for a
 reviewer that follows the worker, or `agent default`. A `problem` says why a
 choice cannot run as saved. With `--json` it is `defaultAgents`.
+A project that names no worker agent has no reviewer to show either: each
+review follows its worker's agent. A repository's own agent settings, such as a
+`model` in `.claude/settings.json`, are not read, and can replace an
+`agent default`.
 
 ---
 

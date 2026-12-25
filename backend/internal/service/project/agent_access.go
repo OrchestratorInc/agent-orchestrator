@@ -59,7 +59,7 @@ func (m *Service) refuseDefaultAgentsChange(ctx context.Context, row domain.Proj
 	if err != nil {
 		return apierr.Internal("SESSION_LOAD_FAILED", "Failed to load the calling session")
 	}
-	if ok && session.Kind == domain.KindOrchestrator && string(session.ProjectID) == row.ID {
+	if ok && !session.IsTerminated && session.Kind == domain.KindOrchestrator && string(session.ProjectID) == row.ID {
 		return nil
 	}
 	return apierr.Forbidden("DEFAULT_AGENTS_ORCHESTRATOR_ONLY",
