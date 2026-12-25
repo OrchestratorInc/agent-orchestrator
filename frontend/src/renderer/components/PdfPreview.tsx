@@ -61,6 +61,10 @@ export function anchoredPdfScrollTop(scrollTop: number, anchorY: number, before:
 	return nextTop + scaled + (y - top - within) + padding - anchorY;
 }
 
+function boundedScrollTop(offset: number, scrollHeight: number, clientHeight: number): number {
+	return Math.max(0, Math.min(offset, Math.max(0, scrollHeight - clientHeight)));
+}
+
 let pdfjsModule: Promise<Pdfjs> | null = null;
 
 /** Loads pdf.js and its worker on first use. */
@@ -92,11 +96,13 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	src: string;
 }) {
 	const { t } = useTranslation();
-	const [loaded, setLoaded] = useState<{ pdf: PDFDocumentProxy; pdfjs: Pdfjs; sizes: PageSize[] } | null>(null);
+	const [loaded, setLoaded] = useState<{ pdf: PDFDocumentProxy; pdfjs: Pdfjs; sizes: PageSize[]; src: string } | null>(null);
 	const [width, setWidth] = useState(0);
 	const [height, setHeight] = useState(0);
 	const [tooLarge, setTooLarge] = useState<number | null>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
+	const previousSrc = useRef(src);
+	const pendingScrollTop = useRef<number | null>(null);
 	const onErrorRef = useRef(onError);
 	onErrorRef.current = onError;
 	const loadRef = useRef(load);
@@ -125,6 +131,21 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 			: (element.scrollTop + ay - PADDING) * ratio + PADDING - ay;
 	}, [loaded, width, zoom, zoomController]);
 
+	useLayoutEffect(() => {
+		if (cover || firstPageOnly) return;
+		const element = scrollRef.current;
+		if (!element || previousSrc.current === src) return;
+		if (pendingScrollTop.current === null && loaded?.src === previousSrc.current) pendingScrollTop.current = Math.max(0, element.scrollTop);
+		previousSrc.current = src;
+	}, [cover, firstPageOnly, loaded, src]);
+
+	useLayoutEffect(() => {
+		const element = scrollRef.current;
+		if (cover || firstPageOnly || !element || pendingScrollTop.current === null || loaded?.src !== src || width <= 0) return;
+		element.scrollTop = boundedScrollTop(pendingScrollTop.current, element.scrollHeight, element.clientHeight);
+		pendingScrollTop.current = null;
+	}, [cover, firstPageOnly, loaded, src, width]);
+
 	useEffect(() => {
 		let cancelled = false;
 		let loadingTask: PDFDocumentLoadingTask | null = null;
@@ -141,7 +162,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 				const { width, height } = (await pdf.getPage(index + 1)).getViewport({ scale: 1 });
 				return { width, height };
 			}));
-			if (!cancelled) setLoaded({ pdf, pdfjs, sizes });
+			if (!cancelled) setLoaded({ pdf, pdfjs, sizes, src });
 		})().catch((error: unknown) => {
 			if (cancelled) return;
 			if (error instanceof PdfTooLargeError) setTooLarge(error.size);

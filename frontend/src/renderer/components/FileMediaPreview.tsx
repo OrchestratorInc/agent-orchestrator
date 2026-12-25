@@ -17,9 +17,19 @@ import { VideoPlayer } from "./VideoPlayer";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { ZoomableImage } from "./ZoomableImage";
 
-export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, sessionId, source, version, side = "after" }: {
+function pdfIdentity(path: string, commitSha: string | undefined, sessionId: string, hostId: string | undefined, source: FilesSource): string {
+	const revision = source.kind === "artifact"
+		? [source.cloud === true, source.savedVersion ?? null]
+		: source.kind === "snapshot"
+			? [source.label, source.view ?? null, source.commitShas ?? null]
+			: [commitSha ?? null];
+	return JSON.stringify([sessionId, hostId ?? null, path, source.kind, revision]);
+}
+
+export function FileMediaPreview({ active = true, commitSha, hostId, kind, mediaUrl, path, sessionId, source, version, side = "after" }: {
 	/** False while the pane is mounted but hidden, such as an inactive file tab: a video pauses then. */
 	active?: boolean;
+	commitSha?: string;
 	side?: "before" | "after";
  hostId?: string;
 	kind: FileMediaKind;
@@ -80,7 +90,7 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 			refreshLink();
 		}
 	};
-	if (kind === "pdf") return <PdfPreview cloud={source.kind === "artifact" && source.cloud} key={src} onError={onError} path={path} src={src} />;
+	if (kind === "pdf") return <PdfPreview cloud={source.kind === "artifact" && source.cloud} key={pdfIdentity(path, commitSha, sessionId, hostId, source)} onError={onError} path={path} src={src} />;
 	if (commentQueue && takesComments && (kind === "image" || kind === "video")) {
 		return (
 			// A video's player keeps its own inset, so the line above its controls runs edge to edge.

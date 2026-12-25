@@ -749,7 +749,7 @@ function CompleteFileView({ active = true, annotationReady = true, annotationRan
 		const local = !hostId && !source.cloud;
 		return <OfficePreview fallback={<BinaryArtifactPreview local={local} path={detail.path} sessionId={sessionId} />} key={`${sessionId}:${detail.path}`} kind={office} local={local} path={detail.path} sessionId={sessionId} size={detail.size} source={source} version={version} />;
 	}
-	if (mediaKind && !editing) return <FileMediaPreview active={active} hostId={hostId} kind={mediaKind} mediaUrl={detail.mediaUrl} path={detail.path} sessionId={sessionId} source={source} side={detail.deleted ? "before" : "after"} version={version} />;
+	if (mediaKind && !editing) return <FileMediaPreview active={active} commitSha={commitSha} hostId={hostId} kind={mediaKind} mediaUrl={detail.mediaUrl} path={detail.path} sessionId={sessionId} source={source} side={detail.deleted ? "before" : "after"} version={version} />;
 	if (needsRevision && revision.isPending && revision.isFetching) return <PanelMessage>{t("files.loading")}</PanelMessage>;
 	const retryRevision = <span data-file-annotation-retry={annotationRange?.requestKey}><RetryButton onClick={() => void revision.refetch({ cancelRefetch: false })} /></span>;
 	if (needsRevision && revision.error) return <PanelMessage action={retryRevision}>{revision.error.message}</PanelMessage>;
