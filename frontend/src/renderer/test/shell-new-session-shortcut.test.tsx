@@ -374,6 +374,7 @@ vi.mock("../hooks/useAgentInventoryTelemetry", async (importOriginal) => ({
 	useSetupCheckedTelemetry: () => undefined,
 }));
 
+vi.mock("../components/CloudAccessPrompt", () => ({ CloudAccessPrompt: () => null }));
 vi.mock("../components/NotificationCenter", () => ({ NotificationRuntime: () => null, NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 vi.mock("../components/cloud-suggestions/CloudSuggestionsHost", () => ({ CloudSuggestionsHost: () => null }));
 vi.mock("../components/HarnessUpdateNotice", () => ({

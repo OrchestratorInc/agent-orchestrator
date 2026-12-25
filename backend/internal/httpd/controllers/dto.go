@@ -817,9 +817,31 @@ type CloudSpawnRequest struct {
 	Effort          string              `json:"effort,omitempty" maxLength:"32"`
 	Branch          string              `json:"branch,omitempty"`
 	ClientRequestID string              `json:"clientRequestId,omitempty" maxLength:"128"`
-	// Walled runs the session in the sandbox: Start sessions, not Full access.
+	// Walled means the owner must allow the Cloud session first. AO Cloud named it for the sandbox it replaced.
 	Walled bool             `json:"walled"`
 	Origin CloudSpawnOrigin `json:"origin"`
+}
+
+// CheckCloudAccessRequest is the body of POST /api/v1/cloud-access, sent through the relay.
+type CheckCloudAccessRequest struct {
+	Origin CloudSpawnOrigin `json:"origin"`
+	// Request is what the Cloud session wants to do, shown to the owner.
+	Request string `json:"request"`
+}
+
+// CloudAccessRequestsResponse lists the Cloud sessions waiting for the owner's answer, oldest first.
+type CloudAccessRequestsResponse struct {
+	Requests []domain.CloudAccessRequest `json:"requests"`
+}
+
+// AnswerCloudAccessRequest is the owner's answer to a waiting Cloud session.
+type AnswerCloudAccessRequest struct {
+	Allow bool `json:"allow"`
+}
+
+// CloudSessionIDParam is the {cloudSessionId} path parameter.
+type CloudSessionIDParam struct {
+	SessionID string `path:"cloudSessionId" description:"AO Cloud session identifier."`
 }
 
 // CloudSpawnOrigin is the Cloud session that asked for the start.

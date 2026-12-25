@@ -1,0 +1,50 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ waiting: [] as { sessionId: string }[], post: vi.fn(), send: vi.fn(), setLevel: vi.fn(), get: vi.fn() }));
+vi.mock("../lib/api-client", async (original) => ({ ...(await original<object>()), apiClient: { GET: mocks.get, POST: mocks.post } }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { sendSessionMessage: mocks.send }, ready: true, baseUrl: "https://cloud.test" }) }));
+vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org" } }) }));
+vi.mock("../lib/account-remote-hosts", () => ({
+	listAccountRemoteHosts: async () => [{ hostId: "mac", label: "Mac", url: "", cloudAccess: "start" }],
+	setAccountHostCloudAccess: mocks.setLevel,
+}));
+
+import { CloudAccessPrompt } from "./CloudAccessPrompt";
+
+const ask = (sessionId: string, name: string) => ({ sessionId, name, projectName: "acme", request: "Test the PR", askedAt: "2026-12-25T00:00:00Z" });
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	mocks.waiting = [ask("c1", "Fix login"), ask("c2", "Update docs")];
+	mocks.get.mockImplementation(async (path: string) => ({ data: path.includes("mobile") ? { hostId: "mac" } : { requests: mocks.waiting } }));
+	mocks.post.mockImplementation(async (_path: string, { params }: { params: { path: { cloudSessionId: string } } }) => {
+		mocks.waiting = mocks.waiting.filter((item) => item.sessionId !== params.path.cloudSessionId);
+		return {};
+	});
+	mocks.send.mockResolvedValue({});
+	mocks.setLevel.mockResolvedValue(undefined);
+	render(<QueryClientProvider client={new QueryClient()}><CloudAccessPrompt /></QueryClientProvider>);
+});
+
+it("lets in only the Cloud session that was allowed, and tells it", async () => {
+	const allow = await screen.findByRole("button", { name: "Allow" });
+	expect(document.body).toHaveFocus();
+	await userEvent.click(allow);
+	await screen.findByText("Update docs wants to use this computer");
+	expect(mocks.post.mock.calls.map(([, options]) => [options.params.path.cloudSessionId, options.body])).toEqual([["c1", { allow: true }]]);
+	expect(mocks.send).toHaveBeenCalledWith("org", "c1", { text: "You can use my computer now. Run that command again." });
+	expect(mocks.setLevel).not.toHaveBeenCalled();
+});
+
+it("Don't allow refuses it, and Always allow stops asking for all of them", async () => {
+	await userEvent.click(await screen.findByRole("button", { name: "Don't allow" }));
+	await screen.findByText("Update docs wants to use this computer");
+	expect(mocks.post.mock.lastCall?.[1].body).toEqual({ allow: false });
+	await userEvent.click(screen.getByRole("button", { name: "Always allow" }));
+	await waitFor(() => expect(screen.queryByRole("button", { name: "Allow" })).toBeNull());
+	expect(mocks.setLevel).toHaveBeenCalledWith("https://cloud.test", "mac", "full");
+	expect(mocks.post.mock.lastCall?.[1]).toMatchObject({ params: { path: { cloudSessionId: "c2" } }, body: { allow: true } });
+});

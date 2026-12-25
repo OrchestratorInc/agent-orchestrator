@@ -111,6 +111,7 @@ var lanControlBlockedPrefixes = []string{
 	"/mcp/s",
 	"/mcp/side",
 	"/api/v1/connectors/import",
+	"/api/v1/cloud-access-requests",
 }
 
 // lanControlBlock returns 404 for any request whose path is, or is nested

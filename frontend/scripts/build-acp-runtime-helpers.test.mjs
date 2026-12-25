@@ -52,8 +52,6 @@ describe("runtimeSourceFiles", () => {
 			"package.json",
 			"package-lock.json",
 			"claude-host.mjs",
-			"sandbox-launcher.mjs",
-			"sandbox-policy.mjs",
 		]);
 	});
 });

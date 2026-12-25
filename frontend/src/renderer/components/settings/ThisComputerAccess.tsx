@@ -3,8 +3,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
+import { accountHostsKey as hostsKey, useAccountHosts } from "../../hooks/useAccountHosts";
 import { useSettings } from "../../hooks/useSettings";
-import { deleteAccountRemoteHost, listAccountRemoteHosts, setAccountHostCloudAccess, type CloudAccessLevel } from "../../lib/account-remote-hosts";
+import { deleteAccountRemoteHost, setAccountHostCloudAccess, type CloudAccessLevel } from "../../lib/account-remote-hosts";
 import { apiClient } from "../../lib/api-client";
 import { useCloudSession } from "../../lib/cloud-session";
 import { linkThisComputer } from "../../lib/link-this-computer";
@@ -52,7 +53,7 @@ export function ThisComputerAccess() {
 	const accountId = session?.user.id ?? "";
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const accountHostsKey = ["account-remote-hosts", cloudBaseUrl] as const;
+	const accountHostsKey = hostsKey(cloudBaseUrl);
 	const [pending, setPending] = useState<boolean | null>(null);
 	const [needsConnector, setNeedsConnector] = useState(false);
 	const [error, setError] = useState("");
@@ -66,12 +67,7 @@ export function ThisComputerAccess() {
 		enabled: usable,
 		refetchInterval: (query) => mobileStatusRefetchInterval(query.state.data),
 	});
-	const accountHosts = useQuery({
-		queryKey: accountHostsKey,
-		// Only what this row shows: the cache never holds other hosts' tokens.
-		queryFn: async () => (await listAccountRemoteHosts(cloudBaseUrl)).map(({ hostId, label, cloudAccess }) => ({ hostId, label, cloudAccess })),
-		enabled: usable,
-	});
+	const accountHosts = useAccountHosts(cloudBaseUrl, usable);
 
 	if (!usable) return null;
 
