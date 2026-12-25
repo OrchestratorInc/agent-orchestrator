@@ -182,8 +182,9 @@ function PullRequestApprovalSwitch({ project, locked }: { project: CloudCpProjec
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const approvals = {
 		queryKey: ["cloud-project-approvals", baseUrl, project.orgId, project.id],
-		queryFn: async ({ signal }: { signal: AbortSignal }) => {
-			const response = await client.getProject(project.orgId, project.id, { signal: AbortSignal.any([signal, AbortSignal.timeout(APPROVAL_READ_TIMEOUT_MS)]) });
+		// Takes no signal: leaving the page would end the read below with the placeholder as its answer.
+		queryFn: async () => {
+			const response = await client.getProject(project.orgId, project.id, { signal: AbortSignal.timeout(APPROVAL_READ_TIMEOUT_MS) });
 			return response.project.config?.allowPullRequestApproval ?? false;
 		},
 		staleTime: 0,

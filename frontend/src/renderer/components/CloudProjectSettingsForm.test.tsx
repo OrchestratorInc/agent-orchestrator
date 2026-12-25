@@ -679,6 +679,33 @@ describe("Cloud project settings", () => {
 			expect(toggle).not.toBeChecked();
 		});
 
+		it.each([
+			{ wanted: true, applied: false, title: "Save failed" },
+			{ wanted: false, applied: true, title: undefined },
+		])("tells what the server answered when the page is left during the check (turned on: $wanted)", async ({ wanted, applied, title }) => {
+			project.config = { ...project.config, allowPullRequestApproval: !wanted };
+			serve("admin", ["project.pullRequestApproval"]);
+			useUiStore.setState({ globalToast: null, globalToasts: [] });
+			const view = mount("general");
+			const toggle = await screen.findByRole("switch", { name: label });
+			await waitFor(() => expect(toggle).toBeEnabled());
+			const save = mocks.patch.getMockImplementation()!;
+			mocks.patch.mockImplementationOnce(async (org: string, id: string, patch: CloudCpProjectSettingsRequest) => {
+				if (applied) await save(org, id, patch);
+				throw new CloudCpError("offline", { status: 0, code: "network" });
+			});
+			const read = mocks.get.getMockImplementation()!;
+			let answer: (() => void) | undefined;
+			mocks.get.mockImplementationOnce((...args: unknown[]) => new Promise((resolve) => { answer = () => resolve(read(...args)); }));
+			await userEvent.click(toggle);
+			await waitFor(() => expect(answer).toBeDefined());
+			showSection(view, "agents");
+			await waitFor(() => expect(screen.queryByRole("switch", { name: label })).not.toBeInTheDocument());
+			await act(async () => answer?.());
+			await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+			expect(useUiStore.getState().globalToast?.title).toBe(title);
+		});
+
 		it("shows on when its own read fails but the project says on", async () => {
 			serve("admin", ["project.pullRequestApproval"]);
 			const view = mount("general");
