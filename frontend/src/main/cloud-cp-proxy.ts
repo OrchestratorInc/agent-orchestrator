@@ -163,7 +163,8 @@ function invalid(detail: string): Error {
 }
 
 function streamError(status: number, detail: string): Error {
-	return new Error(`${CLOUD_CP_STREAM_ERROR_MARKER} ${status} ${detail}`);
+	const message = `${CLOUD_CP_STREAM_ERROR_MARKER} ${status} ${detail}`;
+	return status === 401 ? new ExpectedIpcError(message) : new Error(message);
 }
 
 function isLoopbackHost(hostname: string): boolean {
@@ -382,7 +383,7 @@ export async function pinnedTargetUrl(
 	controlPlaneUrl: ControlPlaneUrlResolver,
 ): Promise<string> {
 	const configured = await controlPlaneUrl();
-	if (!configured) throw invalid("no Orchestrator Cloud control plane is configured.");
+	if (!configured) throw new ExpectedIpcError(invalid("no Orchestrator Cloud control plane is configured.").message);
 	parseCloudBaseUrl(configured);
 	if (!sameControlPlaneUrl(init.baseUrl, configured)) {
 		throw invalid("baseUrl is not the configured Orchestrator Cloud control plane.");
