@@ -1050,10 +1050,12 @@ The daemon sends one event when something stops a user from using an agent,
 so a spike can be counted by unique installs and alerted on. Every value comes
 from a fixed list: no error message, prompt, path, account or model ID is sent.
 The same failure (same event and values) is sent at most once per 5 minutes
-while the daemon runs (a restart starts the window again), and the normal
+(`ao.agents.check_failed`: once per 24 hours) while the daemon runs (a restart
+starts the window again), and the normal
 per-event caps below still apply. Alerts count unique users, so a repeat does
 not change them. Expected states are
-not failures: a signed-out agent, a usage limit (`ao.sessions.usage_limited`
+not failures: a signed-out agent, a sign-in check the agent cannot answer
+either way, a usage limit (`ao.sessions.usage_limited`
 covers it), a cancelled request or a cancelled sign-in sends nothing.
 
 | Event | When it is sent | Properties |
@@ -1082,7 +1084,7 @@ covers it), a cancelled request or a cancelled sign-in sends nothing.
   `stop_max_turn_requests` or `stop_other` on `ao.acp.failed`. On
   `ao.agents.check_failed` it is
   `install_check_timeout`, `install_check_failed`, `auth_check_timeout`,
-  `auth_check_failed`, `auth_check_inconclusive` or `native_login_rejected`.
+  `auth_check_failed` or `native_login_rejected`.
 - `method` is the sign-in method ID AO offers (for example `browser`,
   `device_code`, `api_key`), or `other`. `outcome` is `failed` or `timed_out`.
   `account` is true for a sign-in into a separate agent account folder.
