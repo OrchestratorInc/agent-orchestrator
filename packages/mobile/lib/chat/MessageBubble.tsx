@@ -20,8 +20,8 @@ const REPLY_AT = 56;
 const RESISTANCE = 0.2;
 const HOLD_MS = 320;
 const BADGE = 26;
-/** How much of the badge hangs under its bubble. */
-const BADGE_HANG = 16;
+/** The badge sits on the bubble's outer corner, past its text, and adds no height, so nothing around it moves. */
+const BADGE_OUT = 18;
 const REPLY_ICON = 32;
 const PLAIN_TEXT = { selectable: false };
 
@@ -112,7 +112,7 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 		<View style={[own ? styles.own : styles.theirs, size]}>
 			{canReply ? <Animated.View pointerEvents="none" style={[styles.arrow, arrow]}><AppSymbol name="reply" size={iconSize.sm} color={t.textPrimary} /></Animated.View> : null}
 			<GestureDetector gesture={gesture}>
-				<Animated.View style={[moved, reaction ? styles.reacted : undefined, lifted && styles.lifted]}>
+				<Animated.View style={[moved, lifted && styles.lifted]}>
 					<View ref={box} collapsable={false} style={bubble} testID={testID}>
 						<BubbleTextContext.Provider value={text}>{children}</BubbleTextContext.Provider>
 					</View>
@@ -135,11 +135,10 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	theirs: { alignSelf: "flex-start" },
 	own: { alignSelf: "flex-end" },
 	arrow: { position: "absolute", left: space.xs, top: "50%", marginTop: -REPLY_ICON / 2, width: REPLY_ICON, height: REPLY_ICON, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.bgElevated },
-	reacted: { paddingBottom: BADGE_HANG },
 	lifted: { opacity: 0 },
-	badgePlace: { position: "absolute", bottom: 0 },
-	badgeTheirs: { left: space.md },
-	badgeOwn: { right: space.md },
+	badgePlace: { position: "absolute", bottom: -space.xxs },
+	badgeTheirs: { right: -BADGE_OUT },
+	badgeOwn: { left: -BADGE_OUT },
 	// Ringed in the page's colour, so it reads as sitting on the bubble's edge.
 	badge: { minWidth: BADGE + 8, height: BADGE, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.bgElevated, borderWidth: 2, borderColor: t.bgBase },
 	badgeText: { fontSize: 14, lineHeight: 18 },
