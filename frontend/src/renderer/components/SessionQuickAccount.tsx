@@ -60,8 +60,9 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 	const accountSwitch = session.cloud ? cloud : local;
 	const choice = accountSwitch.choice;
 	const current = choice?.options.find((option) => option.id === choice.value);
-	// Holds the row's height while the binding loads, so the controls under it do not move.
-	if (accountSwitch.shown && accountSwitch.loading) return <div aria-hidden="true" className="h-7" />;
+	// Holds the row's height while the binding and a Cloud session's limits load, so nothing under it moves
+	// and the menu opens on its final contents.
+	if (accountSwitch.shown && (accountSwitch.loading || (session.cloud && cloudLimits.isLoading))) return <div aria-hidden="true" className="h-7" />;
 	if (!accountSwitch.shown || !choice || !current) return null;
 
 	const resetSince = (window: LimitWindow) => window.resetsAt && Date.parse(window.resetsAt) <= Date.now() ? { ...window, usedPercent: 0 } : window;
@@ -111,7 +112,7 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 						</span>
 					</Pressable>
 				</DropdownMenuTrigger>
-				<DropdownMenuContent align="end" className="min-w-80">
+				<DropdownMenuContent align="end" className="min-w-80 max-h-(--radix-dropdown-menu-content-available-height)! overflow-y-auto!" collisionPadding={8}>
 					<DropdownMenuRadioGroup onValueChange={(id) => choice.onPick(id)} value={choice.value ?? ""}>
 						{choice.options.map((option) => (
 							<DropdownMenuRadioItem
