@@ -119,7 +119,7 @@ export function commandToRun(body: string): string {
 		if (last === "done" ? !prompted && !aside(line) : last === "unsure" ? !aside(line) : CONTINUATION_PROMPT.test(line) || (prompted && open.length === 0)) return "";
 		const command = last === "done" ? line.replace(PROMPT, "") : line;
 		commands.push(command);
-		last = lineEnd(command, open);
+		if (last !== "unsure") last = lineEnd(command, open);
 	}
 	return commands.join("\n");
 }

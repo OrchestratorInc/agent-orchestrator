@@ -109,6 +109,8 @@ describe("replyBubbleParts", () => {
 		["not at all when a terminal's continuation prompt would write a file", "$ echo a \\\n> b", ""],
 		["not at all when a prompt comes after a line without one", "cd app\n$ npm test", ""],
 		["not at all when output follows a prompt after a line without one", "cd app\n$ npm test\n> vitest", ""],
+		["not at all when output follows a blank line after what can't be told apart", "$ echo \"Node: `node -v`\"\n\nNode: v22.1.0", ""],
+		["not at all when output follows a comment after what can't be told apart", "$ echo \"${OUT:-$PWD}\"\n# prints:\ntouch some-file", ""],
 		["not at all when a prompt comes after what can't be told apart", "echo `date`\n$ npm test", ""],
 	])("runs a shell block %s", (_name, body, command) => {
 		expect(commandToRun(body)).toBe(command);
