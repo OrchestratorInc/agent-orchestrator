@@ -37,10 +37,9 @@ describe("cloudPlanView", () => {
 			{ key: "week", label: "This week", value: "12 of 40 h", fraction: 0.3, severity: "normal", detail: expect.stringMatching(/^Resets /) },
 		]);
 		expect(view.running).toEqual({ value: "2 of 3", full: false });
-		expect(view.total).toEqual({ value: "4 of 10", full: false });
 	});
 
-	it("drops the usage window that is no limit of its own, and the cap on a very large session total only", () => {
+	it("drops the usage window that is no limit of its own", () => {
 		const scale = cloudPlanView({
 			...paid, plan: "scale",
 			limits: { ...limits, plan: "scale", maxActiveSandboxes: 10000, maxRunningSandboxes: 1000 },
@@ -49,7 +48,6 @@ describe("cloudPlanView", () => {
 		if (scale.kind !== "paid") throw new Error("paid");
 		expect(scale.meters.map((meter) => meter.key)).toEqual(["week"]);
 		expect(scale.running).toEqual({ value: "2 of 1000", full: false });
-		expect(scale.total).toEqual({ value: "10000 of unlimited", full: false });
 	});
 
 	it("warns from 80% and goes red when a limit is reached, as the desktop does", () => {
@@ -59,7 +57,6 @@ describe("cloudPlanView", () => {
 		expect(near.meters[0]).toMatchObject({ severity: "warn", value: "4.2 of 5 h" });
 		expect(full.meters[1]).toMatchObject({ severity: "critical", fraction: 1 });
 		expect(full.running).toMatchObject({ value: "3 of 3", full: true });
-		expect(full.total).toMatchObject({ value: "10 of 10", full: true });
 	});
 
 	it("says beside the name when a payment failed, a plan is set to end, or a trial runs", () => {
@@ -96,16 +93,18 @@ describe("an entitled plan without its limits", () => {
 });
 
 // Plans sell the Cloud VM (boat, or Freestyle), and Coder for an organization that doesn't run it
-// free; one with its own Coder or the coder capability (customCoder) keeps
-// its Coder sessions on Free.
+// free; one with its own Coder or the coder capability keeps its Coder sessions
+// on Free. Every organization may connect a Coder (customCoder), which alone
+// gives it none to run on.
 describe("what a plan pays for", () => {
-	const coderFree = { defaultProvider: "coder", customCoder: true };
+	const coderFree = { providers: ["boat", "coder"], defaultProvider: "coder", customCoder: true };
+	const mayConnectCoder = { providers: ["boat"], defaultProvider: "boat", customCoder: true };
 	it("counts the Cloud VM (boat or Freestyle) always, Coder unless the organization runs it free, and nothing else", () => {
 		expect(cloudSessionBilled("freestyle", coderFree)).toBe(true);
 		expect(cloudSessionBilled("boat", coderFree)).toBe(true);
-		expect(cloudSessionBilled(undefined, { defaultProvider: "boat", customCoder: false })).toBe(true);
+		expect(cloudSessionBilled(undefined, { providers: ["boat"], defaultProvider: "boat", customCoder: false })).toBe(true);
 		expect(cloudSessionBilled("coder", coderFree)).toBe(false);
-		expect(cloudSessionBilled("coder", { defaultProvider: "freestyle", customCoder: false })).toBe(true);
+		expect(cloudSessionBilled("coder", { providers: ["freestyle", "coder"], defaultProvider: "freestyle", customCoder: false })).toBe(true);
 		expect(cloudSessionBilled("docker", coderFree)).toBe(false);
 		// The project names none: the organization's default.
 		expect(cloudSessionBilled(undefined, coderFree)).toBe(false);
@@ -116,7 +115,7 @@ describe("what a plan pays for", () => {
 	// free Coder, so Free can't say it has no cloud agents there.
 	it("says what Free includes: Coder only where Coder runs free, else no cloud agents", () => {
 		expect(freePlanSummary(coderFree)).toBe("Coder only");
-		expect(freePlanSummary({ customCoder: false })).toBe("No cloud agents");
+		expect(freePlanSummary({ providers: ["boat", "coder"], customCoder: false })).toBe("No cloud agents");
 		expect(freePlanSummary(undefined)).toBe("No cloud agents");
 	});
 
@@ -124,7 +123,14 @@ describe("what a plan pays for", () => {
 		expect(cloudPlanBlock(free, NOW, cloudSessionBilled("coder", coderFree))).toBeUndefined();
 		expect(cloudPlanBlock(free, NOW, cloudSessionBilled("freestyle", coderFree))).toMatchObject({ reason: "plan" });
 		expect(cloudAgentsOffered({ status: "ready", summary: free }, coderFree)).toBe(true);
-		expect(cloudAgentsOffered({ status: "ready", summary: free }, { customCoder: false })).toBe(false);
+		expect(cloudAgentsOffered({ status: "ready", summary: free }, { providers: ["boat", "coder"], customCoder: false })).toBe(false);
+	});
+
+	it("doesn't take leave to connect a Coder for having one", () => {
+		expect(cloudAgentsOffered({ status: "ready", summary: free }, mayConnectCoder)).toBe(false);
+		expect(freePlanSummary(mayConnectCoder)).toBe("No cloud agents");
+		expect(cloudSessionBilled(undefined, mayConnectCoder)).toBe(true);
+		expect(cloudSessionBilled("coder", mayConnectCoder)).toBe(true);
 	});
 });
 

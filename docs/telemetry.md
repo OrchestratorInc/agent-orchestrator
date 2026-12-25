@@ -1795,9 +1795,9 @@ screenshot. There is no session replay.
   field), `cloud_new_project`, `new_orchestrator` (New orchestrator on an
   Orchestrator V2 machine), `orchestrator_details`, `orchestrator_intro`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
-  `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
-  `settings_theme`, `settings_experimental`, `settings_machine`,
-  `settings_cloud`, `not_found` (a link
+  `machine_name`, `machines`, `onboarding`, `pair`, `connect`, `settings`,
+  `settings_theme`, `settings_notifications`, `settings_experimental`,
+  `settings_machine`, `settings_cloud`, `not_found` (a link
   to a route the app does not have), or `other` for a screen added later.
 - `presentation` is `toast`, `screen`, or `sheet`. `error_kind` is
   `render_crash`, `unreachable`, `auth`, `incompatible_host`, `rate_limited`,

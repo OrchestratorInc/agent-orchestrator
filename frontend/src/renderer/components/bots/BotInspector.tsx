@@ -8,6 +8,7 @@ import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { sessionPreviewUnavailable } from "../../lib/artifact-preview";
 import { nextArtifactRequestKey } from "../../lib/artifact-requests";
 import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
+import { scrollParent } from "../../lib/scroll-parent";
 import { type SideChatTabs, useSideChatsAvailable, useSideChatTab } from "../../lib/side-chats";
 import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, useUiStore } from "../../stores/ui-store";
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
@@ -25,7 +26,7 @@ import {
 } from "../SessionQuickDetails";
 import { SessionTabChat } from "../SessionTabChat";
 import { BotMascot } from "./BotMascot";
-import { BotPanel } from "./BotPanel";
+import { BOT_PANEL_FOLLOW_UPS_ID, BotPanel } from "./BotPanel";
 import { type BotView, useBotOps } from "./bot-ops";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
 import { opensInPanel, sessionTabView, type SessionOpenOptions } from "../../lib/session-panel";
@@ -113,6 +114,20 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		useUiStore.getState().setInspectorView(uiKey, next);
 		panelOpenChange.current(true);
 	}, [uiKey]);
+	const [revealingFollowUps, setRevealingFollowUps] = useState(false);
+	const revealFollowUps = useCallback(() => {
+		openView("summary");
+		setRevealingFollowUps(true);
+	}, [openView]);
+	useEffect(() => {
+		if (!revealingFollowUps || !panelOpen) return;
+		setRevealingFollowUps(false);
+		const section = splitRef.current?.querySelector(`#${BOT_PANEL_FOLLOW_UPS_ID}`);
+		if (!section) return;
+		const scroller = scrollParent(section);
+		const [box, view] = [section.getBoundingClientRect(), scroller.getBoundingClientRect()];
+		if (box.top < view.top || box.bottom > view.bottom) scroller.scrollTop += box.top - view.top;
+	}, [panelOpen, revealingFollowUps, splitRef]);
 	const revealSubagents = useCallback(() => openView("subagents"), [openView]);
 	// A session with a chat opens beside the bot's own; a terminal needs its page.
 	const panelSessions = useMemo(() => botSessions.filter(opensInPanel), [botSessions]);
@@ -167,6 +182,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	return {
 		enabled: true as const,
 		openSessionInPanel,
+		revealFollowUps,
 		// Beside the panel toggle while the rail is closed, as on a session's page.
 		trigger: panelOpen || setupActive || !cardHasRows ? null : (
 			<SessionQuickDetailsTrigger isOpen={quickDetailsShown} onToggle={() => useUiStore.getState().toggleQuickDetails(uiKey, { closeInspector: true })} />
