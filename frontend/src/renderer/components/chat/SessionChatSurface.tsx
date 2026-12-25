@@ -14,7 +14,7 @@ import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { sideMainSettings } from "./sideConversation";
 import { useAttachSelectionToSide } from "./sideChatSelection";
-import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
+import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 /**
  * The central surface for a chat-mode session.
  *
@@ -116,6 +116,7 @@ const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit be
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
 	sideChatsHosted = true,
+	onSideChatTabsChange,
 	onSideChatsChange,
 	connectorsContainer,
 	subagentContainer,
@@ -205,6 +206,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	/** False where the chat is drawn with no Side chat tab to open, so /btw asks for the session's own page. */
 	sideChatsHosted?: boolean;
 	/** Whether this session has any side chat, and whether one is being created, once its list has loaded. */
+	onSideChatTabsChange?: (tabs: SideChatTabs) => void;
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
 	subagentContainer?: HTMLDivElement | null;
@@ -784,6 +786,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		undefined,
 		sideComposerOptions,
 		sideMainSettings(snapshot?.settings, providerOptions),
+		true,
+		onSideChatTabsChange,
+		Boolean(sideChatContainer && !sideChatContainer.closest('[data-tab-dock-body="sidebar"]')),
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
 	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
@@ -1346,7 +1351,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
 		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
 			{refreshError && !hostUnreachable ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
-			{sideChatContainer ? createPortal(sideChats.panel, sideChatContainer) : null}
+			{sideChatContainer ? createPortal(sideChats.panel, sideChatContainer) : onSideChatTabsChange ? sideChats.closeDialog : null}
 			{accountSwitch.dialog}
 			<ForkSessionContext.Provider value={session}>
 			<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>

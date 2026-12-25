@@ -183,5 +183,18 @@ for (const completion of ["Enter", "Tab"])
 		await expect.poll(() => created.length).toBe(2);
 		await expect.poll(() => sent.length).toBe(2);
 		expect(sent[1].text).toBe("follow up");
+		const inspector = page.locator('[data-tab-dock-body="sidebar"]');
+		const strip = inspector.locator('[data-tab-dock-strip="sidebar"]');
+		const first = strip.getByRole("tab", { name: "New side 1" });
+		await expect(strip.getByRole("tab", { name: "New side 2" })).toHaveAttribute("aria-selected", "true");
+		await expect(strip.getByRole("tab", { name: "Side chat", exact: true })).toHaveCount(0);
+		await expect(inspector.locator("aside[data-side-id] [role=tablist]")).toHaveCount(0);
+		await first.click();
+		await expect(first).toHaveAttribute("aria-selected", "true");
+		await expect(inspector.locator('aside[data-side-id="new-1"]')).toBeVisible();
+		await inspector.getByTestId("inspector-add-tab").click();
+		await page.getByTestId("inspector-launcher-item-sideChat").click();
+		await expect(strip.getByRole("tab", { name: "New side 3" })).toHaveAttribute("aria-selected", "true");
+		expect(sent).toHaveLength(2);
 		expect(errors).toEqual([]);
 	});

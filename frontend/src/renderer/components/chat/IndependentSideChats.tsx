@@ -1,3 +1,4 @@
+import type { SideChatTabs } from "../../lib/side-chats";
 import { excerptSizeError, fitExcerptContext, LOCAL_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
@@ -567,6 +568,8 @@ export function useIndependentSideChats(
 	mainSettings?: { model?: string; reasoningEffort?: string },
 	/** Whether the panel is on screen; the chat keeps it mounted behind a closed sidebar or another tab. */
 	panelShown = true,
+	onTabsChange?: (tabs: SideChatTabs) => void,
+	docked = false,
 ) {
 	const { t } = useTranslation();
 	const translateDraft = useChatDraftTranslation();
@@ -2133,7 +2136,125 @@ export function useIndependentSideChats(
 		void refreshList();
 	};
 
-	const tabBar = enabled ? (
+	const inlineTabs = !onTabsChange || docked;
+	const items = sides.filter(side => side.sessionId === sessionId).map((side) => {
+		const renaming = renameId === side.id;
+		const closingTab = isClosing(side.id);
+		const closeDisabled = renaming || closingTab || closeStatus(closeProjection.current, side.id) === "cleanup_pending";
+		const label = side.label?.trim() || t("sideChat.defaultLabel");
+		const requestClose = () => {
+			if (isClosing(side.id) || closeStatus(closeProjection.current, side.id) === "cleanup_pending") return;
+			setFocusKey(0);
+			setConfirmClose({ id: crypto.randomUUID(), sideId: side.id, requestId: crypto.randomUUID(), scope: creationScopeRef.current });
+		};
+		const select = () => {
+			setActiveId(side.id);
+			setFocusKey(0);
+		};
+		const render: SideChatTabs["items"][number]["render"] = (active, onSelect, navigate) => {
+			const tabClass = inlineTabs ? "browser-panel__tab" : "flex h-full w-shell-tab-min";
+			const frame = (
+				<TerminalTabFrame
+					action={
+						closeDisabled ? undefined : (
+							<TabCloseButton label={t("sideChat.closeNamed", { name: side.label })} onClose={requestClose} />
+						)
+					}
+					buttonRef={inlineTabs ? undefined : button => {
+						if (button) tabRowRef.current = button.closest<HTMLElement>('[role="tablist"]');
+					}}
+					actionPinned={inlineTabs}
+					active={active}
+					buttonProps={{
+						"aria-keyshortcuts": "F2",
+						"aria-selected": active,
+						"aria-busy": closingTab || undefined,
+						onFocus: () => setFocusKey(0),
+						onClick: (event) => {
+							if (event.detail <= 1) onSelect();
+						},
+						onDoubleClick: (event) => {
+							event.preventDefault();
+							if (!closingSidesRef.current.has(side.id)) beginRename(side);
+						},
+						onKeyDown: (event) => {
+							if (event.key !== "F2") return navigate(event);
+							event.preventDefault();
+							if (!closingSidesRef.current.has(side.id)) beginRename(side);
+						},
+						role: "tab",
+						tabIndex: active ? 0 : -1,
+						title: side.label,
+						type: "button",
+					}}
+					editingContent={
+						renaming ? (
+							<input
+								autoFocus
+								aria-label={t("sideChat.renameSideChat")}
+								data-field="inline"
+								className={terminalTabRenameInputClassName}
+								maxLength={MAX_SESSION_DISPLAY_NAME_LEN}
+								onFocus={(event) => event.currentTarget.select()}
+								onBlur={() => void saveRename()}
+								value={renameText ?? ""}
+								onChange={(event) => setRenameText(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key === "Enter") {
+										event.preventDefault();
+										event.currentTarget.blur();
+									}
+									if (event.key === "Escape") {
+										event.preventDefault();
+										renameCancelled.current = true;
+										setRenameId(undefined);
+										setRenameText(undefined);
+									}
+								}}
+							/>
+						) : undefined
+					}
+					editingValue={renameText}
+					icon={closingTab ? <><Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /><span role="status" className="sr-only">{t("sideChat.deleting")}</span></> : <MessageSquare aria-hidden="true" className="size-icon-sm" />}
+					label={label}
+					onClose={closeDisabled ? undefined : requestClose}
+				/>
+			);
+			if (renaming) {
+				return (
+					<div key={side.id} data-side-id={side.id} className={tabClass}>
+						{frame}
+					</div>
+				);
+			}
+			return (
+				<ContextMenu key={side.id}>
+					<ContextMenuTrigger asChild disabled={closingSidesRef.current.has(side.id)}>
+						<div data-side-id={side.id} className={tabClass}>{frame}</div>
+					</ContextMenuTrigger>
+					<ContextMenuContent className="min-w-44">
+						<ContextMenuItem disabled={closingSidesRef.current.has(side.id)} onSelect={() => beginRename(side)}>
+							<Pencil aria-hidden="true" />
+							{t("sideChat.rename")}
+						</ContextMenuItem>
+					</ContextMenuContent>
+				</ContextMenu>
+			);
+		};
+		return { id: side.id, label, select, close: closeDisabled ? undefined : requestClose, render };
+	});
+	const closeStates = items.map(item => closeStatus(closeProjection.current, item.id) + ":" + isClosing(item.id)).join(",");
+	useLayoutEffect(() => () => onTabsChange?.({ items: [] }), [onTabsChange]);
+	useLayoutEffect(() => {
+		if (!onTabsChange) return;
+		onTabsChange(enabled ? {
+			items,
+			activeId: currentActiveId,
+			create: canCreate && !pending ? () => void create(undefined, true).catch(() => undefined) : undefined,
+		} : { items: [] });
+	}, [onTabsChange, enabled, sessionId, sides, currentActiveId, canCreate, pending, create, closeStates, renameId, renameText, inlineTabs, t]);
+
+	const tabBar = enabled && inlineTabs ? (
 		<header ref={tabRowRef} tabIndex={-1} className="browser-panel__tab-row">
 			<div className="browser-panel__tab-bar">
 				<div className="browser-panel__tab-region">
@@ -2145,104 +2266,7 @@ export function useIndependentSideChats(
 						className="browser-panel__tab-strip edge-fade edge-fade-x"
 						data-tab-strip
 					>
-						{sides.map((side) => {
-							const active = side.id === currentActiveId;
-							const renaming = renameId === side.id;
-							const closingTab = isClosing(side.id);
-							const closeDisabled = renaming || closingTab || closeStatus(closeProjection.current, side.id) === "cleanup_pending";
-							const label = side.label?.trim() || t("sideChat.defaultLabel");
-							const requestClose = () => {
-								if (isClosing(side.id) || closeStatus(closeProjection.current, side.id) === "cleanup_pending") return;
-								setFocusKey(0);
-								setConfirmClose({ id: crypto.randomUUID(), sideId: side.id, requestId: crypto.randomUUID(), scope: creationScopeRef.current });
-							};
-							const frame = (
-								<TerminalTabFrame
-									action={
-										closeDisabled ? undefined : (
-											<TabCloseButton label={t("sideChat.closeNamed", { name: side.label })} onClose={requestClose} />
-										)
-									}
-									actionPinned
-									active={active}
-									buttonProps={{
-										"aria-keyshortcuts": "F2",
-										"aria-selected": active,
-										"aria-busy": closingTab || undefined,
-										onFocus: () => setFocusKey(0),
-										onClick: (event) => {
-											if (event.detail > 1) return;
-											setActiveId(side.id);
-											setFocusKey(0);
-										},
-										onDoubleClick: (event) => {
-											event.preventDefault();
-											if (!closingSidesRef.current.has(side.id)) beginRename(side);
-										},
-										onKeyDown: (event) => {
-											if (event.key !== "F2") return;
-											event.preventDefault();
-											if (!closingSidesRef.current.has(side.id)) beginRename(side);
-										},
-										role: "tab",
-										tabIndex: active ? 0 : -1,
-										title: side.label,
-										type: "button",
-									}}
-									editingContent={
-										renaming ? (
-											<input
-												autoFocus
-												aria-label={t("sideChat.renameSideChat")}
-												data-field="inline"
-												className={terminalTabRenameInputClassName}
-												maxLength={MAX_SESSION_DISPLAY_NAME_LEN}
-												onFocus={(event) => event.currentTarget.select()}
-												onBlur={() => void saveRename()}
-												value={renameText ?? ""}
-												onChange={(event) => setRenameText(event.target.value)}
-												onKeyDown={(event) => {
-													if (event.key === "Enter") {
-														event.preventDefault();
-														event.currentTarget.blur();
-													}
-													if (event.key === "Escape") {
-														event.preventDefault();
-														renameCancelled.current = true;
-														setRenameId(undefined);
-														setRenameText(undefined);
-													}
-												}}
-											/>
-										) : undefined
-									}
-									editingValue={renameText}
-									icon={closingTab ? <><Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /><span role="status" className="sr-only">{t("sideChat.deleting")}</span></> : <MessageSquare aria-hidden="true" className="size-icon-sm" />}
-									label={label}
-									onClose={closeDisabled ? undefined : requestClose}
-								/>
-							);
-							if (renaming) {
-								return (
-									<div key={side.id} data-side-id={side.id} className="browser-panel__tab">
-										{frame}
-									</div>
-								);
-							}
-							return (
-								<ContextMenu key={side.id}>
-									<ContextMenuTrigger asChild disabled={closingSidesRef.current.has(side.id)}>
-										<div data-side-id={side.id} className="browser-panel__tab">{frame}</div>
-									</ContextMenuTrigger>
-									<ContextMenuContent className="min-w-44">
-										<ContextMenuItem disabled={closingSidesRef.current.has(side.id)} onSelect={() => beginRename(side)}>
-											<Pencil aria-hidden="true" />
-											{t("sideChat.rename")}
-										</ContextMenuItem>
-									</ContextMenuContent>
-								</ContextMenu>
-							);
-						})}
+						{items.map(item => item.render(item.id === currentActiveId, item.select, () => undefined))}
 					</div>
 				</div>
 				{/* The session strip's New terminal button, in its action slot. */}
@@ -2639,6 +2663,7 @@ export function useIndependentSideChats(
 	return {
 		create,
 		panel,
+		closeDialog,
 		pending,
 		error: activeError,
 		send,

@@ -1,3 +1,4 @@
+import type { InspectorTab } from "@aoagents/product-ui";
 import { useCallback, useEffect, useState } from "react";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
@@ -34,6 +35,8 @@ export type SideChatsState = { present: boolean | undefined; creating: boolean; 
 export function useSideChatTab(uiSessionId: string, available: boolean) {
 	const view = useUiStore((state) => state.inspectorSessions[uiSessionId]?.view ?? "summary");
 	const setInspectorView = useUiStore((state) => state.setInspectorView);
+	const [tabs, setTabs] = useState<{ key: string; model: SideChatTabs }>();
+	const onSideChatTabsChange = useCallback((model: SideChatTabs) => setTabs({ key: uiSessionId, model }), [uiSessionId]);
 	const [reported, setReported] = useState<SideChatsState & { key: string }>();
 	const current = reported?.key === uiSessionId ? reported : undefined;
 	const onSideChatsChange = useCallback((next: SideChatsState) => setReported({ ...next, key: uiSessionId }), [uiSessionId]);
@@ -44,5 +47,22 @@ export function useSideChatTab(uiSessionId: string, available: boolean) {
 		if (!unavailable && (present !== false || creating)) return;
 		if (useUiStore.getState().inspectorSessions[uiSessionId]?.view === "sideChat") setInspectorView(uiSessionId, "summary");
 	}, [creating, present, unavailable, setInspectorView, uiSessionId]);
-	return { showTab: available && !unavailable && (present === true || view === "sideChat"), onSideChatsChange };
+	return {
+		sideChatTabs: available && !unavailable && tabs?.key === uiSessionId ? tabs.model : undefined,
+		onSideChatTabsChange,
+		showTab: available && !unavailable && (present === true || view === "sideChat"),
+		onSideChatsChange,
+	};
 }
+
+export type SideChatTabs = {
+	activeId?: string;
+	create?: () => void;
+	items: {
+		id: string;
+		label: string;
+		select: () => void;
+		close?: () => void;
+		render: NonNullable<InspectorTab["renderTab"]>;
+	}[];
+};
