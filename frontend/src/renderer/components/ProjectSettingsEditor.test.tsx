@@ -347,6 +347,14 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		expect(save).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps one role's unsaved agent and takes the other roles' outside changes", async () => {
+		const save = vi.fn().mockResolvedValue({});
+		const view = render(refreshedEditor(initialValues, save));
+		fireEvent.change(screen.getByLabelText("worker choice"), { target: { value: "goose" } });
+		view.rerender(refreshedEditor({ ...initialValues, workerModel: "outside-model", orchestratorModel: "outside-model", autoReview: false }, save));
+		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ workerAgent: "goose", workerModel: "", workerEffort: "", orchestratorModel: "outside-model", autoReview: false }), expect.any(Object)));
+	});
+
 	it("preserves an unsaved orchestrator choice when Chat defaults refresh", async () => {
 		const save = vi.fn().mockResolvedValue({});
 		const view = render(refreshedEditor(initialValues, save));

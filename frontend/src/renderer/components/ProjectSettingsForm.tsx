@@ -15,6 +15,7 @@ import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { isLaunchableAgent } from "../lib/agent-select-options";
 import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
+import { PROJECT_SETTINGS_REFRESH_MS } from "../lib/project-settings-refresh";
 import { captureRendererEvent } from "../lib/telemetry";
 import { importableProject } from "../lib/session-import";
 import { useSessionImportStore } from "../stores/session-import-store";
@@ -91,6 +92,7 @@ function LocalProjectSettingsAdapter({
 	const query = useQuery({
 		queryKey: projectQueryKey(projectId, hostId),
 		enabled: hostConnected,
+		refetchInterval: PROJECT_SETTINGS_REFRESH_MS,
 		queryFn: async () => {
 			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/projects/{id}", {
 				params: { path: { id: projectId } },

@@ -244,6 +244,23 @@ describe("ProjectSettingsForm", () => {
 		})));
 	});
 
+	it("shows a model changed outside the page, and does not put the old one back on the next save", async () => {
+		const project = {
+			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex", agentConfig: { model: "old-model" } }, orchestrator: { agent: "claude-code" }, autoReview: false },
+		};
+		mockProject(project);
+		renderSettings("proj-1", undefined, "agents");
+		expect(await screen.findByRole("button", { name: "Worker model" })).toHaveTextContent("old-model");
+		mockProject({ ...project, config: { ...project.config, worker: { agent: "codex", agentConfig: { model: "orchestrator-pick" } } } });
+		await waitFor(() => expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("orchestrator-pick"), { timeout: 4_500 });
+		expect(putMock).not.toHaveBeenCalled();
+		await chooseOption(screen.getByRole("button", { name: "Worker approval" }), "Bypass permissions");
+		await waitFor(() => expect(putMock).toHaveBeenCalledWith("/api/v1/projects/{id}", expect.objectContaining({
+			body: expect.objectContaining({ config: expect.objectContaining({ worker: { agent: "codex", agentConfig: { model: "orchestrator-pick", permissions: "bypass-permissions" } } }) }),
+		})));
+	}, 10_000);
+
 	it.each([
 		{ field: "Worker agent", selectedAgent: "codex", selectedLabel: "Codex" },
 		{ field: "Orchestrator agent", selectedAgent: "claude-code", selectedLabel: "Claude Code" },
