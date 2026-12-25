@@ -35,6 +35,7 @@ import { installRendererErrorHandlers } from "../../shared/renderer-error-handle
 import { launchProperties, takeLaunchStart } from "./launch-telemetry";
 import { PERFORMANCE_EVENTS, sanitizePerformanceProperties } from "./performance-telemetry-properties";
 import { archiveOnMergeSnapshot } from "./archive-on-merge-snapshot";
+import { orchestratorModeSnapshot } from "./orchestrator-mode-snapshot";
 import { DAEMON_EXIT_REASONS } from "../../shared/daemon-exit-reason";
 import { EXIT_FEEDBACK_EVENTS, sanitizeExitFeedbackProperties } from "../../shared/exit-feedback";
 
@@ -705,7 +706,8 @@ async function heartbeatSessionStates(): Promise<Record<string, unknown>> {
 	const states = await Promise.resolve()
 		.then(() => aoBridge.telemetry.getSessionStates())
 		.catch(() => null);
-	return states && typeof states === "object" ? states : {};
+	const live = states && typeof states === "object" ? states : {};
+	return { orchestrator_mode: orchestratorModeSnapshot(), ...live };
 }
 
 // The desktop just created a session: the count it reports has moved.

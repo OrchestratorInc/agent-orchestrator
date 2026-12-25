@@ -70,7 +70,10 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 	return m
 }
 
-var lanHookPath = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
+var (
+	lanHookPath          = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
+	lanDeviceInstallPath = regexp.MustCompile(`^/api/v1/sessions/[^/]+/device/install/?$`)
+)
 
 // lanControlBlockedPrefixes are the loopback-only daemon-control route
 // prefixes that must never be reachable through the LAN listener: /shutdown,
@@ -149,6 +152,10 @@ func isLANControlBlockedPath(path string) bool {
 	// A move takes a credential for another computer, so only this computer may start one.
 	trimmedPath := strings.TrimSuffix(path, "/")
 	if strings.HasPrefix(path, "/api/v1/sessions/") && (strings.HasSuffix(trimmedPath, "/preview/server") || strings.HasSuffix(trimmedPath, "/move")) {
+		return true
+	}
+	// Installing on a device reads any path on this computer.
+	if lanDeviceInstallPath.MatchString(path) {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/v1/projects/") && strings.HasSuffix(trimmedPath, "/move") {

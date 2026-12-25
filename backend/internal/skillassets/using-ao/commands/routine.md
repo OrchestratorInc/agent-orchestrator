@@ -10,7 +10,7 @@ the Automations page); they are refused to it.
 ## Syntax
 
 ```text
-ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--only-if-changed] [--delivers-digest] <instruction>
+ao routine add <project> --name <name> --schedule "<cron>" [--timezone <zone>] [--run-as worker|orchestrator] [--only-if-changed] [--delivers-digest] <instruction>
 ao routine list [project] [--json]
 ao routine remove <id> [--project <project>]
 ao routine pause <id> [--project <project>]
@@ -25,8 +25,9 @@ pause one from the orchestrator's panel.
 Orchestrator V2 name, and `--orchestrator` is an alias of `--project`.
 
 `--schedule` is a 5-field cron expression (minute hour day-of-month month
-day-of-week) in this machine's local time zone, such as `"0 9 * * 1-5"`. A
-routine runs at most once every 15 minutes. The instruction is up to 1000
+day-of-week) in this machine's local time zone, such as `"0 9 * * 1-5"`, or
+in `--timezone` (an IANA name such as `Europe/London`) when the user names
+another zone ("9 am London time"). A routine runs at most once every 15 minutes. The instruction is up to 1000
 characters.
 
 ## Who runs it

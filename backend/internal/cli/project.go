@@ -183,6 +183,7 @@ type routineConfig struct {
 	ID               string     `json:"id"`
 	Name             string     `json:"name"`
 	Schedule         string     `json:"schedule"`
+	Timezone         string     `json:"timezone,omitempty"`
 	Instruction      string     `json:"instruction"`
 	OnlyIfChanged    *bool      `json:"onlyIfChanged,omitempty"`
 	RunAs            string     `json:"runAs,omitempty"`

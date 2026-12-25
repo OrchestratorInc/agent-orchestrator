@@ -12,6 +12,7 @@ import { lazy, memo, Suspense, type ComponentProps, type CSSProperties, type Rea
 import { FolderPlus } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
+import { beginTerminalTypeAhead, cancelUnboundTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import { CommandPalette } from "../components/CommandPalette";
 import { useLatestCallback } from "../hooks/useStable";
 import { isRemoveTarget, resetRemovalForAddedProject, useRemoveProject } from "../hooks/useRemoveProject";
@@ -1507,18 +1508,21 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					requestNewTask(routeParams.projectId ?? STANDALONE_WORKSPACE_ID, routeParams.hostId);
 					return;
 				}
-				const targetProject = isNewChatRoute
-					? (newChatProject ?? STANDALONE_WORKSPACE_ID)
-					: (scopedProjectId ?? lastProjectId(workspaces) ?? STANDALONE_WORKSPACE_ID);
+				let targetProject = isNewChatRoute ? newChatProject : scopedProjectId;
+				if (!isNewChatRoute && !targetProject) {
+					targetProject = routeParams.sessionId
+						? queryClient.getQueryData<WorkspaceSession>(["session", routeParams.sessionId])?.workspaceId
+						: lastProjectId(workspaces);
+				}
 				openNewTask({
-					projectId: targetProject,
+					projectId: targetProject ?? STANDALONE_WORKSPACE_ID,
 					isNewChatRoute,
 					localWorkspaces: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey),
 					navigate,
 					requestNewTask,
 				});
 			}),
-		[isNewChatRoute, navigate, newChatHost, newChatProject, queryClient, routeParams.hostId, routeParams.projectId, scopedProjectId, requestNewTask, workspaces],
+		[isNewChatRoute, navigate, newChatHost, newChatProject, queryClient, routeParams.hostId, routeParams.projectId, routeParams.sessionId, scopedProjectId, requestNewTask, workspaces],
 	);
 
 	// ⌘/ toggles: a second press closes the sheet.
@@ -1581,7 +1585,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(
 		() =>
 			onDedicatedShortcut("new-shell-terminal", (handler) => aoBridge.app.onNewShellTerminalShortcut(handler), () => {
-				if (routeParams.sessionId) requestNewShellTerminal();
+				if (!routeParams.sessionId) return;
+				beginTerminalTypeAhead();
+				requestNewShellTerminal();
 			}),
 		[requestNewShellTerminal, routeParams.sessionId],
 	);
@@ -1599,6 +1605,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			sessionId: routeParams.sessionId,
 			cloud: scopedSession?.cloud,
 		});
+		cancelUnboundTerminalTypeAhead();
 		if (!shell) return;
 		setActiveShellTerminal(shell.handleId);
 	}, [
