@@ -400,11 +400,10 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		["a model edit keeps its effort", { workerModel: "mine" }, { workerModel: "outside", workerEffort: "high", workerPermissions: "default" }, {}, { workerModel: "mine", workerPermissions: "default" }],
 		["a kept agent does not take another one's approval", { workerModel: "mine" }, { workerAgent: "goose", workerPermissions: "bypass-permissions" }, {}, { workerModel: "mine" }],
 		["an approval edit stays while its agent does", { workerAgent: "goose", workerPermissions: "bypass-permissions" }, { workerAgent: "goose", workerModel: "newer" }, { workerAgent: "goose" }, { workerAgent: "goose", workerModel: "newer", workerPermissions: "bypass-permissions" }],
-		["a value read during a save is not an edit", { workerModel: "outside" }, { workerModel: "newer" }, { workerModel: "outside" }, { workerModel: "newer" }],
-		["a value the save overwrote stays to be saved again", { workerModel: "outside" }, {}, { workerModel: "outside" }, { workerModel: "outside" }],
-	])("rebases a draft: %s", (_name, edits, outside, seen, want) => {
+		["an edited intake keeps the rule the user saw", { intakeEnabled: true }, { intakeAssignee: "someone-else", autoReview: false }, {}, { intakeEnabled: true, autoReview: false }],
+	])("rebases a draft: %s", (_name, edits, outside, shown, want) => {
 		const at = (values: Partial<ProjectSettingsDraft>) => ({ ...initialValues, ...values });
-		expect(rebased(at(edits), initialValues, at(outside), at(seen))).toEqual(at(want));
+		expect(rebased(at(edits), at(shown), at(outside))).toEqual(at(want));
 	});
 
 	it("saves an outside change again when the page's own save may have overwritten it", async () => {
@@ -420,17 +419,28 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ orchestratorAgent: "goose", workerModel: "outside-model" }), expect.any(Object)));
 	});
 
-	it("keeps a choice picked again after a save while the project still reads as before it", async () => {
-		const save = vi.fn().mockResolvedValue({});
+	type Step = { pick: string } | { read: string } | "saved";
+	it.each<[string, "worker" | "orchestrator", Step[], string]>([
+		["the old choice, picked again after its save", "worker", ["saved", { pick: "codex" }, { read: "pi" }], "codex"],
+		["the old choice, picked again during the save", "worker", [{ pick: "codex" }, "saved", { read: "pi" }], "codex"],
+		["the outside choice an edit had refused", "worker", [{ read: "pi" }, "saved", { pick: "pi" }, { read: "codex" }], "pi"],
+		["the saved choice over an outside one the page took", "orchestrator", [{ read: "pi" }, "saved", { pick: "codex" }, { read: "aider" }], "codex"],
+		["nothing: an outside choice the page took is no edit", "orchestrator", [{ read: "pi" }, "saved", { read: "aider" }], "aider"],
+	])("keeps through an outside change %s", async (_name, saving, steps, want) => {
+		let finish!: (result: {}) => void;
+		const save = vi.fn().mockReturnValueOnce(new Promise<{}>((resolve) => { finish = resolve; })).mockResolvedValue({});
 		const queryClient = new QueryClient();
 		const view = render(refreshedEditor(initialValues, save, undefined, queryClient));
-		fireEvent.change(screen.getByLabelText("worker choice"), { target: { value: "goose" } });
+		const worker = screen.getByLabelText("worker choice");
+		fireEvent.change(screen.getByLabelText(`${saving} choice`), { target: { value: "goose" } });
 		fireEvent.submit(document.getElementById("project-settings-form")!);
 		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-		await act(async () => {});
-		fireEvent.change(screen.getByLabelText("worker choice"), { target: { value: "codex" } });
-		view.rerender(refreshedEditor({ ...initialValues, workerAgent: "pi" }, save, undefined, queryClient));
-		expect(screen.getByLabelText("worker choice")).toHaveValue("codex");
+		for (const step of steps) {
+			if (step === "saved") await act(async () => finish({}));
+			else if ("pick" in step) fireEvent.change(worker, { target: { value: step.pick } });
+			else view.rerender(refreshedEditor({ ...initialValues, workerAgent: step.read }, save, undefined, queryClient));
+		}
+		expect(worker).toHaveValue(want);
 	});
 
 	it("does not ask again for a declined Chat model when another setting changed during the save", async () => {
