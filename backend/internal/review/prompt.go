@@ -31,10 +31,10 @@ func reviewTexts(spec LaunchSpec) (prompt, systemPrompt string) {
 
 Complete every review task in the queue autonomously. Do not ask the user whether to continue to the next PR, and do not stop after the first PR unless the provider or checkout is genuinely unusable for every queued task.
 
-For each task, use its queued head commit as the review target. Read PR metadata to identify the base commit, then use `+"`git diff <base-sha>...<head-commit-from-queue>`"+` to compare the PR's merge base with that target. Read source and tests at the target commit with `+"`git show`"+`. The worker may change the checkout while you review: do not substitute the working tree, local HEAD, or a newer PR head for the queued commit. Inspect relevant callers, callees, and repository guidance before drawing conclusions.
+For each task, use its queued head commit as the review target. %[5]s, then use `+"`git diff <base-sha>...<head-commit-from-queue>`"+` to compare the PR's merge base with that target. Read source and tests at the target commit with `+"`git show`"+`. The worker may change the checkout while you review: do not substitute the working tree, local HEAD, or a newer PR head for the queued commit. Inspect relevant callers, callees, and repository guidance before drawing conclusions.
 %[4]s
 %[3]s`,
-		spec.WorkerID, queueText, steps, reviewShellText(spec))
+		spec.WorkerID, queueText, steps, reviewShellText(spec), reviewBaseText(spec))
 	// A reused reviewer still remembers earlier passes, so every pass states its rules.
 	if rules := strings.TrimSpace(spec.ReviewerRules); rules == "" {
 		prompt += "\n\nNo reviewer rules are configured for this pass. Rules from earlier review tasks do not apply."
@@ -47,6 +47,21 @@ For each task, use its queued head commit as the review target. Read PR metadata
 			rules
 	}
 	return prompt, systemPrompt
+}
+
+func isGitLabMergeRequest(prURL string) bool {
+	return strings.Contains(prURL, "/-/merge_requests/")
+}
+
+// reviewBaseText says where the base commit comes from. The queue names it for
+// GitLab merge requests, whose metadata the reviewer's shell may not read.
+func reviewBaseText(spec LaunchSpec) string {
+	for _, task := range spec.ReviewQueue {
+		if task.BaseSHA != "" {
+			return "Use the base commit the queue names for it, without `gh` or `glab`; for a task without one, read PR metadata to identify the base commit"
+		}
+	}
+	return "Read PR metadata to identify the base commit"
 }
 
 // postThenRecordReviewText is the two-step contract for harnesses that still
@@ -110,7 +125,11 @@ If the heredoc fails because the shell cannot create a temp file for the here do
 - "body" is your whole review Markdown. Use side RIGHT for the PR's version of a line, or LEFT for a deleted line on the base side.
 - Use the worker session shown above and that task's exact run ID; never substitute another worker or task.`
 	}
-	return fmt.Sprintf(`For each PR, submit your review to Orchestrator with one command. Orchestrator records your verdict and posts the review, with its inline comments, on the pull request. Do not post to GitHub yourself.
+	provider := "GitHub"
+	if isGitLabMergeRequest(spec.PRURL) {
+		provider = "GitLab"
+	}
+	return fmt.Sprintf(`For each PR, submit your review to Orchestrator with one command. Orchestrator records your verdict and posts the review, with its inline comments, on the pull request. Do not post to %[5]s yourself.
 
 ~~~sh
 %[1]s
@@ -126,9 +145,9 @@ If the heredoc fails because the shell cannot create a temp file for the here do
 
 %[4]s
 
-If the command says GitHub refused the review, fix the inline comments it names and run the same command again. If it says the post may or may not have gone through, do not submit again.
+If the command says %[5]s refused the review, fix the inline comments it names and run the same command again. If it says the post may or may not have gone through, do not submit again.
 If the command reports that the run was superseded, skip it without retrying and continue with the next queued PR.
-Do not retry a failing submit command more than twice. If it still fails, stop and report the command's error output in your final message instead of trying again.`, command, finding, omit, rules)
+Do not retry a failing submit command more than twice. If it still fails, stop and report the command's error output in your final message instead of trying again.`, command, finding, omit, rules, provider)
 }
 
 // reviewMarkerTemplate ends every posted review summary, whichever command
@@ -234,12 +253,23 @@ Submit your review as the review task says, stating clearly whether it needs cha
 
 func reviewQueueText(spec LaunchSpec) string {
 	if len(spec.ReviewQueue) <= 1 {
-		return fmt.Sprintf("\nReview task queue:\n* 1. %s (head commit %s, run %s)\n", spec.PRURL, spec.TargetSHA, spec.RunID)
+		base := ""
+		if len(spec.ReviewQueue) == 1 {
+			base = queuedBaseText(spec.ReviewQueue[0])
+		}
+		return fmt.Sprintf("\nReview task queue:\n* 1. %s (head commit %s%s, run %s)\n", spec.PRURL, spec.TargetSHA, base, spec.RunID)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nAO created %d review tasks for this worker session. Review every queued PR and record a result for each one.\n\nReview task queue:\n", len(spec.ReviewQueue))
 	for i, task := range spec.ReviewQueue {
-		fmt.Fprintf(&b, "* %d. %s (head commit %s, run %s)\n", i+1, task.PRURL, task.TargetSHA, task.RunID)
+		fmt.Fprintf(&b, "* %d. %s (head commit %s%s, run %s)\n", i+1, task.PRURL, task.TargetSHA, queuedBaseText(task), task.RunID)
 	}
 	return b.String()
+}
+
+func queuedBaseText(task ports.ReviewTask) string {
+	if task.BaseSHA == "" {
+		return ""
+	}
+	return ", base commit " + task.BaseSHA
 }

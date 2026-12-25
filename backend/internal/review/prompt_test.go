@@ -272,3 +272,34 @@ func TestEverySubmitExampleMarksTheReview(t *testing.T) {
 		t.Fatal("prompt does not tell the reviewer to keep the marker")
 	}
 }
+
+// A reviewer's shell policy refuses glab, so the task itself must name a
+// merge request's base commit. GitHub tasks keep their wording.
+func TestGitLabReviewTaskNamesTheBaseCommit(t *testing.T) {
+	const mrURL, prURL = "https://gitlab.example.com/g/sub/p/-/merge_requests/3", "https://github.com/o/r/pull/1"
+	prs := []domain.PullRequest{
+		{URL: mrURL, HeadSHA: "head1", BaseSHA: "base1"},
+		{URL: prURL, HeadSHA: "head2", BaseSHA: "base2"},
+	}
+	texts := func(prURL, sha string) string {
+		run := domain.ReviewRun{ID: "run-1", PRURL: prURL, TargetSHA: sha}
+		prompt, _ := reviewTexts(LaunchSpec{Harness: domain.ReviewerClaudeCode, WorkerID: "mer-1", PRURL: prURL, TargetSHA: sha, RunID: "run-1", ReviewQueue: reviewQueue([]domain.ReviewRun{run}, prs)})
+		return prompt
+	}
+	prompt := texts(mrURL, "head1")
+	for _, want := range []string{
+		"(head commit head1, base commit base1, run run-1)",
+		"Use the base commit the queue names for it, without `gh` or `glab`",
+		"If the command says GitLab refused the review",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("GitLab prompt missing %q:\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(texts(mrURL, "older"), "base1") {
+		t.Error("the task names the base of a different head")
+	}
+	if prompt := texts(prURL, "head2"); strings.Contains(prompt, "base2") || !strings.Contains(prompt, "target. Read PR metadata to identify the base commit, then use") {
+		t.Errorf("GitHub prompt changed:\n%s", prompt)
+	}
+}
