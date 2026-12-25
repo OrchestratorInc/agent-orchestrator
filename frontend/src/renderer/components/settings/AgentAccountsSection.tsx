@@ -1,4 +1,4 @@
-import { Info, LoaderCircle, Plus, RefreshCw, RotateCcw, Trash2, TriangleAlert, X } from "@/components/app-icons";
+import { Info, Plus, RefreshCw, RotateCcw, Trash2, TriangleAlert, X } from "@/components/app-icons";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
@@ -379,7 +379,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 		<HarnessDetailGroup
 			title={t("settings.codexAccounts.title")}
 			action={<div className="flex items-center gap-1">
-				<Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={t("settings.agentAccounts.refresh")} disabled={busy !== null} onClick={() => void run("refresh", actions.refresh)}>{busy === "refresh" ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}</Button></TooltipTrigger><TooltipContent>{t("settings.agentAccounts.refresh")}</TooltipContent></Tooltip>
+				<Tooltip><TooltipTrigger asChild><Button loading={busy === "refresh"} type="button" size="icon-sm" variant="ghost" aria-label={t("settings.agentAccounts.refresh")} disabled={busy !== null} onClick={() => void run("refresh", actions.refresh)}><RefreshCw aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.agentAccounts.refresh")}</TooltipContent></Tooltip>
 				<Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="secondary" aria-label={t("settings.codexAccounts.add")} aria-expanded={signIn !== null && !signInTarget} data-terminal-focus-handoff="true" disabled={busy !== null || signIn !== null || signInBlocked} onClick={() => openSignIn()}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.add")}</TooltipContent></Tooltip>
 			</div>}
 		>
@@ -436,7 +436,8 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 		{removing ? <ConfirmDialog open destructive
 			title={t("settings.agentAccounts.remove")}
 			description={t(removing.kind === "api_key" ? "settings.agentAccounts.removeApiKeyDescription" : "settings.agentAccounts.removeDescription", { email: agentAccountLabel(removing, rows, t) })}
-			confirmLabel={t(busy === `remove:${removing.id}` ? "settings.agentAccounts.removing" : "settings.agentAccounts.remove")}
+			busyLabel={t("settings.agentAccounts.removing")}
+			confirmLabel={t("settings.agentAccounts.remove")}
 			busy={busy === `remove:${removing.id}`}
 			error={error || undefined}
 			onConfirm={() => void run(`remove:${removing.id}`, async () => { await actions.remove(removing.id); setRemoving(null); })}
@@ -533,7 +534,7 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 					: agentAccountUsable(account) ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button> : null}
 				{onEdit ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onEdit}>{t("settings.agentAccounts.edit")}</Button> : null}
 				{replaces ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null || !onReplaceKey} onClick={onReplaceKey}>{t(kind === "api_key" ? "settings.agentAccounts.replaceKey" : "settings.agentAccounts.replaceToken")}</Button> : null}
-				{resets > 0 ? <Tooltip><TooltipTrigger asChild><Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onUseReset}>{busy === `reset:${account.id}` ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <RotateCcw aria-hidden="true" />}{t("settings.codexAccounts.useReset")}</Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.resetCount", { count: resets })}</TooltipContent></Tooltip> : null}
+				{resets > 0 ? <Tooltip><TooltipTrigger asChild><Button loading={busy === `reset:${account.id}`} loadingLabel={t("settings.harness.working")} type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onUseReset}><RotateCcw aria-hidden="true" />{t("settings.codexAccounts.useReset")}</Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.resetCount", { count: resets })}</TooltipContent></Tooltip> : null}
 				{account.device
 					? cliLogin?.canLogout && account.loggedIn ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null || cliLogin.disabled} onClick={cliLogin.onLogout}>{t("settings.harness.logout")}</Button> : null
 					: <Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="destructive-ghost" aria-label={t("settings.agentAccounts.remove")} disabled={busy !== null} onClick={onRemove}><Trash2 aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.agentAccounts.remove")}</TooltipContent></Tooltip>}
@@ -597,12 +598,12 @@ export function AccountLimits({ account }: { account: AgentAccount }) {
 }
 
 /** The limit meters, for a local account's limits or a Cloud account's reading. */
-export function LimitMeters({ windows, extra }: { windows: readonly LimitWindow[]; extra?: NonNullable<AgentAccount["limits"]>["extraUsage"] }) {
+export function LimitMeters({ windows, extra, className }: { windows: readonly LimitWindow[]; extra?: NonNullable<AgentAccount["limits"]>["extraUsage"]; className?: string }) {
 	const { t, i18n } = useTranslation();
 	if (windows.length === 0 && !extra?.enabled) return null;
 	// One grid for every row, so bars and figures line up. The label keeps its
 	// width; the reset time gives way first, and the bar stays short.
-	return <div className="mt-3 space-y-2 text-xs">
+	return <div className={cn("mt-3 space-y-2 text-xs", className)}>
 		{windows.length ? <div className="grid grid-cols-[auto_minmax(0,1fr)_3rem_auto] items-center gap-x-2 gap-y-2">
 			{windows.map((window) => <LimitRow key={window.id} window={window} locale={i18n.language} />)}
 		</div> : null}
@@ -705,7 +706,7 @@ function LoginTerminal({ login, hostId, note, pending, onCheck, onClose }: {
 		<div className="h-[300px] min-h-0"><TerminalPane key={login.operationId} createMux={hostId ? createMux : undefined} daemonReady={hostId || !shell ? true : shell.daemonStatus.state === "ready"} focusRequested={state === "attached"} fontSize={12} onTerminalStateChange={handleState} terminalTarget={{ kind: "shell", handleId: login.shellTerminal.handleId, generation: login.shellTerminal.createdAt, title: login.shellTerminal.title }} theme={theme} /></div>
 		<div className="flex items-center justify-between gap-3 border-t border-border px-3 py-2">
 			<p className="min-w-0 truncate text-xs text-muted-foreground" role="status" aria-live="polite">{note}</p>
-			<Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => onCheck(login)}>{pending ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}{t("settings.agentAccounts.checkSignIn")}</Button>
+			<Button type="button" size="sm" variant="secondary" loading={pending} loadingLabel={t("settings.harness.health.checking")} onClick={() => onCheck(login)}>{t("settings.agentAccounts.checkSignIn")}</Button>
 		</div>
 	</div>;
 }

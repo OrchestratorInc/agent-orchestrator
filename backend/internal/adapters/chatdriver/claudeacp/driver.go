@@ -25,6 +25,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
@@ -39,9 +40,10 @@ const minimumNodeMajor = 22
 const claudeTodoToolsEnv = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
 
 const (
-	claudeEntrypointEnv = "CLAUDE_CODE_ENTRYPOINT"
-	claudeEntrypoint    = "agent-orchestrator"
-	claudeArtifactEnv   = "CLAUDE_CODE_ARTIFACT"
+	claudeEntrypointEnv  = "CLAUDE_CODE_ENTRYPOINT"
+	claudeEntrypoint     = "agent-orchestrator"
+	claudeArtifactEnv    = "CLAUDE_CODE_ARTIFACT"
+	claudeAutoUpdaterEnv = "DISABLE_AUTOUPDATER"
 )
 
 // claudePlanGuidance asks Claude to plan multi-step work with its to-do tools.
@@ -110,6 +112,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		MCPSignIn:             claudeMCPSignIn,
 		MCPToggle:             claudeMCPToggle,
 		HistoryNotice:         claudeTranscriptNotice,
+		AgentNotice:           claudeAgentNotice,
 		// claude-agent-acp keeps one TaskCreate/TaskUpdate list for the session
 		// and re-sends it at the start of every prompt while a task is unfinished.
 		PlansSpanTurns: true,
@@ -152,8 +155,13 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			if err := validateClaudeACPExecutable(claudeBinary, runtime.GOOS); err != nil {
 				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
+			walled := box.Root(cfg.WorkspacePath) != ""
+			probeDir := cfg.WorkspacePath
+			if walled {
+				probeDir = os.TempDir()
+			}
 			authStarted := time.Now()
-			if err := validateClaudeLaunchAuth(ctx, plugin, cfg.WorkspacePath, cfg.Env, log); err != nil {
+			if err := validateClaudeLaunchAuth(ctx, plugin, probeDir, cfg.Env, log); err != nil {
 				return acpdriver.Launch{}, err
 			}
 			authDuration := time.Since(authStarted)
@@ -163,10 +171,10 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			if _, preserve := claudeACPModelConfig(cfg.Env); !preserve {
 				var modelErr error
 				modelCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
-				models, modelErr = claudecode.ProviderModels(modelCtx, claudeBinary, cfg.WorkspacePath, cfg.Env)
+				models, modelErr = claudecode.ProviderModels(modelCtx, claudeBinary, probeDir, cfg.Env)
 				cancel()
 				if errors.Is(modelErr, ports.ErrAgentModelDiscoveryNoListing) {
-					models = claudeConfiguredModels(ctx, cfg.WorkspacePath, cfg.Env)
+					models = claudeConfiguredModels(ctx, probeDir, cfg.Env)
 					configuredOnly = len(models) > 0
 				}
 				if modelErr != nil && len(models) == 0 && log != nil {
@@ -186,17 +194,18 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 				selected = models[0].ID
 			}
 			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, selected, models)
-			share := runtimeLaunch.sharedEntry != "" && cfg.SessionID != "" && cfg.DataDir != "" && cfg.SkillSessionID == cfg.SessionID &&
-				!cfg.DisableTools && !cfg.ReadOnly &&
-				env["AO_REVIEW_SESSION_ID"] == "" && env["AO_SIDE_CONVERSATION_ID"] == "" &&
-				env["CLAUDE_AGENT_LOGS"] == "" && os.Getenv("CLAUDE_AGENT_LOGS") == ""
+			share := !walled && runtimeLaunch.sharedEntry != "" && sharesClaudeHost(cfg, env)
 			if share {
 				runtimeLaunch.args = []string{runtimeLaunch.sharedEntry}
 			}
+			argv, err := box.Wrap(ctx, cfg.WorkspacePath, append([]string{runtimeLaunch.command}, runtimeLaunch.args...))
+			if err != nil {
+				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+			}
 			return acpdriver.Launch{
 				ShareClaude: share,
-				Command:     runtimeLaunch.command,
-				Args:        runtimeLaunch.args,
+				Command:     argv[0],
+				Args:        argv[1:],
 				Env:         env,
 			}, nil
 		},
@@ -212,6 +221,13 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		},
 		ReadOnly: claudeReadOnlySession,
 	}, log)}
+}
+
+func sharesClaudeHost(cfg acpdriver.LaunchConfig, env map[string]string) bool {
+	return cfg.SessionID != "" && cfg.DataDir != "" && cfg.SkillSessionID == cfg.SessionID &&
+		!cfg.DisableTools && !cfg.ReadOnly && !cfg.RequireHistory &&
+		env["AO_REVIEW_SESSION_ID"] == "" && env["AO_SIDE_CONVERSATION_ID"] == "" &&
+		env["CLAUDE_AGENT_LOGS"] == "" && os.Getenv("CLAUDE_AGENT_LOGS") == ""
 }
 
 // claudeReadOnlySession runs a review-owned Chat the way AO runs a reviewer
@@ -454,6 +470,13 @@ func claudeACPLaunchEnv(
 			delete(env, claudeArtifactEnv)
 		}
 	}
+	if strings.TrimSpace(input[claudeAutoUpdaterEnv]) == "" {
+		if strings.TrimSpace(os.Getenv(claudeAutoUpdaterEnv)) == "" {
+			env[claudeAutoUpdaterEnv] = "1"
+		} else {
+			delete(env, claudeAutoUpdaterEnv)
+		}
+	}
 	selected := strings.TrimSpace(selectedModel)
 	if _, configured := input["ANTHROPIC_CUSTOM_MODEL_OPTION"]; selected != "" &&
 		!isClaudeNativeModelAlias(selected) && !configured &&
@@ -578,7 +601,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	// running/idle report is the only sign that the agent is working.
 	rawMessages := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}}
 	// Also per session, so a choice made after the adapter started still applies.
-	options := map[string]any{}
+	// Remote Control stays off in AO chats: the flag settings layer outranks the
+	// user's settings and /config, so claude-agent-acp never starts it on a wake.
+	options := map[string]any{"settings": map[string]any{"remoteControlAtStartup": false}}
 	if cfg.PromptSuggestions && !cfg.DisableTools {
 		// Claude Code writes the suggestion after each turn but the first, on the turn's prompt cache;
 		// the adapter drops it unless it is forwarded raw.
@@ -607,6 +632,12 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	} else {
 		// Starting a subagent asks no more than Claude's own Agent tool does.
 		options["allowedTools"] = []string{"mcp__ao__subagent_start"}
+		if cfg.NoFileEdits {
+			// The workspace stays read-only in every mode, bypass included, whatever
+			// the user's own allow rules say. Edits elsewhere ask, and AO allows only
+			// those inside the orchestrator's artifacts folder.
+			options["disallowedTools"] = claudecode.WorkspaceEditDenials(cfg.WorkspacePath)
+		}
 		if chrome := claudecode.ClaudeInChromeArgs(cfg.Env, cfg.WorkspacePath); chrome != nil {
 			options["extraArgs"] = chrome
 		}
@@ -669,6 +700,7 @@ func claudeSessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOp
 }
 
 type runtimeLaunch struct {
+	dir         string
 	sharedEntry string
 	command     string
 	args        []string
@@ -716,12 +748,28 @@ func resolveRuntime(ctx context.Context) (runtimeLaunch, error) {
 	if err != nil {
 		return runtimeLaunch{}, err
 	}
-	launch := runtimeLaunch{command: node, args: []string{entry}}
+	launch := runtimeLaunch{dir: runtimeDir, command: node, args: []string{entry}}
 	shared := filepath.Join(runtimeDir, "claude-host.mjs")
 	if info, err := os.Stat(shared); err == nil && info.Mode().IsRegular() {
 		launch.sharedEntry = shared
 	}
 	return launch, nil
+}
+
+// SandboxLauncher returns the command that starts a walled session's sandbox.
+func SandboxLauncher(ctx context.Context) ([]string, error) {
+	launch, err := resolveRuntime(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if launch.dir == "" {
+		return nil, errors.New("walled sessions need the packaged Orchestrator runtime")
+	}
+	script := filepath.Join(launch.dir, "sandbox-launcher.mjs")
+	if err := requireFile(script, "sandbox launcher"); err != nil {
+		return nil, err
+	}
+	return []string{launch.command, script}, nil
 }
 
 func runtimeDirectoryBesideExecutable() string {

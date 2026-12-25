@@ -4,11 +4,7 @@ Open an iOS Simulator or Android Emulator for this AO session, put the app you
 built on it, and drive it. The user watches and taps the same device in the
 desktop Device tab and in the AO phone app.
 
-Devices are a Developer mode preview. If an `ao device` command answers
-`DEVICES_UNAVAILABLE`, tell the user it needs Developer mode in Orchestrator's
-Settings > General; do not try to work around it.
-
-Device support is also opt-in. If `ao device open` answers `DEVICES_DISABLED`,
+Device support is opt-in. If `ao device open` answers `DEVICES_DISABLED`,
 ask the user to turn it on in the Device tab or to run `ao device setup`; do
 not run setup yourself unless the user asked for device support.
 
@@ -21,10 +17,15 @@ not run setup yourself unless the user asked for device support.
    ao device open
    ao device open --platform android
    ao device open --device "iPhone 17 Pro"
+   ao device open --own
+   ao device open --model "iPhone Duo"
    ```
 
    Reopening returns this session's existing device. Other sessions' devices
-   are never handed out. To test on both platforms, open the other one too;
+   are never handed out. You can open a connected Android phone only
+   after the user picked it for this session: ask them to pick it in the Device
+   tab, then run `ao device open --platform android`. When none is free, AO makes one. See "A device of
+   your own" for `--own` and `--model`. To test on both platforms, open the other one too;
    see "Two devices" below.
 
 2. Build with the project's own tools and fix build errors yourself, aimed at
@@ -67,6 +68,10 @@ not run setup yourself unless the user asked for device support.
    stay fine for builds, installs, logs and port forwards, such as
    `adb reverse tcp:8081 tcp:8081` for Metro on Android.
 
+   A foldable simulator (iPhone Duo) folds and opens with
+   `<agent-device> fold closed` and `<agent-device> fold open`; the Device tab
+   follows. Take a fresh `snapshot -i` after either.
+
 4. Release the device when you are done. `--shutdown` also powers it off:
 
    ```bash
@@ -93,6 +98,28 @@ count as use. This session keeps its device while it sleeps: `ao device open`,
 `install`, `launch`, `screenshot`, and the agent-device command all start it
 again first, which takes up to a minute. An emulator may come back under a new
 serial: use the `Device id:` the latest `ao device open` printed.
+
+## A device of your own
+
+Use `--own` when the work needs a clean device or one nobody else touches, and
+`--model` when it needs a certain model. AO makes it the first time and returns
+the same one after that. A model this machine cannot make answers with the
+models it can.
+
+Never make a simulator or emulator yourself (`xcrun simctl create`, `simctl
+clone`, `avdmanager create avd`). AO does not know about those, so nothing ever
+deletes them, and each one grows to several GB.
+
+AO deletes a device it made 3 days after its session ends. Until then a
+reopened session gets it back with its apps and data. After that it gets a new
+one, and `ao device open` says to install the app again. Do not delete one
+yourself, and do not rename it: a renamed device counts as the user's, and AO
+never deletes it.
+
+`DEVICE_DISK_LOW` means the machine's disk is nearly full: tell the user how
+much space it asks for. `DEVICE_RUNTIME_MISSING` means no iOS version or
+Android image is installed: pass on what the message says to install. Do not
+download one unless the user agrees, as they are many GB.
 
 ## Two devices
 

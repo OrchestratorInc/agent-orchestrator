@@ -38,6 +38,7 @@ const (
 	OrchestratorEventCheckpoint    OrchestratorEventKind = "checkpoint"
 	OrchestratorEventNeedsInput    OrchestratorEventKind = "needs_input"
 	OrchestratorEventStuck         OrchestratorEventKind = "stuck"
+	OrchestratorEventBlocked       OrchestratorEventKind = "blocked"
 	OrchestratorEventDone          OrchestratorEventKind = "done"
 	OrchestratorEventWaiting       OrchestratorEventKind = "waiting"
 	OrchestratorEventSilent        OrchestratorEventKind = "silent"
@@ -75,6 +76,8 @@ func ReportEventKind(state ReportState) OrchestratorEventKind {
 		return OrchestratorEventNeedsInput
 	case ReportStuck:
 		return OrchestratorEventStuck
+	case ReportBlocked:
+		return OrchestratorEventBlocked
 	case ReportDone:
 		return OrchestratorEventDone
 	case ReportWaiting:
@@ -141,6 +144,9 @@ type FollowUpDuePayload struct {
 	Unless      bool          `json:"unless,omitempty"`
 	Attempt     int           `json:"attempt,omitempty"`
 	MaxAttempts int           `json:"maxAttempts,omitempty"`
+	// PR is set on a PR watch that matched: the PR as owner/repo#12. Event is what it waited for and Outcome what happened.
+	PR      string `json:"pr,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
 }
 
 // FollowUpDueEvent is the event of a timer follow-up that is due.
@@ -283,6 +289,9 @@ func FollowUpDuePayloadOf(f OrchestratorFollowUp) FollowUpDuePayload {
 	}
 	if f.Kind == FollowUpEventWatch {
 		p.WatchState = f.MatchState
+	}
+	if f.ForPR() {
+		p.PR, p.Event, p.Outcome = f.RelatedRef, f.MatchEvent, f.Outcome
 	}
 	if f.ForUser() {
 		p.User, p.Event, p.Unless = true, f.MatchEvent, f.FireMode == FollowUpUnlessEventBy

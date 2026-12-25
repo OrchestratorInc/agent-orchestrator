@@ -1,6 +1,6 @@
 -- name: CreateOrchestratorDigestItem :execrows
-INSERT INTO orchestrator_digest_items (id, project_id, wake_key, report_id, follow_up_id, text, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO orchestrator_digest_items (id, project_id, wake_key, report_id, follow_up_id, text, detail, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT DO NOTHING;
 
 -- name: ListPendingOrchestratorDigestItems :many

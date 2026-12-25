@@ -3,10 +3,14 @@
 Wake a project's Orchestrator V2 orchestrator on a schedule, such as a morning
 brief. Add, change or remove routines only when the user asks.
 
+Routines are how a V2 orchestrator schedules anything recurring. A V2
+orchestrator never uses or mentions standalone automations (`ao automation`,
+the Automations page); they are refused to it.
+
 ## Syntax
 
 ```text
-ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--catch-up 2h|next] [--only-if-changed=false] <instruction>
+ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--only-if-changed] [--delivers-digest] <instruction>
 ao routine list [project] [--json]
 ao routine remove <id> [--project <project>]
 ao routine pause <id> [--project <project>]
@@ -30,7 +34,19 @@ characters.
 - `--run-as worker` (the default): Orchestrator starts a hidden worker in a
   fresh checkout of the project's repositories, with the instruction as its
   task. The user never sees it. Its `ao report --done` note wakes the
-  orchestrator with the result; read the rest of its conversation with
+  orchestrator with the result: the whole note (up to 4000 characters), the
+  text of the text files (Markdown, plain text, JSON, CSV, YAML, logs) it
+  reported with `--artifact`, and the links of PRs it opened. All its files
+  share 32 KB of text; a file that is not text, or past that limit, is named
+  with its path instead, so read it there before deciding. A reported file
+  also becomes the orchestrator's own artifact, under a new name when one by
+  that name is already there. The worker makes a file or a PR only when the
+  instruction asks for one, so ask for them only when the user did. The
+  orchestrator decides what to do with the result: act on what its objective
+  and rules cover, otherwise recommend and ask. A tell about it shows the
+  worker's note under the tell, with a link to each file and PR, but not the
+  files' text: put what the user must read from a file in the tell.
+  Read the rest of its conversation with
   `session_read` before it is removed, about an hour after the result is
   delivered. If it asks for an approval or an answer, the orchestrator is woken
   to give one with `pending_list` and `pending_respond`. A worker that has not
@@ -41,14 +57,15 @@ characters.
 
 ## When it runs
 
-- With `--only-if-changed` (the default) a run is skipped when nothing changed
-  since the last run: no new report, no worker's latest report changed, and
+- A routine runs at every scheduled time. With `--only-if-changed` a run is
+  skipped when nothing changed since the last run: no new report, no worker's latest report changed, and
   the open follow-ups are the same.
-- Runs missed while Orchestrator was off collapse into one catch-up run, not
-  one per missed time, and only inside `--catch-up`: a duration such as `2h`,
-  or `next` (the default) for any time before the next scheduled run. Past
-  the window the run is skipped and recorded as missed. Use about `1h` to `2h`
-  for a reminder tied to a time of day, and `next` for briefs and summaries.
+- A run missed because the computer was asleep or Orchestrator was off always
+  happens when Orchestrator is back, however late. Several missed times
+  collapse into one catch-up run, not one per missed time.
+- `--catch-up` (and `catchUp` in a project's config) is deprecated and ignored:
+  it is still accepted so older commands keep working, but a missed run is
+  never skipped for being too late.
 - A late run says it is late ("due at 6:30 pm, runs late because Orchestrator
   wasn't running"); pass that on to the user.
 - Like other background wakes, a routine waits 20 seconds after its time while
@@ -60,10 +77,18 @@ characters.
   a due routine waits, and comes once in the message sent on unpause.
 - Changes take effect without restarting the orchestrator.
 
+## Briefs that deliver the digest
+
+A routine added with `--delivers-digest` (`deliversDigest: true` in the
+project's config), such as a morning brief, first sends the user their waiting
+background updates, then runs. It sends nothing extra when the digest is off or
+empty. Removing such a routine and adding it again keeps the setting only when
+you pass `--delivers-digest` again.
+
 ## Example
 
 ```bash
-ao routine add my-project --name "Morning brief" --schedule "0 9 * * *" \
+ao routine add my-project --name "Morning brief" --schedule "0 9 * * *" --delivers-digest \
   "Summarize what each worker did overnight and what needs me"
 ao routine list my-project
 ao routine remove rt_3f9a2c1d7e

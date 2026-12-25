@@ -1,19 +1,22 @@
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink, Loader2 } from "@/components/app-icons";
+import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink } from "@/components/app-icons";
+import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
-import { BubbleReplies, humanBubbleClass, LiveWorkingMarkOverride, MessageTimestamp } from "./ChatTimelineItems";
+import { AnsweredQuestions, cardQuestions } from "./BotQuestionCard";
+import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
+import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
 
-type InputAction = "accept" | "decline" | "cancel";
+export type InputAction = "accept" | "decline" | "cancel";
 type InputValue = string | number | boolean | string[];
-type PropertyEntry = [string, Record<string, unknown>];
+export type PropertyEntry = [string, Record<string, unknown>];
 
 /** The form's own answer inputs; a task-list checkbox in the question's markdown is not one. */
 const ANSWER = "input[data-elicitation-answer]";
@@ -47,6 +50,7 @@ export function ElicitationDock({
 		setError(undefined);
 		try {
 			await onResolve(requestId, action, content);
+			forgetQuestionDraft(activity.id);
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : "The answer could not be sent.");
 		} finally {
@@ -64,7 +68,7 @@ export function ElicitationDock({
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (
-				<FormRequest activity={activity} harness={harness} disabled={submitting || unavailable} onResolve={resolve} />
+				<FormRequest submitting={submitting} activity={activity} harness={harness} disabled={submitting || unavailable} onResolve={resolve} />
 			)}
 
 			{error ? (
@@ -77,11 +81,11 @@ export function ElicitationDock({
 }
 
 /** Copy (and a time) beside a question or answer bubble, shown while its row is hovered or focused. */
-const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none";
+export const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none";
 
 export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
+	const { t } = useTranslation();
 	const bubbles = useContext(BubbleReplies);
-	const face = useContext(LiveWorkingMarkOverride);
 	const response = activity.inputResponse;
 	const answered = (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
 	const outcome = activity.status === "failed" ? "Question expired"
@@ -101,12 +105,15 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 
 	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
 	// answer as the user's, as if both had been said in the conversation.
+	if (bubbles && cardQuestions(activity, harness, "show")) {
+		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? t("bots.question.unanswered") : outcome} />;
+	}
 	if (bubbles) {
 		const asked: { key: string; prompt: string; fields: PropertyEntry[]; labelled: boolean }[] = form && groups
 			? groups.flatMap((group) => (group[0] ? [{ key: group[0][0], prompt: questionFormPrompt(form, group[0], activity.detail?.message), fields: group, labelled: false }] : []))
 			: [{ key: "question", prompt: message, fields: properties, labelled: properties.length > 1 }];
 		return (
-			<section aria-label="Agent question history" className={cn("flex min-w-0 flex-col gap-2.5", face !== undefined && "ml-7")}>
+			<section aria-label="Agent question history" className="flex min-w-0 flex-col gap-2.5">
 				{asked.map((question, index) => {
 					const answers = showsAnswers ? givenAnswers(question.fields, content) : [];
 					return (
@@ -122,7 +129,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 									<div className="size-7 shrink-0">
 										<CopyButton text={question.prompt} label="Copy message as markdown" compact />
 									</div>
-									<MessageTimestamp createdAt={activity.createdAt} />
+									<MessageTimestamp createdAt={activity.createdAt} timeOnly />
 								</div>
 							</div>
 							{answers.length > 0 ? (
@@ -214,14 +221,14 @@ function HistoryAnswers({ properties, content, labelled = false }: {
 }
 
 /** The fields the user gave an answer for. */
-function givenAnswers(properties: PropertyEntry[], content?: Record<string, unknown>): PropertyEntry[] {
+export function givenAnswers(properties: PropertyEntry[], content?: Record<string, unknown>): PropertyEntry[] {
 	return properties.filter(([name]) => {
 		const value = content?.[name];
 		return value !== undefined && value !== "" && !(Array.isArray(value) && value.length === 0);
 	});
 }
 
-function answerText(property: Record<string, unknown>, value: unknown): string {
+export function answerText(property: Record<string, unknown>, value: unknown): string {
 	const options = enumOptions(property);
 	function label(value: unknown): string {
 		if (typeof value === "boolean") return value ? "Yes" : "No";
@@ -365,6 +372,7 @@ function URLRequest({
 					</Button>
 				</div>
 				<Button
+					loading={opening} loadingLabel="Opening"
 					type="button"
 					variant="accent"
 					size="sm"
@@ -372,11 +380,7 @@ function URLRequest({
 					disabled={disabled || !parsed}
 					onClick={() => void consent()}
 				>
-					{opening ? (
-						<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-					) : (
-						<ExternalLink aria-hidden="true" className="size-icon-sm" />
-					)}
+					<ExternalLink aria-hidden="true" className="size-icon-sm" />
 					Open {parsed?.hostname ?? "link"}
 				</Button>
 			</DockFooter>
@@ -385,6 +389,7 @@ function URLRequest({
 }
 
 function FormRequest({
+	submitting,
 	activity,
 	harness,
 	disabled,
@@ -392,6 +397,7 @@ function FormRequest({
 }: {
 	activity: ConversationActivity;
 	harness?: string;
+	submitting: boolean;
 	disabled: boolean;
 	onResolve: (action: InputAction, content?: Record<string, unknown>) => Promise<void>;
 }) {
@@ -401,9 +407,17 @@ function FormRequest({
 	const questionGroups = form?.groups;
 	const otherAnswers = useMemo(() => otherAnswerFields(properties), [properties]);
 	const required = useMemo(() => new Set(schema?.required ?? []), [schema?.required]);
-	const [values, setValues] = useState<Record<string, InputValue>>(() => initialValues(properties));
+	// Answers given so far, here or on a bot's question card, come back with the form.
+	const [saved] = useState(() => questionDraft(activity.id));
+	const [values, setValues] = useState<Record<string, InputValue>>(() => ({ ...initialValues(properties), ...(saved?.values as Record<string, InputValue> | undefined) }));
 	const [missing, setMissing] = useState<Set<string>>(new Set());
-	const [activeQuestion, setActiveQuestion] = useState(0);
+	const [activeQuestion, setActiveQuestion] = useState(() => Math.min(saved?.step ?? 0, Math.max((questionGroups?.length ?? 1) - 1, 0)));
+	const opened = useRef({ values, step: activeQuestion });
+	// The card's unsent text is kept only until the dock's own answer changes; then the dock's wins.
+	useEffect(() => {
+		const untouched = values === opened.current.values && activeQuestion === opened.current.step;
+		keepQuestionDraft(activity.id, untouched ? { ...questionDraft(activity.id), values, step: activeQuestion } : { values, step: activeQuestion });
+	}, [activity.id, values, activeQuestion]);
 	const [collapsed, setCollapsed] = useState(false);
 	const visibleProperties = questionGroups?.[activeQuestion] ?? properties;
 	const hasPreviousQuestion = questionGroups !== undefined && activeQuestion > 0;
@@ -634,10 +648,10 @@ function FormRequest({
 						shape="pill"
 						className="min-w-20"
 						disabled={disabled}
+						loading={submitting} loadingLabel="Sending"
+						aria-label={submitting ? "Sending answer" : undefined}
 					>
-						{disabled ? (
-							<Loader2 aria-label="Sending answer" className="size-icon-sm animate-spin" />
-						) : hasNextQuestion ? (
+						{hasNextQuestion ? (
 							"Next"
 						) : (
 							<>
@@ -882,7 +896,7 @@ function propertyLabel([name, property]: PropertyEntry): string {
 	return typeof property.title === "string" && property.title ? property.title : humanize(name);
 }
 
-function enumOptions(property: Record<string, unknown>): Array<{ value: string; label: string; description?: string }> {
+export function enumOptions(property: Record<string, unknown>): Array<{ value: string; label: string; description?: string }> {
 	const source = Array.isArray(property.oneOf)
 		? property.oneOf
 		: property.type === "array" && isRecord(property.items) && Array.isArray(property.items.anyOf)
@@ -916,7 +930,7 @@ const QUESTION_FIELD_SCHEMES: Array<{ pattern: RegExp; promptInTitle: boolean; h
 type QuestionForm = { groups: PropertyEntry[][]; promptInTitle: boolean };
 
 /** A question form shows one question, with its Other field, at a time. */
-function questionForm(properties: PropertyEntry[], harness?: string): QuestionForm | undefined {
+export function questionForm(properties: PropertyEntry[], harness?: string): QuestionForm | undefined {
 	for (const scheme of QUESTION_FIELD_SCHEMES) {
 		if (scheme.harness !== undefined && scheme.harness !== harness) continue;
 		const groups = questionGroups(properties, scheme.pattern);
@@ -926,7 +940,7 @@ function questionForm(properties: PropertyEntry[], harness?: string): QuestionFo
 }
 
 /** The prompt above a question: its description, else a single question's message, else its title. */
-function questionFormPrompt(form: QuestionForm, question: PropertyEntry, message?: string): string {
+export function questionFormPrompt(form: QuestionForm, question: PropertyEntry, message?: string): string {
 	return questionPrompt(question, form.groups.length === 1 && !form.promptInTitle ? message : undefined);
 }
 
@@ -963,7 +977,7 @@ function questionGroups(properties: PropertyEntry[], pattern: RegExp): PropertyE
 const CUSTOM_ANSWER_META_KEY = "_askUserQuestionCustomAnswer";
 
 /** Each marked question mapped to the field that answers it in free text. */
-function otherAnswerFields(properties: PropertyEntry[]): Map<string, string> {
+export function otherAnswerFields(properties: PropertyEntry[]): Map<string, string> {
 	const names = new Set(properties.map(([name]) => name));
 	const fields = new Map<string, string>();
 	for (const [name, property] of properties) {

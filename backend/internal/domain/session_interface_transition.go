@@ -153,6 +153,7 @@ func (t SessionInterfaceTransition) AccountMoveAwaitsTarget() bool {
 // while neither controller is allowed to accept work.
 type SessionInterfaceTransitionMessage struct {
 	SenderSessionID string    `json:"senderSessionId,omitempty"`
+	SenderName      string    `json:"senderName,omitempty"`
 	AuthoredByUser  bool      `json:"authoredByUser,omitempty"`
 	ID              int64     `json:"id"`
 	TransitionID    string    `json:"transitionId"`

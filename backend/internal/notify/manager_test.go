@@ -71,6 +71,7 @@ func (f *fakeStore) resolveMatching(at time.Time, match func(domain.Notification
 			continue
 		}
 		f.rows[i].ResolvedAt = at
+		f.rows[i].Status = domain.NotificationRead
 		out = append(out, f.rows[i])
 	}
 	return out
@@ -376,6 +377,14 @@ func TestManagerResolveClosesSessionNotificationsAndPublishes(t *testing.T) {
 		}
 	default:
 		t.Fatal("expected published resolution")
+	}
+	select {
+	case got := <-ch:
+		if got.Kind != domain.NotificationReadChanged {
+			t.Fatalf("published after resolution = %+v, want read_changed", got)
+		}
+	default:
+		t.Fatal("expected a read_changed event after the resolution")
 	}
 }
 

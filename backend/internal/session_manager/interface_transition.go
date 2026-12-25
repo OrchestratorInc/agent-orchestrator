@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -101,9 +102,9 @@ func (m *Manager) InterfaceTransitionStatus(
 	}
 	target := oppositeSessionMode(rec.Mode)
 	status := InterfaceTransitionStatus{TargetMode: target}
-	if rec.Kind == domain.KindBot && m.isBotSession(rec) {
-		status.ReasonCode = "BOT_CHAT_ONLY"
-		status.Reason = "A bot's home session runs in Chat only. Its workers can switch to Terminal UI."
+	if target == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) {
+		status.ReasonCode = "ORCHESTRATOR_CHAT_ONLY"
+		status.Reason = "An orchestrator runs in Chat only. Its workers can switch to Terminal UI."
 	} else if rec.Kind == domain.KindSubagent {
 		status.ReasonCode = "SUBAGENT_CHAT_ONLY"
 		status.Reason = "A subagent runs in Chat only."
@@ -199,12 +200,14 @@ func (m *Manager) StartInterfaceTransition(
 	if !found {
 		return domain.SessionInterfaceTransition{}, ErrNotFound
 	}
-	// A bot's workers switch like any session; its home session stays a chat.
-	if rec.Kind == domain.KindBot && m.isBotSession(rec) {
-		return domain.SessionInterfaceTransition{}, ErrBotChatOnly
+	if target == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) {
+		return domain.SessionInterfaceTransition{}, ErrOrchestratorChatOnly
 	}
 	if rec.Kind == domain.KindSubagent {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: a subagent runs in Chat only", ErrSubagentInvalid)
+	}
+	if box.Root(rec.Metadata.WorkspacePath) != "" {
+		return domain.SessionInterfaceTransition{}, ports.ErrWalledUnsupported
 	}
 	store, ok := m.store.(interfaceTransitionStore)
 	if !ok {
@@ -1099,10 +1102,7 @@ func (m *Manager) preflightInterfaceTarget(
 		if err != nil {
 			return err
 		}
-		launch, err := m.launchSourceFor(ctx, rec, project)
-		if err != nil {
-			return err
-		}
+		launch := launchSource{env: project.Config.Env}
 		permissions := effectiveAgentConfig(rec.Harness, rec.Kind, project.Config).Permissions
 		if _, err := m.loadHarnessEndpointEnv(rec.Harness, launch.env, envKeysCaseInsensitive); err != nil {
 			return err
@@ -1117,10 +1117,7 @@ func (m *Manager) preflightInterfaceTarget(
 	if err != nil {
 		return err
 	}
-	launch, err := m.launchSourceFor(ctx, rec, project)
-	if err != nil {
-		return err
-	}
+	launch := launchSource{env: project.Config.Env}
 	config := restoredAgentConfig(rec, project.Config)
 	env, err := m.sourceRuntimeEnv(rec, launch, rec.Harness)
 	if err != nil {
@@ -1164,10 +1161,7 @@ func (m *Manager) preflightTerminalLaunch(
 	nativeConversationID string,
 	env map[string]string,
 ) error {
-	launch, err := m.launchSourceFor(ctx, rec, project)
-	if err != nil {
-		return err
-	}
+	launch := launchSource{env: project.Config.Env}
 	systemPrompt, err := m.launchSystemPrompt(ctx, rec, launch, false)
 	if err != nil {
 		return err
@@ -1471,7 +1465,7 @@ func (m *Manager) stopSourceController(ctx context.Context, rec domain.SessionRe
 
 // stopSourceControllerConclusive makes one retry because both shipped runtime
 // teardown and Chat stop are idempotent. A TUI liveness probe can turn a failed
-// tmux command into a conclusive success when the process did in fact exit. Chat
+// stop into a conclusive success when the process did in fact exit. Chat
 // Service retains a controller whose event stream has not stopped, so its retry
 // waits for the same process rather than losing the only handle to it.
 func (m *Manager) stopSourceControllerConclusive(rec domain.SessionRecord) error {
@@ -1798,7 +1792,7 @@ func (m *Manager) deliverTransitionMessages(
 	// error that leaves the message pending in this durable outbox for the next
 	// delivery attempt, so nothing is lost or concatenated.
 	for _, message := range messages {
-		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, InteractionAt: message.CreatedAt}); err != nil {
+		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, SenderName: message.SenderName, InteractionAt: message.CreatedAt}); err != nil {
 			return errors.Errorf("deliver transition %s message %d: %w", transition.ID, message.ID, err)
 		}
 		if err := store.MarkSessionInterfaceTransitionMessageDelivered(ctx, message.ID, m.clock()); err != nil {

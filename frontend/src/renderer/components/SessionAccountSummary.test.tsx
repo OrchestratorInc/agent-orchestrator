@@ -1,10 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
 import { SessionAccountSummary, useSessionAccountSwitch } from "./SessionAccountSummary";
+import { QuickAccountRow } from "./SessionQuickAccount";
 
 const { getMock, putMock, hostsAsked } = vi.hoisted(() => ({ getMock: vi.fn(), putMock: vi.fn(), hostsAsked: [] as Array<string | undefined> }));
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+	...await importOriginal<typeof import("@tanstack/react-router")>(),
+	useNavigate: () => vi.fn(),
+}));
 
 vi.mock("../lib/preview-mode", () => ({ usesPreviewWorkspaceData: false }));
 
@@ -197,6 +204,37 @@ it("follows the binding once it is read again after a move, whatever the host's 
 	await waitFor(() => expect(getMock.mock.calls.filter(([path, options]) =>
 		path === "/api/v1/agents/accounts/sessions/{sessionId}" && sessionIdOf(options) === "s-clock").length).toBeGreaterThanOrEqual(2));
 	await waitFor(() => expect(result.current.choice?.value).toBe("acct-a"));
+
+	await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+	unmount();
+	queryClient.clear();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+});
+
+it("keeps the card's account row for a bound account that is no longer listed, and moves the session off it", async () => {
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [
+			{ id: "acct-b", provider: "claude", email: "b@example.com", signedIn: true },
+		] }
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { claude: "acct-removed" }
+		: {} }));
+	putMock.mockReset();
+	putMock.mockResolvedValue({ data: { ok: true, sessionId: "s-gone" } });
+	const user = userEvent.setup();
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { unmount } = render(<QueryClientProvider client={queryClient}>
+		<QuickAccountRow session={session("s-gone")} />
+	</QueryClientProvider>);
+
+	const row = await screen.findByTestId("quick-details-account-row");
+	expect(row.textContent).toContain("Account unavailable");
+	expect(row.getAttribute("aria-label")).toBe("Account: Account unavailable");
+	await user.click(row);
+	const [option] = await screen.findAllByTestId("quick-details-account-option");
+	expect(option?.getAttribute("aria-checked")).toBe("false");
+	expect(option?.hasAttribute("data-disabled")).toBe(false);
+	await user.click(option!);
+	await waitFor(() => expect(putMock).toHaveBeenCalledWith("/api/v1/agents/accounts/sessions/{sessionId}", expect.objectContaining({ body: { accountId: "acct-b" } })));
 
 	await waitFor(() => expect(queryClient.isFetching()).toBe(0));
 	unmount();

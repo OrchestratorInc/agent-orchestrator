@@ -11,18 +11,13 @@ import (
 	"strings"
 )
 
-// EnvBotID names the bot a bot session belongs to. Only bot sessions have it.
-const EnvBotID = "AO_BOT_ID"
-
 // SessionVars are exported by Orchestrator, or by the calling coding agent, into the shell
 // of an agent session, a reviewer, a side chat, or a session terminal tab.
 var SessionVars = []string{
 	"AO_SESSION_ID",
 	"AO_PROJECT_ID",
-	EnvBotID,
 	"AO_ISSUE_ID",
 	"AO_RUNTIME_LAUNCH_ID",
-	"AO_SUPERVISED_PROCESS",
 	"AO_DATA_DIR",
 	"AO_PERMISSION_MODE",
 	"AO_RUN_FILE",
@@ -34,8 +29,6 @@ var SessionVars = []string{
 	"AO_BROWSER_RUNTIME_TOKEN_STDIN",
 	"AO_BROWSER_RUNTIME_ADDRESS",
 	"AO_BROWSER_STREAM_ADDRESS",
-	"AO_TMUX_BINARY",
-	"AO_TMUX_SOCKET_NAME",
 	"AO_PATH_PIN",
 	"AO_OWNER",
 	"AO_APP_RUN_ID",
@@ -123,7 +116,7 @@ var callerUserSettings = map[string]bool{
 // daemonConfigVars are session variables that are also the daemon's own
 // configuration: they pick the data dir, run file and port the daemon serves,
 // a self-hosted host's agent browser and wake helper, or the machine paths of
-// the bundled tmux, ACP runtime and cloudflared. ScrubForDaemon keeps them, so
+// the ACP runtime and cloudflared. ScrubForDaemon keeps them, so
 // `ao serve` still targets the daemon the caller configured and finds the same
 // tools; none of them identifies a session.
 var daemonConfigVars = map[string]bool{
@@ -133,7 +126,6 @@ var daemonConfigVars = map[string]bool{
 	"AO_AGENT_BROWSER_URL":   true,
 	"AO_AGENT_BROWSER_TOKEN": true,
 	"AO_WAKE_HELPER":         true,
-	"AO_TMUX_BINARY":         true,
 	"AO_ACP_RUNTIME_DIR":     true,
 	"AO_CLOUDFLARED_PATH":    true,
 }

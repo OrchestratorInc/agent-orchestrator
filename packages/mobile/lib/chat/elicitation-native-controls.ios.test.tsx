@@ -15,7 +15,7 @@ vi.mock("@expo/ui/swift-ui", () => ({
 // Each modifier records its name and arguments, so a test can read what a view was given.
 vi.mock("@expo/ui/swift-ui/modifiers", () => ({
 	...Object.fromEntries([
-		"accessibilityAddTraits", "accessibilityHidden", "buttonStyle", "contentShape", "controlSize", "disabled", "fixedSize", "font", "foregroundStyle", "frame",
+		"accessibilityAddTraits", "accessibilityHidden", "buttonStyle", "contentShape", "controlSize", "disabled", "fixedSize", "font", "foregroundStyle", "frame", "labelsHidden",
 		"lineLimit", "minimumScaleFactor", "multilineTextAlignment", "padding", "textFieldStyle", "tint",
 	].map((name) => [name, (...args: unknown[]) => ({ [name]: args })])),
 	shapes: { rectangle: () => ({ shape: "rectangle" }) },

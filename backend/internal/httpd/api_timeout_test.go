@@ -139,7 +139,7 @@ type timeoutProbeSessionMover struct {
 	budget chan time.Duration
 }
 
-func (m *timeoutProbeSessionMover) MoveTargets(ctx context.Context, _, _ string) ([]sessionsvc.MoveTarget, error) {
+func (m *timeoutProbeSessionMover) MoveTargets(ctx context.Context, _ []string, _ string) ([]sessionsvc.MoveTarget, error) {
 	m.budget <- remainingRequestBudget(ctx)
 	return nil, nil
 }
@@ -683,8 +683,6 @@ func (d *timeoutProbeDevices) PressButton(ctx context.Context, _ domain.SessionI
 func (d *timeoutProbeDevices) Lease(domain.SessionID, ports.DevicePlatform) (devices.Lease, bool) {
 	return devices.Lease{}, false
 }
-
-func (d *timeoutProbeDevices) SetAvailable(bool) {}
 
 func (d *timeoutProbeDevices) Status(ctx context.Context) devices.Status {
 	d.probe(ctx)

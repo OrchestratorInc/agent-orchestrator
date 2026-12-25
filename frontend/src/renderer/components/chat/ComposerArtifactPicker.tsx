@@ -413,7 +413,7 @@ function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }:
 							return (
 								<div key={virtual.key} data-index={virtual.index} ref={virtualizer.measureElement} className="absolute inset-x-0" style={{ transform: `translateY(${virtual.start}px)` }}>
 									{entry.kind === "heading" ? (
-										<p className="px-2 pt-2 pb-1 text-caption tracking-wide text-passive">{t(BUCKET_LABEL[entry.bucket])}</p>
+										<p className="px-2 pt-2 pb-1 text-caption text-muted-foreground">{t(BUCKET_LABEL[entry.bucket])}</p>
 									) : (
 										<BrowseRow
 											id={`artifact-browse-${virtual.index}`}
@@ -486,6 +486,30 @@ const BrowseRow = memo(function BrowseRow({ id, item, query, active, checked, so
 		</div>
 	);
 });
+
+/**
+ * Hands artifacts dragged onto the chat to `onAdd` with this window's reader,
+ * once the Cloud connection a Cloud artifact is read through has settled.
+ * Mounted only while a drop waits, so a chat that never takes one never sets
+ * up the reader.
+ */
+export function ComposerArtifactDrop({ rows, onAdd }: { rows: readonly ArtifactRow[]; onAdd: AddArtifacts }) {
+	const { loading } = useCloudCp();
+	const read = useArtifactFileReader();
+	const onAddRef = useRef(onAdd);
+	onAddRef.current = onAdd;
+	// A row goes to onAdd once, however often the reader changes before the composer lets it go.
+	const handed = useRef(new WeakSet<ArtifactRow>());
+	useEffect(() => {
+		// Only a Cloud artifact is read through the Cloud session; any other goes at once,
+		// even while that session is still being looked up.
+		const waiting = rows.filter((row) => !handed.current.has(row) && !(loading && row.cloud));
+		if (waiting.length === 0) return;
+		for (const row of waiting) handed.current.add(row);
+		onAddRef.current(waiting, read);
+	}, [loading, rows, read]);
+	return null;
+}
 
 /** What the composer's `@` menu calls to attach an artifact it listed. */
 export type ComposerArtifactSourceHandle = { attach: (key: string, add: AddArtifacts) => void };

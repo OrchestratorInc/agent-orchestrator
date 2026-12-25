@@ -85,19 +85,26 @@ export function preloadStripOrder(): void {
 	void loadSaved();
 }
 
+export function useStripOrderLoaded(): boolean {
+	const [, setVersion] = useState(0);
+	const rendered = loaded;
+	useEffect(() => {
+		const listener = () => setVersion((version) => version + 1);
+		listeners.add(listener);
+		void loadSaved();
+		if (loaded !== rendered) listener();
+		return () => { listeners.delete(listener); };
+	}, [rendered]);
+	return loaded;
+}
+
 /**
  * The strip's order, and a way to save a new one from a drag. `loaded` is
  * false until the saved order is read: drawn before, the squares would take
  * the default order and then move.
  */
 export function useStripOrder(items: readonly StripOrderItem[]): { keys: string[]; loaded: boolean; save: (keys: readonly string[]) => void } {
-	const [, setVersion] = useState(0);
-	useEffect(() => {
-		const listener = () => setVersion((version) => version + 1);
-		listeners.add(listener);
-		void loadSaved();
-		return () => { listeners.delete(listener); };
-	}, []);
+	useStripOrderLoaded();
 	const save = useCallback((keys: readonly string[]) => {
 		saved = mergeStripOrder(keys, saved);
 		void AsyncStorage.setItem(ORDER_KEY, JSON.stringify(saved)).catch(() => {});

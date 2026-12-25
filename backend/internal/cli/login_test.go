@@ -692,8 +692,8 @@ func TestHostFlagIsRefusedWithAnAgentToken(t *testing.T) {
 }
 
 func TestHostFlagKeepsFollowUpHintsOnThatMachine(t *testing.T) {
-	got := (&commandContext{host: "build", hostID: "h_b"}).onHost("run `ao task start s-1` then `ao send --session s-1`; pick one from `ao agent ls`")
-	if want := "run `ao task start s-1 --host h_b` then `ao send --session s-1 --host h_b`; pick one from `ao agent ls` on that machine"; got != want {
+	got := (&commandContext{host: "build", hostID: "h_b"}).onHost("run `ao task start s-1` then `ao send --session s-1`; pick one from `ao agent ls`; check `ao doctor`")
+	if want := "run `ao task start s-1 --host h_b` then `ao send --session s-1 --host h_b`; pick one from `ao agent ls --host h_b`; check `ao doctor` on that machine"; got != want {
 		t.Fatalf("hint = %q, want %q", got, want)
 	}
 }

@@ -131,6 +131,32 @@ var (
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
 )
 
+// ErrOnlyOpenCode2 means OpenCode 1 was asked for and only OpenCode 2 is installed.
+var ErrOnlyOpenCode2 = errors.New("only OpenCode 2 is installed")
+
+// OpenCodeHistoryError means an OpenCode 1 session still runs on OpenCode 1.
+// Its text is shown to people.
+type OpenCodeHistoryError string
+
+func (e OpenCodeHistoryError) Error() string { return string(e) }
+
+const (
+	// ErrOpenCodeHistoryNotMoved can be retried.
+	ErrOpenCodeHistoryNotMoved OpenCodeHistoryError = "Orchestrator could not bring this OpenCode 1 chat over to OpenCode 2. The chat was not changed. Try again, or install OpenCode 1 to open it there"
+	// ErrOpenCodeHistoryGone means the OpenCode 1 store no longer holds the session.
+	ErrOpenCodeHistoryGone OpenCodeHistoryError = "This chat's OpenCode 1 history is no longer on this computer, so OpenCode 2 cannot open it. The chat was not changed"
+)
+
+// ErrChatLaunchChanged accompanies ErrChatHostNotRunning when AO stopped the
+// provider itself because the launch it needs changed (an Orchestrator V2
+// orchestrator's fixed permissions): the session should start again rather than
+// wait for the user to resume it.
+var ErrChatLaunchChanged = errors.New("chat provider launch changed")
+
+// ErrChatRuntimeSettingUnsupported means a live turn-setting change cannot be
+// applied to the running provider session and requires restarting Chat.
+var ErrChatRuntimeSettingUnsupported = errors.New("chat runtime setting change is unsupported")
+
 // ChatHistoryMismatchDimension identifies the exact durable checkpoint fact a
 // provider replay has not reached. Callers may offer provider-history recovery
 // only when every dimension is legacy hook text; trusted text and AO high-water
@@ -211,13 +237,16 @@ const (
 	ChatCapabilityStreaming ChatCapability = "streaming"
 	ChatCapabilityTools     ChatCapability = "tools"
 	ChatCapabilityApprovals ChatCapability = "approvals"
-	ChatCapabilityInterrupt ChatCapability = "interrupt"
-	ChatCapabilitySteer     ChatCapability = "steer"
-	ChatCapabilityResume    ChatCapability = "resume"
-	ChatCapabilityHistory   ChatCapability = "history"
-	ChatCapabilityUsage     ChatCapability = "usage"
-	ChatCapabilityDiffs     ChatCapability = "diffs"
-	ChatCapabilityPlans     ChatCapability = "plans"
+	// ChatCapabilityAutoApproves means the provider approves its own actions in
+	// auto mode, so an auto session needs no AO approval channel.
+	ChatCapabilityAutoApproves ChatCapability = "auto_approves"
+	ChatCapabilityInterrupt    ChatCapability = "interrupt"
+	ChatCapabilitySteer        ChatCapability = "steer"
+	ChatCapabilityResume       ChatCapability = "resume"
+	ChatCapabilityHistory      ChatCapability = "history"
+	ChatCapabilityUsage        ChatCapability = "usage"
+	ChatCapabilityDiffs        ChatCapability = "diffs"
+	ChatCapabilityPlans        ChatCapability = "plans"
 	// ChatCapabilityPlanMode is a plan mode AO switches per turn, for a
 	// provider that does not offer one as a session setting of its own.
 	ChatCapabilityPlanMode ChatCapability = "plan_mode"
@@ -311,10 +340,14 @@ func MissingProductionCapabilities(caps ChatCapabilities) []ChatCapability {
 
 // MissingCapabilitiesForPermissions applies the production floor for a
 // specific session permission mode. An explicit bypass-permissions choice does
-// not require an approval channel because the user has opted out of approvals.
+// not require an approval channel because the user has opted out of approvals,
+// nor does auto on a provider that approves its own actions in that mode.
 func MissingCapabilitiesForPermissions(caps ChatCapabilities, permissions PermissionMode) []ChatCapability {
 	missing := MissingProductionCapabilities(caps)
-	if NormalizePermissionMode(permissions) != PermissionModeBypassPermissions {
+	mode := NormalizePermissionMode(permissions)
+	approvalFree := mode == PermissionModeBypassPermissions ||
+		(mode == PermissionModeAuto && caps.Has(ChatCapabilityAutoApproves))
+	if !approvalFree {
 		return missing
 	}
 	out := missing[:0]
@@ -374,6 +407,13 @@ type ChatStartConfig struct {
 	// ReadOnly requires a provider-enforced sandbox that cannot modify the
 	// workspace. It is used for review-owned conversations.
 	ReadOnly bool
+	// NoFileEdits keeps a session from changing a repo or its workspace, or
+	// publishing. Orchestrator V2 sets it for its orchestrators, which leave that
+	// to workers. Claude denies its edit tools in the workspace; Codex runs in its
+	// read-only sandbox; ACP agents run ask-first. Each call then reaches AO, which
+	// refuses those (localshell.Policy) and runs the rest under the user's mode,
+	// without asking. A driver that can do none of these refuses the start.
+	NoFileEdits bool
 	// DisableNetwork requests tool network isolation for read-only background
 	// conversations. Supporting drivers must not inherit reviewer network access.
 	DisableNetwork bool
@@ -430,6 +470,8 @@ type ChatResumeConfig struct {
 	Effort      string
 	Permissions PermissionMode
 	ReadOnly    bool
+	// See ChatStartConfig.NoFileEdits.
+	NoFileEdits bool
 	// SystemPrompt is recomputed by the session manager on restore and reapplied
 	// to the provider process. It is not persisted in the conversation transcript.
 	SystemPrompt string
@@ -446,6 +488,7 @@ type ChatResumeConfig struct {
 	MCPServers     []ChatMCPServerConfig
 	// See ChatStartConfig.PromptSuggestions.
 	PromptSuggestions bool
+	RequireHistory    bool
 }
 
 // ChatMCPServerConfig is the provider-neutral session-setup shape for a tool
@@ -526,6 +569,10 @@ type ChatUserMessage struct {
 	// SpawnOpeningPrompt excludes the task brief delivered during session creation
 	// from direct Chat message usage, regardless of who requested the spawn.
 	SpawnOpeningPrompt bool
+	// AgentNote travels to the agent with the message, hidden from the chat.
+	AgentNote string
+	// MentionedProjectIDs is part of the request's identity, so a retry cannot change who it is shared with.
+	MentionedProjectIDs []domain.ProjectID
 	// SenderSessionID identifies the AO session that authored an automation steer.
 	// It is presentation metadata only and is never sent to the provider.
 	SenderSessionID string
@@ -561,10 +608,21 @@ type ChatUserMessage struct {
 	// Continuation marks the user's one-click "continue" after stopping a turn,
 	// so the timeline can show a marker instead of a message bubble.
 	Continuation bool
+	// ContinueTurnID optionally targets an explicit interrupted turn to continue
+	// ahead of any preserved queued messages during switch-and-continue.
+	ContinueTurnID string `json:"-"`
 	// QueuedProviderSwitch is the switch this message waits for in the queue: it
 	// was sent to another agent while the current one was working. It is internal,
 	// never supplied by a client.
 	QueuedProviderSwitch string
+}
+
+// PromptSender is who wrote a session's opening prompt: another session's agent, an
+// automation run, or the user when it is empty.
+type PromptSender struct {
+	SessionID       domain.SessionID
+	AutomationRunID domain.AutomationRunID
+	AutomationName  string
 }
 
 // MessageDeliveryOptions describes facts about the message independent of the
@@ -577,6 +635,32 @@ type MessageDeliveryOptions struct {
 	SenderName      string
 	AuthoredByUser  bool
 }
+
+// MessageDeliveryState is what AO knows about a message it accepted for a
+// session, at the moment the send returns. Each value names the fact AO holds;
+// none of them means the agent acted on the message.
+type MessageDeliveryState string
+
+const (
+	// MessageDeliverySeenActive means a terminal agent was seen taking up this
+	// message: confirmation ran and the agent's prompt-submit hook recorded
+	// the coordination checkpoint naming this delivery's id. Session activity
+	// and the shared latest-prompt time never reach it, since another send can
+	// explain both, so a user-authored send reports at most accepted. Only
+	// harnesses that report both prompt-submit and blocked signals run
+	// confirmation.
+	MessageDeliverySeenActive MessageDeliveryState = "seen_active"
+	// MessageDeliveryDispatched means a Chat session started a new turn with the
+	// message. Some providers take the turn asynchronously and can still refuse
+	// it, so this does not say the provider has it.
+	MessageDeliveryDispatched MessageDeliveryState = "dispatched"
+	// MessageDeliveryQueued means AO holds the message durably behind a running
+	// turn, a sleeping session, or an interface handoff. Delivery is not confirmed.
+	MessageDeliveryQueued MessageDeliveryState = "queued"
+	// MessageDeliveryAccepted means AO wrote or recorded the message but has no
+	// signal that the agent took it up.
+	MessageDeliveryAccepted MessageDeliveryState = "accepted"
+)
 
 // ChatTurnSettings are the per-turn choices a provider accepts alongside the
 // message text.
@@ -598,6 +682,8 @@ type ChatTurnSettings struct {
 	Fast bool
 	// Plan asks the provider to plan the work rather than carry it out.
 	Plan bool
+	// ApprovalRevision orders this snapshot against live SetApprovalMode updates.
+	ApprovalRevision uint64
 }
 
 // IsZero reports whether nothing was chosen, so a dispatch can omit the fields
@@ -643,6 +729,19 @@ type ChatModelVariantResolver interface {
 	ModelVariantBase(model string) (base string, ok bool)
 }
 
+// ChatModelSwitchValidator is implemented by drivers that check whether the
+// current conversation can safely switch to a target model before stopping
+// active work.
+type ChatModelSwitchValidator interface {
+	ValidateModelSwitch(ctx context.Context, model string) error
+}
+
+// ChatTurnIdleWaiter is implemented by drivers whose active turn may still be
+// unwinding briefly after Interrupt returns ErrChatNoActiveTurn.
+type ChatTurnIdleWaiter interface {
+	WaitTurnIdle(ctx context.Context) error
+}
+
 // ChatConfigOptionType is the interaction an advertised provider setting needs.
 // ACP currently standardizes selects and is incubating booleans; keeping both in
 // AO's vocabulary prevents protocol DTOs from leaking out of the adapter.
@@ -666,12 +765,13 @@ type ChatConfigOptionValue struct {
 // agent's organization without making grouped menus a protocol concern above
 // the adapter.
 type ChatConfigOptionChoice struct {
-	PermissionMode PermissionMode
-	Value          string
-	Name           string
-	Description    string
-	Group          string
-	GroupName      string
+	PermissionMode    PermissionMode
+	Value             string
+	Name              string
+	Description       string
+	Group             string
+	GroupName         string
+	UnavailableReason string
 }
 
 // ChatConfigOption is one live provider-owned session control.
@@ -806,6 +906,8 @@ type ChatMCPServer struct {
 	Status        string
 	Error         string
 	FailureReason string
+	// Origin is a remote server's scheme and host, when the provider reports it.
+	Origin string
 }
 
 // ChatMCPReloadResult distinguishes a complete post-reload inventory from a
@@ -1123,6 +1225,41 @@ type ChatInputRequest struct {
 type ChatInputResponder interface {
 	ResolveInput(ctx context.Context, requestID string, response ChatInputResponse) error
 }
+
+// ChatInputAnswerMessage is what ResolveInput returns for a question the agent
+// asked without waiting. The caller reports whether the message was sent or queued.
+type ChatInputAnswerMessage struct {
+	Text       string
+	Attempt    int
+	FinishSend func(error)
+}
+
+func (m *ChatInputAnswerMessage) Error() string {
+	return "the answer goes to the agent as the next message"
+}
+
+// ChatInputAnswerPrefix starts the client message ID of an answer sent as the
+// user's next message.
+const ChatInputAnswerPrefix = "input-answer:"
+
+// UserMessage is the answer as the user's next message, once per submission.
+func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
+	id := ChatInputAnswerPrefix + requestID
+	if m.Attempt > 0 {
+		id = fmt.Sprintf("%sretry:%d:%s", ChatInputAnswerPrefix, m.Attempt, requestID)
+	}
+	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: id}
+}
+
+// ErrChatReplyUndelivered means the answer was committed locally but the
+// provider transport refused the write. The saved answer must still be kept in
+// history, and the caller is told the delivery failed.
+var ErrChatReplyUndelivered = errors.New("chat reply was not delivered to the provider")
+
+// ErrChatReplyUnconfirmed means the answer was committed locally and the caller
+// stopped waiting before the transport reported the write outcome. Delivery may
+// still have succeeded; the saved answer must be kept either way.
+var ErrChatReplyUnconfirmed = errors.New("chat reply delivery was not confirmed")
 
 // ChatEventKind discriminates ChatEvent. These are provider-neutral: a driver
 // translates its native notifications into this set and drops what has no
@@ -1458,6 +1595,19 @@ type ChatProviderPreserver interface {
 	PreservesProviderOnClose() bool
 }
 
+// ChatTurnSettingsValidator is optionally implemented by a live conversation
+// that checks per-turn setting changes against the running provider process
+// before AO persists them.
+type ChatTurnSettingsValidator interface {
+	ValidateTurnSettings(settings ChatTurnSettings) error
+}
+
+// ChatApprovalModeSetter is optionally implemented by a live conversation so an
+// approval-mode change saved mid-turn takes effect before the next permission request.
+type ChatApprovalModeSetter interface {
+	SetApprovalMode(mode PermissionMode, revision uint64)
+}
+
 // ChatProviderTerminator is optionally implemented when explicit session
 // destruction must do more than detach the controller.
 type ChatProviderTerminator interface {
@@ -1471,6 +1621,12 @@ type ChatProviderHibernator interface {
 	// An error must leave the provider running.
 	CanHibernate(ctx context.Context) (bool, error)
 	Hibernate() error
+}
+
+// ChatEndpointRefresher reports a live-reconnected provider holding a stale
+// daemon endpoint that should be replaced once CanHibernate allows it.
+type ChatEndpointRefresher interface {
+	NeedsEndpointRefresh() bool
 }
 
 // ChatLiveReconnector identifies attachment to the same initialized provider
@@ -1519,4 +1675,37 @@ type ChatDriverRegistry interface {
 	// SupportsChat reports whether a harness has a Chat driver registered at
 	// all, without probing the local install.
 	SupportsChat(harness domain.AgentHarness) bool
+}
+
+// ErrChatAgentUpdateRequired means the installed agent is older than the
+// first release AO's Chat supports. See ChatAgentVersionError.
+var ErrChatAgentUpdateRequired = errors.New("agent update required for chat")
+
+// ChatAgentVersionError reports an installed agent older than the first
+// release AO's Chat supports. It is also ErrChatDriverIncompatible, so callers
+// that only know that sentinel keep treating it as an incompatible driver.
+type ChatAgentVersionError struct {
+	Harness domain.AgentHarness
+	// Product names what must be updated, such as "GitHub Copilot CLI".
+	Product   string
+	Installed string
+	Minimum   string
+	// UpdateCommand is set when the agent's own update does not fix it, such
+	// as a separately installed ACP adapter.
+	UpdateCommand string
+}
+
+func (e *ChatAgentVersionError) Error() string {
+	message := fmt.Sprintf("%s %s is too old for Chat. Update %s to version %s or newer", e.Product, e.Installed, e.Product, e.Minimum)
+	if e.Installed == "" {
+		message = fmt.Sprintf("this %s is too old for Chat. Update %s to version %s or newer", e.Product, e.Product, e.Minimum)
+	}
+	if e.UpdateCommand != "" {
+		message += " with `" + e.UpdateCommand + "`"
+	}
+	return message
+}
+
+func (e *ChatAgentVersionError) Unwrap() []error {
+	return []error{ErrChatAgentUpdateRequired, ErrChatDriverIncompatible}
 }

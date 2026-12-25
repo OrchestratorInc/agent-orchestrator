@@ -18,6 +18,8 @@ export type SpawnComposerOption = {
 	sectionBreakBefore?: boolean;
 	/** The name where the whole label has no room, such as a control's face. */
 	shortLabel?: string;
+	/** A second line under the label in its menu, such as Cloud's "1 hour free". */
+	detail?: string;
 };
 
 /**
@@ -114,7 +116,7 @@ export type SpawnComposerControlsProps = {
 	placeholder: string;
 	/** The picked files, shown above the composer as the chat shows its own. */
 	attachments: ReactNode;
-	onSpawn: () => void;
+	onSpawn: (prompt: string) => void;
 	busy: boolean;
 	disabled: boolean;
 };

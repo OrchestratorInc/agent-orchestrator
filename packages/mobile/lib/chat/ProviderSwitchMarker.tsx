@@ -4,7 +4,7 @@ import { AgentLogo } from "../AgentLogo";
 import { getAgentModels, type AgentModelInfo } from "../api";
 import { machineIdentity, type ServerConfig } from "../config";
 import { Feather } from "../icons";
-import { useApp } from "../store";
+import { useAppSelector, useAppSnapshot } from "../store";
 import { useBreathing } from "../ui";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -90,16 +90,17 @@ function recordedModels(cfg: ServerConfig, harness: string): Promise<readonly Ag
 }
 
 function useRecordedModels(harness: string, wanted: boolean): readonly { id: string; label: string }[] {
-	const { config } = useApp();
+	const config = useAppSelector((state) => state.config);
+	const getAppState = useAppSnapshot();
 	const source = useContext(SwitchModelSourceContext);
 	const [models, setModels] = useState<readonly { id: string; label: string }[]>([]);
 	useEffect(() => {
-		if (!wanted || !harness || (!source && !config)) return;
+		if (!wanted || !harness || (!source && (!config || getAppState().config !== config))) return;
 		let cancelled = false;
 		const read = source ? source(harness) : recordedModels(config!, harness);
 		read.then((next) => { if (!cancelled) setModels(next); }, () => {});
 		return () => { cancelled = true; };
-	}, [config, harness, source, wanted]);
+	}, [config, getAppState, harness, source, wanted]);
 	return models;
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cloudAgentsOffered, cloudPlanBlock, cloudPlanView, cloudSessionBilled, formatPlanHours, freePlanSummary, PLAN_DESKTOP_NOTE, planBlocksCloudSetup, planRefusalTitle } from "./plan";
+import { cloudAgentsOffered, cloudPlanBlock, cloudPlanView, cloudSessionBilled, FREE_HOUR_BLOCK_MESSAGE, FREE_HOUR_PAUSED_BODY, FREE_HOUR_SHEET_BODY, FREE_HOUR_USED_CODE, FREE_HOUR_USED_MESSAGE, FREE_HOUR_USED_NOTE, formatPlanHours, freeHourFromSummary, freeHourOffer, freeHourPitch, freeHourRunning, freeHourShortLabel, freeHourTotalLabel, freeHourUsed, freePlanSummary, PLAN_DESKTOP_NOTE, planBlocksCloudSetup, planRefusalTitle } from "./plan";
 import type { CloudBillingSummary } from "./types";
 
 const NOW = Date.parse("2026-11-11T10:00:00Z");
@@ -37,7 +37,17 @@ describe("cloudPlanView", () => {
 			{ key: "week", label: "This week", value: "12 of 40 h", fraction: 0.3, severity: "normal", detail: expect.stringMatching(/^Resets /) },
 		]);
 		expect(view.running).toEqual({ value: "2 of 3", full: false });
-		expect(view.total).toEqual({ value: "4 of 10", full: false });
+	});
+
+	it("drops the usage window that is no limit of its own", () => {
+		const scale = cloudPlanView({
+			...paid, plan: "scale",
+			limits: { ...limits, plan: "scale", maxActiveSandboxes: 10000, maxRunningSandboxes: 1000 },
+			usage: { ...usage, windowLimitMinutes: 24000, weeklyLimitMinutes: 24000, activeWorkers: 9999 },
+		}, NOW);
+		if (scale.kind !== "paid") throw new Error("paid");
+		expect(scale.meters.map((meter) => meter.key)).toEqual(["week"]);
+		expect(scale.running).toEqual({ value: "2 of 1000", full: false });
 	});
 
 	it("warns from 80% and goes red when a limit is reached, as the desktop does", () => {
@@ -47,7 +57,6 @@ describe("cloudPlanView", () => {
 		expect(near.meters[0]).toMatchObject({ severity: "warn", value: "4.2 of 5 h" });
 		expect(full.meters[1]).toMatchObject({ severity: "critical", fraction: 1 });
 		expect(full.running).toMatchObject({ value: "3 of 3", full: true });
-		expect(full.total).toMatchObject({ value: "10 of 10", full: true });
 	});
 
 	it("says beside the name when a payment failed, a plan is set to end, or a trial runs", () => {
@@ -187,5 +196,86 @@ describe("plan copy", () => {
 		expect(planRefusalTitle("ORCHESTRATOR_SLOTS_FULL")).toBe("Orchestrator already running");
 		expect(planRefusalTitle("SESSION_LIMIT_REACHED")).toBe("Session limit reached");
 		expect(planRefusalTitle(undefined)).toBe("Your plan");
+	});
+});
+
+// The free first hour: a new person's Free organization runs cloud agents on
+// Starter's limits until its minutes are used, as the desktop's cloud-free.ts reads it.
+describe("the free first hour", () => {
+	const hour = { enabled: true, eligible: true, minutesTotal: 60, minutesUsed: 0, minutesLeft: 60, exhausted: false, idlePauseMinutes: 10 };
+	const fresh: CloudBillingSummary = { ...free, freeCloud: hour };
+	const partly: CloudBillingSummary = { ...free, freeCloud: { ...hour, minutesUsed: 19, minutesLeft: 41 } };
+	const used: CloudBillingSummary = { ...free, freeCloud: { ...hour, minutesUsed: 60, minutesLeft: 0, exhausted: true } };
+	const usedElsewhere: CloudBillingSummary = { ...free, freeCloud: { ...hour, eligible: false } };
+	const off: CloudBillingSummary = { ...free, freeCloud: { ...hour, enabled: false } };
+
+	it("reads the allowance field by field, and nothing from a malformed one", () => {
+		expect(freeHourFromSummary(fresh)).toEqual(hour);
+		expect(freeHourFromSummary(free)).toBeUndefined();
+		expect(freeHourFromSummary({ freeCloud: { ...hour, minutesLeft: "60" } as never })).toBeUndefined();
+		expect(freeHourFromSummary({ freeCloud: { ...hour, eligible: undefined } as never })).toBeUndefined();
+	});
+
+	it("runs only for a Free organization that can still use it", () => {
+		expect(freeHourRunning(fresh)).toEqual(hour);
+		expect(freeHourRunning(partly)?.minutesLeft).toBe(41);
+		for (const summary of [used, usedElsewhere, off, free, { ...paid, freeCloud: hour }, { ...fresh, billingMode: "contract" as const }]) {
+			expect(freeHourRunning(summary)).toBeUndefined();
+		}
+	});
+
+	it("shows the hour's minutes as the plan, and offers cloud agents while it runs", () => {
+		const view = cloudPlanView(partly, NOW);
+		expect(view).toMatchObject({ kind: "freeHour", minutesLeft: 41, minutesTotal: 60, meter: { key: "freeHour", label: "Free hour", value: "41 min left", severity: "normal" } });
+		expect(cloudPlanView({ ...free, freeCloud: { ...hour, minutesUsed: 50, minutesLeft: 10 } }, NOW)).toMatchObject({ meter: { severity: "warn" } });
+		expect(cloudAgentsOffered({ status: "ready", summary: fresh })).toBe(true);
+		expect(cloudPlanBlock(fresh, NOW)).toBeUndefined();
+	});
+
+	it("still holds a task to the hour's usage windows when it is sent them", () => {
+		const spent = { ...partly, usage: { ...usage, windowUsedMinutes: 300 } };
+		expect(cloudPlanBlock(spent, NOW)).toMatchObject({ reason: "window" });
+		expect(planBlocksCloudSetup(cloudPlanBlock(spent, NOW))).toBe(false);
+	});
+
+	it("says the hour is used, and that the work is kept, once it runs out", () => {
+		expect(freeHourUsed(used)).toBe(true);
+		expect(cloudPlanView(used, NOW)).toEqual({ kind: "free", freeHourUsed: true });
+		expect(cloudAgentsOffered({ status: "ready", summary: used })).toBe(false);
+		const block = cloudPlanBlock(used, NOW);
+		expect(block).toEqual({ reason: "freeHourUsed", message: FREE_HOUR_BLOCK_MESSAGE });
+		expect(FREE_HOUR_BLOCK_MESSAGE).toContain(PLAN_DESKTOP_NOTE);
+		expect(planBlocksCloudSetup(block)).toBe(true);
+		expect(FREE_HOUR_USED_MESSAGE).toMatch(/saved/);
+		// Each fits the two lines it is shown in, and none asks to buy.
+		for (const copy of [FREE_HOUR_USED_MESSAGE, FREE_HOUR_BLOCK_MESSAGE, FREE_HOUR_SHEET_BODY, FREE_HOUR_PAUSED_BODY, FREE_HOUR_USED_NOTE]) {
+			expect(copy.length).toBeLessThanOrEqual(110);
+			expect(copy).not.toMatch(/trial|upgrade|buy|price|\$/i);
+		}
+		expect(planRefusalTitle(FREE_HOUR_USED_CODE)).toBe("Your free hour is used");
+	});
+
+	it("is plain Free when the person used the hour elsewhere or none is configured", () => {
+		expect(freeHourUsed(usedElsewhere)).toBe(false);
+		expect(cloudPlanView(usedElsewhere, NOW)).toEqual({ kind: "free" });
+		expect(cloudPlanBlock(usedElsewhere, NOW)?.reason).toBe("plan");
+		expect(cloudPlanBlock(off, NOW)?.reason).toBe("plan");
+	});
+
+	it("offers the hour where Cloud is chosen: its length first, then what is left", () => {
+		expect(freeHourOffer(fresh)).toBe("1 hour free");
+		expect(freeHourOffer(partly)).toBe("Free hour · 41 min left");
+		expect(freeHourOffer(used)).toBeUndefined();
+		expect(freeHourOffer(paid)).toBeUndefined();
+		expect(freeHourTotalLabel(120)).toBe("2 hours free");
+		expect(freeHourTotalLabel(90)).toBe("90 min free");
+		expect(freeHourShortLabel(41)).toBe("41 free min left");
+	});
+
+	it("pitches the hour where a new person starts, only before any of it is used", () => {
+		expect(freeHourPitch(fresh)).toBe("Your first hour in Orchestrator Cloud is free.");
+		expect(freeHourPitch({ ...free, freeCloud: { ...hour, minutesTotal: 90, minutesLeft: 90 } })).toBe("Your first 90 minutes in Orchestrator Cloud are free.");
+		expect(freeHourPitch(partly)).toBeUndefined();
+		expect(freeHourPitch(used)).toBeUndefined();
 	});
 });

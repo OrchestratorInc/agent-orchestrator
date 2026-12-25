@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -936,6 +937,263 @@ func TestPromoteSelectedQueuedTurnIntoTheRunningTurn(t *testing.T) {
 	}
 }
 
+// failSteerHarnessTurn ends the harness's running turn as failed, which holds
+// whatever is queued behind it with no turn running.
+func failSteerHarnessTurn(t *testing.T, h *harness, provider *steerRecorder) {
+	t.Helper()
+	provider.emit(ports.ChatEvent{
+		Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+		TurnState: domain.TurnStateFailed,
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["do the long thing"] == domain.TurnStateFailed
+	})
+}
+
+// With no turn running there is nothing to steer into, and a failed turn holds
+// the queue. Sending the queued message now starts it as the next turn.
+func TestPromoteQueuedTurnWithNothingRunningSendsItAsTheNextTurn(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "update all four workers", ClientMessageID: "queued-idle", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	failSteerHarnessTurn(t, h, provider)
+	assertTurnStaysQueued(t, h, "update all four workers")
+
+	result, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID)
+	if err != nil {
+		t.Fatalf("PromoteQueuedTurn: %v", err)
+	}
+	if result.SourceTurnID != queued.ID || result.ActivityID != "" {
+		t.Fatalf("result = %+v, want the queued turn sent as a turn of its own", result)
+	}
+	if calls := provider.steers(); len(calls) != 0 {
+		t.Fatalf("provider steers = %+v, want none", calls)
+	}
+	if got := provider.sentTexts(); len(got) != 2 || got[1] != "update all four workers" {
+		t.Fatalf("provider received %v, want the queued message as the next turn", got)
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["update all four workers"] == domain.TurnStateRunning
+	})
+}
+
+// Starting the queue sends its earliest message, so a later one cannot jump it.
+func TestPromoteQueuedTurnWithNothingRunningRefusesALaterMessage(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	for _, id := range []string{"queued-first", "queued-later"} {
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: id, ClientMessageID: id, Origin: domain.MessageOriginHuman,
+		}); err != nil {
+			t.Fatalf("queue %s: %v", id, err)
+		}
+	}
+	failSteerHarnessTurn(t, h, provider)
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatalf("load snapshot: %v", err)
+	}
+	var later string
+	for _, msg := range snapshot.Messages {
+		if msg.Role == domain.MessageRoleUser && msg.Text == "queued-later" {
+			later = msg.TurnID
+		}
+	}
+
+	_, err = h.svc.PromoteQueuedTurn(ctx, testSession, later)
+	if !errors.Is(err, chatsvc.ErrTurnNotNextQueued) {
+		t.Fatalf("promotion error = %v, want ErrTurnNotNextQueued", err)
+	}
+	if got := provider.sentTexts(); len(got) != 1 {
+		t.Fatalf("provider received %v, want only the failed turn", got)
+	}
+	assertTurnStaysQueued(t, h, "queued-first")
+	assertTurnStaysQueued(t, h, "queued-later")
+}
+
+// The user can send their own words now, not an automation item they did not write.
+func TestPromoteQueuedTurnWithNothingRunningRefusesAnAutomationItem(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "ci failed", ClientMessageID: "queued-ci", Origin: domain.MessageOriginAutomation,
+	})
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	failSteerHarnessTurn(t, h, provider)
+
+	_, err = h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID)
+	if !errors.Is(err, chatsvc.ErrTurnNotQueued) {
+		t.Fatalf("promotion error = %v, want ErrTurnNotQueued", err)
+	}
+	assertTurnStaysQueued(t, h, "ci failed")
+}
+
+// An automation item the user wrote, such as a relayed message, is theirs to send now.
+func TestPromoteQueuedTurnWithNothingRunningSendsAUserAuthoredAutomationItem(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "relayed by me", ClientMessageID: "queued-relay",
+		Origin: domain.MessageOriginAutomation, AuthoredByUser: true,
+	})
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	failSteerHarnessTurn(t, h, provider)
+
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); err != nil {
+		t.Fatalf("PromoteQueuedTurn: %v", err)
+	}
+	if got := provider.sentTexts(); len(got) != 2 || got[1] != "relayed by me" {
+		t.Fatalf("provider received %v, want the relayed message as the next turn", got)
+	}
+}
+
+// A selected message that cannot be sent fails on its own: Send now reports it,
+// and the message behind it stays held instead of going in its place.
+func TestPromoteQueuedTurnWithNothingRunningReportsAMessageThatFailedToStart(t *testing.T) {
+	var changed *changedExcerptStore
+	provider := newSteerRecorder()
+	h := newHarnessWithConversationAndStore(t, provider, func(st *store.Store) chatsvc.Store {
+		changed = &changedExcerptStore{Store: st, mode: "revision"}
+		return changed
+	})
+	ctx := context.Background()
+	send := func(msg ports.ChatUserMessage) domain.ConversationTurn {
+		t.Helper()
+		msg.ClientMessageID, msg.Origin = msg.Text, domain.MessageOriginHuman
+		turn, err := h.svc.Send(ctx, testSession, msg)
+		if err != nil {
+			t.Fatalf("send %q: %v", msg.Text, err)
+		}
+		return turn
+	}
+	seed := send(ports.ChatUserMessage{Text: "seed"})
+	provider.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: seed.ProviderTurnID},
+		ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: seed.ProviderTurnID,
+			ProviderItemID: "source", Text: "Selected source text."},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: seed.ProviderTurnID,
+			TurnState: domain.TurnStateCompleted},
+	)
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Messages) == 2 && s.Turns[0].State == domain.TurnStateCompleted
+	})
+	source := snapshot.Messages[1]
+	active := send(ports.ChatUserMessage{Text: "active"})
+	stale := send(ports.ChatUserMessage{Text: "stale excerpt", Excerpts: []ports.ChatExcerptReference{{
+		ConversationID: h.ctrl.ConversationID(), MessageID: source.ID,
+		Revision: source.Revision, Text: "Selected source",
+	}}})
+	behind := send(ports.ChatUserMessage{Text: "still valid"})
+	changed.changed.Store(true)
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+		ProviderTurnID: active.ProviderTurnID, TurnState: domain.TurnStateFailed})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["active"] == domain.TurnStateFailed
+	})
+	assertTurnStaysQueued(t, h, "stale excerpt")
+
+	_, err := h.svc.PromoteQueuedTurn(ctx, testSession, stale.ID)
+	if !errors.Is(err, chatsvc.ErrTurnNotQueued) {
+		t.Fatalf("promotion error = %v, want ErrTurnNotQueued", err)
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["stale excerpt"] == domain.TurnStateFailed
+	})
+	if got := provider.sentTexts(); len(got) != 2 {
+		t.Fatalf("provider received %v, want only seed and active", got)
+	}
+	assertTurnStaysQueued(t, h, "still valid")
+
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, behind.ID); err != nil {
+		t.Fatalf("send the message behind it: %v", err)
+	}
+	if got := provider.sentTexts(); len(got) != 3 || got[2] != "still valid" {
+		t.Fatalf("provider received %v, want the message behind it once it is chosen", got)
+	}
+}
+
+// While a stopped turn's subagents are cleaned up the queue waits, and goes when that
+// ends. Send now in between is accepted: the message is on its way.
+func TestPromoteQueuedTurnIsAcceptedWhileAStoppedTurnIsCleanedUp(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	running, err := h.st.TurnByProviderID(ctx, h.ctrl.ConversationID(), "provider-turn-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = h.svc.InterruptTurnWithCleanup(ctx, testSession, running.ID, func() error {
+		h.advance(time.Second)
+		queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "after the stop", ClientMessageID: "after-stop", Origin: domain.MessageOriginHuman,
+		})
+		if err != nil || queued.State != domain.TurnStateQueued {
+			t.Fatalf("queue after Stop = %+v, %v; want queued", queued, err)
+		}
+		provider.emit(ports.ChatEvent{
+			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted,
+		})
+		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return h.ctrl.QueuedSwitchDeferred() })
+
+		result, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID)
+		if err != nil {
+			t.Fatalf("PromoteQueuedTurn: %v", err)
+		}
+		if result.SourceTurnID != queued.ID || result.ProviderTurnID != "" {
+			t.Fatalf("result = %+v, want the message accepted and not yet sent", result)
+		}
+		if got := provider.sentTexts(); len(got) != 1 {
+			t.Fatalf("provider received %v during the cleanup, want only the stopped turn", got)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("InterruptTurnWithCleanup: %v", err)
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["after the stop"] == domain.TurnStateRunning
+	})
+	if got := provider.sentTexts(); len(got) != 2 || got[1] != "after the stop" {
+		t.Fatalf("provider received %v, want the message once after the cleanup", got)
+	}
+}
+
+// Starting an idle queue is an ordinary send, so an agent that cannot steer can
+// do it. Into a running turn it is still refused.
+func TestPromoteQueuedTurnWithNothingRunningNeedsNoSteering(t *testing.T) {
+	h, provider := steerHarness(t)
+	provider.setCapabilities(productionCaps())
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "no steering here", ClientMessageID: "queued-no-steer", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrSteerUnsupported) {
+		t.Fatalf("promotion into the running turn = %v, want ErrSteerUnsupported", err)
+	}
+	failSteerHarnessTurn(t, h, provider)
+
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); err != nil {
+		t.Fatalf("PromoteQueuedTurn: %v", err)
+	}
+	if got := provider.sentTexts(); len(got) != 2 || got[1] != "no steering here" {
+		t.Fatalf("provider received %v, want the queued message as the next turn", got)
+	}
+	if calls := provider.steers(); len(calls) != 0 {
+		t.Fatalf("provider steers = %+v, want none", calls)
+	}
+}
+
 // A provider refusal has not delivered anything, so the exact selected message
 // must return to its original queue position instead of being lost or failed.
 func TestPromoteQueuedTurnRefusalRestoresItsQueuePosition(t *testing.T) {
@@ -1021,6 +1279,9 @@ func TestPromoteQueuedUserAuthoredAutomationTurnIntoTheRunningTurn(t *testing.T)
 	if len(calls) != 1 || calls[0].msg.ClientMessageID != "queued-annotation" ||
 		calls[0].msg.Origin != domain.MessageOriginAutomation {
 		t.Fatalf("provider steers = %+v, want the queued annotation as automation", calls)
+	}
+	if rec, _, err := h.st.GetSession(ctx, testSession); err != nil || rec.Metadata.EngagedAt.IsZero() {
+		t.Fatalf("engaged at = %v (err %v), want the promotion recorded as the user's", rec.Metadata.EngagedAt, err)
 	}
 }
 
@@ -1216,5 +1477,101 @@ func TestEachDigestIsItsOwnTimelineRow(t *testing.T) {
 	}
 	if len(bodies) != 2 || !strings.Contains(bodies[0], "first batch") || !strings.Contains(bodies[1], "second batch") {
 		t.Fatalf("digest rows = %v, want two, each with its own items", bodies)
+	}
+}
+
+func TestFreshSessionQueuedMessageCannotBeSteeredIntoTheOldContext(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "new context", Origin: domain.MessageOriginHuman, ClientMessageID: "fresh-queued", QueuedProviderSwitch: `{"targetHarness":"codex","resetContext":true,"idempotencyKey":"fresh:queued"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrSteerUnsupported) {
+		t.Fatalf("promotion: %v", err)
+	}
+	if calls := provider.steers(); len(calls) != 0 {
+		t.Fatalf("old context received reset message: %+v", calls)
+	}
+}
+
+func codexSteerHarness(t *testing.T, workspace string) (*harness, *steerRecorder) {
+	t.Helper()
+	provider := newSteerRecorder()
+	h := newHarnessInWorkspace(t, provider, keepStore, domain.HarnessCodex, workspace)
+	if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "do the long thing", ClientMessageID: "turn-1", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	return h, provider
+}
+
+func TestCodexSteerGetsAPointerForOrchestratorText(t *testing.T) {
+	workspace := t.TempDir()
+	h, provider := codexSteerHarness(t, workspace)
+	long := longText("[from worker-1] stop and rebase")
+	if _, err := h.svc.Steer(context.Background(), testSession, ports.ChatUserMessage{
+		Text: long, ClientMessageID: "steer-long", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	steers := provider.steers()
+	if len(steers) != 1 || len(steers[0].msg.Text) > 1024 {
+		t.Fatalf("steers = %+v, want one short pointer", steers)
+	}
+	if got := overflowFile(t, workspace, steers[0].msg.Text); got != long {
+		t.Fatalf("overflow file holds %d bytes, want %d", len(got), len(long))
+	}
+}
+
+func TestCodexSteerBatchFoldsQueuedAndSteeredOrchestratorText(t *testing.T) {
+	workspace := t.TempDir()
+	h, provider := codexSteerHarness(t, workspace)
+	ctx := context.Background()
+	queued := longText("[from worker-2] tests pass")
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: queued, ClientMessageID: "steer-q", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	steer := longText("[from worker-1] stop and rebase")
+	if _, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{
+		Text: steer, ClientMessageID: "steer-b", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	steers := provider.steers()
+	if len(steers) != 1 {
+		t.Fatalf("steers = %+v", steers)
+	}
+	items := parseDeliveredBatch(t, steers[0].msg.Text)
+	if len(items) != 1 || items[0].Kind != "steer" || len(items[0].Text) > 1024 {
+		t.Fatalf("items = %+v, want one steer pointer", items)
+	}
+	file := overflowFile(t, workspace, items[0].Text)
+	if !strings.Contains(file, queued) || !strings.Contains(file, steer) {
+		t.Fatalf("overflow file is missing a message (%d bytes)", len(file))
+	}
+}
+
+func TestABotReplyStaysWithTheQueuedMessageThatMentionedIt(t *testing.T) {
+	h, _ := steerHarness(t)
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "@Bo look", Origin: domain.MessageOriginHuman, ClientMessageID: "mention-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.RecordBotReply(ctx, testSession, queued.ID, "mention-1:final", domain.BotReply{Status: domain.BotReplyAnswered, Text: "Done."}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return slices.ContainsFunc(s.Activities, func(a domain.ConversationActivity) bool { return a.ProviderItemID == "bot-reply:mention-1:final" })
+	})
+	for _, a := range snapshot.Activities {
+		if a.ProviderItemID == "bot-reply:mention-1:final" && a.TurnID != queued.ID {
+			t.Fatalf("bot reply is on turn %q, want the queued turn %q", a.TurnID, queued.ID)
+		}
 	}
 }

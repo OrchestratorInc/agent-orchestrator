@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"os"
+	"time"
 
 	localdevice "github.com/aoagents/agent-orchestrator/backend/internal/adapters/device/local"
 	"github.com/aoagents/agent-orchestrator/backend/internal/devices"
@@ -38,8 +40,9 @@ func newDeviceService(dataDir string, sessions deviceSessions, log *slog.Logger)
 			}
 			return devices.SessionInfo{WorkspacePath: sess.Metadata.WorkspacePath, Terminated: sess.IsTerminated}, nil
 		},
-		Workspaces: deviceWorkspaces(sessions),
-		Log:        log,
+		Workspaces:     deviceWorkspaces(sessions),
+		ReapStartDelay: 26 * time.Second,
+		Log:            log,
 	})
 }
 
@@ -62,6 +65,10 @@ func deviceWorkspaces(sessions deviceSessions) devices.WorkspaceLister {
 				Path:       sess.Metadata.WorkspacePath,
 				LastActive: sess.LastEventAt(),
 				Busy:       !sess.IsTerminated && sess.Activity.State == domain.ActivityActive,
+				Session:    sess.ID,
+				Title:      cmp.Or(sess.TerminalTitle, sess.DisplayName, string(sess.IssueID), string(sess.ID)),
+				Project:    string(sess.ProjectID),
+				Ended:      sess.IsTerminated,
 			})
 		}
 		return out, nil

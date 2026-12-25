@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -597,6 +598,7 @@ func TestFinishPromptClassifiesCancelledRequestAsInterrupted(t *testing.T) {
 		err       error
 		wantState domain.TurnState
 		wantErr   bool
+		stopped   bool
 	}{
 		{
 			name:      "context canceled",
@@ -624,12 +626,30 @@ func TestFinishPromptClassifiesCancelledRequestAsInterrupted(t *testing.T) {
 			wantState: domain.TurnStateFailed,
 			wantErr:   true,
 		},
+		{
+			name:      "accepted stop the agent did not confirm",
+			err:       acpsdk.NewInternalError(map[string]any{"error": "offline", "details": StopUnconfirmedDetail}),
+			wantState: domain.TurnStateFailed,
+			wantErr:   true,
+			stopped:   true,
+		},
+		{
+			name:      "unconfirmed stop wrapped by the persistent host",
+			err:       acpsdk.NewInternalError(map[string]any{"providerData": map[string]any{"details": StopUnconfirmedDetail}}),
+			wantState: domain.TurnStateFailed,
+			wantErr:   true,
+			stopped:   true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conv := &conversation{
 				activeTurn: "turn-1",
 				events:     make(chan ports.ChatEvent, 16),
 				log:        slog.New(slog.DiscardHandler),
+			}
+			if tc.stopped {
+				conv.interrupt = &interruptAttempt{turnID: "turn-1", done: make(chan struct{})}
+				close(conv.interrupt.done)
 			}
 			conv.finishPrompt("turn-1", acpsdk.PromptResponse{}, tc.err)
 			close(conv.events)
@@ -650,5 +670,29 @@ func TestFinishPromptClassifiesCancelledRequestAsInterrupted(t *testing.T) {
 				t.Fatalf("Err = %v, wantErr = %v", completed.Err, tc.wantErr)
 			}
 		})
+	}
+}
+
+type acpFailureSink struct{ events []ports.TelemetryEvent }
+
+func (s *acpFailureSink) Emit(_ context.Context, ev ports.TelemetryEvent) {
+	s.events = append(s.events, ev)
+}
+
+func (s *acpFailureSink) Close(context.Context) error { return nil }
+
+func TestFailingStopReasonWithoutErrorIsRecorded(t *testing.T) {
+	sink := &acpFailureSink{}
+	t.Cleanup(failuretelemetry.Install(sink, nil))
+	for _, reason := range []acpsdk.StopReason{acpsdk.StopReasonRefusal, acpsdk.StopReasonCancelled, acpsdk.StopReasonEndTurn} {
+		conv := &conversation{
+			harness: domain.HarnessCodex, sessionID: "session-1", activeTurn: "turn-1",
+			events: make(chan ports.ChatEvent, 8), log: slog.New(slog.DiscardHandler),
+		}
+		conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: reason}, nil)
+	}
+	if len(sink.events) != 1 || sink.events[0].Name != failuretelemetry.ACPFailed ||
+		sink.events[0].Payload["error_code"] != "stop_refusal" || sink.events[0].Payload["stage"] != "session_prompt" {
+		t.Fatalf("events = %#v, want one session_prompt failure for the refusal", sink.events)
 	}
 }

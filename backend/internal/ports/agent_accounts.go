@@ -14,7 +14,6 @@ var (
 	ErrAgentAccountUnknown          = errors.New("agent account not found")
 	ErrAgentAccountProviderMismatch = errors.New("the account belongs to another provider")
 	ErrAgentAccountSignedOut        = errors.New("the account's config folder is not signed in")
-	ErrAgentAccountDuplicate        = errors.New("that login is already an account")
 	ErrAgentAccountLoginUnknown     = errors.New("agent account sign-in not found")
 	ErrAgentAccountDeviceFixed      = errors.New("the computer's own login cannot be removed here")
 	ErrAgentAccountUnchanged        = errors.New("the session already uses this account")
@@ -115,6 +114,7 @@ type AgentAccountStore interface {
 	// provider from now on. Earlier bindings are kept for usage attribution.
 	BindSessionAgentAccount(ctx context.Context, sessionID domain.SessionID, provider domain.AgentAccountProvider, accountID string, at time.Time) error
 	GetSessionAgentAccount(ctx context.Context, sessionID domain.SessionID, provider domain.AgentAccountProvider) (string, bool, error)
+	RunningAgentAccounts(ctx context.Context) (map[string]bool, error)
 	// AgentAccountUsageSince sums each account's model usage since the time,
 	// attributing every usage event to the account its session used then.
 	AgentAccountUsageSince(ctx context.Context, since time.Time) ([]domain.AgentAccountUsage, error)
