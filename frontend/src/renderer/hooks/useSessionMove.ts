@@ -19,9 +19,10 @@ import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
 import type { CloudCpBillingSummary } from "../lib/cloud-cp";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
+import { artifactUploader } from "../lib/move-artifacts";
 import { canManageBilling } from "../lib/cloud-offering";
 import { canonicalGitHubUrl, CLOUD_WORKSPACE_LAYOUT, gitHubFullName, MAX_WORKSPACE_REPOSITORIES, repoDirName, workspaceRepositoriesProblem } from "../lib/cloud-project-repos";
-import { CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, cloudHarness, matchCloudWorkspace, MoveError, moveSession, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
+import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, cloudHarness, matchCloudWorkspace, MoveError, moveSession, stepsReaching, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
 import { repoKey } from "../lib/repo-key";
 import { additionalReposProblemMessage } from "../components/CloudAdditionalReposEditor";
 import type { WorkspaceSession } from "../types/workspace";
@@ -90,6 +91,7 @@ export function useSessionMove(session: WorkspaceSession) {
 	const [step, setStep] = useState<MoveStep>();
 	const [result, setResult] = useState<MoveResult>();
 	const [error, setError] = useState<MoveError | Error>();
+	const [artifactsProgress, setArtifactsProgress] = useState<{ doneBytes: number; totalBytes: number }>();
 	const moving = step !== undefined && !result && !error;
 	// A move whose Cloud create was sent and not settled is kept past this
 	// dialog, and past a quit, so reopening it finishes that move under the same
@@ -314,8 +316,10 @@ export function useSessionMove(session: WorkspaceSession) {
 	// Secret environment files the move leaves on this computer.
 	const withheld = preview.data?.withheld ?? [];
 	const transcript = preview.data?.transcript;
-	// Artifact files live outside the worktree, so they stay behind too.
+	// Artifact files live outside the worktree. They are copied when Cloud takes
+	// them, read from this computer's disk, and otherwise stay behind.
 	const artifacts = preview.data?.artifacts;
+	const copiesArtifacts = sourceHost === LOCAL_HOST && offering.features.includes(CLOUD_ARTIFACTS_FEATURE);
 	// Cloud resumes the agent's conversation; without it the session starts from the handoff note.
 	const carriesTranscript =
 		offering.features.includes(CLOUD_TRANSCRIPT_FEATURE) && Boolean(transcript && !transcript.unavailable && transcript.bytes > 0);
@@ -329,7 +333,11 @@ export function useSessionMove(session: WorkspaceSession) {
 		if (!target || !cloudClient) return undefined;
 		if (!target.projectId && options.projectId) createdProject.current = options.projectId;
 		const projectId = target.projectId || createdProject.current || "";
-		if (!projectId && step === undefined) setSteps(["project", ...MOVE_STEPS]);
+		if (step === undefined) {
+			const copying = copiesArtifacts && artifacts?.files !== 0 && !saved;
+			setSteps([...(projectId ? [] : ["project" as const]), ...MOVE_STEPS.flatMap((item) => (item === "import" && copying ? ["artifacts" as const, item] : [item]))]);
+		}
+		setArtifactsProgress(undefined);
 		setError(undefined);
 		setResult(undefined);
 		try {
@@ -346,7 +354,10 @@ export function useSessionMove(session: WorkspaceSession) {
 				{
 					source: clientForSessionHost(sourceHost),
 					cloud: cloudClient,
-					onStep: setStep,
+					onStep: (next) => {
+						setSteps((current) => stepsReaching(current, next));
+						setStep(next);
+					},
 					onProjectCreated: (id) => {
 						createdProject.current = id;
 					},
@@ -358,6 +369,9 @@ export function useSessionMove(session: WorkspaceSession) {
 							moveId, orgId: target.orgId, request, key, pushed, artifacts, agentWasRunning, projectId: createdProject.current, accountId: userId,
 						});
 					},
+					...(copiesArtifacts
+						? { uploadArtifacts: artifactUploader({ daemon: clientForSessionHost(sourceHost), sessionId: session.id, baseUrl: cloudBaseUrl, orgId: target.orgId, account: userId, onProgress: setArtifactsProgress }) }
+						: {}),
 					...(carriesTranscript
 						? {
 							uploadTranscript: (importId: string, harness: string, agentSessionId: string, gzip: Uint8Array) => uploadCloudTranscript(cloudBaseUrl, target.orgId, importId, harness, agentSessionId, gzip),
@@ -396,7 +410,7 @@ export function useSessionMove(session: WorkspaceSession) {
 
 	return {
 		sourceHost, hostLabel, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access: severalUnavailable ? undefined : access, accessRepos, needsPlan, repo, repoName, repoNames, renamedFolders, project, newProject, branch,
-		target, changes, withheld, transcript, artifacts, carriesTranscript, start,
+		target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, carriesTranscript, start,
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,
 	};

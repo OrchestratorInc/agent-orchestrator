@@ -103,8 +103,9 @@ import { findArtifactIssues, publishIssueArtifact } from "./main/github-issue-ar
 import type { GitHubIssueArtifact } from "./shared/github-issue-artifact";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { pbkdf2, randomBytes, randomUUID } from "node:crypto";
+import { setDefaultResultOrder } from "node:dns";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { chmod, copyFile, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -202,11 +203,11 @@ import {
 	type ShellRunner,
 } from "./shared/shell-env";
 import { DEFAULT_TERMINAL_SHELL, type TerminalShellPreference } from "./shared/ui-locale";
-import { bundledTmuxBinaryPath, stableBundledTmuxBinaryPath } from "./shared/bundled-tmux";
 import {
 	completeCloudSignInFromPaste,
 	handleCloudDeepLink,
 	getCloudAccessToken,
+	getCloudCredential,
 	getCloudSession,
 	getCloudSessionCached,
 	installCloudIPC,
@@ -214,6 +215,7 @@ import {
 	resolveCloudAuthDir,
 	showCloudSignInFailure,
 	protectedStorageAvailable,
+	selectLinuxKeyring,
 	isSavedSignInHidden,
 	readAuthStore,
 	recheckSavedSignIn,
@@ -229,6 +231,7 @@ import {
 	registerSessionProtocol,
 } from "./main/session-deep-link";
 import { clearShareSnapshots } from "./main/cloud-share";
+import { registerCloudMoveArtifactsIpc } from "./main/cloud-move-artifacts";
 import { registerCloudShareIpc } from "./main/cloud-share-ipc";
 import { DaemonShareLinkRecords } from "./main/cloud-share-links";
 import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
@@ -353,6 +356,8 @@ import { captureMainError, reportDaemonFailure, ExpectedIpcError, installIpcErro
 // Every ipcMain.handle registered from here on reports unexpected throws.
 installIpcErrorCapture(ipcMain);
 
+setDefaultResultOrder("ipv4first");
+
 // Globals injected at compile time by @electron-forge/plugin-vite.
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string;
@@ -385,6 +390,8 @@ app.setName(app.isPackaged ? APP_DISPLAY_NAME : `${APP_DISPLAY_NAME} (dev)`);
 if (!app.isPackaged && process.platform === "darwin") {
 	app.commandLine.appendSwitch("use-mock-keychain");
 }
+
+selectLinuxKeyring(process.env);
 
 // Windows shows native toasts only when the app declares an AppUserModelID that
 // matches its installer shortcut (the NSIS maker's appId). Without it,
@@ -540,6 +547,7 @@ let pendingSessionDeepLink: string | null = null;
 // flushed on the TRAY_RENDERER_READY handshake like pendingSessionDeepLink.
 let pendingBillingSection: string | null = null;
 let daemonProcess: ChildProcess | null = null;
+let daemonProcessKeepAlive = false;
 // Set once this instance owns the single-instance lock; a no-op before that.
 let lifecycleLog: LifecycleRecord = () => undefined;
 let daemonStoppingProcess: ChildProcess | null = null;
@@ -1289,7 +1297,7 @@ function buildLinuxAppMenu(): Menu {
 	return Menu.buildFromTemplate(
 		buildLinuxAppMenuTemplate(() => {
 			void toggleAppDevTools(browserViewHost, getShellWebContents, isDev);
-		}, appMenuOptions()),
+		}, { ...appMenuOptions(), onQuit: menuQuitWithTelemetry }),
 	);
 }
 
@@ -1641,8 +1649,8 @@ async function createWindowInternal(): Promise<void> {
 			browserQuitRequested,
 		};
 		const quitTeardownActive = isChatDraftQuitTeardownActive(quitTeardownState);
-		// A close leaves the app on Linux; on macOS and Windows it only hides
-		// to the tray when the tray is up.
+		// A close only hides to the tray when the tray is up; without it, a close
+		// leaves the app on Windows and Linux.
 		if (!quitTeardownActive && (process.platform !== "darwin" || trayController)) quitTelemetry.begin("window_close");
 		if (
 			!shouldBypassChatDraftWindowCloseGate({
@@ -1743,6 +1751,12 @@ async function createWindowInternal(): Promise<void> {
 		browserProfileStore,
 		isProjectBrowserTemporary: createProjectBrowserTemporaryLookup({
 			daemonPort: () => (daemonStatus.state === "ready" ? daemonStatus.port : undefined),
+			hostApi: (hostId) => {
+				const url = remoteRegistry.apiBase(hostId);
+				if (url) return { url };
+				const lent = lendStates.get(hostId) === "connected" ? lendHosts.find((entry) => entry.hostId === hostId) : undefined;
+				return lent && lentConnection(lent);
+			},
 		}),
 		browserHistoryStore,
 		browserDownloadManager: createBrowserDownloadManager({
@@ -2269,7 +2283,6 @@ const browserRuntimeToken = (() => {
 		return randomBytes(32).toString("base64url");
 	}
 })();
-let stagedBundledTmuxBinary: string | null = null;
 
 // How long a launch waits for a bundled daemon executable that is not on disk
 // yet before reporting it missing.
@@ -2277,35 +2290,6 @@ const BUNDLED_DAEMON_WAIT_MS = 10_000;
 // How long an exit waits for the daemon's pipes to deliver its last lines,
 // which name the fatal error, before it is classified.
 const DAEMON_EXIT_DRAIN_MS = 250;
-
-async function ensureBundledTmuxStaged(): Promise<void> {
-	const source = bundledTmuxBinaryPath(app.isPackaged, process.resourcesPath, process.platform);
-	const destination = stableBundledTmuxBinaryPath(
-		app.isPackaged,
-		process.env.AO_DATA_DIR?.trim() || path.join(os.homedir(), ".ao"),
-		app.getVersion(),
-		process.platform,
-		process.arch,
-	);
-	if (!source || !destination) {
-		stagedBundledTmuxBinary = null;
-		return;
-	}
-	if (existsSync(destination)) {
-		stagedBundledTmuxBinary = destination;
-		return;
-	}
-	await mkdir(path.dirname(destination), { recursive: true, mode: 0o750 });
-	const temporary = `${destination}.tmp-${process.pid}-${randomUUID()}`;
-	try {
-		await copyFile(source, temporary);
-		await chmod(temporary, 0o755);
-		await rename(temporary, destination);
-	} finally {
-		await rm(temporary, { force: true });
-	}
-	stagedBundledTmuxBinary = destination;
-}
 
 function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv {
 	// AO_OWNER is the daemon's durable spawn-mode record: the daemon writes it
@@ -2318,7 +2302,6 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 	// AO_APP_RUN_ID scopes temporary command/auth terminals to this app launch.
 	// User-opened shells remain attachable across launches while their PTYs live.
 	const AO_OWNER = forceKeep ? "persistent" : "app";
-	const bundledTmuxBinary = stagedBundledTmuxBinary;
 	const ownerTag = {
 		AO_OWNER,
 		AO_DATA_DIR: desktopDataDir,
@@ -2346,7 +2329,6 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 			(app.isPackaged
 				? path.join(process.resourcesPath, "acp-runtime")
 				: path.join(app.getAppPath(), "resources", "acp-runtime")),
-		...(bundledTmuxBinary ? { AO_TMUX_BINARY: bundledTmuxBinary, AO_TMUX_SOCKET_NAME: "ao" } : {}),
 		// The packaged macOS app ships cloudflared, so turning on remote access
 		// never waits for an install. An explicit AO_CLOUDFLARED_PATH still wins.
 		...(app.isPackaged && process.platform === "darwin"
@@ -3108,17 +3090,6 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		});
 		return daemonStatus;
 	}
-	try {
-		await ensureBundledTmuxStaged();
-	} catch (err) {
-		if (autoRestartIntent && startCancelled()) return daemonStatus;
-		setDaemonStatus({
-			state: "error",
-			message: `Could not stage Orchestrator's bundled tmux under the Orchestrator data directory: ${(err as Error).message}`,
-			code: "binary_missing",
-		});
-		return daemonStatus;
-	}
 	if (startCancelled()) return daemonStatus;
 
 	daemonOutput = "";
@@ -3247,6 +3218,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	}
 	if (keep) child.unref();
 	daemonProcess = child;
+	daemonProcessKeepAlive = keep;
 	daemonAutoRestartStandDown = false;
 
 	// Discover the port the daemon ACTUALLY bound rather than trusting AO_PORT:
@@ -3296,10 +3268,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		// survives the window closing, stopping only on an explicit `ao stop`.
 		// Reuse the `keep` captured at spawn rather than re-reading process.env
 		// here: the flag is a property of this spawn, not a value that should be
-		// able to flip between spawn and port-confirmation. (The process.on("exit")
-		// orphan-cleanup below re-reads process.env because this `keep` is scoped
-		// to the spawn function — AO_KEEP_DAEMON is set once at startup and never
-		// mutated, so both reads agree.)
+		// able to flip between spawn and port-confirmation.
 		if (!keep) {
 			establishSupervisorLink();
 		}
@@ -4537,11 +4506,11 @@ async function chooseDirectories(title: string): Promise<string[]> {
 	return result.filePaths;
 }
 
-const remoteRegistry = new RemoteRegistry((entry) => {
+const remoteRegistry = new RemoteRegistry((entry, onHeard) => {
 	// Node reports "null" for the custom app:// origin; only Vite's HTTP URL
 	// needs parsing. Never reflect an arbitrary request Origin here.
 	const devUrl = typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === "undefined" ? undefined : MAIN_WINDOW_VITE_DEV_SERVER_URL;
-	return startRemoteProxy(entry, devUrl ? new URL(devUrl).origin : RENDERER_ORIGIN);
+	return startRemoteProxy(entry, devUrl ? new URL(devUrl).origin : RENDERER_ORIGIN, undefined, onHeard);
 });
 const routeLoopback = createLoopbackTunnels((hostId, port, host) => remoteRegistry.openLoopbackTunnel(hostId, port, host));
 setPasswordCipher(() => protectedStorageAvailable() ? {
@@ -4596,6 +4565,10 @@ const lentComputerUse = async (route: "tools" | "call", hostId: string, body: un
 	}
 	return route === "tools" ? payload.tools : payload;
 };
+const lentConnection = (entry: RemoteEntry) => ({
+	url: entry.url,
+	headers: { authorization: `Bearer ${entry.password}`, ...(entry.hostId ? { "x-ao-expected-host-id": entry.hostId } : {}) },
+});
 const refreshLentLinks = async (): Promise<void> => {
 	const generation = ++lentRefreshGeneration;
 	const hosts = await remotesIpc.lendHosts();
@@ -4614,7 +4587,7 @@ const refreshLentLinks = async (): Promise<void> => {
 	lendIdentity = { hostId, name };
 	lentLinks = startLentLinks({
 		hosts: () => lendHosts,
-		connection: (entry) => ({ url: entry.url, headers: { authorization: `Bearer ${entry.password}`, ...(entry.hostId ? { "x-ao-expected-host-id": entry.hostId } : {}) } }),
+		connection: lentConnection,
 		identity: () => lendIdentity,
 		execute: async (sessionId, action, args, signal) => {
 			await browserLiveCopy?.ready();
@@ -5457,6 +5430,17 @@ registerCloudSigninsIpc(ipcMain, {
 		return trustedShellWebContents.get(contents?.id) === contents;
 	},
 });
+// A moving session's artifact files are read and sent from here, so they are
+// streamed from disk and the token stays in main.
+registerCloudMoveArtifactsIpc(ipcMain, {
+	controlPlaneUrl: cloudControlPlaneUrl,
+	getCredential: () => getCloudCredential(cloudDataDir()),
+	dataDir: resolvedDaemonDataDir,
+	trustedSender: (sender) => {
+		const contents = sender as WebContents;
+		return trustedShellWebContents.get(contents?.id) === contents;
+	},
+});
 ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser: unknown) =>
 	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId, startBrowser));
 ipcMain.handle("cloudCp:desktopEndpoint", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
@@ -5572,8 +5556,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// without activate, so nothing else recreates the shell. Hidden utility
 	// windows can linger, so the window list is not the test: recreate when
 	// there is no shell to deliver to. The queued links below flush once its
-	// fresh shell mounts. Windows with the tray stays alive the same way;
-	// Linux quits on the last window closing.
+	// fresh shell mounts. Windows and Linux with the tray stay alive the same way.
 	if (!getShellWebContents()) void createWindow();
 	focusCloudWindow();
 	// A shared cloud session: the renderer redeems it and opens the session.
@@ -5980,7 +5963,7 @@ void app.whenReady().then(async () => {
 				desktopQuit.quitCompletely();
 			},
 			locale: initialUiSettings.locale,
-			iconPath: process.platform === "win32" ? windowIconPath() : undefined,
+			iconPath: process.platform === "darwin" ? undefined : windowIconPath(),
 		});
 	}
 	if (trayController) {
@@ -6243,11 +6226,9 @@ app.on("before-quit", (event) => {
 // When the link IS connected we do nothing here and rely on the OS closing the
 // fd on exit, which covers crash and SIGKILL uniformly.
 //
-// AO_KEEP_DAEMON opts out entirely: the daemon is deliberately spawned without a
-// supervisor link so it persists across app quit, so this orphan-cleanup kill
-// must be skipped — otherwise it would defeat the whole point on quit.
+// A keep-alive daemon has no supervisor link on purpose, so never kill it here.
 process.on("exit", () => {
-	if (daemonProcess && !supervisorLink?.connected && !keepDaemonAlive(process.env) && !desktopAgentShutdownAccepted) {
+	if (daemonProcess && !daemonProcessKeepAlive && !supervisorLink?.connected && !desktopAgentShutdownAccepted) {
 		killDaemon(daemonProcess);
 	}
 });

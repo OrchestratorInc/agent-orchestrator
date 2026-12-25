@@ -885,6 +885,10 @@ type SpawnSessionRequest struct {
 	// write a file in its artifact directory instead of opening a PR. Omitted is
 	// the ordinary task flow.
 	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
+	// BrowserTemporary opens the session's browser signed out, separate from every
+	// other session, and cleared when the session ends. A profile the user picks
+	// for the session still wins.
+	BrowserTemporary bool `json:"browserTemporary,omitempty"`
 
 	// DisplayName is the sidebar label for the session, capped at 100 characters.
 	// `ao spawn --name` always sets it; other clients (e.g. the desktop new-task
@@ -2931,7 +2935,7 @@ type GitHubAuthRequirementResponse = systemcheck.Requirement
 
 // InstallTargetParam is the {target} path parameter for /system/install routes.
 type InstallTargetParam struct {
-	Target string `path:"target" enum:"tmux,gh,claude,codex,opencode,opencode-v2,copilot,cloudflared,cua-driver" description:"Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver."`
+	Target string `path:"target" enum:"gh,claude,codex,opencode,opencode-v2,copilot,cloudflared,cua-driver" description:"Install target identifier: gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver."`
 }
 
 // ComputerUseStatusQuery narrows GET /api/v1/computer-use/status to in-memory
@@ -3282,6 +3286,7 @@ type OpenShellTerminalRequest struct {
 	Title         string `json:"title,omitempty" description:"Tab title for the new shell, for a client that already shows its tab. Trimmed; omitted or empty numbers it after the existing shells (Terminal N)."`
 	Cols          int    `json:"cols,omitempty" description:"Initial terminal columns. With rows, the shell starts immediately at this grid instead of waiting for the client to attach (startOnAttach is then ignored)."`
 	Rows          int    `json:"rows,omitempty" description:"Initial terminal rows. See cols."`
+	Agent         string `json:"agent,omitempty" description:"Coding agent (harness id, such as claude-code or codex) to start in the new shell once it reaches its first prompt. Quitting the agent leaves the shell open. Needs bash, zsh, sh or fish (on Windows: PowerShell, Command Prompt, bash or sh). Chat-only agents are refused."`
 }
 
 // UpdateShellTerminalRequest is the body of PATCH /api/v1/shell-terminals/{handleId}.
@@ -6107,8 +6112,24 @@ type MoveExportRequest struct {
 	MoveID string `json:"moveId" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9._-]+$"`
 	// SourceLabel is this machine's name as the user knows it, for the note
 	// and the WIP commit.
-	SourceLabel  string `json:"sourceLabel,omitempty" maxLength:"100"`
-	Repositories bool   `json:"repositories,omitempty"`
+	SourceLabel string `json:"sourceLabel,omitempty" maxLength:"100"`
+	// ArtifactsCopied says the app copies the session's artifact files to
+	// Orchestrator Cloud too, so the handoff note does not say they stay here.
+	ArtifactsCopied bool `json:"artifactsCopied,omitempty"`
+	Repositories    bool `json:"repositories,omitempty"`
+}
+
+// MoveArtifactsResponse lists a session's artifact files for a move.
+type MoveArtifactsResponse struct {
+	Files []MoveArtifactFile `json:"files"`
+}
+
+// MoveArtifactFile is one artifact file of a session that moves.
+type MoveArtifactFile struct {
+	Path       string    `json:"path" description:"Relative to the session's artifact directory, with / between folders."`
+	Size       int64     `json:"size"`
+	ModifiedAt time.Time `json:"modifiedAt"`
+	Registered bool      `json:"registered" description:"The agent registered the file, or a bundle that holds it, as a deliverable."`
 }
 
 // MoveExportResponse is the pushed session: the manifest and handoff note
@@ -6132,6 +6153,15 @@ type MoveImportRequest struct {
 	// Transcript is the agent's conversation from Orchestrator Cloud's
 	// move/export; the session resumes it instead of the note.
 	Transcript *MoveImportTranscript `json:"transcript,omitempty"`
+	// Artifacts are the session's artifact files, which the app downloaded to
+	// this move's folder in the data directory first.
+	Artifacts []MoveImportArtifact `json:"artifacts,omitempty"`
+}
+
+// MoveImportArtifact is an artifact file that moved here with its session.
+type MoveImportArtifact struct {
+	Path       string `json:"path" minLength:"1"`
+	Registered bool   `json:"registered,omitempty"`
 }
 
 // MoveImportTranscript is an agent conversation an Orchestrator Cloud sandbox kept.
@@ -6176,6 +6206,7 @@ type MoveImportResponse struct {
 	Session                SessionView `json:"session"`
 	Warnings               []string    `json:"warnings,omitempty"`
 	ConversationIncomplete bool        `json:"conversationIncomplete,omitempty" description:"The conversation, or its subagent transcripts and saved tool output, came with the move but was not placed here. The source holds the only full copy, so keep it."`
+	ArtifactsMissing       []string    `json:"artifactsMissing,omitempty" description:"The paths in the request's artifacts the session does not have here."`
 }
 
 // MoveCompleteRequest records the AO Cloud session the session moved to.

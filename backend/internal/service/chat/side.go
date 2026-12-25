@@ -1304,6 +1304,16 @@ func (m *sideManager) consumeEvents(ctx context.Context, runtime *sideRuntime) {
 }
 
 func (m *sideManager) projectSideActivity(runtime *sideRuntime, event ports.ChatEvent) {
+	if event.Kind == ports.ChatEventInputResolved && event.RequestID != "" {
+		activity, err := m.store.SideInput(runtime.side.ID, event.RequestID)
+		if err != nil {
+			return
+		}
+		activity.Status = "completed"
+		activity.Detail = append([]byte(nil), event.Detail...)
+		m.saveSideActivity(runtime, activity)
+		return
+	}
 	runtime.mu.Lock()
 	turnID := runtime.activeTurnID
 	if turnID == "" {
@@ -1365,6 +1375,10 @@ func (m *sideManager) projectSideActivity(runtime *sideRuntime, event ports.Chat
 	case ports.ChatEventActivityCompleted:
 		activity.Status = "completed"
 	}
+	m.saveSideActivity(runtime, activity)
+}
+
+func (m *sideManager) saveSideActivity(runtime *sideRuntime, activity domain.SideActivity) {
 	if err := m.store.UpsertSideActivity(runtime.side.ID, runtime.side.Generation, activity); err != nil {
 		m.service.log.Warn("side activity projection failed", "side", runtime.side.ID, "error", err)
 	}
@@ -2093,7 +2107,18 @@ func (s *Service) ResolveSideInput(ctx context.Context, session domain.SessionID
 	if !errors.As(err, &asMessage) {
 		return err
 	}
-	_, err = s.SendSideQuestion(ctx, session, sideID, asMessage.UserMessage(requestID))
+	turn, err := s.SendSideQuestion(ctx, session, sideID, asMessage.UserMessage(requestID))
+	if err == nil {
+		switch turn.State {
+		case "cancelled":
+			err = ports.ErrChatReplyUndelivered
+		case "failed":
+			err = ports.ErrChatReplyUnconfirmed
+		}
+	}
+	if asMessage.FinishSend != nil {
+		asMessage.FinishSend(err)
+	}
 	return err
 }
 

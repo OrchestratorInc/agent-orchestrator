@@ -483,6 +483,62 @@ func TestCreate_DuplicateErrors(t *testing.T) {
 	hosts["sess-dup"].cleanup(t)
 }
 
+func TestCreateReplacesHostThatDied(t *testing.T) {
+	for _, tt := range []struct {
+		name            string
+		daemonRestarted bool
+	}{
+		{name: "while the daemon runs"},
+		{name: "before the daemon restarted and its pid was reused", daemonRestarted: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateRegistry(t)
+			hosts := map[string]*inProcHost{}
+			opts := Options{Spawner: fakeSpawnerFor(t, hosts, livePID()), HandlePrefix: "ptyhost-v1:"}
+			cfg := ports.RuntimeConfig{SessionID: "sess-1", WorkspacePath: "/tmp/w", Argv: []string{"sh"}}
+			rt := New(opts)
+			if _, err := rt.Create(context.Background(), cfg); err != nil {
+				t.Fatal(err)
+			}
+			hosts["sess-1"].cleanup(t)
+			if tt.daemonRestarted {
+				rt = New(opts)
+			}
+
+			handle, err := rt.Create(context.Background(), cfg)
+			if err != nil {
+				t.Fatalf("Create after the host died: %v", err)
+			}
+			defer hosts["sess-1"].cleanup(t)
+			for _, id := range []string{handle.ID, "sess-1"} {
+				if alive, err := rt.IsAlive(context.Background(), ports.RuntimeHandle{ID: id}); err != nil || !alive {
+					t.Fatalf("IsAlive(%q) = %v, %v, want the new host", id, alive, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCreateWorksAfterACancelledStart(t *testing.T) {
+	isolateRegistry(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	hosts := map[string]*inProcHost{}
+	cfg := ports.RuntimeConfig{SessionID: "sess-1", WorkspacePath: "/tmp/w", Argv: []string{"sh"}}
+	cancelled := New(Options{Spawner: func(ctx context.Context, _, _ string, _ []string, _ map[string]string, _ HostOptions) (string, int, error) {
+		cancel()
+		return "", 0, ctx.Err()
+	}})
+	if _, err := cancelled.Create(ctx, cfg); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled Create = %v", err)
+	}
+
+	restarted := New(Options{Spawner: fakeSpawnerFor(t, hosts, livePID())})
+	if _, err := restarted.Create(context.Background(), cfg); err != nil {
+		t.Fatalf("Create after a cancelled start: %v", err)
+	}
+	hosts["sess-1"].cleanup(t)
+}
+
 // TestCreate_InvalidIDErrors verifies Create rejects invalid session ids.
 func TestCreate_InvalidIDErrors(t *testing.T) {
 	isolateRegistry(t)
