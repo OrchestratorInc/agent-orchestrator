@@ -586,6 +586,7 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 		"Be brief: lead with the answer or outcome.",
 		"such as a reviewer's comment, a failed check, a risk",
 		"send one line under 200 characters",
+		"not the whole report unless they asked for it",
 		"ask with your ask-the-user question tool",
 		"Put the context and question only there, not in chat.",
 		"Use `digest` for something useful that can wait, never for anything they need.",
