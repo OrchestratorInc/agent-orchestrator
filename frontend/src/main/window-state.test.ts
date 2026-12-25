@@ -88,6 +88,8 @@ describe("window-state", () => {
 			fullscreen: false,
 		};
 		expect(resolveRestoredWindowState(saved, displays, { minWidth: 960, minHeight: 640 })).toBeNull();
+		const leftDisplay: DisplayWorkArea = { workArea: { x: -2560, y: 0, width: 2560, height: 1440 } };
+		expect(resolveRestoredWindowState(saved, [...displays, leftDisplay], { minWidth: 960, minHeight: 640 })?.bounds).toEqual({ x: -2040, y: 180, width: 1920, height: 800 });
 	});
 
 	it("clamps restored bounds between minimum dimensions and the matched display workArea", () => {

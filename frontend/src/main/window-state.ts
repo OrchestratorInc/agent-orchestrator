@@ -159,7 +159,7 @@ export function resolveRestoredWindowState(
 		width: Math.max(minSize.minWidth, Math.min(candidate.width, matched.workArea.width)),
 		height: Math.max(minSize.minHeight, Math.min(candidate.height, matched.workArea.height)),
 	};
-	if (!overlapsWorkArea(bounds, matched.workArea)) return null;
+	if (!displays.some((display) => overlapsWorkArea(bounds, display.workArea))) return null;
 	return {
 		bounds,
 		maximized: saved.maximized,
