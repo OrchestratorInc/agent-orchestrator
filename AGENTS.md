@@ -49,7 +49,7 @@ Run the narrowest check first, then the full one for each area you touched. `npm
 - The desktop typecheck and tests need `npm ci` in **both** `frontend/` and `packages/product-ui/`; the first compiles the second from source.
 - CI starts only the lanes your changed paths need (`scripts/ci-lanes.mjs`). Watch the `ci-ok` check. Draft PRs and PRs stacked on another branch run no lanes.
 
-To see a desktop change running, follow `.agents/skills/ao-desktop-dev/SKILL.md`. Never use the user's real `~/.ao` data for this.
+For desktop frontend screenshots, GIFs, and renderer visual verification, use the headless web path by default (`npm run web:capture` or `npm run web:preview` in `frontend/` — picks a free port, uses the Rosé Pine dark theme at a fixed viewport, strips `AO_*` env vars, and never touches `~/.ao`). Fall back to the full Electron app (`.agents/skills/ao-desktop-dev/SKILL.md`) only when a change needs real Electron, native OS behavior, or a live daemon/PTY (main/preload/IPC, macOS vibrancy or native chrome, `WebContentsView` browser composition, live terminals, mutating daemon/SQLite flows, OS pickers/editor handoff, auto-updater, Cloud OAuth, or native dictation). Never use the user's real `~/.ao` data.
 
 ## Coding conventions
 
@@ -104,7 +104,7 @@ Writes allowed outside `~/.ao`. None of them holds AO state:
 - **CLI launcher**: `scripts/install.sh` writes `~/.local/bin/ao` (or `$AO_INSTALL_BIN_DIR/ao`), a three-line script that runs `~/.ao/host/current/resources/daemon/ao`. It replaces only its own launcher or a symlink to that exact target (the one `setup-self-hosted.sh` makes), never another `ao`. Delete the file to remove it.
 - **Linux link handler**: an AppImage writes `${XDG_DATA_HOME:-~/.local/share}/applications/agent-orchestrator-ao-app.desktop` and runs `xdg-mime default` for `x-scheme-handler/ao-app` and `x-scheme-handler/ao`, which records the default in `${XDG_CONFIG_HOME:-~/.config}/mimeapps.list`. xdg-open finds URL handlers only there, and an AppImage installs none.
   - The entry holds only `Exec` (the .AppImage file) and `MimeType`, mode 0644.
-  - The packaged AppImage writes it on start when it is missing or names another path; `ao start` does the same for an AppImage. deb/rpm builds never write it, and neither writer accepts a path holding `%` (GLib would ignore the entry).
+  - The packaged AppImage writes it on start when it is missing or different; `ao start` does the same for an AppImage. deb/rpm builds never write it, and neither writer accepts a path holding `%` (GLib would ignore the entry).
   - The app removes it on start once the file it names is gone. Otherwise delete it, or move the default with `xdg-mime default <other>.desktop x-scheme-handler/ao-app`.
 - **Simulators and emulators made for a session**: `xcrun simctl` and `avdmanager` keep devices only in their own folders, `~/Library/Developer/CoreSimulator/Devices` and the Android AVD folder (`~/.android/avd` by default).
   - `ao device open` makes one there when none is free, or for `--own` and `--model`. In an emulator's folder Orchestrator also sets the name, keyboard and GPU in `config.ini` and writes `orchestrator-made.txt`, a token that proves it made that emulator.

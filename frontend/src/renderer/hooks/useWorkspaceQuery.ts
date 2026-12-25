@@ -807,6 +807,7 @@ export function toCloudWorkspaceSession(
 			orgId,
 			...(project.orchestratorMode === "v2" && kind === "orchestrator" ? { orchestratorV2: true as const } : {}),
 			permissionMode: session.mode === "read-only" || session.mode === "standard" || session.mode === "trusted" ? session.mode : undefined,
+			...(session.currentApprovalMode ? { currentApprovalMode: session.currentApprovalMode } : {}),
 			sandboxProvider: session.sandboxProvider,
 			desiredState: session.desiredState,
 			observedState: session.observedState,
@@ -866,6 +867,7 @@ export function toCloudWorkspace(project: CloudCpProject, sessions: CloudCpSessi
 		// plane that offers orchestrators.
 		...(project.identity && !project.standaloneAgent ? { identity: project.identity } : {}),
 		...(project.orchestratorMode ? { cloudOrchestratorMode: project.orchestratorMode } : {}),
+		...(project.createdByUserId ? { cloudCreatedByUserId: project.createdByUserId } : {}),
 		...(project.repositoryUrl && !project.standaloneAgent ? { repo: project.repositoryUrl } : {}),
 		// Cloud projects run in control-plane sandboxes; there is no local folder.
 		path: "",

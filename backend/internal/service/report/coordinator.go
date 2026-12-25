@@ -637,9 +637,11 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 				return c.release(ctx, batch, acquireErr)
 			}
 			if acquired {
-				interrupted = true
-				if interruptErr := c.delivery.Interrupt(ctx, target.ID); interruptErr != nil {
-					return c.release(ctx, batch, interruptErr)
+				if !interrupted {
+					if interruptErr := c.delivery.Interrupt(ctx, target.ID); interruptErr != nil {
+						return c.release(ctx, batch, interruptErr)
+					}
+					interrupted = true
 				}
 			} else if nextInterrupt.IsZero() || next.Before(nextInterrupt) {
 				nextInterrupt = next
@@ -933,6 +935,7 @@ func (c *Coordinator) AcceptPiggyback(ctx context.Context, batch PreparedBatch, 
 	if len(batch.Reports) == 0 {
 		return nil
 	}
+	ctx = context.WithoutCancel(ctx)
 	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
 	if err == nil {
 		c.mu.Lock()
@@ -952,6 +955,7 @@ func (c *Coordinator) ReleasePiggyback(ctx context.Context, batch PreparedBatch,
 	if len(batch.Reports) == 0 {
 		return nil
 	}
+	ctx = context.WithoutCancel(ctx)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.release(ctx, batch, cause)
