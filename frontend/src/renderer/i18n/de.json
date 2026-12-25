@@ -7321,6 +7321,7 @@
 	"quickDetails.filesChanged_other": "{{count}} Dateien",
 	"quickDetails.viewAll": "Alle anzeigen",
 	"quickDetails.viewUsage": "Nutzung anzeigen",
+	"quickDetails.accountUnavailable": "Konto nicht verfügbar",
 	"quickDetails.design": "Design",
 	"quickDetails.frames_one": "{{count}} Frame",
 	"quickDetails.frames_other": "{{count}} Frames",

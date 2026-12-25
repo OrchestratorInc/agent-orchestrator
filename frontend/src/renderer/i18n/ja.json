@@ -7321,6 +7321,7 @@
 	"quickDetails.filesChanged_other": "{{count}}件のファイル",
 	"quickDetails.viewAll": "すべて表示",
 	"quickDetails.viewUsage": "使用状況を表示",
+	"quickDetails.accountUnavailable": "アカウントを利用できません",
 	"quickDetails.design": "デザイン",
 	"quickDetails.frames_one": "{{count}} 個のフレーム",
 	"quickDetails.frames_other": "{{count}} 個のフレーム",

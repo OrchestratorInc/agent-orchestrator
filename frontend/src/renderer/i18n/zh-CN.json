@@ -7303,6 +7303,7 @@
 	"quickDetails.filesChanged_other": "{{count}} 个文件",
 	"quickDetails.viewAll": "查看全部",
 	"quickDetails.viewUsage": "查看用量",
+	"quickDetails.accountUnavailable": "账户不可用",
 	"quickDetails.design": "设计",
 	"quickDetails.frames_one": "{{count}} 个画板",
 	"quickDetails.frames_other": "{{count}} 个画板",

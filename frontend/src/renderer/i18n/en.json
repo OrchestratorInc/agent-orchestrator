@@ -7422,6 +7422,7 @@
 	"quickDetails.filesChanged_other": "{{count}} files",
 	"quickDetails.viewAll": "View all",
 	"quickDetails.viewUsage": "View usage",
+	"quickDetails.accountUnavailable": "Account unavailable",
 	"quickDetails.design": "Design",
 	"quickDetails.frames_one": "{{count}} frame",
 	"quickDetails.frames_other": "{{count}} frames",

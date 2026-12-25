@@ -7826,6 +7826,7 @@
 	"quickDetails.filesChanged_other": "{{count}} файлов",
 	"quickDetails.viewAll": "Показать всё",
 	"quickDetails.viewUsage": "Показать использование",
+	"quickDetails.accountUnavailable": "Аккаунт недоступен",
 	"quickDetails.design": "Дизайн",
 	"quickDetails.frames_one": "{{count}} фрейм",
 	"quickDetails.frames_other": "{{count}} фреймов",

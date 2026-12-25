@@ -7579,6 +7579,7 @@
 	"quickDetails.filesChanged_other": "{{count}} archivos",
 	"quickDetails.viewAll": "Ver todo",
 	"quickDetails.viewUsage": "Ver uso",
+	"quickDetails.accountUnavailable": "Cuenta no disponible",
 	"quickDetails.design": "Diseño",
 	"quickDetails.frames_one": "{{count}} marco",
 	"quickDetails.frames_many": "{{count}} marcos",

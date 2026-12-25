@@ -7301,6 +7301,7 @@
 	"quickDetails.filesChanged_other": "{{count}} dosya",
 	"quickDetails.viewAll": "Tümünü gör",
 	"quickDetails.viewUsage": "Kullanımı gör",
+	"quickDetails.accountUnavailable": "Hesap kullanılamıyor",
 	"quickDetails.design": "Tasarım",
 	"quickDetails.frames_one": "{{count}} çerçeve",
 	"quickDetails.frames_other": "{{count}} çerçeve",
