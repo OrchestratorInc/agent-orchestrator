@@ -31,6 +31,10 @@ import (
 // (#3523) would strand every `ao start` download the day that redirect stops.
 var releaseRepo = "Untrivial-ai/agent-orchestrator"
 
+// releaseTeamID is the Apple Developer ID team that signs the macOS build. A
+// test binary that fetches a fork's build stamps that fork's team the same way.
+var releaseTeamID = "X9LNSP8MC2"
+
 // appBundleName is the macOS bundle directory name produced by electron-forge
 // (spaced, per frontend/forge.config.ts).
 const appBundleName = "Agent Orchestrator.app"
@@ -624,7 +628,22 @@ func (c *commandContext) fetchAppDarwin(ctx context.Context, w io.Writer) (strin
 	if !isUsableBundle(appPath) {
 		return "", fmt.Errorf("ao start: %s not found in unpacked release at %s", appBundleName, staging)
 	}
+	_, _ = fmt.Fprintln(w, "Verifying...")
+	if err := c.verifyDarwinApp(ctx, appPath, releaseTeamID); err != nil {
+		_ = os.RemoveAll(staging)
+		return "", fmt.Errorf("ao start: the downloaded app is not signed by Orchestrator, so it was deleted and not opened: %w", err)
+	}
 	return appPath, nil
+}
+
+// verifyDarwinApp checks that the bundle is intact and signed with the given
+// team's Developer ID, the identity macOS holds every later update to.
+func (c *commandContext) verifyDarwinApp(ctx context.Context, appPath, teamID string) error {
+	requirement := `anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "` + teamID + `"`
+	if out, err := c.deps.CommandOutput(ctx, "/usr/bin/codesign", "--verify", "--deep", "--strict", "-R="+requirement, appPath); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // fetchAppWindows downloads the NSIS installer into staging, runs it silently,

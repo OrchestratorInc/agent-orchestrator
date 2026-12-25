@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -313,6 +314,100 @@ func TestRegisterLinuxProtocolHandler(t *testing.T) {
 	}
 	if !reflect.DeepEqual(commands, wantCommands) {
 		t.Fatalf("commands = %#v, want %#v", commands, wantCommands)
+	}
+}
+
+func TestFetchAppDarwin_KeepsOnlyABuildSignedByTheReleaseTeam(t *testing.T) {
+	if _, err := assetName(); err != nil {
+		t.Skip(err)
+	}
+	for _, tc := range []struct {
+		name        string
+		codesignErr error
+	}{
+		{name: "signed by the release team"},
+		{name: "fails the signature check", codesignErr: errors.New("exit status 3")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setConfigEnv(t)
+			stateDir, err := aoStateDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			staging := filepath.Join(stateDir, "staging")
+			appPath := filepath.Join(staging, appBundleName)
+			var codesign []string
+			c := &commandContext{deps: Deps{
+				HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("zip"))}, nil
+				})},
+				CommandOutput: func(_ context.Context, name string, args ...string) ([]byte, error) {
+					switch name {
+					case "ditto":
+						if runtime.GOOS == "darwin" {
+							return nil, os.MkdirAll(appPath, 0o750)
+						}
+						return nil, os.WriteFile(appPath, nil, 0o600)
+					case "/usr/bin/codesign":
+						codesign = args
+						return []byte("code failed to satisfy specified code requirement(s)"), tc.codesignErr
+					}
+					return nil, errors.New("unexpected command " + name)
+				},
+			}.withDefaults()}
+
+			got, err := c.fetchAppDarwin(context.Background(), io.Discard)
+
+			wantCodesign := []string{
+				"--verify", "--deep", "--strict",
+				`-R=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "X9LNSP8MC2"`,
+				appPath,
+			}
+			if !reflect.DeepEqual(codesign, wantCodesign) {
+				t.Fatalf("codesign args = %q, want %q", codesign, wantCodesign)
+			}
+			if tc.codesignErr == nil {
+				if err != nil || got != appPath || !isUsableBundle(appPath) {
+					t.Fatalf("fetchAppDarwin = %q, %v; want the staged app", got, err)
+				}
+				return
+			}
+			if err == nil || got != "" || !strings.Contains(err.Error(), "failed to satisfy") {
+				t.Fatalf("fetchAppDarwin = %q, %v; want the signature failure", got, err)
+			}
+			if _, statErr := os.Stat(staging); !os.IsNotExist(statErr) {
+				t.Fatalf("the refused download is still in %s: %v", staging, statErr)
+			}
+		})
+	}
+}
+
+func TestVerifyDarwinApp_WithTheRealCodesign(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("needs the macOS codesign tool")
+	}
+	const unmet = "failed to satisfy specified code requirement"
+	c := &commandContext{deps: Deps{}.withDefaults()}
+	ctx := context.Background()
+
+	err := c.verifyDarwinApp(ctx, "/System/Applications/Calculator.app", releaseTeamID)
+	if err == nil || !strings.Contains(err.Error(), unmet) {
+		t.Fatalf("an app signed by Apple must fail the release team requirement, got %v", err)
+	}
+
+	const chrome, chromeTeam = "/Applications/Google Chrome.app", "EQHXZ8M8AV"
+	if _, statErr := os.Stat(chrome); statErr != nil {
+		t.Skip("no Developer ID app on this machine to accept")
+	}
+	if err := c.verifyDarwinApp(ctx, chrome, chromeTeam); err != nil {
+		if !strings.Contains(err.Error(), unmet) {
+			t.Skipf("Chrome does not verify here: %v", err)
+		}
+		t.Fatalf("an app signed with its team's Developer ID must pass: %v", err)
+	}
+	err = c.verifyDarwinApp(ctx, chrome, releaseTeamID)
+	if err == nil || !strings.Contains(err.Error(), unmet) {
+		t.Fatalf("another team's Developer ID app must fail the release team requirement, got %v", err)
 	}
 }
 
