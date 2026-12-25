@@ -16,6 +16,7 @@ import { ReplyBubble } from "./ReplyBubbles";
 const INDICATOR_LABELS: Record<Exclude<WorkerRowIndicator, null>, string> = {
 	working: "working",
 	attention: "needs you",
+	quiet: "quiet",
 	review: "needs review",
 	ready: "ready to merge",
 	merged: "merged",
