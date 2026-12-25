@@ -287,26 +287,27 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	}
 	repoKey := domain.TransferRepoKey(project.RepoOriginURL)
 	t := domain.SessionTransfer{
-		TransferID:      transferID,
-		Source:          domain.SessionTransferSource{SessionID: id},
-		RepoKey:         repoKey,
-		CurrentRepoKey:  domain.CurrentRepoKey(repoKey, renames),
-		Branch:          branch,
-		HeadSHA:         head,
-		PreservedRef:    remoteRef,
-		Archive:         archive,
-		Bundle:          bundled,
-		Native:          native,
-		Mode:            rec.Mode,
-		Harness:         rec.Harness,
-		Kind:            rec.Kind,
-		Model:           rec.Metadata.Model,
-		Effort:          rec.Metadata.Effort,
-		EffortPinned:    true,
-		Permissions:     rec.Metadata.Permissions,
-		DisplayName:     rec.DisplayName,
-		IssueID:         rec.IssueID,
-		RequestedOutput: rec.RequestedOutput,
+		TransferID:       transferID,
+		Source:           domain.SessionTransferSource{SessionID: id},
+		RepoKey:          repoKey,
+		CurrentRepoKey:   domain.CurrentRepoKey(repoKey, renames),
+		Branch:           branch,
+		HeadSHA:          head,
+		PreservedRef:     remoteRef,
+		Archive:          archive,
+		Bundle:           bundled,
+		Native:           native,
+		Mode:             rec.Mode,
+		Harness:          rec.Harness,
+		Kind:             rec.Kind,
+		Model:            rec.Metadata.Model,
+		Effort:           rec.Metadata.Effort,
+		EffortPinned:     true,
+		Permissions:      rec.Metadata.Permissions,
+		DisplayName:      rec.DisplayName,
+		IssueID:          rec.IssueID,
+		RequestedOutput:  rec.RequestedOutput,
+		BrowserTemporary: rec.BrowserTemporary,
 	}
 	if err := writeFileAtomic(filepath.Join(dir, "payload.json"), t); err != nil {
 		return domain.SessionTransfer{}, err
@@ -943,6 +944,7 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		DisplayName:       t.DisplayName,
 		KeepDisplayName:   t.DisplayName != "",
 		RequestedOutput:   t.RequestedOutput,
+		BrowserTemporary:  t.BrowserTemporary,
 		AgentConfig:       ports.AgentConfig{Model: t.Model, Effort: t.Effort, Permissions: t.Permissions},
 		EffortOverride:    t.EffortPinned || t.Effort != "",
 		ClientRequestID:   clientRequestID,
@@ -1127,7 +1129,7 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 			// The destination creates its own orchestrator folder. Even a clean source can contain ignored files.
 			cleanup = keepWorkspace
 		}
-		if _, err := m.kill(ctx, id, cleanup); err != nil && !errors.Is(err, ErrTerminated) {
+		if _, err := m.kill(ctx, id, cleanup, nil); err != nil && !errors.Is(err, ErrTerminated) {
 			return moved, errors.Errorf("commit transfer %s: end session: %w", id, err)
 		}
 		if orchestrator, ok, err := m.activeOrchestratorSessionID(ctx, rec.ProjectID); err == nil && ok && orchestrator != id {

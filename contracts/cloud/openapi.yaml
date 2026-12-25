@@ -4779,6 +4779,14 @@ paths:
             same either way. Send it only when /me offering.features lists
             session.repositories.
           schema: { type: boolean }
+        - name: looseFiles
+          in: query
+          required: false
+          description: >-
+            true when the caller shows looseFiles to the person before they
+            confirm the move. Without it a session that has any is refused
+            with 409 MOVE_LOOSE_FILES, so they are never deleted unseen.
+          schema: { type: boolean }
       responses:
         "200":
           description: The move as it stands.
@@ -4826,6 +4834,24 @@ paths:
                           description: >-
                             The move pushes its branch. One with nothing its
                             origin lacks goes by its commit alone.
+                  looseFiles:
+                    type: object
+                    description: >-
+                      Files and folders of the session that are in none of its
+                      repositories. The move leaves them behind, and they are
+                      deleted with the session. Absent when there are none.
+                    required: [id, total, paths]
+                    properties:
+                      id:
+                        type: string
+                        description: >-
+                          Stands for exactly these files; pass it to
+                          move/export as looseFilesId.
+                      total: { type: integer }
+                      paths:
+                        type: array
+                        description: The first 100. A folder ends in a slash.
+                        items: { type: string }
                   transcript:
                     type: object
                     description: >-
@@ -4854,6 +4880,12 @@ paths:
             MOVE_WORKER_TOO_OLD: the session's worker is too old to move it;
             restarting the session updates it. Refused before the worker is
             asked, so nothing stopped, committed or pushed.
+            MOVE_LOCAL_ONLY_WORK: the move would lose work only the session's
+            machine has, such as a stash, commits on another branch, a linked
+            worktree or a changed submodule; the message names the repository
+            and the work. MOVE_LOOSE_FILES: the session has files outside its
+            repositories that the caller did not say it shows;
+            details.looseFiles lists them, as move/preview does.
           content:
             application/json:
               schema:
@@ -4907,6 +4939,15 @@ paths:
             same either way. Send it only when /me offering.features lists
             session.repositories.
           schema: { type: boolean }
+        - name: looseFilesId
+          in: query
+          required: false
+          description: >-
+            looseFiles.id of the move/preview whose files the person agreed to
+            leave behind. Without it, or once those files are not the same, a
+            session that has any is refused with 409 MOVE_LOOSE_FILES. Ignored
+            with a moveId, or while a move holds the session.
+          schema: { type: string }
       responses:
         "200":
           description: The pushed branch, in the shape an AO daemon's move/import takes.
@@ -4945,6 +4986,13 @@ paths:
             MOVE_WORKER_TOO_OLD: the session's worker is too old to move it;
             restarting the session updates it. Refused before the worker is
             asked, so nothing stopped, committed or pushed.
+            MOVE_LOCAL_ONLY_WORK: the move would lose work only the session's
+            machine has, such as a stash, commits on another branch, a linked
+            worktree or a changed submodule; the message names the repository
+            and the work. MOVE_LOOSE_FILES: the session has files outside its
+            repositories that the caller did not say the person saw;
+            details.looseFiles lists them, as move/preview does. Both
+            are refused before anything is committed or pushed.
             MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not
             be confirmed stopped, so nothing was committed or pushed; trying
             again is safe (it ends them first). MOVE_TURNS_QUEUED: messages
@@ -13728,7 +13776,9 @@ components:
             no Fork. orchestrator.objectives when createOrchestrator takes
             objectiveTemplate and setOrchestratorIdentity takes objectiveRules,
             prWatch, prWatchLimit and morningBrief; without it a client sends
-            none of them.
+            none of them. orchestrator.objective-template when
+            setOrchestratorIdentity also takes objectiveTemplate; without it a
+            client sends none.
             cloud-desktop when the control plane serves Cloud
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
@@ -16276,6 +16326,9 @@ components:
           type: string
         objective:
           type: string
+        objectiveTemplate:
+          type: string
+          description: The ready objective it was made from, empty for one the user wrote.
         objectiveRules:
           type: string
           description: How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these.
@@ -16465,13 +16518,20 @@ components:
         a prWatchLimit or morningBrief true without one are refused with 422
         validation_error. An empty objectiveRules clears them. prWatchLimit is
         1 to 50 (50 is "all"). morningBrief true adds the objective-managed
-        daily 9 am brief and false removes it.
+        daily 9 am brief and false removes it. objectiveTemplate, sent only
+        with an objective and only to a control plane whose offering lists
+        orchestrator.objective-template, makes that objective the ready one it
+        names: the orchestrator takes the template's objectiveRules, prWatch
+        and objective-managed routines. An unknown template, or an empty
+        objective, ignores it.
       properties:
         name:
           type: [string, "null"]
         color:
           type: [string, "null"]
         objective:
+          type: [string, "null"]
+        objectiveTemplate:
           type: [string, "null"]
         objectiveRules:
           type: [string, "null"]

@@ -23891,16 +23891,15 @@ paths:
     get:
       operationId: getSystemInstallStatus
       parameters:
-      - description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-          opencode-v2, copilot, cloudflared, or cua-driver.'
+      - description: 'Install target identifier: gh, claude, codex, opencode, opencode-v2,
+          copilot, cloudflared, or cua-driver.'
         in: path
         name: target
         required: true
         schema:
-          description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-            opencode-v2, copilot, cloudflared, or cua-driver.'
+          description: 'Install target identifier: gh, claude, codex, opencode, opencode-v2,
+            copilot, cloudflared, or cua-driver.'
           enum:
-          - tmux
           - gh
           - claude
           - codex
@@ -23941,16 +23940,15 @@ paths:
     post:
       operationId: startSystemInstall
       parameters:
-      - description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-          opencode-v2, copilot, cloudflared, or cua-driver.'
+      - description: 'Install target identifier: gh, claude, codex, opencode, opencode-v2,
+          copilot, cloudflared, or cua-driver.'
         in: path
         name: target
         required: true
         schema:
-          description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-            opencode-v2, copilot, cloudflared, or cua-driver.'
+          description: 'Install target identifier: gh, claude, codex, opencode, opencode-v2,
+            copilot, cloudflared, or cua-driver.'
           enum:
-          - tmux
           - gh
           - claude
           - codex
@@ -24011,7 +24009,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Check local machine readiness (git, tmux, agent harness, gh)
+      summary: Check local machine readiness (git, agent harness, gh)
       tags:
       - system
   /api/v1/task-preparations/{token}:
@@ -25414,6 +25412,10 @@ components:
           - unknown
           - configured
           type: string
+        builtIn:
+          description: The agent is compiled into Orchestrator, so there is no separate
+            CLI to install.
+          type: boolean
         id:
           type: string
         label:
@@ -25864,6 +25866,10 @@ components:
       properties:
         authentication:
           $ref: '#/components/schemas/AgentAuthenticationObservation'
+        builtIn:
+          description: The agent is compiled into Orchestrator, so there is no separate
+            CLI to install.
+          type: boolean
         canStopTurn:
           type: boolean
         effectiveReadiness:
@@ -30463,6 +30469,8 @@ components:
           type: boolean
         branchState:
           $ref: '#/components/schemas/SessionBranchState'
+        browserTemporary:
+          type: boolean
         chatProviderPreserved:
           type: boolean
         cloudOrigin:
@@ -33736,7 +33744,7 @@ components:
     InstallJob:
       properties:
         command:
-          description: Human-readable install command, e.g. "brew install tmux", for
+          description: Human-readable install command, e.g. "brew install gh", for
             display even before/without output.
           type: string
         error:
@@ -33809,7 +33817,6 @@ components:
         target:
           description: Fixed install target this job ran (or is running) for.
           enum:
-          - tmux
           - gh
           - claude
           - claude-code
@@ -35259,6 +35266,12 @@ components:
       type: object
     OpenShellTerminalRequest:
       properties:
+        agent:
+          description: 'Coding agent (harness id, such as claude-code or codex) to
+            start in the new shell once it reaches its first prompt. Quitting the
+            agent leaves the shell open. Needs bash, zsh, sh or fish (on Windows:
+            PowerShell, Command Prompt, bash or sh). Chat-only agents are refused.'
+          type: string
         cols:
           description: Initial terminal columns. With rows, the shell starts immediately
             at this grid instead of waiting for the client to attach (startOnAttach
@@ -35325,6 +35338,8 @@ components:
         objective:
           type: string
         objectiveRules:
+          type: string
+        objectiveTemplate:
           type: string
         orchestratorId:
           type: string
@@ -37661,6 +37676,8 @@ components:
           type: boolean
         branchState:
           $ref: '#/components/schemas/SessionBranchState'
+        browserTemporary:
+          type: boolean
         chatProviderPreserved:
           type: boolean
         cloudOrigin:
@@ -39103,6 +39120,8 @@ components:
           $ref: '#/components/schemas/ArtifactTotals'
         branch:
           type: string
+        browserTemporary:
+          type: boolean
         bundle:
           type: boolean
         currentRepoKey:
@@ -39460,6 +39479,10 @@ components:
           - "null"
           - string
         objectiveRules:
+          type:
+          - "null"
+          - string
+        objectiveTemplate:
           type:
           - "null"
           - string
@@ -40468,6 +40491,8 @@ components:
           type: string
         branch:
           type: string
+        browserTemporary:
+          type: boolean
         clientRequestId:
           maxLength: 128
           type: string
@@ -41070,7 +41095,6 @@ components:
           description: Stable requirement identifier.
           enum:
           - git
-          - tmux
           - harness
           - gh
           - github-auth

@@ -55,8 +55,9 @@ export type TrayControllerOptions = {
 export function createTrayController(options: TrayControllerOptions): TrayController | null {
 	const iconPath = options.iconPath ?? trayIconPath();
 	if (!iconPath) return null;
-	const icon = nativeImage.createFromPath(iconPath);
-	if (icon.isEmpty()) return null;
+	const loadedIcon = nativeImage.createFromPath(iconPath);
+	if (loadedIcon.isEmpty()) return null;
+	const icon = process.platform === "linux" ? loadedIcon.resize({ width: 32, height: 32 }) : loadedIcon;
 	icon.setTemplateImage(true);
 	const awakeIconPath = options.iconPath ? undefined : trayIconPath("trayAwakeIconTemplate.png");
 	const loadedAwakeIcon = awakeIconPath ? nativeImage.createFromPath(awakeIconPath) : icon;
@@ -138,7 +139,7 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 
 	// Re-render when a screen reader comes or goes so the title reflects the
 	// accessible-text mode immediately instead of waiting for the next update.
-	if (process.platform === "win32") tray.on("click", () => options.focusWindow());
+	if (process.platform !== "darwin") tray.on("click", () => options.focusWindow());
 	const onAccessibilityChange = () => render();
 	app.on("accessibility-support-changed", onAccessibilityChange);
 	render();

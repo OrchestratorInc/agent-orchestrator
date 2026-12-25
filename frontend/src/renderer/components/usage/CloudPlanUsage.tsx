@@ -31,6 +31,7 @@ import {
 	plansApply,
 	planUsageBanner,
 	runningSlots,
+	windowApplies,
 	type MeterTone,
 	type PlanUsageBanner,
 } from "../../lib/plan-usage";
@@ -190,16 +191,18 @@ function PlanUsage({ summary, orgId, canManage, canChangeOverflow, onCheckoutOpe
 			{!metered ? <p className="text-pretty text-xs text-muted-foreground">{t("usage.plan.freeNote")}</p> : null}
 			{metered && usage && limits ? (
 				<>
-					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-						<RingCard
-							label={t("settings.billing.windowUsage", { hours: usage.windowHours })}
-							used={usage.windowUsedMinutes}
-							limit={usage.windowLimitMinutes}
-							footer={usage.windowResetsAt
-								? t("usage.plan.windowFooter", { resets: formatRelative(usage.windowResetsAt, t, now.getTime()), left: formatHours(Math.max(0, usage.windowLimitMinutes - usage.windowUsedMinutes)) })
-								: t("usage.plan.windowIdle", { left: formatHours(usage.windowLimitMinutes) })}
-							t={t}
-						/>
+					<div className={cn("grid grid-cols-1 gap-3", windowApplies(usage) && "sm:grid-cols-2")}>
+						{windowApplies(usage) ? (
+							<RingCard
+								label={t("settings.billing.windowUsage", { hours: usage.windowHours })}
+								used={usage.windowUsedMinutes}
+								limit={usage.windowLimitMinutes}
+								footer={usage.windowResetsAt
+									? t("usage.plan.windowFooter", { resets: formatRelative(usage.windowResetsAt, t, now.getTime()), left: formatHours(Math.max(0, usage.windowLimitMinutes - usage.windowUsedMinutes)) })
+									: t("usage.plan.windowIdle", { left: formatHours(usage.windowLimitMinutes) })}
+								t={t}
+							/>
+						) : null}
 						<RingCard
 							label={t("settings.billing.weeklyUsage")}
 							used={usage.weeklyUsedMinutes}

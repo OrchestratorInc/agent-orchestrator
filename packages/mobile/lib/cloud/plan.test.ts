@@ -39,6 +39,17 @@ describe("cloudPlanView", () => {
 		expect(view.running).toEqual({ value: "2 of 3", full: false });
 	});
 
+	it("drops the usage window that is no limit of its own", () => {
+		const scale = cloudPlanView({
+			...paid, plan: "scale",
+			limits: { ...limits, plan: "scale", maxActiveSandboxes: 10000, maxRunningSandboxes: 1000 },
+			usage: { ...usage, windowLimitMinutes: 24000, weeklyLimitMinutes: 24000, activeWorkers: 9999 },
+		}, NOW);
+		if (scale.kind !== "paid") throw new Error("paid");
+		expect(scale.meters.map((meter) => meter.key)).toEqual(["week"]);
+		expect(scale.running).toEqual({ value: "2 of 1000", full: false });
+	});
+
 	it("warns from 80% and goes red when a limit is reached, as the desktop does", () => {
 		const near = cloudPlanView({ ...paid, usage: { ...usage, windowUsedMinutes: 250 } }, NOW);
 		const full = cloudPlanView({ ...paid, usage: { ...usage, weeklyUsedMinutes: 2400, runningWorkers: 2, activeWorkers: 9 } }, NOW);
