@@ -618,6 +618,8 @@ type OrchestratorFollowUp struct {
 	MaxAttempts        int64
 	PRSeen             string
 	Outcome            string
+	CreatedTurnID      string
+	FiredTurnID        string
 }
 
 type OrchestratorOpenWake struct {
@@ -975,6 +977,7 @@ type Session struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 type SessionAgentAccount struct {

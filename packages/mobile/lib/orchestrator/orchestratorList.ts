@@ -1,11 +1,13 @@
 // The Projects tab on an Orchestrator V2 machine: its orchestrators as a
 // messaging list (face, name, a one-line preview, time, unread), newest first,
 // and every other project as it was. Pure, so the rules are unit-tested.
-import type { HostedProjectRow } from "../hostedRows";
+import { hostedRowKey, type HostedProjectRow } from "../hostedRows";
 import type { OrchestratorMode } from "../orchestratorMode";
 import { orchestratorState } from "../orchestratorView";
 import type { BotCharacter } from "../../../shared/orchestrator/bot-look";
 import { orchestratorPresentation } from "./identity";
+import type { LatestMessage } from "./latestMessage";
+import { unreadLabel, unreadReplies, type useCloudReadMarks } from "./unreadReplies";
 
 export type OrchestratorListState = "working" | "needs-you" | "idle" | "off";
 
@@ -17,7 +19,8 @@ export type OrchestratorListRow = {
 	preview: string;
 	/** When it last moved, for the order and the time; null when it never ran. */
 	at: string | null;
-	unread: boolean;
+	/** How many replies are unread, as its badge shows them. */
+	unread?: string;
 	state: OrchestratorListState;
 };
 
@@ -80,37 +83,49 @@ export function orchestratorListState(link: HostedProjectRow["link"]): Orchestra
 	return "idle";
 }
 
-function previewOf(row: HostedProjectRow, state: OrchestratorListState): string {
+/** `latest` is null when its chat shows no message, undefined when that is not known. */
+function previewOf(row: HostedProjectRow, latest: LatestMessage | null | undefined): string {
 	if (!row.link?.id) return "Not started";
-	if (state === "needs-you") return "Needs your input";
-	if (state === "working") return "Working";
-	return row.link.latestMessage ? previewLine(row.link.latestMessage) : "";
+	if (latest?.attachmentsOnly) return "Attachments only";
+	const said = latest === undefined ? row.link.latestMessage : latest?.text;
+	return (said && previewLine(said)) || (latest === null ? "No messages yet" : "");
 }
 
-const timeOf = (at: string | null) => (at ? Date.parse(at) || 0 : 0);
+const timeOf = (at: string | null | undefined) => (at ? Date.parse(at) || 0 : 0);
+
+const presentationOf = (row: HostedProjectRow, modeOf: (hostId: string) => OrchestratorMode) =>
+	orchestratorPresentation(modeOf(row.project.hostId), row.project.name, row.project.identity);
+
+/** The rows listed as orchestrators. */
+export function orchestratorRows(rows: readonly HostedProjectRow[], modeOf: (hostId: string) => OrchestratorMode): HostedProjectRow[] {
+	return rows.filter((row) => presentationOf(row, modeOf).kind === "orchestrator");
+}
 
 /**
  * Splits a fleet's project rows: those a V2 machine shows as orchestrators,
  * newest first, and the rest in their own order.
  */
-export function orchestratorListSections(rows: readonly HostedProjectRow[], modeOf: (hostId: string) => OrchestratorMode): { orchestrators: OrchestratorListRow[]; projects: HostedProjectRow[] } {
+export function orchestratorListSections(rows: readonly HostedProjectRow[], modeOf: (hostId: string) => OrchestratorMode, latestOf?: ReadonlyMap<string, LatestMessage | null>, cloudMarks?: ReturnType<typeof useCloudReadMarks>): { orchestrators: OrchestratorListRow[]; projects: HostedProjectRow[] } {
 	const orchestrators: OrchestratorListRow[] = [];
 	const projects: HostedProjectRow[] = [];
 	for (const row of rows) {
-		const presentation = orchestratorPresentation(modeOf(row.project.hostId), row.project.name, row.project.identity);
+		const presentation = presentationOf(row, modeOf);
 		if (presentation.kind !== "orchestrator") {
 			projects.push(row);
 			continue;
 		}
 		const state = orchestratorListState(row.link);
+		const latest = row.link?.id ? latestOf?.get(hostedRowKey(row.project.hostId, row.link.id)) : undefined;
+		const activityAt = row.link?.activityAt ?? row.activityAt ?? null;
+		const unread = unreadReplies(row, latest, cloudMarks);
 		orchestrators.push({
 			row,
 			name: presentation.name,
 			look: presentation.look,
 			character: presentation.character,
-			preview: previewOf(row, state),
-			at: row.link?.activityAt ?? row.activityAt ?? null,
-			unread: Boolean(row.link?.unread),
+			preview: previewOf(row, latest),
+			at: latest && timeOf(latest.at) > timeOf(activityAt) ? latest.at : activityAt,
+			...(unread.count ? { unread: unreadLabel(unread) } : {}),
 			state,
 		});
 	}
