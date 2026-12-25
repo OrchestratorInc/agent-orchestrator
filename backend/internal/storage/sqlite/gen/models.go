@@ -618,6 +618,15 @@ type OrchestratorFollowUp struct {
 	MaxAttempts        int64
 	PRSeen             string
 	Outcome            string
+	CreatedTurnID      string
+	FiredTurnID        string
+}
+
+type OrchestratorOpenWake struct {
+	WakeKey   string
+	SessionID string
+	Data      string
+	OpenedAt  time.Time
 }
 
 type OrchestratorPromptLaunch struct {
@@ -980,6 +989,7 @@ type Session struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 type SessionAgentAccount struct {
@@ -1004,8 +1014,7 @@ type SessionArtifact struct {
 }
 
 type SessionArtifactVersion struct {
-	SessionID    domain.SessionID
-	Path         string
+	ArtifactID   string
 	Version      int64
 	Sha256       string
 	Size         int64
@@ -1090,6 +1099,7 @@ type SessionInterfaceTransitionMessage struct {
 	ClientMessageID string
 	SenderSessionID string
 	AuthoredByUser  bool
+	SenderName      string
 }
 
 type SessionNumFloor struct {

@@ -12,6 +12,7 @@
     "typecheck": "tsgo --noEmit",
     "build": "npm run typecheck",
     "update:production": "eas env:exec production 'node scripts/check-production-telemetry.cjs' && eas update --channel production --environment production",
+    "update:production:important": "eas env:exec production 'node scripts/check-production-telemetry.cjs' && node scripts/publish-important-update.cjs",
     "postinstall": "patch-package",
     "test": "vitest run"
   },
