@@ -27,7 +27,7 @@ import {
 	Package,
 	Settings2,
 } from "@/components/app-icons";
-import { useSettings } from "../hooks/useSettings";
+import { useOrchestratorV2Cached } from "../hooks/useOrchestratorMode";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
@@ -71,6 +71,8 @@ import { SubagentIcon } from "./icons";
 import { AgentAvatar } from "./AgentAvatar";
 import { MenuEntries, MenuKitContext, dropdownMenuKit, type MenuEntry } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
+import { QuickSessionControls } from "./SessionInspector";
+import { QuickAccountRow } from "./SessionQuickAccount";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
 import { Button } from "./ui/button";
@@ -228,6 +230,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const workerLabels = useWorkerLabels();
 	const copyToClipboard = useCopyToClipboard();
 	const hostId = hostIdProp ?? session.hostId;
+	// V2 has no Summary tab: the card holds what it had, and has no View all. A bot's card keeps its own.
+	const summaryGone = useOrchestratorV2Cached() && !heading && !botSessions;
 	const uiSessionId = sessionUiKey(session.id, hostId);
 	// Capped like the board's cards; each list expands in place.
 	const [prsExpanded, setPrsExpanded] = useState(false);
@@ -529,6 +533,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{/* Where it runs, and the move to the other place */}
 			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
 
+			{summaryGone ? <QuickAccountRow hostId={hostId} session={session} /> : null}
+
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
 				<>
@@ -596,7 +602,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{botSessions ? null : artifactsSection}
 
 			{/* Quick Inspector links */}
-			{botSessions && botSessions.length === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
+			{(botSessions || summaryGone) && (botSessions?.length ?? 0) === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
 			<div className="flex flex-col gap-0.5">
 				{botSessions?.length ? (
 					<>
@@ -653,7 +659,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					/>
 				) : null}
 				{/* A bot's card opens Summary from its Sessions row. */}
-				{botSessions ? null : <QuickRow
+				{botSessions || summaryGone ? null : <QuickRow
 					icon={<List aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
 					label={t("quickDetails.viewAll")}
 					muted
@@ -661,6 +667,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					testId="quick-details-link-summary"
 				/>}
 			</div>
+			{summaryGone ? <QuickSessionControls frame={QuickControlsDisclosure} hostId={hostId} session={session} /> : null}
 			{botRoutines?.length ? (
 				<>
 					<div className="mx-2 my-1.5 border-t border-border" />
@@ -815,6 +822,29 @@ function QuickArtifactPreviewTile({
 				{artifact.name}
 			</span>
 		</Pressable>
+	);
+}
+
+/** The session's controls at the foot of the card, closed until asked for; opens at once. */
+function QuickControlsDisclosure({ title, children }: { title: string; children: ReactNode }) {
+	const [open, setOpen] = useState(false);
+	const Chevron = open ? ChevronDown : ChevronRight;
+	return (
+		<>
+			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
+			<Pressable
+				aria-expanded={open}
+				className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+				data-quick-details-row=""
+				data-testid="quick-details-session-controls-toggle"
+				onClick={() => setOpen((current) => !current)}
+				type="button"
+			>
+				<Chevron aria-hidden="true" className="size-icon-sm shrink-0" />
+				<span className="truncate">{title}</span>
+			</Pressable>
+			{open ? <div className="px-2 pb-1" data-testid="quick-details-session-controls">{children}</div> : null}
+		</>
 	);
 }
 
@@ -1479,8 +1509,7 @@ export function SessionQuickDetailsTrigger({
 	onToggle: () => void;
 }) {
 	const { t } = useTranslation();
-	const { settings } = useSettings(undefined, false);
-	const label = settings?.orchestratorMode === "v2"
+	const label = useOrchestratorV2Cached()
 		? t("quickDetails.label")
 		: t(isOpen ? "quickDetails.close" : "quickDetails.open");
 

@@ -2748,7 +2748,7 @@ func TestApplySessionArtifactChangesMovesRowsAndVersions(t *testing.T) {
 	}
 	now := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
 	file := func(n uint64) domain.FileIdentity { return domain.FileIdentity{Dev: 1, Ino: n, Birth: int64(n)} }
-	if _, err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Insert: []domain.SessionArtifactRecord{
+	if err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Insert: []domain.SessionArtifactRecord{
 		{ID: "id-a", Path: "a.html", File: file(1), CreatedAt: now},
 		{ID: "id-b", Path: "b.html", File: file(2), CreatedAt: now},
 		{ID: "id-gone", Path: "gone.html", CreatedAt: now},
@@ -2772,12 +2772,11 @@ func TestApplySessionArtifactChangesMovesRowsAndVersions(t *testing.T) {
 	version("gone.html", "sha-gone")
 
 	// a and b swap paths, and c.html, once a file that is gone, takes nothing.
-	freed, err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Move: []domain.SessionArtifactMove{
+	if err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Move: []domain.SessionArtifactMove{
 		{ID: "id-a", From: "a.html", To: "b.html", File: file(1), PreviousPaths: []string{"a.html"}},
 		{ID: "id-b", From: "b.html", To: "a.html", File: file(2), PreviousPaths: []string{"b.html"}},
-	}})
-	if err != nil || len(freed) != 0 {
-		t.Fatalf("swap: freed=%v err=%v", freed, err)
+	}}); err != nil {
+		t.Fatalf("swap: %v", err)
 	}
 	rows, err := st.ListSessionArtifacts(ctx, sess.ID)
 	if err != nil {
@@ -2812,29 +2811,40 @@ func TestApplySessionArtifactChangesMovesRowsAndVersions(t *testing.T) {
 		t.Fatalf("versions at a.html = %v, want b's", got)
 	}
 
-	// A move onto the path of a file that was gone drops that row and its
-	// history, and returns the history's blobs.
-	freed, err = st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
+	// A drop planned before a version was saved at its path applies nothing.
+	err = st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
 		Drop: []domain.SessionArtifactFileUpdate{{ID: "id-gone", Path: "gone.html"}},
 		Move: []domain.SessionArtifactMove{{ID: "id-a", From: "b.html", To: "gone.html", File: file(1), PreviousPaths: []string{"a.html", "b.html"}}},
 	})
-	if err != nil || !slices.Equal(freed, []string{"sha-gone"}) {
-		t.Fatalf("move onto a gone file: freed=%v err=%v", freed, err)
+	if !errors.Is(err, domain.ErrSessionArtifactsChanged) {
+		t.Fatalf("stale drop err = %v", err)
 	}
-	if got := shas("gone.html"); !slices.Equal(got, []string{"sha-a2", "sha-a1"}) {
-		t.Fatalf("versions at gone.html = %v", got)
+	if got, unmoved := shas("gone.html"), shas("b.html"); !slices.Equal(got, []string{"sha-gone"}) || !slices.Equal(unmoved, []string{"sha-a2", "sha-a1"}) {
+		t.Fatalf("versions after a refused drop: gone.html = %v, b.html = %v", got, unmoved)
 	}
 
 	// Changes planned from rows that have changed since apply nothing.
-	_, err = st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
+	err = st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
 		Insert: []domain.SessionArtifactRecord{{ID: "id-new", Path: "new.html", CreatedAt: now}},
-		Move:   []domain.SessionArtifactMove{{ID: "id-a", From: "b.html", To: "c.html"}},
+		Move:   []domain.SessionArtifactMove{{ID: "id-a", From: "a.html", To: "c.html"}},
 	})
 	if !errors.Is(err, domain.ErrSessionArtifactsChanged) {
 		t.Fatalf("stale move err = %v", err)
 	}
-	if rows, _ := st.ListSessionArtifacts(ctx, sess.ID); len(rows) != 2 {
+	if rows, _ := st.ListSessionArtifacts(ctx, sess.ID); len(rows) != 3 {
 		t.Fatalf("rows after a stale move = %+v", rows)
+	}
+
+	// Nor does a move onto a path a save has given an artifact since.
+	version("saved.html", "sha-saved")
+	err = st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
+		Move: []domain.SessionArtifactMove{{ID: "id-a", From: "b.html", To: "saved.html", File: file(1)}},
+	})
+	if !errors.Is(err, domain.ErrSessionArtifactsChanged) {
+		t.Fatalf("move onto a saved path err = %v", err)
+	}
+	if got, moved := shas("saved.html"), shas("b.html"); !slices.Equal(got, []string{"sha-saved"}) || !slices.Equal(moved, []string{"sha-a2", "sha-a1"}) {
+		t.Fatalf("versions after a refused move: saved.html = %v, b.html = %v", got, moved)
 	}
 }
 
@@ -2849,7 +2859,7 @@ func TestApplySessionArtifactChangesMovesOntoADroppedPathAndForgets(t *testing.T
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
-	if _, err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Insert: []domain.SessionArtifactRecord{
+	if err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{Insert: []domain.SessionArtifactRecord{
 		{ID: "id-draft", Path: "draft.html", CreatedAt: now},
 		{ID: "id-report", Path: "report.html", CreatedAt: now},
 		{ID: "id-tmp", Path: "page.tmp", CreatedAt: now},
@@ -2862,7 +2872,7 @@ func TestApplySessionArtifactChangesMovesOntoADroppedPathAndForgets(t *testing.T
 	}, 50); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
+	if err := st.ApplySessionArtifactChanges(ctx, sess.ID, domain.SessionArtifactChanges{
 		Drop:   []domain.SessionArtifactFileUpdate{{ID: "id-report", Path: "report.html"}},
 		Move:   []domain.SessionArtifactMove{{ID: "id-draft", From: "draft.html", To: "report.html", PreviousPaths: []string{"draft.html"}}},
 		Forget: []domain.SessionArtifactFileUpdate{{ID: "id-tmp", Path: "page.tmp"}, {ID: "id-kept", Path: "kept.md"}},

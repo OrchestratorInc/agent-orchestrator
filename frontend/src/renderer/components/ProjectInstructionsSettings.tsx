@@ -109,7 +109,7 @@ export function ProjectInstructionsSettings({ projectId, onSaveState, asOrchestr
 	/>;
 }
 
-function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: string; hint?: ReactNode; children: ReactNode }) {
+export function InstructionsField({ label, htmlFor, hint, children }: { label: string; htmlFor: string; hint?: ReactNode; children: ReactNode }) {
 	return <section className="flex flex-col gap-(--size-settings-section-inner-gap)">
 		<div className="flex flex-col gap-1 px-(--settings-row-inset)">
 			<label className="text-sm font-medium leading-5 text-foreground" htmlFor={htmlFor}>{label}</label>
@@ -187,7 +187,7 @@ function InstructionsEditor({ initial, persist, refreshError, onRetryRefresh, on
 				<Button type="button" variant="quiet" size="sm" onClick={onRetryRefresh}>{t("settings.project.retry")}</Button>
 			</div>
 		) : null}
-		<Field
+		<InstructionsField
 			htmlFor="projectAgentRules"
 			label={t("settings.project.workerInstructions")}
 			hint={<p>{t("settings.project.workerInstructionsHint")}</p>}
@@ -200,8 +200,8 @@ function InstructionsEditor({ initial, persist, refreshError, onRetryRefresh, on
 				value={draft.agentRules}
 				onChange={(event) => update("agentRules", event.target.value)}
 			/>
-		</Field>
-		<Field
+		</InstructionsField>
+		<InstructionsField
 			htmlFor="projectOrchestratorRules"
 			label={t("settings.project.orchestratorInstructions")}
 			hint={<p>{t("settings.project.orchestratorInstructionsHint")}</p>}
@@ -214,7 +214,7 @@ function InstructionsEditor({ initial, persist, refreshError, onRetryRefresh, on
 				value={draft.orchestratorRules}
 				onChange={(event) => update("orchestratorRules", event.target.value)}
 			/>
-		</Field>
+		</InstructionsField>
 		<div className="flex-1" />
 		<SettingsSaveFooter
 			dirty={dirty}

@@ -149,8 +149,8 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   Harness → Account tab. An account is a CLI config folder (`CLAUDE_CONFIG_DIR`
   or `CODEX_HOME`) signed in by the CLI's own login; history stays shared, AO
   never reads a token, and new tasks start on the provider's default account.
-  A session's Summary shows its account and moves the session to another one
-  (restart plus native resume, rolled back on failure).
+  A session's Summary (in V2, its details card) shows its account and moves the
+  session to another one (restart plus native resume, rolled back on failure).
   The older device-global Codex switcher has no UI; its daemon API
   (`/api/v1/agents/codex/accounts*`) remains.
   Users can sign accounts out and delete inactive signed-out accounts.

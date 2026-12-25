@@ -155,7 +155,7 @@ Once one PR merges, prefer rebasing the remaining PR onto current `main`; the no
 ## Common mistakes
 
 - `ao preview` controls the Orchestrator Browser panel; it does not launch the desktop shell.
-- `npm run web:capture` / `npm run web:preview` is the default path for renderer screenshots, GIFs, and UI iteration (free port, Rosé Pine dark theme, sample fixtures or read-only `--daemon` snapshot). Bare `npm run dev:web` starts Vite alone without the preview bridge or fixed theme/viewport defaults. Neither provides Electron APIs or native chrome.
+- `npm run web:capture` / `npm run web:preview` is the default path for renderer screenshots, GIFs, and UI iteration (free port, Rosé Pine dark theme, sample fixtures, `--sample v2` for Orchestrator V2 bots, workers and a live bot chat, or read-only `--daemon` snapshot). Bare `npm run dev:web` starts Vite alone without the preview bridge or fixed theme/viewport defaults. Neither provides Electron APIs or native chrome.
 - Renderer URLs can move from `5173` when a port is occupied. Trust Forge's printed URL rather than assuming one.
 - Multiple dev instances share `~/.ao/dev/electron` by default, and Chromium's
   singleton lock lives in the profile, so a second checkout's `npm run dev`

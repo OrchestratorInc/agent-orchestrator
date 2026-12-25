@@ -177,7 +177,7 @@ export async function fetchReadOnlyDaemonSnapshot(rawDaemonUrl) {
 	};
 }
 
-export function buildSampleApiFixtures(now = new Date()) {
+export function buildSampleApiFixtures(now = new Date(), { sample = "v1" } = {}) {
 	const nowIso = now.toISOString();
 	const dayOffset = (daysAgo) => new Date(now.getTime() - daysAgo * 86_400_000).toISOString().slice(0, 10);
 	const periods = [6, 5, 4, 3, 2, 1, 0].map(dayOffset);
@@ -201,7 +201,7 @@ export function buildSampleApiFixtures(now = new Date()) {
 			harnessDefaults: {},
 			localEnabled: true,
 			notificationsRevamp: false,
-			orchestratorMode: "v1",
+			orchestratorMode: sample === "v2" ? "v2" : "v1",
 			orchestratorNotifications: { needsYou: true, routines: false },
 			sessionRetentionDays: 30,
 			skillSharing: false,
@@ -570,7 +570,153 @@ export function sampleSessionBackgroundTasks(sessionId) {
 	};
 }
 
-function answerApiFixture(req, apiFixtures, { isDaemonSnapshot = false } = {}) {
+const V2_SPAWNS = {
+	"web-app-orchestrator": {
+		earlier: [
+			["wa-in-review", "Paginate the sessions API"],
+			["wa-ready", "Upgrade React Router to v7"],
+			["wa-merged", "Remove the legacy feature flags"],
+			["wa-idle", "Audit the bundle size"],
+			["wa-checking", "Profile the board's first render"],
+			["wa-no-signal", "Translate the settings page", "codex"],
+			["wa-start-failed", "Add Storybook stories for Button", "codex"],
+			["wa-exited", "Migrate the CSS tokens"],
+			["wa-terminated", "Spike: server-side rendering"],
+		],
+		live: [
+			["wa-working", "Add a dark mode toggle to Settings"],
+			["wa-needs-input", "Pick a chart library for the usage page"],
+			["wa-ci-failed", "Fix the flaky login end-to-end test"],
+			["wa-starting", "Write the onboarding checklist"],
+		],
+	},
+	"docs-site-orchestrator": {
+		earlier: [
+			["dc-working", "Document the web preview's --stop flag"],
+			["dc-ready", "Fix broken links in the CLI guide"],
+		],
+		live: [],
+	},
+};
+
+export function sampleV2EnsureChat(projectId, now = new Date()) {
+	const at = (minutes) => new Date(now.getTime() - minutes * 60_000).toISOString();
+	return {
+		state: "ready",
+		session: {
+			id: `${projectId}-orchestrator`,
+			projectId,
+			kind: "orchestrator",
+			mode: "chat",
+			status: "working",
+			displayStatus: "Working",
+			statusReadiness: "ready",
+			kanbanColumn: "building",
+			activity: { state: "active", lastActivityAt: at(1) },
+			outputType: "none",
+			isPinned: false,
+			isTerminated: false,
+			needsResume: false,
+			chatProviderPreserved: false,
+			autoInjectCI: false,
+			autoInjectReview: false,
+			autoReviewEnabled: false,
+			terminateOnPrMerge: false,
+			workspacePublished: false,
+			createdAt: at(30 * 60),
+			updatedAt: at(1),
+		},
+	};
+}
+
+export function sampleV2ProjectRepos(projectId) {
+	return { repos: [{ name: projectId, relativePath: ".", repo: `demo/${projectId}`, origin: "project" }] };
+}
+
+export function sampleV2Conversation(sessionId, now = new Date()) {
+	const at = (minutes) => new Date(now.getTime() - minutes * 60_000).toISOString();
+	const projectId = sessionId.replace(/-orchestrator$/, "");
+	const spawns = V2_SPAWNS[sessionId];
+	const items = [];
+	const turns = [];
+	let sequence = 0;
+	const message = (role, text, minutesAgo, turnId, streaming = false) => {
+		sequence += 1;
+		items.push({
+			kind: "message",
+			id: `${sessionId}-m${sequence}`,
+			role,
+			origin: role === "user" ? "human" : "provider",
+			...(role === "user" ? { authoredByUser: true } : {}),
+			text,
+			sequence,
+			revision: 1,
+			createdAt: at(minutesAgo),
+			turnId,
+			streaming,
+			editAvailable: false,
+		});
+	};
+	const spawned = (rows, minutesAgo, turnId) => {
+		for (const [targetSessionId, displayName, harness = "claude-code"] of rows) {
+			sequence += 1;
+			items.push({
+				kind: "activity",
+				id: `${sessionId}-a${sequence}`,
+				activityKind: "ao_action",
+				status: "completed",
+				summary: `Started ${displayName}`,
+				sequence,
+				revision: 1,
+				createdAt: at(minutesAgo),
+				turnId,
+				detail: {
+					action: "session.spawned",
+					targetSessionId,
+					displayName,
+					harness,
+					href: `ao://sessions/${projectId}/${targetSessionId}`,
+				},
+			});
+		}
+	};
+
+	if (sessionId === "web-app-orchestrator") {
+		turns.push({ id: "t1", state: "completed", requestedAt: at(26 * 60), startedAt: at(26 * 60), completedAt: at(26 * 60 - 3) });
+		message("user", "Here's the Q1 list: sessions pagination, the React Router upgrade, dropping the legacy flags, a bundle audit and the CSS token migration. Split it up and keep me posted.", 26 * 60, "t1");
+		message("assistant", "On it. I split the list into workers and will report back as each one moves.", 26 * 60 - 2, "t1");
+		spawned(spawns.earlier, 26 * 60 - 2, "t1");
+		turns.push({ id: "t2", state: "running", requestedAt: at(2), startedAt: at(2) });
+		message("user", "Where are we? Also start on dark mode, the usage charts, the flaky login test and the onboarding checklist.", 2, "t2");
+		spawned(spawns.live, 1, "t2");
+		message("assistant", "Dark mode is underway. The usage charts worker needs you to pick a library, and the login test PR is failing CI, so I'm reading the log now.", 0, "t2", true);
+	} else if (sessionId === "docs-site-orchestrator") {
+		turns.push({ id: "t1", state: "completed", requestedAt: at(60), startedAt: at(60), completedAt: at(55) });
+		message("user", "Document the web preview's new --stop flag, and fix the broken links in the CLI guide.", 60, "t1");
+		message("assistant", "Two workers are on it, one for each.", 58, "t1");
+		spawned(spawns.earlier, 58, "t1");
+		message("assistant", "The links fix is approved and ready to merge. The --stop docs are still being written.", 6, "t1");
+	}
+
+	const running = turns.some((turn) => turn.state === "running");
+	return {
+		sessionId,
+		conversationId: `${sessionId}-conversation`,
+		mode: "chat",
+		controller: running ? "busy" : "ready",
+		messages: items.filter((item) => item.kind === "message"),
+		activities: items.filter((item) => item.kind === "activity"),
+		turns,
+		continueTurnId: "",
+		latestSequence: sequence,
+		hasMoreBefore: false,
+		nativeForkAvailableAfterSequence: 0,
+		branchedFromEarlierMessage: false,
+		settings: {},
+	};
+}
+
+function answerApiFixture(req, apiFixtures, { isDaemonSnapshot = false, sample = "v1", now = new Date() } = {}) {
 	const parsed = new URL(req.url, "http://127.0.0.1");
 	const pathname = parsed.pathname;
 	const method = (req.method || "GET").toUpperCase();
@@ -582,6 +728,11 @@ function answerApiFixture(req, apiFixtures, { isDaemonSnapshot = false } = {}) {
 		return isDaemonSnapshot
 			? { status: 404, body: { error: "Not found", code: "PREVIEW_NOT_AVAILABLE", message: "Readiness snapshot unavailable." } }
 			: { status: 200, body: { agents: [] } };
+	}
+
+	const ensureChatMatch = /^\/api\/v1\/projects\/([^/]+)\/orchestrator\/ensure-chat$/.exec(pathname);
+	if (sample === "v2" && method === "POST" && ensureChatMatch) {
+		return { status: 200, body: sampleV2EnsureChat(decodeURIComponent(ensureChatMatch[1]), now) };
 	}
 
 	if (method !== "GET" && method !== "HEAD") {
@@ -630,6 +781,20 @@ function answerApiFixture(req, apiFixtures, { isDaemonSnapshot = false } = {}) {
 		}
 	}
 
+	if (sample === "v2") {
+		const conversationMatch = /^\/api\/v1\/sessions\/([^/]+)\/conversation$/.exec(pathname);
+		if (conversationMatch) {
+			return { status: 200, body: sampleV2Conversation(decodeURIComponent(conversationMatch[1]), now) };
+		}
+		const reposMatch = /^\/api\/v1\/projects\/([^/]+)\/repos$/.exec(pathname);
+		if (reposMatch) {
+			return { status: 200, body: sampleV2ProjectRepos(decodeURIComponent(reposMatch[1])) };
+		}
+		if (/^\/api\/v1\/projects\/[^/]+\/routines$/.test(pathname)) {
+			return { status: 200, body: { routines: [] } };
+		}
+	}
+
 	return {
 		status: 404,
 		body: {
@@ -648,6 +813,7 @@ export function buildPreviewInitScript({
 	workspaces = null,
 	expandedProjectIds = ["ao-demo", "docs-site"],
 	preserveStorage = false,
+	sample = "v1",
 }) {
 	const payload = JSON.stringify({
 		port,
@@ -657,6 +823,7 @@ export function buildPreviewInitScript({
 		workspaces,
 		expandedProjectIds,
 		preserveStorage,
+		sample,
 	}).replace(/</g, "\\u003c");
 
 	return `(() => {
@@ -673,6 +840,25 @@ export function buildPreviewInitScript({
 			localStorage.setItem("ao.windowTranslucency", "false");
 		}
 	} catch {}
+
+	if (cfg.sample === "v2") {
+		window.__aoPreviewSample = "v2";
+		try {
+			if (!cfg.preserveStorage || !localStorage.getItem("ao.sidebar.session-read")) {
+				localStorage.setItem("ao.sidebar.session-read", JSON.stringify({ baseline: Date.now() - 15 * 60_000, readAt: {} }));
+			}
+			localStorage.removeItem("ao.legacySidebar");
+		} catch {}
+		const loadedAt = String(Date.now());
+		const nativeFetch = window.fetch.bind(window);
+		window.fetch = (input, init) => {
+			const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if (!href.includes("/api/v1/")) return nativeFetch(input, init);
+			const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+			headers.set("x-ao-preview-loaded-at", loadedAt);
+			return nativeFetch(input, { ...init, headers });
+		};
+	}
 
 	if (cfg.workspaces && !window.__aoFakeAgent) {
 		window.__aoDaemonSnapshot = true;
@@ -720,6 +906,11 @@ export function buildPreviewInitScript({
 })();`;
 }
 
+function previewPageLoadedAt(req) {
+	const loadedAt = Number(req.headers?.["x-ao-preview-loaded-at"]);
+	return Number.isFinite(loadedAt) && loadedAt > 0 ? new Date(loadedAt) : new Date();
+}
+
 export function createPreviewVitePlugin({
 	port,
 	theme = "dark",
@@ -727,7 +918,8 @@ export function createPreviewVitePlugin({
 	locale = "en",
 	workspaces = null,
 	expandedProjectIds = ["ao-demo", "docs-site"],
-	apiFixtures = buildSampleApiFixtures(),
+	sample = "v1",
+	apiFixtures = buildSampleApiFixtures(new Date(), { sample }),
 	preserveStorage = false,
 }) {
 	const initScript = buildPreviewInitScript({
@@ -738,6 +930,7 @@ export function createPreviewVitePlugin({
 		workspaces,
 		expandedProjectIds,
 		preserveStorage,
+		sample,
 	});
 
 	return {
@@ -759,6 +952,8 @@ export function createPreviewVitePlugin({
 				}
 				const reply = answerApiFixture(req, apiFixtures, {
 					isDaemonSnapshot: Array.isArray(workspaces),
+					sample,
+					now: previewPageLoadedAt(req),
 				});
 				res.writeHead(reply.status, { "Content-Type": "application/json; charset=utf-8" });
 				res.end(JSON.stringify(reply.body));
