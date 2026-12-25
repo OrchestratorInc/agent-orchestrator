@@ -287,6 +287,12 @@ func tomlArray(commands []string) string {
 	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(data)), "commands ="))
 }
 
+// PrepareRuntimeLaunch stops a daemon left by the session's previous launch:
+// jcode's daemon outlives its TUI, and its hooks would report the old launch.
+func (p *Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	return p.TerminateNativeSession(ctx, ports.SessionRef{ID: cfg.SessionID, DataDir: cfg.DataDir})
+}
+
 // TerminateNativeSession stops this session's daemon so a killed session's
 // running turn and tools stop with it. The saved transcript stays resumable.
 func (p *Plugin) TerminateNativeSession(ctx context.Context, session ports.SessionRef) error {
