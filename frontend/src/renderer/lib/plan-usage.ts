@@ -4,6 +4,7 @@
  */
 
 import type { TFunction } from "i18next";
+import { usageWindowApplies } from "../../../../packages/shared/cloud/plan-limits";
 import type { CloudCpBillingSummary, CloudCpBillingUsage, CloudCpPlanLimits } from "./cloud-cp/types";
 
 /** From this share of a limit on, a meter turns amber. */
@@ -44,6 +45,17 @@ export function runningSlots(limits: CloudCpPlanLimits): number {
 	return limits.maxRunningSandboxes && limits.maxRunningSandboxes > 0 ? limits.maxRunningSandboxes : limits.maxActiveSandboxes;
 }
 
+/** Whether the plan's usage window is a limit of its own, below the week's. */
+export function windowApplies(usage: CloudCpBillingUsage): boolean {
+	return usageWindowApplies(usage.windowLimitMinutes, usage.weeklyLimitMinutes);
+}
+
+/** Whether the plan's session hours are used up, for the window or the week. */
+export function usageLimitReached(usage: CloudCpBillingUsage): boolean {
+	return meterTone(usage.weeklyUsedMinutes, usage.weeklyLimitMinutes) === "full"
+		|| (windowApplies(usage) && meterTone(usage.windowUsedMinutes, usage.windowLimitMinutes) === "full");
+}
+
 /** The whole percent of a limit used, 0 to 100. */
 export function percentUsed(used: number, limit: number): number {
 	if (limit <= 0) return 0;
@@ -66,7 +78,7 @@ export function planUsageBanner(summary: CloudCpBillingSummary): PlanUsageBanner
 	const weekly = meterTone(usage.weeklyUsedMinutes, usage.weeklyLimitMinutes);
 	const window = meterTone(usage.windowUsedMinutes, usage.windowLimitMinutes);
 	if (weekly === "full") return { kind: "weeklyReached" };
-	if (window === "full") return { kind: "windowReached" };
+	if (window === "full" && windowApplies(usage)) return { kind: "windowReached" };
 	const total = usage.activeOrchestrators + usage.activeWorkers;
 	if (limits.maxActiveSandboxes > 0 && total >= limits.maxActiveSandboxes) return { kind: "slotsFull", slots: limits.maxActiveSandboxes };
 	const running = usage.runningOrchestrators + usage.runningWorkers;

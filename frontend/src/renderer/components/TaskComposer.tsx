@@ -62,6 +62,7 @@ import { autoCompactKind, ToggleRow } from "./chat/AgentSwitchPicker";
 import { fallbackEffort } from "../lib/effort";
 import {
 	buildRankedAgentOptions,
+	listedAgentId,
 	composerAgentChoices,
 	DEFAULT_AGENT_PRIORITY_RANK,
 	isLaunchableAgent,
@@ -769,10 +770,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 				agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string };
 		  }
 		| undefined;
-	const projectWorkerAgent = projectConfig?.worker?.agent ?? "";
-	const globalDefaultAgent = projectQuery.data?.agent ?? "";
-	const configuredProjectAgent = projectWorkerAgent || globalDefaultAgent;
 	const agentCatalog = agentsQuery.data;
+	const listedAgent = (id = "") => isCloudProject ? id : listedAgentId(id, agentCatalog?.agents);
+	const projectWorkerAgent = listedAgent(projectConfig?.worker?.agent);
+	const globalDefaultAgent = listedAgent(projectQuery.data?.agent);
+	const configuredProjectAgent = projectWorkerAgent || globalDefaultAgent;
 	// Cloud projects support the control-plane agents listed in CLOUD_AGENT_PROVIDERS
 	// (the single source), with readiness derived from the user's provider connections.
 	const cloudConnectionsQuery = useProviderConnections();
@@ -808,11 +810,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 	}).find(isReadyAgent)?.id ?? "" : "";
 	const configuredDefaultAgent = isStandalone ? readyFallbackAgent
 		: configuredProjectAgent || (isCloudProject ? readyCloudAgent : readyFallbackAgent);
-	const rememberedAgent = persistedPreferences?.lastAgent ?? "";
+	const rememberedAgent = listedAgent(persistedPreferences?.lastAgent);
 	const availableAgents = isCloudProject ? cloudAgents : agentCatalog?.agents;
 	// A task without a project starts on the Settings default agent when it can
 	// run, else the last agent picked here; a project's own agent is unaffected.
-	const settingsAgent = isStandalone && !isCloudProject ? settings?.standaloneDefault?.agent ?? "" : "";
+	const settingsAgent = isStandalone && !isCloudProject ? listedAgent(settings?.standaloneDefault?.agent) : "";
 	const launchableLocalDefault = !hostId ? availableAgents?.find((candidate) =>
 		candidate.id === settingsAgent && candidate.installation.state === "installed" && isLaunchableAgent(candidate),
 	)?.id : undefined;

@@ -1512,6 +1512,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	}
+	if cfg.StandsInForRole && domain.SameAgent(cfg.Harness, roleOverride(cfg.Kind, project.Config).Harness) {
+		if cfg.Kind == domain.KindOrchestrator {
+			project.Config.Orchestrator.Harness = cfg.Harness
+		} else {
+			project.Config.Worker.Harness = cfg.Harness
+		}
+	}
 	cfg = m.withSavedModelDefault(ctx, cfg, project.Config)
 	if err := m.repairOwnedRoot(ctx, project); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: recreate project root: %w", err)
@@ -5410,6 +5417,11 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			ctx, operation, rec, project, ws, requireNativeHistory, false, prepareOnSwitch, reservedGeneration, historyPolicy,
 		)
 	}
+	rec, releaseMove, err := m.moveToOpenCode2(ctx, operation, rec, project, ws.Path)
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	defer releaseMove()
 	launch := launchSource{env: project.Config.Env}
 	preparedImportEnv := rec.Metadata.ImportSource != nil && rec.NeedsImportResume()
 	if preparedImportEnv && forceFresh {
