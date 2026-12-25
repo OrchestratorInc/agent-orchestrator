@@ -209,7 +209,8 @@ func TestExtensionMethodReaderRejectsOversizedFrames(t *testing.T) {
 
 func TestUpdateHoldingALargeFileKeepsTheConversationOpen(t *testing.T) {
 	file := strings.Repeat("QUJD", 7<<20)
-	source := strings.NewReader(`{"jsonrpc":"2.0","method":"session/update","params":{"content":"` + file + `","rawOutput":"` + file + `","status":"completed"}}
+	page := strings.Repeat("<p>x</p>", 1<<18)
+	source := strings.NewReader(`{"jsonrpc":"2.0","method":"session/update","params":{"content":"` + file + `","rawOutput":"` + file + `","text":"` + page + `"}}
 {"jsonrpc":"2.0","method":"session/update","params":{"text":"the answer"}}
 `)
 	transport, _, rest := newLegacyACPTransport(nil)
@@ -221,9 +222,9 @@ func TestUpdateHoldingALargeFileKeepsTheConversationOpen(t *testing.T) {
 	if _, err := io.ReadAll(rest); err != nil {
 		t.Fatalf("connection closed with %v", err)
 	}
-	want := []string{`{"content":"","rawOutput":"","status":"completed"}`, `{"text":"the answer"}`}
+	want := []string{`{"content":"","rawOutput":"","text":"` + page + `"}`, `{"text":"the answer"}`}
 	if !slices.Equal(updates, want) {
-		t.Fatalf("got %d updates, want the shortened tool result and the answer", len(updates))
+		t.Fatalf("got %d updates, want the tool result without its file, and the answer", len(updates))
 	}
 }
 

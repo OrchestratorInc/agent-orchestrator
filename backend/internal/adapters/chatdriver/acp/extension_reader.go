@@ -80,16 +80,23 @@ func (r *extensionMethodReader) readFrame() ([]byte, error) {
 	}
 }
 
-// withoutFileData empties strings that hold a file in base64, which has no quotes,
-// backslashes, spaces or commas. AO never shows them, and decoding them is costly.
+const base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
+
+// withoutFileData empties strings that hold a file in base64. AO never shows them,
+// and decoding them is costly.
 func withoutFileData(frame []byte) []byte {
-	parts := bytes.Split(frame, []byte(`"`))
-	for i, part := range parts {
-		if len(part) > 1<<20 && !bytes.ContainsAny(part, `\ ,`) {
-			parts[i] = nil
+	var kept []byte
+	for {
+		part, rest, more := bytes.Cut(frame, []byte(`"`))
+		if len(part) <= 1<<20 || len(bytes.Trim(part, base64Alphabet)) > 0 {
+			kept = append(kept, part...)
 		}
+		if !more {
+			return kept
+		}
+		kept = append(kept, '"')
+		frame = rest
 	}
-	return bytes.Join(parts, []byte(`"`))
 }
 
 func (r *extensionMethodReader) rewrite(line []byte) []byte {
