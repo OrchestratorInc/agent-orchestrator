@@ -89,8 +89,8 @@ func servesHarness(provider ports.AgentAccountProviderCLI, p domain.AgentAccount
 	if scoped, ok := provider.(harnessScoped); !ok || !scoped.HarnessScoped() {
 		return true
 	}
-	own, ok := domain.AgentHarnessFor(p)
-	return ok && own == harness
+	own, ok := domain.AgentAccountProviderFor(harness)
+	return ok && own == p
 }
 
 // Service is the account catalog, its cached readings, and the per-session
@@ -1168,6 +1168,11 @@ func (s *Service) newSessionAccountChecked(ctx context.Context, p domain.AgentAc
 	if active, _ := s.observeEndpointPolicy(p); active {
 		return account, nil, nil
 	}
+	// OpenCode runs its free models without a Console login; the Go usage
+	// reading names the subscription, not whether the CLI can launch.
+	if p == domain.AgentAccountProviderOpencode {
+		return account, nil, nil
+	}
 	r := s.cachedReading(account.ID)
 	if !r.knownUnusable() {
 		return account, nil, nil
@@ -1745,6 +1750,12 @@ func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, account
 	}
 	if account.Provider != p {
 		return domain.AgentAccount{}, ports.ErrAgentAccountProviderMismatch
+	}
+	if p == domain.AgentAccountProviderOpencode && account.Device() {
+		if err := s.prepare(s.providers[p], account.Home); err != nil {
+			return domain.AgentAccount{}, err
+		}
+		return account, nil
 	}
 	s.mu.Lock()
 	r := s.readings[account.ID]
