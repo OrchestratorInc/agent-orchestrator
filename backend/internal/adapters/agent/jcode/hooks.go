@@ -165,6 +165,8 @@ func (p *Plugin) AugmentRuntimeLaunchEnv(env map[string]string, dataDir string, 
 	env["JCODE_SOCKET"] = filepath.Join(dir, socketName)
 	env["JCODE_NO_AUTO_UPDATE"] = "1"
 	env["JCODE_CHECK_UPDATES"] = "0"
+	// The companion is detached and outlives the session's daemon.
+	env["JCODE_COMPANION_AUTOSTART"] = "0"
 	configured := configHooks(env)
 	for _, hook := range nativeHooks {
 		commands := userHookCommands(env, hook.env, configured[hook.config])

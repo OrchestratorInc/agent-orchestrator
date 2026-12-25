@@ -343,6 +343,9 @@ func TestRuntimeLaunchEnvIsolatesDaemonAndKeepsUserHooks(t *testing.T) {
 	if env["JCODE_NO_AUTO_UPDATE"] != "1" || env["JCODE_CHECK_UPDATES"] != "0" {
 		t.Fatalf("self-update not disabled: %v", env)
 	}
+	if env["JCODE_COMPANION_AUTOSTART"] != "0" {
+		t.Fatalf("companion autostart not disabled: %v", env)
+	}
 	want := map[string][]string{
 		"JCODE_HOOK_SESSION_START": {"ao hooks jcode session-start"},
 		"JCODE_HOOK_TURN_START":    {"notify-send start", "ao hooks jcode user-prompt-submit"},
