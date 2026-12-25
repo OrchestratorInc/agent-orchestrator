@@ -1073,6 +1073,7 @@ func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, tu
 	if !digest {
 		return
 	}
+	o.claimResent(ctx, rec.ID, turnID)
 	r := unclaimedReply{
 		wake:   openWake{Key: o.d.NewKey(), ProjectID: rec.ProjectID, SessionID: rec.ID, StartedAt: o.d.Now().UTC(), TurnID: turnID},
 		line:   line,
@@ -1080,6 +1081,31 @@ func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, tu
 	}
 	if err := o.endReply(ctx, r); err != nil {
 		o.d.Logger.Warn("orchestrator digest reply outside a wake", "sessionID", rec.ID, "turnID", turnID, "error", err)
+	}
+}
+
+// claimResent registers turnID for the open wake whose stopped input it was sent again with, so its reply is that wake's.
+func (o *Outcomes) claimResent(ctx context.Context, session domain.SessionID, turnID string) {
+	o.mu.Lock()
+	var open []openWake
+	for _, w := range o.open[session] {
+		if w.TurnID != "" && w.TurnID != turnID {
+			open = append(open, *w)
+		}
+	}
+	o.mu.Unlock()
+	for _, w := range open {
+		endedIn, _, _, err := o.d.Store.WakeTurnUser(ctx, w.TurnID)
+		if err != nil {
+			o.d.Logger.Warn("orchestrator wake: read where its turn was sent again", "sessionID", session, "error", err)
+		}
+		if err != nil || endedIn != turnID {
+			continue
+		}
+		o.mu.Lock()
+		o.wakeTurns[turnID] = w.StartedAt
+		o.mu.Unlock()
+		return
 	}
 }
 

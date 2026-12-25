@@ -1,6 +1,7 @@
 package orchestratorevent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -31,6 +32,8 @@ type outcomeRig struct {
 	// replies is what the orchestrator ended each turn by saying, by turn id.
 	replies map[string]string
 	users   map[string][]string
+	// resent is the turn a stopped wake's input was sent again in, by turn id.
+	resent map[string]string
 	// turnOver ends every turn the orchestrator was given; until then each wake's turn is running.
 	turnOver *bool
 	// turnState is how those turns ended; empty means completed.
@@ -45,6 +48,7 @@ type replyStore struct {
 	turnOver  *bool
 	turnState *domain.TurnState
 	users     map[string][]string
+	resent    map[string]string
 }
 
 func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.TurnState, string, error) {
@@ -59,17 +63,17 @@ func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.Turn
 
 func (s replyStore) WakeTurnUser(_ context.Context, turnID string) (string, bool, []string, error) {
 	said, joined := s.users[turnID]
-	return turnID, joined, said, nil
+	return cmp.Or(s.resent[turnID], turnID), joined, said, nil
 }
 
 func newOutcomeRig(t *testing.T) *outcomeRig {
 	t.Helper()
-	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, users: map[string][]string{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
+	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, users: map[string][]string{}, resent: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
 		ArtifactDir: func(id domain.SessionID) string { return filepath.Join(r.artifacts, string(id)) },
-		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState, users: r.users}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
+		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState, users: r.users, resent: r.resent}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
 		Record: func(_ context.Context, _ domain.SessionID, msg domain.OrchestratorMessage) error {
 			if err := r.recordErr; err != nil {
 				r.recordErr = nil
@@ -1216,5 +1220,26 @@ func TestWakeTheUserJoinedTellsOnlyWhatTheChatHides(t *testing.T) {
 				t.Fatalf("told %q, open %+v; want %q and the wake ended", told, r.o.open, tc.told)
 			}
 		})
+	}
+}
+
+// The turn end and the reply's own callback come in either order.
+func TestAWakeSentAgainKeepsItsReplyWhicheverCallbackComesFirst(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.setDigest(false)
+	r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region should I deploy to?")
+	r.afterGather()
+	const reply = "[digest] All green."
+	r.users["turn-1"], r.resent["turn-1"] = []string{reply}, "turn-again"
+	orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r.o.TurnReplied(r.ctx, orchestrator, "turn-again", reply, true)
+	r.endWakeTurn(reply)
+
+	if len(r.notes) != 1 || r.notes[0].Text != "All green." || len(r.o.open) != 0 {
+		t.Fatalf("notes = %+v, open %+v; want the answer told once and the wake ended", r.notes, r.o.open)
 	}
 }

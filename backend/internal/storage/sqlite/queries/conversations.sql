@@ -2815,13 +2815,14 @@ SELECT CAST(EXISTS (
 ) AS INTEGER);
 
 -- name: SelectTurnReplyTimes :many
-SELECT sequence, streaming, updated_at FROM conversation_messages
+SELECT streaming, created_at, updated_at FROM conversation_messages
 WHERE turn_id = sqlc.arg(turn_id) AND role = 'assistant' AND text <> ''
 ORDER BY sequence;
 
 -- The user's messages that joined a turn; held marks one the turn was stopped for before the agent took it.
 -- name: SelectTurnUserSteers :many
-SELECT id, sequence, created_at,
+SELECT id, created_at,
+       CAST(COALESCE(json_extract(detail_json, '$.sentAt'), '') AS TEXT) AS sent_at,
        CAST(COALESCE(json_extract(detail_json, '$.sourceTurnId'), '') AS TEXT) AS source_turn_id,
        CAST(COALESCE(json_extract(detail_json, '$.held'), 0) AS INTEGER) AS held
 FROM conversation_activities

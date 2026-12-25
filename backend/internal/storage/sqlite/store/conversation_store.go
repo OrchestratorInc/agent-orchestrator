@@ -3479,8 +3479,12 @@ func activityOpen(status domain.ActivityStatus) bool {
 // tool calls it was waiting on ended, or it ended one reply and began another. Text alone proves nothing, since the
 // agent may have been writing it already.
 func steerTaken(steer gen.SelectTurnUserSteersRow, tools []gen.SelectTurnToolTimesRow, replies []gen.SelectTurnReplyTimesRow) bool {
+	sent, err := time.Parse(time.RFC3339Nano, steer.SentAt)
+	if err != nil {
+		sent = steer.CreatedAt
+	}
 	for _, ended := range tools {
-		if activityOpen(ended.Status) || ended.UpdatedAt.Before(steer.CreatedAt) {
+		if activityOpen(ended.Status) || ended.UpdatedAt.Before(sent) {
 			continue
 		}
 		if !slices.ContainsFunc(tools, func(tool gen.SelectTurnToolTimesRow) bool {
@@ -3490,7 +3494,7 @@ func steerTaken(steer gen.SelectTurnUserSteersRow, tools []gen.SelectTurnToolTim
 		}
 	}
 	for i, reply := range replies {
-		if i > 0 && reply.Sequence > steer.Sequence && replies[i-1].Streaming == 0 && !replies[i-1].UpdatedAt.Before(steer.CreatedAt) {
+		if i > 0 && !reply.CreatedAt.Before(sent) && replies[i-1].Streaming == 0 && !replies[i-1].UpdatedAt.Before(sent) {
 			return true
 		}
 	}

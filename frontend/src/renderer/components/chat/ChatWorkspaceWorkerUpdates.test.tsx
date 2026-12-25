@@ -2001,15 +2001,63 @@ describe("Orchestrator V2 chat", () => {
 		const typed = (turnId: string, text: string): ConversationMessage => ({ ...reply(turnId, 4, text), id: `${turnId}-typing`, streaming: true });
 		const workingRows = () => [...screen.queryAllByTestId("bot-working-bubble"), ...screen.queryAllByTestId("live-working-label")];
 
-		it.each([["bubbles", true], ["plain", false]])("says nothing until it types a reply that shows (%s)", (_name, bubbles) => {
-			for (const items of [[wake, busy], [wake, typed("t3", "CI is green.")], [human("t3", 3, "Check CI")], [human("t3", 3, "Check CI"), busy], [human("t3", 3, "Check CI"), typed("t3", "[digest] CI")]]) {
+		const joinedBy = (sequence: number): ConversationActivity => ({
+			kind: "activity", id: "steer-1", turnId: "t3", sequence, revision: 0, activityKind: "system", status: "completed",
+			summary: "What is the status?", createdAt: at(5), detail: { event: "steer", origin: "human", text: "What is the status?" },
+		});
+		const question = (turnId: string, sequence: number, action?: "accept" | "cancel"): ConversationActivity => ({
+			kind: "activity", id: `${turnId}-question`, turnId, sequence, revision: 0, activityKind: "user_input", status: action ? "resolved" : "pending",
+			summary: "Which one?", createdAt: at(5), requestId: "ask:1", detail: {}, inputResponse: action ? { action, content: { q: "A" } } : undefined,
+		});
+		const later = (sequence: number, item: ConversationItem): ConversationItem => ({ ...item, id: `${item.id}-${sequence}`, sequence });
+
+		it.each([["bubbles", true], ["plain", false]])("stays quiet for work it opened by itself (%s)", (_name, bubbles) => {
+			for (const items of [
+				[wake, busy],
+				[wake, typed("t3", "CI is green.")],
+				[wake, question("t3", 50, "cancel"), later(60, busy)],
+				[wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), later(70, busy)],
+			]) {
 				const view = show(running("t3", items), {}, bubbles);
 				expect(workingRows()).toHaveLength(0);
 				view.unmount();
 			}
-			show(running("t3", [human("t3", 3, "Check CI"), typed("t3", "CI is green.")]), {}, bubbles);
+			show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), { ...typed("t3", "One more thing."), sequence: 70 }]), {}, bubbles);
 			expect(workingRows()).toHaveLength(1);
 			expect(workingRows()[0]).toHaveTextContent("Typing");
+		});
+
+		it.each([["bubbles", true], ["plain", false]])("says it is working while the user waits for an answer (%s)", (_name, bubbles) => {
+			const interim = reply("t3", 4, "I am working on it.");
+			for (const items of [
+				[human("t3", 3, "Check CI")],
+				[human("t3", 3, "Check CI"), busy],
+				[human("t3", 3, "Check CI"), interim, later(60, busy)],
+				[human("t3", 3, "Check CI"), question("t3", 50, "accept"), later(60, reply("t3", 6, "I am working on it.")), later(70, busy)],
+				[wake, question("t3", 50, "accept"), later(60, reply("t3", 6, "I am working on it.")), later(70, busy)],
+				[wake, busy, joinedBy(50)],
+				[wake, busy, joinedBy(50), later(60, busy)],
+			]) {
+				const view = show(running("t3", items), {}, bubbles);
+				expect(workingRows()).toHaveLength(1);
+				view.unmount();
+			}
+			const ended = snapshot([human("t3", 3, "Fix it"), reply("t3", 4, "I gave it to a worker.")]);
+			show(ended, {}, bubbles);
+			expect(workingRows()).toHaveLength(0);
+		});
+
+		it("says it is working under the user's queued message, not the turn it waits for", () => {
+			show(running("t3", [human("t3", 3, "Run the tests"), busy, { ...human("t4", 4, "What is the status?"), delivery: "queued" }], ["t4"]));
+			expect(workingRows()).toHaveLength(1);
+			expect(workingRows()[0]!.closest("[data-chat-turn]")).toBe(screen.getByText("What is the status?").closest("[data-chat-turn]"));
+		});
+
+		it("keeps an answered wake quiet when a newer message made it run again", () => {
+			const again = { ...automation("t5", 5, "Your follow-up fu_1 is due: check CI"), continuation: true };
+			const value = running("t5", [wake, joinedBy(50), later(60, reply("t3", 6, "All green.")), later(80, again), later(90, { ...busy, turnId: "t5" })]);
+			show({ ...value, turns: value.turns.map((turn) => turn.id === "t5" ? { ...turn, retryOfTurnId: "t3" } : { ...turn, state: "interrupted" }) });
+			expect(workingRows()).toHaveLength(0);
 		});
 
 		it("still says a worker chat is working", () => {

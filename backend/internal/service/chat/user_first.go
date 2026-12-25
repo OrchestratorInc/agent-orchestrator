@@ -93,10 +93,11 @@ func (c *Controller) sendUserFirstLocked(ctx context.Context, msg ports.ChatUser
 		switch {
 		case err == nil:
 			turn.State, turn.ProviderTurnID = domain.TurnStateRunning, promoted.ProviderTurnID
+			c.closeAskQuestions(context.WithoutCancel(ctx), msg)
 			c.watchUserMessage(lead, turn.ID, false)
 			return turn, promoted, nil
 		case errors.Is(err, ErrPromotionUncertain):
-			turn.State = domain.TurnStateFailed
+			turn.State, turn.ErrorMessage = domain.TurnStateFailed, undeliveredReason
 			return turn, PromoteQueuedTurnResult{}, nil
 		case errors.Is(err, ErrNoActiveTurn):
 			return turn, PromoteQueuedTurnResult{}, nil

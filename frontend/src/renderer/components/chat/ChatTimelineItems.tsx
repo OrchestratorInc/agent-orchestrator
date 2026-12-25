@@ -2671,7 +2671,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	 * carries on under it.
 	 */
 	compaction?: ConversationActivity;
-	/** A visible reply is being written: all an Orchestrator V2 chat says of its work. */
+	/** A visible reply is being written: all an Orchestrator V2 chat says of its background work. */
 	typing?: boolean;
 	/** The provider is retrying; the row says so in place of the task. */
 	reconnect?: { label: string; detail?: string };
@@ -2745,7 +2745,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
 			<div className={cn("min-w-0", labelEnters && entranceKey && "chat-bot-row-enter")} hidden={hideStartup && Boolean(startupLabel)}>
-				<BotWorkingBubble face={markOverride} label={said ?? (phrase !== "you" ? planStep?.trim() || undefined : undefined)} phrase={phrase} resting={phrase === "you" || (phrase === "waiting" && !stepSettled)} />
+				<BotWorkingBubble face={markOverride} label={said ?? (phrase !== "you" ? planStep?.trim() || undefined : undefined)} phrase={phrase} resting={typing || phrase === "you" || (phrase === "waiting" && !stepSettled)} />
 			</div>
 		);
 	}

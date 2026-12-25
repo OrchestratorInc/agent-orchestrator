@@ -2,6 +2,8 @@ package chat_test
 
 import (
 	"context"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 	"slices"
 	"strings"
 	"sync"
@@ -435,6 +437,48 @@ func TestAnOpenApprovalIsNotStoppedForTheUsersMessage(t *testing.T) {
 	})
 	if sent := r.awaitSent(t, 2); sent[1] != questionText {
 		t.Fatalf("provider got %q, want the user's message once the approval is answered", sent)
+	}
+}
+
+func TestASteerThatMayNotHaveArrivedIsReportedAsUncertain(t *testing.T) {
+	r := newUserFirstRig(t, true)
+	r.provider.failWith(errors.New("connection reset"))
+	msg := ports.ChatUserMessage{Text: questionText, ClientMessageID: "steer-1", Origin: domain.MessageOriginHuman}
+
+	for range 2 {
+		if _, err := r.svc.Steer(context.Background(), testSession, msg); !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
+			t.Fatalf("steer = %v, want it reported as uncertain", err)
+		}
+	}
+	if _, err := r.svc.RecoverSteer(context.Background(), testSession, msg.ClientMessageID); !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
+		t.Fatalf("recover = %v, want it still uncertain", err)
+	}
+	r.end(t, 1, domain.TurnStateCompleted)
+	if sent := r.awaitSent(t, 2); sent[1] != reportText || len(r.provider.steers()) != 1 {
+		t.Fatalf("provider got %q and %d steers, want the message never sent again", sent, len(r.provider.steers()))
+	}
+}
+
+func TestAMessageThatJoinsClosesTheQuestionItAnswersInstead(t *testing.T) {
+	r := newUserFirstRig(t, true)
+	answered := make(chan askuser.Response, 1)
+	go func() {
+		response, _ := r.svc.AskQuestions(context.Background(), testSession, []askuser.Question{{Question: "Which one?", Options: []askuser.Option{{Label: "A"}, {Label: "B"}}}})
+		answered <- response
+	}()
+	r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return slices.ContainsFunc(s.Activities, func(a domain.ConversationActivity) bool { return a.Kind == domain.ActivityKindUserInput })
+	})
+
+	r.send(t, questionText, domain.MessageOriginHuman)
+
+	select {
+	case response := <-answered:
+		if response.Status != askuser.StatusSkipped {
+			t.Fatalf("response = %+v, want it skipped", response)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the question still waits for an answer the user gave another way")
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -197,7 +198,7 @@ func (s *Service) RecoverSteer(ctx context.Context, id domain.SessionID, clientM
 	}
 	if !found {
 		turn, sent, err := sentMessageReceipt(ctx, s.store, conversation.ID, ports.ChatUserMessage{ClientMessageID: clientMessageID}, true)
-		if err != nil || !sent {
+		if err != nil || !sent || deliveryUnknown(turn) {
 			return SteerResult{}, ErrSteerDeliveryUncertain
 		}
 		return SteerResult{ProviderTurnID: turn.ProviderTurnID, Replayed: true}, nil
@@ -373,6 +374,7 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	providerMessage.Text = reportsvc.AppendNoteToUserMessage(providerMessage.Text, note)
+	sentAt := c.now()
 	ref, err := steerer.Steer(ctx, target, excerptDeliveryMessage(providerMessage))
 	if err != nil {
 		classified := classify(err)
@@ -400,7 +402,7 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 	}
 	activityID := c.newID()
 	activity, err := makeSteerActivity(activityID, msg, turnID, steerProviderInput{
-		Text: providerMessage.Text, Content: providerMessage.Content, SourceTurnIDs: []string{turnID},
+		Text: providerMessage.Text, Content: providerMessage.Content, SourceTurnIDs: []string{turnID}, SentAt: sentAt,
 	})
 	if err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
@@ -534,9 +536,17 @@ func (c *Controller) Steer(ctx context.Context, msg ports.ChatUserMessage) (Stee
 		if result.Steered {
 			return result.Steer, err
 		}
+		if err == nil && deliveryUnknown(result.Turn) {
+			return SteerResult{}, ErrSteerDeliveryUncertain
+		}
 		return SteerResult{ProviderTurnID: result.Turn.ProviderTurnID, Replayed: result.Duplicate}, err
 	}
 	return c.steerLocked(ctx, msg)
+}
+
+// deliveryUnknown reports a message that failed because the agent may or may not have received it.
+func deliveryUnknown(turn domain.ConversationTurn) bool {
+	return turn.State == domain.TurnStateFailed && turn.ErrorMessage == undeliveredReason
 }
 
 func (c *Controller) steerUserFirstLocked(ctx context.Context, msg ports.ChatUserMessage) (SteerOrSendResult, error) {
@@ -1005,6 +1015,8 @@ type steerProviderInput struct {
 	Content       []ports.ChatContent
 	SourceTurnIDs []string
 	StoredOnTurn  bool
+	// SentAt is when it went to the provider, which may answer before the steer is recorded.
+	SentAt time.Time
 }
 
 func makeSteerActivity(
@@ -1042,6 +1054,9 @@ func makeSteerActivity(
 		detail["providerInputContent"] = providerInputs[0].Content
 		detail["providerInputSourceTurnIds"] = providerInputs[0].SourceTurnIDs
 		detail["providerInputStoredOnTurn"] = providerInputs[0].StoredOnTurn
+		if !providerInputs[0].SentAt.IsZero() {
+			detail["sentAt"] = providerInputs[0].SentAt.UTC().Format(time.RFC3339Nano)
+		}
 	}
 	if len(msg.Content) > 0 {
 		detail["content"] = msg.Content

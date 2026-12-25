@@ -354,7 +354,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const sessionHeading = currentSession ? (
 		<span className="inline-flex min-w-0 items-center gap-2.5">
 			<span className="flex size-icon-md shrink-0 items-center justify-center" aria-hidden="true">
-				<SessionStatusDot indicator={worksOutOfSight(currentSession, orchestrators) ? getSessionRowMarker(currentSession) : getSessionRowIndicator(currentSession)} session={currentSession} />
+				<SessionStatusDot indicator={worksOutOfSight(currentSession, orchestrators) && currentSession.provisionState !== "provisioning" ? getSessionRowMarker(currentSession) : getSessionRowIndicator(currentSession)} session={currentSession} />
 			</span>
 			<span className="truncate">{currentSession.title}</span>
 		</span>

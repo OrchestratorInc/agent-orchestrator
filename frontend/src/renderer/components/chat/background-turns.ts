@@ -1,4 +1,4 @@
-import { activityPlan, isSteer, isUserQueuePrompt, type ConversationActivity, type ConversationItem, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
+import { activityPlan, isSteer, isUserQueuePrompt, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
 import { automationOf } from "./AutomationMessage";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
@@ -138,6 +138,22 @@ export const isHumanSteer = (item: ConversationItem): item is ConversationActivi
 	item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId && (item.detail?.origin ?? "human") === "human";
 
 const isSpoken = (item: ConversationItem) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "";
+
+/** A question card the user answered, rather than skipped or let lapse. */
+const isAnsweredQuestion = (item: ConversationItem) =>
+	item.kind === "activity" && item.activityKind === "user_input" && item.inputResponse?.action === "accept";
+
+/**
+ * Orchestrator V2: whether the user is waiting for a running turn, so its chat says it is working. They wait for all of
+ * a turn they started, and for one AO opened from their answer to its question on. A message that joined one is answered
+ * by the first reply that ends after it: the rest is background work again.
+ */
+export function userAwaits(items: readonly ConversationItem[], openedByDaemon: boolean): boolean {
+	if (!openedByDaemon || items.some(isAnsweredQuestion)) return true;
+	const joined = items.findLast(isHumanSteer);
+	return Boolean(joined) && !items.some((item) => item.sequence > joined!.sequence &&
+		((isSpoken(item) && !(item as ConversationMessage).streaming && !isDigestReply(item)) || isOrchestratorMessage(item)));
+}
 
 /** A wake the user's message joined speaks to the user only from there; what it said before stays hidden, unless nothing followed. */
 function fromUserSteer(said: readonly ConversationItem[], items: readonly ConversationItem[], outcome: Outcome | undefined): readonly ConversationItem[] {

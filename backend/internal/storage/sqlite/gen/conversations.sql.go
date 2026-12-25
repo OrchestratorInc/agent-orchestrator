@@ -6173,14 +6173,14 @@ func (q *Queries) SelectTurnLeadUserMessage(ctx context.Context, arg SelectTurnL
 }
 
 const selectTurnReplyTimes = `-- name: SelectTurnReplyTimes :many
-SELECT sequence, streaming, updated_at FROM conversation_messages
+SELECT streaming, created_at, updated_at FROM conversation_messages
 WHERE turn_id = ?1 AND role = 'assistant' AND text <> ''
 ORDER BY sequence
 `
 
 type SelectTurnReplyTimesRow struct {
-	Sequence  int64
 	Streaming int64
+	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
@@ -6193,7 +6193,7 @@ func (q *Queries) SelectTurnReplyTimes(ctx context.Context, turnID sql.NullStrin
 	items := []SelectTurnReplyTimesRow{}
 	for rows.Next() {
 		var i SelectTurnReplyTimesRow
-		if err := rows.Scan(&i.Sequence, &i.Streaming, &i.UpdatedAt); err != nil {
+		if err := rows.Scan(&i.Streaming, &i.CreatedAt, &i.UpdatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -6252,7 +6252,8 @@ func (q *Queries) SelectTurnToolTimes(ctx context.Context, turnID sql.NullString
 }
 
 const selectTurnUserSteers = `-- name: SelectTurnUserSteers :many
-SELECT id, sequence, created_at,
+SELECT id, created_at,
+       CAST(COALESCE(json_extract(detail_json, '$.sentAt'), '') AS TEXT) AS sent_at,
        CAST(COALESCE(json_extract(detail_json, '$.sourceTurnId'), '') AS TEXT) AS source_turn_id,
        CAST(COALESCE(json_extract(detail_json, '$.held'), 0) AS INTEGER) AS held
 FROM conversation_activities
@@ -6273,8 +6274,8 @@ type SelectTurnUserSteersParams struct {
 
 type SelectTurnUserSteersRow struct {
 	ID           string
-	Sequence     int64
 	CreatedAt    time.Time
+	SentAt       string
 	SourceTurnID string
 	Held         int64
 }
@@ -6291,8 +6292,8 @@ func (q *Queries) SelectTurnUserSteers(ctx context.Context, arg SelectTurnUserSt
 		var i SelectTurnUserSteersRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.Sequence,
 			&i.CreatedAt,
+			&i.SentAt,
 			&i.SourceTurnID,
 			&i.Held,
 		); err != nil {
