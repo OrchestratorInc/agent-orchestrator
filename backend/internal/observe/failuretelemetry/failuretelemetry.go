@@ -227,6 +227,10 @@ func ErrorCode(err error) string {
 		return "config_missing"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
+	case errors.Is(err, ports.ErrAgentModelConfigurationInvalid):
+		return "config_invalid"
+	case errors.Is(err, ports.ErrAgentModelConfigurationEmpty):
+		return "config_empty"
 	}
 	if _, code := telemetrymeta.ErrorKindAndCode(err); code != "" && isAPICode(code) {
 		return strings.ToLower(code)

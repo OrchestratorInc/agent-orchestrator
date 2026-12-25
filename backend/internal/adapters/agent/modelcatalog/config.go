@@ -58,16 +58,19 @@ func discoverConfigCatalog(agentID, workingDir string, env map[string]string) (p
 		found = true
 		parsed, err := parser(raw)
 		if err != nil {
-			return base, errors.Errorf("%s model discovery parse %s: %w", agentID, path, err)
+			return base, errors.Errorf("%s model discovery parse %s: %w: %w", agentID, path, ports.ErrAgentModelConfigurationInvalid, err)
 		}
 		models = append(models, parsed...)
 	}
-	if !found {
-		return base, errors.Errorf("%s %w", agentID, ports.ErrAgentModelConfigurationMissing)
+	if agentID == "qwen" {
+		models = withQwenSelectedModel(models, workingDir, env)
 	}
 	models = normalize(models)
 	if len(models) == 0 {
-		return base, errors.Errorf("%s model configuration returned no models", agentID)
+		if !found {
+			return base, errors.Errorf("%s %w", agentID, ports.ErrAgentModelConfigurationMissing)
+		}
+		return base, errors.Errorf("%s %w", agentID, ports.ErrAgentModelConfigurationEmpty)
 	}
 	base.Models = models
 	base.SelectionMode = ports.ModelSelectionCatalog
@@ -197,14 +200,14 @@ func discoverHermesCatalog(base ports.AgentModelCatalog, paths []string) (ports.
 	}
 	configured, err := parseHermesModels(raw)
 	if err != nil {
-		return base, errors.Errorf("hermes model discovery parse %s: %w", paths[0], err)
+		return base, errors.Errorf("hermes model discovery parse %s: %w: %w", paths[0], ports.ErrAgentModelConfigurationInvalid, err)
 	}
 	models := configured
 	if provider := hermesConfiguredProvider(raw); provider != "" {
 		if cache, err := readModelConfig(paths[1]); err == nil {
 			cached, err := parseHermesProviderCache(cache, provider)
 			if err != nil {
-				return base, errors.Errorf("hermes model discovery parse %s: %w", paths[1], err)
+				return base, errors.Errorf("hermes model discovery parse %s: %w: %w", paths[1], ports.ErrAgentModelConfigurationInvalid, err)
 			}
 			models = append(models, cached...)
 		} else if !os.IsNotExist(err) {
@@ -213,7 +216,7 @@ func discoverHermesCatalog(base ports.AgentModelCatalog, paths []string) (ports.
 	}
 	models = normalize(models)
 	if len(models) == 0 {
-		return base, errors.Errorf("hermes model configuration returned no models")
+		return base, errors.Errorf("hermes %w", ports.ErrAgentModelConfigurationEmpty)
 	}
 	base.Models = models
 	base.SelectionMode = ports.ModelSelectionCatalog
@@ -553,7 +556,7 @@ func parseQwenModels(raw []byte) ([]ports.AgentModelInfo, error) {
 			Name string `json:"name"`
 		} `json:"model"`
 	}
-	if err := json.Unmarshal(raw, &config); err != nil {
+	if err := json.Unmarshal(stripJSONC(raw), &config); err != nil {
 		return nil, err
 	}
 	var models []ports.AgentModelInfo

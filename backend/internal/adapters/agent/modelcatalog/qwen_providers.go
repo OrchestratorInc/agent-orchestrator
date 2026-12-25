@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // qwenDefaultKeyEnv is the credential variable Qwen reads for a protocol when
@@ -18,7 +20,10 @@ var qwenDefaultKeyEnv = map[string]string{
 func init() { browseProviderCredentials["qwen"] = qwenConfiguredProviders }
 
 type qwenSettings struct {
-	Env            map[string]any `json:"env"`
+	Env   map[string]any `json:"env"`
+	Model struct {
+		Name string `json:"name"`
+	} `json:"model"`
 	ModelProviders map[string][]struct {
 		EnvKey string `json:"envKey"`
 		APIKey string `json:"apiKey"`
@@ -59,7 +64,7 @@ func qwenConfiguredProviders(workingDir string, env map[string]string) []string 
 			continue
 		}
 		var settings qwenSettings
-		if json.Unmarshal(raw, &settings) != nil {
+		if json.Unmarshal(stripJSONC(raw), &settings) != nil {
 			continue
 		}
 		for name, value := range settings.Env {
@@ -116,6 +121,114 @@ func qwenConfiguredProviders(workingDir string, env map[string]string) []string 
 	}
 	sort.Strings(providers)
 	return providers
+}
+
+func withQwenSelectedModel(models []ports.AgentModelInfo, workingDir string, env map[string]string) []ports.AgentModelInfo {
+	provider, selected := qwenSelectedModel(workingDir, env)
+	if selected == "" {
+		return models
+	}
+	listed := false
+	for i := range models {
+		models[i].IsDefault = strings.EqualFold(models[i].ID, selected)
+		listed = listed || models[i].IsDefault
+	}
+	if !listed {
+		models = append(models, ports.AgentModelInfo{ID: selected, Label: selected, Provider: provider, IsDefault: true})
+	}
+	return models
+}
+
+// qwenSelectedModel mirrors Qwen's own order: model.name, then the model variables of the selected or env-detected protocol.
+func qwenSelectedModel(workingDir string, env map[string]string) (provider, model string) {
+	settingsEnv := map[string]string{}
+	for _, path := range modelConfigPaths("qwen", workingDir, env) {
+		raw, err := readModelConfig(path)
+		if err != nil {
+			continue
+		}
+		var settings qwenSettings
+		if json.Unmarshal(stripJSONC(raw), &settings) != nil {
+			continue
+		}
+		for name, value := range settings.Env {
+			if text, ok := value.(string); ok {
+				settingsEnv[name] = text
+			}
+		}
+		if selected := strings.TrimSpace(settings.Security.Auth.SelectedType); selected != "" {
+			provider = selected
+		}
+		if name := strings.TrimSpace(settings.Model.Name); name != "" {
+			model = name
+		}
+	}
+	if model != "" {
+		return provider, model
+	}
+	lookup := qwenEnvLookup(env, settingsEnv)
+	first := func(names ...string) string {
+		for _, name := range names {
+			if value := lookup(name); value != "" {
+				return value
+			}
+		}
+		return ""
+	}
+	openAI := first("OPENAI_MODEL", "QWEN_MODEL")
+	gemini, vertex, anthropic := first("GEMINI_MODEL"), first("GOOGLE_MODEL"), first("ANTHROPIC_MODEL")
+	switch provider {
+	case "openai", "openai-responses":
+		return provider, openAI
+	case "gemini":
+		return provider, gemini
+	case "vertex-ai":
+		return provider, vertex
+	case "anthropic":
+		return provider, anthropic
+	case "":
+	default:
+		return provider, ""
+	}
+	responses := strings.EqualFold(lookup("OPENAI_WIRE_API"), "responses")
+	switch {
+	case openAI != "" && lookup("OPENAI_API_KEY") != "" && (responses || lookup("OPENAI_BASE_URL") != ""):
+		return "openai", openAI
+	case gemini != "" && lookup("GEMINI_API_KEY") != "":
+		return "gemini", gemini
+	case vertex != "" && first("GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT") != "":
+		return "vertex-ai", vertex
+	case anthropic != "" && lookup("ANTHROPIC_API_KEY") != "" && lookup("ANTHROPIC_BASE_URL") != "":
+		return "anthropic", anthropic
+	}
+	return "", ""
+}
+
+func qwenEnvLookup(env, settingsEnv map[string]string) func(string) string {
+	home := credentialPresence(env["HOME"])
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	var dotenvs []map[string]string
+	for _, dir := range []string{qwenConfigHome(home, env), home} {
+		if dir == "" {
+			continue
+		}
+		if raw, err := readModelConfig(filepath.Join(dir, ".env")); err == nil {
+			dotenvs = append(dotenvs, parseDotenv(raw))
+		}
+	}
+	return func(name string) string {
+		if value := credentialPresence(envValue(env, name)); value != "" {
+			return value
+		}
+		for _, values := range dotenvs {
+			if value := credentialPresence(values[name]); value != "" {
+				return value
+			}
+		}
+		return credentialPresence(settingsEnv[name])
+	}
 }
 
 // uniqueProviders drops repeated provider IDs, keeping first-seen order.

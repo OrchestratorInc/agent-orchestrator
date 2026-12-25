@@ -1271,6 +1271,11 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 			// The profile, not only the file, picks the model the catalog offers.
 			config += ";profile=" + stakpakProfile(env)
 		}
+		if agentID == "qwen" {
+			if _, selected := qwenSelectedModel(workingDir, env); selected != "" {
+				config += ";model=" + selected
+			}
+		}
 		return "config=" + config
 	}
 	// The listed models come from the binary, but which one is the default comes

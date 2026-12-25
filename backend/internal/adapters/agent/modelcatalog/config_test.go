@@ -2,6 +2,7 @@ package modelcatalog
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -86,6 +87,37 @@ func TestQwenConfigDiscoveryUsesQwenHome(t *testing.T) {
 	}
 	if len(got.Models) != 1 || got.Models[0].ID != "gpt-5.6-sol" {
 		t.Fatalf("catalog = %#v", got)
+	}
+}
+
+func TestQwenConfigDiscoveryListsOnlyTheModelQwenWouldRun(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{name: "env only", env: map[string]string{"OPENAI_API_KEY": "k", "OPENAI_BASE_URL": "http://gateway", "OPENAI_MODEL": "env-model"}, want: "env-model"},
+		{name: "another tool's model variable", env: map[string]string{"ANTHROPIC_MODEL": "not-for-qwen"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("QWEN_HOME", "")
+			for _, name := range []string{"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "QWEN_MODEL", "GEMINI_MODEL", "GOOGLE_MODEL", "ANTHROPIC_API_KEY"} {
+				t.Setenv(name, "")
+			}
+
+			got, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "qwen", Env: tc.env})
+			if tc.want == "" {
+				if !errors.Is(err, ports.ErrAgentModelConfigurationMissing) {
+					t.Fatalf("catalog = %#v, err = %v, want configuration missing", got, err)
+				}
+				return
+			}
+			if err != nil || len(got.Models) != 1 || got.Models[0].ID != tc.want || !got.Models[0].IsDefault {
+				t.Fatalf("catalog = %#v, err = %v, want default %q", got, err, tc.want)
+			}
+		})
 	}
 }
 
