@@ -77,7 +77,6 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	// The project's organization, which settings can open without it being the active one.
 	const offering = useCloudOffering(true, project.orgId);
 	const usesCoder = offering.hasCoder && projectSandboxProvider(project.config, offering) === CODER_PROVIDER;
-	const savingApprovals = useIsMutating({ mutationKey: approvalSettingKey(baseUrl, project) }) > 0;
 	const standalone = isStandaloneCloudProject(project);
 	const additionalRepos = projectAdditionalRepos(project.config);
 	// A workspace lists its repositories as equals, the way a local workspace lists its own.
@@ -148,9 +147,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		workspaceRepos={workspace ? projectRepositoryUrls(project).map((url) => ({ name: repoDirName(url), relativePath: repoDirName(url), repo: url })) : undefined}
 		generalExtra={extra} orchestratorExtra={extra}
 		pullRequestExtra={hasRepository && offering.features.includes(PULL_REQUEST_APPROVAL_FEATURE)
-			? <PullRequestApprovalSwitch project={project} locked={offering.role !== "owner" && offering.role !== "admin"} publish={publish} /> : undefined}
-		// Both answers carry the whole project, so the draft's save waits for the switch's.
-		disabled={savingApprovals}
+			? <PullRequestApprovalSwitch project={project} locked={offering.role !== "owner" && offering.role !== "admin"} /> : undefined}
 		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={project.id} target={{ cloudOrgId: project.orgId }} name={project.identity?.name ?? project.displayName} look={project.identity?.color}
 			onSaved={(updated) => { if (updated) publish(updated as CloudCpProject); }} /> : undefined}
 		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={project.id} target={{ cloudOrgId: project.orgId }} identity={project.identity}
@@ -175,46 +172,53 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		save={save} onSaveState={onSaveState} />;
 }
 
-const approvalSettingKey = (baseUrl: string, project: CloudCpProject) => ["cloud-project-approval-setting", baseUrl, project.orgId, project.id];
+const APPROVAL_READ_TIMEOUT_MS = 15_000;
 
 /**
  * Whether agents may approve pull requests. Saved alone, so a refusal never
- * holds back another edit. After a save with no clear answer it shows what the
- * server has, or on while that cannot be read, so it never claims off unproven.
+ * holds back another edit, and kept apart from the cached project, which any
+ * other save's late answer can put back to an older one. After a save with no
+ * clear answer it shows on until the server says otherwise.
  */
-function PullRequestApprovalSwitch({ project, locked, publish }: { project: CloudCpProject; locked: boolean; publish: (project: CloudCpProject) => void }) {
+function PullRequestApprovalSwitch({ project, locked }: { project: CloudCpProject; locked: boolean }) {
 	const { t } = useTranslation();
 	const { client, baseUrl } = useCloudCp();
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const settingsKey = cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id);
+	const approvals = {
+		queryKey: ["cloud-project-approvals", baseUrl, project.orgId, project.id],
+		queryFn: async ({ signal }: { signal: AbortSignal }) => {
+			const response = await client.getProject(project.orgId, project.id, { signal: AbortSignal.any([signal, AbortSignal.timeout(APPROVAL_READ_TIMEOUT_MS)]) });
+			return response.project.config?.allowPullRequestApproval ?? false;
+		},
+		staleTime: 0,
+		gcTime: Infinity,
+		retry: false,
+	};
+	const allowed = useQuery({ ...approvals, initialData: project.config?.allowPullRequestApproval ?? false });
 	const save = useMutation({
-		mutationKey: approvalSettingKey(baseUrl, project),
 		mutationFn: (allowPullRequestApproval: boolean) => client.updateProjectSettings(project.orgId, project.id, { config: { allowPullRequestApproval } }),
 		onSuccess: async (response) => {
-			await queryClient.cancelQueries({ queryKey: settingsKey });
-			publish(response.project);
+			await queryClient.cancelQueries({ queryKey: approvals.queryKey });
+			queryClient.setQueryData(approvals.queryKey, response.project.config?.allowPullRequestApproval ?? false);
 		},
 		onError: async (error, wanted) => {
 			const forbidden = error instanceof CloudCpError && error.status === 403 && error.code === "forbidden";
 			const refused = error instanceof CloudCpError && error.status >= 400 && error.status < 500;
 			if (forbidden) void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
-			await queryClient.cancelQueries({ queryKey: settingsKey });
-			const current = await client.getProject(project.orgId, project.id).then((response) => response.project, () => undefined);
-			if (current) publish(current);
-			else if (!refused) {
-				queryClient.setQueryData<CloudCpProject>(settingsKey, (known) => known && { ...known, config: { ...known.config, allowPullRequestApproval: true } });
-				void queryClient.invalidateQueries({ queryKey: settingsKey, refetchType: "none" });
-			}
-			if (current && (current.config?.allowPullRequestApproval ?? false) === wanted) return;
-			showGlobalToast(t(forbidden ? "settings.cloudProject.pullRequestApprovalForbidden" : current || refused ? "settings.project.saveFailed" : "settings.cloudProject.pullRequestApprovalUnconfirmed"),
-				!forbidden && error instanceof Error ? error.message : undefined, "error");
+			await queryClient.cancelQueries({ queryKey: approvals.queryKey });
+			if (!refused) queryClient.setQueryData(approvals.queryKey, true);
+			void queryClient.fetchQuery(approvals).catch(() => undefined).then((current) => {
+				if (current === wanted) return;
+				showGlobalToast(t(forbidden ? "settings.cloudProject.pullRequestApprovalForbidden" : current !== undefined || refused ? "settings.project.saveFailed" : "settings.cloudProject.pullRequestApprovalUnconfirmed"),
+					!forbidden && error instanceof Error ? error.message : undefined, "error");
+			});
 		},
 	});
 	const label = t("settings.project.pullRequestApproval");
 	return <SettingsRow label={label} description={t("settings.project.pullRequestApprovalDescription")}>
-		<Switch id="project-pull-request-approval" aria-label={label} disabled={locked || save.isPending}
-			checked={save.isPending ? save.variables : project.config?.allowPullRequestApproval ?? false}
+		<Switch id="project-pull-request-approval" aria-label={label} disabled={locked || save.isPending || allowed.isFetching}
+			checked={save.isPending ? save.variables : allowed.data}
 			onCheckedChange={(checked) => save.mutate(checked)} />
 	</SettingsRow>;
 }

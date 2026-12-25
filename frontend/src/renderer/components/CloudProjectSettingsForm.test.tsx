@@ -628,6 +628,54 @@ describe("Cloud project settings", () => {
 			await waitFor(() => expect(toggle).not.toBeChecked());
 		});
 
+		it("keeps showing on while a failed change to off is being checked, for a limited time, and the form stays usable", async () => {
+			project.config = { ...project.config, allowPullRequestApproval: true };
+			serve("admin", ["project.pullRequestApproval"]);
+			const deadline = new AbortController();
+			const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+			try {
+				mount("general");
+				const toggle = await screen.findByRole("switch", { name: label });
+				await waitFor(() => expect(toggle).toBeEnabled());
+				mocks.patch.mockRejectedValueOnce(new CloudCpError("offline", { status: 0, code: "network" }));
+				const reads = mocks.get.mock.calls.length;
+				mocks.get.mockImplementationOnce((_org: string, _id: string, options?: { signal?: AbortSignal }) => new Promise((_resolve, reject) => {
+					options?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+				}));
+				await userEvent.click(toggle);
+				await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(reads + 1));
+				await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+				expect(toggle).toBeChecked();
+				expect(screen.getByRole("switch", { name: "Add Orchestrator as a commit co-author" })).toBeEnabled();
+				act(() => deadline.abort());
+				await waitFor(() => expect(toggle).toBeEnabled());
+				expect(toggle).toBeChecked();
+			} finally {
+				timeout.mockRestore();
+			}
+		});
+
+		it("is not put back by a late answer to another save", async () => {
+			serve("admin", ["project.pullRequestApproval"]);
+			mocks.orgCoderConfig = { baseUrl: "https://coder.test", templateId: "tpl-1" };
+			const save = mocks.patch.getMockImplementation()!;
+			let answer: (() => void) | undefined;
+			mocks.patch.mockImplementationOnce(async (org: string, id: string, patch: CloudCpProjectSettingsRequest) => {
+				const response = await save(org, id, patch);
+				return new Promise((resolve) => { answer = () => resolve(response); });
+			});
+			mount("general");
+			await userEvent.click(await screen.findByRole("button", { name: "Edit Workspace name prefix" }));
+			await userEvent.type(screen.getByRole("textbox", { name: "Workspace name prefix" }), "acme");
+			await waitFor(() => expect(answer).toBeDefined());
+			const toggle = screen.getByRole("switch", { name: label });
+			await userEvent.click(toggle);
+			await waitFor(() => expect(project.config.allowPullRequestApproval).toBe(true));
+			await act(async () => answer?.());
+			await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+			expect(toggle).toBeChecked();
+		});
+
 		it("goes by the role in the project's organization, not in the active one", async () => {
 			const offering = { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: ["project.pullRequestApproval"] };
 			mocks.me.mockResolvedValue({ activeOrganizationId: "active", organizations: [{ id: "active", name: "Active", role: "owner", offering }, { id: "org", name: "Project's", role: "member", offering }] });
