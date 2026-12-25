@@ -135,7 +135,8 @@ function useQueuePressGuard(barShown: boolean) {
 			},
 			onMouseDownCapture: swallowRestOfPress,
 			onClickCapture: (event: SyntheticEvent<Element, MouseEvent>) => {
-				if (event.nativeEvent.detail > 0) swallowRestOfPress(event);
+				if (event.nativeEvent.detail === 0) return;
+				swallowRestOfPress(event);
 				pressSwallowed.current = false;
 			},
 		};

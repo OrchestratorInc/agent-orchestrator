@@ -2945,10 +2945,11 @@ describe("SessionChatSurface switch and continue", () => {
 			view.rerender(surface({ ...session }));
 		};
 		const lastDelete = () => screen.getAllByRole("button", { name: "Delete queued message" }).at(-1)!;
-		const press = async (element: Element) => {
+		const press = async (element: Element, whileHeld?: () => void) => {
 			await act(async () => {
 				// jsdom stamps events with Date.now(); browsers use the performance.now() clock.
 				fireEvent(element, Object.defineProperty(createEvent.pointerDown(element, { button: 0 }), "timeStamp", { value: performance.now() }));
+				whileHeld?.();
 				fireEvent.click(element, { detail: 1 });
 			});
 		};
@@ -2956,9 +2957,7 @@ describe("SessionChatSurface switch and continue", () => {
 		expect(barButton()).toBeInTheDocument();
 		show("gpt-5.4");
 		expect(barButton()).toBeNull();
-		await press(lastDelete());
-		expect(cancelQueuedTurn).not.toHaveBeenCalled();
-		await act(async () => { fireEvent.click(lastDelete(), { detail: 0 }); });
+		await press(lastDelete(), () => { fireEvent.click(lastDelete(), { detail: 0 }); });
 		expect(cancelQueuedTurn.mock.calls).toEqual([["q-2"]]);
 
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
@@ -2966,6 +2965,8 @@ describe("SessionChatSurface switch and continue", () => {
 		expect(cancelQueuedTurn).toHaveBeenCalledTimes(2);
 		expect(cancelQueuedTurn).toHaveBeenLastCalledWith("q-2");
 
+		show("gpt-5.3");
+		show("gpt-5.4");
 		show("gpt-5.3");
 		await press(lastDelete());
 		expect(cancelQueuedTurn).toHaveBeenCalledTimes(3);
