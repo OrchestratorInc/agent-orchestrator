@@ -691,6 +691,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 			c.notifySourceInventory(true)
 			return err
 		}
+		c.forgetDiscoveryMiss(binding.Harness, binding.NativeRootID)
 		inventoryChanged = inventoryChanged || changed
 		if session.Harness == domain.HarnessKimi {
 			if err := c.registerDiscoveredKimiAgents(ctx, binding, mainArtifact.path, now, false); err != nil {
@@ -3039,6 +3040,12 @@ func (c *Collector) recordDiscoveryMiss(harness domain.AgentHarness, nativeID st
 		}
 	}
 	c.discoveryMisses[discoveryMissKey(harness, nativeID)] = now
+}
+
+func (c *Collector) forgetDiscoveryMiss(harness domain.AgentHarness, nativeID string) {
+	c.missMu.Lock()
+	defer c.missMu.Unlock()
+	delete(c.discoveryMisses, discoveryMissKey(harness, nativeID))
 }
 
 func qwenUsageFilename(name string) bool {
