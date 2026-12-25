@@ -77,6 +77,8 @@ import {
 import { type PublishedPage, type ShareLinkRecordStore, artifactRecordKey, shareAccess, shareRecordKey } from "./cloud-share-links";
 import { includePageLibraries, libraryURL, type LibraryFetch } from "./cloud-share-libraries";
 import { browserLimitedVideoCodec } from "./share-video-codec";
+import { ExpectedIpcError } from "./main-error-capture";
+import { chromiumFetchError, isUnreachableFetchError } from "./network-unreachable";
 import { BATCHED_PAGE_FILE_LIMITS, collectPageFiles, findPageFiles, isSharePage, LISTED_PAGE_FILE_LIMITS, MAX_PAGE_FILES, pageImportMap, type PageExternalReference, type PageFilesOptions, type PageImportMapEntry, type PageFileSkip } from "./cloud-share-page-files";
 
 /** Filesystem errors that say a file is no longer there to open, or is no longer a plain file. */
@@ -1096,7 +1098,12 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		const baseUrl = baseUrlArgument(value);
 		// A write made while the list was in flight wins over the older list.
 		const since = await deps.records.generation();
-		const links = await listShareLinks(deps, baseUrl);
+		const links = await listShareLinks(deps, baseUrl).catch((error: unknown) => {
+			if ((error instanceof CloudShareError && error.code === "timeout") || isUnreachableFetchError(chromiumFetchError(error))) {
+				throw new ExpectedIpcError((error as Error).message, { cause: error });
+			}
+			throw error;
+		});
 		await deps.records.syncLinks(baseUrl, links.shares, since);
 		return links;
 	});
