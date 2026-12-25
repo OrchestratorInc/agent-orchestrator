@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp } from "@/components/app-icons";
 import { delimitedTable, nextTableSort, sortTableRows, type TableSort } from "../../../../packages/shared/files/file-formats";
+import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 import { Pressable } from "./ui/pressable";
@@ -16,15 +17,45 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
 export function TableFileView({ content, path }: { content: string; path: string }) {
 	const { t } = useTranslation();
 	const [sort, setSort] = useState<TableSort | null>(null);
+	const containerRef = useRef<HTMLDivElement>(null);
+	const tableRef = useRef<HTMLTableElement>(null);
 	// Numeric columns right-align so their digits line up.
 	const { header, rows, numeric } = useMemo(() => delimitedTable(content, path), [content, path]);
 	const sortedRows = useMemo(() => sortTableRows(rows, numeric, sort, collator.compare), [numeric, rows, sort]);
 
 	if (header.length === 0) return <PanelMessage>{t("files.emptyTable")}</PanelMessage>;
 	const toggleSort = (column: number) => setSort((current) => nextTableSort(current, column));
+	const onMouseDown = (event: MouseEvent<HTMLDivElement>) => {
+		const target = event.target instanceof Element ? event.target : null;
+		if (!target || target.closest("button, a, input, textarea, select, [contenteditable]")) return;
+		containerRef.current?.focus({ preventScroll: true });
+	};
+	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+		const mod = isMacPlatform() ? event.metaKey : event.ctrlKey;
+		if (!mod || event.altKey || event.shiftKey || event.key.toLowerCase() !== "a") return;
+		const target = event.target;
+		if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select"))) return;
+		const table = tableRef.current;
+		const selection = window.getSelection();
+		if (!table || !selection) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const range = document.createRange();
+		range.selectNodeContents(table);
+		selection.removeAllRanges();
+		selection.addRange(range);
+	};
 	return (
-		<div className="p-3" data-selection-feedback="" data-table-sorted={sort ? "" : undefined}>
-			<Table className="text-xs">
+		<div
+			className="p-3"
+			data-selection-feedback=""
+			data-table-sorted={sort ? "" : undefined}
+			onKeyDown={onKeyDown}
+			onMouseDown={onMouseDown}
+			ref={containerRef}
+			tabIndex={-1}
+		>
+			<Table className="text-xs" ref={tableRef}>
 				<TableHeader>
 					<TableRow className="hover:bg-transparent">
 						{header.map((label, column) => {
