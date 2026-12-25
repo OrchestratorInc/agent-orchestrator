@@ -336,6 +336,8 @@ func TestFetchAppDarwin_KeepsOnlyABuildSignedByTheReleaseTeam(t *testing.T) {
 			}
 			staging := filepath.Join(stateDir, "staging")
 			appPath := filepath.Join(staging, appBundleName)
+			unverified := filepath.Join(stateDir, "staging-unverified")
+			unverifiedApp := filepath.Join(unverified, appBundleName)
 			var codesign []string
 			c := &commandContext{deps: Deps{
 				HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -345,11 +347,14 @@ func TestFetchAppDarwin_KeepsOnlyABuildSignedByTheReleaseTeam(t *testing.T) {
 					switch name {
 					case "ditto":
 						if runtime.GOOS == "darwin" {
-							return nil, os.MkdirAll(appPath, 0o750)
+							return nil, os.MkdirAll(unverifiedApp, 0o750)
 						}
-						return nil, os.WriteFile(appPath, nil, 0o600)
+						return nil, os.WriteFile(unverifiedApp, nil, 0o600)
 					case "/usr/bin/codesign":
 						codesign = args
+						if _, err := os.Stat(appPath); !os.IsNotExist(err) {
+							t.Errorf("the app is in place before it is checked: %v", err)
+						}
 						return []byte("code failed to satisfy specified code requirement(s)"), tc.codesignErr
 					}
 					return nil, errors.New("unexpected command " + name)
@@ -361,7 +366,7 @@ func TestFetchAppDarwin_KeepsOnlyABuildSignedByTheReleaseTeam(t *testing.T) {
 			wantCodesign := []string{
 				"--verify", "--deep", "--strict",
 				`-R=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "X9LNSP8MC2"`,
-				appPath,
+				unverifiedApp,
 			}
 			if !reflect.DeepEqual(codesign, wantCodesign) {
 				t.Fatalf("codesign args = %q, want %q", codesign, wantCodesign)
@@ -375,8 +380,10 @@ func TestFetchAppDarwin_KeepsOnlyABuildSignedByTheReleaseTeam(t *testing.T) {
 			if err == nil || got != "" || !strings.Contains(err.Error(), "failed to satisfy") {
 				t.Fatalf("fetchAppDarwin = %q, %v; want the signature failure", got, err)
 			}
-			if _, statErr := os.Stat(staging); !os.IsNotExist(statErr) {
-				t.Fatalf("the refused download is still in %s: %v", staging, statErr)
+			for _, dir := range []string{staging, unverified} {
+				if _, statErr := os.Stat(dir); !os.IsNotExist(statErr) {
+					t.Fatalf("the refused download is still in %s: %v", dir, statErr)
+				}
 			}
 		})
 	}
@@ -395,14 +402,15 @@ func TestVerifyDarwinApp_WithTheRealCodesign(t *testing.T) {
 		t.Fatalf("an app signed by Apple must fail the release team requirement, got %v", err)
 	}
 
-	const chrome, chromeTeam = "/Applications/Google Chrome.app", "EQHXZ8M8AV"
-	if _, statErr := os.Stat(chrome); statErr != nil {
+	const installedChrome, chromeTeam = "/Applications/Google Chrome.app", "EQHXZ8M8AV"
+	if _, statErr := os.Stat(installedChrome); statErr != nil {
 		t.Skip("no Developer ID app on this machine to accept")
 	}
+	chrome := filepath.Join(t.TempDir(), "Google Chrome.app")
+	if out, err := c.deps.CommandOutput(ctx, "ditto", "--norsrc", "--noextattr", installedChrome, chrome); err != nil {
+		t.Fatalf("copy Chrome without the attributes --strict refuses: %v: %s", err, out)
+	}
 	if err := c.verifyDarwinApp(ctx, chrome, chromeTeam); err != nil {
-		if !strings.Contains(err.Error(), unmet) {
-			t.Skipf("Chrome does not verify here: %v", err)
-		}
 		t.Fatalf("an app signed with its team's Developer ID must pass: %v", err)
 	}
 	err = c.verifyDarwinApp(ctx, chrome, releaseTeamID)

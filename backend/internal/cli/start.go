@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,7 +22,7 @@ import (
 // from. It defaults to the production target and is overridable at build time so
 // a test binary fetches from the fork without a source edit:
 //
-//	go build -ldflags "-X github.com/aoagents/agent-orchestrator/backend/internal/cli.releaseRepo=harshitsinghbhandari/agent-orchestrator" ./cmd/ao
+//	go build -ldflags "-X github.com/aoagents/agent-orchestrator/backend/internal/cli.releaseRepo=harshitsinghbhandari/agent-orchestrator -X github.com/aoagents/agent-orchestrator/backend/internal/cli.releaseTeamID=<team>" ./cmd/ao
 //
 // Mirrors how version.go's Version var is stamped by release tooling.
 //
@@ -31,8 +32,7 @@ import (
 // (#3523) would strand every `ao start` download the day that redirect stops.
 var releaseRepo = "Untrivial-ai/agent-orchestrator"
 
-// releaseTeamID is the Apple Developer ID team that signs the macOS build. A
-// test binary that fetches a fork's build stamps that fork's team the same way.
+// releaseTeamID is the Apple Developer ID team that signs the macOS build.
 var releaseTeamID = "X9LNSP8MC2"
 
 // appBundleName is the macOS bundle directory name produced by electron-forge
@@ -602,16 +602,18 @@ func (c *commandContext) fetchAppDarwin(ctx context.Context, w io.Writer) (strin
 		return "", err
 	}
 	staging := filepath.Join(stateDir, "staging")
+	// An interrupted run must not leave an unchecked app where a later start finds it.
+	unverified := filepath.Join(stateDir, "staging-unverified")
 	// Clear any stale or partial prior unpack so ditto extracts into a clean dir
 	// (a leftover bundle could otherwise merge with the new one).
-	if err := os.RemoveAll(staging); err != nil {
+	if err := os.RemoveAll(unverified); err != nil {
 		return "", fmt.Errorf("clear staging dir: %w", err)
 	}
-	if err := os.MkdirAll(staging, 0o750); err != nil {
+	if err := os.MkdirAll(unverified, 0o750); err != nil {
 		return "", fmt.Errorf("create staging dir: %w", err)
 	}
 
-	zipPath := filepath.Join(staging, asset)
+	zipPath := filepath.Join(unverified, asset)
 	if err := c.download(ctx, w, url, asset, zipPath); err != nil {
 		return "", fmt.Errorf("download %s: %w", url, err)
 	}
@@ -620,20 +622,29 @@ func (c *commandContext) fetchAppDarwin(ctx context.Context, w io.Writer) (strin
 	// it so a quiet `ao start` doesn't look hung after the download finishes.
 	_, _ = fmt.Fprintln(w, "Unpacking...")
 	// ditto preserves the .app code signature; plain unzip corrupts it (spec §6.3).
-	if out, err := c.deps.CommandOutput(ctx, "ditto", "-x", "-k", zipPath, staging); err != nil {
+	if out, err := c.deps.CommandOutput(ctx, "ditto", "-x", "-k", zipPath, unverified); err != nil {
 		return "", fmt.Errorf("ditto unpack: %w: %s", err, out)
 	}
 
-	appPath := filepath.Join(staging, appBundleName)
-	if !isUsableBundle(appPath) {
-		return "", fmt.Errorf("ao start: %s not found in unpacked release at %s", appBundleName, staging)
+	unverifiedApp := filepath.Join(unverified, appBundleName)
+	if !isUsableBundle(unverifiedApp) {
+		return "", fmt.Errorf("ao start: %s not found in unpacked release at %s", appBundleName, unverified)
 	}
 	_, _ = fmt.Fprintln(w, "Verifying...")
-	if err := c.verifyDarwinApp(ctx, appPath, releaseTeamID); err != nil {
-		_ = os.RemoveAll(staging)
-		return "", fmt.Errorf("ao start: the downloaded app is not signed by Orchestrator, so it was deleted and not opened: %w", err)
+	if err := c.verifyDarwinApp(ctx, unverifiedApp, releaseTeamID); err != nil {
+		err = fmt.Errorf("ao start: the downloaded app did not pass the Orchestrator signature check, so it was not opened: %w", err)
+		if rmErr := os.RemoveAll(unverified); rmErr != nil {
+			err = errors.Join(err, fmt.Errorf("delete the refused download: %w", rmErr))
+		}
+		return "", err
 	}
-	return appPath, nil
+	if err := os.RemoveAll(staging); err != nil {
+		return "", fmt.Errorf("clear staging dir: %w", err)
+	}
+	if err := os.Rename(unverified, staging); err != nil {
+		return "", fmt.Errorf("move the verified app into place: %w", err)
+	}
+	return filepath.Join(staging, appBundleName), nil
 }
 
 // verifyDarwinApp checks that the bundle is intact and signed with the given

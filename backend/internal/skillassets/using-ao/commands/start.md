@@ -2,7 +2,7 @@
 
 Fetch (if needed) and open the Orchestrator desktop app. The desktop app owns the daemon, state, and updates. `ao start` no longer runs a daemon: it resolves the installed app (or downloads the latest release), opens it, and exits.
 
-On macOS a downloaded build is opened only when it is signed with Orchestrator's Developer ID. Otherwise `ao start` deletes the download and fails.
+On macOS a downloaded build is opened only when it is signed with Orchestrator's Developer ID. Otherwise `ao start` deletes the download, opens nothing and fails.
 
 ## Syntax
 
