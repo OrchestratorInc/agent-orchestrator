@@ -397,3 +397,44 @@ func TestPreviewFailureCacheWindows(t *testing.T) {
 		t.Fatalf("non-HTML result should outlive the fetch failure window; hits %d -> %d", before, got)
 	}
 }
+
+func TestDefaultClientFetchesPublicAddressesOnly(t *testing.T) {
+	var hits atomic.Int32
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<html><head><title>local page</title></head></html>")
+	}))
+	defer local.Close()
+
+	p, err := New(nil).Preview(context.Background(), local.URL)
+	if !errors.Is(err, ErrFetchFailed) {
+		t.Errorf("preview of a local address = %+v, err = %v, want ErrFetchFailed", p, err)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Errorf("local server received %d requests, want 0", got)
+	}
+
+	for address, wantPublic := range map[string]bool{
+		"127.0.0.1:80":              false,
+		"[::1]:80":                  false,
+		"[::ffff:127.0.0.1]:80":     false,
+		"0.0.0.0:80":                false,
+		"[::]:80":                   false,
+		"10.0.0.1:80":               false,
+		"172.16.0.1:80":             false,
+		"192.168.1.1:80":            false,
+		"[::ffff:192.168.1.1]:80":   false,
+		"169.254.169.254:80":        false,
+		"100.64.0.1:80":             false,
+		"[fe80::1]:80":              false,
+		"[fc00::1]:80":              false,
+		"224.0.0.1:80":              false,
+		"93.184.216.34:443":         true,
+		"[2606:4700:4700::1111]:53": true,
+	} {
+		if err := publicAddressOnly("tcp", address, nil); (err == nil) != wantPublic {
+			t.Errorf("publicAddressOnly(%q) = %v, want public = %v", address, err, wantPublic)
+		}
+	}
+}

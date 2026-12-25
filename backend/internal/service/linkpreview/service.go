@@ -10,11 +10,14 @@ import (
 	"io"
 	"log"
 	"mime"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"runtime/debug"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -109,12 +112,34 @@ type Service struct {
 	flight singleflight.Group
 }
 
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
+// publicAddressOnly runs on every connection, so a name's DNS answers and each redirect are held to it.
+func publicAddressOnly(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+	if ip := ap.Addr().Unmap(); !ip.IsGlobalUnicast() || ip.IsPrivate() || sharedAddressSpace.Contains(ip) {
+		return errors.Errorf("linkpreview: %s is not a public address", ip)
+	}
+	return nil
+}
+
 // New returns a Service. A nil client gets the default: a short timeout, a
-// redirect limit, and the standard transport.
+// redirect limit, and a transport that connects to public addresses only,
+// never through a proxy, which would connect in its place.
 func New(client *http.Client) *Service {
 	if client == nil {
+		transport := &http.Transport{}
+		if standard, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport = standard.Clone()
+		}
+		transport.Proxy = nil
+		transport.DialContext = (&net.Dialer{Timeout: fetchTimeout, Control: publicAddressOnly}).DialContext
 		client = &http.Client{
-			Timeout: fetchTimeout,
+			Timeout:   fetchTimeout,
+			Transport: transport,
 			CheckRedirect: func(_ *http.Request, via []*http.Request) error {
 				if len(via) >= maxRedirects {
 					return errors.Errorf("linkpreview: stopped after %d redirects", maxRedirects)
