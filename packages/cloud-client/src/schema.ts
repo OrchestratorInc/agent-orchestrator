@@ -5907,11 +5907,17 @@ export interface components {
         /** @description A plan's limits, from its Stripe product metadata. */
         PlanLimits: {
             plan: string;
-            /** @description Sessions with a sandbox, running or paused, orchestrators included. */
+            /**
+             * @deprecated
+             * @description Not a limit to show. No plan limits how many sessions exist. Older apps read it as the plan's total sessions, so it is a number no organization reaches; an older control plane enforces it.
+             */
             maxActiveSandboxes: number;
-            /** @description How many of them may run at once. */
+            /** @description How many sessions may run at once, orchestrators and workers together. */
             maxRunningSandboxes: number;
-            /** @description Running slots reserved for orchestrators. */
+            /**
+             * @deprecated
+             * @description Not a limit to show. Orchestrators take the same running slots as workers. Older apps read it as slots reserved for orchestrators; an older control plane enforces it.
+             */
             orchestratorSlots: number;
             /** @description Length of the rolling usage window. */
             windowHours: number;
