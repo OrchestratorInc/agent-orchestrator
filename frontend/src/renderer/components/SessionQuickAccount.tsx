@@ -7,6 +7,7 @@ import { LOCAL_HOST } from "../lib/hosts";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { AccountBadge } from "./AccountBadge";
+import { ProviderMark } from "./chat/ProviderMark";
 import { LimitMeters } from "./settings/AgentAccountsSection";
 import type { AccountChoice } from "./chat/AgentSwitchPicker";
 import { useCloudSessionAccountSwitch, useSessionAccountSwitch } from "./SessionAccountSummary";
@@ -75,7 +76,7 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 	}).join("\n");
 	const windows = windowsFor(current.id);
 	const top = mostUsed(windows);
-	// Only a name the user gave the account earns its badge; an unnamed one reads as its email.
+	// Only a name the user gave the account earns its letters; an unnamed one shows the agent's logo and its email.
 	const badge = (option: AccountOption) => option.name ? (
 		<AccountBadge
 			accountProvider={agentAccountProviderFor(session.provider) ?? undefined}
@@ -85,7 +86,7 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 			name={option.name}
 			provider={session.provider ?? ""}
 		/>
-	) : null;
+	) : <ProviderMark className="size-icon-sm shrink-0" provider={session.provider ?? ""} />;
 
 	return (
 		<>
