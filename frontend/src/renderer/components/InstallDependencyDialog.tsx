@@ -131,6 +131,7 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 				if (error || !data) return; // transient — try again next tick
 				setJob(data as InstallJobWithNotice);
 				if (isActiveInstallJob(data)) return;
+				generationRef.current += 1;
 				stopPolling();
 				settleTelemetry(polledTarget, data);
 				if (data.status === "succeeded") markSucceeded(polledTarget);
