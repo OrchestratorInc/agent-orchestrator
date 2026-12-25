@@ -820,7 +820,11 @@ func ensureClaudeLaunchConfigForOS(configPath, workspacePath string, markAutoDef
 	}
 
 	root := map[string]any{}
-	data, err := os.ReadFile(configPath)
+	var data []byte
+	err := retryClaudeConfigIO(func() (readErr error) {
+		data, readErr = os.ReadFile(configPath)
+		return readErr
+	})
 	switch {
 	case err == nil:
 		if len(bytes.TrimSpace(data)) == 0 {
@@ -893,7 +897,7 @@ func ensureClaudeLaunchConfigForOS(configPath, workspacePath string, markAutoDef
 	if err := tmp.Close(); err != nil {
 		return errors.Errorf("claude-code: close temp config: %w", err)
 	}
-	if err := os.Rename(tmpName, configPath); err != nil {
+	if err := retryClaudeConfigIO(func() error { return os.Rename(tmpName, configPath) }); err != nil {
 		return errors.Errorf("claude-code: replace config: %w", err)
 	}
 	return nil
