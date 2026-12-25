@@ -169,6 +169,7 @@ type Store interface {
 	SetTurnDiff(ctx context.Context, conversationID, providerTurnID string, diff domain.ConversationTurnDiff, now time.Time) (bool, error)
 	SetTurnArtifacts(ctx context.Context, conversationID, providerTurnID string, artifacts []domain.ConversationTurnArtifact) (bool, error)
 	SetRunningTurnArtifacts(ctx context.Context, conversationID, providerTurnID string, artifacts []domain.ConversationTurnArtifact) (bool, error)
+	ListSessionArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error)
 
 	// Streamed provider prose for an activity: reasoning summaries, terminal
 	// keystrokes, tool progress. Appended many times and then replaced by the

@@ -66,7 +66,7 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 		return ArtifactRegistration{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	if s.onArtifactsRegistered != nil {
-		s.onArtifactsRegistered(context.WithoutCancel(ctx), id, registered)
+		s.onArtifactsRegistered(context.WithoutCancel(ctx), id)
 	}
 	files, err := sessionartifacts.ListRegistered(ctx, dir, registered)
 	// Sent before a failed listing returns: the registration itself went through.
@@ -90,7 +90,7 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 }
 
 // SetArtifactsRegistered wires what hears of each registration.
-func (s *Service) SetArtifactsRegistered(notify func(ctx context.Context, id domain.SessionID, registered []string)) {
+func (s *Service) SetArtifactsRegistered(notify func(ctx context.Context, id domain.SessionID)) {
 	s.onArtifactsRegistered = notify
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -137,6 +138,19 @@ func awaitTurnArtifacts(t *testing.T, h *harness, state domain.TurnState, want .
 	})
 }
 
+func registerArtifact(t *testing.T, sessions *sessionsvc.Service, path string) {
+	t.Helper()
+	if _, err := sessions.RegisterArtifacts(context.Background(), testSession, "", []string{path}); err != nil {
+		t.Errorf("register %s: %v", path, err)
+	}
+}
+
+func registeringSessions(h *harness) *sessionsvc.Service {
+	sessions := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: h.st, DataDir: h.rendersDir})
+	sessions.SetArtifactsRegistered(h.svc.ArtifactsRegistered)
+	return sessions
+}
+
 func TestRegisteringAnArtifactShowsItOnTheRunningTurn(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -151,9 +165,10 @@ func TestRegisteringAnArtifactShowsItOnTheRunningTurn(t *testing.T) {
 	writeTurnArtifact(t, dir, "report.html", "<p>one</p>", now)
 	writeTurnArtifact(t, dir, "second.html", "<p>two</p>", now)
 
-	h.svc.ArtifactsRegistered(ctx, testSession, []string{"report.html"})
+	sessions := registeringSessions(h)
+	registerArtifact(t, sessions, "report.html")
 	awaitTurnArtifacts(t, h, domain.TurnStateRunning, "report.html")
-	h.svc.ArtifactsRegistered(ctx, testSession, []string{"report.html", "second.html"})
+	registerArtifact(t, sessions, "second.html")
 	awaitTurnArtifacts(t, h, domain.TurnStateRunning, "report.html", "second.html")
 
 	if err := os.Remove(filepath.Join(dir, "report.html")); err != nil {
@@ -166,8 +181,31 @@ func TestRegisteringAnArtifactShowsItOnTheRunningTurn(t *testing.T) {
 	awaitTurnArtifacts(t, h, domain.TurnStateFailed)
 
 	writeTurnArtifact(t, dir, "late.html", "<p>late</p>", now)
-	h.svc.ArtifactsRegistered(ctx, testSession, []string{"late.html"})
+	registerArtifact(t, sessions, "late.html")
 	awaitTurnArtifacts(t, h, domain.TurnStateFailed)
+}
+
+func TestRegistrationsReportingInReverseOrderKeepBothFiles(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	dir := artifactDirFor(t, h)
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "make a report", ClientMessageID: "c1", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	now := time.Date(2026, 8, 1, 9, 0, 0, 0, time.UTC)
+	writeTurnArtifact(t, dir, "report.html", "<p>one</p>", now)
+	writeTurnArtifact(t, dir, "second.html", "<p>two</p>", now)
+
+	first := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: h.st, DataDir: h.rendersDir})
+	first.SetArtifactsRegistered(func(ctx context.Context, id domain.SessionID) {
+		registerArtifact(t, registeringSessions(h), "second.html")
+		h.svc.ArtifactsRegistered(ctx, id)
+	})
+	registerArtifact(t, first, "report.html")
+	awaitTurnArtifacts(t, h, domain.TurnStateRunning, "report.html", "second.html")
 }
 
 type heldRegistrationStore struct {
@@ -200,7 +238,7 @@ func TestTurnEndingDuringARegistrationKeepsItsFinalArtifacts(t *testing.T) {
 	registered := make(chan struct{})
 	go func() {
 		defer close(registered)
-		h.svc.ArtifactsRegistered(ctx, testSession, []string{"report.html"})
+		registerArtifact(t, registeringSessions(h), "report.html")
 	}()
 	<-held.held
 

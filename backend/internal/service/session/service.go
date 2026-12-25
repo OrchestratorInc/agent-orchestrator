@@ -344,8 +344,8 @@ type Service struct {
 	githubRepos ports.GitHubRepositoryResolver
 	// moveNotes renders the handoff note of a session moved to AO Cloud.
 	moveNotes MoveNoter
-	// onArtifactsRegistered hears every registered path after a registration.
-	onArtifactsRegistered func(ctx context.Context, id domain.SessionID, registered []string)
+	// onArtifactsRegistered hears of each registration once it is stored.
+	onArtifactsRegistered func(ctx context.Context, id domain.SessionID)
 	// statusObserver sees every derived display status (session state
 	// telemetry). Nil disables it.
 	statusObserver func(domain.SessionRecord, domain.SessionStatus, time.Time)
