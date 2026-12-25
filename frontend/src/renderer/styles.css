@@ -3660,12 +3660,11 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	}
 }
 
-/* Keep keyboard focus visible without adding a ring to the sidebar chrome.
+/* Sidebar rows wash on keyboard focus, under the ring.
    Opt out elements that own their own fill (icon actions, brand, folder toggle,
    NavRowHighlight hosts) so each new control does not need another !important. */
 .sidebar-focusless :focus-visible:not(.sidebar-icon-action):not(.group\/button):not([data-sidebar-brand]):not([data-project-folder]) {
 	background-color: var(--color-interactive-hover) !important;
-	outline: none !important;
 	box-shadow: none !important;
 }
 
@@ -3686,8 +3685,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	background-color: transparent !important;
 }
 
-/* Brand → home is opted out of the wash above; still needs a keyboard cue.
-   Beats the global `:focus-visible { outline: none !important }` via specificity. */
+/* Brand → home is opted out of the wash above; still needs a keyboard cue. */
 .sidebar-focusless [data-sidebar-brand]:focus-visible {
 	outline: 2px solid color-mix(in oklab, var(--color-ring) 55%, transparent) !important;
 	outline-offset: 2px !important;
@@ -3876,18 +3874,36 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	pointer-events: none;
 }
 
-/* No blue focus rings anywhere — hover/active carry interaction feedback.
-   !important beats Tailwind focus / focus-visible ring and outline utilities. */
+/* Focus shows nothing unless a key press moved it there (lib/focus-visible-within.ts). The ring is not !important, so a control that draws its own can opt out. */
 :focus,
 :focus-visible {
-	outline: none !important;
-	outline-offset: 0 !important;
 	--tw-ring-shadow: 0 0 #0000 !important;
 	--tw-ring-offset-shadow: 0 0 #0000 !important;
 	--tw-ring-color: transparent !important;
 }
+:focus:not([data-keyboard-focus]) {
+	outline: none !important;
+	outline-offset: 0 !important;
+}
 :focus-visible {
 	box-shadow: none !important;
+}
+:where([data-keyboard-focus]):focus-visible {
+	outline: 2px solid var(--color-ring);
+	outline-offset: -2px;
+}
+/* A filled control wears the ring outside its fill, as button.css and switch.css ask. */
+:where([data-keyboard-focus]):focus-visible:where(.button-raised, [role="switch"], [role="checkbox"]) {
+	outline-offset: 2px;
+}
+/* Text entry keeps its caret and field edge. A non-widget that only a script can focus shows nothing. */
+:where([data-keyboard-focus]):focus-visible:where(
+	input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="reset"], [type="file"], [type="color"], [type="image"]),
+	textarea,
+	[contenteditable]:not([contenteditable="false"]),
+	[tabindex="-1"]:not(a, button, summary, select, input, [role="button"], [role="link"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="option"], [role^="menuitem"], [role="treeitem"], [role="row"], [role="gridcell"], [role="slider"], [role="separator"])
+) {
+	outline: none;
 }
 .pr-tab-scroll:focus-visible {
 	outline: 2px solid var(--color-ring) !important;
@@ -3933,15 +3949,6 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	background: var(--color-bg-primary);
 }
 
-/* Chat: no accent focus rings. Hover/active already cue interactivity; the blue
- * outline on activity rows and shared Button chrome reads as noise in the timeline. */
-.cursor-chat-surface :focus {
-	outline: none;
-}
-.cursor-chat-surface :focus-visible {
-	outline: none !important;
-	box-shadow: none !important;
-}
 .cursor-chat-surface .group\/button:focus-visible {
 	/* Undo focus-visible:border-ring from the shared Button primitive. */
 	border-color: transparent !important;
