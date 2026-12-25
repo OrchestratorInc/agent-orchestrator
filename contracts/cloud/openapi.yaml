@@ -12213,6 +12213,9 @@ components:
               description: >-
                 URLs of the session's open pull requests (its own or claimed
                 by it; not merged or closed); absent when it has none.
+            startedByUser:
+              type: boolean
+              description: The person started this worker themselves, so it is not their orchestrator's. Absent means false.
             repositories:
               type: array
               description: >-

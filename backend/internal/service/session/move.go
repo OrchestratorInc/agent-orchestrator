@@ -555,7 +555,7 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	}
 	cfg := ports.SpawnConfig{
 		ProjectID: in.ProjectID, IssueID: m.IssueID, ClientRequestID: in.MoveID, ClientRequestHash: hash,
-		Kind: domain.KindWorker, Harness: m.Harness, Branch: m.Branch, Prompt: prompt, MovedHere: true, ReportsTo: parent,
+		Kind: domain.KindWorker, Harness: m.Harness, Branch: m.Branch, Prompt: prompt, MovedHere: true, StartedByUser: m.StartedByUser, ReportsTo: parent,
 		AgentConfig:     domain.AgentConfig{Model: m.Model, Effort: m.Effort, Permissions: m.Permissions},
 		EffortOverride:  m.Effort != "",
 		RequestedMode:   m.Mode,

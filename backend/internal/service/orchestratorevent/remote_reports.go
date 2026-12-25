@@ -117,7 +117,7 @@ func (r *RemoteReports) waiting(ctx context.Context, id domain.ProjectID, now ti
 	var out []remoteReport
 	for _, from := range sessions {
 		last, usersOwn := from.NewReport(), v2 && from.UsersOwn()
-		if !(from.ReportsHere || usersOwn) || last == nil {
+		if last == nil || !from.ReportsHere && !usersOwn {
 			continue
 		}
 		if domain.ReportState(last.State) == domain.ReportSilent && (usersOwn || !heedsSilent(v2, project, from)) {

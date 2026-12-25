@@ -2640,7 +2640,7 @@ type startedByUserKey struct{}
 func startedByUser(ctx context.Context, cfg ports.SpawnConfig) bool {
 	return cfg.Kind == domain.KindWorker && cfg.CreatedBy == domain.SessionCreatedByUser &&
 		cfg.ParentSessionID == "" && caller.From(ctx) == "" && cfg.AutomationRunID == nil &&
-		cfg.Transfer == nil && !cfg.MovedHere
+		cfg.Transfer == nil && (!cfg.MovedHere || cfg.StartedByUser && cfg.ReportsTo == nil)
 }
 
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {

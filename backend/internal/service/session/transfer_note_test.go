@@ -247,12 +247,15 @@ func TestAMoveFromCloudKeepsWhoTheWorkerReportsTo(t *testing.T) {
 		svc := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: st}})
 		svc.SetMoveParents(linkedMoves{})
 		manifest := importManifest(tip)
-		manifest.SourceSessionID = from
+		manifest.SourceSessionID, manifest.StartedByUser = from, from == "unread"
 		if _, err := svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "mer", MoveID: "m-1", Manifest: manifest, HandoffNote: "NOTE"}); err != nil {
 			t.Fatal(err)
 		}
 		if spawned.ReportsTo != want || strings.HasSuffix(spawned.Prompt, "\n\n"+still) != (want == parentOnA) || !strings.HasPrefix(spawned.Prompt, "NOTE") {
 			t.Errorf("from %s: reports to %+v, told:\n%s", from, spawned.ReportsTo, spawned.Prompt)
+		}
+		if spawned.StartedByUser != (from == "unread") {
+			t.Errorf("from %s: the user's own: %v", from, spawned.StartedByUser)
 		}
 	}
 }

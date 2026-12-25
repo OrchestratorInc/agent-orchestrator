@@ -5837,6 +5837,8 @@ export interface components {
                 issueId?: string;
                 /** @description URLs of the session's open pull requests (its own or claimed by it; not merged or closed); absent when it has none. */
                 pullRequests?: string[];
+                /** @description The person started this worker themselves, so it is not their orchestrator's. Absent means false. */
+                startedByUser?: boolean;
                 /** @description Every repository of a session of several, the main one first, whose commit is also tip. Absent for a session of one. The caller deletes the session only once it has all of them. */
                 repositories?: components["schemas"]["SessionMoveRepository"][];
             };

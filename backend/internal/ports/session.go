@@ -46,8 +46,10 @@ type SpawnConfig struct {
 	// AutomationRunID is scheduled, a parent orchestrator is orchestrator, any
 	// other parent session is automation, and everything else is user.
 	CreatedBy domain.SessionCreator
-	// MovedHere marks a session that continues one from another computer or Cloud, whose starter is unknown here.
-	MovedHere bool
+	// MovedHere marks a session that continues one from another computer or Cloud, whose starter is unknown here
+	// unless StartedByUser says that the user started it there.
+	MovedHere     bool
+	StartedByUser bool
 	// ReportsTo is the session in another place that a moved one still reports to.
 	ReportsTo *domain.SessionRef
 	// TrackerProvider is the issue-tracker provider hint from the CLI's
