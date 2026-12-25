@@ -156,6 +156,8 @@ const REPORTED_DAEMON_FAILURES = new Set<DaemonFailureCode>(["binary_missing", "
 export function reportDaemonFailure(previous: DaemonStatus, next: DaemonStatus): void {
 	const code = next.code;
 	if (!code || !REPORTED_DAEMON_FAILURES.has(code)) return;
+	// A clean exit is a stop another process asked for (ao stop, another app's takeover), not a crash.
+	if (code === "exited" && next.exitCode === 0 && !next.signal) return;
 	// One report per transition into a failure, not one per status refresh.
 	if (previous.code === code && previous.state === next.state) return;
 	// An exit carries the reason read from the daemon's last output line, e.g. "code:1:already_running".
