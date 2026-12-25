@@ -194,9 +194,9 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		upstreamOrchestrator.current = { agent: next.orchestratorAgent, model: next.orchestratorModel };
 		if (previous.orchestratorAgent !== next.orchestratorAgent || previous.orchestratorModel !== next.orchestratorModel) orchestratorRefreshVersion.current += 1;
 		const before = JSON.parse(saved.current) as ProjectSettingsDraft;
-		// Reading back what this page saved is no outside change, so it cannot cancel putting one back.
-		const changed = refreshGroups(next).filter((fields) => [previous, before].every((known) => fields.some((field) => known[field] !== next[field])));
-		if (changed.length === 0) return;
+		const changed = refreshGroups(next).filter((fields) => fields.some((field) => previous[field] !== next[field]));
+		// Reading back exactly what this page saved is no outside change, so it cannot cancel putting one back.
+		if (changed.length === 0 || upstreamKey === saved.current) return;
 		saved.current = JSON.stringify(withFields(before, next, changed.flat()));
 		const previouslyShown = shown.current;
 		const nowShown = withFields(previouslyShown, next, changed.flat());
