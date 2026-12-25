@@ -55,8 +55,9 @@ export function daemonExitReason(output: string | undefined, exitCode: number | 
 	if (exitCode === EXIT_DATA_DIR_LOCKED) return "data_dir_locked";
 	if (exitCode === EXIT_SCHEMA_NEWER) return "schema_newer";
 	const text = output ?? "";
-	// A fatal error dumps every goroutine, which can push its header out of the kept tail.
-	if (/(?:^|\n)(?:panic: |fatal error: |goroutine \d+ \[)/.test(text)) return "panic";
+	if (/(?:^|\n)(?:panic: |fatal error: )/.test(text)) return "panic";
+	// Go exits 2 on a fatal error, whose goroutine dump can push the header out of the kept tail.
+	if (exitCode === 2 && /(?:^|\n)goroutine \d+ \[/.test(text)) return "panic";
 	// A signed reading of the same code (-1073741819) maps to the same value.
 	if (typeof exitCode === "number" && Number.isSafeInteger(exitCode) && WINDOWS_CRASH_CODES.has(exitCode >>> 0)) return "crashed";
 	// Only the last line: earlier lines are routine logs, and a warning that
