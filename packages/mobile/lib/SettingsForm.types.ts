@@ -41,7 +41,6 @@ export const settingsIcons = {
 	usageWindow: { ios: "clock", android: "history" },
 	usageWeek: { ios: "calendar", android: "data_usage" },
 	runningSessions: { ios: "play.circle", android: "play_arrow" },
-	totalSessions: { ios: "square.3.layers.3d", android: "stacks" },
 	// The organization's usage credits, and running on them past the plan's limits.
 	credits: { ios: "bolt.circle", android: "bolt" },
 	creditOverflow: { ios: "arrow.up.forward.circle", android: "arrow_upward" },

@@ -6,6 +6,7 @@ import { useLargeTitle } from "../../../lib/largeTitle";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
 import { FreshnessLine } from "../../../lib/FreshnessLine";
+import { useMachineOrder } from "../../../lib/machineOrder";
 import { useMachineFreshness } from "../../../lib/useMachineFreshness";
 import { useApp } from "../../../lib/store";
 import { useCloud } from "../../../lib/cloud/CloudProvider";
@@ -100,11 +101,13 @@ export default function FleetScreen() {
 	const environmentsKey = JSON.stringify([...hostStates, ...(cloud ? [cloud] : [])].map((host) => [host.hostId, host.name, host.appearance.symbol]));
 	// Each machine's dot on its chip. Changes only when some machine's state does.
 	const freshness = useMachineFreshness();
-	const environments = useMemo(
+	const machinesByName = useMemo(
 		() => sortWorkerEnvironments([...hostStates, ...(cloud ? [cloud] : [])].map((host) => ({ id: host.hostId, name: host.name, appearance: host.appearance, freshness: freshness.get(host.hostId) }))),
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- environmentsKey and freshness cover every field read here
 		[environmentsKey, freshness],
 	);
+	const environments = useMachineOrder(machinesByName);
+	const editMachines = useCallback(() => router.push("/sheets/machines"), [router]);
 	// Experiment: every project's orchestrator as a row of squares, scoped like
 	// the board: to the machine chip, and to the project the filter picked.
 	// Rows follow the Projects page's order (needs attention first).
@@ -413,6 +416,7 @@ export default function FleetScreen() {
 					environments={environments}
 					selectedEnvironmentId={workerEnvironmentId}
 					onSelectEnvironment={selectEnvironment}
+					onEditMachines={editMachines}
 				/>
 			) : null}
 			<View ref={stripRef} collapsable={false} onLayout={measureStrip}>

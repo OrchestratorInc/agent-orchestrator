@@ -50,6 +50,7 @@ export const symbols = {
 
 	// Item actions
 	delete: { ios: "trash", android: "delete" },
+	dragHandle: { ios: "line.3.horizontal", android: "drag_indicator" },
 	archive: { ios: "archivebox", android: "archive" },
 	pin: { ios: "pin", android: "keep" },
 	unpin: { ios: "pin.slash", android: "keep_off" },

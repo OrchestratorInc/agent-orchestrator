@@ -380,6 +380,17 @@ function Shell() {
 						}}
 					/>
 				))}
+				<Stack.Screen
+					name="sheets/machines"
+					options={{
+						...NAME_SHEET_OPTIONS,
+						title: "Machines",
+						sheetAllowedDetents: Platform.OS === "android" ? [0.6] : [0.6, 0.95],
+						sheetInitialDetentIndex: 0,
+						headerStyle: { backgroundColor: t.bgSurface },
+						contentStyle: { backgroundColor: t.bgSurface },
+					}}
+				/>
 				{/* A new Orchestrator Cloud project: on iOS a form sheet with a native
 				    bar, Cancel and Create in it, as the machine-name sheet has. On
 				    Android a page under the stack's top app bar, as manual connect
