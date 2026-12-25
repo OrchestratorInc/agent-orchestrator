@@ -46,7 +46,8 @@ func (c *Capturer) SaveForKeeping(ctx context.Context, sess domain.SessionRecord
 }
 
 // saveFinal reports whether the newest version of the file at relPath is now
-// its content. A file too large to version, or deleted since the scan, has none.
+// its content. Only the database can fail a save: a file that cannot be read,
+// stored or caught between changes is kept without a version.
 func (c *Capturer) saveFinal(ctx context.Context, sess domain.SessionRecord, relPath string) (bool, error) {
 	var err error
 	for range maxFinalSaves {
@@ -54,10 +55,11 @@ func (c *Capturer) saveFinal(ctx context.Context, sess domain.SessionRecord, rel
 			break
 		}
 	}
-	if errors.Is(err, ErrTooLarge) || errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+	if err == nil || errors.Is(err, errNotRecorded) || ctx.Err() != nil {
+		return err == nil, err
 	}
-	return err == nil, err
+	c.logger.Warn("artifact versions: kept a file without its final version", "session", sess.ID, "path", relPath, "err", err)
+	return false, nil
 }
 
 // RemoveUnusedVersions deletes the stored content that no version of a deleted

@@ -56,6 +56,9 @@ type versionStore interface {
 	ApplySessionArtifactChanges(ctx context.Context, id domain.SessionID, changes domain.SessionArtifactChanges) error
 }
 
+// errNotRecorded reports that the database, not the file, failed a save.
+var errNotRecorded = errors.New("record version")
+
 // writer says who a captured version is attributed to.
 type writer struct {
 	source domain.ArtifactVersionSource
@@ -305,7 +308,7 @@ func (c *Capturer) capture(ctx context.Context, id domain.SessionID, dir string,
 	}, MaxVersionsPerFile)
 	if err != nil {
 		c.removeUnreferenced(ctx, id, blobs, staged.sum)
-		return "", false, errors.Errorf("record version: %w", err)
+		return "", false, errors.Errorf("%w: %w", errNotRecorded, err)
 	}
 	for _, sum := range pruned {
 		c.removeUnreferenced(ctx, id, blobs, sum)
@@ -416,7 +419,7 @@ func (c *Capturer) recordScanned(ctx context.Context, sess domain.SessionRecord,
 	defer func() { _ = root.Close() }()
 	rows, err := c.store.ListSessionArtifactVersions(ctx, sess.ID, relPath)
 	if err != nil {
-		return "", err
+		return "", errors.Errorf("%w: %w", errNotRecorded, err)
 	}
 	var last domain.SessionArtifactVersion
 	if len(rows) > 0 {

@@ -1,6 +1,8 @@
 package artifactversions
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,7 +103,15 @@ func TestKeepingArtifactsKeepsTheFinalVersionOfEachFile(t *testing.T) {
 	}
 }
 
-func TestAFileThatCannotBeSavedStopsTheKeepAndLosesNothing(t *testing.T) {
+type brokenStore struct{ versionStore }
+
+func (brokenStore) AppendSessionArtifactVersion(context.Context, domain.SessionArtifactVersion, int) (domain.SessionArtifactVersion, []string, error) {
+	return domain.SessionArtifactVersion{}, nil, errors.New("disk I/O error")
+}
+
+// A file that cannot be saved is kept as it is, without a version of its older
+// content. A database error stops the keep instead, and nothing is lost.
+func TestOnlyADatabaseErrorStopsTheKeep(t *testing.T) {
 	h := newHarness(t)
 	h.write("report.html", "one")
 	h.write("other.md", "other")
@@ -113,11 +123,22 @@ func TestAFileThatCannotBeSavedStopsTheKeepAndLosesNothing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.dir, blobsDir, sum("two")[:2]), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	h.write("other.md", "other, edited")
 	h.archive()
+	h.cap.store = brokenStore{h.store}
 	if _, err := h.cap.SaveForKeeping(h.ctx, h.sess); err == nil {
-		t.Fatal("a failed save did not stop the keep")
+		t.Fatal("a database error did not stop the keep")
 	}
 	if !slices.Equal(h.bodies("report.html"), []string{"one"}) || !slices.Equal(h.bodies("other.md"), []string{"other"}) {
-		t.Fatalf("history after a failed save = %q, %q", h.bodies("report.html"), h.bodies("other.md"))
+		t.Fatalf("history after a stopped keep = %q, %q", h.bodies("report.html"), h.bodies("other.md"))
+	}
+	h.cap.store = h.store
+	report := h.row("report.html").ID
+	h.deleteKeeping()
+	if h.row("report.html").ID != report || len(h.versions("report.html")) != 0 || !slices.Equal(h.bodies("other.md"), []string{"other, edited"}) {
+		t.Fatalf("kept report versions = %d, other = %q", len(h.versions("report.html")), h.bodies("other.md"))
+	}
+	if body, err := os.ReadFile(filepath.Join(h.dir, "report.html")); err != nil || string(body) != "two" {
+		t.Fatalf("kept report = %q, %v", body, err)
 	}
 }
