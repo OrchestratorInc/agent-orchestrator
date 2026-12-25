@@ -6,6 +6,7 @@ import { queryShown } from "../lib/dom-selectors";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { createPortal } from "react-dom";
+import { EditorView } from "@codemirror/view";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -25,7 +26,7 @@ import type { BrowserTabsState } from "../../main/browser-view-host";
 import type { ObservedBrowserAgentActivity } from "../hooks/useBrowserView";
 import { inspectorIsOpen, rememberedFileDisplayMode, useUiStore, type InspectorView } from "../stores/ui-store";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
-import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
+import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { setChatDraftBoundary } from "../lib/chat-draft-boundary";
 import { chatDraftScopeKey } from "../lib/chat-drafts";
 import { seedCloudOpening } from "../lib/cloud-opening";
@@ -288,7 +289,9 @@ vi.mock("../lib/api-client", () => ({
 	},
 	apiErrorCode: (error: { code?: string }) => error.code,
 	apiErrorMessage: (_error: unknown, fallback: string) => fallback,
+	getApiBaseUrl: () => "http://127.0.0.1:3001",
 }));
+vi.mock("../lib/artifact-file-events", () => ({ subscribeArtifactFileChanges: () => () => undefined }));
 
 const { workspaces, workspaceQueryState, shellTerminalsState } = vi.hoisted(() => {
 	const worker = {
@@ -860,6 +863,9 @@ function ArtifactsViewMock({
 		{request?.feedback ? <span>{`feedback request ${request.key}`}</span> : null}
 	</div>;
 }
+const realArtifactsView = vi.hoisted(() => ({
+	current: undefined as undefined | typeof import("./SessionArtifactsView").SessionArtifactsView,
+}));
 const deviceRevealWatcherProps = vi.hoisted(() => ({
 	current: undefined as undefined | { enabled: boolean; onReveal: () => void; sessionId: string; terminated: boolean },
 }));
@@ -882,6 +888,7 @@ vi.mock("./SessionInspector", async () => {
 		artifactRequest,
 		filesView,
 		isInspectorVisible: isInspectorVisibleProp,
+		onArtifactEditingChange,
 		onArtifactRequestConsumed,
 		onOpenArtifact,
 		onOpenFiles,
@@ -891,11 +898,13 @@ vi.mock("./SessionInspector", async () => {
 		onViewChange,
 		onViewPRThreadInDiff,
 		onWorkerMessageSent,
+		session,
 		view,
 	}: {
 		artifactRequest?: { feedback?: boolean; path: string; key: number } | null;
 		filesView?: ReactNode;
 		isInspectorVisible?: boolean;
+		onArtifactEditingChange?: (editing: boolean) => void;
 		onArtifactRequestConsumed?: (key: number) => void;
 		onOpenArtifact?: (target: { feedback?: boolean; fullscreen?: boolean; path: string }) => void;
 		onOpenFiles?: () => void;
@@ -905,6 +914,7 @@ vi.mock("./SessionInspector", async () => {
 		onViewChange?: (view: InspectorView) => void;
 		onViewPRThreadInDiff?: (target: { line?: number; path: string; threadId?: string; source?: import("../hooks/useSessionWorkspaceFiles").FilesSource }) => void;
 		onWorkerMessageSent?: () => void;
+		session?: WorkspaceSession;
 		view?: string;
 	}) => {
 		const panelVisible = useContext(InspectorPanelVisibleContext);
@@ -956,9 +966,11 @@ vi.mock("./SessionInspector", async () => {
 				</button>
 				<AppLink href="https://github.com/acme/app/pull/7">open pr on github</AppLink>
 				{view === "files" ? filesView : null}
-				{view === "artifacts" ? (
+				{view !== "artifacts" ? null : realArtifactsView.current && session ? (
+					<realArtifactsView.current onEditingChange={onArtifactEditingChange} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
+				) : (
 					<ArtifactsViewMock onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} />
-				) : null}
+				)}
 			</div>
 		);
 	},
@@ -6873,6 +6885,55 @@ describe("SessionView", () => {
 		} finally {
 			delete worker.artifactFiles;
 		}
+	});
+
+	async function withRealArtifactsView(run: (view: { choose: (file: string, item: string) => Promise<void>; register: (file: string) => void }) => Promise<void>) {
+		realArtifactsView.current = (await import("./SessionArtifactsView")).SessionArtifactsView;
+		vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(`saved text of ${url.split("/").pop()!.replace(".md", "")}`)));
+		const worker = workerSession("sess-1");
+		worker.artifactFiles = [];
+		try {
+			const view = render(<SessionView sessionId="sess-1" />);
+			await run({
+				choose: async (file, item) => {
+					await userEvent.click(screen.getByRole("button", { name: file }));
+					await userEvent.click(await screen.findByRole("menuitem", { name: item }));
+				},
+				register: (file) => {
+					const listed: SessionArtifact[] = worker.artifactFiles ?? [];
+					worker.artifactFiles = [...listed, {
+						id: file, kind: "markdown", name: file, path: file, rawUrl: `http://127.0.0.1:3001/${file}`, size: 10,
+						updatedAt: `2026-06-1${listed.length}T00:00:00Z`, registered: true,
+					}];
+					view.rerender(<SessionView sessionId="sess-1" />);
+				},
+			});
+		} finally {
+			realArtifactsView.current = undefined;
+			vi.unstubAllGlobals();
+			delete worker.artifactFiles;
+		}
+	}
+
+	it("keeps an unsaved artifact edit when the agent registers another artifact", async () => {
+		await withRealArtifactsView(async ({ choose, register }) => {
+			const editor = () => document.querySelector<HTMLElement>(".cm-editor");
+			register("draft.md");
+			await screen.findByText("saved text of draft");
+			await choose("draft.md", "Edit file");
+			await waitFor(() => expect(editor()).toHaveTextContent("saved text of draft"));
+			act(() => EditorView.findFromDOM(editor()!)!.dispatch({ changes: { from: 0, insert: "typed by hand " } }));
+
+			register("new.md");
+			await act(async () => undefined);
+			expect(editor()).toHaveTextContent("typed by hand saved text of draft");
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsUnseen).toBe(true);
+			expect(useUiStore.getState().globalToasts.find((entry) => entry.dedupeKey === "artifact-registered:sess-1")?.title).toContain("new.md");
+
+			fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+			register("latest.md");
+			expect(await screen.findByText("saved text of latest")).toBeInTheDocument();
+		});
 	});
 
 	it("does not reveal artifacts already registered on entry, or unregistered files", () => {

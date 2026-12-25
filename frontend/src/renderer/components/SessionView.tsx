@@ -3453,12 +3453,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		[openFullscreenArtifact, sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
 	);
 
+	const editingArtifactRef = useRef(false);
+	const handleArtifactEditingChange = useCallback((editing: boolean) => { editingArtifactRef.current = editing; }, []);
+
 	// A deliverable the agent registers with `ao artifact add` while the user
 	// watches opens in the Artifacts tab, whatever its file type; agents no
 	// longer hand artifacts to the Browser panel. Artifacts already registered
 	// when the session is entered are the baseline and never reveal anything.
-	// While the user is watching a live page in Browser or reviewing Files,
-	// docked or popped out, a registration only badges Artifacts instead of
+	// While the user is watching a live page in Browser, reviewing Files,
+	// docked or popped out, or editing an artifact, a registration only badges Artifacts instead of
 	// taking the view, so an agent registering screenshots as it iterates on a
 	// UI does not steal the running app.
 	// A remote host's session can first show what the sidebar kept from an
@@ -3492,7 +3495,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		for (const file of registered) baseline.keys.add(keyOf(file));
 		if (added.length === 0 || terminated) return;
 		const inspector = useUiStore.getState().inspectorSessions[uiSessionId];
-		const busy = fullscreenArtifactOpen || filesPoppedOut || (browserPoppedOut && hasBrowserContent)
+		const busy = editingArtifactRef.current || fullscreenArtifactOpen || filesPoppedOut || (browserPoppedOut && hasBrowserContent)
 			|| Boolean(inspector?.isOpen && (inspector.view === "files" || (isBrowserInspectorView(inspector.view) && hasBrowserContent)));
 		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
 		if (busy) {
@@ -4837,6 +4840,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								) : null
 							}
 							artifactRequest={artifactRequestsBySession[uiSessionId] ?? null}
+							onArtifactEditingChange={handleArtifactEditingChange}
 							onArtifactRequestConsumed={handleArtifactRequestConsumed}
 							onOpenArtifact={handleOpenArtifact}
 							onOpenFiles={browserOnly ? undefined : handleOpenFiles}
