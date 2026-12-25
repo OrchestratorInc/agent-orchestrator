@@ -8734,8 +8734,8 @@ paths:
       description: >-
         Set the organization's default sandbox provider: the one sessions get
         when neither the request nor the project picks one (org admins). Only
-        an organization offered more than one provider may set it (409
-        no_provider_choice otherwise); a provider the deployment does not offer
+        an organization offered more than one provider, or with its own Coder
+        connected, may set it (409 no_provider_choice otherwise); a provider the deployment does not offer
         is 403 provider_forbidden. An empty defaultProvider clears the choice.
         With bring-your-own compute (byo_compute), {"defaultProvider": "byo",
         "computeConnectionId": "<id>"} makes one of the organization's compute
@@ -8912,7 +8912,8 @@ paths:
         (org admins). The token is required on first save and when baseUrl
         changes; otherwise an omitted token keeps the stored one. An omitted
         owner is derived from the token. 402 PLAN_REQUIRED on the free plan
-        (offering.features lists own-coder-needs-plan). 422 coder_gateway_refused
+        (offering.features lists own-coder-needs-plan), except for a save that
+        keeps the connected server and owner. 422 coder_gateway_refused
         when a gateway in front of the server, such as Cloudflare Access, answers
         in its place: headers has to carry what it asks for. 422
         validation_error when the server refuses the token, or the token's
@@ -8973,8 +8974,7 @@ paths:
       description: >-
         The coder_parameter inputs the template's active version declares, read
         from the organization's own Coder connection (or the deployment's Coder
-        when it has none). 402 PLAN_REQUIRED when only a paid plan is missing;
-        403 provider_forbidden for organizations without
+        when it has none). 403 provider_forbidden for organizations without
         Coder; 404 coder_template_not_found for an unknown template; 429
         rate_limited while other reads of the organization's own Coder run; 422
         coder_token_rejected, 422 coder_gateway_refused or 424
@@ -13750,7 +13750,10 @@ components:
             organization with the coder capability, the Cloud VM (boat, or
             freestyle) for everyone else, then the deployment default when
             offered, then the first provider, then empty (no cloud sessions). A new project records
-            this provider, so changing it later moves no existing project.
+            this provider, so changing it later moves no existing project. An
+            organization that chose its own Coder keeps it here after its plan
+            ended, when providers lists it no longer: a session there answers
+            402 PLAN_REQUIRED with details.reason own_coder.
         defaultComputeConnectionId:
           type: [string, "null"]
           description: >-
@@ -15150,10 +15153,10 @@ components:
         editable:
           type: boolean
           description: >-
-            The organization may save a connection (it holds the coder
-            capability). False for an organization that may only read and clear
-            a stored connection. Absent from older control planes, which only
-            answer organizations that may save.
+            The organization may save a connection; one whose plan ended, only
+            for the server and owner it has. False for an organization that may
+            only read and clear a stored connection. Absent from older control
+            planes, which only answer organizations that may save.
         coderConfig:
           $ref: "#/components/schemas/OrgCoderConfig"
         validationState:

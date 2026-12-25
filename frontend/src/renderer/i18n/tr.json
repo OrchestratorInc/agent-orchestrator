@@ -465,6 +465,7 @@
 	"settings.coder.templatesLoading": "Şablonlar yükleniyor…",
 	"settings.coder.templatesEmpty": "Bu Coder kurulumunda şablon bulunamadı.",
 	"settings.coder.templatesError": "Şablonlar yüklenemedi. URL ve API belirtecinin doğru olduğunu denetleyin.",
+	"settings.coder.templatesBusy": "Coder'ınız hâlâ önceki istekleri yanıtlıyor. Birazdan yenileyin.",
 	"settings.coder.title": "Coder yapılandırması",
 	"settings.coder.description": "Kuruluşunuzun kendi Coder kurulumunu bağlayın. Orchestrator Cloud, bulut oturumlarınızın çalıştığı yalıtılmış ortamları oluşturmak ve yönetmek için bu kurulumu kullanır.",
 	"settings.coder.signIn": "Coder bağlantınızı yapılandırmak için sol kenar çubuğundan Orchestrator Cloud oturumu açın.",

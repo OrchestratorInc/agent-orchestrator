@@ -69,7 +69,7 @@ describe("CoderSettingsSection connecting a Coder", () => {
 			};
 		});
 		client.getOrgCoderConfig.mockReset().mockImplementation(async () => ({
-			coderConfig: plane.connected ? { baseUrl: "https://coder.test", owner: "alice", headerNames: plane.headerNames } : null, editable: !plane.needsPlan,
+			coderConfig: plane.connected ? { baseUrl: "https://coder.test", owner: "alice", headerNames: plane.headerNames } : null, editable: plane.connected || !plane.needsPlan,
 		}));
 		client.putOrgCoderConfig.mockReset().mockImplementation(async () => { plane.connected = true; });
 		client.deleteOrgCoderConfig.mockReset().mockImplementation(async () => { plane.connected = false; });
@@ -198,6 +198,19 @@ describe("CoderSettingsSection connecting a Coder", () => {
 			expect(values()[0]).toHaveValue("id.access");
 		});
 
+		it("fills a header for each line pasted at once, keeping the ones already there", async () => {
+			plane.connected = true;
+			plane.headerNames = ["CF-Access-Client-Id"];
+			const user = await open();
+			await user.click(await screen.findByRole("button", { name: "Add header" }));
+			await user.click(screen.getAllByLabelText("Header value")[1]!);
+			await user.paste("CF-Access-Client-Id: id.access\r\nCF-Access-Client-Secret: hidden\nX-Team: platform\n");
+			expect(screen.getAllByLabelText("Header name").map((input) => (input as HTMLInputElement).value))
+				.toEqual(["CF-Access-Client-Id", "CF-Access-Client-Secret", "X-Team"]);
+			expect(screen.getAllByLabelText("Header value").map((input) => (input as HTMLInputElement).value))
+				.toEqual(["id.access", "hidden", "platform"]);
+		});
+
 		it("removes a stored header only with its button, not when its name is cleared", async () => {
 			plane.connected = true;
 			plane.headerNames = ["X-Gateway"];
@@ -242,6 +255,14 @@ describe("CoderSettingsSection connecting a Coder", () => {
 			expect(screen.queryByText(/Check the URL and API token/)).not.toBeInTheDocument();
 		});
 
+		it("says that a Coder is busy, not that its URL or token is wrong", async () => {
+			plane.connected = true;
+			client.listCoderTemplates.mockRejectedValue(new CloudCpError("Busy.", { status: 429, code: "rate_limited" }));
+			await open();
+			expect(await screen.findByText(/still answering earlier requests/, {}, { timeout: 5_000 })).toBeInTheDocument();
+			expect(screen.queryByText(/Check the URL/)).not.toBeInTheDocument();
+		});
+
 		it("is not offered by a control plane that does not take request headers", async () => {
 			plane.features = [];
 			await open();
@@ -273,13 +294,26 @@ describe("CoderSettingsSection connecting a Coder", () => {
 			expect(screen.queryByRole("button", { name: "Choose a plan" })).not.toBeInTheDocument();
 		});
 
+		it("takes a new token for the server an ended plan leaves, and shows no templates", async () => {
+			plane.connected = true;
+			const user = await open();
+			expect(await screen.findByText(/no longer includes its own Coder/)).toBeInTheDocument();
+			expect(screen.queryByText(/No templates found/)).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Refresh templates" })).not.toBeInTheDocument();
+			await user.type(screen.getByLabelText("API token *"), "a-new-token");
+			await user.click(screen.getByRole("button", { name: "Save and fetch templates" }));
+			await vi.waitFor(() => expect(client.putOrgCoderConfig).toHaveBeenCalledWith("org-1",
+				expect.objectContaining({ baseUrl: "https://coder.test", token: "a-new-token" })));
+			expect(client.listCoderTemplates).not.toHaveBeenCalled();
+		});
+
 		it("keeps a connection from an ended plan readable, and removable", async () => {
 			plane.connected = true;
 			const user = await open();
 			expect(await screen.findByText(/no longer includes its own Coder/)).toBeInTheDocument();
 			expect(screen.getByLabelText("Coder URL *")).toBeDisabled();
 			expect(screen.getByRole("button", { name: "Choose a plan" })).toBeInTheDocument();
-			expect(screen.queryByRole("button", { name: "Save and fetch templates" })).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Save and fetch templates" })).toBeDisabled();
 			await user.click(screen.getByRole("button", { name: "Remove connection" }));
 			await user.click(screen.getAllByRole("button", { name: /^Remove/ }).at(-1)!);
 			expect(await screen.findByText("Connect your own Coder")).toBeInTheDocument();

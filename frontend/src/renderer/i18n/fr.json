@@ -516,6 +516,7 @@
 	"settings.coder.templatesLoading": "Loading templates…",
 	"settings.coder.templatesEmpty": "No templates found on this Coder deployment.",
 	"settings.coder.templatesError": "Couldn't load templates. Check the URL and API token are correct.",
+	"settings.coder.templatesBusy": "Votre Coder répond encore à des demandes précédentes. Actualisez dans un instant.",
 	"settings.coder.title": "Coder configuration",
 	"settings.coder.description": "Connect your organization's own Coder deployment. Orchestrator Cloud uses it to create and drive the sandboxes your cloud sessions run in.",
 	"settings.coder.signIn": "Sign in to Orchestrator Cloud (left sidebar) to configure your Coder connection.",

@@ -520,6 +520,7 @@
 	"settings.coder.templatesLoading": "Загрузка шаблонов…",
 	"settings.coder.templatesEmpty": "В этом экземпляре Coder шаблоны не найдены.",
 	"settings.coder.templatesError": "Не удалось загрузить шаблоны. Проверьте URL и токен API.",
+	"settings.coder.templatesBusy": "Ваш Coder ещё отвечает на предыдущие запросы. Обновите чуть позже.",
 	"settings.coder.title": "Настройка Coder",
 	"settings.coder.description": "Подключите собственный экземпляр Coder вашей организации. Orchestrator Cloud будет создавать в нём песочницы для облачных сессий и управлять ими.",
 	"settings.coder.signIn": "Войдите в Orchestrator Cloud (левая боковая панель), чтобы настроить подключение к Coder.",

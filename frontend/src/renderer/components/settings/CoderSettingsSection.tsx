@@ -86,7 +86,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	// A connection must be saved before the control plane can reach the org's Coder
 	// to list its templates, so only then do we enable the live template list.
 	const tokenStored = Boolean(loaded?.tokenSet);
-	const { templates, isLoading: templatesLoading, isError: templatesError, gatewayRefused } = useCoderTemplates(orgId === "" ? undefined : orgId, tokenStored);
+	const { templates, isLoading: templatesLoading, isError: templatesError, gatewayRefused, busy: coderBusy } = useCoderTemplates(orgId === "" ? undefined : orgId, tokenStored);
 	// The coder-templates query is keyed by this prefix (see useCoderTemplates); a
 	// prefix match re-runs it after the connection changes.
 	const coderTemplatesQueryKey = ["cloud-coder-templates"] as const;
@@ -116,6 +116,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	// role the renderer does not know yet leaves the decision to the server.
 	const readOnly = org?.role !== undefined && !canManageBilling(org);
 	// An org that may no longer connect a Coder can still read and remove its own.
+	// One whose plan ended can also replace the token and headers of its server.
 	const saveAllowed = loaded?.editable !== false;
 	const canSave = !busy && !readOnly && saveAllowed && orgId !== "" && baseUrl.trim() !== "" && !devEnvInvalid
 		&& (!offersHeaders || headersComplete(headers, storedHeaders))
@@ -210,12 +211,12 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 			<SettingsSection title={t("settings.coder.title")} sectionId="coder" titleHidden={titleHidden} grouped>
 				<div className="settings-content-row flex w-full flex-col gap-4">
 					<p className="text-pretty text-control leading-4 text-settings-muted">{t("settings.coder.description")}</p>
-					{saveAllowed ? null : needsPlan ? (
+					{needsPlan && loaded ? (
 						<div className="flex items-center justify-between gap-4">
 							<p className={onboardingFieldHintClass}>{t("settings.coder.planEnded")}{readOnly ? ` ${t("settings.coder.planAskAdmin")}` : null}</p>
 							{upgrade}
 						</div>
-					) : <p className={onboardingFieldHintClass}>{t("settings.coder.capabilityLost")}</p>}
+					) : saveAllowed ? null : <p className={onboardingFieldHintClass}>{t("settings.coder.capabilityLost")}</p>}
 
 					<div className="flex flex-col gap-1.5">
 						<Label htmlFor="coder-base-url" className={onboardingFormLabelClass}>{t("settings.coder.urlLabel")}</Label>
@@ -227,7 +228,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							spellCheck={false}
 							className="font-mono text-control"
 							placeholder={t("settings.coder.urlPlaceholder")}
-							disabled={busy || !saveAllowed}
+							disabled={busy || !saveAllowed || needsPlan}
 							value={baseUrl}
 							onChange={(event) => setBaseUrl(event.target.value)}
 						/>
@@ -297,7 +298,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 					</div>
 				</SettingsSection>
 			) : null}
-			{tokenStored ? (
+			{tokenStored && !needsPlan ? (
 				// Read-only catalog of every template on the connected Coder — so the
 				// whole Coder story lives inside AO. Same tidy name + one-line-spec
 				// style as the session template picker; the template for a session is
@@ -338,7 +339,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							<span>{t("settings.coder.templatesLoading")}</span>
 						</div>
 					) : templatesError ? (
-						<p className="settings-row-bar text-xs text-error" role="alert">{t(gatewayRefused ? "settings.coder.gatewayRefused" : "settings.coder.templatesError")}</p>
+						<p className="settings-row-bar text-xs text-error" role="alert">{t(gatewayRefused ? "settings.coder.gatewayRefused" : coderBusy ? "settings.coder.templatesBusy" : "settings.coder.templatesError")}</p>
 					) : templates.length === 0 ? (
 						<p className="settings-row-bar text-sm text-settings-muted">{t("settings.coder.templatesEmpty")}</p>
 					) : (
