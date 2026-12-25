@@ -274,7 +274,7 @@ func newWorkerCommand(ctx *commandContext) *cobra.Command {
 			"CI feedback or other automation wakes it. Orchestrator refuses while the worker\n" +
 			"is busy, has background work, or was used in the last 10 minutes; on a refusal\n" +
 			"leave it running, since a quiet worker is paused on its own. Never wait or poll\n" +
-			"to pause one. Pausing is not killing: use it instead of ao kill for a worker\n" +
+			"to pause one. Pausing is not killing: use it instead of ao session kill for a worker\n" +
 			"that is done for now.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
