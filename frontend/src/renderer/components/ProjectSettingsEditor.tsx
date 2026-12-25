@@ -186,6 +186,14 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const takenDuringSave = useRef(new Set<DraftField>());
 	const latestDraft = useRef(draft);
 	latestDraft.current = draft;
+	// A Chat switch that failed: the choice must be applied again even if the project already names it.
+	const failedSwitch = useRef<{ from: ProjectSettingsDraft; to: ProjectSettingsDraft } | undefined>(undefined);
+	const baselineFor = (values: ProjectSettingsDraft, baseline: string) => {
+		const parsed = JSON.parse(baseline) as ProjectSettingsDraft;
+		const failed = failedSwitch.current;
+		return failed && failed.to.orchestratorAgent === values.orchestratorAgent && failed.to.orchestratorModel === values.orchestratorModel
+			? withFields(parsed, failed.from, ["orchestratorAgent", "orchestratorModel"]) : parsed;
+	};
 	const upstreamKey = JSON.stringify(initialValues);
 	useEffect(() => {
 		const previous = upstream.current;
@@ -215,7 +223,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const [showSaving, setShowSaving] = useState(false);
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
 	const mutation = useMutation({
-		mutationFn: (values: ProjectSettingsDraft) => save(values, JSON.parse(saved.current) as ProjectSettingsDraft),
+		mutationFn: (values: ProjectSettingsDraft) => save(values, baselineFor(values, saved.current)),
 		onMutate: () => {
 			takenDuringSave.current.clear();
 			return { orchestratorVersion: orchestratorRefreshVersion.current, baseline: saved.current, shown: shown.current };
@@ -227,26 +235,25 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 				? { ...(result.values ?? values), orchestratorAgent: latest.agent, orchestratorModel: latest.model }
 				: result.values ?? values;
 			saved.current = JSON.stringify(normalized);
-			shown.current = withFields(normalized, shown.current, [...takenDuringSave.current].filter((field) => latestDraft.current[field] === shown.current[field]));
+			shown.current = withFields(normalized, shown.current, [...takenDuringSave.current]);
+			failedSwitch.current = undefined;
 			failedKey.current = undefined;
 			setDraft((current) => {
 				if (JSON.stringify(current) === JSON.stringify(values)) return normalized;
-				if (!newerRefresh && current.orchestratorAgent === values.orchestratorAgent && current.orchestratorModel === values.orchestratorModel) {
-					const otherAgent = normalized.orchestratorAgent !== values.orchestratorAgent;
-					return withFields(current, normalized, Object.values(roleFields.orchestrator).filter((field) => otherAgent || current[field] === values[field]));
-				}
-				if (newerRefresh && current.orchestratorAgent === values.orchestratorAgent && current.orchestratorModel === values.orchestratorModel) {
-					return { ...current, orchestratorAgent: latest.agent, orchestratorModel: latest.model };
-				}
-				return current;
+				const orchestratorFields: DraftField[] = Object.values(roleFields.orchestrator);
+				const sameChoice = current.orchestratorAgent === values.orchestratorAgent && current.orchestratorModel === values.orchestratorModel;
+				const otherAgent = !newerRefresh && normalized.orchestratorAgent !== values.orchestratorAgent;
+				return withFields(current, normalized, (Object.keys(normalized) as DraftField[]).filter((field) => orchestratorFields.includes(field)
+					? sameChoice && (otherAgent || current[field] === values[field]) : current[field] === values[field]));
 			});
 			setReplacementError(result.replacementError ?? undefined);
 			setDidSave(true);
 		},
 		onError: (cause, values, startedAt) => {
-			const before = JSON.parse(startedAt?.baseline ?? saved.current) as ProjectSettingsDraft;
+			const before = baselineFor(values, startedAt?.baseline ?? saved.current);
 			const attempted = JSON.stringify(rebased(values, startedAt?.shown ?? shown.current, shown.current));
 			const live = refreshOrchestratorDefaults && (values.orchestratorAgent !== before.orchestratorAgent || values.orchestratorModel !== before.orchestratorModel);
+			if (live) failedSwitch.current = { from: before, to: values };
 			if (!live && startedAt?.baseline !== saved.current && saved.current === attempted) return;
 			failedKey.current = { draft: attempted, live };
 			setError(cause instanceof Error ? cause.message : t("settings.project.saveFailed"));
