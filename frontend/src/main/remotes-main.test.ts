@@ -503,6 +503,35 @@ describe("registerRemotesIpc", () => {
 		expect(closed).not.toHaveBeenCalled();
 	});
 
+	it("connects, syncs and lists a reachable host while another host's probe hangs, and holds edits until both finish", async () => {
+		const file = await tempFile();
+		const dead = "http://192.0.2.9:1";
+		const live = "http://192.0.2.1:1";
+		await writeFile(file, JSON.stringify({ remotes: [
+			{ hostId: "h_dead", label: "Dead", url: dead, password: "d", accountUserId: TEST_ACCOUNT },
+			{ hostId: "h_workbox", label: "workbox", url: live, password: "old", accountUserId: TEST_ACCOUNT },
+		] }));
+		let answerDead: (hostId: string) => void = () => undefined;
+		const deadAnswered = new Promise<string>((resolve) => { answerDead = resolve; });
+		const identity = vi.fn(async (entry: { url: string }) => entry.url === dead ? deadAnswered : "h_workbox");
+		const start = vi.fn(async () => ({ base: "http://127.0.0.1:5000/token", previewUrl: (_sessionId: string, sourceUrl: string) => sourceUrl, resolvePreviewUrl: (_sessionId: string, viewedUrl: string) => viewedUrl, agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, externalUrl: (url: string) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false, close: async () => {} }));
+		const ipc = fakeIpc();
+		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), requireAccount: signedIn, identity, probe: async () => "online" });
+
+		const deadConnect = ipc.invoke("remotes:connect", dead, "h_dead");
+		await vi.waitFor(() => expect(identity).toHaveBeenCalledWith(expect.objectContaining({ url: dead })));
+		await expect(ipc.invoke("remotes:connect", live, "h_workbox")).resolves.toMatchObject({ hostId: "h_workbox" });
+		await expect(ipc.invoke("remotes:syncAccountHosts", TEST_ACCOUNT)).resolves.toBeUndefined();
+		await expect(ipc.invoke("remotes:list")).resolves.toHaveLength(2);
+		let edited = false;
+		const edit = ipc.invoke("remotes:update", live, { label: "Renamed" }).finally(() => { edited = true; });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(edited).toBe(false);
+		answerDead("h_dead");
+		await expect(deadConnect).resolves.toMatchObject({ hostId: "h_dead" });
+		await edit;
+	});
+
 	it("reports an unreachable new address as offline without changing the saved host", async () => {
 		const file = await tempFile();
 		const ipc = fakeIpc();
