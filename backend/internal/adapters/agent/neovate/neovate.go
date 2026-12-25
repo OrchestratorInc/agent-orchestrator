@@ -84,6 +84,9 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, errors.New("neovate: tool-restricted restores are unsupported")
 	}
 	id := cfg.Session.Metadata[ports.MetadataKeyAgentSessionID]
+	if id == "" {
+		return nil, false, nil
+	}
 	if err := validateRestore(cfg.DataDir, cfg.Session.WorkspacePath, cfg.Session.ID, id, cfg.Permissions); err != nil {
 		return nil, false, errors.Errorf("neovate: cannot restore native session: %w", err)
 	}

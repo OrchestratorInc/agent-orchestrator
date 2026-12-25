@@ -375,3 +375,10 @@ func TestNeovateGatesSendsOnItsFirstSignal(t *testing.T) {
 		t.Fatal("a send right after Restore would be typed before Neovate can submit it")
 	}
 }
+
+func TestRestoreWithoutANativeSessionStartsFresh(t *testing.T) {
+	cmd, ok, err := New().GetRestoreCommand(context.Background(), ports.RestoreConfig{Session: ports.SessionRef{ID: "ao-session", WorkspacePath: t.TempDir()}})
+	if cmd != nil || ok || err != nil {
+		t.Fatalf("restore = %q, %v, %v; AO needs a plain no to relaunch the saved prompt", cmd, ok, err)
+	}
+}
