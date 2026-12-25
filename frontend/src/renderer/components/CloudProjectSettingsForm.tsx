@@ -16,13 +16,15 @@ import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
 import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
-import { CODER_PROVIDER, DEFAULT_BRANCH_PUSH_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, DEFAULT_BRANCH_PUSH_FEATURE, ORCHESTRATOR_OBJECTIVES_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
 import { isCloudWorkspaceProject, isStandaloneCloudProject, projectAdditionalRepos, projectConfigText, projectRepositoryUrls, repoDirName } from "../lib/cloud-project-repos";
 import { CloudCpError, type CloudCpOrchestratorSandboxProvider, type CloudCpProject, type CloudCpProjectCoderConfig, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { cloudProjectSettingsDraft, cloudProjectSettingsPatch, type CloudProjectRoleDraft, type CloudProjectSettingsDraft } from "../lib/cloud-project-settings";
 import { AgentAvatar } from "./AgentAvatar";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
 import { ProjectSettingsEditor, type ProjectAgentPickerProps, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
+import { OrchestratorObjectiveSettings } from "./projectbots/OrchestratorObjectiveSettings";
+import { OrchestratorLookSettings } from "./projectbots/OrchestratorLookSettings";
 import { OrchestratorReposSettings } from "./projectbots/OrchestratorReposSettings";
 import { AgentSelectMenuItem } from "./settings/AgentSelectMenuItem";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
@@ -72,8 +74,9 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	// Coder settings belong only to a project that runs on Coder: the provider
 	// stored on the project, else the org's default, and only while the org's
 	// offering includes coder. Any other project (and every B2C org) sees none.
-	const offering = useCloudOffering();
-	const guardsDefaultBranch = useCloudOffering(true, project.orgId).features.includes(DEFAULT_BRANCH_PUSH_FEATURE);
+	// The project's organization, which settings can open without it being the active one.
+	const offering = useCloudOffering(true, project.orgId);
+	const guardsDefaultBranch = offering.features.includes(DEFAULT_BRANCH_PUSH_FEATURE);
 	// A role not known yet leaves the decision to the server.
 	const mayAllowDefaultBranchPush = offering.org?.id !== project.orgId || offering.org.role === undefined || offering.canManageBilling;
 	const usesCoder = offering.hasCoder && projectSandboxProvider(project.config, offering) === CODER_PROVIDER;
@@ -148,6 +151,11 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		]}
 		workspaceRepos={workspace ? projectRepositoryUrls(project).map((url) => ({ name: repoDirName(url), relativePath: repoDirName(url), repo: url })) : undefined}
 		generalExtra={extra} orchestratorExtra={extra}
+		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={project.id} target={{ cloudOrgId: project.orgId }} name={project.identity?.name ?? project.displayName} look={project.identity?.color}
+			onSaved={(updated) => { if (updated) publish(updated as CloudCpProject); }} /> : undefined}
+		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={project.id} target={{ cloudOrgId: project.orgId }} identity={project.identity}
+			editsRules={offering.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE)}
+			onSaved={(updated) => { if (updated) publish(updated as CloudCpProject); }} /> : undefined}
 		repositories={!asOrchestrator ? undefined : row
 			? <OrchestratorReposSettings workspace={row} name={project.identity?.name ?? project.displayName} color={project.identity?.color} target={{ cloudOrgId: project.orgId }} />
 			: projectList.isLoading

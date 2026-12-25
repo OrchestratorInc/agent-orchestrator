@@ -1155,6 +1155,44 @@ describe("SessionArtifactsView", () => {
 		expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
 	});
 
+	it("steps through the list with Left and Right or its buttons in full screen, wrapping at its ends, but not from a text field or with a modifier", async () => {
+		renderView(<SessionArtifactsView session={session()} />);
+		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
+		await userEvent.keyboard("{ArrowRight}");
+		expect(screen.getByRole("button", { name: /^notes\.md/ })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Next artifact" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+		await userEvent.click(screen.getByRole("button", { name: "Previous artifact" }));
+		expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Next artifact" }));
+		expect(screen.getByRole("dialog", { name: "notes.md" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Next artifact" })).toHaveFocus();
+
+		await userEvent.keyboard("{ArrowRight}");
+		expect(screen.getByRole("dialog", { name: "plan.md" })).toBeInTheDocument();
+		await userEvent.keyboard("{ArrowRight}");
+		expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+		await userEvent.keyboard("{ArrowLeft}");
+		expect(screen.getByRole("dialog", { name: "plan.md" })).toBeInTheDocument();
+		await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}{Alt>}{ArrowRight}{/Alt}");
+		expect(screen.getByRole("dialog", { name: "plan.md" })).toBeInTheDocument();
+
+		const scroller = document.createElement("div");
+		scroller.tabIndex = 0;
+		scroller.style.overflowX = "auto";
+		Object.defineProperties(scroller, { clientWidth: { value: 100 }, scrollWidth: { value: 300 } });
+		screen.getByTestId("artifact-view").append(scroller);
+		scroller.focus();
+		await userEvent.keyboard("{ArrowRight}");
+		expect(screen.getByRole("dialog", { name: "plan.md" })).toBeInTheDocument();
+		scroller.remove();
+
+		const message = within(screen.getByTestId("artifact-chat-dock")).getByRole("textbox", { name: "Message the agent…" });
+		await userEvent.type(message, "ab{ArrowLeft}");
+		expect(screen.getByRole("dialog", { name: "plan.md" })).toBeInTheDocument();
+		await userEvent.clear(message);
+	});
+
 	it("brings a terminal session's chat box beside its artifacts, as it has none of its own", async () => {
 		chatComposer.open = false;
 		onTestFinished(() => { chatComposer.open = true; });

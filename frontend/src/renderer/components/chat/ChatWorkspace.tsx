@@ -199,6 +199,7 @@ import {
 	BotEraLook,
 	ChatBotIdentity,
 	BubbleReplies,
+	HideTurnChanges,
 	HideSubagentLaunches,
 	ChatHostId,
 	FirstNewMessage,
@@ -248,6 +249,7 @@ import {
 	workerUpdatesOf,
 	isOpeningBrief,
 	OpeningBrief,
+	ChatProject,
 	OpeningBriefTitle,
 	openingBriefTitle,
 } from "./WorkerUpdates";
@@ -3238,6 +3240,7 @@ function ChatWorkspaceContent({
 
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<BotQuestion.Provider value={botQuestion}>
+								<ChatProject.Provider value={session?.workspaceId}>
 								<OpeningBriefTitle.Provider value={briefTitle}>
 								<Timeline
 									shownAt={panelShownAt}
@@ -3316,6 +3319,7 @@ function ChatWorkspaceContent({
 									arriving={arrivingInChat}
 								/>
 								</OpeningBriefTitle.Provider>
+								</ChatProject.Provider>
 								</BotQuestion.Provider>
 							</ChatReviewerProvider>
 							</ChatTokenSkills.Provider>
@@ -5894,8 +5898,8 @@ export function Timeline({
 		const reports = workerUpdateIndex?.latest;
 		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, reports, subagentSessions) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
-			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId)));
+		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
+			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))), snapshot);
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		// After the live labels are set, since a label takes the live row a compaction would show on.
 		const groups = withTurnCompactions(mergeQueuedPullRequestFeedback(visible, queuedTurnIds(snapshot))
@@ -6298,8 +6302,8 @@ export function Timeline({
 		[groups, botEraLook, tailBot],
 	);
 	const rowGapsAbove = useMemo(
-		() => (paddedRows ? groups.map((group, index) => bubbleRowGapAbove(groups[index - 1], group, Boolean(botEraGroups[index - 1]), Boolean(botEraGroups[index]), timeStamped)) : undefined),
-		[paddedRows, groups, botEraGroups, timeStamped],
+		() => (paddedRows ? groups.map((group, index) => bubbleRowGapAbove(groups[index - 1], group, Boolean(botEraGroups[index - 1]), Boolean(botEraGroups[index]), timeStamped, firstNewMessageId)) : undefined),
+		[paddedRows, groups, botEraGroups, timeStamped, firstNewMessageId],
 	);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
@@ -7779,6 +7783,7 @@ export function Timeline({
 										transform: `translateY(${row.start - virtualScrollMargin}px)`,
 									} as const : !group.live ? { contain: "layout style" } as const : undefined),
 									paddingTop: rowGapsAbove?.[index].gap,
+									...(rowGapsAbove && index > 0 ? { "--bubble-row-gap": `${rowGapsAbove[index].gap}px` } as CSSProperties : undefined),
 								}}
 								// A message straight under one from the same side: the corners where they meet tighten (styles.css).
 								data-bubble-joined={rowGapsAbove?.[index].joined === "user" ? "" : undefined}
@@ -8280,13 +8285,13 @@ const TurnGroup = memo(function TurnGroup({
 		lastCompaction?.status === "cancelled" &&
 		group.items.every((item) => (item.kind === "activity" && isCompaction(item)) || (item.kind === "message" && item.role === "user"));
 	const compactionToldOutcome = compactionToldFailure || compactionToldStop;
-	const endsWithOutcome = Boolean(group.outcome && group.outcome.state !== "completed" && !group.accountSwitched && !compactionToldOutcome);
+	const endsWithOutcome = Boolean(group.outcome && group.outcome.state !== "completed" && !group.switchReplacesOutcome && !compactionToldOutcome);
 	// Only the failure is told once: the turn can still be retried.
 	const compactionRetry = compactionToldFailure ? retry : undefined;
 	// A message refused for its login, in a turn that did nothing else, says what
 	// happens to it under its own bubble, so the turn needs no outcome of its own.
 	const loginNoteMessageId = login?.align === "end"
-		? group.items.find((item) => item.kind === "message" && item.role === "user" && item.origin === "human")?.id
+		? group.items.find((item) => item.kind === "message" && item.role === "user" && (item.origin === "human" || relayedVia(item)?.automation))?.id
 		: undefined;
 	// Counted here, not in the outcome, so a failure shown as a login note counts too.
 	// A usage limit carries no failure code of its own, so it is named here; any
@@ -8542,15 +8547,21 @@ const TurnGroup = memo(function TurnGroup({
 		}
 		return out;
 	};
-	const body: ReactNode[] = renderWorkerRuns(humanRuns);
+	const body: ReactNode[] = renderWorkerRuns(group.responseSwitch ? humanRuns.slice(1) : humanRuns);
+	if (group.responseSwitch) {
+		body.unshift(<ProviderSwitchMarker key="response-switch" activity={group.responseSwitch}
+			response={group.live ? "resuming" : group.outcome?.state === "completed" ? "resumed" : undefined} />);
+	}
 	const tail = workedRuns.at(-1);
 	const tailIsReply = group.live && tail !== undefined && isReplyRun(tail);
-	const replyReplacesStatus = bubbleReplies && tailIsReply && !rendersNothing(tail) &&
+	const planStep = group.live ? group.plan?.steps.find((step) => step.status === "in_progress")?.text?.trim() || undefined : undefined;
+	const replyReplacesStatus = bubbleReplies && tailIsReply && !rendersNothing(tail) && !planStep &&
 		!liveRowTaken && !liveCompaction && !group.blocked && !currentTask && (!liveStep || !stepInProgress(liveStep));
 	// The live row sits at the end of the turn, under what the agent has written so
 	// far, where the reader is already looking: orb, current step, timer. A provider
 	// retry shows in the same row. The setup checklist shares it too, so the handoff
 	// from setup to work does not move anything.
+	const idleTask = group.responseSwitch ? t("status.working") : tailIsReply ? undefined : "Thinking";
 	const workingRow =
 		startup || group.live ? (
 			<LiveResponseStatus
@@ -8562,9 +8573,10 @@ const TurnGroup = memo(function TurnGroup({
 				// says "Thinking" beside the loader rather than only a timer. A turn waiting
 				// on the reader's answer is not thinking, and one writing its reply is
 				// writing, so both keep the timer alone.
-				task={liveTask ? liveTaskLabel(liveTask) : group.live && !group.blocked && !tailIsReply ? "Thinking" : undefined}
+				task={liveTask ? liveTaskLabel(liveTask) : group.live && !group.blocked ? idleTask : undefined}
 				step={liveStep}
 				call={botCall}
+				planStep={planStep}
 				stepStartedAt={stepStartedAt}
 				blocked={group.live && group.blocked}
 				compaction={liveCompaction}
@@ -8574,6 +8586,8 @@ const TurnGroup = memo(function TurnGroup({
 				{startup?.failed ? <SessionStartup {...startup} /> : null}
 			</LiveResponseStatus>
 		) : null;
+	const workingAboveReply = group.responseSwitch && !bubbleReplies;
+	if (workingAboveReply && workingRow) body.push(<div key="response-working">{workingRow}</div>);
 	const outcome = group.outcome;
 	// "Worked for" heads every settled turn with how long it ran. With work to fold it
 	// is the fold, opening onto the steps; a turn that went straight to its answer has
@@ -8694,7 +8708,7 @@ const TurnGroup = memo(function TurnGroup({
 			    turn. */}
 			{/* popLayout lifts the leaving row out of the flow at once, so the action row
 			    that takes its place sits where it was instead of waiting for a collapse. */}
-			{!replyReplacesStatus ? (
+			{!workingAboveReply && !replyReplacesStatus ? (
 				<AnimatePresence initial={false} mode="popLayout">
 					{workingRow ? (
 						<LiveRowPresence
@@ -8714,7 +8728,7 @@ const TurnGroup = memo(function TurnGroup({
 			    itself off and a file list that grows both change while the reader
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
-			{group.plan ? <TurnPlan plan={group.plan} live={group.live} stateKey={group.turnId} /> : null}
+			{group.plan && !bubbleReplies ? <TurnPlan plan={group.plan} live={group.live} stateKey={group.turnId} /> : null}
 			</TurnResults>
 			{group.live ? <TurnLiveStatus blocked={group.blocked} /> : null}
 			{/* No assistant prose to hang the undo on — still offer it so a tool-only
@@ -8729,7 +8743,8 @@ const TurnGroup = memo(function TurnGroup({
 					rollbackDisabled={rollbackDisabled}
 				/>
 			) : null}
-			{group.outcome && group.outcome.state !== "completed" && !group.accountSwitched && !loginNoteMessageId && !compactionToldOutcome ? (
+			{group.switchPending ? <ProviderSwitchMarker activity={{ createdAt: group.outcome?.completedAt ?? "", detail: { event: "provider_switch", switching: true } }} /> : null}
+			{group.outcome && group.outcome.state !== "completed" && endsWithOutcome && !loginNoteMessageId ? (
 				<TurnOutcome
 					state={group.outcome.state}
 					sessionEnded={group.outcome.sessionEnded}
@@ -8946,7 +8961,7 @@ const TimelineItem = memo(function TimelineItem({
 		// message (a PR event, a notice) lands on it like any other message.
 		return (
 			<div className="min-w-0" data-chat-focus-id={item.id}>
-				<FromAgent item={item} queued={queued}>
+				<FromAgent item={item} queued={queued} status={status}>
 					<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} queued={queued} />} />
 				</FromAgent>
 			</div>
@@ -8996,6 +9011,7 @@ const TimelineItem = memo(function TimelineItem({
 	// provider turn AO never correlated. The turn-level checklist cannot show it, so
 	// the row carries it. AO cannot tell when such work stops, so its step never spins.
 	if (item.activityKind === "plan") {
+		if (bubbleChat) return null;
 		const plan = activityPlan(item);
 		return plan ? <TurnPlan plan={plan} stateKey={item.id} /> : <ActivityRow activity={item} />;
 	}
@@ -9034,18 +9050,76 @@ function PendingBotQuestion({ activity }: { activity: ConversationActivity }) {
 /**
  * One turn group's look. A bot's chat draws bubbles only in the bot's stretch.
  * The orchestrator's own chat (`look` set) draws that stretch as the bot's chat
- * drew it: its face, its bubbles and Copy alone under a reply.
+ * drew it: its face, its bubbles, no turn changes and Copy alone under a reply.
+ * A bot's chat draws the orchestrator's stretch with its turn changes, as V1 did.
  */
 function BotEraGroup({ look, bot, bubbles, children }: { look: { face: ReactNode; bubbles: boolean } | undefined; bot: boolean; bubbles: boolean; children: ReactNode }) {
-	if (!look) return <BubbleReplies.Provider value={bubbles && bot}>{children}</BubbleReplies.Provider>;
+	if (!look && !bot) {
+		return (
+			<HideTurnChanges.Provider value={false}>
+				<BubbleReplies.Provider value={false}>{children}</BubbleReplies.Provider>
+			</HideTurnChanges.Provider>
+		);
+	}
+	if (!look) return <BubbleReplies.Provider value={bubbles}>{children}</BubbleReplies.Provider>;
 	if (!bot) return <>{children}</>;
 	return (
 		<LiveWorkingMarkOverride.Provider value={look.face}>
 			<TurnActionsCopyOnly.Provider value>
-				<BubbleReplies.Provider value={look.bubbles}>{children}</BubbleReplies.Provider>
+				<HideTurnChanges.Provider value>
+					<BubbleReplies.Provider value={look.bubbles}>{children}</BubbleReplies.Provider>
+				</HideTurnChanges.Provider>
 			</TurnActionsCopyOnly.Provider>
 		</LiveWorkingMarkOverride.Provider>
 	);
+}
+
+function withResponseSwitches(groups: TimelineGroup[], snapshot: ConversationSnapshot): TimelineGroup[] {
+	let harness = snapshot.harness;
+	for (let index = groups.length - 1; index >= 0; index--) {
+		const group = groups[index]!;
+		const first = group.items[0];
+		if (snapshot.switchingTurnId && group.turnId === snapshot.switchingTurnId && group.outcome?.state === "interrupted" && !group.switchReplacesOutcome) {
+			const next = groups[index + 1]?.items[0];
+			group.switchReplacesOutcome = true;
+			group.switchPending = !(next?.kind === "activity" && next.detail?.event === "provider_switch");
+		}
+		for (let i = group.items.length - 1; i >= 0; i--) {
+			const item = group.items[i];
+			if (item?.kind === "activity" && item.detail?.event === "provider_switch") harness = item.detail.sourceHarness ?? harness;
+		}
+		if (first?.kind !== "message" || !first.continuation || !first.clientMessageId?.startsWith("switch-continue:")) continue;
+		const previous = groups[index - 1];
+		const marker = previous?.items.at(-1);
+		if (previous && marker?.kind === "activity" && marker.detail?.event === "provider_switch" && marker.id === `local-switch:${first.clientMessageId}`) {
+			group.responseSwitch = marker;
+			harness = marker.detail.sourceHarness ?? harness;
+			if (previous.items.length === 1) {
+				index -= 1;
+				groups.splice(index, 1);
+			} else {
+				previous.items = previous.items.slice(0, -1);
+			}
+		}
+		const source = groups[index - 1];
+		if (source?.outcome?.state !== "interrupted") continue;
+		source.switchReplacesOutcome = true;
+		if (group.responseSwitch) continue;
+		const from = snapshot.turns.find((turn) => turn.id === source.turnId);
+		const to = snapshot.turns.find((turn) => turn.id === group.turnId);
+		group.responseSwitch = {
+			createdAt: first.createdAt,
+			detail: {
+				event: "provider_switch",
+				sourceHarness: harness,
+				targetHarness: harness,
+				sourceModel: from?.model,
+				targetModel: to?.model,
+				targetEffort: to?.reasoningEffort,
+			},
+		};
+	}
+	return groups;
 }
 
 function withSwitchMarkerKeys(items: ConversationItem[], echoes: readonly ConversationLocalEcho[]): ConversationItem[] {
@@ -9176,6 +9250,9 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		a.anchor === b.anchor &&
 		a.turnId === b.turnId &&
 		a.live === b.live &&
+		a.switchReplacesOutcome === b.switchReplacesOutcome &&
+		a.switchPending === b.switchPending &&
+		sameContent(a.responseSwitch, b.responseSwitch) &&
 		a.liveStartupLabel === b.liveStartupLabel &&
 		a.rollbackable === b.rollbackable &&
 		sameContent(a.outcome, b.outcome) &&
@@ -9528,8 +9605,9 @@ type TimelineGroup = {
 	liveProviderFailure?: ConversationActivity;
 	/** The provider accepted this turn, so there is history it can be asked to drop. */
 	rollbackable?: boolean;
-	/** An account switch stopped this turn; its notice replaces the outcome. */
-	accountSwitched?: boolean;
+	switchReplacesOutcome?: boolean;
+	switchPending?: boolean;
+	responseSwitch?: Pick<ConversationActivity, "detail" | "createdAt">;
 	/** Subagents' steps, read from the whole conversation. See `withSubagentSteps`. */
 	subagents?: GroupSubagents;
 	/** Every compaction of this group's AO turn, across its groups. See `withTurnCompactions`. */
@@ -9634,7 +9712,7 @@ function bubbleSide(item: ConversationItem): "user" | "bot" | undefined {
 /** Whether a turn ends with the bot's outcome bubble, such as a failure with no reply. */
 function endsOnOutcome(group: TimelineGroup) {
 	const outcome = group.outcome;
-	if (!outcome || outcome.state === "completed" || group.accountSwitched) return false;
+	if (!outcome || outcome.state === "completed" || group.switchReplacesOutcome) return false;
 	return outcome.state !== "interrupted" || Boolean(outcome.sessionEnded || outcome.stoppedBy || outcome.error);
 }
 
@@ -9645,9 +9723,10 @@ function stampable(item: ConversationItem): boolean {
 
 /**
  * The space above a turn in a bubbles chat, and which side's bubbles join the turn above:
- * one side's run reads as one group, unless a time stamp (a quiet spell, a new day) opens the turn.
+ * one side's run reads as one group, unless a time stamp (a quiet spell, a new day) or the
+ * "New messages" line opens the turn.
  */
-function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>): { gap: number; joined?: "user" | "bot" } {
+function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>, firstNewMessageId: string | undefined): { gap: number; joined?: "user" | "bot" } {
 	if (!above) return { gap: 0 };
 	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP };
 	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
@@ -9656,7 +9735,7 @@ function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGrou
 	if (!last || !first || (firstMessage && timeStamped.has(firstMessage.id))) return { gap: CHAT_TURN_GAP };
 	if (first === "user" && last === "user") return { gap: 4, joined: "user" };
 	if (groupHasHumanPrompt(group)) return { gap: CHAT_TURN_GAP };
-	if (first === last) return { gap: 4, joined: "bot" };
+	if (first === last) return firstMessage && firstMessage.id === firstNewMessageId ? { gap: 4 } : { gap: 4, joined: "bot" };
 	return { gap: 12 };
 }
 
@@ -10267,7 +10346,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			group.items.every((item) => item.kind === "message" && item.role === "user" &&
 				item.origin === "automation" && !item.continuation && !isUserQueuePrompt(item))) continue;
 		group.rollbackable = Boolean(turn.providerTurnId);
-		group.accountSwitched = group.items.some((item) => item.kind === "activity" && item.detail?.event === "account.switched");
+		group.switchReplacesOutcome = group.items.some((item) => item.kind === "activity" && item.detail?.event === "account.switched");
 		group.outcome = {
 			state: turn.notRun ? "not_run" : turn.state,
 			sessionEnded: turn.state === "interrupted" ? turn.sessionEnded : undefined,

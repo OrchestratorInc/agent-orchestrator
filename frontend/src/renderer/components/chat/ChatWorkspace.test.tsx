@@ -3153,6 +3153,48 @@ describe("ChatWorkspace timeline", () => {
 		expect(await screen.findByText("go build ./...")).toBeInTheDocument();
 	});
 
+	it("shows a bot the plan step it is on instead of the plan", () => {
+		const turnId = "live-bubbles-plan";
+		const at = "2026-08-11T10:01:00Z";
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			controller: { state: "busy" },
+			latestSequence: 1,
+			turns: [{
+				id: turnId, state: "running", requestedAt: at, startedAt: at,
+				plan: { steps: [
+					{ text: "Build the project", status: "completed" },
+					{ text: "Run the tests", status: "in_progress" },
+				] },
+			}],
+			items: [
+				{ kind: "message", id: "prompt", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Fix the build", streaming: false, createdAt: at },
+			],
+		};
+		const view = render(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={snapshot} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		expect(screen.queryByRole("region", { name: "Agent plan" })).toBeNull();
+		expect(screen.getByTestId("bot-working-bubble")).toHaveTextContent("Run the tests");
+		const writing: ConversationSnapshot = {
+			...snapshot,
+			latestSequence: 2,
+			items: [...snapshot.items, { kind: "message", id: "reply", turnId, sequence: 2, revision: 0, role: "assistant", origin: "provider", text: "Tests are running.", streaming: true, createdAt: at }],
+		};
+		view.rerender(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={writing} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		expect(screen.getByTestId("bot-working-bubble")).toHaveTextContent("Run the tests");
+	});
+
 	it("says Thinking beside the loader between steps, but not while it waits on the reader or writes its reply", () => {
 		const turnId = "live-turn-thinking";
 		const at = "2026-08-11T10:01:00Z";
