@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -112,15 +113,36 @@ type Service struct {
 	flight singleflight.Group
 }
 
-var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+var (
+	nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
+	// reservedPrefixes are not public, though netip counts them as global unicast.
+	reservedPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"),
+		netip.MustParsePrefix("100.64.0.0/10"),
+		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("198.18.0.0/15"),
+		netip.MustParsePrefix("240.0.0.0/4"),
+		netip.MustParsePrefix("::/96"),
+		netip.MustParsePrefix("64:ff9b:1::/48"),
+		netip.MustParsePrefix("2002::/16"),
+		netip.MustParsePrefix("fec0::/10"),
+	}
+)
 
-// publicAddressOnly runs on every connection, so a name's DNS answers and each redirect are held to it.
+// publicAddressOnly runs on every connection, so DNS answers and redirects are held to it.
 func publicAddressOnly(_, address string, _ syscall.RawConn) error {
 	ap, err := netip.ParseAddrPort(address)
 	if err != nil {
 		return err
 	}
-	if ip := ap.Addr().Unmap(); !ip.IsGlobalUnicast() || ip.IsPrivate() || sharedAddressSpace.Contains(ip) {
+	ip := ap.Addr().Unmap()
+	if nat64Prefix.Contains(ip) {
+		// An IPv6-only network reaches every IPv4 site this way: judge the IPv4 address inside.
+		embedded := ip.As16()
+		ip = netip.AddrFrom4([4]byte(embedded[12:]))
+	}
+	reserved := slices.ContainsFunc(reservedPrefixes, func(p netip.Prefix) bool { return p.Contains(ip) })
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || reserved {
 		return errors.Errorf("linkpreview: %s is not a public address", ip)
 	}
 	return nil
