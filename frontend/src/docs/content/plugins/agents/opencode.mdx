@@ -5,7 +5,7 @@ description: Built-in Terminal UI and native ACP Chat support for the user's Ope
 
 Orchestrator resolves your local `opencode` executable and reuses its authentication. The app lists one **OpenCode** agent, which runs the version you have installed. If both versions are installed, **OpenCode** is OpenCode 2 and **OpenCode 1** is listed separately. If neither is installed, **Install** gives you OpenCode 2.
 
-In the CLI, `opencode` is OpenCode 1 and `opencode-v2` is OpenCode 2. If you start a session or a review with a version that is not installed, Orchestrator uses the installed one. Each version keeps its own history.
+In the CLI, `opencode` is OpenCode 1 and `opencode-v2` is OpenCode 2. If you start a session or a review with a version that is not installed, Orchestrator uses the installed one. Each version keeps its own history. If only OpenCode 2 is installed when you open an OpenCode 1 session, Orchestrator copies its history over and the session continues on OpenCode 2 from then on. Your OpenCode 1 data is not changed.
 
 ```bash
 ao agent ls --refresh

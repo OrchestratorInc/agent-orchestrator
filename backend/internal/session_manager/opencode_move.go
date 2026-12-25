@@ -11,6 +11,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// ChatSendHolder makes messages for a session wait until release.
+type ChatSendHolder interface {
+	HoldSends(id domain.SessionID) (release func())
+}
+
 // moveToOpenCode2 moves an OpenCode 1 session, with its history, to OpenCode 2
 // when only OpenCode 2 is installed. The caller releases the returned hold on
 // OpenCode 2 once the session has started.
@@ -36,6 +41,13 @@ func (m *Manager) moveToOpenCode2(ctx context.Context, operation string, rec dom
 	release, err := m.beginHarnessUse(domain.HarnessOpenCodeV2)
 	if err != nil {
 		return rec, stay, errors.Errorf("%s %s: %w", operation, rec.ID, err)
+	}
+	if holder, ok := m.chat.(ChatSendHolder); ok && chat {
+		releaseUse, releaseSends := release, holder.HoldSends(rec.ID)
+		release = func() {
+			releaseUse()
+			releaseSends()
+		}
 	}
 	moved, err := m.moveHistoryToOpenCode2(ctx, source, rec, project, cwd)
 	if err != nil {
