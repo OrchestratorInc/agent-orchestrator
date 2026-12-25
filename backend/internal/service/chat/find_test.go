@@ -96,7 +96,7 @@ func TestFindPagesAreCompleteAndRevisionBound(t *testing.T) {
 func TestFindExcludesHiddenMessageBodies(t *testing.T) {
 	messages := []domain.ConversationMessage{
 		{ID: "human", Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "needle\n\n<ao-worker-reports>\nsecret\n</ao-worker-reports>\n\n<ao-bot-context>\nsecret settings\n</ao-bot-context>"},
-		{ID: "cloud", Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "What's new:\n\nsecret\n\n" + orchestratorv2.UserTurnNote + "\n\nhello"},
+		{ID: "cloud", Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "[AO] Your agent was restarted for this turn (a secret changed). Start them again.\n\nWhat's new:\n\nsecret\n\n" + orchestratorv2.UserTurnNote + "\n\nhello"},
 		{ID: "automation", Role: domain.MessageRoleUser, Origin: domain.MessageOriginAutomation, Text: "needle secret"},
 		{ID: "daemon", Role: domain.MessageRoleAssistant, Origin: domain.MessageOriginDaemon, Text: "needle secret"},
 		{ID: "continue", Role: domain.MessageRoleUser, Continuation: true, Text: "needle secret"},

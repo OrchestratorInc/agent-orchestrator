@@ -2733,7 +2733,8 @@ export function CloudSessionChatSurface({
 		queryFn: ({ signal }) => client.listUserAgentModels(cloud!.orgId, session.provider as CloudCpAgentProvider, { signal }),
 	});
 	// A turn sent without a pick runs the session's own model: the last one its
-	// messages were sent with, else the agent's default (lastChosenChatSettings).
+	// messages were sent with (lastChosenChatSettings), else the one it started
+	// with, as a session that just moved has, else the agent's default.
 	// While the catalog stands in for the worker's list, the composer names that
 	// model, as the worker does once it answers. Nothing is named until the
 	// session's messages have loaded, so the label does not switch from a
@@ -2756,7 +2757,8 @@ export function CloudSessionChatSurface({
 	})), [agyFallbackCatalog, catalogDefaultUnknown, catalogQuery.data, modelsQuery.data, session.provider]);
 	const pendingSettings: Pick<CloudTurnSettings, "model" | "reasoningEffort"> | undefined =
 		modelsQuery.data || !eventsQuery.data ? undefined
-			: lastChosen ?? (catalogQuery.data && { model: catalogQuery.data.models.find((model) => model.default)?.id });
+			: lastChosen ?? (cloud?.currentModel ? { model: cloud.currentModel }
+				: catalogQuery.data && { model: catalogQuery.data.models.find((model) => model.default)?.id });
 	const pendingModel = pendingSettings?.model;
 	const pendingEffort = pendingSettings?.reasoningEffort;
 	const eventsSettled = eventsQuery.isSuccess || eventsQuery.isError;
@@ -2766,11 +2768,13 @@ export function CloudSessionChatSurface({
 	const unavailablePick = modelsQuery.data && !awaitingAgyCatalog && listedModels.length > 0 && settings.model &&
 		settings.model !== modelsQuery.data.model && !cloudCatalogOffers(listedModels, settings.model) ? settings.model : undefined;
 	const unavailablePickReason = unavailablePick && appI18n.t("newTask.cloudModelUnavailable", { model: unavailablePick, agent: agentLabel(session.provider) });
+	// With only an effort picked, the model is still the one the worker reports.
+	const reportedModel = modelsQuery.data?.model && cloudCatalogOffers(listedModels, modelsQuery.data.model) ? modelsQuery.data.model : undefined;
 	const shownSettings = useMemo<CloudTurnSettings>(() => settings.model ? settings : {
 		...settings,
-		model: pendingModel,
+		model: pendingModel ?? reportedModel,
 		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
-	}, [pendingEffort, pendingModel, settings]);
+	}, [pendingEffort, pendingModel, reportedModel, settings]);
 	listedModelsRef.current = { models: listedModels, pendingModel };
 	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
 		? (cloudCatalogModel(listedModels, settings.model ?? pendingModel) ?? listedModels.find((model) => model.default))

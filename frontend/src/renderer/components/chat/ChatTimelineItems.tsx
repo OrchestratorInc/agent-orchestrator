@@ -1848,8 +1848,12 @@ const CLOUD_NEWS_OPEN = "What's new:\n\n";
 /** Ends the news (orchestratorv2.UserTurnNote). */
 const CLOUD_NEWS_CLOSE = "\n\nThis is background for you, not for your reply: answer what the user wrote, and mention any of it only if they have to act on it.\n\n";
 
-/** Drops the news AO Cloud put before a user's message, which an orchestrator that moved here brings back. */
-export function withoutCloudNews(text: string): string {
+/** What AO Cloud tells an agent before a turn that a new agent had to run (domain.WithoutRestartNotice). */
+const CLOUD_RESTART_NOTICE = /^\[AO\] Your agent was restarted for this turn \([^)\n]+\)\. [^\n]+\n\n/;
+
+/** Drops what AO Cloud put before a user's message, which a session that moved here brings back. */
+export function withoutCloudNews(fullText: string): string {
+	const text = fullText.replace(CLOUD_RESTART_NOTICE, "");
 	const end = text.startsWith(CLOUD_NEWS_OPEN) ? text.indexOf(CLOUD_NEWS_CLOSE) : -1;
 	return end < 0 ? text : text.slice(end + CLOUD_NEWS_CLOSE.length);
 }

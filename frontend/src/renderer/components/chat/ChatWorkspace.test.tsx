@@ -34,6 +34,7 @@ import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { setApiBaseUrl } from "../../lib/api-client";
 import { useUiStore } from "../../stores/ui-store";
 import { handOffComposerDraft, hasChatComposer, hasChatSurface } from "../../lib/chat-context-bus";
+import { unsettledMoveKey, useMovingToCloudStore } from "../../lib/move-finish";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../../types/workspace";
 import {
 	getChatComposerMutation,
@@ -4975,6 +4976,18 @@ describe("ChatWorkspace timeline", () => {
 		if (disclosure) await user.click(disclosure);
 		await user.click(screen.getByRole("link"));
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
+	});
+
+	it("says a session moves to Cloud, not that its agent stopped, while the move runs", () => {
+		const key = unsettledMoveKey(undefined, chatSession.id);
+		const chat = <ChatWorkspace snapshot={{ ...chatFixtureSettled, controller: { state: "stopped" } }} session={chatSession} sessionRole="worker" onResumeAgent={vi.fn()} />;
+		useMovingToCloudStore.getState().set(key, true);
+		const { rerender } = render(chat);
+		expect(screen.queryByText("The agent controller stopped")).not.toBeInTheDocument();
+		expect(screen.getByText("Moving to Cloud")).toBeInTheDocument();
+		act(() => useMovingToCloudStore.getState().set(key, false));
+		rerender(chat);
+		expect(screen.getByRole("alert")).toHaveTextContent("The agent controller stopped");
 	});
 
 	it("offers real recovery actions when the controller stops", async () => {

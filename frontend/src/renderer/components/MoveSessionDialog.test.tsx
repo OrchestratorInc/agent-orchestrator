@@ -6,7 +6,7 @@ import { MoveSessionDialog } from "./MoveSessionDialog";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 import { CloudCpError } from "../lib/cloud-cp";
-import { useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore } from "../lib/move-finish";
+import { useMovingToCloudStore, useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore } from "../lib/move-finish";
 import { TooltipProvider } from "./ui/tooltip";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 
@@ -454,6 +454,8 @@ it("finishes a move whose Cloud create went unanswered after the dialog was clos
 	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText(/Orchestrator Cloud did not answer/)).toBeTruthy();
 	expect(useUnsettledMoveStore.getState().moves[":app-1"]?.agentWasRunning).toBe(true);
+	// Nothing moves it now: its agent shows as it is.
+	await waitFor(() => expect(useMovingToCloudStore.getState().keys.size).toBe(0));
 	await user.click(screen.getByRole("button", { name: "Cancel" }));
 	first.unmount();
 	daemon.postCalls = [];

@@ -16,6 +16,15 @@ var orchestratorNotes = []*regexp.Regexp{
 	regexp.MustCompile(`(?s)\AWorker \S+ moved (?:to|here from) .+ Do not respawn (?:it|its work)\.\z`),
 }
 
+// restartNotice is what AO Cloud tells an agent before a turn that a new agent
+// had to run.
+var restartNotice = regexp.MustCompile(`\A\[AO\] Your agent was restarted for this turn \([^)\n]+\)\. [^\n]+\n\n`)
+
+// WithoutRestartNotice is a prompt from an agent's transcript as it was sent.
+func WithoutRestartNotice(text string) string {
+	return text[len(restartNotice.FindString(text)):]
+}
+
 // fromSession is how Orchestrator marks a message another session sent.
 var fromSession = regexp.MustCompile(`\A\[from [^\]\n]{1,300}\] `)
 

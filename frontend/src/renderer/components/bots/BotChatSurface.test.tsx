@@ -70,6 +70,18 @@ describe("BotChatSurface", () => {
 		expect(show()).toContainElement(screen.getByTestId("setup"));
 	});
 
+	// After its move here an orchestrator's new session has no message yet, and its page may still be reading its repos.
+	it("never sets up an orchestrator whose repos are not read yet", () => {
+		const page = (bot: Partial<BotView>) => <BotChatSurface bot={{ ...orchestrator, ...bot }} panelOpen={false} onPanelOpenChange={vi.fn()} />;
+		const { rerender } = render(page({ reposUnread: "loading" }));
+		expect(screen.queryByTestId("chat")).not.toBeInTheDocument();
+		rerender(page({ repos: [{ id: "web", name: "web", path: "/web", fixed: true }] }));
+		expect(screen.getByTestId("chat")).toBeEmptyDOMElement();
+		rerender(page({ reposUnread: "failed" }));
+		expect(screen.getByTestId("chat")).toBeEmptyDOMElement();
+		expect(readBotSetup("p1")).toBeUndefined();
+	});
+
 	it("leaves the opening of a chat made in the onboarding on this computer to the orchestrator itself", () => {
 		const chat = show({ page: true, repos: { names: ["web"] }, done: true });
 		expect(chat).toBeEmptyDOMElement();

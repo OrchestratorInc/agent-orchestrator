@@ -101,9 +101,11 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	const readOnly = useOptionalBotOps()?.readOnly === true;
 	// A chat someone wrote to is not new, whatever its last-message read finds.
 	const writtenTo = Boolean(home?.lastUserMessageAt);
-	const isNew = !readOnly && !writtenTo && bot.repos.length === 0 && lastMessage.isSuccess && !lastMessage.data;
+	// One that moved here, or started over, has no message either: only its repos tell it apart, so they must be read.
+	const isNew = !readOnly && !writtenTo && bot.repos.length === 0 && !bot.reposUnread && lastMessage.isSuccess && !lastMessage.data;
 	const setupActive = setupRecord && !readOnly ? !setupRecord.done : isNew;
-	const setupUnknown = !setupRecord && !writtenTo && lastMessage.isPending && Boolean(homeSessionId);
+	const setupUnknown = !setupRecord && !writtenTo && Boolean(homeSessionId) &&
+		(lastMessage.isPending || (bot.reposUnread === "loading" && !lastMessage.data));
 	useEffect(() => {
 		if (setupActive && !setupRecord) setSetupRecord({});
 	}, [setupActive, setupRecord, setSetupRecord]);

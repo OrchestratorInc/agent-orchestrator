@@ -336,6 +336,8 @@ export type WorkspaceSession = {
 		permissionMode?: "read-only" | "standard" | "trusted";
 		/** The approval mode a turn sent without one runs with, from its project's settings; absent when permissionMode decides it. */
 		currentApprovalMode?: string;
+		/** The model the session runs now; absent for the agent's own default. */
+		currentModel?: string;
 		sandboxProvider?: string;
 		desiredState?: string;
 		observedState?: string;

@@ -17,7 +17,7 @@ import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface"
 import { placeOf, RUNS_ON_CLOUD } from "../../lib/runs-on";
 import { CombineOffer } from "../CombineOrchestrators";
 import { useMoveSignIn } from "../MoveCloudAccess";
-import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
+import { BotOpsProvider, type BotView, projectBotView, useProjectBotOps } from "../bots/bot-ops";
 import { CloudMark } from "../CloudMark";
 import { Button } from "../ui/button";
 import { projectBotTarget } from "./ProjectBotsSidebar";
@@ -211,8 +211,11 @@ function ProjectOrchestrator({ workspace, sessions, bot, target, hostLabel, home
 	const projectOps = useProjectBotOps(workspace, target, homeId || undefined, hostLabel, { sessions });
 	const runsOn = useRunsOn(workspace.id, target.hostId);
 	const ops = useMemo(() => (runsOn && (runsOn.options.length > 1 || placeOf(runsOn.home) === RUNS_ON_CLOUD) ? { ...projectOps, runsOn } : projectOps), [projectOps, runsOn]);
-	const repos = useProjectRepos(workspace.id, target, !workspace.shared).data ?? [];
-	const view = projectBotView(workspace, bot, repos, homeId || undefined);
+	const repos = useProjectRepos(workspace.id, target, !workspace.shared);
+	const view: BotView = {
+		...projectBotView(workspace, bot, repos.data ?? [], homeId || undefined),
+		reposUnread: repos.data ? undefined : repos.isLoading ? "loading" : repos.isError ? "failed" : undefined,
+	};
 	return (
 		<BotOpsProvider ops={ops}>
 			<BotChatSurface

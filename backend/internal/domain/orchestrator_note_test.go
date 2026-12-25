@@ -6,6 +6,22 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
+func TestWithoutRestartNoticeDropsOnlyTheNotice(t *testing.T) {
+	notice := "[AO] Your agent was restarted for this turn (a model or session setting changed). The background commands, monitors and scheduled wakeups you started earlier have stopped; start again any you still need.\n\n"
+	wake := "Why you woke: api is blocked.\n\nWhat's new:\n\napi: which database?"
+	for text, want := range map[string]string{
+		notice + wake:                                       wake,
+		notice + "Add a license":                            "Add a license",
+		"Add a license\n\n" + notice + "x":                  "Add a license\n\n" + notice + "x",
+		"[AO] Your agent was restarted for this turn, why?": "[AO] Your agent was restarted for this turn, why?",
+		"": "",
+	} {
+		if got := WithoutRestartNotice(text); got != want {
+			t.Errorf("%q read as %q, want %q", text, got, want)
+		}
+	}
+}
+
 func TestIsOrchestratorNoteReadsOnlyWhatOrchestratorWrote(t *testing.T) {
 	for _, text := range []string{
 		orchestratorv2.Greeting(orchestratorv2.GreetingInput{Name: "Checkout"}),

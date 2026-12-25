@@ -275,6 +275,11 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 	}
 	home := newestSession(existing)
 	if domain.NormalizeSessionMode(home.Mode) == domain.SessionModeChat {
+		// A switch marks the session as Chat a moment before its agent runs there.
+		if status, err := s.InterfaceTransitionStatus(ctx, home.ID); err == nil && status.Transition != nil &&
+			status.Transition.Active() && status.Transition.TargetMode == domain.SessionModeChat {
+			return EnsureChatResult{State: EnsureChatSwitching, Session: &home, Transition: status.Transition}, nil
+		}
 		return EnsureChatResult{State: EnsureChatReady, Session: &home}, nil
 	}
 	status, err := s.InterfaceTransitionStatus(ctx, home.ID)

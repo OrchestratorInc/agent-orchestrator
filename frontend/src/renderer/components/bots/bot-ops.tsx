@@ -32,6 +32,8 @@ export type BotView = {
 	createdAt?: string;
 	homeSessionId?: string;
 	repos: BotViewRepo[];
+	/** Set while `repos` is empty only because they are not read yet, or could not be. */
+	reposUnread?: "loading" | "failed";
 	/** Set for a project's orchestrator, whose panel shows and edits it. */
 	objective?: string;
 	/** True when this view represents a project's orchestrator in V2. */

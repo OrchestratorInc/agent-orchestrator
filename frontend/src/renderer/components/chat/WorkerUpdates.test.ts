@@ -98,6 +98,9 @@ describe("worker updates", () => {
 		const news = `What's new:\n\n${batch}\n\nThis is background for you, not for your reply: answer what the user wrote, and mention any of it only if they have to act on it.\n\n`;
 		expect(humanVisibleText(`${news}How is it going?`)).toBe("How is it going?");
 		expect(humanVisibleText("What's new:\n\nnothing from me")).toBe("What's new:\n\nnothing from me");
+		const restarted = "[AO] Your agent was restarted for this turn (a model or session setting changed). Start again any you still need.\n\n";
+		expect(humanVisibleText(`${restarted}${news}How is it going?`)).toBe("How is it going?");
+		expect(humanVisibleText("[AO] Your agent was restarted for this turn, why?")).toBe("[AO] Your agent was restarted for this turn, why?");
 		const both = message({ origin: "human", text: `${news}How is it going?\n\n<ao-worker-reports>\n${batch}\n</ao-worker-reports>` });
 		expect(humanVisibleText(both.text)).toBe("How is it going?");
 		expect(piggybackedUpdates(both).map((update) => update.sessionId)).toEqual(["proj-286", "proj-288"]);

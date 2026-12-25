@@ -808,6 +808,7 @@ export function toCloudWorkspaceSession(
 			...(project.orchestratorMode === "v2" && kind === "orchestrator" ? { orchestratorV2: true as const } : {}),
 			permissionMode: session.mode === "read-only" || session.mode === "standard" || session.mode === "trusted" ? session.mode : undefined,
 			...(session.currentApprovalMode ? { currentApprovalMode: session.currentApprovalMode } : {}),
+			...(session.currentModel ? { currentModel: session.currentModel } : {}),
 			sandboxProvider: session.sandboxProvider,
 			desiredState: session.desiredState,
 			observedState: session.observedState,

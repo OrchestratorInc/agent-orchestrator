@@ -45,7 +45,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { MoveCloudAccess, useMoveSignIn } from "./MoveCloudAccess";
 import { MoveIllustration } from "./MoveIllustration";
 import { MoveOrchestratorHere, MoveOrchestratorToCloud } from "./MoveOrchestratorDialog";
-import { moveFailureNote, MoveStepList } from "./MoveSteps";
+import { keptInCloudNotes, moveFailureNote, MoveStepList } from "./MoveSteps";
 
 /** Its machine is still being made ready, or its worker has not connected yet. */
 const isStarting = (error: unknown) => isCloudWorkerStarting(error) && !isCloudWorkerTimeout(error);
@@ -366,12 +366,6 @@ function UncommittedList({ changes }: { changes: { path: string; status: keyof t
 	);
 }
 
-
-/** A few file names for a notice, and that there are more. */
-function nameFiles(paths: readonly string[]): string {
-	return paths.slice(0, 5).join(", ") + (paths.length > 5 ? ", …" : "");
-}
-
 /** Moves an AO Cloud session to a project on this computer. */
 function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSession; orgId: string; onClose: () => void }) {
 	const { t, i18n } = useTranslation();
@@ -570,10 +564,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			}
 			onClose();
 			navigateToSession(moved.projectId, moved.sessionId);
-			const body = [t("moveHere.doneBody", { title: session.title, project: target?.name ?? cloneName }), ...(moved.copyInUse ? [t("moveHere.keptInUse")] : moved.keptInCloud ? [t("moveHere.doneKeptInCloud")] : []),
-				...(moved.artifactsLeft ? [t("moveHere.artifactsLeft", { count: moved.artifactsLeft.files, size: formatBytes(moved.artifactsLeft.bytes) }), nameFiles(moved.artifactsLeft.paths ?? [])] : []),
-				...(moved.artifactsUnconfirmed ? [t("moveHere.artifactsUnconfirmed")] : []),
-				...(moved.artifactsUnlisted ? [t("moveHere.artifactsUnlisted")] : []),
+			const body = [t("moveHere.doneBody", { title: session.title, project: target?.name ?? cloneName }), ...keptInCloudNotes(t, moved),
 				...moved.warnings];
 			// Files that are only in Cloud are said until the person has read it.
 			showGlobalToast(t("moveHere.done"), body.join(" "), { tone: "success", ...(moved.artifactsLeft || moved.artifactsUnconfirmed || moved.artifactsUnlisted ? { durationMs: 0, dismissible: true } : {}) });

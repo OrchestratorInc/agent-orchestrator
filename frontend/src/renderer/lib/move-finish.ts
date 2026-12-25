@@ -263,6 +263,19 @@ export const useUnsettledMoveStore = create<UnsettledMoveStore>((set, get) => ({
 	},
 }));
 
+type MovingToCloudStore = { keys: ReadonlySet<string>; set: (key: string, moving: boolean) => void };
+
+/** The sessions this window is moving to Cloud right now, by unsettledMoveKey: their agent stops for the move. */
+export const useMovingToCloudStore = create<MovingToCloudStore>((set, get) => ({
+	keys: new Set(),
+	set: (key, moving) => {
+		const keys = new Set(get().keys);
+		if (moving) keys.add(key);
+		else keys.delete(key);
+		set({ keys });
+	},
+}));
+
 /**
  * A move to this computer whose import may have started a session here, kept
  * past the dialog so a relaunch finishes it under the same move id: this

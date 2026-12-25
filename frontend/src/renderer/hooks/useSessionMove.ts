@@ -12,7 +12,7 @@ import { cloudProjectsQueryKey, cloudSessionsQueryKey, seedCreatedFreestyleSessi
 import { apiErrorCode, apiErrorDetails } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { cloudTranscriptImportId, uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
-import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
+import { unsettledMoveKey, useMovingToCloudStore, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
 import { agentLabel } from "../lib/agent-options";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../lib/cloud-agents";
 import { clientForSessionHost, labelForHost } from "../lib/host-clients";
@@ -395,6 +395,7 @@ export function useSessionMove(session: WorkspaceSession) {
 		setError(undefined);
 		setResult(undefined);
 		let settle: (() => void) | undefined;
+		useMovingToCloudStore.getState().set(attemptKey, true);
 		try {
 			const moved = await moveSession(
 				{
@@ -404,7 +405,7 @@ export function useSessionMove(session: WorkspaceSession) {
 					...(artifacts ? { artifacts } : {}),
 					...(several ? { repositories: true } : {}),
 					...(home.together ? { together: true } : {}),
-					...(orchestrator ? { orchestrator: { projectId: session.workspaceId, adoptWorkers: home.cloudWorkers } } : {}),
+					...(orchestrator ? { orchestrator: { projectId: session.workspaceId, name: home.workspace?.identity?.name || displayName, adoptWorkers: home.cloudWorkers } } : {}),
 					...(projectId || !newProject ? {} : { createProject: newProject }),
 					...(hostLabel ? { sourceLabel: hostLabel } : {}),
 				},
@@ -477,7 +478,10 @@ export function useSessionMove(session: WorkspaceSession) {
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
 			return undefined;
 		} finally {
-			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(sourceHost) }).finally(settle);
+			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(sourceHost) }).finally(() => {
+				settle?.();
+				useMovingToCloudStore.getState().set(attemptKey, false);
+			});
 			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 		}

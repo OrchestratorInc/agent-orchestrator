@@ -117,10 +117,10 @@ func withoutTurnContext(text string) string {
 	return text
 }
 
-// withoutCloudNews drops the news AO Cloud put before a user's message, which
-// an orchestrator that moved here brings back, like the desktop
-// humanVisibleText rule.
+// withoutCloudNews drops what AO Cloud put before a user's message, which a
+// session that moved here brings back, like the desktop humanVisibleText rule.
 func withoutCloudNews(text string) string {
+	text = domain.WithoutRestartNotice(text)
 	if !strings.HasPrefix(text, "What's new:\n\n") {
 		return text
 	}

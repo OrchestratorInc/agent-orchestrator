@@ -6,6 +6,7 @@ import { excerptSizeError } from "../../../shared/chat-excerpt";
 import { captureExcerptSnapshot, captureExcerptTurn } from "../../lib/chat-excerpt-snapshot";
 import { readRenderSelection } from "../../lib/render-frame";
 import { usePendingMove, useSessionMovedTo } from "../../hooks/useSessionMovedTo";
+import { unsettledMoveKey, useMovingToCloudStore } from "../../lib/move-finish";
 import { moveKey, useMoveStore } from "../../lib/move-runner";
 import type { ChatSelectionFrame } from "../../hooks/useChatSelectionPosition";
 import { FileAnnotationContext, type FileAnnotationContextValue } from "./FileAnnotationPreview";
@@ -1312,6 +1313,7 @@ function ChatWorkspaceContent({
 	const terminated = Boolean(session && !sessionIsActive(session));
 	// While a move runs, the stopped agent is expected, not a failure.
 	const moving = useMoveStore((state) => (session ? state.moves[moveKey(session.hostId, session.id)] : undefined));
+	const movingToCloud = useMovingToCloudStore((state) => Boolean(session && !session.cloud && state.keys.has(unsettledMoveKey(session.hostId, session.id))));
 	// Where a stopped session moved, or is still being moved, as MoveStateProbe reports it.
 	const [moveState, setMoveState] = useState<MoveProbeState>({});
 	const moveActions = useRef<MoveProbeActions>({});
@@ -2952,7 +2954,7 @@ function ChatWorkspaceContent({
 		openingShell: openingShell,
 		shellError: shellError,
 		signInRequired: signInRequired,
-		moving: moving?.phase === "moving" || moving?.phase === "done" ? moving.targetLabel : undefined,
+		moving: moving?.phase === "moving" || moving?.phase === "done" ? moving.targetLabel : movingToCloud ? t("projectBots.cloudBadge") : undefined,
 		movedTo: movedToLabel && moveState.movedTo
 			? { ...moveState.movedTo, open: moveState.movedTo.canOpen ? () => moveActions.current.open?.() : undefined }
 			: undefined,
@@ -3491,8 +3493,8 @@ function ChatWorkspaceContent({
 												? t("chat.accountSwitching")
 												: controllerTransitioning || newWorkDisabled
 												? ""
-												: moving?.phase === "moving"
-												? t("moveSession.moving", { host: moving.targetLabel })
+												: moving?.phase === "moving" || movingToCloud
+												? t("moveSession.moving", { host: moving?.phase === "moving" ? moving.targetLabel : t("projectBots.cloudBadge") })
 												: movedToLabel
 												? t("moveSession.movedHeading", { host: movedToLabel })
 												: restoring
@@ -8281,7 +8283,8 @@ const TurnGroup = memo(function TurnGroup({
 		lastCompaction?.status === "cancelled" &&
 		group.items.every((item) => (item.kind === "activity" && isCompaction(item)) || (item.kind === "message" && item.role === "user"));
 	const compactionToldOutcome = compactionToldFailure || compactionToldStop;
-	const endsWithOutcome = Boolean(group.outcome && group.outcome.state !== "completed" && !group.switchReplacesOutcome && !compactionToldOutcome);
+	// Where the replies are bubbles, a turn from before the orchestrator moved reads like any other.
+	const endsWithOutcome = Boolean(group.outcome && group.outcome.state !== "completed" && !(bubbleReplies && group.outcome.state === "recovered") && !group.switchReplacesOutcome && !compactionToldOutcome);
 	// Only the failure is told once: the turn can still be retried.
 	const compactionRetry = compactionToldFailure ? retry : undefined;
 	// A message refused for its login, in a turn that did nothing else, says what
