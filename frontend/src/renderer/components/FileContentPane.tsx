@@ -547,10 +547,14 @@ export function FileContentPane({
 	);
 	const pathSegments = splitFilePathSegments(detail.path);
 	const directorySegments = pathSegments.slice(0, -1);
+	const isAbsolutePath = directorySegments[0] === "";
+	const realDirectories = isAbsolutePath ? directorySegments.slice(1) : directorySegments;
 	const hasDirectory = directorySegments.length > 0;
-	const directoryLabel = directorySegments.length > 2
-		? `…/${directorySegments[directorySegments.length - 1]}`
-		: directorySegments.join("/");
+	const directoryLabel = realDirectories.length > 2
+		? `…/${realDirectories[realDirectories.length - 1]}`
+		: realDirectories.length > 0
+			? `${isAbsolutePath ? "/" : ""}${realDirectories.join("/")}`
+			: "";
 	// HTML has no Rich preview here: its rendered view is the session's Browser,
 	// which serves the live workspace file, so not for a commit or deleted file.
 	const browserPage = openInBrowser && source.kind === "workspace" && !commitSha && !detail.deleted && /\.html?$/i.test(detail.path);
