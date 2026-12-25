@@ -5998,6 +5998,18 @@ func TestSessionsAPI_KillDeletesOnlyTheArtifactFilesGiven(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_KillDeletesNothingWhenAFileIsNamedTwiceWithAnotherID(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/kill", `{"deleteArtifactFiles":[{"path":"report.html","id":"art-old"},{"path":"report.html","id":"art-1"}]}`)
+	if status != http.StatusOK || strings.Contains(string(body), "artifactsDeleted") || !svc.sessions["ao-1"].IsTerminated {
+		t.Fatalf("kill response = %d %s", status, body)
+	}
+	if len(svc.artifactsDeleted) != 0 {
+		t.Fatalf("artifacts deleted = %v with files %v, want none", svc.artifactsDeleted, svc.artifactFilesDeleted)
+	}
+}
+
 func TestSessionsAPI_KillSucceedsWhenArtifactDeleteFails(t *testing.T) {
 	svc := newFakeSessionService()
 	svc.deleteArtifactsErr = errors.New("disk busy")

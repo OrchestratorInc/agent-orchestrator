@@ -2686,11 +2686,17 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 	// the request: the caller would roll back an archive that happened. The
 	// response reports it instead and the files stay on disk.
 	ids := make(map[string]string, len(in.DeleteArtifactFiles))
+	conflictingIDs := false
 	for _, file := range in.DeleteArtifactFiles {
+		if id, seen := ids[file.Path]; seen && id != file.ID {
+			conflictingIDs = true
+		}
 		ids[file.Path] = file.ID
 	}
 	artifactsDeleted := false
-	if in.DeleteArtifacts || len(ids) > 0 {
+	if conflictingIDs {
+		slog.WarnContext(r.Context(), "skip deleting session artifacts after archive: a file is named with two ids", "session", sessionID(r))
+	} else if in.DeleteArtifacts || len(ids) > 0 {
 		if err := c.Svc.DeleteArtifacts(r.Context(), sessionID(r), ids); err != nil {
 			slog.WarnContext(r.Context(), "delete session artifacts after archive", "session", sessionID(r), "err", err)
 		} else {
