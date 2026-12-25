@@ -35,7 +35,8 @@ ao spawn [flags]
 | `--output artifact` | Request finished user-facing files in the worker’s artifact directory instead of a PR or MR. Omit this flag for mixed requests. | Ordinary task |
 | `--review` | Claim the PR to review it, not work on it: turn off automatic CI and review-comment fixing and native auto-review before the claim. Implies `--no-takeover` | Requires `--claim-pr` |
 | `--no-takeover` | Refuse if another active session owns the claimed PR (requires `--claim-pr`) | - |
-| `-p, --project string` | Project id to spawn the session in | Optional when `--standalone` is used; defaults to `AO_PROJECT_ID` or the current repo's registered project |
+| `-p, --project string` | Project id to spawn the session in | Optional when `--standalone` is used; defaults to `AO_PROJECT_ID` or the current repo's registered project. With `--host`, give it or `AO_PROJECT_ID`: the current folder names no project on that machine |
+| `--host NAME` | Start the session on another machine signed in to your account. Takes `--dry-run` to check the spawn without starting it. Refuses `--review`. `--org` works only with `--host cloud` | This machine |
 | `--standalone` | Spawn a projectless worker session in an Orchestrator-managed directory | Disabled when `--project` is set |
 | `--prompt string` | Initial prompt for the agent | - |
 | `--temporary-browser` | Start the session's browser signed out and separate from every other session; its data is cleared when the session ends. See [Which browser a worker gets](#which-browser-a-worker-gets) | The project's browser setting, otherwise the user's shared, signed-in profile |
