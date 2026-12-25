@@ -1853,7 +1853,7 @@ function GlobalOrchestratorRow({
 						type="button"
 					>
 						<NavRowHighlight active={active} />
-						<span aria-hidden="true" className={cn("relative z-[1] grid shrink-0 place-items-center", detailed ? "size-7" : "size-5.5")}>
+						<span aria-hidden="true" className={cn("relative z-1 grid shrink-0 place-items-center", detailed ? "size-7" : "size-5.5")}>
 							{busy || working ? (
 								<LoaderCircle className="size-icon-md animate-spin" />
 							) : indicator === "input" || indicator === "attention" || indicator === "ready" || indicator === "review" || indicator === "merged" ? (
@@ -1862,12 +1862,12 @@ function GlobalOrchestratorRow({
 								<Globe className="size-icon-md" />
 							)}
 						</span>
-						<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
+						<span className="relative z-1 flex min-w-0 flex-1 flex-col">
 							<span className="truncate">{label}</span>
 							{detailed ? <span className="truncate text-caption text-passive">{activityText ?? t("shell.globalOrchestratorHint")}</span> : null}
 						</span>
 						{unread ? (
-							<span className="relative z-[1] shrink-0">
+							<span className="relative z-1 shrink-0">
 								<ReplyBadge reply="unread" surface="sidebar" />
 							</span>
 						) : null}
@@ -2104,11 +2104,6 @@ function OrchestratorsSection({
 		);
 	};
 	const rowsClass = cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5");
-	const sortLabel: Record<SidebarOrchestratorSort, string> = {
-		recent: t("shell.sortRecent"),
-		name: t("shell.sortName"),
-		manual: t("shell.sortManual"),
-	};
 	// The global orchestrator is projectless, so it rides in the standalone
 	// workspace's sessions; its row is active while its page is open.
 	const globalOrchestrator = useMemo(
