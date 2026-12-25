@@ -24,7 +24,10 @@ vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ self
 vi.mock("../../hooks/useHostConnection", () => ({
 	useConnectedHosts: () => (state.hosts as Array<{ hostId: string; status: string }>).filter((host) => host.status === "connected").map((host) => host.hostId),
 }));
-vi.mock("../../lib/shell-context", () => ({ useShellMaybe: () => ({ remoteHosts: state.hosts }) }));
+vi.mock("../../lib/shell-context", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../lib/shell-context")>()),
+	useShellMaybe: () => ({ remoteHosts: state.hosts }),
+}));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useCloudWorkspacesLoading: () => state.cloudLoading,
 	useWorkspaceQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
