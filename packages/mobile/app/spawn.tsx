@@ -8,6 +8,7 @@ import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpaw
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { agentErrorCopy } from "../lib/agentError";
 import { AppSymbol } from "../lib/AppSymbol";
 import { defaultAgent, offeredAgentId, rankAgents } from "../lib/agentPicker";

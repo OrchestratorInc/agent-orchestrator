@@ -23,7 +23,7 @@ export function SettingUpComposer({ placeholder }: { placeholder: string }) {
 				<ComposerGlass radius={COMPOSER_RADIUS} />
 				<ComposerStartingShimmer />
 				<View style={styles.row}>
-					<ChatAttachmentMenu disabled canAttachFile={false} onChoosePhoto={nothing} onChooseFile={nothing} />
+					<ChatAttachmentMenu disabled canAttachFile={false} onTakePhoto={nothing} onChoosePhoto={nothing} onChooseFile={nothing} />
 					<Text numberOfLines={1} maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP} style={[styles.input, styles.placeholder]}>{placeholder}</Text>
 					<View style={[styles.round, styles.inactive]}><View style={styles.disc}><AppSymbol name={{ ios: "mic.fill", android: "mic" }} size={iconSize.sm} weight="bold" color={t.onAccent} /></View></View>
 				</View>
