@@ -120,18 +120,18 @@ func (h *harness) files() map[string]string {
 	return readFiles(h.t, h.dir)
 }
 
-// trashFiles reads the files the trash still holds, by their path in the
-// folder they were moved from.
-func (h *harness) trashFiles() map[string]string {
+// pendingFiles reads the files the deletes left set aside, by their path in
+// the folder they were moved from.
+func (h *harness) pendingFiles() map[string]string {
 	h.t.Helper()
-	trash := filepath.Join(h.dataDir(), trashDir)
-	entries, err := os.ReadDir(trash)
+	pending := filepath.Join(h.dataDir(), pendingDir)
+	entries, err := os.ReadDir(pending)
 	if err != nil && !os.IsNotExist(err) {
 		h.t.Fatal(err)
 	}
 	files := make(map[string]string)
 	for _, entry := range entries {
-		for path, body := range readFiles(h.t, filepath.Join(trash, entry.Name())) {
+		for path, body := range readFiles(h.t, filepath.Join(pending, entry.Name())) {
 			if held, rest, ok := strings.Cut(path, "/"); ok && strings.HasPrefix(held, ".delete-") {
 				path = rest
 			}
@@ -213,8 +213,8 @@ func TestDeleteFilesDeletesTheCountedFilesAndKeepsTheRest(t *testing.T) {
 	if len(h.versions("copy.html")) != 1 || len(h.versions("start.sh")) != 1 || len(h.versions("notes/draft.md")) != 1 {
 		t.Fatal("a kept file lost its version history")
 	}
-	if trash, _ := os.ReadDir(filepath.Join(h.dataDir(), trashDir)); len(trash) != 0 {
-		t.Fatalf("trash entries = %v, want the moved files removed", trash)
+	if pending, _ := os.ReadDir(filepath.Join(h.dataDir(), pendingDir)); len(pending) != 0 {
+		t.Fatalf("pending entries = %v, want the moved files removed", pending)
 	}
 	kept := h.files()
 	if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
@@ -381,13 +381,13 @@ func TestDeleteFilesNeverPutsAFileBackOverOneWrittenSince(t *testing.T) {
 	if got := h.files()["a.html"]; got != "written since" {
 		t.Fatalf("a.html = %q, want the file written since kept", got)
 	}
-	trash := filepath.Join(h.dataDir(), trashDir)
-	entries, _ := os.ReadDir(trash)
+	pending := filepath.Join(h.dataDir(), pendingDir)
+	entries, _ := os.ReadDir(pending)
 	if len(entries) != 1 {
-		t.Fatalf("trash entries = %v, want the counted file kept there", entries)
+		t.Fatalf("pending entries = %v, want the counted file kept there", entries)
 	}
-	if got, err := os.ReadFile(filepath.Join(trash, entries[0].Name(), "a.html")); err != nil || string(got) != "counted" {
-		t.Fatalf("counted a.html in the trash = %q, %v; want it kept", got, err)
+	if got, err := os.ReadFile(filepath.Join(pending, entries[0].Name(), "a.html")); err != nil || string(got) != "counted" {
+		t.Fatalf("counted a.html set aside = %q, %v; want it kept", got, err)
 	}
 }
 
@@ -453,9 +453,9 @@ func (s hookedArtifactDeletes) DeleteSessionArtifactsWithVersions(ctx context.Co
 
 func TestDeleteFilesKeepsWhatAWriterChangesInAMovedBundle(t *testing.T) {
 	for name, tc := range map[string]struct {
-		change      func(h *harness, bundle *os.Root) error
-		err         error
-		kept, trash map[string]string
+		change        func(h *harness, bundle *os.Root) error
+		err           error
+		kept, pending map[string]string
 	}{
 		"new file": {
 			change: func(_ *harness, bundle *os.Root) error {
@@ -477,16 +477,16 @@ func TestDeleteFilesKeepsWhatAWriterChangesInAMovedBundle(t *testing.T) {
 				h.write("App.app/Contents/app.bin", "made again")
 				return bundle.WriteFile("Contents/new.sql", []byte("backup"), 0o600)
 			},
-			kept:  map[string]string{"App.app/Contents/app.bin": "made again"},
-			trash: map[string]string{"App.app/Contents/new.sql": "backup"},
+			kept:    map[string]string{"App.app/Contents/app.bin": "made again"},
+			pending: map[string]string{"App.app/Contents/new.sql": "backup"},
 		},
 		"file written at the counted path when the database fails": {
 			change: func(_ *harness, bundle *os.Root) error {
 				return bundle.WriteFile("Contents/app.bin", []byte("written since"), 0o600)
 			},
-			err:   errDatabaseLocked,
-			kept:  map[string]string{"App.app/Contents/app.bin": "written since"},
-			trash: map[string]string{"App.app/Contents/app.bin": "counted"},
+			err:     errDatabaseLocked,
+			kept:    map[string]string{"App.app/Contents/app.bin": "written since"},
+			pending: map[string]string{"App.app/Contents/app.bin": "counted"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -523,8 +523,8 @@ func TestDeleteFilesKeepsWhatAWriterChangesInAMovedBundle(t *testing.T) {
 			if !maps.Equal(kept, tc.kept) {
 				t.Errorf("App.app holds %v, want %v", kept, tc.kept)
 			}
-			if got := h.trashFiles(); !maps.Equal(got, tc.trash) {
-				t.Errorf("trash holds %v, want %v", got, tc.trash)
+			if got := h.pendingFiles(); !maps.Equal(got, tc.pending) {
+				t.Errorf("set aside %v, want %v", got, tc.pending)
 			}
 		})
 	}
@@ -585,8 +585,8 @@ func TestDeleteFilesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) {
 			t.Errorf("%s, its version or its registration is gone after a failed delete", rel)
 		}
 	}
-	if trash, _ := os.ReadDir(filepath.Join(h.dataDir(), trashDir)); len(trash) != 0 {
-		t.Fatalf("trash entries = %v, want none left for a later delete to empty", trash)
+	if pending, _ := os.ReadDir(filepath.Join(h.dataDir(), pendingDir)); len(pending) != 0 {
+		t.Fatalf("pending entries = %v, want none left", pending)
 	}
 }
 
@@ -612,14 +612,12 @@ func TestDeleteFilesKeepsFilesItCannotPutBackFromLaterDeletes(t *testing.T) {
 	if err := h.cap.DeleteSession(h.ctx, "other-1"); err != nil {
 		t.Fatal(err)
 	}
-
-	trash := filepath.Join(h.dataDir(), trashDir)
-	entries, _ := os.ReadDir(trash)
-	if len(entries) != 1 {
-		t.Fatalf("trash entries = %v, want the files that could not go back", entries)
+	if err := os.RemoveAll(filepath.Join(h.dataDir(), trashDir)); err != nil {
+		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(filepath.Join(trash, entries[0].Name(), "a.html")); err != nil || string(got) != "a" {
-		t.Fatalf("a.html after another session's delete = %q, %v; want it kept", got, err)
+
+	if got := h.pendingFiles(); !maps.Equal(got, map[string]string{"a.html": "a"}) {
+		t.Fatalf("set aside after another session's delete and an older daemon's emptied trash = %v, want a.html kept", got)
 	}
 }
 

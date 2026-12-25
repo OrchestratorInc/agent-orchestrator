@@ -24,10 +24,11 @@ import (
 // there as a session.
 const trashDir = "artifacts-trash"
 
-// pendingSuffix marks a trash entry whose delete has not finished. emptyTrash
-// leaves it, so files a delete could not put back are never removed by a
-// later delete.
-const pendingSuffix = ".pending"
+// pendingDir holds the entries DeleteFiles moved aside, relative to the data
+// directory, until it deletes them or puts them back. No daemon version
+// empties it, so a file it could not put back is never removed by a later
+// delete.
+const pendingDir = "artifacts-pending"
 
 // DeleteSession deletes a session's artifact files, version history included,
 // and its artifact rows, and leaves an empty artifact directory behind so a
@@ -87,9 +88,9 @@ func (c *Capturer) DeleteSession(ctx context.Context, id domain.SessionID) error
 // holds now.
 //
 // Another writer can still change the folder after that check, even inside a
-// moved directory it holds open. So the counted entries are moved into the
-// trash, and before any row is deleted every file in them is moved again, to a
-// directory there that nothing else writes, and checked there: each counted
+// moved directory it holds open. So the counted entries are moved aside, into
+// pendingDir, and before any row is deleted every file in them is moved again,
+// to a directory there that nothing else writes, and checked there: each counted
 // file must be the one its artifact row saw, by file identity, and a bundle
 // must hold no other file List would show, however many it holds. When a file
 // cannot be moved or fails the check, or the file system reports no file
@@ -100,8 +101,7 @@ func (c *Capturer) DeleteSession(ctx context.Context, id domain.SessionID) error
 // It holds the capture and track locks, so no capture or read sees a folder
 // half deleted. Whenever it puts files back, after a failed check, move or
 // database write or after the delete, it never puts one over a file written at
-// its path since; a file it cannot put back stays in the trash under a
-// .pending entry, which no later delete removes.
+// its path since; a file it cannot put back stays in pendingDir.
 func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -123,9 +123,7 @@ func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, i
 		return errors.Errorf("delete artifacts %s: %w", sess.ID, err)
 	}
 	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
-	trash := filepath.Join(c.dataDir, trashDir)
-	c.emptyTrash(trash)
-	staged := filepath.Join(trash, fmt.Sprintf("%s-%d%s", sess.ID, c.now().UnixNano(), pendingSuffix))
+	staged := filepath.Join(c.dataDir, pendingDir, fmt.Sprintf("%s-%d", sess.ID, c.now().UnixNano()))
 	movedEntries, err := moveEntries(dir, staged, entries)
 	if err != nil {
 		return errors.Errorf("delete artifacts %s: %w", sess.ID, err)
@@ -142,7 +140,7 @@ func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, i
 		c.logger.Warn("delete artifacts: unused versions not removed", "session", sess.ID, "err", err)
 	}
 	if err := removeClaimed(dir, staged, held, movedEntries, claimed); err != nil {
-		c.logger.Warn("delete artifacts: files the delete could not remove or put back stay in the trash", "session", sess.ID, "path", staged, "err", err)
+		c.logger.Warn("delete artifacts: files the delete could not remove or put back stay set aside", "session", sess.ID, "path", staged, "err", err)
 	}
 	return nil
 }
@@ -392,9 +390,6 @@ func (c *Capturer) emptyTrash(trash string) {
 		return
 	}
 	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), pendingSuffix) {
-			continue
-		}
 		if err := os.RemoveAll(filepath.Join(trash, entry.Name())); err != nil {
 			c.logger.Debug("delete artifacts: trash entry still locked", "path", entry.Name(), "err", err)
 		}
