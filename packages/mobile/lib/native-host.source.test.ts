@@ -13,6 +13,7 @@ const wrappers = new Set(["lib/native-host.tsx", "lib/native-host.android.tsx"])
 
 // Full-page SwiftUI Forms and Lists, which lay their content out inside the screen's safe area.
 const screenHosts = [
+	"app/sheets/machines.tsx",
 	"lib/MachineDetail.tsx",
 	"lib/MachineEditorForm.tsx",
 	"lib/MachineNameForm.tsx",

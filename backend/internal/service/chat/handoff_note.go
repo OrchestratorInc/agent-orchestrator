@@ -254,7 +254,7 @@ func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionReco
 //
 // wipCommit is the commit the move made of the uncommitted work, or "" when
 // there was none; the note names it, so the agent does not take it for its own.
-func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, movedFrom, wipCommit string, maxBytes int) (string, error) {
+func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, movedFrom, wipCommit string, artifactsCopied bool, maxBytes int) (string, error) {
 	input, err := s.handoffNoteInput(ctx, record, record.Harness, "", time.Time{})
 	if err != nil {
 		return "", err
@@ -264,6 +264,7 @@ func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, mov
 		input.Artifacts = newestArtifacts(files)
 	}
 	input.MovedFrom, input.MovedWIP, input.MaxBytes = movedFrom, wipCommit != "", maxBytes
+	input.MovedArtifactsCopied = artifactsCopied
 	if wipCommit != "" {
 		input.MovedWIPCommit, input.MovedWIPSHA = sessionmove.WIPCommitSubject, wipCommit
 	}

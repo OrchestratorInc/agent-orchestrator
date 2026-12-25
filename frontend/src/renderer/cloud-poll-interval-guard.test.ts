@@ -50,6 +50,8 @@ const ALLOWED: Record<string, string> = {
 const DAEMON_PATHS: Record<string, string> = {
 	"components/cloud-suggestions/CloudSuggestionsHost.tsx#agentRequestsQueryKey": "Reads the local daemon's agent requests; its key only names the Cloud suggestions feature.",
 	"components/bots/bot-ops.tsx#routinesKey": "One query for local and Cloud projects: a local project's routines are read from its daemon; a Cloud one goes through cloudPoll.",
+	"hooks/useOrchestratorFollowUps.ts#key": "One query for local and Cloud projects: a local project's reminders are read from its daemon; Cloud ones go through cloudPoll.",
+	"hooks/useProjectBot.ts#ensure-chat": "One query for local and Cloud projects: a local project's chat is started by its daemon; a Cloud one goes through cloudPoll.",
 	"hooks/useBotLastMessage.ts#queryKey": "One query for local and Cloud bots: a local bot's chat is read from its daemon; a Cloud one goes through cloudPoll.",
 	"hooks/useSessionScmSummary.ts#queryKey": "One query for local and Cloud sessions: a local session's pull requests are read from its daemon; a Cloud one goes through cloudPoll.",
 	"hooks/useSessionInterfaceTransition.ts#sessionInterfaceTransitionQueryKey": "One query for local and Cloud sessions: a local switch is read from the daemon; a Cloud one goes through cloudPoll.",

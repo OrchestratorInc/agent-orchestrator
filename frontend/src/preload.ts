@@ -91,6 +91,7 @@ import {
 	type CloudSharePublishResult,
 	type HostShareLink,
 } from "./shared/cloud-share";
+import type { MoveArtifactsDownload, MoveArtifactsDownloaded, MoveArtifactsProgress, MoveArtifactsUpload, MoveArtifactsUploaded } from "./shared/cloud-move-artifacts";
 import type { LocalLoginInput, LocalRegisterInput } from "./main/cloud-auth-local";
 import type { PushFolderInput, PushFolderPreview, PushFolderResult } from "./main/cloud-folder-push";
 import type { CloudSigninsPrepared, CloudSigninsSaved } from "./main/cloud-browser-signins";
@@ -304,6 +305,14 @@ function isRendererQueuePurgeRequest(value: unknown): value is RendererTelemetry
 const binaryRequestsInFlight = new Set<string>();
 // Whether this page asked for a control-plane event stream; one may still be opening when the page goes away.
 let cloudStreamsAsked = false;
+
+/** Artifact copies running for this page; a reload cancels them, and a retry picks up what arrived. */
+const artifactMovesInFlight = new Set<string>();
+
+function moveArtifacts<T>(channel: string, input: { requestId: string }): Promise<T> {
+	artifactMovesInFlight.add(input.requestId);
+	return (ipcRenderer.invoke(channel, input) as Promise<T>).finally(() => artifactMovesInFlight.delete(input.requestId));
+}
 
 // Synchronous so the renderer's first frame can be the onboarding rather than
 // the startup screen; main answers from a value it read at its own launch.
@@ -679,6 +688,18 @@ const api = {
 			ipcRenderer.on(CLOUD_SHARE_PROGRESS_CHANNEL, wrapped);
 			return () => {
 				ipcRenderer.off(CLOUD_SHARE_PROGRESS_CHANNEL, wrapped);
+			};
+		},
+	},
+	/** Copies a moving session's artifact files to and from Orchestrator Cloud, in the main process. */
+	cloudMove: {
+		uploadArtifacts: (input: MoveArtifactsUpload) => moveArtifacts<MoveArtifactsUploaded>("cloudMove:uploadArtifacts", input),
+		downloadArtifacts: (input: MoveArtifactsDownload) => moveArtifacts<MoveArtifactsDownloaded>("cloudMove:downloadArtifacts", input),
+		onArtifactsProgress: (listener: (progress: MoveArtifactsProgress) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, progress: MoveArtifactsProgress) => listener(progress);
+			ipcRenderer.on("cloudMove:artifactsProgress", wrapped);
+			return () => {
+				ipcRenderer.off("cloudMove:artifactsProgress", wrapped);
 			};
 		},
 	},
@@ -1408,6 +1429,8 @@ window.addEventListener("pagehide", () => {
 	cloudStreamsAsked = false;
 	for (const requestId of binaryRequestsInFlight) ipcRenderer.send("cloudCp:cancelBinary", requestId);
 	binaryRequestsInFlight.clear();
+	for (const requestId of artifactMovesInFlight) ipcRenderer.send("cloudMove:cancelArtifacts", requestId);
+	artifactMovesInFlight.clear();
 });
 
 contextBridge.exposeInMainWorld("ao", api);

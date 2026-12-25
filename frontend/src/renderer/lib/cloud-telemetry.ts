@@ -42,7 +42,7 @@ let currentOffering: { orgId?: string; orgKind: string; billingMode: string } | 
 const billedPlans = new Map<string, { plan: CloudPlan; paid: boolean; trial: boolean }>();
 /** Per hashed org id, the plan last seen, so a change can be reported across launches. */
 const LAST_PLANS_KEY = "ao.telemetry.cloudPlans";
-const PLAN_RANKS = new Map<unknown, number>([["free", 0], ["starter", 1], ["pro", 2], ["enterprise", 3]]);
+const PLAN_RANKS = new Map<unknown, number>([["free", 0], ["starter", 1], ["pro", 2], ["scale", 3], ["enterprise", 4]]);
 
 function errorCode(error: unknown): string {
 	const code = (error as { code?: unknown } | null)?.code;

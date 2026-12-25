@@ -165,6 +165,7 @@ vi.mock("../lib/platform", () => ({
 	hidesShellTopbar: () => true,
 	isMacPlatform: () => false,
 	isLinuxPlatform: () => false,
+	isWindowsPlatform: () => false,
 }));
 // Each test sets the session's computer-use steps; undefined is a timeline not yet read.
 const computerUseTimelineState = vi.hoisted(() => ({
@@ -287,10 +288,14 @@ vi.mock("../lib/api-client", () => ({
 	apiClient: {
 		// The move banner reads the agent's ask to move; the queued answers are for the reviews.
 		GET: vi.fn((path: string, ...args: unknown[]) =>
-			path.endsWith("/move-request") ? Promise.resolve({ error: { code: "NO_MOVE_REQUEST" } }) : reviewGetMock(path, ...args)),
+			path.endsWith("/move-request") ? Promise.resolve({ error: { code: "NO_MOVE_REQUEST" } })
+				: path === "/api/v1/terminal-shells" ? Promise.resolve({ data: { shells: [] }, error: undefined })
+				: path === "/api/v1/agents/readiness" ? Promise.resolve({ data: { agents: [] }, error: undefined })
+				: reviewGetMock(path, ...args)),
 		POST: vi.fn((path: string, ...args: unknown[]) =>
 			path.endsWith("/resume-agent")
 				? resumeAgentPostMock(path, ...args)
+				: path === "/api/v1/agents/readiness/ensure" ? Promise.resolve({ data: { agents: [] }, error: undefined })
 				: chatViewPostMock(path, ...args)),
 	},
 	apiErrorCode: (error: { code?: string }) => error.code,
@@ -982,7 +987,9 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	},
 	cloudSessionsQueryKey: ["cloud-sessions"],
 	useRemoteSessionProject: () => undefined,
+	useRemoteHostWorkspacesQuery: () => ({ data: undefined }),
 	workspaceQueryKey: ["workspaces"],
+	workspaceQueryOptions: { queryKey: ["workspaces"], queryFn: async () => workspaceQueryState.data ?? [] },
 	useWorkspaceQuery: () => ({
 		data: workspaceQueryState.data,
 		isLoading: workspaceQueryState.isLoading,
@@ -1002,6 +1009,8 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 // real hooks would need a QueryClientProvider this suite deliberately omits.
 vi.mock("../hooks/useShellTerminals", () => ({
 	adoptedShellHandle: (handleId: string) => adoptedShellHandles.get(handleId),
+	isPendingShellHandle: (handleId: string) => handleId.startsWith("pending-shell:"),
+	shellTabIdentity: (handleId: string) => [...adoptedShellHandles].find(([, adopted]) => adopted === handleId)?.[0] ?? handleId,
 	useShellTerminals: () => ({ data: shellTerminalsState.loaded ? shellTerminalsState.data : undefined, isLoading: !shellTerminalsState.loaded }),
 	useOpenShellTerminal: () => ({ open: openShellTerminalMock, isPending: false }),
 	useCloseShellTerminal: () => ({
@@ -1141,6 +1150,12 @@ function prSummaryFixture(number: number, url: string): SessionPRSummary {
 	};
 }
 
+
+/** The tab strip's `+` opens a menu; its first row opens a terminal. */
+function openNewTerminal() {
+	fireEvent.pointerDown(screen.getByRole("button", { name: "New tab" }), { button: 0, ctrlKey: false });
+	fireEvent.click(screen.getByRole("menuitem", { name: "New terminal" }));
+}
 describe("SessionView", () => {
 	function inspectorWidthVariable() {
 		return screen
@@ -1189,7 +1204,6 @@ describe("SessionView", () => {
 		useUiStore.setState({
 			activeShellTerminalHandleId: null,
 			developerMode: false,
-			prView: false,
 			workspaceFileOpenRequest: null,
 			// Opening a session leaves the inspector closed (covered by the
 			// "keeps the inspector closed" test); most tests here exercise the
@@ -1310,7 +1324,6 @@ describe("SessionView", () => {
 	});
 
 	it("keeps the tab of a PR the summary found before the session's facts did", async () => {
-		useUiStore.setState({ developerMode: true, prView: true });
 		const url = "https://github.com/acme/app/pull/9";
 		const defaultGet = reviewGetMock.getMockImplementation()!;
 		reviewGetMock.mockImplementation(async (path: string, ...args: unknown[]) => path === "/api/v1/sessions/{sessionId}/pr"
@@ -1329,8 +1342,6 @@ describe("SessionView", () => {
 	});
 
 	it("keeps a PR's tab mounted behind the others, so coming back finds it as it was", () => {
-		// A PR's tab is part of the PR view, a Developer mode preview.
-		useUiStore.setState({ developerMode: true, prView: true });
 		const url = "https://github.com/acme/app/pull/7";
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		worker.prs = [{ number: 7, state: "open", url, title: "Seven" } as unknown as WorkspaceSession["prs"][number]];
@@ -1354,7 +1365,6 @@ describe("SessionView", () => {
 	});
 
 	it("lets go of a selected shell when a PR's tab opens, so the shell changing doesn't take the view back", () => {
-		useUiStore.setState({ developerMode: true, prView: true });
 		const url = "https://github.com/acme/app/pull/7";
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		worker.prs = [{ number: 7, state: "open", url, title: "Seven" } as unknown as WorkspaceSession["prs"][number]];
@@ -2273,8 +2283,7 @@ describe("SessionView", () => {
 	it("opens new terminals in the on-screen session's worktree", () => {
 		render(<SessionView sessionId="sess-2" />);
 
-		const newTerminalButton = screen.getByRole("button", { name: "New terminal" });
-		fireEvent.click(newTerminalButton);
+		openNewTerminal();
 		expect(openShellTerminalMock).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "sess-2" });
 		expect(useUiStore.getState().activeShellTerminalHandleId).toBe("pending-shell:test");
 	});
@@ -2284,7 +2293,7 @@ describe("SessionView", () => {
 		session.cloud = { orgId: "cloud-org" };
 
 		render(<SessionView sessionId="sess-2" />);
-		fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+		openNewTerminal();
 
 		expect(openShellTerminalMock).toHaveBeenCalledWith(
 			{ projectId: "proj-1", sessionId: "sess-2", cloud: { orgId: "cloud-org" } },
@@ -3347,7 +3356,7 @@ describe("SessionView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "view review file" }));
 		expect(await screen.findByTestId("session-file-workspace")).toHaveTextContent("src/panel.tsx");
 
-		fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+		openNewTerminal();
 		expect(screen.getByTestId("session-file-workspace").closest("[inert]")).not.toBeNull();
 		expect(screen.getByTestId("terminal-target")).toHaveTextContent("pending-shell:1");
 		finishCreate(0, shell, view);
@@ -3366,8 +3375,8 @@ describe("SessionView", () => {
 		});
 		const view = render(<SessionView sessionId="sess-1" />);
 
-		fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
-		fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+		openNewTerminal();
+		openNewTerminal();
 		expect(screen.getByTestId("terminal-target")).toHaveTextContent("pending-shell:2");
 
 		// The first shell arrives while the second tab is selected.
@@ -3391,7 +3400,7 @@ describe("SessionView", () => {
 			createdAt: `2026-08-31T00:00:0${n}Z`,
 		});
 		const view = render(<SessionView sessionId="sess-1" />);
-		for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+		for (let i = 0; i < 4; i++) openNewTerminal();
 		for (let i = 0; i < 3; i++) finishCreate(i, shell(i + 1), view);
 		expect(screen.getByTestId("terminal-target")).toHaveTextContent("pending-shell:4");
 
@@ -3499,7 +3508,7 @@ describe("SessionView", () => {
 	it("does not offer a new terminal for orchestrator sessions", () => {
 		render(<SessionView sessionId="sess-orch" />);
 
-		expect(screen.queryByRole("button", { name: "New terminal" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "New tab" })).not.toBeInTheDocument();
 	});
 
 	// Regression (#3874 then re-added by #4252): the prime top bar carries session
@@ -3520,7 +3529,7 @@ describe("SessionView", () => {
 		expect(document.querySelector(".icon-git-branch")).toBeNull();
 		// The session's own actions still ride in the same top-bar slot.
 		expect(screen.getByTestId("mock-session-topbar")).toBeInTheDocument();
-		expect(Boolean(screen.queryByRole("button", { name: "New terminal" }))).toBe(offersNewTerminal);
+		expect(Boolean(screen.queryByRole("button", { name: "New tab" }))).toBe(offersNewTerminal);
 	});
 
 	it("shows a shell opened from chat and returns to the chat agent tab", () => {
@@ -5965,14 +5974,7 @@ describe("SessionView", () => {
 		expect(chatSurfaceRenders).toHaveLength(rendersBeforeToggle);
 	});
 
-	it("keeps the device watcher off without Developer mode", () => {
-		useUiStore.setState({ developerMode: false });
-		render(<SessionView sessionId="sess-1" />);
-		expect(deviceRevealWatcherProps.current).toMatchObject({ enabled: false });
-	});
-
 	it("opens the Device tab when the device watcher reveals a device", () => {
-		useUiStore.setState({ developerMode: true });
 		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
 		render(<SessionView sessionId="sess-1" />);
 		expect(deviceRevealWatcherProps.current).toMatchObject({ enabled: true, sessionId: "sess-1", terminated: false });
@@ -5985,7 +5987,6 @@ describe("SessionView", () => {
 	});
 
 	it("dismisses maximized Files when an agent's device reveals the Device tab", () => {
-		useUiStore.setState({ developerMode: true });
 		render(<SessionView sessionId="sess-1" />);
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
 		fireEvent.click(within(screen.getByTestId("panel-inspector")).getByRole("button", { name: "files rail" }));
@@ -6000,7 +6001,6 @@ describe("SessionView", () => {
 	it("keeps the device watcher off for cloud sessions", () => {
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		(worker as { cloud?: unknown }).cloud = { orgId: "cloud-org" };
-		useUiStore.setState({ developerMode: true });
 		render(<SessionView sessionId="sess-1" />);
 		expect(deviceRevealWatcherProps.current).toMatchObject({ enabled: false });
 	});

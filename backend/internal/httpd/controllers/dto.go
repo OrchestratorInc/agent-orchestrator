@@ -146,6 +146,8 @@ type FollowUpResponse struct {
 	CreatedAt       time.Time  `json:"createdAt"`
 	ClosedAt        *time.Time `json:"closedAt,omitempty"`
 	FiredReportID   string     `json:"firedReportId,omitempty"`
+	CreatedTurnID   string     `json:"createdTurnId,omitempty" description:"The orchestrator chat turn whose reply set it up. Empty when it was set outside a turn or before the daemon recorded it."`
+	FiredTurnID     string     `json:"firedTurnId,omitempty" description:"The orchestrator chat turn its last firing was delivered into, so that reply can say what woke it."`
 }
 
 // ListFollowUpsResponse is a project's follow-ups, oldest first.
@@ -885,6 +887,10 @@ type SpawnSessionRequest struct {
 	// write a file in its artifact directory instead of opening a PR. Omitted is
 	// the ordinary task flow.
 	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
+	// BrowserTemporary opens the session's browser signed out, separate from every
+	// other session, and cleared when the session ends. A profile the user picks
+	// for the session still wins.
+	BrowserTemporary bool `json:"browserTemporary,omitempty"`
 
 	// DisplayName is the sidebar label for the session, capped at 100 characters.
 	// `ao spawn --name` always sets it; other clients (e.g. the desktop new-task
@@ -2931,7 +2937,7 @@ type GitHubAuthRequirementResponse = systemcheck.Requirement
 
 // InstallTargetParam is the {target} path parameter for /system/install routes.
 type InstallTargetParam struct {
-	Target string `path:"target" enum:"tmux,gh,claude,codex,opencode,opencode-v2,copilot,cloudflared,cua-driver" description:"Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver."`
+	Target string `path:"target" enum:"gh,claude,codex,opencode,opencode-v2,copilot,cloudflared,cua-driver" description:"Install target identifier: gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver."`
 }
 
 // ComputerUseStatusQuery narrows GET /api/v1/computer-use/status to in-memory
@@ -3282,6 +3288,7 @@ type OpenShellTerminalRequest struct {
 	Title         string `json:"title,omitempty" description:"Tab title for the new shell, for a client that already shows its tab. Trimmed; omitted or empty numbers it after the existing shells (Terminal N)."`
 	Cols          int    `json:"cols,omitempty" description:"Initial terminal columns. With rows, the shell starts immediately at this grid instead of waiting for the client to attach (startOnAttach is then ignored)."`
 	Rows          int    `json:"rows,omitempty" description:"Initial terminal rows. See cols."`
+	Agent         string `json:"agent,omitempty" description:"Coding agent (harness id, such as claude-code or codex) to start in the new shell once it reaches its first prompt. Quitting the agent leaves the shell open. Needs bash, zsh, sh or fish (on Windows: PowerShell, Command Prompt, bash or sh). Chat-only agents are refused."`
 }
 
 // UpdateShellTerminalRequest is the body of PATCH /api/v1/shell-terminals/{handleId}.
@@ -4086,6 +4093,33 @@ type RegisterPushDeviceRequest struct {
 	DeviceName string `json:"deviceName,omitempty" description:"Human-friendly device label."`
 	HostName   string `json:"hostName,omitempty" description:"This phone's label for the host; shown in OS push notifications."`
 	OnlyHost   bool   `json:"onlyHost,omitempty" description:"This phone is paired with no other host, so its push notifications leave the host's name out."`
+	// Optional so a tokenless identity announce, and builds without the phone's
+	// notification settings, leave the stored choice alone.
+	Notifications *PushDeviceNotifications `json:"notifications,omitempty" description:"Which of this daemon's notifications the phone wants pushed, from the phone's own settings. Omitted: the choice the phone last sent stands (every notification for a phone that never sent one). The choice is kept with the installId: a registration without one is matched only by its token, so after the token rotates it starts again from every notification."`
+}
+
+// PushDeviceNotifications is which of a daemon's notifications a phone wants pushed.
+type PushDeviceNotifications struct {
+	Enabled    bool     `json:"enabled" description:"False when the phone has muted this machine: none of its notifications are pushed."`
+	MutedKinds []string `json:"mutedKinds,omitempty" maxItems:"32" itemMinLength:"1" itemMaxLength:"64" description:"Notification kinds the phone does not want pushed, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters."`
+
+	enabledPresent bool
+}
+
+// UnmarshalJSON tells an omitted or null enabled from an explicit false, which
+// stops every push from this machine.
+func (n *PushDeviceNotifications) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Enabled    *bool    `json:"enabled"`
+		MutedKinds []string `json:"mutedKinds"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	n.Enabled = wire.Enabled != nil && *wire.Enabled
+	n.enabledPresent = wire.Enabled != nil
+	n.MutedKinds = wire.MutedKinds
+	return nil
 }
 
 // PushDeviceResponse is the stored view of a registered push device.
@@ -4229,6 +4263,44 @@ type ProviderSwitchResponse struct {
 	// SwitchPending says Message is queued behind the agent still working and the
 	// switch has not run yet. A retry of that message says so too.
 	SwitchPending bool `json:"switchPending,omitempty"`
+}
+
+// SwitchAndContinueConfigOptionRequest sets one provider-owned config option
+// during an explicit switch-and-continue action.
+type SwitchAndContinueConfigOptionRequest struct {
+	Value   string `json:"value,omitempty"`
+	Enabled *bool  `json:"enabled,omitempty"`
+}
+
+// SwitchAndContinueConversationRequest switches the active model, settings, or
+// agent mid-turn and continues the interrupted task without discarding queued messages.
+type SwitchAndContinueConversationRequest struct {
+	ExpectedTurnID    string                                          `json:"expectedTurnId" minLength:"1"`
+	IdempotencyKey    string                                          `json:"idempotencyKey" minLength:"1" maxLength:"200"`
+	TargetHarness     string                                          `json:"targetHarness,omitempty" maxLength:"64"`
+	Model             string                                          `json:"model,omitempty" maxLength:"200"`
+	ReasoningEffort   string                                          `json:"reasoningEffort,omitempty" maxLength:"64"`
+	FastMode          *bool                                           `json:"fastMode,omitempty"`
+	PlanMode          *bool                                           `json:"planMode,omitempty"`
+	PermissionMode    string                                          `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	Ultracode         bool                                            `json:"ultracode,omitempty"`
+	AutoCompactWindow string                                          `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
+	ConfigOptions     map[string]SwitchAndContinueConfigOptionRequest `json:"configOptions,omitempty"`
+}
+
+// SwitchAndContinueConversationResponse describes the applied settings and any
+// continuation turn dispatched ahead of preserved queued messages.
+type SwitchAndContinueConversationResponse struct {
+	Status               string                             `json:"status"`
+	Harness              string                             `json:"harness"`
+	Outcome              string                             `json:"outcome" enum:"switched_and_continued,switched_without_continuation,already_completed,continuation_failed"`
+	AlreadyApplied       bool                               `json:"alreadyApplied,omitempty"`
+	Continued            bool                               `json:"continued"`
+	PreservedQueuedCount int                                `json:"preservedQueuedCount"`
+	Turn                 *SendConversationMessageResponse   `json:"turn,omitempty"`
+	Settings             ConversationTurnSettingsPayload    `json:"settings"`
+	ConfigOptions        []ConversationConfigOptionResponse `json:"configOptions,omitempty"`
+	Warnings             []string                           `json:"warnings,omitempty"`
 }
 
 // SessionHistoryQuery pages GET /api/v1/sessions/{sessionId}/history.
@@ -4575,10 +4647,12 @@ type CompactConversationResponse struct {
 
 // ConversationTurnResponse is one request and the work that followed it.
 type ConversationTurnResponse struct {
-	ResetContext   bool   `json:"resetContext,omitempty"`
-	ID             string `json:"id"`
-	State          string `json:"state" enum:"queued,running,completed,recovered,interrupted,failed,cancelled"`
-	ProviderTurnID string `json:"providerTurnId,omitempty"`
+	ResetContext    bool   `json:"resetContext,omitempty"`
+	ID              string `json:"id"`
+	State           string `json:"state" enum:"queued,running,completed,recovered,interrupted,failed,cancelled"`
+	ProviderTurnID  string `json:"providerTurnId,omitempty"`
+	Model           string `json:"model,omitempty"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	// SwitchTo is the agent a queued turn waits to switch to: its message was sent
 	// to that agent while another was working. The turns queued behind it run there.
 	SwitchTo string `json:"switchTo,omitempty"`
@@ -6067,8 +6141,24 @@ type MoveExportRequest struct {
 	MoveID string `json:"moveId" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9._-]+$"`
 	// SourceLabel is this machine's name as the user knows it, for the note
 	// and the WIP commit.
-	SourceLabel  string `json:"sourceLabel,omitempty" maxLength:"100"`
-	Repositories bool   `json:"repositories,omitempty"`
+	SourceLabel string `json:"sourceLabel,omitempty" maxLength:"100"`
+	// ArtifactsCopied says the app copies the session's artifact files to
+	// Orchestrator Cloud too, so the handoff note does not say they stay here.
+	ArtifactsCopied bool `json:"artifactsCopied,omitempty"`
+	Repositories    bool `json:"repositories,omitempty"`
+}
+
+// MoveArtifactsResponse lists a session's artifact files for a move.
+type MoveArtifactsResponse struct {
+	Files []MoveArtifactFile `json:"files"`
+}
+
+// MoveArtifactFile is one artifact file of a session that moves.
+type MoveArtifactFile struct {
+	Path       string    `json:"path" description:"Relative to the session's artifact directory, with / between folders."`
+	Size       int64     `json:"size"`
+	ModifiedAt time.Time `json:"modifiedAt"`
+	Registered bool      `json:"registered" description:"The agent registered the file, or a bundle that holds it, as a deliverable."`
 }
 
 // MoveExportResponse is the pushed session: the manifest and handoff note
@@ -6092,6 +6182,15 @@ type MoveImportRequest struct {
 	// Transcript is the agent's conversation from Orchestrator Cloud's
 	// move/export; the session resumes it instead of the note.
 	Transcript *MoveImportTranscript `json:"transcript,omitempty"`
+	// Artifacts are the session's artifact files, which the app downloaded to
+	// this move's folder in the data directory first.
+	Artifacts []MoveImportArtifact `json:"artifacts,omitempty"`
+}
+
+// MoveImportArtifact is an artifact file that moved here with its session.
+type MoveImportArtifact struct {
+	Path       string `json:"path" minLength:"1"`
+	Registered bool   `json:"registered,omitempty"`
 }
 
 // MoveImportTranscript is an agent conversation an Orchestrator Cloud sandbox kept.
@@ -6136,6 +6235,7 @@ type MoveImportResponse struct {
 	Session                SessionView `json:"session"`
 	Warnings               []string    `json:"warnings,omitempty"`
 	ConversationIncomplete bool        `json:"conversationIncomplete,omitempty" description:"The conversation, or its subagent transcripts and saved tool output, came with the move but was not placed here. The source holds the only full copy, so keep it."`
+	ArtifactsMissing       []string    `json:"artifactsMissing,omitempty" description:"The paths in the request's artifacts the session does not have here."`
 }
 
 // MoveCompleteRequest records the AO Cloud session the session moved to.
@@ -6226,7 +6326,7 @@ type DeviceLease struct {
 
 // DeviceStatusResponse is the body of GET /api/v1/devices.
 type DeviceStatusResponse struct {
-	Available bool                   `json:"available" description:"Whether devices are available: the desktop app's Developer mode is on. While false, only status, a session's lease and releasing a device are served."`
+	Available bool                   `json:"available" description:"Always true. Phone apps released before devices left Developer mode show them only when it is."`
 	Enabled   bool                   `json:"enabled" description:"Whether the user turned device support on."`
 	State     string                 `json:"state" enum:"off,installing,ready,error"`
 	Error     string                 `json:"error,omitempty"`
@@ -6240,15 +6340,34 @@ type DeviceStatusQuery struct {
 	Summary bool `query:"summary,omitempty" description:"When true, skip platform availability and the device list (both empty), which take the device tools most of a second to answer: enough to tell whether device support is on."`
 }
 
-// DeviceAvailabilityRequest turns devices on or off; the desktop app sends its
-// Developer mode.
-type DeviceAvailabilityRequest struct {
-	Enabled *bool `json:"enabled"`
+// StorageItem is one thing on this computer's disk its user can delete.
+type StorageItem struct {
+	Kind         string     `json:"kind" enum:"simulator,emulator,session" description:"session is the installed packages and app builds in a session's folder."`
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Detail       string     `json:"detail,omitempty" description:"A device's OS version, or the id of a session's project."`
+	Bytes        *int64     `json:"bytes,omitempty" description:"What deleting it frees. Absent until measured."`
+	UsedAt       *time.Time `json:"usedAt,omitempty"`
+	State        string     `json:"state" enum:"free,in_use,running" description:"Only a free item can be deleted."`
+	SessionID    string     `json:"sessionId,omitempty" description:"The session that holds the device, else the one it was made for."`
+	SessionTitle string     `json:"sessionTitle,omitempty"`
+	Ended        bool       `json:"ended,omitempty" description:"The files of a session that ended."`
+	DeletesAt    *time.Time `json:"deletesAt,omitempty" description:"When Orchestrator deletes a device it made for a session that ended."`
 }
 
-// DeviceAvailabilityResponse is whether devices are now available.
-type DeviceAvailabilityResponse struct {
-	Enabled bool `json:"enabled"`
+// StorageResponse is the body of GET /api/v1/storage.
+type StorageResponse struct {
+	FreeBytes  int64             `json:"freeBytes" description:"0 when it cannot be read."`
+	TotalBytes int64             `json:"totalBytes"`
+	Measuring  bool              `json:"measuring" description:"Session folders are still being measured: read again shortly."`
+	Items      []StorageItem     `json:"items"`
+	Errors     map[string]string `json:"errors" description:"Why the items of a kind could not be read, by kind."`
+}
+
+// StorageDeleteRequest names the item to delete.
+type StorageDeleteRequest struct {
+	Kind string `json:"kind" enum:"simulator,emulator,session"`
+	ID   string `json:"id"`
 }
 
 // SessionDeviceResponse carries a session's lease, null when it has none.

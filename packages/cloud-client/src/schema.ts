@@ -1550,6 +1550,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The reminders and watches the project's Orchestrator V2 orchestrator set up: every open one, and those that fired into its chat in the last 30 days, oldest first. The orchestrator sets them itself when asked. Only on a control plane whose offering lists orchestrator.follow-ups. */
+        get: operations["listProjectFollowUps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/follow-ups/{followUpId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                followUpId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Remove one open reminder or watch, so it never wakes the orchestrator. 404 not_found when the project has no open one with that id: it already fired or was removed. */
+        post: operations["cancelProjectFollowUp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos": {
         parameters: {
             query?: never;
@@ -3487,6 +3528,28 @@ export interface paths {
         put?: never;
         /** @description Share what the holder is typing, so everyone else in the session sees it live, read-only. Counts as a keystroke, renewing the grant. Anyone not holding the grant they present is refused with granted false. */
         post: operations["composerPublishDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/background-tasks/{taskId}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a task in SessionLiveState.backgroundTasks. */
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Stop one background task the session's agent left running. Allowed to whoever may stop the session's turn; anyone else gets 403. It never wakes a paused session: a task that already ended, that the agent cannot stop, or whose session has no running worker answers 409 BACKGROUND_TASK_NOT_STOPPABLE. The stopped task leaves SessionLiveState.backgroundTasks on the live stream. */
+        post: operations["sessionStopBackgroundTask"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5905,11 +5968,17 @@ export interface components {
         /** @description A plan's limits, from its Stripe product metadata. */
         PlanLimits: {
             plan: string;
-            /** @description Sessions with a sandbox, running or paused, orchestrators included. */
+            /**
+             * @deprecated
+             * @description Not a limit to show. No plan limits how many sessions exist. Older apps read it as the plan's total sessions, so it is a number no organization reaches; an older control plane enforces it.
+             */
             maxActiveSandboxes: number;
-            /** @description How many of them may run at once. */
+            /** @description How many sessions may run at once, orchestrators and workers together. */
             maxRunningSandboxes: number;
-            /** @description Running slots reserved for orchestrators. */
+            /**
+             * @deprecated
+             * @description Not a limit to show. Orchestrators take the same running slots as workers. Older apps read it as slots reserved for orchestrators; an older control plane enforces it.
+             */
             orchestratorSlots: number;
             /** @description Length of the rolling usage window. */
             windowHours: number;
@@ -6567,7 +6636,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -7705,6 +7774,8 @@ export interface components {
             name: string;
             color: string;
             objective?: string;
+            /** @description The ready objective it was made from, empty for one the user wrote. */
+            objectiveTemplate?: string;
             /** @description How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these. */
             objectiveRules?: string;
             /** @description Whether the orchestrator has the PR watch tool. */
@@ -7780,17 +7851,67 @@ export interface components {
         ProjectRoutineList: {
             routines: components["schemas"]["ProjectRoutine"][];
         };
+        ProjectFollowUp: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description A timer fires at dueAt; a watch fires on an event.
+             * @enum {string}
+             */
+            kind: "timer" | "event_watch";
+            /**
+             * @description What it is about, a worker, the user, or a GitHub pull request.
+             * @enum {string}
+             */
+            target: "worker" | "user" | "pr";
+            /**
+             * Format: uuid
+             * @description The worker it is about.
+             */
+            workerSessionId?: string;
+            /** @description The event a watch waits for: a worker report state, a user event (user_replied, question_answered, user_returned) or a PR event (addressed, review_requested, new_commits, ci_finished, closed). For a timer on the user, the event that makes it not fire. */
+            match?: string;
+            /** @description The pull request of a PR watch, as owner/repo#12. */
+            pr?: string;
+            /** @description What the orchestrator does when it fires. */
+            instruction: string;
+            /** @enum {string} */
+            status: "open" | "fired" | "canceled" | "timed_out" | "satisfied";
+            /**
+             * Format: date-time
+             * @description When a timer fires next, or when a watch times out.
+             */
+            dueAt?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            closedAt?: string;
+            /**
+             * Format: uuid
+             * @description The orchestrator chat turn whose reply set it up. Absent when it was set outside a turn.
+             */
+            createdTurnId?: string;
+            /**
+             * Format: uuid
+             * @description The orchestrator chat turn its last firing woke, so that reply can say what woke it.
+             */
+            firedTurnId?: string;
+        };
+        ProjectFollowUpList: {
+            followUps: components["schemas"]["ProjectFollowUp"][];
+        };
         PauseProjectRoutineInput: {
             paused: boolean;
         };
         SetOrchestratorModeInput: {
             mode: components["schemas"]["OrchestratorMode"];
         };
-        /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed, then held to OrchestratorIdentity's limits; a value that breaks them is refused with 422 validation_error. objectiveRules, prWatch, prWatchLimit and morningBrief are sent only to a control plane whose offering lists orchestrator.objectives. They need an objective: objectiveRules that are not empty, prWatch true, a prWatchLimit or morningBrief true without one are refused with 422 validation_error. An empty objectiveRules clears them. prWatchLimit is 1 to 50 (50 is "all"). morningBrief true adds the objective-managed daily 9 am brief and false removes it. */
+        /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed, then held to OrchestratorIdentity's limits; a value that breaks them is refused with 422 validation_error. objectiveRules, prWatch, prWatchLimit and morningBrief are sent only to a control plane whose offering lists orchestrator.objectives. They need an objective: objectiveRules that are not empty, prWatch true, a prWatchLimit or morningBrief true without one are refused with 422 validation_error. An empty objectiveRules clears them. prWatchLimit is 1 to 50 (50 is "all"). morningBrief true adds the objective-managed daily 9 am brief and false removes it. objectiveTemplate, sent only with an objective and only to a control plane whose offering lists orchestrator.objective-template, makes that objective the ready one it names: the orchestrator takes the template's objectiveRules, prWatch and objective-managed routines. An unknown template, or an empty objective, ignores it. */
         SetOrchestratorIdentityInput: {
             name?: string | null;
             color?: string | null;
             objective?: string | null;
+            objectiveTemplate?: string | null;
             objectiveRules?: string | null;
             prWatch?: boolean | null;
             prWatchLimit?: number | null;
@@ -9303,6 +9424,11 @@ export interface components {
              * @enum {string}
              */
             currentReasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /**
+             * @description Approval mode a Chat turn sent without one runs with: the session owner's Chat pick, else the one its project's settings chose for its role when it started. Omitted when the project chose none; the session's mode then decides. An orchestrator in Orchestrator V2 always runs without approvals, whatever this says.
+             * @enum {string}
+             */
+            currentApprovalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             /** @description The custom model connection the session's agent runs on now; null or absent when it runs on the harness's own login, and from a control plane without custom-model-sessions. */
             customModel?: components["schemas"]["SessionCustomModel"] | null;
             deniedCommands: string[];
@@ -10825,6 +10951,26 @@ export interface components {
             /** @description Everyone with the session open right now, once each, in the order they joined. */
             viewers: components["schemas"]["SessionViewer"][];
             composer: components["schemas"]["ComposerLeaseState"];
+            /** @description Work the session's agent left running in the background, plus tasks that failed moments ago, oldest first. Absent while there is none, while the session is paused, and from a control plane or worker that does not report it. */
+            backgroundTasks?: components["schemas"]["SessionBackgroundTask"][];
+        };
+        /** @description One background task of a session's agent. */
+        SessionBackgroundTask: {
+            id: string;
+            /** @description Tells apart two runs under the same task id, when the agent reports it. */
+            runId?: string;
+            /** @enum {string} */
+            kind: "shell" | "agent" | "other";
+            /** @description One line, at most 240 characters, with obvious credentials redacted before it left the sandbox. */
+            description: string;
+            /** @enum {string} */
+            state: "running" | "paused" | "completed" | "failed" | "stopped";
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            endedAt?: string;
+            /** @description Whether the person reading this stream may stop the task now (sessionStopBackgroundTask). */
+            stoppable: boolean;
         };
         /** @description A guest's request that a shared project's owner merge a pull request. */
         MergeRequest: {
@@ -15718,6 +15864,55 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listProjectFollowUps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's follow-ups. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectFollowUpList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelProjectFollowUp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                followUpId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's follow-ups after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectFollowUpList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listProjectRepositories: {
         parameters: {
             query?: never;
@@ -17093,6 +17288,8 @@ export interface operations {
             query?: {
                 /** @description true when the caller carries every repository of the session (repositories in the answer). Without it a session of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them never moves only one. A session of one repository answers the same either way. Send it only when /me offering.features lists session.repositories. */
                 repositories?: boolean;
+                /** @description true when the caller shows looseFiles to the person before they confirm the move. Without it a session that has any is refused with 409 MOVE_LOOSE_FILES, so they are never deleted unseen. */
+                looseFiles?: boolean;
             };
             header?: never;
             path: {
@@ -17131,6 +17328,14 @@ export interface operations {
                             /** @description The move pushes its branch. One with nothing its origin lacks goes by its commit alone. */
                             changed?: boolean;
                         }[];
+                        /** @description Files and folders of the session that are in none of its repositories. The move leaves them behind, and they are deleted with the session. Absent when there are none. */
+                        looseFiles?: {
+                            /** @description Stands for exactly these files; pass it to move/export as looseFilesId. */
+                            id: string;
+                            total: number;
+                            /** @description The first 100. A folder ends in a slash. */
+                            paths: string[];
+                        };
                         /** @description The agent's conversation the move would carry: a Claude Code, Codex, OpenCode or Cursor conversation. Absent for another agent or when there is none. */
                         transcript?: {
                             /**
@@ -17149,7 +17354,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. */
+            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_LOCAL_ONLY_WORK: the move would lose work only the session's machine has, such as a stash, commits on another branch, a linked worktree or a changed submodule; the message names the repository and the work. MOVE_LOOSE_FILES: the session has files outside its repositories that the caller did not say it shows; details.looseFiles lists them, as move/preview does. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17170,6 +17375,8 @@ export interface operations {
                 copyArtifacts?: boolean;
                 /** @description true when the caller carries every repository of the session (SessionMoveExport.manifest.repositories). Without it a session of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them never moves only one. A session of one repository answers the same either way. Send it only when /me offering.features lists session.repositories. */
                 repositories?: boolean;
+                /** @description looseFiles.id of the move/preview whose files the person agreed to leave behind. Without it, or once those files are not the same, a session that has any is refused with 409 MOVE_LOOSE_FILES. Ignored with a moveId, or while a move holds the session. */
+                looseFilesId?: string;
             };
             header?: never;
             path: {
@@ -17202,7 +17409,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionMoveExportRunning"];
                 };
             };
-            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not be confirmed stopped, so nothing was committed or pushed; trying again is safe (it ends them first). MOVE_TURNS_QUEUED: messages are still queued for the session in AO Cloud; let them run or remove them, then move. INTERFACE_TRANSITION_IN_PROGRESS: an interface or agent switch is in progress for the session; try again once it finishes. These two are refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_MULTI_REPOSITORY: the session has several repositories and the request did not say it carries them. MOVE_REPOSITORY_NOT_PUSHABLE: one of several repositories has work that cannot be pushed to its origin; the message names it. Every repository is checked before any is committed or pushed. Other refusals of the move (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too, with their code. */
+            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_LOCAL_ONLY_WORK: the move would lose work only the session's machine has, such as a stash, commits on another branch, a linked worktree or a changed submodule; the message names the repository and the work. MOVE_LOOSE_FILES: the session has files outside its repositories that the caller did not say the person saw; details.looseFiles lists them, as move/preview does. Both are refused before anything is committed or pushed. MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not be confirmed stopped, so nothing was committed or pushed; trying again is safe (it ends them first). MOVE_TURNS_QUEUED: messages are still queued for the session in AO Cloud; let them run or remove them, then move. INTERFACE_TRANSITION_IN_PROGRESS: an interface or agent switch is in progress for the session; try again once it finishes. These two are refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_MULTI_REPOSITORY: the session has several repositories and the request did not say it carries them. MOVE_REPOSITORY_NOT_PUSHABLE: one of several repositories has work that cannot be pushed to its origin; the message names it. Every repository is checked before any is committed or pushed. Other refusals of the move (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too, with their code. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19362,6 +19569,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComposerLeaseAnswer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sessionStopBackgroundTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a task in SessionLiveState.backgroundTasks. */
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent stopped the task. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                    };
                 };
             };
             default: components["responses"]["Error"];
