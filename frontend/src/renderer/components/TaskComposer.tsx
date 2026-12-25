@@ -64,6 +64,7 @@ import {
 	buildRankedAgentOptions,
 	composerAgentChoices,
 	DEFAULT_AGENT_PRIORITY_RANK,
+	defaultReadyAgent,
 	isLaunchableAgent,
 	isReadyAgent,
 	unknownAgentReadiness,
@@ -794,11 +795,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		return connection ? [[agentId, customConnectionCatalog(connection)] as const] : [];
 	})), [customConnections, endpointHarnesses]);
 	const cloudAgents = useMemo(() => cloudAgentInfos(cloudConnectionsQuery.data, endpointHarnesses), [cloudConnectionsQuery.data, endpointHarnesses]);
-	const readyFallbackAgent = agentCatalog && (isStandalone || projectQuery.data) ? buildRankedAgentOptions({
-		agents: agentCatalog.agents,
-		priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
-		fallbackAgents: [],
-	}).find(isReadyAgent)?.id ?? "" : "";
+	const readyFallbackAgent = agentCatalog && (isStandalone || projectQuery.data) ? defaultReadyAgent(agentCatalog.agents) : "";
 	// A Cloud project without an agent of its own starts with the first agent this
 	// account has connected, shown in the picker, never one picked out of sight.
 	const readyCloudAgent = isCloudProject && cloudConnectionsQuery.isSuccess ? buildRankedAgentOptions({

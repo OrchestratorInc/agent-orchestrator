@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { components } from "../../api/schema";
-import { buildRankedAgentOptions, defaultProjectAgents, isLaunchableAgent, preferredAgentList, preferredAgentNeedsChecks } from "./agent-select-options";
+import { buildRankedAgentOptions, defaultProjectAgents, defaultReadyAgent, isLaunchableAgent, isReadyAgent, preferredAgentList, preferredAgentNeedsChecks } from "./agent-select-options";
 
 type Agent = components["schemas"]["AgentReadinessSnapshot"];
 
@@ -131,6 +131,32 @@ describe("buildRankedAgentOptions", () => {
 
 		expect(option).toMatchObject({ disabled: false, status: "", statusTone: "muted" });
 		expect(isLaunchableAgent(unchecked)).toBe(true);
+	});
+});
+
+describe("OpenCode 2 without a connected account", () => {
+	const freeModels = (authentication: Partial<Agent["authentication"]> = {}, usageCount = 0): Agent => {
+		const openCode = agent("opencode-v2", "installed", "unknown", usageCount);
+		return { ...openCode, authentication: { ...openCode.authentication, checkedAt: "2026-12-25T12:00:00Z", reasonCode: "auth_no_connections", ...authentication } };
+	};
+
+	it.each([
+		["after a check", {}],
+		["during a recheck", { freshness: "checking", reasonCode: "checking" }],
+		["after a failed recheck", { freshness: "stale", reasonCode: "auth_check_timeout" }],
+	] as const)("is ready %s", (_when, authentication) => {
+		expect(isReadyAgent(freeModels(authentication))).toBe(true);
+		expect(defaultReadyAgent([freeModels(authentication)])).toBe("opencode-v2");
+	});
+
+	it("is not ready before its first successful check, and neither is another agent with an unknown sign-in", () => {
+		expect(isReadyAgent(freeModels({ checkedAt: null, reasonCode: "auth_check_timeout" }))).toBe(false);
+		expect(isReadyAgent({ ...freeModels(), id: "codex" })).toBe(false);
+	});
+
+	it("never replaces a signed-in agent, or one whose login only needs renewing, as the default", () => {
+		expect(defaultReadyAgent([freeModels({}, 9), agent("claude-code")])).toBe("claude-code");
+		expect(defaultReadyAgent([freeModels(), agent("claude-code", "installed", "configured")])).toBe("");
 	});
 });
 
