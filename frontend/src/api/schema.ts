@@ -8555,6 +8555,7 @@ export interface components {
         };
         AnswerCloudAccessRequest: {
             allow: boolean;
+            outsideFeedback: string;
         };
         AppMemoryResponse: {
             /** @description False when there was no earlier sample to measure against: cpuPercent is unknown, not zero. */

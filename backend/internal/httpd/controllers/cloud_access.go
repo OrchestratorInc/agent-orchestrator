@@ -20,7 +20,7 @@ const maxCloudAccessRequestRunes = 2000
 type CloudAccessStore interface {
 	AskCloudAccess(ctx context.Context, ask domain.CloudAccessRequest) (domain.CloudAccessState, error)
 	WaitingCloudAccess(ctx context.Context) ([]domain.CloudAccessRequest, error)
-	AnswerCloudAccess(ctx context.Context, sessionID string, state domain.CloudAccessState) (bool, error)
+	AnswerCloudAccess(ctx context.Context, sessionID, outsideFeedback string, state domain.CloudAccessState) (bool, error)
 }
 
 // CloudAccessController asks the owner of this computer before a Cloud session uses it.
@@ -77,13 +77,13 @@ func (c *CloudAccessController) answer(w http.ResponseWriter, r *http.Request) {
 	if in.Allow {
 		state = domain.CloudAccessAllowed
 	}
-	found, err := c.Store.AnswerCloudAccess(r.Context(), chi.URLParam(r, "cloudSessionId"), state)
+	found, err := c.Store.AnswerCloudAccess(r.Context(), chi.URLParam(r, "cloudSessionId"), in.OutsideFeedback, state)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	if !found {
-		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "CLOUD_ACCESS_NOT_WAITING", "No request from that Cloud session is waiting", nil)
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "CLOUD_ACCESS_NOT_WAITING", "This request has changed or was already answered. Check it again.", nil)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -100,7 +100,8 @@ func cloudOrigin(w http.ResponseWriter, r *http.Request, in CloudSpawnOrigin) (d
 
 // cloudAccessAllowed reports whether the owner let this Cloud session in. If not, it asks and writes the refusal.
 func cloudAccessAllowed(w http.ResponseWriter, r *http.Request, store CloudAccessStore, origin domain.CloudOrigin, outsideFeedback, request string) bool {
-	if runes := []rune(strings.TrimSpace(request)); len(runes) > maxCloudAccessRequestRunes {
+	request = strings.TrimSpace(request)
+	if runes := []rune(request); len(runes) > maxCloudAccessRequestRunes {
 		request = string(runes[:maxCloudAccessRequestRunes])
 	}
 	state, err := store.AskCloudAccess(r.Context(), domain.CloudAccessRequest{

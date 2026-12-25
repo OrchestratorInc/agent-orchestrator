@@ -11,16 +11,17 @@ import (
 )
 
 const answerCloudSessionAccess = `-- name: AnswerCloudSessionAccess :execrows
-UPDATE cloud_session_access SET state = ? WHERE cloud_session_id = ? AND state = 'waiting'
+UPDATE cloud_session_access SET state = ? WHERE cloud_session_id = ? AND outside_feedback = ? AND state = 'waiting'
 `
 
 type AnswerCloudSessionAccessParams struct {
-	State          string
-	CloudSessionID string
+	State           string
+	CloudSessionID  string
+	OutsideFeedback string
 }
 
 func (q *Queries) AnswerCloudSessionAccess(ctx context.Context, arg AnswerCloudSessionAccessParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, answerCloudSessionAccess, arg.State, arg.CloudSessionID)
+	result, err := q.db.ExecContext(ctx, answerCloudSessionAccess, arg.State, arg.CloudSessionID, arg.OutsideFeedback)
 	if err != nil {
 		return 0, err
 	}

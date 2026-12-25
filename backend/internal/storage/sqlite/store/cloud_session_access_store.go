@@ -37,11 +37,11 @@ func (s *Store) WaitingCloudAccess(ctx context.Context) ([]domain.CloudAccessReq
 	return asks, nil
 }
 
-// AnswerCloudAccess records the owner's answer, reporting false when no request from that session waits.
-func (s *Store) AnswerCloudAccess(ctx context.Context, sessionID string, state domain.CloudAccessState) (bool, error) {
+// AnswerCloudAccess records the owner's answer to the request they saw, reporting false when it no longer waits or feedback arrived since.
+func (s *Store) AnswerCloudAccess(ctx context.Context, sessionID, outsideFeedback string, state domain.CloudAccessState) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.AnswerCloudSessionAccess(ctx, gen.AnswerCloudSessionAccessParams{State: string(state), CloudSessionID: sessionID})
+	rows, err := s.qw.AnswerCloudSessionAccess(ctx, gen.AnswerCloudSessionAccessParams{State: string(state), CloudSessionID: sessionID, OutsideFeedback: outsideFeedback})
 	if err != nil {
 		return false, errors.Errorf("answer Cloud session access: %w", err)
 	}

@@ -5,6 +5,7 @@ import { accountHostsKey, useAccountHosts } from "../hooks/useAccountHosts";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { setAccountHostCloudAccess } from "../lib/account-remote-hosts";
+import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { aoBridge } from "../lib/bridge";
@@ -17,6 +18,9 @@ const POLL_MS = 5_000;
 const requestsKey = ["cloud-access-requests"] as const;
 
 type Answer = "deny" | "allow" | "always";
+type Ask = components["schemas"]["CloudAccessRequest"];
+
+const askKey = ({ sessionId, outsideFeedback }: Ask) => `${sessionId}:${outsideFeedback}`;
 
 async function fetchRequests() {
 	const { data, error } = await apiClient.GET("/api/v1/cloud-access-requests");
@@ -45,27 +49,27 @@ export function CloudAccessPrompt() {
 
 	const notified = useRef(new Set<string>());
 	useEffect(() => {
-		for (const { sessionId, name, projectName, request } of waiting ?? []) {
-			if (notified.current.has(sessionId)) continue;
+		for (const ask of waiting ?? []) {
+			if (notified.current.has(askKey(ask))) continue;
 			void aoBridge.notifications.show({
-				id: `cloud-access:${sessionId}`,
-				title: t("cloudAccess.title", { name: name || projectName }),
-				body: request,
+				id: `cloud-access:${askKey(ask)}`,
+				title: t("cloudAccess.title", { name: ask.name || ask.projectName }),
+				body: ask.request,
 				type: "needs_input",
 			});
 		}
-		notified.current = new Set(waiting?.map((ask) => ask.sessionId));
+		notified.current = new Set(waiting?.map(askKey));
 	}, [waiting, t]);
 
 	const answer = useMutation({
-		mutationFn: async ({ choice, sessionIds }: { choice: Answer; sessionIds: string[] }) => {
+		mutationFn: async ({ choice, asks }: { choice: Answer; asks: Ask[] }) => {
 			if (choice === "always") {
 				await setAccountHostCloudAccess(baseUrl, status.data?.hostId ?? "", "full");
 				return;
 			}
 			const allow = choice !== "deny";
-			for (const cloudSessionId of sessionIds) {
-				const { error } = await apiClient.POST("/api/v1/cloud-access-requests/{cloudSessionId}", { params: { path: { cloudSessionId } }, body: { allow } });
+			for (const { sessionId: cloudSessionId, outsideFeedback } of asks) {
+				const { error } = await apiClient.POST("/api/v1/cloud-access-requests/{cloudSessionId}", { params: { path: { cloudSessionId } }, body: { allow, outsideFeedback } });
 				if (error) throw apiErrorException(error);
 				await client.sendSessionMessage(org?.id ?? "", cloudSessionId, { text: t(allow ? "cloudAccess.allowedMessage" : "cloudAccess.deniedMessage") })
 					.catch(() => showGlobalToast(t("cloudAccess.notTold"), t("cloudAccess.notToldBody"), "error"));
@@ -79,14 +83,16 @@ export function CloudAccessPrompt() {
 
 	const { mutate } = answer;
 	useEffect(() => {
-		if (level === "full" && requests.data?.length) mutate({ choice: "allow", sessionIds: requests.data.map((ask) => ask.sessionId) });
+		if (level === "full" && requests.data?.length) mutate({ choice: "allow", asks: requests.data });
 	}, [level, requests.data, mutate]);
 
 	const current = waiting?.[0];
 	if (!current) return null;
-	const reply = (choice: Answer) => mutate({ choice, sessionIds: [current.sessionId] });
+	const reply = (choice: Answer) => mutate({ choice, asks: [current] });
 	return (
 		<section
+			data-browser-native-overlay="true"
+			data-state="open"
 			aria-label={t("cloudAccess.title", { name: current.name || current.projectName })}
 			className="animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate fixed bottom-3 left-3 z-[calc(var(--z-overlay)+1)] flex w-[min(380px,calc(100vw-24px))] flex-col gap-3 rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface p-3 text-sm shadow-lg"
 		>

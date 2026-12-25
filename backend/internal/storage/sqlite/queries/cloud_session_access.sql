@@ -14,4 +14,4 @@ SELECT state FROM cloud_session_access WHERE cloud_session_id = ?;
 SELECT * FROM cloud_session_access WHERE state = 'waiting' ORDER BY asked_at;
 
 -- name: AnswerCloudSessionAccess :execrows
-UPDATE cloud_session_access SET state = ? WHERE cloud_session_id = ? AND state = 'waiting';
+UPDATE cloud_session_access SET state = ? WHERE cloud_session_id = ? AND outside_feedback = ? AND state = 'waiting';

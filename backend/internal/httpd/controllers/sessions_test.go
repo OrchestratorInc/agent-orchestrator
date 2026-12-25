@@ -2143,9 +2143,9 @@ func TestSessionsAPI_CloudSpawnAsksTheOwnerOncePerCloudSession(t *testing.T) {
 		body, status, _ = doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":%q},"request":"list"}`, cloudSession))
 		assertErrorCode(t, body, status, http.StatusUnprocessableEntity, code)
 	}
-	answer := func(cloudSession string, allow bool, want int) {
+	answer := func(cloudSession, outsideFeedback string, allow bool, want int) {
 		t.Helper()
-		if body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access-requests/"+cloudSession, fmt.Sprintf(`{"allow":%t}`, allow)); status != want {
+		if body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access-requests/"+cloudSession, fmt.Sprintf(`{"allow":%t,"outsideFeedback":%q}`, allow, outsideFeedback)); status != want {
 			t.Fatalf("answer %s = %d, want %d: %s", cloudSession, status, want, body)
 		}
 	}
@@ -2159,9 +2159,9 @@ func TestSessionsAPI_CloudSpawnAsksTheOwnerOncePerCloudSession(t *testing.T) {
 		t.Fatalf("waiting = %+v", waiting.Requests)
 	}
 
-	answer("c1", true, http.StatusNoContent)
-	answer("c2", false, http.StatusNoContent)
-	answer("c2", true, http.StatusNotFound)
+	answer("c1", "", true, http.StatusNoContent)
+	answer("c2", "", false, http.StatusNoContent)
+	answer("c2", "", true, http.StatusNotFound)
 	if body, status, started := spawn("c1", true); status != http.StatusCreated || !started {
 		t.Fatalf("allowed start = %d: %s", status, body)
 	}
@@ -2181,7 +2181,9 @@ func TestSessionsAPI_CloudSpawnAsksTheOwnerOncePerCloudSession(t *testing.T) {
 		t.Fatalf("waiting after someone's comment = %+v", waiting.Requests)
 	}
 	check("c1", "comment-1", http.StatusUnprocessableEntity)
-	answer("c1", true, http.StatusNoContent)
+	answer("c1", "", true, http.StatusNotFound)
+	check("c1", "comment-1", http.StatusUnprocessableEntity)
+	answer("c1", "comment-1", true, http.StatusNoContent)
 	check("c1", "comment-1", http.StatusNoContent)
 	check("c1", "comment-2", http.StatusUnprocessableEntity)
 	check("c2", "comment-1", http.StatusUnprocessableEntity)

@@ -26062,8 +26062,11 @@ components:
       properties:
         allow:
           type: boolean
+        outsideFeedback:
+          type: string
       required:
       - allow
+      - outsideFeedback
       type: object
     AppMemoryResponse:
       properties:

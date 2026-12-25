@@ -14,7 +14,7 @@ vi.mock("../lib/account-remote-hosts", () => ({
 
 import { CloudAccessPrompt } from "./CloudAccessPrompt";
 
-const ask = (sessionId: string, name: string) => ({ sessionId, name, projectName: "acme", request: "Test the PR", askedAt: "2026-12-25T00:00:00Z" });
+const ask = (sessionId: string, name: string) => ({ sessionId, name, projectName: "acme", request: "Test the PR", outsideFeedback: `${sessionId}-comment`, askedAt: "2026-12-25T00:00:00Z" });
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -35,7 +35,7 @@ it("lets in only the Cloud session that was allowed, and tells it", async () => 
 	expect(document.body).toHaveFocus();
 	await userEvent.click(allow);
 	await screen.findByText("Update docs wants to use this computer");
-	expect(mocks.post.mock.calls.map(([, options]) => [options.params.path.cloudSessionId, options.body])).toEqual([["c1", { allow: true }]]);
+	expect(mocks.post.mock.calls.map(([, options]) => [options.params.path.cloudSessionId, options.body])).toEqual([["c1", { allow: true, outsideFeedback: "c1-comment" }]]);
 	expect(mocks.send).toHaveBeenCalledWith("org", "c1", { text: "You can use my computer now. Run that command again." });
 	expect(mocks.setLevel).not.toHaveBeenCalled();
 });
@@ -43,10 +43,10 @@ it("lets in only the Cloud session that was allowed, and tells it", async () => 
 it("Don't allow refuses it, and Always allow stops asking for all of them", async () => {
 	await userEvent.click(await screen.findByRole("button", { name: "Don't allow" }));
 	await screen.findByText("Update docs wants to use this computer");
-	expect(mocks.post.mock.lastCall?.[1].body).toEqual({ allow: false });
+	expect(mocks.post.mock.lastCall?.[1].body).toEqual({ allow: false, outsideFeedback: "c1-comment" });
 	await userEvent.click(screen.getByRole("button", { name: "Always allow" }));
 	await waitFor(() => expect(mocks.waiting).toEqual([]));
 	expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
 	expect(mocks.setLevel).toHaveBeenCalledWith("https://cloud.test", "mac", "full");
-	expect(mocks.post.mock.lastCall?.[1]).toMatchObject({ params: { path: { cloudSessionId: "c2" } }, body: { allow: true } });
+	expect(mocks.post.mock.lastCall?.[1]).toMatchObject({ params: { path: { cloudSessionId: "c2" } }, body: { allow: true, outsideFeedback: "c2-comment" } });
 });

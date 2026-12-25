@@ -837,6 +837,8 @@ type CloudAccessRequestsResponse struct {
 // AnswerCloudAccessRequest is the owner's answer to a waiting Cloud session.
 type AnswerCloudAccessRequest struct {
 	Allow bool `json:"allow"`
+	// OutsideFeedback is the mark on the request the owner saw. A request that changed since keeps waiting.
+	OutsideFeedback string `json:"outsideFeedback"`
 }
 
 // CloudSessionIDParam is the {cloudSessionId} path parameter.
