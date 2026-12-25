@@ -588,7 +588,10 @@ function Composer({
 					if (!sending) pickedReferences.current = [...(draft.references ?? []), ...pickedReferences.current];
 				}
 				setText((current) => current || text);
-				setQuotes((current) => [...draft.quotes.filter((quote) => !current.some((item) => item.id === quote.id)), ...current]);
+				setQuotes((current) => {
+					const answers = current.some((quote) => isReplyId(quote.source?.id));
+					return [...draft.quotes.filter((quote) => !current.some((item) => item.id === quote.id) && !(answers && isReplyId(quote.source?.id))), ...current];
+				});
 			})
 			.catch(() => {})
 			.finally(() => { if (mounted) setDraftLoaded(true); });

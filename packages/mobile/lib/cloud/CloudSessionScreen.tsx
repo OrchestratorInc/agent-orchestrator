@@ -328,7 +328,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	// Cloud keeps no read mark: this phone remembers what it showed, for the unread count.
 	const shownReplyAt = useMemo(() => (orchestratorFace && snapshot ? Math.max(0, ...snapshot.items.map((item) => Date.parse(item.createdAt) || 0)) : 0), [orchestratorFace, snapshot]);
 	const readingId = focused ? session?.id : undefined;
-	const visit = useReadingVisit(orchestratorFace && snapshot ? `cloud.${sessionId}` : undefined, onScreen && foreground, snapshot?.latestSequence);
+	const visit = useReadingVisit(orchestratorFace && snapshot ? `cloud.${sessionId}` : undefined, onScreen && foreground && current === "chat", snapshot?.latestSequence);
 	useEffect(() => { if (readingId && shownReplyAt) void markCloudRepliesRead(readingId, shownReplyAt); }, [readingId, shownReplyAt]);
 	const title = orchestratorFace?.name || session?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : cloudAgentLabel(harness));
 	const headerState = snapshot?.controller.state ?? (terminated ? "stopped" : undefined);
@@ -601,7 +601,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 			throw error;
 		}
 	}, [hasFace, send, snapshot]);
-	const canAnswer = hasFace && Boolean(snapshot) && !terminated && !readOnly && !tui && !mobileInterfaceTransitionIsBusy(transition);
+	const canAnswer = hasFace && Boolean(snapshot) && !terminated && !readOnly && !tui && !lease.locked && !mobileInterfaceTransitionIsBusy(transition);
 	const reactTo = useCallback(async (emoji: string, excerpt: ChatExcerpt) => {
 		try {
 			const afterSwitch = Boolean(agentSwitchRunning) || Boolean(switchedTo);

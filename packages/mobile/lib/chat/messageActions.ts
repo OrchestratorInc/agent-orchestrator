@@ -1,9 +1,10 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useNavigation } from "expo-router";
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { haptics } from "../haptics";
 import { fitsReference, type MessageTarget, type Reaction, reactionKey, reactionsIn, sameReactions, targetExcerpt } from "./messageReactions";
+import { AoError } from "../../../shared/telemetry/ao-error";
+import { getSyncItem, setSyncItem } from "../syncStorage";
 import { space } from "../tokens";
 import type { ChatExcerpt, ConversationItem } from "./types";
 
@@ -34,6 +35,16 @@ export function useSwipeToReply(on: boolean) {
 const NO_ITEMS: readonly ConversationItem[] = [];
 const MOST_REMOVED = 500;
 
+function readRemoved(key: string | undefined): ReadonlySet<string> {
+	if (!key) return new Set();
+	try {
+		const ids: unknown = JSON.parse(getSyncItem(key) ?? "[]");
+		return new Set(Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : []);
+	} catch {
+		return new Set();
+	}
+}
+
 /** What an orchestrator's chat can do to one message. `onReact` and `onReply` are left out while it can't. */
 export function useMessageActions({ on, items = NO_ITEMS, storageKey, newId, onReact, onReply }: {
 	on: boolean;
@@ -44,18 +55,12 @@ export function useMessageActions({ on, items = NO_ITEMS, storageKey, newId, onR
 	onReply?(excerpt: ChatExcerpt): void;
 }): MessageActions | undefined {
 	const [sending, setSending] = useState<ReadonlyMap<string, Reaction>>(() => new Map());
-	const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
-	const key = `ao.chat.removedReactions.${storageKey}`;
+	const key = on ? `ao.chat.removedReactions.${storageKey}` : undefined;
+	const [removed, setRemoved] = useState(() => readRemoved(key));
 	useEffect(() => {
-		let current = true;
 		setSending(new Map());
-		setRemoved(new Set());
-		if (on) void AsyncStorage.getItem(key).then((raw) => {
-			const ids: unknown = raw ? JSON.parse(raw) : [];
-			if (current && Array.isArray(ids)) setRemoved((now) => new Set([...ids.filter((id) => typeof id === "string"), ...now]));
-		}).catch(() => {});
-		return () => { current = false; };
-	}, [key, on]);
+		setRemoved(readRemoved(key));
+	}, [key]);
 
 	const recorded = useMemo(() => on ? reactionsIn(items) : undefined, [items, on]);
 	const shown = useMemo(() => {
@@ -83,7 +88,10 @@ export function useMessageActions({ on, items = NO_ITEMS, storageKey, newId, onR
 		const reaction = { id: excerpt.id!, emoji };
 		setSending((now) => new Map(now).set(at, reaction));
 		// One at a time: the chat sends one message at a time.
-		queue.current = queue.current.then(() => latest.current.onReact?.(emoji, excerpt)).catch(() => {
+		queue.current = queue.current.then(() => {
+			if (!latest.current.onReact) throw new AoError("REACTION_UNAVAILABLE", "This chat can't take a reaction now.");
+			return latest.current.onReact(emoji, excerpt);
+		}).catch(() => {
 			haptics.error();
 			setSending((now) => now.get(at)?.id === reaction.id ? new Map([...now].filter(([target]) => target !== at)) : now);
 		});
@@ -94,7 +102,7 @@ export function useMessageActions({ on, items = NO_ITEMS, storageKey, newId, onR
 	const unreact = useCallback((id: string) => {
 		setRemoved((now) => {
 			const next = new Set([...now, id].slice(-MOST_REMOVED));
-			void AsyncStorage.setItem(key, JSON.stringify([...next])).catch(() => {});
+			if (key) setSyncItem(key, JSON.stringify([...next]));
 			return next;
 		});
 	}, [key]);

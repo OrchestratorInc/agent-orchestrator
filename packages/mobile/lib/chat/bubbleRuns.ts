@@ -51,7 +51,7 @@ export function joinsWithin(items: readonly ConversationItem[], edges: Joins, fi
 	}]));
 }
 
-/** How each turn meets the turns beside it. A turn that draws nothing is passed over; one still working or failed says so at its foot, so nothing joins it from below. */
+/** How each turn meets the turns beside it. A turn that draws nothing is passed over; one still working or failed says so at its foot, so nothing joins it from below; a card that opens a turn stays apart, since it brings no copy and time row for the reply above it. */
 export function joinsBetween(groups: readonly ConversationGroup[], bubbles: (group: ConversationGroup) => boolean, firstNewId: string | undefined): ReadonlyMap<string, Joins> {
 	const joins = new Map<string, Joins>();
 	let last: { key: string; row: Drawn } | undefined;
@@ -59,7 +59,7 @@ export function joinsBetween(groups: readonly ConversationGroup[], bubbles: (gro
 		const drawn = bubbles(group) ? drawnIn(group.items) : undefined;
 		const endsInStatus = group.turn?.state === "running" || group.turn?.state === "failed";
 		if (drawn && !drawn.length && !endsInStatus) continue;
-		const join = drawn?.length && last ? joinOf(last.row, drawn[0], firstNewId) : undefined;
+		const join = drawn?.length && last && !drawn[0].card ? joinOf(last.row, drawn[0], firstNewId) : undefined;
 		if (join && last) {
 			joins.set(last.key, { ...joins.get(last.key), below: join });
 			joins.set(group.key, { above: join });

@@ -1146,7 +1146,7 @@ function Timeline({
 					<Animated.View style={[styles.timelineWrap, growthLift]}>
 						<OrchestratorQuestionContext.Provider value={openQuestion}>
 						<RevealFocusedField.Provider value={revealField}>
-						<MessageMenuProvider on={Boolean(orchestrator.face)}>
+						<MessageMenuProvider on={beforeOrchestrator !== undefined}>
 						<FlatList<ConversationGroup>
 							ref={listRef}
 							renderScrollComponent={renderScrollComponent}
