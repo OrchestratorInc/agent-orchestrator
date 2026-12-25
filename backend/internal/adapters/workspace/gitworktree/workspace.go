@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
@@ -1499,8 +1500,8 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 		return ports.WorkspaceInfo{}, err
 	}
 	source := repo
-	if private := sandboxRepo(path); private != "" {
-		repo = private
+	if root := box.Root(path); root != "" {
+		repo = box.Repo(root)
 	}
 	records, err := w.listRecords(ctx, repo)
 	if err != nil {
@@ -2500,19 +2501,9 @@ func (w *Workspace) repoPath(project domain.ProjectID) (string, error) {
 	return abs, nil
 }
 
-// sandboxRepo is the private repository of a worktree the removed Cloud sandbox made, or "" for any other.
-func sandboxRepo(path string) string {
-	root, rest, found := strings.Cut(filepath.ToSlash(path), "/.orchestrator-sandbox/")
-	parts := strings.Split(rest, "/")
-	if !found || len(parts) < 2 {
-		return ""
-	}
-	return filepath.Join(filepath.FromSlash(root), ".orchestrator-sandbox-state", parts[1], "repo")
-}
-
 func (w *Workspace) repoPathForInfo(info ports.WorkspaceInfo) (string, error) {
-	if repo := sandboxRepo(info.Path); repo != "" {
-		return repo, nil
+	if root := box.Root(info.Path); root != "" {
+		return box.Repo(root), nil
 	}
 	if info.RepoPath != "" {
 		repo, err := physicalAbs(info.RepoPath)

@@ -282,7 +282,7 @@ type SessionLatestMessageReader interface {
 func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions", c.list)
 	r.Post("/sessions", c.spawn)
-	r.Post("/cloud-spawns", c.cloudSpawn)
+	r.With(limitCloudBody).Post("/cloud-spawns", c.cloudSpawn)
 	r.Post("/sessions/cleanup", c.cleanup)
 	r.Get("/sessions/{sessionId}", c.get)
 	r.Get("/sessions/{sessionId}/preview", c.preview)
@@ -462,7 +462,6 @@ func (c *SessionsController) cloudSpawn(w http.ResponseWriter, r *http.Request) 
 		apispec.NotImplemented(w, r, "POST", "/api/v1/cloud-spawns")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxCloudBodyBytes)
 	var in CloudSpawnRequest
 	if err := decodeJSON(r, &in); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
