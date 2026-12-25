@@ -779,6 +779,7 @@ function assertReusablePreview(existing, options) {
 	}
 	if (options.theme !== existing.theme) differences.push(`--theme ${existing.theme}`);
 	if (options.style !== existing.style) differences.push(`--style ${existing.style}`);
+	if (options.sample !== (existing.sample ?? "v1")) differences.push(`--sample ${existing.sample ?? "v1"}`);
 	if (differences.length > 0) {
 		throw new Error(
 			`This worktree already has a web preview at ${existing.url} with ${differences.join(", ")}. ` +
@@ -822,6 +823,7 @@ async function main() {
 		daemon: options.daemon,
 		theme: options.theme,
 		style: options.style,
+		sample: options.sample,
 		port: options.port,
 	};
 	let stateFile = null;
