@@ -434,7 +434,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 							valueText={`${Math.round(level * 100)}%`}
 							volume
 						/>
-						<span className="mr-auto min-w-0 truncate px-2 text-label text-muted-foreground tabular-nums @max-[22rem]:px-1 @max-[22rem]:text-caption">{timeText}</span>
+						<span className="mr-auto min-w-0 truncate px-2 text-label font-medium text-foreground tabular-nums @max-[22rem]:px-1 @max-[22rem]:text-caption">{timeText}</span>
 						<OptionMenu>
 							<OptionMenuTrigger
 								aria-label={t("files.video.speed")}
