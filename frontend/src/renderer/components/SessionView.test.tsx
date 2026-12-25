@@ -2795,7 +2795,7 @@ describe("SessionView", () => {
 		expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
 	});
 
-	it("keeps the startup screen for a new Coder Chat session", () => {
+	it("keeps the startup screen for a new Coder Chat session without replaying the session to its chat", async () => {
 		const session = workerSession("sess-2");
 		session.mode = "chat";
 		session.runtimeConnected = false;
@@ -2803,6 +2803,9 @@ describe("SessionView", () => {
 
 		render(<SessionView sessionId="sess-2" />);
 		expect(screen.getByTestId("cloud-session-loader-screen")).toBeInTheDocument();
+		await waitFor(() => expect(cloudGetSessionMock).toHaveBeenCalled());
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(subscribeSessionEventsMock).not.toHaveBeenCalledWith(expect.objectContaining({ after: 0 }));
 	});
 
 	describe("the first message of a session starting behind the startup screen", () => {

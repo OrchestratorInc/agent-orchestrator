@@ -607,12 +607,13 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 	// exists, ahead of the session list's slower refresh.
 	const [polledWorkspaceUrl, setPolledWorkspaceUrl] = useState<string>();
 	// The session's shared event stream, from its start: the Setup log and the
-	// stages need every event.
+	// stages need every event. Under a chat they follow the chat's list, and
+	// asking from the start would replay the whole conversation to it.
 	const streamOpen = useCloudSessionEventStream({
 		baseUrl,
 		orgId,
 		sessionId,
-		enabled: !terminalOnly,
+		enabled: !terminalOnly && !eventsFromChat,
 		resumeAfter: () => 0,
 		onEvent: (event) => {
 			if (event.sessionId === sessionId) recordCloudScriptStepEvents(queryClient, orgId, sessionId, [event]);

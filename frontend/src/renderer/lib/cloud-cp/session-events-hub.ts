@@ -29,7 +29,8 @@ export const CLOSED_CLOUD_SESSION_EVENTS: CloudSessionEventsState = Object.freez
 /**
  * Where a subscriber's events start: the newest sequence it already holds, so
  * the stream replays nothing older; "loading" while it is still reading what
- * it holds (the stream waits a little for it); undefined when it takes
+ * it holds (the stream waits a little for it, then starts without it until it
+ * has loaded, rather than replay the whole session); undefined when it takes
  * whatever the stream sends.
  */
 export type CloudSessionEventsResume = number | "loading" | undefined;
@@ -82,6 +83,9 @@ interface Hub {
 	/** The types the stream that set lastSequence asked for: it skipped the others. */
 	lastTypes?: readonly string[];
 	waitingSince?: number;
+	/** Subscribers the stream started without: still loading when the wait ran out. */
+	late: Set<CloudSessionEventsSubscriber>;
+	lateTimer?: ReturnType<typeof setInterval>;
 	/** Subscribers that joined since the connection was last brought in line. */
 	joined: CloudSessionEventsSubscriber[];
 }
@@ -98,7 +102,7 @@ function wantsLive(hub: Hub): boolean {
 }
 
 function wantsEvents(hub: Hub): boolean {
-	for (const subscriber of hub.subscribers) if (subscriber.onEvent) return true;
+	for (const subscriber of hub.subscribers) if (subscriber.onEvent && !hub.late.has(subscriber)) return true;
 	return false;
 }
 
@@ -106,7 +110,7 @@ function wantsEvents(hub: Hub): boolean {
 function wantedTypes(hub: Hub): readonly string[] | undefined {
 	const types = new Set<string>();
 	for (const subscriber of hub.subscribers) {
-		if (!subscriber.onEvent) continue;
+		if (!subscriber.onEvent || hub.late.has(subscriber)) continue;
 		if (!subscriber.types) return undefined;
 		for (const type of subscriber.types) types.add(type);
 	}
@@ -128,24 +132,43 @@ function clearTimer(hub: Hub): void {
 	hub.timer = undefined;
 }
 
+/** Leaves out the subscribers still loading, and brings each back in once it has loaded. */
+function startWithoutLoading(hub: Hub): void {
+	for (const subscriber of hub.subscribers) {
+		if (subscriber.onEvent && subscriber.resumeAfter?.() === "loading") hub.late.add(subscriber);
+	}
+	hub.lateTimer ??= setInterval(() => {
+		for (const subscriber of hub.late) {
+			if (subscriber.resumeAfter?.() === "loading") continue;
+			hub.late.delete(subscriber);
+			hub.joined.push(subscriber);
+			scheduleSettle(hub);
+		}
+		if (hub.late.size === 0) clearLateTimer(hub);
+	}, RESUME_WAIT_STEP_MS);
+}
+
+function clearLateTimer(hub: Hub): void {
+	clearInterval(hub.lateTimer);
+	hub.lateTimer = undefined;
+}
+
 /** Where a new connection starts: after the newest delivered event, else after what every subscriber holds. */
-function resumePoint(hub: Hub, from: number | undefined, types: readonly string[] | undefined): { after: number | undefined } | "wait" {
+function resumePoint(hub: Hub, from: number | undefined, types: readonly string[] | undefined): { after: number | undefined } | "wait" | "late" {
 	if (from !== undefined) return { after: from };
 	if (hub.lastSequence !== undefined && covers(hub.lastTypes, types)) return { after: hub.lastSequence };
 	const known: number[] = [];
 	let loading = false;
 	for (const subscriber of hub.subscribers) {
-		if (!subscriber.onEvent) continue;
+		if (!subscriber.onEvent || hub.late.has(subscriber)) continue;
 		const resume = subscriber.resumeAfter?.();
 		if (resume === "loading") loading = true;
 		else if (typeof resume === "number") known.push(resume);
 	}
 	if (loading) {
 		hub.waitingSince ??= Date.now();
-		if (Date.now() - hub.waitingSince < RESUME_WAIT_MAX_MS) return "wait";
+		return Date.now() - hub.waitingSince < RESUME_WAIT_MAX_MS ? "wait" : "late";
 	}
-	// One still loading may hold less than the others, or than a stream that skipped its types delivered.
-	if (loading) return { after: undefined };
 	return { after: known.length ? Math.min(...known) : hub.lastSequence };
 }
 
@@ -168,6 +191,11 @@ function connect(hub: Hub, from?: number): void {
 		return;
 	}
 	hub.waitingSince = undefined;
+	if (resume === "late") {
+		startWithoutLoading(hub);
+		connect(hub);
+		return;
+	}
 	if (events) {
 		if (!covers(hub.lastTypes, types)) {
 			// Told to read again rather than sent the events in between, which can be a whole chat.
@@ -302,7 +330,7 @@ export function subscribeCloudSessionEvents(
 	const key = hubKey(target);
 	let hub = hubs.get(key);
 	if (!hub) {
-		hub = { key, target, bridge: options.bridge, subscribers: new Set(), state: CLOSED_CLOUD_SESSION_EVENTS, delay: RECONNECT_MIN_MS, joined: [] };
+		hub = { key, target, bridge: options.bridge, subscribers: new Set(), state: CLOSED_CLOUD_SESSION_EVENTS, delay: RECONNECT_MIN_MS, joined: [], late: new Set() };
 		hubs.set(key, hub);
 	}
 	const current = hub;
@@ -314,11 +342,13 @@ export function subscribeCloudSessionEvents(
 		if (!subscribed) return;
 		subscribed = false;
 		current.subscribers.delete(subscriber);
+		current.late.delete(subscriber);
 		if (current.subscribers.size > 0) {
 			scheduleSettle(current);
 			return;
 		}
 		clearTimer(current);
+		clearLateTimer(current);
 		current.connection?.controller.abort();
 		current.connection = undefined;
 		if (hubs.get(key) === current) hubs.delete(key);

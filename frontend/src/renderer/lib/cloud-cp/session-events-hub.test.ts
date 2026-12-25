@@ -263,17 +263,33 @@ describe("subscribeCloudSessionEvents", () => {
 		expect(onSkip).toHaveBeenCalledTimes(1);
 	});
 
-	it("reads from the start for a chat that never says what it holds, not from what a narrower stream delivered", async () => {
+	it("starts without a chat slow to load instead of replaying the session, then takes it in where it got to", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		let holds: number | "loading" = "loading";
+		subscribe(bridge, { live: true });
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => holds });
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(bridge.paths()).toEqual([`${EVENTS_PATH}?live=1&types=session.live`]);
+		holds = 900;
+		await vi.advanceTimersByTimeAsync(300);
+		expect(bridge.paths().slice(1)).toEqual([`${EVENTS_PATH}?after=900&live=1`]);
+	});
+
+	it("reopens from what a slow chat holds, not from what a narrower stream delivered", async () => {
 		vi.useFakeTimers();
 		const bridge = fakeBridge();
 		subscribe(bridge, { onEvent: vi.fn(), types: ["scm.updated"] });
 		await vi.advanceTimersByTimeAsync(0);
 		bridge.emit("stream-1", eventFrame(50, "scm.updated"));
-		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => "loading" });
-		// Another one's position says nothing about the chat's.
+		let holds: number | "loading" = "loading";
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => holds });
 		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 100 });
 		await vi.advanceTimersByTimeAsync(10_000);
-		expect(bridge.paths().at(-1)).toBe(EVENTS_PATH);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=100`);
+		holds = 40;
+		await vi.advanceTimersByTimeAsync(300);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=40`);
 	});
 
 	it("resumes a replay that dropped from where it got to", async () => {

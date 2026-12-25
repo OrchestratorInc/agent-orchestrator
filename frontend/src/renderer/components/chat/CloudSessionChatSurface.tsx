@@ -780,6 +780,10 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 			batch.current = { key: "", events: [] };
 		};
 	}, [enabled, streamKey]);
+	const awaitsRead = useCallback(() => {
+		const read = queryClient.getQueryState<CloudCpClientEvent[]>(["cloud-chat-events", orgId ?? "", sessionId]);
+		return read?.data === undefined || (read.fetchStatus === "fetching" && Date.now() < catchUpUntil.current);
+	}, [orgId, queryClient, sessionId]);
 	const onEvent = useCallback((event: CloudCpClientEvent) => {
 		if (!orgId || event.sessionId !== sessionId || typeof event.sequence !== "number") return;
 		if (batch.current.key !== streamKey) batch.current = { key: streamKey, events: [] };
@@ -788,26 +792,25 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 		const flush = () => {
 			pending.timer = undefined;
 			if (!pending.events.length || batch.current !== pending) return;
-			const queryKey = ["cloud-chat-events", orgId, sessionId];
-			const read = queryClient.getQueryState<CloudCpClientEvent[]>(queryKey);
-			if (read?.data === undefined || (read.fetchStatus === "fetching" && Date.now() < catchUpUntil.current)) {
+			if (awaitsRead()) {
 				pending.timer = window.setTimeout(flush, STREAM_HOLD_STEP_MS);
 				return;
 			}
 			catchUpUntil.current = 0;
 			const events = pending.events;
 			pending.events = [];
-			queryClient.setQueryData<CloudCpClientEvent[]>(queryKey, (current) =>
+			queryClient.setQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId, sessionId], (current) =>
 				mergeCloudEvents(current ?? [], streamedCloudChatEvents(queryClient, orgId, sessionId, current ?? [], events)));
 		};
 		pending.timer ??= window.setTimeout(flush, STREAM_FLUSH_MS);
-	}, [orgId, queryClient, sessionId, streamKey]);
-	// Before the poll's first page there is nothing to resume from, and the
-	// poll loads the history: the stream waits for it.
+	}, [awaitsRead, orgId, queryClient, sessionId, streamKey]);
+	// Before the poll's first page there is nothing to resume from, and a kept
+	// list may be long out of date: the stream waits for the opening read.
 	const resumeAfter = useCallback(() => {
+		if (awaitsRead()) return "loading" as const;
 		const loaded = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId ?? "", sessionId]);
-		return loaded ? loaded.at(-1)?.sequence ?? 0 : "loading" as const;
-	}, [orgId, queryClient, sessionId]);
+		return loaded?.at(-1)?.sequence ?? 0;
+	}, [awaitsRead, orgId, queryClient, sessionId]);
 	const open = useCloudSessionEventStream({ baseUrl, orgId, sessionId, enabled, onEvent, resumeAfter });
 	// A reopened stream reads the chat again, so a turn that ended while it was down cannot stay running.
 	const openedFor = useRef<string>(undefined);
