@@ -25,7 +25,7 @@ import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from ".
  */
 
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type SyntheticEvent } from "react";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
 import { daemonTurnIds } from "./background-turns";
@@ -105,6 +105,41 @@ export interface ConversationWorkState {
 	controllerBusy: boolean;
 	hasRunningTurn: boolean;
 	queuedTurnCount: number;
+}
+
+const QUEUE_PRESS_GUARD_MS = 500;
+
+/** Swallows presses that begin on the boxes above the composer just after the switch bar left and they dropped into its place. */
+function useQueuePressGuard(barShown: boolean) {
+	const guardedUntil = useRef(0);
+	const pressSwallowed = useRef(false);
+	useLayoutEffect(() => {
+		if (!barShown) return;
+		guardedUntil.current = 0;
+		return () => { guardedUntil.current = performance.now() + QUEUE_PRESS_GUARD_MS; };
+	}, [barShown]);
+	return useMemo(() => {
+		const swallow = (event: SyntheticEvent) => {
+			event.preventDefault();
+			event.stopPropagation();
+		};
+		// Keyboard and screen reader activations send no pointerdown, so they are never held back.
+		const swallowRestOfPress = (event: SyntheticEvent) => {
+			if (pressSwallowed.current) swallow(event);
+		};
+		return {
+			onPointerDownCapture: (event: SyntheticEvent) => {
+				const stack = (event.target as Element).closest(".chat-composer-floating-stack");
+				pressSwallowed.current = event.nativeEvent.timeStamp < guardedUntil.current && event.currentTarget.contains(stack);
+				swallowRestOfPress(event);
+			},
+			onMouseDownCapture: swallowRestOfPress,
+			onClickCapture: (event: SyntheticEvent<Element, MouseEvent>) => {
+				if (event.nativeEvent.detail > 0) swallowRestOfPress(event);
+				pressSwallowed.current = false;
+			},
+		};
+	}, []);
 }
 
 /**
@@ -1094,6 +1129,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		!newWorkDisabled &&
 		(pendingSwitch || sameAgentPendingDiff),
 	);
+	const queuePressGuard = useQueuePressGuard(showPendingModelSwitchBar);
 	const handleSwitchAndContinue = useLatestCallback(() => {
 		if (!runningTurn || pendingInteractionBlocked) return;
 		if (pendingSwitch) {
@@ -1237,16 +1273,17 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			<>
 				<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
 				<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />
-				<PendingModelSwitchNotice
-					shown={showPendingModelSwitchBar}
-					activeLabel={activeModelLabel ?? (currentHarness ? agentLabel(currentHarness) : "")}
-					pendingLabel={pendingModelLabel ?? (pendingSwitch ? agentLabel(pendingSwitch.harness) : "")}
-					queuedCount={queuedTurnCount}
-					pending={commands.switchAndContinuePending}
-					blockedReason={pendingInteractionBlocked ? t("agentSwitch.pendingInteractionBlocked") : undefined}
-					onSwitchAndContinue={handleSwitchAndContinue}
-					onCancelPending={handleCancelPendingSwitch}
-				/>
+				{showPendingModelSwitchBar ? (
+					<PendingModelSwitchNotice
+						activeLabel={activeModelLabel ?? (currentHarness ? agentLabel(currentHarness) : "")}
+						pendingLabel={pendingModelLabel ?? (pendingSwitch ? agentLabel(pendingSwitch.harness) : "")}
+						queuedCount={queuedTurnCount}
+						pending={commands.switchAndContinuePending}
+						blockedReason={pendingInteractionBlocked ? t("agentSwitch.pendingInteractionBlocked") : undefined}
+						onSwitchAndContinue={handleSwitchAndContinue}
+						onCancelPending={handleCancelPendingSwitch}
+					/>
+				) : null}
 				{interfaceSwitch?.errorNotice ?? (commands.switchAndContinueError ? (
 					<ComposerErrorNotice
 						title={t("agentSwitch.couldNotSwitch")}
@@ -1351,7 +1388,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	return (
 		<>
 		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
-		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
+		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined} {...queuePressGuard}>
 			{refreshError && !hostUnreachable && !hostMissedCheck ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
 			{sideChatContainer ? createPortal(sideChats.panel, sideChatContainer) : onSideChatTabsChange ? sideChats.closeDialog : null}
 			{accountSwitch.dialog}

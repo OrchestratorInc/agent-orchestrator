@@ -7,7 +7,7 @@
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { ArrowRight, Brain, ChevronRight, Loader2, Settings2, TriangleAlert, Zap, type AppIcon } from "@/components/app-icons";
-import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryOptions, isRefreshingCatalog, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useAgentManagementMenu } from "../../hooks/useAgentManagementMenu";
@@ -1404,11 +1404,8 @@ export function ComposerErrorNotice(
 	);
 }
 
-const PENDING_SWITCH_HOLD_MS = 500;
-
 /** Shows the active running model vs pending next model with explicit switch-and-continue controls. */
 export function PendingModelSwitchNotice({
-	shown,
 	activeLabel,
 	pendingLabel,
 	queuedCount,
@@ -1417,7 +1414,6 @@ export function PendingModelSwitchNotice({
 	onSwitchAndContinue,
 	onCancelPending,
 }: {
-	shown: boolean;
 	activeLabel: string;
 	pendingLabel: string;
 	queuedCount: number;
@@ -1427,48 +1423,8 @@ export function PendingModelSwitchNotice({
 	onCancelPending: () => void;
 }) {
 	const { t } = useTranslation();
-	const rootRef = useRef<HTMLDivElement>(null);
-	const holdElapsed = useRef(false);
-	const [height, setHeight] = useState(0);
-	const [phase, setPhase] = useState<"hidden" | "shown" | "held">(shown ? "shown" : "hidden");
-	if (shown && phase !== "shown") setPhase("shown");
-	if (!shown && phase === "shown") setPhase("held");
-	useLayoutEffect(() => {
-		const root = rootRef.current;
-		if (phase !== "shown" || !root) return;
-		setHeight(root.offsetHeight);
-		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => setHeight(root.offsetHeight));
-		observer.observe(root);
-		return () => observer.disconnect();
-	}, [phase]);
-	useEffect(() => {
-		if (phase !== "held") return;
-		holdElapsed.current = false;
-		const timer = window.setTimeout(() => {
-			holdElapsed.current = true;
-			if (!rootRef.current?.matches(":hover")) setPhase("hidden");
-		}, PENDING_SWITCH_HOLD_MS);
-		return () => window.clearTimeout(timer);
-	}, [phase]);
-	if (phase === "hidden") return null;
-	if (phase === "held") {
-		// Keeps the bar's place so a second click cannot land on the queue that would slide into it.
-		return (
-			<div
-				ref={rootRef}
-				aria-hidden="true"
-				data-pending-model-switch-hold
-				style={{ height }}
-				onMouseLeave={() => {
-					if (holdElapsed.current) setPhase("hidden");
-				}}
-			/>
-		);
-	}
 	return (
 		<div
-			ref={rootRef}
 			role="status"
 			data-pending-model-switch
 			data-composer-notice

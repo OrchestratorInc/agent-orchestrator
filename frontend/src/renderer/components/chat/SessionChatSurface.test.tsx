@@ -1,12 +1,13 @@
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactElement, ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ComponentProps, ReactElement, ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ChatConfigOption, ChatModel, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { useUiStore } from "../../stores/ui-store";
+import { TooltipProvider } from "../ui/tooltip";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
@@ -203,10 +204,11 @@ vi.mock("../../hooks/useConversation", () => ({
 	useWorkspaceFilePaths: () => ({ paths: workspacePathsState.paths, truncated: false }),
 }));
 
+const realWorkspace = vi.hoisted(() => ({ current: undefined as typeof import("./ChatWorkspace").ChatWorkspace | undefined }));
 vi.mock("./ChatWorkspace", async () => {
 	const { useState } = await vi.importActual<typeof import("react")>("react");
 	const { TurnSettingsBar } = await vi.importActual<typeof import("./TurnSettingsBar")>("./TurnSettingsBar");
-	return {
+	const stub = {
 		CONTINUE_STOPPED_TURN_PROMPT: "Continue from where you stopped.",
 		SENT_OUTSIDE_TRANSCRIPT: sideMocks.sentOutsideTranscript,
 		continuableTurnId: (snapshot: ConversationSnapshot) => snapshot.continueTurnId ?? "",
@@ -342,6 +344,11 @@ vi.mock("./ChatWorkspace", async () => {
 				</div>
 			);
 		},
+	};
+	return {
+		...stub,
+		ChatWorkspace: (props: ComponentProps<typeof stub.ChatWorkspace> & ComponentProps<typeof import("./ChatWorkspace").ChatWorkspace>) =>
+			realWorkspace.current ? <realWorkspace.current {...props} /> : <stub.ChatWorkspace {...props} />,
 	};
 });
 
@@ -2899,5 +2906,68 @@ describe("SessionChatSurface switch and continue", () => {
 		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
 		expect(screen.getByText("Answer pending approval or input first")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Switch & continue" })).toBeDisabled();
+	});
+
+	it("holds back pointer presses on the queue just after the bar goes, but no key press", async () => {
+		realWorkspace.current = (await vi.importActual<typeof import("./ChatWorkspace")>("./ChatWorkspace")).ChatWorkspace;
+		const cancelQueuedTurn = vi.fn().mockResolvedValue({});
+		Object.assign(conversationCommandState, { cancelQueuedTurn });
+		onTestFinished(() => {
+			realWorkspace.current = undefined;
+			Reflect.deleteProperty(conversationCommandState, "cancelQueuedTurn");
+		});
+		const turns = (runningModel: string): ConversationSnapshot["turns"] => [
+			{ id: "t-run", state: "running", model: runningModel, requestedAt: "2026-08-02T10:00:00Z" },
+			{ id: "q-1", state: "queued", requestedAt: "2026-08-02T10:00:01Z" },
+			{ id: "q-2", state: "queued", requestedAt: "2026-08-02T10:00:02Z" },
+		];
+		conversationState.models = [
+			{ id: "gpt-5.3", displayName: "GPT-5.3", default: true, efforts: ["medium"] },
+			{ id: "gpt-5.4", displayName: "GPT-5.4", default: false, efforts: ["high"] },
+		];
+		const base = {
+			...snapshotFor(session.id),
+			controller: { state: "busy" as const },
+			settings: { model: "gpt-5.4", approvalMode: "auto" as const },
+			capabilities: ["queue", "queue_edit", "cancel_queued", "steer"],
+			items: ["q-1", "q-2"].map((turnId, index): ConversationMessage => ({
+				kind: "message", id: `m-${turnId}`, role: "user", origin: "human", text: `Message ${turnId}`, sequence: index + 1,
+				revision: 1, turnId, createdAt: "2026-08-02T10:00:01Z", streaming: false,
+			})),
+		};
+		conversationState.snapshot = { ...base, turns: turns("gpt-5.3") };
+		const client = new QueryClient();
+		const surface = (shown: WorkspaceSession) => <Wrapper client={client}><TooltipProvider><SessionChatSurface session={shown} /></TooltipProvider></Wrapper>;
+		const view = render(surface(session));
+		const barButton = () => screen.queryByRole("button", { name: "Switch & continue" });
+		const show = (runningModel: string) => {
+			conversationState.snapshot = { ...base, turns: turns(runningModel) };
+			view.rerender(surface({ ...session }));
+		};
+		const lastDelete = () => screen.getAllByRole("button", { name: "Delete queued message" }).at(-1)!;
+		const press = async (element: Element) => {
+			await act(async () => {
+				// jsdom stamps events with Date.now(); browsers use the performance.now() clock.
+				fireEvent(element, Object.defineProperty(createEvent.pointerDown(element, { button: 0 }), "timeStamp", { value: performance.now() }));
+				fireEvent.click(element, { detail: 1 });
+			});
+		};
+
+		expect(barButton()).toBeInTheDocument();
+		show("gpt-5.4");
+		expect(barButton()).toBeNull();
+		await press(lastDelete());
+		expect(cancelQueuedTurn).not.toHaveBeenCalled();
+		await act(async () => { fireEvent.click(lastDelete(), { detail: 0 }); });
+		expect(cancelQueuedTurn.mock.calls).toEqual([["q-2"]]);
+
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+		await press(lastDelete());
+		expect(cancelQueuedTurn).toHaveBeenCalledTimes(2);
+		expect(cancelQueuedTurn).toHaveBeenLastCalledWith("q-2");
+
+		show("gpt-5.3");
+		await press(lastDelete());
+		expect(cancelQueuedTurn).toHaveBeenCalledTimes(3);
 	});
 });
