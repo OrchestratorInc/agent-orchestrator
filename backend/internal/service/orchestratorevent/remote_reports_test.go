@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -391,12 +392,12 @@ func TestUnlinkingForgetsWhatWaited(t *testing.T) {
 	}
 }
 
+var wakeKeys = regexp.MustCompile(`wk_[0-9a-f]+`)
+
 func TestAnUnlinkedProjectsWakesDoNotChange(t *testing.T) {
 	for _, mode := range []domain.OrchestratorMode{domain.OrchestratorModeV2, domain.OrchestratorModeV1} {
 		run := func(r *outcomeRig) []submission {
 			r.mode = mode
-			key := 0
-			r.o.d.NewKey = func() string { key++; return fmt.Sprintf("wk_%d", key) }
 			r.h.mode = func(context.Context) domain.OrchestratorMode { return r.mode }
 			a, b := r.session(domain.KindWorker), r.session(domain.KindWorker)
 			r.report(a, domain.ReportBlocked, "Which region?")
@@ -406,7 +407,9 @@ func TestAnUnlinkedProjectsWakesDoNotChange(t *testing.T) {
 			r.now = r.now.Add(time.Hour)
 			r.settle(r.h)
 			for i := range r.delivery.sent {
+				// Both keys come from the reports' random ids.
 				r.delivery.sent[i].key = ""
+				r.delivery.sent[i].message = wakeKeys.ReplaceAllString(r.delivery.sent[i].message, "wk_")
 			}
 			return r.delivery.sent
 		}

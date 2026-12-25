@@ -1088,3 +1088,105 @@ func TestSubagentResultsSayHowToAnswerInV2Only(t *testing.T) {
 		}
 	}
 }
+
+// A wake whose first send reached the orchestrator but reported failure is sent
+// again under the same delivery id, so it keeps the wake key it was sent with.
+func TestARetriedWakeKeepsItsWakeKey(t *testing.T) {
+	r := newOutcomeRig(t)
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportStuck, "migration fails")
+	r.delivery.failNext = errors.New("prompt submission was not observed")
+	for i := 0; i < 10 && len(r.delivery.sent) < 2; i++ {
+		r.now = r.now.Add(10 * time.Minute)
+		_ = r.h.Tick(r.ctx)
+		_, _ = r.coordinator.RunDue(r.ctx)
+	}
+	if len(r.delivery.sent) != 2 {
+		t.Fatalf("submissions = %+v, want the failed wake and its retry", r.delivery.sent)
+	}
+	first, retry := r.delivery.sent[0], r.delivery.sent[1]
+	wakeKey := func(text string) string {
+		_, rest, _ := strings.Cut(text, "Wake key: ")
+		key, _, _ := strings.Cut(rest, "\n")
+		return key
+	}
+	if retry.key != first.key || wakeKey(first.message) == "" || wakeKey(retry.message) != wakeKey(first.message) {
+		t.Fatalf("retry changed the wake: %q %q vs %q %q", first.key, wakeKey(first.message), retry.key, wakeKey(retry.message))
+	}
+}
+
+// A wake delivered before the daemon restarts still reaches the user with the
+// orchestrator's reply once its turn ends after the restart.
+func TestAnOpenWakeOutlivesARestart(t *testing.T) {
+	r := newOutcomeRig(t)
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportStuck, "migration fails")
+	for i := 0; i < 10 && len(r.delivery.sent) == 0; i++ {
+		r.now = r.now.Add(10 * time.Minute)
+		_ = r.h.Tick(r.ctx)
+		_, _ = r.coordinator.RunDue(r.ctx)
+	}
+	if len(r.delivery.sent) != 1 {
+		t.Fatalf("wakes = %+v, want one", r.delivery.sent)
+	}
+	r.o = NewOutcomes(r.o.d)
+	r.endWakeTurn("The migration needs a new index; I asked the worker to add it.")
+	if len(r.notes) != 1 || r.notes[0].Text != "The migration needs a new index; I asked the worker to add it." {
+		t.Fatalf("tells after a restart = %+v, want the reply", r.notes)
+	}
+	r.o = NewOutcomes(r.o.d)
+	r.endWakeTurn("again")
+	if len(r.notes) != 1 {
+		t.Fatalf("an ended wake was told again after another restart: %+v", r.notes)
+	}
+}
+
+// After a restart a reopened wake still owns its turn's digest reply, so the reply reaching TurnReplied after the wake
+// ended is not digested a second time.
+func TestARestoredWakeKeepsItsTurnsDigestReply(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.setDigest(true)
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportStuck, "migration fails")
+	for i := 0; i < 10 && len(r.delivery.sent) == 0; i++ {
+		r.now = r.now.Add(10 * time.Minute)
+		_ = r.h.Tick(r.ctx)
+		_, _ = r.coordinator.RunDue(r.ctx)
+	}
+	if len(r.delivery.sent) != 1 {
+		t.Fatalf("wakes = %+v, want one", r.delivery.sent)
+	}
+	r.o = NewOutcomes(r.o.d)
+	const reply = "[digest] The worker is adding the index."
+	r.endWakeTurn(reply)
+	orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.o.TurnReplied(r.ctx, orchestrator, "turn-1", reply, false)
+	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "The worker is adding the index." {
+		t.Fatalf("pending digest = %v, want the reply once", got)
+	}
+}
+
+func TestAReportReroutedFromAnExitedParentIsATrackedWake(t *testing.T) {
+	r := newOutcomeRig(t)
+	lead := r.childWorker(r.orchestratorID())
+	kid := r.childWorker(lead)
+	r.setActivity(lead, domain.ActivityExited)
+	report := r.report(kid, domain.ReportDone, "PR merged")
+	if report.TargetSessionID != lead {
+		t.Fatalf("report target = %q, want the lead", report.TargetSessionID)
+	}
+	r.afterGather()
+	r.runDue()
+	if len(r.delivery.sent) != 1 || r.delivery.sent[0].target != string(r.orchestratorID()) {
+		t.Fatalf("submissions = %+v", r.delivery.sent)
+	}
+	if msg := r.delivery.sent[0].message; !strings.Contains(msg, "Wake key: ") || !strings.Contains(msg, "PR merged") {
+		t.Fatalf("rerouted report:\n%s", msg)
+	}
+	if !r.o.OpenWakeReports()[report.ID] {
+		t.Fatalf("open wakes = %+v, want the rerouted report", r.o.OpenWakeReports())
+	}
+}

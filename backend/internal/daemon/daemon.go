@@ -1110,7 +1110,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	reportCoordinator := reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
 		Store:    store,
-		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
+		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store, delivered: chatSvc},
 		Held:     orchestratorevent.PausedCheck(store, settingsSvc.OrchestratorMode),
 		ArtifactDir: func(id domain.SessionID) string {
 			return sessionartifacts.Dir(cfg.DataDir, id)
@@ -1150,6 +1150,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	followUpSvc := orchestratorevent.NewFollowUps(store, settingsSvc.OrchestratorMode, func(ctx context.Context, id domain.SessionID, message string) error {
 		return sessionSvc.Send(ctx, id, message, nil)
 	}, nil)
+	followUpSvc.SetSerialize(reportCoordinator.Exclusive)
 	chatSvc.SetReportCoordinator(reportCoordinator)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
 	subagentSessions, ok := sessMgr.(subagentsvc.Sessions)
@@ -2397,6 +2398,9 @@ type reportSemanticDelivery struct {
 	store    interface {
 		GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	}
+	delivered interface {
+		DeliveredTurnID(context.Context, domain.SessionID, string) (string, bool, error)
+	}
 }
 
 func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID, message, idempotencyKey string) (string, error) {
@@ -2404,6 +2408,12 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 		return "", reportsvc.ErrReportDeliveryModeUnsupported
 	}
 	turnID, err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
+	if errors.Is(err, domain.ErrClientMessageConflict) && d.delivered != nil {
+		// An earlier attempt already delivered this id; only its wake text was newer.
+		if delivered, found, lookupErr := d.delivered.DeliveredTurnID(ctx, id, idempotencyKey); lookupErr == nil && found {
+			return delivered, nil
+		}
+	}
 	if errors.Is(err, sessionmanager.ErrComposerBusy) {
 		return "", errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 	}

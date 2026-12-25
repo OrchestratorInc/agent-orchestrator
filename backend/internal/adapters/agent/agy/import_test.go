@@ -152,7 +152,7 @@ func TestPrepareImportedSessionRemapsOnlyPrivateCopyAndReusesIt(t *testing.T) {
 	}
 	p := New()
 	p.importVersion = func(context.Context) (string, error) { return supportedImportVersion, nil }
-	r := ports.ImportedSessionRelocation{NativeSessionID: importTestID, ConfigDir: root, TranscriptPath: path, SourceCWD: cwd, LaunchCWD: launch, Chat: true, SourceFingerprint: fingerprint, DataDir: t.TempDir()}
+	r := ports.ImportedSessionRelocation{NativeSessionID: importTestID, ConfigDir: root, TranscriptPath: path, SourceCWD: cwd, LaunchCWD: launch, Chat: true, SourceFingerprint: fingerprint, DataDir: t.TempDir(), SessionID: "first-import"}
 	ref, err := p.PrepareImportedSession(ctx, r)
 	if err != nil {
 		t.Fatal(err)
@@ -175,6 +175,15 @@ func TestPrepareImportedSessionRemapsOnlyPrivateCopyAndReusesIt(t *testing.T) {
 	}
 	if after, err := ImportFingerprint(ctx, root, path); err != nil || after != fingerprint {
 		t.Fatalf("source changed: %v", err)
+	}
+	other := r
+	other.SessionID = "later-import"
+	fresh, err := p.PrepareImportedSession(ctx, other)
+	if err != nil || fresh.ConfigDir == ref.ConfigDir {
+		t.Fatalf("a later import reused %s: %+v, %v", ref.ConfigDir, fresh, err)
+	}
+	if copied, err := ReadImportArchive(ctx, fresh.ConfigDir, fresh.TranscriptPath); err != nil || len(copied.Messages) != 2 {
+		t.Fatalf("later import copy = %+v, %v", copied, err)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)

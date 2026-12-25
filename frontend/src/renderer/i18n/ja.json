@@ -3674,8 +3674,6 @@
 	"settings.legacySidebarSaveFailed": "サイドバーのレイアウトを保存できませんでした。アプリの再起動時に元に戻る場合があります。",
 	"settings.pointerCursor": "ポインターカーソル",
 	"settings.pointerCursorHint": "ボタン、タブ、行の上でデスクトップの矢印ではなく指差しカーソルを表示します。",
-	"settings.prView": "PR ビュー",
-	"settings.prViewHint": "プルリクエストを専用のタブで開き、説明、コメント、チェック、スタックを表示します。",
 	"settings.notificationsRevamp": "通知の刷新",
 	"settings.notificationsRevampHint": "試験運用中。刷新された通知を試す：サイドバー下部のベルとシンプルな行、通知が届いたときのアプリ内ポップアップ、セッションを開くと既読になる通知。",
 	"settings.projectInstructions": "プロジェクトの指示",
