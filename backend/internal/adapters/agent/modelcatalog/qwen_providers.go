@@ -192,6 +192,8 @@ func qwenSelectedModel(workingDir string, env map[string]string) (provider, mode
 	}
 	responses := strings.EqualFold(lookup("OPENAI_WIRE_API"), "responses")
 	switch {
+	case lookup("QWEN_OAUTH") != "":
+		return "qwen-oauth", ""
 	case openAI != "" && lookup("OPENAI_API_KEY") != "" && (responses || lookup("OPENAI_BASE_URL") != ""):
 		return "openai", openAI
 	case gemini != "" && lookup("GEMINI_API_KEY") != "":
