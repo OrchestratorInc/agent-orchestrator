@@ -174,12 +174,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 
 const APPROVAL_READ_TIMEOUT_MS = 15_000;
 
-/**
- * Whether agents may approve pull requests. Saved alone, so a refusal never
- * holds back another edit, and kept apart from the cached project, which any
- * other save's late answer can put back to an older one. After a save with no
- * clear answer it shows on until the server says otherwise.
- */
+// Cached apart from the project, which a late answer to another save can put back to an older one.
 function PullRequestApprovalSwitch({ project, locked }: { project: CloudCpProject; locked: boolean }) {
 	const { t } = useTranslation();
 	const { client, baseUrl } = useCloudCp();
