@@ -13,7 +13,7 @@ import (
 // Scans are the scans of `ao scan`, in the order its help lists them.
 //
 // To add one: write it in a file of its own, add it here, and add recorded cases under findingstest/scans.
-var Scans = []Scan{prsScan, ciScan}
+var Scans = []Scan{prsScan, ciScan, depsScan}
 
 // maxScanFindings is the most findings one scan reports.
 const maxScanFindings = 200
@@ -28,7 +28,7 @@ type Scan struct {
 	// turns into a Gap.
 	MaxRequests int
 	// Run only reads. What it could not read is a Gap in the result. An error means the scan says nothing about the
-	// project, so nothing is recorded: return ErrSignedOut and ErrRateLimited, which no gap can stand for.
+	// project, so nothing is recorded: return ErrSignedOut always, and ErrRateLimited unless gaps say what was not read.
 	Run func(ctx context.Context, env Env) (Result, error)
 }
 
@@ -46,6 +46,8 @@ type Env struct {
 	Now    time.Time
 	// Wait pauses for d, or until ctx ends. Nil waits for real.
 	Wait func(ctx context.Context, d time.Duration) error
+	// requestsLeft is how many requests the scan can still make.
+	requestsLeft func() int
 }
 
 // Person returns the GitHub login of the person whose work the scan is about, or "" when only AO's App can read.
@@ -139,7 +141,8 @@ func RunScan(ctx context.Context, name string, env Env) (ScanReport, error) {
 
 func (s Scan) run(ctx context.Context, env Env) (ScanReport, error) {
 	env.Now = stamp(env.Now)
-	env.GitHub = &limitedGitHub{next: env.GitHub, left: s.MaxRequests}
+	limited := &limitedGitHub{next: env.GitHub, left: s.MaxRequests}
+	env.GitHub, env.requestsLeft = limited, limited.requestsLeft
 	if env.Wait == nil {
 		env.Wait = wait
 	}
@@ -198,18 +201,13 @@ func (r *ScanReport) SetRecorded(recorded Recorded) {
 
 func scanError(ctx context.Context, env Env, err error) error {
 	var own *Error
-	var limited *RateLimitedError
 	switch {
 	case ctx.Err() != nil:
 		return &Error{Status: http.StatusServiceUnavailable, Code: "SCAN_TIMED_OUT", Message: "The scan took too long and was stopped. Nothing was recorded", Err: err}
 	case errors.As(err, &own):
 		return err
 	case errors.Is(err, ErrRateLimited):
-		until := ""
-		if errors.As(err, &limited) && !limited.ResetAt.IsZero() {
-			until = " until " + limited.ResetAt.UTC().Format("15:04 MST")
-		}
-		return &Error{Status: http.StatusTooManyRequests, Code: "GITHUB_RATE_LIMITED", Message: "GitHub allows no more reads" + until + ". Nothing was scanned or recorded", Err: err}
+		return &Error{Status: http.StatusTooManyRequests, Code: "GITHUB_RATE_LIMITED", Message: rateLimitText(err) + ". Nothing was scanned or recorded", Err: err}
 	case errors.Is(err, ErrSignedOut):
 		return &Error{Status: http.StatusServiceUnavailable, Code: "GITHUB_SIGNED_OUT", Message: strings.TrimSpace("There is no working GitHub sign-in to read with. Nothing was scanned or recorded. " + env.SignIn), Err: err}
 	}
@@ -225,4 +223,12 @@ func wait(ctx context.Context, d time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
+}
+
+func rateLimitText(err error) string {
+	var limited *RateLimitedError
+	if errors.As(err, &limited) && !limited.ResetAt.IsZero() {
+		return "GitHub allows no more reads until " + limited.ResetAt.UTC().Format("15:04 MST")
+	}
+	return "GitHub allows no more reads"
 }

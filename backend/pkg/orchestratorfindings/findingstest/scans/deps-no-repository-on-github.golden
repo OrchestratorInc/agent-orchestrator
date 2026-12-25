@@ -1,0 +1,21 @@
+0 findings in lab.
+This list is NOT complete:
+  - lab is not on GitHub, so its dependencies were not checked.
+
+== json
+{
+  "scan": "deps",
+  "at": "2026-03-02T09:00:00Z",
+  "repos": [
+    "lab"
+  ],
+  "skipped": [],
+  "findings": [],
+  "complete": false,
+  "gaps": [
+    {
+      "keyPrefix": "lab#",
+      "why": "lab is not on GitHub, so its dependencies were not checked."
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,5 +100,25 @@ func TestScanReaderReads(t *testing.T) {
 	}
 	if got := len(fake.calls()); got != 4 {
 		t.Fatalf("%d requests reached GitHub", got)
+	}
+}
+
+func TestScanReaderRefusesAHugeAnswer(t *testing.T) {
+	fake := newFakeGH(t)
+	size := maxScanAnswer
+	answer := func(w http.ResponseWriter, _ *http.Request) {
+		const body = `{"data":{}}`
+		_, _ = io.WriteString(w, body+strings.Repeat(" ", size-len(body)))
+	}
+	fake.on(http.MethodGet, "/repos/acme/web/dependency-graph/sbom", answer)
+	fake.on(http.MethodPost, "/graphql", answer)
+	r := newTestScanReader(t, fake, StaticTokenSource("t"))
+	for _, want := range []error{nil, orchestratorfindings.ErrTooLarge} {
+		_, getErr := r.Get(t.Context(), "/repos/acme/web/dependency-graph/sbom", nil, &struct{}{})
+		queryErr := r.Query(t.Context(), "acme", "query { a }", nil, &struct{}{})
+		if !errors.Is(getErr, want) || !errors.Is(queryErr, want) {
+			t.Errorf("%d bytes: get %v, query %v, want %v", size, getErr, queryErr, want)
+		}
+		size++
 	}
 }

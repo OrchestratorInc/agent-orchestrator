@@ -1,0 +1,183 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 4,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "2.0.1",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "unzip"
+          },
+          "vulnerableVersionRange": "<= 2.0.1",
+          "firstPatchedVersion": null
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-dddd-0000-0001",
+          "summary": "unzip problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "unzip"
+             },
+             "vulnerableVersionRange": "<= 2.0.1",
+             "firstPatchedVersion": null
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "requirements.txt",
+         "vulnerableRequirements": "= 2.2.2",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "PIP",
+           "name": "tensors"
+          },
+          "vulnerableVersionRange": "< 2.6.0",
+          "firstPatchedVersion": {
+           "identifier": "2.6.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-dddd-0000-0002",
+          "summary": "tensors problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "PIP",
+              "name": "tensors"
+             },
+             "vulnerableVersionRange": "< 2.6.0",
+             "firstPatchedVersion": {
+              "identifier": "2.6.0"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "requirements.txt",
+         "vulnerableRequirements": "= 2.2.2",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "PIP",
+           "name": "tensors"
+          },
+          "vulnerableVersionRange": "<= 2.9.0",
+          "firstPatchedVersion": null
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-dddd-0000-0003",
+          "summary": "tensors problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "PIP",
+              "name": "tensors"
+             },
+             "vulnerableVersionRange": "<= 2.9.0",
+             "firstPatchedVersion": null
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "LOW",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "old-one"
+          },
+          "vulnerableVersionRange": "<= 1.0.0",
+          "firstPatchedVersion": null
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-dddd-0000-0004",
+          "summary": "old-one problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "old-one"
+             },
+             "vulnerableVersionRange": "<= 1.0.0",
+             "firstPatchedVersion": null
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ ]
+}

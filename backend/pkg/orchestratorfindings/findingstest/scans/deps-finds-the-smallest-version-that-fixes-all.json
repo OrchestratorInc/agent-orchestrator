@@ -1,0 +1,455 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 10,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "9.0.9",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "matcher"
+          },
+          "vulnerableVersionRange": ">= 7.4.0, <= 11.0.7",
+          "firstPatchedVersion": {
+           "identifier": "11.0.8"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-cccc-0000-0001",
+          "summary": "matcher problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "matcher"
+             },
+             "vulnerableVersionRange": ">= 7.4.0, <= 11.0.7",
+             "firstPatchedVersion": {
+              "identifier": "11.0.8"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "11.0.5",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "matcher"
+          },
+          "vulnerableVersionRange": ">= 11.0.0, <= 11.0.6",
+          "firstPatchedVersion": {
+           "identifier": "11.0.7"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-cccc-0000-0002",
+          "summary": "matcher problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "matcher"
+             },
+             "vulnerableVersionRange": ">= 11.0.0, <= 11.0.6",
+             "firstPatchedVersion": {
+              "identifier": "11.0.7"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "6.2.1",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "parser"
+          },
+          "vulnerableVersionRange": "< 8.0.0",
+          "firstPatchedVersion": {
+           "identifier": "8.0.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-cccc-0000-0003",
+          "summary": "parser problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "parser"
+             },
+             "vulnerableVersionRange": "< 8.0.0",
+             "firstPatchedVersion": {
+              "identifier": "8.0.0"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "6.2.1",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "parser"
+          },
+          "vulnerableVersionRange": "< 6.3.0",
+          "firstPatchedVersion": {
+           "identifier": "6.3.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-cccc-0000-0004",
+          "summary": "parser problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "parser"
+             },
+             "vulnerableVersionRange": "< 6.3.0",
+             "firstPatchedVersion": {
+              "identifier": "6.3.0"
+             }
+            },
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "parser"
+             },
+             "vulnerableVersionRange": ">= 8.0.0, < 8.0.2",
+             "firstPatchedVersion": {
+              "identifier": "8.0.2"
+             }
+            },
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "other"
+             },
+             "vulnerableVersionRange": ">= 8.0.0, < 99.0.0",
+             "firstPatchedVersion": {
+              "identifier": "99.0.0"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.1.15",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "brace"
+          },
+          "vulnerableVersionRange": "< 1.1.21",
+          "firstPatchedVersion": {
+           "identifier": "1.1.21"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-cccc-0000-0005",
+          "summary": "brace problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "brace"
+             },
+             "vulnerableVersionRange": "< 1.1.21",
+             "firstPatchedVersion": {
+              "identifier": "1.1.21"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "2.1.1",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "brace"
+          },
+          "vulnerableVersionRange": ">= 2.0.0, < 2.1.7",
+          "firstPatchedVersion": {
+           "identifier": "2.1.7"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-cccc-0000-0005",
+          "summary": "brace problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "brace"
+             },
+             "vulnerableVersionRange": ">= 2.0.0, < 2.1.7",
+             "firstPatchedVersion": {
+              "identifier": "2.1.7"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "2.1.1",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "brace"
+          },
+          "vulnerableVersionRange": ">= 2.0.0, < 2.1.2",
+          "firstPatchedVersion": {
+           "identifier": "2.1.2"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-cccc-0000-0006",
+          "summary": "brace problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "brace"
+             },
+             "vulnerableVersionRange": ">= 2.0.0, < 2.1.2",
+             "firstPatchedVersion": {
+              "identifier": "2.1.2"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "pyproject.toml",
+         "vulnerableRequirements": ">= 2.0, < 3",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "UNKNOWN",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "PIP",
+           "name": "flask"
+          },
+          "vulnerableVersionRange": "< 2.2.5",
+          "firstPatchedVersion": {
+           "identifier": "2.2.5"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-cccc-0000-0007",
+          "summary": "flask problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "PIP",
+              "name": "flask"
+             },
+             "vulnerableVersionRange": "< 2.2.5",
+             "firstPatchedVersion": {
+              "identifier": "2.2.5"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "pyproject.toml",
+         "vulnerableRequirements": ">= 2.0, < 3",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "UNKNOWN",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "PIP",
+           "name": "flask"
+          },
+          "vulnerableVersionRange": ">= 2.2.0rc1, < 2.3.2",
+          "firstPatchedVersion": {
+           "identifier": "2.3.2"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-cccc-0000-0008",
+          "summary": "flask problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "PIP",
+              "name": "flask"
+             },
+             "vulnerableVersionRange": ">= 2.2.0rc1, < 2.3.2",
+             "firstPatchedVersion": {
+              "identifier": "2.3.2"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "go.mod",
+         "vulnerableRequirements": "= v5.1.0",
+         "dependencyScope": null,
+         "dependencyRelationship": "INCONCLUSIVE",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "GO",
+           "name": "router"
+          },
+          "vulnerableVersionRange": "< 5.2.2",
+          "firstPatchedVersion": {
+           "identifier": "5.2.2"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-cccc-0000-0009",
+          "summary": "router problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "GO",
+              "name": "router"
+             },
+             "vulnerableVersionRange": "< 5.2.2",
+             "firstPatchedVersion": {
+              "identifier": "5.2.2"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ ]
+}

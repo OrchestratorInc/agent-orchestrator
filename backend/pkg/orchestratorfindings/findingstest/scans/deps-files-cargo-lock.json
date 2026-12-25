@@ -1,0 +1,105 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "Cargo.lock",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d3fc52beaafc10baf421f1a6774b66b54b95ef06",
+      "size": 266
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/d3fc52beaafc10baf421f1a6774b66b54b95ef06",
+   "status": 200,
+   "body": {
+    "sha": "d3fc52beaafc10baf421f1a6774b66b54b95ef06",
+    "size": 266,
+    "encoding": "base64",
+    "content": "IyBUaGlzIGZpbGUgaXMgYXV0b21hdGljYWxseSBAZ2VuZXJhdGVkIGJ5IENh\ncmdvLgp2ZXJzaW9uID0gMwoKW1twYWNrYWdlXV0KbmFtZSA9ICJ3ZWIiCnZl\ncnNpb24gPSAiMC4xLjAiCmRlcGVuZGVuY2llcyA9IFsKICJwYXJzZXIiLApd\nCgpbW3BhY2thZ2VdXQpuYW1lID0gInBhcnNlciIKdmVyc2lvbiA9ICIxLjEu\nMCIKc291cmNlID0gInJlZ2lzdHJ5K2h0dHBzOi8vZ2l0aHViLmNvbS9ydXN0\nLWxhbmcvY3JhdGVzLmlvLWluZGV4IgpjaGVja3N1bSA9ICJhYWFhIgo=\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: RUST, package: \"parser\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "RUST",
+         "name": "parser"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

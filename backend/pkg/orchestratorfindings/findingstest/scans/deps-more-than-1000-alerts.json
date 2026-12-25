@@ -1,0 +1,642 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 5321,
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "c1"
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "package-0"
+          },
+          "vulnerableVersionRange": "< 2.0.0",
+          "firstPatchedVersion": {
+           "identifier": "2.0.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-eeee-0000-0000",
+          "summary": "package-0 problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "package-0"
+             },
+             "vulnerableVersionRange": "< 2.0.0",
+             "firstPatchedVersion": {
+              "identifier": "2.0.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "\"after\":\"c1\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 5321,
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "c2"
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "package-1"
+          },
+          "vulnerableVersionRange": "< 2.0.0",
+          "firstPatchedVersion": {
+           "identifier": "2.0.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-eeee-0000-0001",
+          "summary": "package-1 problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "package-1"
+             },
+             "vulnerableVersionRange": "< 2.0.0",
+             "firstPatchedVersion": {
+              "identifier": "2.0.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "\"after\":\"c2\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 5321,
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "c3"
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "package-2"
+          },
+          "vulnerableVersionRange": "< 2.0.0",
+          "firstPatchedVersion": {
+           "identifier": "2.0.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-eeee-0000-0002",
+          "summary": "package-2 problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "package-2"
+             },
+             "vulnerableVersionRange": "< 2.0.0",
+             "firstPatchedVersion": {
+              "identifier": "2.0.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "\"after\":\"c3\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 5321,
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "c4"
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "package-3"
+          },
+          "vulnerableVersionRange": "< 2.0.0",
+          "firstPatchedVersion": {
+           "identifier": "2.0.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-eeee-0000-0003",
+          "summary": "package-3 problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "package-3"
+             },
+             "vulnerableVersionRange": "< 2.0.0",
+             "firstPatchedVersion": {
+              "identifier": "2.0.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "\"after\":\"c4\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 5321,
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "c5"
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "package-4"
+          },
+          "vulnerableVersionRange": "< 2.0.0",
+          "firstPatchedVersion": {
+           "identifier": "2.0.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-eeee-0000-0004",
+          "summary": "package-4 problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "package-4"
+             },
+             "vulnerableVersionRange": "< 2.0.0",
+             "firstPatchedVersion": {
+              "identifier": "2.0.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "\"after\":\"c5\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 5321,
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "c6"
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "package-5"
+          },
+          "vulnerableVersionRange": "< 2.0.0",
+          "firstPatchedVersion": {
+           "identifier": "2.0.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-eeee-0000-0005",
+          "summary": "package-5 problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "package-5"
+             },
+             "vulnerableVersionRange": "< 2.0.0",
+             "firstPatchedVersion": {
+              "identifier": "2.0.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "\"after\":\"c6\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 5321,
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "c7"
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "package-6"
+          },
+          "vulnerableVersionRange": "< 2.0.0",
+          "firstPatchedVersion": {
+           "identifier": "2.0.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-eeee-0000-0006",
+          "summary": "package-6 problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "package-6"
+             },
+             "vulnerableVersionRange": "< 2.0.0",
+             "firstPatchedVersion": {
+              "identifier": "2.0.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "\"after\":\"c7\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 5321,
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "c8"
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "package-7"
+          },
+          "vulnerableVersionRange": "< 2.0.0",
+          "firstPatchedVersion": {
+           "identifier": "2.0.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-eeee-0000-0007",
+          "summary": "package-7 problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "package-7"
+             },
+             "vulnerableVersionRange": "< 2.0.0",
+             "firstPatchedVersion": {
+              "identifier": "2.0.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "\"after\":\"c8\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 5321,
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "c9"
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "package-8"
+          },
+          "vulnerableVersionRange": "< 2.0.0",
+          "firstPatchedVersion": {
+           "identifier": "2.0.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-eeee-0000-0008",
+          "summary": "package-8 problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "package-8"
+             },
+             "vulnerableVersionRange": "< 2.0.0",
+             "firstPatchedVersion": {
+              "identifier": "2.0.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "\"after\":\"c9\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 5321,
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "c10"
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "package-9"
+          },
+          "vulnerableVersionRange": "< 2.0.0",
+          "firstPatchedVersion": {
+           "identifier": "2.0.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-eeee-0000-0009",
+          "summary": "package-9 problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "package-9"
+             },
+             "vulnerableVersionRange": "< 2.0.0",
+             "firstPatchedVersion": {
+              "identifier": "2.0.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ ]
+}

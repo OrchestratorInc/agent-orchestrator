@@ -1,0 +1,606 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": null
+     }
+    },
+    "errors": [
+     {
+      "type": "FORBIDDEN",
+      "path": [
+       "r",
+       "vulnerabilityAlerts"
+      ],
+      "message": "Resource not accessible by integration"
+     }
+    ]
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 200,
+   "body": {
+    "sbom": {
+     "SPDXID": "SPDXRef-DOCUMENT",
+     "packages": [
+      {
+       "name": "@acme/parser",
+       "SPDXID": "SPDXRef-0",
+       "versionInfo": "6.2.1",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/@acme/parser@6.2.1"
+        }
+       ]
+      },
+      {
+       "name": "@acme/parser",
+       "SPDXID": "SPDXRef-1",
+       "versionInfo": "9.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/@acme/parser@9.0.0"
+        }
+       ]
+      },
+      {
+       "name": "shell-quote",
+       "SPDXID": "SPDXRef-2",
+       "versionInfo": "1.8.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/shell-quote@1.8.0"
+        }
+       ]
+      },
+      {
+       "name": "leftpad",
+       "SPDXID": "SPDXRef-3",
+       "versionInfo": "1.3.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/leftpad@1.3.0"
+        }
+       ]
+      },
+      {
+       "name": "Matcher",
+       "SPDXID": "SPDXRef-4",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/Matcher@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "pillow",
+       "SPDXID": "SPDXRef-5",
+       "versionInfo": "8.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:pypi/pillow@8.0.0"
+        }
+       ]
+      },
+      {
+       "name": "flask-app-builder",
+       "SPDXID": "SPDXRef-6",
+       "versionInfo": "4.0.0rc1",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:pypi/flask-app-builder@4.0.0rc1"
+        }
+       ]
+      },
+      {
+       "name": "github.com/acme/router",
+       "SPDXID": "SPDXRef-7",
+       "versionInfo": "v1.4.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:golang/github.com/acme/router@v1.4.0"
+        }
+       ]
+      },
+      {
+       "name": "github.com/acme/pseudo",
+       "SPDXID": "SPDXRef-8",
+       "versionInfo": "v0.0.0-20230101000000-abcdef123456",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:golang/github.com/acme/pseudo@v0.0.0-20230101000000-abcdef123456"
+        }
+       ]
+      },
+      {
+       "name": "stolen-name",
+       "SPDXID": "SPDXRef-9",
+       "versionInfo": "2.0.1",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/stolen-name@2.0.1"
+        }
+       ]
+      },
+      {
+       "name": "com.github.acme/web",
+       "SPDXID": "SPDXRef-root",
+       "versionInfo": "main",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:github/acme/web@main"
+        }
+       ]
+      }
+     ],
+     "relationships": [
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-0",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-0",
+       "relatedSpdxElement": "SPDXRef-1",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-0",
+       "relatedSpdxElement": "SPDXRef-2",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-3",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-4",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-5",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-6",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-7",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-0",
+       "relatedSpdxElement": "SPDXRef-8",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-0",
+       "relatedSpdxElement": "SPDXRef-9",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-DOCUMENT",
+       "relatedSpdxElement": "SPDXRef-root",
+       "relationshipType": "DESCRIBES"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "a4: securityVulnerabilities(ecosystem: PIP, package: \"flask-app-builder\"",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "@acme/parser"
+        },
+        "vulnerableVersionRange": "< 6.3.0",
+        "firstPatchedVersion": {
+         "identifier": "6.3.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0001",
+         "summary": "@acme/parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       },
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "@acme/parser"
+        },
+        "vulnerableVersionRange": "< 6.2.2",
+        "firstPatchedVersion": {
+         "identifier": "6.2.2"
+        },
+        "severity": "CRITICAL",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0002",
+         "summary": "@acme/parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       },
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "@acme/parser"
+        },
+        "vulnerableVersionRange": ">= 6.3.0, < 6.3.2",
+        "firstPatchedVersion": {
+         "identifier": "6.3.2"
+        },
+        "severity": "CRITICAL",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0003",
+         "summary": "@acme/parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       },
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "@acme/parser"
+        },
+        "vulnerableVersionRange": ">= 8.0.0, < 8.1.0",
+        "firstPatchedVersion": {
+         "identifier": "8.1.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0001",
+         "summary": "@acme/parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       },
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "@acme/parser"
+        },
+        "vulnerableVersionRange": "< 99.0.0",
+        "firstPatchedVersion": null,
+        "severity": "CRITICAL",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0004",
+         "summary": "@acme/parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": "2026-01-05T10:00:00Z",
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a2": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "matcher"
+        },
+        "vulnerableVersionRange": "< 2.0.0",
+        "firstPatchedVersion": {
+         "identifier": "2.0.0"
+        },
+        "severity": "CRITICAL",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0005",
+         "summary": "matcher problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a3": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "Pillow"
+        },
+        "vulnerableVersionRange": "< 8.1.1",
+        "firstPatchedVersion": {
+         "identifier": "8.1.1"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0006",
+         "summary": "Pillow problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       },
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "pillow"
+        },
+        "vulnerableVersionRange": "< 10.0.1",
+        "firstPatchedVersion": {
+         "identifier": "10.0.1"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0007",
+         "summary": "pillow problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a4": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a5": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "Flask_App_Builder"
+        },
+        "vulnerableVersionRange": "< 4.0.0",
+        "firstPatchedVersion": {
+         "identifier": "4.0.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0008",
+         "summary": "Flask_App_Builder problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a6": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "flask.app.builder"
+        },
+        "vulnerableVersionRange": "< 3.9",
+        "firstPatchedVersion": {
+         "identifier": "3.9"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0009",
+         "summary": "flask.app.builder problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a7": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "GO",
+         "name": "github.com/acme/router"
+        },
+        "vulnerableVersionRange": "<= 1.4.0",
+        "firstPatchedVersion": {
+         "identifier": "1.4.1"
+        },
+        "severity": "MODERATE",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0010",
+         "summary": "github.com/acme/router problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a8": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "shell-quote"
+        },
+        "vulnerableVersionRange": ">= 1.6.3, < 1.8.1",
+        "firstPatchedVersion": {
+         "identifier": "1.8.1"
+        },
+        "severity": "CRITICAL",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0011",
+         "summary": "shell-quote problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.62
+         }
+        }
+       }
+      ]
+     },
+     "a9": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "GO",
+         "name": "github.com/acme/pseudo"
+        },
+        "vulnerableVersionRange": "< 0.0.0-20240101000000-abcdef123456",
+        "firstPatchedVersion": {
+         "identifier": "0.0.0-20240101000000-abcdef123456"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0012",
+         "summary": "github.com/acme/pseudo problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a10": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "stolen-name"
+        },
+        "vulnerableVersionRange": "= 2.0.1",
+        "firstPatchedVersion": null,
+        "severity": "CRITICAL",
+        "advisory": {
+         "ghsaId": "GHSA-hhhh-0000-0013",
+         "summary": "stolen-name problem",
+         "classification": "MALWARE",
+         "withdrawnAt": null,
+         "epss": null
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,11 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "lab",
+   "gitHub": ""
+  }
+ ],
+ "answers": []
+}

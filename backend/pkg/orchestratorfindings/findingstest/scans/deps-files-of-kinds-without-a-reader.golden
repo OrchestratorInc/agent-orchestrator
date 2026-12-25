@@ -1,0 +1,37 @@
+0 findings in acme/web.
+This list is NOT complete:
+  - This scan cannot read files of these kinds: Swift, Bun, Maven, Gradle, NuGet. Those dependencies of acme/web were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/web/settings/security_analysis.
+
+== json
+{
+  "scan": "deps",
+  "at": "2026-03-02T09:00:00Z",
+  "repos": [
+    "acme/web"
+  ],
+  "skipped": [],
+  "findings": [],
+  "complete": false,
+  "gaps": [
+    {
+      "keyPrefix": "acme/web#swift:",
+      "why": "This scan cannot read files of these kinds: Swift, Bun, Maven, Gradle, NuGet. Those dependencies of acme/web were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/web/settings/security_analysis."
+    },
+    {
+      "keyPrefix": "acme/web#less-urgent",
+      "why": "This scan cannot read files of these kinds: Swift, Bun, Maven, Gradle, NuGet. Those dependencies of acme/web were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/web/settings/security_analysis."
+    },
+    {
+      "keyPrefix": "acme/web#npm:",
+      "why": "This scan cannot read files of these kinds: Swift, Bun, Maven, Gradle, NuGet. Those dependencies of acme/web were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/web/settings/security_analysis."
+    },
+    {
+      "keyPrefix": "acme/web#maven:",
+      "why": "This scan cannot read files of these kinds: Swift, Bun, Maven, Gradle, NuGet. Those dependencies of acme/web were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/web/settings/security_analysis."
+    },
+    {
+      "keyPrefix": "acme/web#nuget:",
+      "why": "This scan cannot read files of these kinds: Swift, Bun, Maven, Gradle, NuGet. Those dependencies of acme/web were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/web/settings/security_analysis."
+    }
+  ]
+}

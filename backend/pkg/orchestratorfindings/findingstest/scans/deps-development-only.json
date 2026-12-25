@@ -1,0 +1,115 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 2,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "5.4.2",
+         "dependencyScope": "DEVELOPMENT",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "bundler"
+          },
+          "vulnerableVersionRange": "< 5.4.12",
+          "firstPatchedVersion": {
+           "identifier": "5.4.12"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-bbbb-0000-0001",
+          "summary": "bundler problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "bundler"
+             },
+             "vulnerableVersionRange": "< 5.4.12",
+             "firstPatchedVersion": {
+              "identifier": "5.4.12"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "9.0.0",
+         "dependencyScope": "DEVELOPMENT",
+         "dependencyRelationship": "TRANSITIVE",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "LOW",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "linter"
+          },
+          "vulnerableVersionRange": "< 9.1.0",
+          "firstPatchedVersion": {
+           "identifier": "9.1.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-bbbb-0000-0002",
+          "summary": "linter problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "linter"
+             },
+             "vulnerableVersionRange": "< 9.1.0",
+             "firstPatchedVersion": {
+              "identifier": "9.1.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ ]
+}

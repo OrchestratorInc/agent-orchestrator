@@ -1,0 +1,247 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "api/go.mod",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3f1eeca1c32fdad57e14c7e71de8c1c8c4c30869",
+      "size": 58
+     },
+     {
+      "path": "docs/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b56373fd81fb06914a22557b0ada52a87cd4fd04",
+      "size": 160
+     },
+     {
+      "path": "package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "89fc5db2aaadcc559810dd5d6c2669b1fcdf0699",
+      "size": 89
+     },
+     {
+      "path": "packages/deep/app/yarn.lock",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "2656ba0562a26cfdd6558c2de260d125738e322e",
+      "size": 52
+     },
+     {
+      "path": "package.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7030d0b2f71b999ff89a343de08c414af32fc93a",
+      "size": 9
+     },
+     {
+      "path": "docs/package.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "963359ad966f939a4d28cfd96be226ffcfc13f2a",
+      "size": 9
+     },
+     {
+      "path": "packages/deep/app/src/package.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "32155bffc5e05b1f0b3d359f5f0a32eafcac1496",
+      "size": 9
+     },
+     {
+      "path": "node_modules/x/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "509e64e1a08e3821c10ebd7c2170ce56afdaed60",
+      "size": 9
+     },
+     {
+      "path": "vendor/y/go.mod",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d676f31392ef4ad06ef8f3246536f615571ce5bd",
+      "size": 9
+     },
+     {
+      "path": "testdata/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "675cb6f260253b26d3fe134b26a654577e72c4f1",
+      "size": 9
+     },
+     {
+      "path": "examples/one/Gemfile.lock",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "443ba510428a18c7ac3bd9564e715e588d236726",
+      "size": 9
+     },
+     {
+      "path": ".github/workflows/ci.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "899ce9c202bf7bb5480e72836c3edc773c9c4244",
+      "size": 9
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/89fc5db2aaadcc559810dd5d6c2669b1fcdf0699",
+   "status": 200,
+   "body": {
+    "sha": "89fc5db2aaadcc559810dd5d6c2669b1fcdf0699",
+    "size": 89,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjEuMCJ9fX0=\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/3f1eeca1c32fdad57e14c7e71de8c1c8c4c30869",
+   "status": 200,
+   "body": {
+    "sha": "3f1eeca1c32fdad57e14c7e71de8c1c8c4c30869",
+    "size": 58,
+    "encoding": "base64",
+    "content": "bW9kdWxlIGFjbWUKZ28gMS4yNApyZXF1aXJlIGdpdGh1Yi5jb20vYWNtZS9y\nb3V0ZXIgdjEuNC4wCg==\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/b56373fd81fb06914a22557b0ada52a87cd4fd04",
+   "status": 200,
+   "body": {
+    "sha": "b56373fd81fb06914a22557b0ada52a87cd4fd04",
+    "size": 160,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMCIsICJk\nZXYiOiB0cnVlfSwgIm5vZGVfbW9kdWxlcy9saW50ZXIiOiB7InZlcnNpb24i\nOiAiMy4wLjAiLCAiZGV2IjogdHJ1ZX19fQ==\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/2656ba0562a26cfdd6558c2de260d125738e322e",
+   "status": 200,
+   "body": {
+    "sha": "2656ba0562a26cfdd6558c2de260d125738e322e",
+    "size": 52,
+    "encoding": "base64",
+    "content": "IyB5YXJuIGxvY2tmaWxlIHYxCnBhcnNlckBeMS4wLjA6CiAgdmVyc2lvbiAi\nMS4xLjAiCg==\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: NPM, package: \"parser\", first: 100) { ...found }\na1: securityVulnerabilities(ecosystem: GO, package: \"github.com/acme/router\", first: 100) { ...found }\na2: securityVulnerabilities(ecosystem: NPM, package: \"linter\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "parser"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "GO",
+         "name": "github.com/acme/router"
+        },
+        "vulnerableVersionRange": "<= 1.4.0",
+        "firstPatchedVersion": {
+         "identifier": "1.4.1"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0002",
+         "summary": "github.com/acme/router problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a2": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     }
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,635 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 15,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "LOW",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "small-one"
+          },
+          "vulnerableVersionRange": "< 1.0.1",
+          "firstPatchedVersion": {
+           "identifier": "1.0.1"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0001",
+          "summary": "small-one problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "small-one"
+             },
+             "vulnerableVersionRange": "< 1.0.1",
+             "firstPatchedVersion": {
+              "identifier": "1.0.1"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "2.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "MODERATE",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "mid-direct"
+          },
+          "vulnerableVersionRange": "< 2.0.5",
+          "firstPatchedVersion": {
+           "identifier": "2.0.5"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0002",
+          "summary": "mid-direct problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "mid-direct"
+             },
+             "vulnerableVersionRange": "< 2.0.5",
+             "firstPatchedVersion": {
+              "identifier": "2.0.5"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "3.0.0",
+         "dependencyScope": "DEVELOPMENT",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "dev-high"
+          },
+          "vulnerableVersionRange": "< 3.1.0",
+          "firstPatchedVersion": {
+           "identifier": "3.1.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0003",
+          "summary": "dev-high problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "dev-high"
+             },
+             "vulnerableVersionRange": "< 3.1.0",
+             "firstPatchedVersion": {
+              "identifier": "3.1.0"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "4.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "TRANSITIVE",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "high-transitive"
+          },
+          "vulnerableVersionRange": "< 4.0.1",
+          "firstPatchedVersion": {
+           "identifier": "4.0.1"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0004",
+          "summary": "high-transitive problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "high-transitive"
+             },
+             "vulnerableVersionRange": "< 4.0.1",
+             "firstPatchedVersion": {
+              "identifier": "4.0.1"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "5.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": {
+          "pullRequest": {
+           "number": 41,
+           "state": "OPEN"
+          }
+         },
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "high-direct"
+          },
+          "vulnerableVersionRange": "< 5.0.1",
+          "firstPatchedVersion": {
+           "identifier": "5.0.1"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0005",
+          "summary": "high-direct problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "high-direct"
+             },
+             "vulnerableVersionRange": "< 5.0.1",
+             "firstPatchedVersion": {
+              "identifier": "5.0.1"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "6.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "a-high-without-fix"
+          },
+          "vulnerableVersionRange": "<= 6.0.0",
+          "firstPatchedVersion": null
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0006",
+          "summary": "a-high-without-fix problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "a-high-without-fix"
+             },
+             "vulnerableVersionRange": "<= 6.0.0",
+             "firstPatchedVersion": null
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "7.0.0",
+         "dependencyScope": "DEVELOPMENT",
+         "dependencyRelationship": "TRANSITIVE",
+         "dependabotUpdate": {
+          "pullRequest": {
+           "number": 12,
+           "state": "CLOSED"
+          }
+         },
+         "securityVulnerability": {
+          "severity": "CRITICAL",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "dev-critical"
+          },
+          "vulnerableVersionRange": "< 7.0.1",
+          "firstPatchedVersion": {
+           "identifier": "7.0.1"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0007",
+          "summary": "dev-critical problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "dev-critical"
+             },
+             "vulnerableVersionRange": "< 7.0.1",
+             "firstPatchedVersion": {
+              "identifier": "7.0.1"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "api/package-lock.json",
+         "vulnerableRequirements": "8.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "CRITICAL",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "critical-everywhere"
+          },
+          "vulnerableVersionRange": "< 8.0.1",
+          "firstPatchedVersion": {
+           "identifier": "8.0.1"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0008",
+          "summary": "critical-everywhere problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "critical-everywhere"
+             },
+             "vulnerableVersionRange": "< 8.0.1",
+             "firstPatchedVersion": {
+              "identifier": "8.0.1"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "api/package-lock.json",
+         "vulnerableRequirements": "8.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "critical-everywhere"
+          },
+          "vulnerableVersionRange": "< 8.0.3",
+          "firstPatchedVersion": {
+           "identifier": "8.0.3"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0009",
+          "summary": "critical-everywhere problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "critical-everywhere"
+             },
+             "vulnerableVersionRange": "< 8.0.3",
+             "firstPatchedVersion": {
+              "identifier": "8.0.3"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "docs/package-lock.json",
+         "vulnerableRequirements": "8.0.0",
+         "dependencyScope": "DEVELOPMENT",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "CRITICAL",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "critical-everywhere"
+          },
+          "vulnerableVersionRange": "< 8.0.1",
+          "firstPatchedVersion": {
+           "identifier": "8.0.1"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0008",
+          "summary": "critical-everywhere problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "critical-everywhere"
+             },
+             "vulnerableVersionRange": "< 8.0.1",
+             "firstPatchedVersion": {
+              "identifier": "8.0.1"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "docs/package-lock.json",
+         "vulnerableRequirements": "8.0.0",
+         "dependencyScope": "DEVELOPMENT",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "critical-everywhere"
+          },
+          "vulnerableVersionRange": "< 8.0.3",
+          "firstPatchedVersion": {
+           "identifier": "8.0.3"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0009",
+          "summary": "critical-everywhere problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "critical-everywhere"
+             },
+             "vulnerableVersionRange": "< 8.0.3",
+             "firstPatchedVersion": {
+              "identifier": "8.0.3"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "web/package-lock.json",
+         "vulnerableRequirements": "8.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "TRANSITIVE",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "critical-everywhere"
+          },
+          "vulnerableVersionRange": "< 8.0.3",
+          "firstPatchedVersion": {
+           "identifier": "8.0.3"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0009",
+          "summary": "critical-everywhere problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "critical-everywhere"
+             },
+             "vulnerableVersionRange": "< 8.0.3",
+             "firstPatchedVersion": {
+              "identifier": "8.0.3"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "mail/package-lock.json",
+         "vulnerableRequirements": "8.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "TRANSITIVE",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "critical-everywhere"
+          },
+          "vulnerableVersionRange": "< 8.0.3",
+          "firstPatchedVersion": {
+           "identifier": "8.0.3"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0009",
+          "summary": "critical-everywhere problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "critical-everywhere"
+             },
+             "vulnerableVersionRange": "< 8.0.3",
+             "firstPatchedVersion": {
+              "identifier": "8.0.3"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "9.0.0",
+         "dependencyScope": "DEVELOPMENT",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "MODERATE",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "under-attack"
+          },
+          "vulnerableVersionRange": "< 9.0.1",
+          "firstPatchedVersion": {
+           "identifier": "9.0.1"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0010",
+          "summary": "under-attack problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.94
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "under-attack"
+             },
+             "vulnerableVersionRange": "< 9.0.1",
+             "firstPatchedVersion": {
+              "identifier": "9.0.1"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "CRITICAL",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "stolen-name"
+          },
+          "vulnerableVersionRange": ">= 0",
+          "firstPatchedVersion": null
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-aaaa-0000-0011",
+          "summary": "stolen-name problem",
+          "classification": "MALWARE",
+          "epss": null,
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "stolen-name"
+             },
+             "vulnerableVersionRange": ">= 0",
+             "firstPatchedVersion": null
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ ]
+}

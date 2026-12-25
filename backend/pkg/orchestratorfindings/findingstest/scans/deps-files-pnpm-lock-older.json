@@ -1,0 +1,161 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "pnpm-lock.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "434c9974e3ef24cd0dcd5c29fb167441378f27a2",
+      "size": 464
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/434c9974e3ef24cd0dcd5c29fb167441378f27a2",
+   "status": 200,
+   "body": {
+    "sha": "434c9974e3ef24cd0dcd5c29fb167441378f27a2",
+    "size": 464,
+    "encoding": "base64",
+    "content": "bG9ja2ZpbGVWZXJzaW9uOiA1LjQKCnNwZWNpZmllcnM6CiAgJ0BhY21lL3Bh\ncnNlcic6IF4xLjAuMAogIGxpbnRlcjogXjMuMC4wCgpkZXBlbmRlbmNpZXM6\nCiAgJ0BhY21lL3BhcnNlcic6IDEuMS4wX3JlYWN0QDE3LjAuMAoKZGV2RGVw\nZW5kZW5jaWVzOgogIGxpbnRlcjogMy4wLjAKCnBhY2thZ2VzOgoKICAvQGFj\nbWUvcGFyc2VyLzEuMS4wX3JlYWN0QDE3LjAuMDoKICAgIHJlc29sdXRpb246\nIHtpbnRlZ3JpdHk6IHNoYTUxMi1BQUFBfQogICAgZGVwZW5kZW5jaWVzOgog\nICAgICBkZWVwOiAxLjAuMAogICAgZGV2OiBmYWxzZQoKICAvZGVlcC8xLjAu\nMDoKICAgIHJlc29sdXRpb246IHtpbnRlZ3JpdHk6IHNoYTUxMi1BQUFBfQog\nICAgZGV2OiBmYWxzZQoKICAvbGludGVyLzMuMC4wOgogICAgcmVzb2x1dGlv\nbjoge2ludGVncml0eTogc2hhNTEyLUFBQUF9CiAgICBoYXNCaW46IHRydWUK\nICAgIGRldjogdHJ1ZQo=\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: NPM, package: \"@acme/parser\", first: 100) { ...found }\na1: securityVulnerabilities(ecosystem: NPM, package: \"linter\", first: 100) { ...found }\na2: securityVulnerabilities(ecosystem: NPM, package: \"deep\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "@acme/parser"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "@acme/parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "linter"
+        },
+        "vulnerableVersionRange": "< 3.1.0",
+        "firstPatchedVersion": {
+         "identifier": "3.1.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0002",
+         "summary": "linter problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a2": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "deep"
+        },
+        "vulnerableVersionRange": "< 1.0.1",
+        "firstPatchedVersion": {
+         "identifier": "1.0.1"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0004",
+         "summary": "deep problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

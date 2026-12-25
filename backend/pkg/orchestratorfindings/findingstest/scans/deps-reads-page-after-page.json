@@ -1,0 +1,138 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 2,
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "c1"
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "a/package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "matcher"
+          },
+          "vulnerableVersionRange": "< 1.2.0",
+          "firstPatchedVersion": {
+           "identifier": "1.2.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-eeee-1111-0001",
+          "summary": "matcher problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "matcher"
+             },
+             "vulnerableVersionRange": "< 1.2.0",
+             "firstPatchedVersion": {
+              "identifier": "1.2.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "\"after\":\"c1\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 2,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "b/package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "CRITICAL",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "matcher"
+          },
+          "vulnerableVersionRange": "< 1.4.0",
+          "firstPatchedVersion": {
+           "identifier": "1.4.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-eeee-1111-0002",
+          "summary": "matcher problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "matcher"
+             },
+             "vulnerableVersionRange": "< 1.4.0",
+             "firstPatchedVersion": {
+              "identifier": "1.4.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ ]
+}

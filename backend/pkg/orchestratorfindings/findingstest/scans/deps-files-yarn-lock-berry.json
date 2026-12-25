@@ -1,0 +1,161 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "yarn.lock",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "32a802c30c21a9c8a43547bc31d0a3d5498a2b06",
+      "size": 629
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/32a802c30c21a9c8a43547bc31d0a3d5498a2b06",
+   "status": 200,
+   "body": {
+    "sha": "32a802c30c21a9c8a43547bc31d0a3d5498a2b06",
+    "size": 629,
+    "encoding": "base64",
+    "content": "IyBUaGlzIGZpbGUgaXMgZ2VuZXJhdGVkIGJ5IHJ1bm5pbmcgInlhcm4gaW5z\ndGFsbCIgaW5zaWRlIHlvdXIgcHJvamVjdC4KIyBNYW51YWwgY2hhbmdlcyBt\naWdodCBiZSBsb3N0IC0gcHJvY2VlZCB3aXRoIGNhdXRpb24hCgpfX21ldGFk\nYXRhOgogIHZlcnNpb246IDgKICBjYWNoZUtleTogMTBjMAoKIkBhY21lL3Bh\ncnNlckBucG06XjEuMC4wLCBAYWNtZS9wYXJzZXJAbnBtOl4xLjEuMCI6CiAg\ndmVyc2lvbjogMS4xLjAKICByZXNvbHV0aW9uOiAiQGFjbWUvcGFyc2VyQG5w\nbToxLjEuMCIKICBkZXBlbmRlbmNpZXM6CiAgICBkZWVwOiAibnBtOl4xLjAu\nMCIKICBjaGVja3N1bTogMTBjMC9hYWFhCiAgbGFuZ3VhZ2VOYW1lOiBub2Rl\nCiAgbGlua1R5cGU6IGhhcmQKCj8gImRlZXBAbnBtOl4xLjAuMCwgZGVlcEBu\ncG06XjEuMC4xIgo6CiAgdmVyc2lvbjogMS4wLjAKICByZXNvbHV0aW9uOiAi\nZGVlcEBucG06MS4wLjAiCgoic2hvcnRAbnBtOmxvbmctbmFtZUBeMi4wLjAi\nOgogIHZlcnNpb246IDIuMC4xCiAgcmVzb2x1dGlvbjogImxvbmctbmFtZUBu\ncG06Mi4wLjEiCgoid2ViQHdvcmtzcGFjZTouIjoKICB2ZXJzaW9uOiAwLjAu\nMC11c2UubG9jYWwKICByZXNvbHV0aW9uOiAid2ViQHdvcmtzcGFjZTouIgo=\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: NPM, package: \"@acme/parser\", first: 100) { ...found }\na1: securityVulnerabilities(ecosystem: NPM, package: \"deep\", first: 100) { ...found }\na2: securityVulnerabilities(ecosystem: NPM, package: \"long-name\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "@acme/parser"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "@acme/parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "deep"
+        },
+        "vulnerableVersionRange": "< 1.0.1",
+        "firstPatchedVersion": {
+         "identifier": "1.0.1"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0004",
+         "summary": "deep problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a2": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "long-name"
+        },
+        "vulnerableVersionRange": "< 2.0.2",
+        "firstPatchedVersion": {
+         "identifier": "2.0.2"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0003",
+         "summary": "long-name problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

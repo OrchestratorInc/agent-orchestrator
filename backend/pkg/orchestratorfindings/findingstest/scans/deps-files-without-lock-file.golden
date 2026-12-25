@@ -1,0 +1,38 @@
+0 findings in acme/web.
+This list is NOT complete:
+  - In acme/web, these files have no lock file, so the versions in use are not known: Cargo.toml, package.json, web/package.json.
+  - In acme/web, these files name no exact versions, so the versions in use are not known: requirements.txt.
+
+== json
+{
+  "scan": "deps",
+  "at": "2026-03-02T09:00:00Z",
+  "repos": [
+    "acme/web"
+  ],
+  "skipped": [],
+  "findings": [],
+  "complete": false,
+  "gaps": [
+    {
+      "keyPrefix": "acme/web#rust:",
+      "why": "In acme/web, these files have no lock file, so the versions in use are not known: Cargo.toml, package.json, web/package.json."
+    },
+    {
+      "keyPrefix": "acme/web#less-urgent",
+      "why": "In acme/web, these files have no lock file, so the versions in use are not known: Cargo.toml, package.json, web/package.json."
+    },
+    {
+      "keyPrefix": "acme/web#npm:",
+      "why": "In acme/web, these files have no lock file, so the versions in use are not known: Cargo.toml, package.json, web/package.json."
+    },
+    {
+      "keyPrefix": "acme/web#pip:",
+      "why": "In acme/web, these files name no exact versions, so the versions in use are not known: requirements.txt."
+    },
+    {
+      "keyPrefix": "acme/web#less-urgent",
+      "why": "In acme/web, these files name no exact versions, so the versions in use are not known: requirements.txt."
+    }
+  ]
+}

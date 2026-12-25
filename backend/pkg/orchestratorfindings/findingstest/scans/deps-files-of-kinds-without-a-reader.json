@@ -1,0 +1,100 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "app/build.gradle.kts",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d2a4383452aad84a18429a5844d31330a012a9e6",
+      "size": 9
+     },
+     {
+      "path": "settings.gradle",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "05efc8b1657769a27696d478ded1e95f38737233",
+      "size": 9
+     },
+     {
+      "path": "pom.xml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "442292b8a7efeabbe4cc176709b833b1792140ec",
+      "size": 9
+     },
+     {
+      "path": "src/Web/Web.csproj",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "1856a505e518530b04596cfc139b07d102633f95",
+      "size": 9
+     },
+     {
+      "path": "Package.swift",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5d786abecc8d35b1aa3e6abce5b08f4bfb65e753",
+      "size": 9
+     },
+     {
+      "path": "package.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7030d0b2f71b999ff89a343de08c414af32fc93a",
+      "size": 9
+     },
+     {
+      "path": "bun.lock",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "50adba93a97cae51dd0f48b2c88e9406973f2eee",
+      "size": 9
+     }
+    ],
+    "truncated": false
+   }
+  }
+ ]
+}

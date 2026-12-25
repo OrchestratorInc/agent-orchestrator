@@ -5,11 +5,14 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
-// GitHub reads GitHub for a scan. It cannot change anything there. Each call is one request, and an error matches
-// ErrSignedOut, ErrRateLimited, ErrForbidden or ErrNotFound when that is what went wrong.
+// GitHub reads GitHub for a scan, which can call it from several goroutines at once. It cannot change anything there.
+// Each call is one request, and an error matches ErrSignedOut, ErrRateLimited, ErrForbidden, ErrNotFound or ErrTooLarge
+// when that is what went wrong. Every host has its own limit to the size of an answer: GitHub's list of the packages in a
+// large repository has several megabytes.
 type GitHub interface {
 	// Get reads one page of a REST path, such as "/repos/acme/web/branches", into out and reports whether GitHub has more.
 	Get(ctx context.Context, path string, query url.Values, out any) (more bool, err error)
@@ -29,6 +32,8 @@ var (
 	ErrForbidden = errors.New("not permitted on GitHub")
 	// ErrNotFound reports that it does not exist, or that the account may not know of it.
 	ErrNotFound = errors.New("not found on GitHub")
+	// ErrTooLarge reports an answer over the host's limit.
+	ErrTooLarge = errors.New("the answer from GitHub is too large to read here")
 	// ErrRequestLimit reports that a scan used up its requests.
 	ErrRequestLimit = errors.New("the scan's request limit is reached")
 )
@@ -68,10 +73,19 @@ func (e *PartialError) Error() string {
 // limitedGitHub refuses requests past a scan's limit.
 type limitedGitHub struct {
 	next GitHub
+	mu   sync.Mutex
 	left int
 }
 
+func (g *limitedGitHub) requestsLeft() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.left
+}
+
 func (g *limitedGitHub) spend() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if g.left == 0 {
 		return ErrRequestLimit
 	}
