@@ -286,8 +286,8 @@ with its `result`; also `needs_input`, `failed` or `stopped`.
 ### Check before you act: `--dry-run`
 
 `--dry-run` asks whether this caller may run a command and changes nothing. It
-works on the commands that take `--host`: `task`, `session`, `subagent`, `project`, `send`,
-`orchestrator`, `pr`, `review`, `automation` and `search`. `ao spawn`, `ao call`
+works on the commands that take `--host`: `task`, `spawn`, `session`, `subagent`, `project`, `send`,
+`orchestrator`, `pr`, `review`, `automation` and `search`. `ao call`
 and `ao token` do not take it.
 
 ```console
@@ -380,6 +380,11 @@ prints the action's JSON answer, or `{"action", "done"}` when it has none.
 - `ao session delete`, `ao session cleanup`, `ao project rm` and
   `ao automation delete` ask a question, so `--json`
   needs `--yes` (or `--dry-run` for cleanup).
+- `ao session delete --delete-artifacts` also unpublishes the files' links. It
+  exits `5` and deletes nothing when it can't: signed out, Orchestrator Cloud out
+  of reach, or a link from another account. `--json` adds `closedLinks`, and
+  `liveLinks` with exit `1` for links that failed to close after the delete.
+  `--dry-run` doesn't check the links.
 - `--dry-run --json` prints the verdict as one object:
   `{action, level, grant, target, allowed, message}`.
 
@@ -408,7 +413,7 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 | `ao login` | Sign this CLI in to your Orchestrator account. It prints a link and a QR code (`--no-qr` for the link only); open it on any device, check that it shows the same code, and sign in. |
 | `ao logout` | Forget the sign-in. A machine on your account stays there. |
 | `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. |
-| `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
+| `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
 | `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
 
 ```console
@@ -605,12 +610,12 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao update` | Local only, no daemon route: run `scripts/install.sh` again to move a CLI-only install under `~/.ao/host` to the newest release (the newest nightly on a nightly). With a self-hosted service installed, run `scripts/setup-self-hosted.sh --upgrade` instead, which takes the remote updater's lock and restarts the service. Fails for an `ao` the desktop app ships, which updates with the app. |
 | `ao setup` / `--json` | One-command setup: the `ao serve` start path, `POST /api/v1/agents/readiness/ensure` + `POST /api/v1/agents/{id}/probe` (fix from `GET /api/v1/agents/auth-plans`), `GET /api/v1/system/github-auth`, `POST /api/v1/projects` (or reuse; `PUT /api/v1/projects/{id}/config` for a no-remote default branch), and `ao task start` with `--start`. Exit 0 ready, 10 needs a person, 1 failed, 2 usage, 3 task waiting on the user, 4 task submitted but the wait ended first (queued or interrupted; do not resend). `--check`/`--dry-run` write nothing. |
 | `ao status` / `--json`        | Report daemon state from `running.json`, process liveness, `/healthz`, and `/readyz`.                                             |
-| `ao doctor` / `--json`        | Check config, data directory, DB-file presence, daemon state, `git`, and (on Darwin/Linux) `tmux`; on Windows conpty is built in. |
+| `ao doctor` / `--json`        | Check config, data directory, DB-file presence, daemon state and `git`; on Windows conpty is built in. |
 | `ao completion <shell>`       | Generate completions for `bash`, `zsh`, `fish`, or `powershell`.                                                                  |
 | `ao version` / `ao --version` | Print build metadata.                                                                                                             |
 | `ao daemon`                   | Run the daemon in the foreground (normally supervised by the desktop app or an OS service manager).                               |
 | `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. |
-| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). |
+| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). |
 | `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon. |
 | `ao mcp` | Serve Orchestrator's tools over stdio MCP to an agent you start outside the app. The agent's MCP client starts it. |
 | `ao skills install` | Install the `using-ao` skill, the guide to these commands, for an agent you start outside the app. |
@@ -745,7 +750,7 @@ the report. Re-running skips rows that already exist.
 | `ao cloud advise [--workers N]`     | `GET /api/v1/desktop/cloud-suggestions/sessions/{id}/advice`; needs the session capability |
 | `ao cloud suggest --reason ...`     | `POST /api/v1/desktop/cloud-suggestions/sessions/{id}/requests`; the desktop app applies its gates and caps |
 | `ao device setup/status`            | `POST /api/v1/devices/setup`, `GET /api/v1/devices` |
-| `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}`; Developer mode only |
+| `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}`. `install` without a path runs the project's `@expo/fingerprint` and installs the build saved for that native code; `launch --dev-server <port>` points a debug app at that port |
 | `ao search [query]`                 | `GET /api/v1/search/sessions`; `--index-status` and `--reindex` use `/search/index-status` and `/search/reindex` |
 | `ao dev import-projects`            | `POST /api/v1/dev/import-projects` (hidden)    |
 | `ao browser ...`                    | `GET /api/v1/browser/status`, `POST /api/v1/browser/commands` |

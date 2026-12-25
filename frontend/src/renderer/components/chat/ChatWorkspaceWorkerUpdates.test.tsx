@@ -14,7 +14,7 @@ import { ChatWorkspace } from "./ChatWorkspace";
 import { daemonTurnIds } from "./background-turns";
 import { botChatItems } from "../../lib/bot-chat";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { BotEraLook, BubbleReplies, ChatBotIdentity } from "./ChatTimelineItems";
+import { BotEraLook, BubbleReplies, ChatBotIdentity, formatMessageTimestamp, formatTime } from "./ChatTimelineItems";
 import type { SubagentPanelHost } from "./SubagentPanel";
 import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -148,9 +148,11 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByTestId("spawned-agent")).toHaveTextContent("Audit usage");
 	});
 
-	it("shows no state on a bot chat's worker card, only its name", () => {
+	it("marks a bot chat's worker card with the worker's state beside its name", () => {
 		renderOrchestrator([automation("t1", 1, "Check current usage."), spawnRecord(), startedReply], vi.fn(), worker({ status: "working" }), "worker", "completed", undefined, undefined, true);
-		expect(screen.getByTestId("spawned-agent")).toHaveTextContent(/^Audit usage$/);
+		const card = screen.getByTestId("spawned-agent");
+		expect(card).toHaveTextContent(/^Audit usage, Working$/);
+		expect(card.querySelector('[data-worker-state="working"]')).not.toBeNull();
 	});
 
 	it("draws a mentioned bot's later answer below the reply the turn already gave", () => {
@@ -479,6 +481,8 @@ describe("orchestrator worker updates", () => {
 		const row = screen.getByTestId("worker-update");
 		expect(row).toHaveTextContent("Check regressions");
 		expect(row).toHaveTextContent("One strong candidate: #7043");
+		// The line has no date of its own, so a row from before today shows its date.
+		expect(within(row).getByText(formatMessageTimestamp(at(1)))).toBeInTheDocument();
 		expect(screen.queryByText(/Reports since your previous turn/)).not.toBeInTheDocument();
 
 		expect(screen.queryByTestId("orchestrator-reply")).not.toBeInTheDocument();
@@ -698,6 +702,10 @@ describe("background turns in the orchestrator chat", () => {
 		await userEvent.click(within(rows[0]!).getAllByRole("button")[0]!);
 		expect(within(rows[0]!).getByText("Menus render above the browser.")).toBeInTheDocument();
 		expect(within(rows[0]!).getByText("Noted.")).toBeInTheDocument();
+		// The line's header carries the date, so worker update rows under it show only the time.
+		const update = within(rows[0]!).getByTestId("worker-update");
+		expect(within(update).getByText(formatTime(at(1)))).toBeInTheDocument();
+		expect(within(update).queryByText(formatMessageTimestamp(at(1)))).toBeNull();
 	});
 
 	// A worker's report often finishes the user's plan: the turn it opens shows the
@@ -1553,7 +1561,7 @@ describe("messages an outside tool relayed", () => {
 	it("draws one AO stored as the human's the same way, instead of as the user's bubble", () => {
 		renderOrchestrator([{ ...automation("t1", 1, `[via Grok Bot] ${ask}`), origin: "human" }, reply("t1", 2, "Two PRs merged.")]);
 
-		expect(screen.getByTestId("agent-message")).toHaveTextContent(`Grok Bot${ask}`);
+		expect(screen.getByTestId("agent-message")).toHaveTextContent(new RegExp(`^Grok Bot.*${ask}`));
 	});
 
 	it("draws a steer it sent into a running turn the same way", () => {
@@ -1567,7 +1575,7 @@ describe("messages an outside tool relayed", () => {
 			reply("t1", 2, "Stopped."),
 		]);
 
-		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotStop that.");
+		expect(screen.getByTestId("agent-message")).toHaveTextContent(/^Grok Bot.*Stop that\.$/);
 	});
 
 	it("keeps the image on a steer it sent", () => {
@@ -1580,7 +1588,7 @@ describe("messages an outside tool relayed", () => {
 			reply("t1", 2, "Looked."),
 		]);
 
-		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotLook at this.");
+		expect(screen.getByTestId("agent-message")).toHaveTextContent(/^Grok Bot.*Look at this\.$/);
 		expect(screen.getByAltText("Steered attachment 1")).toBeInTheDocument();
 	});
 
@@ -1594,15 +1602,34 @@ describe("messages an outside tool relayed", () => {
 			reply("t1", 2, "Compacted."),
 		]);
 
-		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok Bot/compact");
+		expect(screen.getByTestId("agent-message")).toHaveTextContent(/^Grok Bot.*\/compact$/);
 	});
 
 	it("names an agent ao send noted by its harness id, with that agent's logo", () => {
 		renderOrchestrator([automation("t1", 1, "[via codex on Air] Ship it."), reply("t1", 2, "Shipped.")]);
 
 		const message = screen.getByTestId("agent-message");
-		expect(message).toHaveTextContent("Codex on AirShip it.");
+		expect(message).toHaveTextContent(/^Codex on Air.*Ship it\.$/);
 		expect(message.querySelector("img")).not.toBeNull();
+	});
+
+	it("matches a capitalized harness token name to its logo without matching unrelated multi-word names", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, "[via Perplexity] Check SEO."), senderDisplayName: "Perplexity" },
+			reply("t1", 2, "Checked."),
+			{ ...automation("t2", 3, "[via Claude Code] Review diff."), senderDisplayName: "Claude Code" },
+			reply("t2", 4, "Reviewed."),
+			{ ...automation("t3", 5, "[via Continue Bot] Ping."), senderDisplayName: "Continue Bot" },
+			reply("t3", 6, "Pong."),
+		]);
+
+		const [perplexity, claude, other] = screen.getAllByTestId("agent-message");
+		expect(perplexity).toHaveTextContent(/^Perplexity.*Check SEO\.$/);
+		expect(perplexity!.querySelector("img")).not.toBeNull();
+		expect(claude).toHaveTextContent(/^Claude Code.*Review diff\.$/);
+		expect(claude!.querySelector("img")).not.toBeNull();
+		expect(other).toHaveTextContent(/^Continue Bot.*Ping\.$/);
+		expect(other!.querySelector("img")).toBeNull();
 	});
 
 	it("reads the sender name AO stored, with or without the prefix", () => {
@@ -1614,9 +1641,25 @@ describe("messages an outside tool relayed", () => {
 		]);
 
 		const [named, slash] = screen.getAllByTestId("agent-message");
-		expect(named).toHaveTextContent("Claude Code on mac-proShip it.");
-		expect(slash).toHaveTextContent("Terminal on mac-pro/compact");
+		expect(named).toHaveTextContent(/^Claude Code on mac-pro.*Ship it\.$/);
+		expect(slash).toHaveTextContent(/^Terminal on mac-pro.*\/compact$/);
 		expect(slash!.querySelector("img")).toBeNull();
+	});
+
+	it("names the automation behind a run's prompt, whether it opened the session or resumed it", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, ask), origin: "human", senderDisplayName: "Nightly triage", clientMessageId: "automation-run-1" },
+			reply("t1", 2, "Done."),
+			{ ...automation("t2", 3, ask), clientMessageId: "automation-run-2" },
+			reply("t2", 4, "Done again."),
+		], vi.fn(), [], "worker");
+
+		const [named, older] = screen.getAllByTestId("agent-message");
+		expect(within(named!).getByRole("link", { name: "Nightly triage" })).toHaveAttribute("href", "ao://automations");
+		expect(named).toHaveTextContent(ask);
+		expect(within(older!).getByRole("link", { name: "Automation" })).toBeInTheDocument();
+		expect(named!.closest("[data-find-message-id]")?.querySelector("[data-chat-message-body]")).toHaveTextContent(ask);
+		expect(older!.closest("[data-find-message-id]")).toBeNull();
 	});
 
 	it("leaves a named AO Cloud automation to its own row", () => {

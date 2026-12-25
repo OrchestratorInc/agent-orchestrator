@@ -70,12 +70,17 @@ describe("isPullRequestLink", () => {
 		"https://github.com/acme/widgets/pull/12",
 		"https://github.com/acme/widgets/pull/12/",
 		"https://GitHub.com/acme/widgets/pull/12#issuecomment-1",
+		"https://github.com/acme/widgets/pull/0012",
+		"https://github.com/acme/widgets/pull/9007199254740991",
 	])("accepts %s", (href) => expect(isPullRequestLink(href)).toBe(true));
 
 	it.each([
 		"http://github.com/acme/widgets/pull/12",
 		"https://github.com/acme/widgets/pull/12?token=secret",
 		"https://github.com/acme/widgets/pull/12/files",
+		"https://github.com/acme/widgets/pull/0",
+		"https://github.com/acme/widgets/pull/000",
+		"https://github.com/acme/widgets/pull/9007199254740993",
 		"https://github.com/acme/widgets/issues/12",
 		"https://github.com.evil.example/acme/widgets/pull/12",
 		"https://user:pass@github.com/acme/widgets/pull/12",

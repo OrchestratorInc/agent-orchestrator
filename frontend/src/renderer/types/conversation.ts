@@ -80,7 +80,13 @@ export type DeliveryState = "queued" | "held" | "sending" | "accepted" | "uncert
  * the promise instead and remains fail-closed in the composer.
  */
 export type ChatSteerOutcome =
-	| { status: "accepted"; /** The steer was sent as this queued message, which is to be steered in from the queue. */ queuedTurnId?: string }
+	| {
+		status: "accepted";
+		/** The steer was sent as this queued message, which is to be steered in from the queue. */
+		queuedTurnId?: string;
+		/** AO Cloud recorded the steer; the agent's answer follows on the chat's events. */
+		pending?: true;
+	}
 	| { status: "not-accepted"; reason: string; /** The daemon's refusal code, when it gave one. */ code?: string };
 
 /** Durable inline-edit acceptance; uncertainty remains a rejected promise. */
@@ -166,6 +172,8 @@ export interface ConversationTurn {
 	 */
 	rolledBack?: boolean;
 	providerTurnId?: string;
+	model?: string;
+	reasoningEffort?: string;
 	/** The agent a queued turn waits to switch to. The turns queued behind it run there. */
 	switchTo?: string;
 	resetContext?: boolean;
@@ -777,6 +785,10 @@ export interface SystemEventDetail {
 	clientMessageId?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** steer: asked of an AO Cloud agent, which has not taken it yet. */
+	pending?: boolean;
+	/** steer: the queued Cloud message a pending steer carries, which can still be deleted. */
+	queuedTurnId?: string;
 	/** steer: files it brought to an AO Cloud agent. */
 	cloudAttachments?: CloudAttachment[];
 	/** steer: the people and teams it named in a shared Cloud session, drawn as chips. */
@@ -1138,7 +1150,10 @@ export interface McpServer {
 }
 
 export interface ConversationSnapshot {
+	switchingTurnId?: string;
 	supportsFileReferences?: boolean;
+	/** The daemon takes a steer's chat excerpts; an older one drops them, so a reply waits in the queue. */
+	supportsSteerExcerpts?: boolean;
 	/** Backend-selected dispatched turn; an empty value means Continue is unavailable. */
 	continueTurnId?: string;
 	conversationId: string;

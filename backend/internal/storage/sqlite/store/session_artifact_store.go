@@ -90,48 +90,35 @@ func (s *Store) ListSessionArtifactsForSessions(ctx context.Context, ids []domai
 }
 
 // ApplySessionArtifactChanges applies one scan's changes to the session's
-// artifact rows in one transaction, and returns the sha256 of each version it
-// deleted so the caller can remove blobs nothing refers to any more. A row
-// that no longer has the path the changes expect fails the whole set with
+// artifact rows in one transaction. A row that no longer has the path the
+// changes expect, a dropped one registered or given a version since, or a move
+// onto a path another artifact has taken since, fails the whole set with
 // domain.ErrSessionArtifactsChanged.
-func (s *Store) ApplySessionArtifactChanges(ctx context.Context, id domain.SessionID, changes domain.SessionArtifactChanges) ([]string, error) {
+func (s *Store) ApplySessionArtifactChanges(ctx context.Context, id domain.SessionID, changes domain.SessionArtifactChanges) error {
 	if changes.Empty() {
-		return nil, nil
+		return nil
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	var freed []string
 	err := s.inTx(ctx, "apply session artifact changes", func(q *gen.Queries) error {
-		freed = nil
 		for _, drop := range changes.Drop {
-			n, err := q.DeleteSessionArtifactByID(ctx, gen.DeleteSessionArtifactByIDParams{ID: drop.ID, Path: drop.Path})
+			n, err := q.ForgetSessionArtifact(ctx, gen.ForgetSessionArtifactParams{ID: drop.ID, Path: drop.Path})
 			if err != nil {
 				return err
 			}
 			if n != 1 {
 				return domain.ErrSessionArtifactsChanged
 			}
-			sums, err := q.DeleteSessionArtifactPathVersions(ctx, gen.DeleteSessionArtifactPathVersionsParams{SessionID: id, Path: drop.Path})
-			if err != nil {
-				return err
-			}
-			freed = append(freed, sums...)
 		}
 		// Moves go through a path no file can have first, so artifacts that
 		// take each other's paths never meet on one.
 		for _, move := range changes.Move {
-			if err := moveSessionArtifact(ctx, q, id, move.ID, move.From, movingPath(move.ID), nil, domain.FileIdentity{}); err != nil {
+			if err := moveSessionArtifact(ctx, q, move.ID, move.From, movingPath(move.ID), nil, domain.FileIdentity{}); err != nil {
 				return err
 			}
 		}
 		for _, move := range changes.Move {
-			// Versions left at the path belong to no artifact.
-			sums, err := q.DeleteSessionArtifactPathVersions(ctx, gen.DeleteSessionArtifactPathVersionsParams{SessionID: id, Path: move.To})
-			if err != nil {
-				return err
-			}
-			freed = append(freed, sums...)
-			if err := moveSessionArtifact(ctx, q, id, move.ID, movingPath(move.ID), move.To, move.PreviousPaths, move.File); err != nil {
+			if err := moveSessionArtifact(ctx, q, move.ID, movingPath(move.ID), move.To, move.PreviousPaths, move.File); err != nil {
 				return err
 			}
 		}
@@ -175,20 +162,20 @@ func (s *Store) ApplySessionArtifactChanges(ctx context.Context, id domain.Sessi
 	})
 	if err != nil {
 		if errors.Is(err, domain.ErrSessionArtifactsChanged) {
-			return nil, domain.ErrSessionArtifactsChanged
+			return domain.ErrSessionArtifactsChanged
 		}
-		return nil, errors.Errorf("apply session artifact changes for %s: %w", id, err)
+		return errors.Errorf("apply session artifact changes for %s: %w", id, err)
 	}
-	return freed, nil
+	return nil
 }
 
-// movingPath is where an artifact's row and versions wait during a move. A
+// movingPath is where an artifact's row waits during a move. A
 // path in the artifact directory never starts with a NUL byte.
 func movingPath(id string) string {
 	return "\x00moving/" + id
 }
 
-func moveSessionArtifact(ctx context.Context, q *gen.Queries, session domain.SessionID, id, from, to string, previous []string, file domain.FileIdentity) error {
+func moveSessionArtifact(ctx context.Context, q *gen.Queries, id, from, to string, previous []string, file domain.FileIdentity) error {
 	if previous == nil {
 		previous = []string{}
 	}
@@ -206,7 +193,7 @@ func moveSessionArtifact(ctx context.Context, q *gen.Queries, session domain.Ses
 	if n != 1 {
 		return domain.ErrSessionArtifactsChanged
 	}
-	return q.MoveSessionArtifactVersions(ctx, gen.MoveSessionArtifactVersionsParams{SessionID: session, FromPath: from, ToPath: to})
+	return nil
 }
 
 func sessionArtifactRecord(row gen.SessionArtifact) domain.SessionArtifactRecord {
@@ -238,7 +225,8 @@ func (s *Store) RemoveSessionArtifact(ctx context.Context, id domain.SessionID, 
 	return nil
 }
 
-// ClearSessionArtifacts forgets every artifact of the session.
+// ClearSessionArtifacts forgets every artifact of the session and its versions,
+// for when the user deletes the session's artifacts.
 func (s *Store) ClearSessionArtifacts(ctx context.Context, id domain.SessionID) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

@@ -47,7 +47,6 @@ type Target string
 
 // The exhaustive set of installable targets. No other value is ever accepted.
 const (
-	TargetTmux            Target = "tmux"
 	TargetGH              Target = "gh"
 	TargetClaude          Target = "claude"
 	TargetClaudeCode      Target = "claude-code"
@@ -95,6 +94,7 @@ const (
 	TargetOpenInterpreter Target = "open-interpreter"
 	TargetTau             Target = "tau"
 	TargetPerplexity      Target = "perplexity"
+	TargetFreebuff        Target = "freebuff"
 	// TargetCloudflared is the optional connector that makes a paired phone
 	// reachable from outside the local network.
 	TargetCloudflared Target = "cloudflared"
@@ -111,7 +111,7 @@ var agentTargets = []Target{
 	TargetContinue, TargetDevin, TargetKiro, TargetKilocode, TargetVibe,
 	TargetMuse, TargetAgy, TargetAutohand, TargetKimchi, TargetPrimeAgent,
 	TargetOMP, TargetFX, TargetUnreal, TargetCodewhale, TargetMiMoCode, TargetMiniMaxCode, TargetDeepSeek, TargetOpenHands,
-	TargetCommandCode, TargetMastraCode, TargetDockerAgent, TargetMemcode, TargetHermes, TargetStakpak, TargetOpenInterpreter, TargetTau, TargetPerplexity,
+	TargetCommandCode, TargetMastraCode, TargetDockerAgent, TargetMemcode, TargetHermes, TargetStakpak, TargetOpenInterpreter, TargetTau, TargetPerplexity, TargetFreebuff,
 }
 
 var agentTargetSet = func() map[Target]bool {
@@ -125,7 +125,7 @@ var agentTargetSet = func() map[Target]bool {
 // systemTargetSet is the stable contract of the legacy /system/install route.
 // Agent-only targets use /agents/{agent}/install instead.
 var systemTargetSet = map[Target]bool{
-	TargetTmux: true, TargetGH: true, TargetClaude: true, TargetCloudflared: true,
+	TargetGH: true, TargetClaude: true, TargetCloudflared: true,
 	TargetCuaDriver: true, TargetCodex: true, TargetOpencode: true, TargetOpencodeV2: true, TargetCopilot: true,
 }
 
@@ -158,7 +158,7 @@ func Valid(target Target) bool {
 //
 // This is the package's answer to "how is this installed here?" Keeping one
 // resolver lets the daemon expose a plan preview and lets the bootstrap CLI
-// print the same manual tmux remedy without either caller executing arbitrary
+// print the same manual remedy without either caller executing arbitrary
 // input. The caller supplies the PATH lookup boundary explicitly.
 func Resolve(goos string, lookPath func(string) (string, error), target Target) Plan {
 	if !Valid(target) {
@@ -183,7 +183,7 @@ func (f executableFinderFunc) LookPath(file string) (string, error) { return f(f
 // should test len(Command).
 type Plan struct {
 	Target  Target
-	Command []string // argv, e.g. ["brew", "install", "tmux"]
+	Command []string // argv, e.g. ["brew", "install", "gh"]
 	// Prepare runs before Command with the same environment, e.g. refreshing
 	// Homebrew's metadata so `brew upgrade` sees the release AO announced. A
 	// failed step is noted in the output; Command still runs and post-update
@@ -354,10 +354,10 @@ var homebrewFormulaBuiltLine = regexp.MustCompile(`The formula built, but you ma
 
 // Job is the tracked state of one harness operation for a Target.
 type Job struct {
-	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,cursor,opencode,opencode-v2,aider,copilot,grok,kimi,pi,amp,auggie,droid,crush,cline,goose,qwen,gemini,continue,devin,kiro,kilocode,vibe,muse,agy,autohand,kimchi,prime-agent,omp,fx,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,perplexity,cloudflared,cua-driver" description:"Fixed install target this job ran (or is running) for."`
+	Target              Target    `json:"target" enum:"gh,claude,claude-code,codex,cursor,opencode,opencode-v2,aider,copilot,grok,kimi,pi,amp,auggie,droid,crush,cline,goose,qwen,gemini,continue,devin,kiro,kilocode,vibe,muse,agy,autohand,kimchi,prime-agent,omp,fx,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,perplexity,freebuff,cloudflared,cua-driver" description:"Fixed install target this job ran (or is running) for."`
 	Status              Status    `json:"status" enum:"idle,running,waiting_for_idle,installing,verifying,succeeded,failed,unsupported,interrupted" description:"Current lifecycle state of the job. waiting_for_idle: the update runs once every session using the harness is idle (Windows)."`
 	Method              string    `json:"method,omitempty" description:"Server-owned installation method selected for this harness job."`
-	Command             string    `json:"command,omitempty" description:"Human-readable install command, e.g. \"brew install tmux\", for display even before/without output."`
+	Command             string    `json:"command,omitempty" description:"Human-readable install command, e.g. \"brew install gh\", for display even before/without output."`
 	ExpectedDestination string    `json:"expectedDestination,omitempty" description:"Expected or adapter-resolved executable destination."`
 	Output              string    `json:"output,omitempty" description:"Combined stdout+stderr from the install command, tail-capped to the last ~4000 bytes. Published while the command runs."`
 	Progress            *Progress `json:"progress,omitempty" description:"While installing, the phase and percentage the installer's output reports. Absent in every other status."`
@@ -1490,6 +1490,17 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		env = append(env, "HOMEBREW_NO_INSTALL_CLEANUP=1")
 		s.deferHomebrewCleanup(plan.Target, packageWithoutLatest(plan.Package))
 	}
+	if operation == AgentOperationInstall && plan.Target == TargetOpencode && plan.Script != nil && s.officialVersion != nil {
+		version, err := s.officialVersion(ctx, TargetOpencode)
+		if interrupted() {
+			return
+		}
+		if err != nil {
+			s.finishAgentJob(job, StatusFailed, "", fmt.Sprintf("Could not look up the newest OpenCode 1 release, so nothing was installed. Retry install. (%v)", err), "")
+			return
+		}
+		env = append(env, "VERSION="+version)
+	}
 	progress := newProgressTracker(outputWriter)
 	stopProgress := s.publishAgentProgress(job, out, progress)
 	var runErr error
@@ -1936,8 +1947,6 @@ func (w *markedOutput) Confirmed() bool {
 // probing PATH via s.executables so tests can inject deterministic results.
 func (s *Service) planFor(target Target) Plan {
 	switch target {
-	case TargetTmux:
-		return s.planTmux()
 	case TargetGH:
 		return s.planGH()
 	case TargetClaude:
@@ -1956,22 +1965,6 @@ func (s *Service) planFor(target Target) Plan {
 		return s.planCuaDriver()
 	default:
 		return Plan{Target: target, Unsupported: true, Reason: "unknown install target"}
-	}
-}
-
-func (s *Service) planTmux() Plan {
-	switch s.goos {
-	case "windows":
-		return Plan{
-			Target: TargetTmux, Unsupported: true,
-			Reason: "tmux is not required on Windows; Orchestrator uses the built-in ConPTY terminal runtime instead.",
-		}
-	case "darwin":
-		return s.planBrew(TargetTmux, "tmux")
-	case "linux":
-		return s.planLinuxPackage(TargetTmux, func(string) string { return "tmux" })
-	default:
-		return Plan{Target: TargetTmux, Unsupported: true, Reason: "tmux installation is not supported on this platform."}
 	}
 }
 
