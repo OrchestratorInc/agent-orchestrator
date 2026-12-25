@@ -1152,6 +1152,8 @@ function Timeline({
 							maxToRenderPerBatch={4}
 							updateCellsBatchingPeriod={32}
 							windowSize={5}
+							// Android detaches the header once off screen, and the anchor index counted past it skipped the row in view.
+							removeClippedSubviews={false}
 							// Content off screen can resize (a page measured ahead, earlier history
 							// loading in); what is on screen stays put on both platforms, on
 							// iOS once the chat has opened (see `visibleContentAnchor`).
