@@ -37,9 +37,9 @@ export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit,
 	const url = new URL(source ? source.url : String(input));
 	const prefixIndex = url.pathname.indexOf(API_PREFIX);
 	const mount = prefixIndex > 0 ? url.pathname.slice(0, prefixIndex) : "";
+	const body = typeof init?.body === "string" ? init.body : source?.body ? await source.text() : undefined;
 	// An aborted caller sends nothing, as with fetch.
 	if (signal?.aborted) throw signal.reason;
-	const body = typeof init?.body === "string" ? init.body : source?.body ? await source.text() : undefined;
 	const pending = request({
 		baseUrl: url.origin + mount,
 		path: url.pathname.slice(mount.length) + url.search,

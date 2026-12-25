@@ -644,6 +644,7 @@ function SessionFileExplorerContent({
 									onPrefetchPath={prefetchPath}
 									selectedPath={treeSelectedPath}
 									sessionId={sessionId}
+									workspaceReady={workspaceReady}
 								/>
 							</ResizablePanel>
 						</>
@@ -669,6 +670,7 @@ function SessionFileExplorerContent({
 					onPrefetchPath={prefetchPath}
 					selectedPath={treeSelectedPath}
 					sessionId={sessionId}
+					workspaceReady={workspaceReady}
 				/>
 			)}
 		</section>

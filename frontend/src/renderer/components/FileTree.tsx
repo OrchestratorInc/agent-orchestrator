@@ -276,6 +276,7 @@ export function FileTree({
 	onPrefetchPath,
 	flushTop = false,
 	expandChanged = false,
+	workspaceReady = true,
 	onEmptyChange,
 }: {
 	/** Told when the empty-folder drawing shows, so the preview beside it can drop its own. */
@@ -284,6 +285,7 @@ export function FileTree({
 	flushTop?: boolean;
 	/** Changed-only: open every folder, including ones that appear later. */
 	expandChanged?: boolean;
+	workspaceReady?: boolean;
  source?: FilesSource;
 	filterText: string;
 	sessionId: string;
@@ -320,6 +322,7 @@ export function FileTree({
 			onPrefetchPath={onPrefetchPath}
 			selectedPath={selectedPath}
 			sessionId={sessionId}
+			workspaceReady={workspaceReady}
 		/>
 	);
 }
@@ -334,8 +337,10 @@ function WorkspaceFileTree({
 	onPrefetchPath,
 	flushTop,
 	onEmptyChange,
+	workspaceReady,
 }: {
 	onEmptyChange?: (empty: boolean) => void;
+	workspaceReady: boolean;
  source?: FilesSource;
 	filterText: string;
 	hostId?: string;
@@ -363,7 +368,7 @@ function WorkspaceFileTree({
 	}, [normalizedFilter, uiKey]);
 	const searchFilter = normalizedFilter === "" ? "" : search.key === uiKey ? search.value : normalizedFilter;
 
-	const rootQuery = useQuery({ ...sessionWorkspaceTreeQueryOptions(sessionId, "", "Unable to load workspace tree", hostId,source,searchFilter), enabled: snapshot || normalizedFilter.length === 0 });
+	const rootQuery = useQuery({ ...sessionWorkspaceTreeQueryOptions(sessionId, "", "Unable to load workspace tree", hostId,source,searchFilter), enabled: workspaceReady && (snapshot || normalizedFilter.length === 0) });
 	const searchQuery = useQuery({
 		...sessionWorkspaceSearchQueryOptions(sessionId, searchFilter, t("files.error.searchWorkspace"), hostId),
 		enabled: !snapshot && searchFilter.length > 0,

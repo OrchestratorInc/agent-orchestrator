@@ -6,8 +6,8 @@ import { cloudHostOrg, type HostId } from "../lib/hosts";
 import { queryClient } from "../lib/query-client";
 
 async function readCloudMedia(url: string, signal: AbortSignal): Promise<Blob> {
-	const { origin, pathname, search } = new URL(url);
-	const response = await binaryRequest({ baseUrl: origin, path: `${pathname}${search}`, method: "GET" }, { signal });
+	const api = url.indexOf("/api/cloud/v1/");
+	const response = await binaryRequest({ baseUrl: url.slice(0, api), path: url.slice(api), method: "GET" }, { signal });
 	if (response.status !== 200) throw new Error(`The file request failed (${response.status}).`);
 	return new Blob([response.body as BlobPart], { type: response.headers["content-type"] ?? "" });
 }

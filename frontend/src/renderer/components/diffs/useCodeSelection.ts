@@ -298,11 +298,13 @@ export type CodeSelectionSource = {
  * re-rendering the surface would redraw Pierre's rows and drop the very
  * selection it shows.
  */
-export function useCodeSelection(containerRef: RefObject<HTMLElement | null>, onAsk: (selection: CodeSelection) => boolean | void, enabled = true) {
+export function useCodeSelection(containerRef: RefObject<HTMLElement | null>, onAsk: (selection: CodeSelection) => boolean | void, enabled = true, canAsk?: (host: HTMLElement) => boolean) {
 	const [store] = useState(createSelectionStore);
 	const selectionRef = useRef<CodeSelection | null>(null);
 	const onAskRef = useRef(onAsk);
 	onAskRef.current = onAsk;
+	const canAskRef = useRef(canAsk);
+	canAskRef.current = canAsk;
 	// Asks about the captured selection; the selection then clears, and the
 	// button with it.
 	const ask = useCallback((): boolean => {
@@ -357,6 +359,7 @@ export function useCodeSelection(containerRef: RefObject<HTMLElement | null>, on
 				next = readCodeSelection(host, pressed);
 				if (next) break;
 			}
+			if (next && canAskRef.current?.(next.host) === false) next = null;
 			// A redraw that replaces the selected rows does not always announce a
 			// selection change, so watch the surfaces' rows while one is shown or
 			// held by a selection that a rebuild is about to drop.
