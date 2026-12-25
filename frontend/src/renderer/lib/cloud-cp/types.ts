@@ -626,7 +626,7 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput } from "../../../../../packages/cloud-client/src/types";
 export type { ProjectRoutineList as CloudCpProjectRoutineList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -641,6 +641,7 @@ export type CloudCpUpdateSecretRequest = UpdateSecretInput;
 /** Whose secrets: a project's, by id, or the signed-in person's own in the org. */
 export type CloudCpSecretScope = { projectId: string } | "me";
 export type CloudCpProjectIntakeStatus = ProjectIntakeStatus;
+export type CloudCpBrowserSignins = BrowserSignins;
 /** A project's issue intake rule (config.trackerIntake). */
 export type CloudCpProjectTrackerIntake = ProjectTrackerIntake;
 /** A scheduled prompt a project's worker runs in AO Cloud (`automation_handlers.go`). */
@@ -951,6 +952,14 @@ export interface CloudCpCreateSessionRequest {
 	 * offering.features lists session.transcriptImport.
 	 */
 	transcriptImportId?: string;
+	/** Artifact files uploaded to artifact-imports/{id}; only when offering.features lists session.artifactImport. */
+	artifactImportId?: string;
+	repositories?: { url: string; commit: string }[];
+}
+
+export interface CloudCpSessionStartResponse {
+	state: "starting" | "placed" | "failed";
+	error?: { code: string; message: string };
 }
 
 export interface CloudCpSessionRepo {
@@ -1158,6 +1167,8 @@ export interface CloudCpSession {
 	currentModel?: string;
 	/** The reasoning effort its turns run with now; absent for the model's default. */
 	currentReasoningEffort?: string;
+	/** The approval mode a turn sent without one runs with; absent when the session's mode decides it. */
+	currentApprovalMode?: string;
 	interfaceMode: CloudCpInterfaceMode;
 	deniedCommands: string[];
 	activityState: string;
@@ -2347,9 +2358,12 @@ export interface CloudCpListSessionsQuery extends CloudCpListQuery {
 export interface CloudCpMovePreviewResponse {
 	branch: string;
 	/** untracked marks a file git did not track in the sandbox; absent from a control plane that does not say. */
-	changes: { path: string; status: "added" | "modified" | "deleted"; untracked?: boolean }[];
+	changes: { path: string; status: "added" | "modified" | "deleted"; untracked?: boolean; repository?: string }[];
+	repositories?: { repoKey: string; url: string; directory: string; main?: boolean; changed?: boolean }[];
 	/** The Claude Code conversation the move would carry; bytes count its sidecar folder too. */
 	transcript?: { bytes: number; subagents?: number };
+	/** The session's artifact files, as the control plane last synced them; absent from an older one. */
+	artifacts?: { files: number; bytes: number };
 }
 
 /** POST /orgs/{orgId}/sessions/{sessionId}/move/export: the pushed branch, in the shape an AO daemon's move/import takes. */
@@ -2374,10 +2388,13 @@ export interface CloudCpMoveExportResponse {
 		issueId?: string;
 		/** URLs of the session's open pull requests. */
 		pullRequests?: string[];
+		repositories?: { repoKey: string; url: string; directory: string; main?: boolean; tip?: string; wip?: boolean }[];
 	};
 	handoffNote: string;
 	/** Base64 gzip, as move/import takes it. Absent for another agent or when none was captured. */
 	transcript?: { agentSessionId: string; projectDir: string; transcriptGzip: string; sidecarGzip?: string };
+	/** The session's artifact files, which are not on the branch. complete is false when the last changes may be missing. Listed because the client asks with copyArtifacts; absent from an older control plane or one that keeps no artifacts. */
+	artifacts?: { complete: boolean; files: { path: string; size: number; sha256: string; modifiedAt: string; registered: boolean }[] };
 }
 
 /** A move export AO Cloud's worker is still on (202): ask again with moveId after retryAfterMs. */
@@ -3160,6 +3177,21 @@ export interface CloudCpSessionLive {
 	canConfigure: boolean;
 	/** Changes whenever a merge request in the project is asked for or decided. */
 	mergeRequestsVersion?: string;
+	/** Work the agent left running, and tasks that just failed; absent while there is none and from an older control plane. */
+	backgroundTasks?: CloudCpBackgroundTask[];
+}
+
+/** One background task of the session's agent, shaped as the local daemon reports one. */
+export interface CloudCpBackgroundTask {
+	id: string;
+	runId?: string;
+	kind: "shell" | "agent" | "other";
+	description: string;
+	state: "running" | "paused" | "completed" | "failed" | "stopped";
+	startedAt?: string;
+	endedAt?: string;
+	/** Whether the person reading the stream may stop it now. */
+	stoppable: boolean;
 }
 
 /** A session's owner-set turn settings; an absent field means the default. */

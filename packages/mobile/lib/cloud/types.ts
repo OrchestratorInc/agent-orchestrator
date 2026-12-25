@@ -6,14 +6,6 @@
 // than guessed; the control plane may send more, and nothing here validates
 // responses strictly (its contract lags the server in places).
 
-export type CloudErrorEnvelope = {
-	error: string;
-	code: string;
-	message: string;
-	requestId: string;
-	details?: Record<string, unknown>;
-};
-
 export type CloudPageInfo = { hasMore: boolean; nextCursor?: string };
 export type CloudPage<T> = { items: T[]; page: CloudPageInfo };
 
@@ -154,6 +146,8 @@ export type CloudSession = {
 	currentModel?: string;
 	/** The effort its turns run at now: its owner's Chat pick, else the one it launched with. Absent for the model's default. */
 	currentReasoningEffort?: string;
+	/** The approval mode a turn sent without one runs with, from its project's settings; absent when the session's mode decides it. */
+	currentApprovalMode?: CloudApprovalMode;
 	interfaceMode: CloudInterfaceMode;
 	activityState: string;
 	status: string;

@@ -121,7 +121,8 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 	/> : null;
 
 	const clearError = useCallback(() => setMessage(""), []);
-	return { shown, choice, account, moving, status, dialog, error: message, clearError };
+	const loading = shown && (accounts.isLoading || current.isLoading);
+	return { shown, loading, choice, account, moving, status, dialog, error: message, clearError };
 }
 
 /** The account the session's agent runs under, its limits, and the move to
@@ -295,7 +296,8 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 		() => setFailure((current) => current?.owner === owner ? undefined : current),
 		[owner],
 	);
-	return { shown, choice, label, moving, status, dialog, error: message, clearError };
+	const loading = shown && (accounts.isLoading || current.isLoading);
+	return { shown, loading, choice, label, moving, status, dialog, error: message, clearError };
 }
 
 function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) {

@@ -18,7 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import Database from "better-sqlite3";
+import { SqliteDatabase as Database } from "./sqlite";
 import type { CookiesSetDetails } from "electron";
 import {
 	BROWSER_IMPORT_MAX_COOKIES,
@@ -1076,6 +1076,26 @@ async function snapshotSQLite(
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
 	}
+	if (!sidecars.includes("-wal") || !sidecars.includes("-shm")) {
+		const noFollow = "O_NOFOLLOW" in constants ? constants.O_NOFOLLOW : 0;
+		const input = await open(canonical, constants.O_RDONLY | noFollow);
+		const versions = Buffer.alloc(2);
+		try {
+			await input.read(versions, 0, versions.length, 18);
+		} finally {
+			await input.close();
+		}
+		// SQLite can create missing sidecars even on a read-only WAL connection.
+		if (versions[0] === 2 || versions[1] === 2) {
+			try {
+				await copySQLiteSnapshot(canonical, sidecars, staging, destination);
+				return destination;
+			} catch (error) {
+				if (browserName) throw temporarySnapshotError(browserName);
+				throw error;
+			}
+		}
+	}
 	const source = new Database(canonical, { readonly: true, fileMustExist: true, timeout: 1_000 });
 	const temporarySnapshots: string[] = [];
 	let backupError: unknown;
@@ -1305,7 +1325,9 @@ function readChromiumCookies(
 			const domain = stringValue(row.host_key);
 			let value = stringValue(row.value);
 			if (!value) {
-				const encrypted = Buffer.isBuffer(row.encrypted_value) ? row.encrypted_value : Buffer.alloc(0);
+				const encrypted = row.encrypted_value instanceof Uint8Array
+					? Buffer.from(row.encrypted_value.buffer, row.encrypted_value.byteOffset, row.encrypted_value.byteLength)
+					: Buffer.alloc(0);
 				value = decryptor?.decrypt(encrypted, domain) ?? "";
 				if (!value && encrypted.length > 0) {
 					encryptedSkipped += 1;

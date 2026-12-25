@@ -90,7 +90,7 @@ type StorageSweep struct {
 	Removed []string
 }
 
-// sweepStorageLoop runs the sweep once after sweepDelay and then every
+// sweepStorageLoop runs the sweep, and the one of made devices (made.go), once after sweepDelay and then every
 // sweepEvery until ctx ends.
 func (s *Service) sweepStorageLoop(ctx context.Context) {
 	defer s.background.Done()
@@ -103,6 +103,7 @@ func (s *Service) sweepStorageLoop(ctx context.Context) {
 		case <-timer.C:
 		}
 		s.sweepStorage(ctx)
+		s.sweepMade(ctx)
 		timer.Reset(sweepEvery)
 	}
 }

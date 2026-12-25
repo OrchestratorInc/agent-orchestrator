@@ -1,12 +1,14 @@
 import { render } from "@testing-library/react";
+import { useContext } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { HideTurnChanges } from "../chat/ChatTimelineItems";
 import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import type { BotView } from "./bot-ops";
 
-const { surface, cloudSurface, connection, workers, started } = vi.hoisted(() => ({ surface: vi.fn(), cloudSurface: vi.fn(), connection: { baseUrl: undefined as string | undefined }, workers: [{ id: "p1-2" }], started: [{ id: "p1-2" }, { id: "p1-1", isTerminated: true }] }));
-vi.mock("../chat/CloudSessionChatSurface", () => ({ CloudSessionChatSurface: (props: object) => { cloudSurface(props); return null; } }));
-vi.mock("../chat/SessionChatSurface", () => ({ SessionChatSurface: (props: object) => { surface(props); return null; } }));
+const { surface, cloudSurface, hidesChanges, connection, workers, started } = vi.hoisted(() => ({ surface: vi.fn(), cloudSurface: vi.fn(), hidesChanges: vi.fn(), connection: { baseUrl: undefined as string | undefined }, workers: [{ id: "p1-2" }], started: [{ id: "p1-2" }, { id: "p1-1", isTerminated: true }] }));
+vi.mock("../chat/CloudSessionChatSurface", () => ({ CloudSessionChatSurface: (props: object) => { cloudSurface(props); hidesChanges("cloud", useContext(HideTurnChanges)); return null; } }));
+vi.mock("../chat/SessionChatSurface", () => ({ SessionChatSurface: (props: object) => { surface(props); hidesChanges("local", useContext(HideTurnChanges)); return null; } }));
 vi.mock("../../hooks/useHostConnection", () => ({ useHostConnection: (hostId?: string) => (hostId ? connection : {}) }));
 vi.mock("./BotLookPopover", () => ({ BotLookPopover: () => null }));
 vi.mock("./BotRepoTray", () => ({ BotRepoTray: () => null }));
@@ -59,4 +61,12 @@ it("opens a Cloud chat's links in its own Browser tab", () => {
 	const openLink = vi.fn(async () => {});
 	render(<BotChatReader style="bubbles" bot={bot} home={{ ...home, cloud: { orgId: "org" } } as WorkspaceSession} setupActive={false} hideStartup={false} onOpenLinkInBrowser={openLink} />);
 	expect(cloudSurface).toHaveBeenLastCalledWith(expect.objectContaining({ onOpenLinkInBrowser: openLink }));
+});
+
+it.each(["bubbles", "full"] as const)("never shows a turn's changed files in a local or Cloud %s chat", (style) => {
+	hidesChanges.mockClear();
+	render(<BotChatReader style={style} bot={bot} home={home} setupActive={false} hideStartup={false} />);
+	expect(hidesChanges).toHaveBeenLastCalledWith("local", true);
+	render(<BotChatReader style={style} bot={bot} home={{ ...home, id: "p1-cloud", cloud: { orgId: "org" } } as WorkspaceSession} setupActive={false} hideStartup={false} />);
+	expect(hidesChanges).toHaveBeenLastCalledWith("cloud", true);
 });

@@ -68,6 +68,8 @@ import {
   DEFAULT_AGENT_IDLE_RELEASE_MS,
   DEFAULT_AGENT_TAB_PRIME_MS,
   DEFAULT_ENTRY_READY_TIMEOUT_MS,
+  isLinkInput,
+  LINK_INPUT_WINDOW_MS,
   DEFAULT_NATIVE_DEVTOOLS_PLACEMENT,
   MAX_BROWSER_SIGNAL_BYTES,
   MAX_BROWSER_SIGNALS,
@@ -749,7 +751,17 @@ export function createBrowserViewHost(
       if (loadedByAgent && !(await view.webContents.executeJavaScript("navigator.userActivation.hasBeenActive").catch(() => false))) return;
       options.openSessionLink?.(url);
     };
+    let lastUserInputAt = -Infinity;
+    const openArtifactLink = (url: string): void => {
+      if (!session.visible || session.activeTabId !== entry.tabId || agentActiveHere()) return;
+      if (performance.now() - lastUserInputAt > LINK_INPUT_WINDOW_MS) return;
+      lastUserInputAt = -Infinity;
+      // The page offers a download unless it loses focus soon after the click.
+      shellWebContents.focus();
+      options.openSessionLink?.(url);
+    };
     view.webContents.on("did-navigate", () => {
+      lastUserInputAt = -Infinity;
       if (entry.agentTab !== undefined) return;
       const { inFlight } = navigationUsage;
       loadedByAgent = inFlight === "agent" || (inFlight === "none" && session.previewTabId === entry.tabId);
@@ -804,6 +816,7 @@ export function createBrowserViewHost(
       entry,
       () => isCurrentEntry() && !session.profileReplacing,
       (url) => void openSessionLink(url),
+      openArtifactLink,
       webPreferences,
       (windowOptions, details) => {
         const popupPendingUrl =
@@ -912,6 +925,11 @@ export function createBrowserViewHost(
       }
       entry.remote = report;
       entry.agentTab ||= report.tabId;
+      if (entry.pendingRemoteURL && report.tabs.some(({ id }) => id === report.tabId)) {
+        const pending = entry.pendingRemoteURL;
+        entry.pendingRemoteURL = undefined;
+        void runInRemoteViewer(entry, `navigate(${JSON.stringify(pending)})`);
+      }
       entry.driver().show(session.activeTabId === entry.tabId);
       // The page's icon comes inline, as an image data URL (remote-tab.ts),
       // and is shown as is: never fetched from here, where an address the
@@ -970,6 +988,7 @@ export function createBrowserViewHost(
       (id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
     );
     view.webContents.on("input-event", (_event, input) => {
+      if (isLinkInput(input) && !agentActiveHere()) lastUserInputAt = performance.now();
       if (
         !isCurrentEntry() ||
         !session.agentPreserveShellFocus ||
@@ -1751,7 +1770,16 @@ export function createBrowserViewHost(
       shown.set(id, from);
       const url = new URL(from.view.webContents.getURL());
       url.searchParams.set("tab", id);
-      void openAgentTab(session, url.href, id, inUse && id === followed, page).catch(() => undefined);
+      const asked = page.url ? undefined : session.personAgentPages?.shift();
+      if (asked) clearTimeout(asked.timer);
+      void openAgentTab(session, url.href, id, asked !== undefined || (inUse && id === followed), page).then(
+        () => {
+          const opened = [...session.tabs.values()].find((tab) => tab.agentTab === id);
+          if (opened) asked?.resolve(opened);
+          else asked?.reject(cloudTabClosed());
+        },
+        (error) => asked?.reject(error),
+      );
     }
     // A tab without a viewer hears nothing from its page: it goes once no
     // viewer lists the page. Each list is as of its viewer's last report, so
@@ -1772,6 +1800,54 @@ export function createBrowserViewHost(
     void closeAgentTab(session, from.tabId, false, opener && opener !== from ? opener.tabId : undefined).catch(
       (error) => console.warn("Unable to close the agent browser's tab", error),
     );
+  };
+
+  const cloudTabClosed = () => browserError("BROWSER_TARGET_UNAVAILABLE", "The Cloud browser's tab closed");
+
+  // Rejects when the sandbox's browser did not start: its viewer then has no
+  // script, and a tab opened for it goes again.
+  const showAgentBrowser = async (session: BrowserSessionEntry, url: string): Promise<BrowserEntry> => {
+    const agentTabs = () => [...session.tabs.values()].filter((tab) => tab.agentTab !== undefined);
+    const existing = agentTabs().find((tab) => tab.tabId === session.activeTabId) ?? agentTabs()[0];
+    let shown = existing;
+    if (existing) {
+      const viewer = new URL(url);
+      if (existing.agentTab) viewer.searchParams.set("tab", existing.agentTab);
+      const load = existing.viewer !== undefined || !(await viewerRuns(existing));
+      if (session.tabs.get(existing.tabId) !== existing) throw cloudTabClosed();
+      existing.viewer = undefined;
+      activateTab(session, existing.tabId);
+      if (load) await withBrowserOperation(session, () => navigateEntry(existing, viewer.href));
+    } else {
+      const opening = openAgentTab(session, url, "", true);
+      shown = agentTabs()[0];
+      await opening;
+    }
+    const runs = shown !== undefined && (await viewerRuns(shown));
+    if (!shown || session.tabs.get(shown.tabId) !== shown) throw cloudTabClosed();
+    if (runs) return shown;
+    if (!existing) await closeAgentTab(session, shown.tabId, false);
+    throw browserError("NAVIGATION_FAILED", "The Cloud browser did not start");
+  };
+
+  // The viewer's own + button is the one way in that every sandbox image has.
+  const openPersonAgentPage = async (session: BrowserSessionEntry, url: string): Promise<BrowserEntry> => {
+    const connected = [...session.tabs.values()].filter((tab) => tab.remote?.tabs.length || tab.remote?.closed);
+    const via = connected.find((tab) => tab.tabId === session.activeTabId) ?? connected[0];
+    if (!via || !(await viewerRuns(via))) return showAgentBrowser(session, url);
+    const waiting = (session.personAgentPages ??= []);
+    return new Promise<BrowserEntry>((resolve, reject) => {
+      const asked = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          waiting.splice(waiting.indexOf(asked), 1);
+          reject(browserError("NAVIGATION_FAILED", "The Cloud browser did not open a tab"));
+        }, 8_000),
+      };
+      waiting.push(asked);
+      void via.view.webContents.executeJavaScript('document.getElementById("newtab").click()').catch(() => undefined);
+    });
   };
 
   // The one way an agent tab closes, whoever closes it. agent-browser never
@@ -1930,7 +2006,8 @@ export function createBrowserViewHost(
       // the viewer, into the tab itself.
       navigate: async (href) => {
         if (options.isAgentBrowserUrl?.(href)) return loadEntry(entry, href);
-        if (entry.remote) void runInRemoteViewer(entry, `navigate(${JSON.stringify(href)})`);
+        if (entry.remote?.tabs.length || entry.remote?.closed) void runInRemoteViewer(entry, `navigate(${JSON.stringify(href)})`);
+        else entry.pendingRemoteURL = href;
         return pushNavState(options, entry);
       },
       // Offscreen tabs stay "visible" to their pages, and the agent's Chrome
@@ -2304,6 +2381,12 @@ export function createBrowserViewHost(
       if (action === "back" || action === "forward") {
         markPersonLoad(session.viewId);
         invokeNav(session.viewId, action, true);
+        return;
+      }
+      if (action === "new-tab" && session.newTabsInCloud) {
+        const shell = shellContents(options);
+        shell.focus();
+        shell.send("browser:newTab", session.viewId);
         return;
       }
       if (action === "new-tab") {
@@ -3031,7 +3114,7 @@ export function createBrowserViewHost(
           // The tab may already have closed before the window teardown.
         }
       }
-      if (partitionToClear) clearTemporaryPartition(partitionToClear);
+      if (partitionToClear) void clearTemporaryPartition(partitionToClear);
       return;
     }
     for (const entry of session.tabs.values()) {
@@ -3039,7 +3122,7 @@ export function createBrowserViewHost(
       disposeNetworkCapture(entry, "session-closed");
       destroyTabView(entry);
     }
-    if (partitionToClear) clearTemporaryPartition(partitionToClear);
+    if (partitionToClear) void clearTemporaryPartition(partitionToClear);
   };
 
   const destroy = (viewId: string): void => destroySession(viewId, true);
@@ -3714,6 +3797,7 @@ export function createBrowserViewHost(
     withBrowserOperation,
     devtoolsAction: personDevtoolsAction,
     openAgentTab,
+    openPersonAgentPage,
     navigateEntry,
     openUserTab,
     setAnnotationMode,

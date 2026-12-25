@@ -1313,7 +1313,7 @@ export function CloudAsidePane({
 		const clientMessageId = failedSend.current?.key === sendKey ? failedSend.current.clientMessageId : crypto.randomUUID();
 		failedSend.current = undefined;
 		const shown: AsideEntry | undefined = text ? {
-			id: `pending:${clientMessageId}`, text, mentions: mentions.map(({ kind, id, name }) => ({ kind, id, name })),
+			id: `pending:${clientMessageId}`, text, mentions: mentions.flatMap(({ kind, id, name }) => kind === "bot" ? [] : [{ kind, id, name }]),
 			createdAt: new Date().toISOString(), pending: true,
 		} : undefined;
 		if (shown) setPending((current) => [...current, shown]);

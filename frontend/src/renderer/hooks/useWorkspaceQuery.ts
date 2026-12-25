@@ -14,10 +14,10 @@ import { CloudCpError, type CloudCpClient, type CloudCpProject, type CloudCpSess
 import { useCloudCp } from "./useCloudCp";
 import { rememberSharedSessions } from "../lib/shared-session-memory";
 import { cloudSessionWebLink } from "../lib/session-links";
-import { cloudArtifactFilesQueryKey } from "./useCloudArtifacts";
+import { cloudArtifactFilesQueryKey, cloudArtifactSessionFilesQueryKey } from "./useCloudArtifacts";
 import { useCloudOrg } from "./useCloudOrg";
-import { mockWorkspaces } from "../lib/mock-data";
-import { usesPreviewWorkspaceData } from "../lib/preview-mode";
+import { mockV2Workspaces, mockWorkspaces } from "../lib/mock-data";
+import { previewSample, usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { toReviewerHarnessId } from "../lib/reviewer-harnesses";
 import { captureRendererEvent } from "../lib/telemetry";
 import { aoBridge } from "../lib/bridge";
@@ -44,6 +44,7 @@ import {
 	type PullRequestFacts,
 	type SessionArtifact,
 	toAgentProvider,
+	isWorkerTarget,
 	toKanbanColumn,
 	toProjectKind,
 	toSessionActivity,
@@ -359,7 +360,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 			typeof window !== "undefined"
 				? (window as unknown as { __aoFakeAgent?: FakeAgentSeam }).__aoFakeAgent
 				: undefined;
-		const snapshot = applyOptimisticProjectRemovals(fake ? fake.snapshot() : mockWorkspaces);
+		const snapshot = applyOptimisticProjectRemovals(fake ? fake.snapshot() : previewSample === "v2" ? mockV2Workspaces : mockWorkspaces);
 		return applyOptimisticSessionTitles(applyOptimisticSessionKills(snapshot) ?? snapshot, readStartedAt);
 	}
 	if (!hasTrustedApiBaseUrl()) {
@@ -806,6 +807,7 @@ export function toCloudWorkspaceSession(
 			orgId,
 			...(project.orchestratorMode === "v2" && kind === "orchestrator" ? { orchestratorV2: true as const } : {}),
 			permissionMode: session.mode === "read-only" || session.mode === "standard" || session.mode === "trusted" ? session.mode : undefined,
+			...(session.currentApprovalMode ? { currentApprovalMode: session.currentApprovalMode } : {}),
 			sandboxProvider: session.sandboxProvider,
 			desiredState: session.desiredState,
 			observedState: session.observedState,
@@ -865,6 +867,7 @@ export function toCloudWorkspace(project: CloudCpProject, sessions: CloudCpSessi
 		// plane that offers orchestrators.
 		...(project.identity && !project.standaloneAgent ? { identity: project.identity } : {}),
 		...(project.orchestratorMode ? { cloudOrchestratorMode: project.orchestratorMode } : {}),
+		...(project.createdByUserId ? { cloudCreatedByUserId: project.createdByUserId } : {}),
 		...(project.repositoryUrl && !project.standaloneAgent ? { repo: project.repositoryUrl } : {}),
 		// Cloud projects run in control-plane sandboxes; there is no local folder.
 		path: "",
@@ -1100,6 +1103,16 @@ const sharedArtifactReads = new WeakMap<QueryClient, {
 	failed: Map<string, { version: string; at: number }>;
 }>();
 
+function sharedArtifactReadKey(baseUrl: string, orgId: string, sessionId: string) {
+	return `${baseUrl}\n${orgId}\n${sessionId}`;
+}
+
+export function retryCloudArtifactFiles(queryClient: QueryClient, baseUrl: string, orgId: string, sessionId: string, shared = false) {
+	if (shared) sharedArtifactReads.get(queryClient)?.failed.delete(sharedArtifactReadKey(baseUrl, orgId, sessionId));
+	void queryClient.invalidateQueries({ queryKey: cloudArtifactSessionFilesQueryKey(baseUrl, orgId, sessionId) });
+	return queryClient.invalidateQueries({ queryKey: shared ? sharedCloudWorkspacesQueryKey : cloudSessionsQueryKey });
+}
+
 /**
  * A shared session with its artifact files, read once per artifact version as
  * the organization's own sessions' files are. A session listed without
@@ -1119,7 +1132,7 @@ async function withSharedArtifactFiles(
 		reads = { last: new Map(), failed: new Map() };
 		sharedArtifactReads.set(queryClient, reads);
 	}
-	const key = `${baseUrl}\n${session.orgId}\n${session.id}`;
+	const key = sharedArtifactReadKey(baseUrl, session.orgId, session.id);
 	const version = cloudArtifactVersion(session);
 	const withLastFiles = () => {
 		const files = reads.last.get(key);
@@ -1577,25 +1590,24 @@ export function useWorkspaceSession(sessionId: string, hostId?: string, localLoo
 	});
 }
 
-/**
- * The kind of project a remote session belongs to. It reads the same host list
- * as useWorkspaceSession, from the same moment, so it adds no request.
- */
-export function useRemoteSessionProjectKind(sessionId: string, hostId?: string): WorkspaceSummary["kind"] {
-	const selectKind = useMemo(
-		() => (workspaces: WorkspaceSummary[]) => workspaces.find((workspace) => workspace.sessions.some((session) => session.id === sessionId))?.kind,
+export function useRemoteSessionProject(sessionId: string, hostId?: string) {
+	const selectProject = useMemo(
+		() => (workspaces: WorkspaceSummary[]) => {
+			const project = workspaces.find((workspace) => workspace.sessions.some((session) => session.id === sessionId));
+			return project && { kind: project.kind, workerLabels: isWorkerTarget(project.sessions.find((session) => session.id === sessionId), workspaces) };
+		},
 		[sessionId],
 	);
 	return useQuery({
 		queryKey: remoteWorkspaceQueryKey(hostId ?? ""),
 		queryFn: () => fetchRemoteWorkspaces(hostId ?? ""),
-		select: selectKind,
+		select: selectProject,
 		enabled: Boolean(hostId && sessionId),
 	}).data;
 }
 
 export type WorkspaceScope = {
-	project?: Pick<WorkspaceSummary, "id" | "kind" | "name" | "orchestratorAgent" | "standaloneAgent">;
+	project?: Pick<WorkspaceSummary, "id" | "kind" | "name" | "orchestratorAgent" | "standaloneAgent" | "identity" | "shared" | "cloudOrchestratorMode">;
 	hasWorkerSessions: boolean;
 	session?: WorkspaceSession;
 	orchestrator?: WorkspaceSession;
@@ -1621,6 +1633,9 @@ function selectWorkspaceScope(
 				name: workspace.name,
 				orchestratorAgent: workspace.orchestratorAgent,
 				...(workspace.standaloneAgent ? { standaloneAgent: true } : {}),
+				...(workspace.identity ? { identity: workspace.identity } : {}),
+				...(workspace.shared ? { shared: workspace.shared } : {}),
+				...(workspace.cloudOrchestratorMode ? { cloudOrchestratorMode: workspace.cloudOrchestratorMode } : {}),
 			}
 		: undefined;
 	return {

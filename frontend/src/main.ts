@@ -104,7 +104,7 @@ import type { GitHubIssueArtifact } from "./shared/github-issue-artifact";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { pbkdf2, randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { chmod, copyFile, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -127,6 +127,7 @@ import { createUserBrowser } from "./main/user-browser";
 import { openChromeExtensionsPage } from "./main/chrome-extensions-page";
 import { appShortcutDelivery, attachAppShortcuts, attachShellReloadGuard } from "./main/app-shortcuts";
 import { relayScrollPhases } from "./main/scroll-phase";
+import { showSpellingSuggestions } from "./main/spelling-menu";
 import {
 	KEYBOARD_SHORTCUTS_HELP_CHANNEL,
 	OPEN_SETTINGS_SHORTCUT_CHANNEL,
@@ -201,11 +202,11 @@ import {
 	type ShellRunner,
 } from "./shared/shell-env";
 import { DEFAULT_TERMINAL_SHELL, type TerminalShellPreference } from "./shared/ui-locale";
-import { bundledTmuxBinaryPath, stableBundledTmuxBinaryPath } from "./shared/bundled-tmux";
 import {
 	completeCloudSignInFromPaste,
 	handleCloudDeepLink,
 	getCloudAccessToken,
+	getCloudCredential,
 	getCloudSession,
 	getCloudSessionCached,
 	installCloudIPC,
@@ -228,6 +229,7 @@ import {
 	registerSessionProtocol,
 } from "./main/session-deep-link";
 import { clearShareSnapshots } from "./main/cloud-share";
+import { registerCloudMoveArtifactsIpc } from "./main/cloud-move-artifacts";
 import { registerCloudShareIpc } from "./main/cloud-share-ipc";
 import { DaemonShareLinkRecords } from "./main/cloud-share-links";
 import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
@@ -1103,7 +1105,7 @@ function showWindow(window: BaseWindow): void {
 
 function focusMainWindow(): void {
 	if (!mainWindow) {
-		createWindow();
+		void createWindow();
 		return;
 	}
 	if (mainWindow.isMinimized()) mainWindow.restore();
@@ -1488,6 +1490,7 @@ async function createWindowInternal(): Promise<void> {
 		if (++shellDocuments > 1) shellLaunchStarts.delete(shellWebContents.id);
 	});
 	relayScrollPhases(shellWebContents);
+	showSpellingSuggestions(shellWebContents);
 	shellWebContents.once("destroyed", () => {
 		trustedShellWebContents.delete(shellWebContents.id);
 		shellLaunchStarts.delete(shellWebContents.id);
@@ -1753,6 +1756,7 @@ async function createWindowInternal(): Promise<void> {
 		openInUserBrowser: (url) => userBrowser.open(url),
 		describeUserBrowser: () => userBrowser.describe(),
 		openSessionLink: (url) => void handleCloudDeepLinkAndFocus(url),
+		artifactViewerOrigins: SHARED_ARTIFACT_VIEWER_ORIGINS,
 		prepareBrowserPartition: (partition) =>
 			applyBrowserIdentity(session.fromPartition(partition), {
 				chromeVersion: process.versions.chrome,
@@ -2266,7 +2270,6 @@ const browserRuntimeToken = (() => {
 		return randomBytes(32).toString("base64url");
 	}
 })();
-let stagedBundledTmuxBinary: string | null = null;
 
 // How long a launch waits for a bundled daemon executable that is not on disk
 // yet before reporting it missing.
@@ -2274,35 +2277,6 @@ const BUNDLED_DAEMON_WAIT_MS = 10_000;
 // How long an exit waits for the daemon's pipes to deliver its last lines,
 // which name the fatal error, before it is classified.
 const DAEMON_EXIT_DRAIN_MS = 250;
-
-async function ensureBundledTmuxStaged(): Promise<void> {
-	const source = bundledTmuxBinaryPath(app.isPackaged, process.resourcesPath, process.platform);
-	const destination = stableBundledTmuxBinaryPath(
-		app.isPackaged,
-		process.env.AO_DATA_DIR?.trim() || path.join(os.homedir(), ".ao"),
-		app.getVersion(),
-		process.platform,
-		process.arch,
-	);
-	if (!source || !destination) {
-		stagedBundledTmuxBinary = null;
-		return;
-	}
-	if (existsSync(destination)) {
-		stagedBundledTmuxBinary = destination;
-		return;
-	}
-	await mkdir(path.dirname(destination), { recursive: true, mode: 0o750 });
-	const temporary = `${destination}.tmp-${process.pid}-${randomUUID()}`;
-	try {
-		await copyFile(source, temporary);
-		await chmod(temporary, 0o755);
-		await rename(temporary, destination);
-	} finally {
-		await rm(temporary, { force: true });
-	}
-	stagedBundledTmuxBinary = destination;
-}
 
 function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv {
 	// AO_OWNER is the daemon's durable spawn-mode record: the daemon writes it
@@ -2315,7 +2289,6 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 	// AO_APP_RUN_ID scopes temporary command/auth terminals to this app launch.
 	// User-opened shells remain attachable across launches while their PTYs live.
 	const AO_OWNER = forceKeep ? "persistent" : "app";
-	const bundledTmuxBinary = stagedBundledTmuxBinary;
 	const ownerTag = {
 		AO_OWNER,
 		AO_DATA_DIR: desktopDataDir,
@@ -2343,7 +2316,6 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 			(app.isPackaged
 				? path.join(process.resourcesPath, "acp-runtime")
 				: path.join(app.getAppPath(), "resources", "acp-runtime")),
-		...(bundledTmuxBinary ? { AO_TMUX_BINARY: bundledTmuxBinary, AO_TMUX_SOCKET_NAME: "ao" } : {}),
 		// The packaged macOS app ships cloudflared, so turning on remote access
 		// never waits for an install. An explicit AO_CLOUDFLARED_PATH still wins.
 		...(app.isPackaged && process.platform === "darwin"
@@ -3105,17 +3077,6 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		});
 		return daemonStatus;
 	}
-	try {
-		await ensureBundledTmuxStaged();
-	} catch (err) {
-		if (autoRestartIntent && startCancelled()) return daemonStatus;
-		setDaemonStatus({
-			state: "error",
-			message: `Could not stage Orchestrator's bundled tmux under the Orchestrator data directory: ${(err as Error).message}`,
-			code: "binary_missing",
-		});
-		return daemonStatus;
-	}
 	if (startCancelled()) return daemonStatus;
 
 	daemonOutput = "";
@@ -3792,13 +3753,9 @@ async function captureSideChatState(): Promise<void> {
 	if (generation !== daemonAttachmentGeneration || !sideLaunchRecovery.matches(attachment)) throw new Error("Side chat daemon attachment changed. Retry after reconnecting.");
 }
 
-ipcMain.handle("sideChats:capture", async (event, ...legacyCloseArguments: unknown[]) => {
+ipcMain.handle("sideChats:capture", async (event) => {
 	if (event.sender !== getShellWebContents()) throw new Error("Untrusted side chat capture request.");
-	if (legacyCloseArguments.length) throw new Error("Side chat close protocol changed. Reload the desktop app.");
 	return captureSideChatState();
-});
-ipcMain.handle("sideChats:confirmClose", () => {
-	throw new Error("Side chat close protocol changed. Reload the desktop app.");
 });
 ipcMain.handle("sideChats:requestClose", (event, input: SideCloseRequest) => {
 	if (event.sender !== getShellWebContents()) throw new Error("Untrusted side chat close request.");
@@ -4410,7 +4367,7 @@ ipcMain.handle("telemetry:getDaemonVersion", async (): Promise<string | null> =>
 		return null;
 	}
 });
-// Live sessions per display status, for the ao.app.active heartbeat. Counts only.
+// Live session counts and Orchestrator mode for the ao.app.active heartbeat.
 ipcMain.handle("telemetry:getSessionStates", async (): Promise<Record<string, unknown> | null> => {
 	// The heartbeat fires at launch, often before the daemon answers: wait a
 	// little for it rather than send no counts.
@@ -4961,6 +4918,9 @@ let firstRunLaunch = (() => {
 ipcMain.on("appState:firstRunLaunch", (event) => {
 	event.returnValue = firstRunLaunch;
 });
+ipcMain.on("appState:sideBySide", (event) => {
+	event.returnValue = !cliShadowEnabled(process.env, app.isPackaged);
+});
 ipcMain.handle("appState:getFirstRunProjectPrompt", async (): Promise<"pending" | "seen"> => {
 	const runFile = runFilePath();
 	return runFile ? readFirstRunProjectPrompt(path.dirname(runFile)) : "seen";
@@ -5455,8 +5415,19 @@ registerCloudSigninsIpc(ipcMain, {
 		return trustedShellWebContents.get(contents?.id) === contents;
 	},
 });
-ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
-	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId));
+// A moving session's artifact files are read and sent from here, so they are
+// streamed from disk and the token stays in main.
+registerCloudMoveArtifactsIpc(ipcMain, {
+	controlPlaneUrl: cloudControlPlaneUrl,
+	getCredential: () => getCloudCredential(cloudDataDir()),
+	dataDir: resolvedDaemonDataDir,
+	trustedSender: (sender) => {
+		const contents = sender as WebContents;
+		return trustedShellWebContents.get(contents?.id) === contents;
+	},
+});
+ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser: unknown) =>
+	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId, startBrowser));
 ipcMain.handle("cloudCp:desktopEndpoint", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
 	cloudDesktopProxy.desktopEndpoint(baseUrl, orgId, sessionId));
 
@@ -5769,7 +5740,7 @@ async function writeAppStateOnLaunch(): Promise<void> {
 	});
 }
 
-app.whenReady().then(async () => {
+void app.whenReady().then(async () => {
 	applyUserAgentFallback(app);
 	launchTiming.mark("appReady");
 	// Memory and CPU for ao.usage.ui_performance. getAppMetrics is cheap; the

@@ -1,3 +1,4 @@
+import { SESSION_UNAVAILABLE_AGENTS, canStartSessions } from "../../../../packages/shared/session/session-unavailable-agents";
 import { defaultReviewerHarness } from "./reviewer-harnesses";
 
 export type AgentInfo = {
@@ -138,6 +139,10 @@ export function defaultProjectAgents(agents: readonly AgentInfo[]): ProjectAgent
 }
 
 function agentStatus(agent: AgentInfo): Pick<RankedAgentOption, "status" | "statusTone"> {
+	const unavailable = SESSION_UNAVAILABLE_AGENTS.get(agent.id);
+	if (unavailable) {
+		return { status: unavailable, statusTone: "muted" };
+	}
 	if (agent.installation.state === "not_installed") {
 		return { status: "Needs install", statusTone: "muted" };
 	}
@@ -163,13 +168,13 @@ function agentStatus(agent: AgentInfo): Pick<RankedAgentOption, "status" | "stat
 
 /** Cached known-good agents remain usable while the daemon refreshes them. */
 export function isReadyAgent(agent: AgentInfo): boolean {
-	return agent.installation.state === "installed" &&
+	return canStartSessions(agent.id) && agent.installation.state === "installed" &&
 		(agent.authentication.state === "authorized" || agent.authentication.state === "not_applicable");
 }
 
 /** Unknown readiness is not a rejection; only definite failures block launch. */
 export function isLaunchableAgent(agent: AgentInfo): boolean {
-	return agent.installation.state !== "not_installed" && agent.authentication.state !== "unauthorized";
+	return canStartSessions(agent.id) && agent.installation.state !== "not_installed" && agent.authentication.state !== "unauthorized";
 }
 
 /**
@@ -203,11 +208,12 @@ export function buildRankedAgentOptions({
 				agent.authentication.state === "unknown" || agent.authentication.state === "configured";
 			const isAuthorized =
 				agent.authentication.state === "authorized" || agent.authentication.state === "not_applicable";
-			const isDefinitelyUnavailable =
+			const isDefinitelyUnavailable = !canStartSessions(agent.id) ||
 				agent.installation.state === "not_installed" || agent.authentication.state === "unauthorized";
 			const isSelectable = !isDefinitelyUnavailable;
-			const rank =
-				isAuthorized && agent.installation.state === "installed"
+			const rank = !canStartSessions(agent.id)
+				? 3
+				: isAuthorized && agent.installation.state === "installed"
 					? 0
 					: !isDefinitelyUnavailable && (isInstallationUnknown || isAuthUnknown)
 						? 1
@@ -229,4 +235,39 @@ export function buildRankedAgentOptions({
 				a.priorityRank - b.priorityRank ||
 				agentLabelCompare(a, b),
 		);
+}
+
+/** Installed, with a sign-in that works, is not needed, or has credentials not yet verified. */
+export function startsLocally(agent: AgentInfo): boolean {
+	return agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
+}
+
+export type ComposerAgentChoice = { id: string; label: string; unavailable?: string };
+
+/**
+ * The agents the composer's picker offers, ranked as in New Task. Locally only installed agents whose
+ * sign-in is known to be usable; a remote host's readiness can be unknown without anything being wrong,
+ * so there only definite failures are left out. The chat agents, and any installed agent that is not
+ * signed in, are still offered dimmed with the reason, so the picker opens their setup.
+ */
+export function composerAgentChoices({ agents, cloud, hostId, chatAgents, fallbackAgents, reasons }: {
+	agents: readonly AgentInfo[] | undefined;
+	cloud: boolean;
+	hostId?: string;
+	chatAgents: readonly string[];
+	fallbackAgents: readonly AgentInfo[];
+	reasons: { notInstalled: string; notSignedIn: string; needsSetup: string };
+}): ComposerAgentChoice[] {
+	const ranked = buildRankedAgentOptions({ agents: agents ? [...agents] : undefined, priorityRank: DEFAULT_AGENT_PRIORITY_RANK, fallbackAgents: [...fallbackAgents] });
+	if (!agents) return ranked.map(({ id, label }) => ({ id, label }));
+	const runs = hostId ? isLaunchableAgent : startsLocally;
+	const offeredForSetup = (agent: AgentInfo) => !cloud && (chatAgents.includes(agent.id) || agent.authentication.state === "unauthorized");
+	return ranked.flatMap((agent) => {
+		if (runs(agent)) return [{ id: agent.id, label: agent.label }];
+		if (!offeredForSetup(agent)) return [];
+		const unavailable = agent.installation.state === "not_installed" ? reasons.notInstalled
+			: agent.authentication.state === "unauthorized" ? reasons.notSignedIn
+			: reasons.needsSetup;
+		return [{ id: agent.id, label: agent.label, unavailable }];
+	});
 }

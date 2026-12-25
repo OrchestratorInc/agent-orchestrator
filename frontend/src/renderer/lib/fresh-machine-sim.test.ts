@@ -42,11 +42,10 @@ describe("simulateFreshMachine", () => {
 	});
 
 	it("rewrites the daemon's real answer when there is one", async () => {
-		const daemon = () => Promise.resolve(Response.json({ ready: true, requirements: [{ id: "git", satisfied: true }, { id: "tmux", satisfied: true }] }));
+		const daemon = () => Promise.resolve(Response.json({ ready: true, requirements: [{ id: "git", satisfied: true }] }));
 		const body = await (await simulateFreshMachine(get("/api/v1/system/requirements"), daemon))!.json();
 		expect(body.requirements).toEqual([
 			expect.objectContaining({ id: "git", satisfied: false }),
-			{ id: "tmux", satisfied: true },
 		]);
 	});
 

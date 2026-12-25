@@ -35,7 +35,7 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   rollback, cleanup, send, activity, PR claim/list. Orchestrator routes
   (list/spawn/get) are wired too.
 - One daemon-committed interface per session. TUI sessions retain the established
-  native PTY/ConPTY agent runtime (tmux for legacy/fallback); Chat sessions use runtime-less native controllers,
+  native PTY/ConPTY agent runtime; Chat sessions use runtime-less native controllers,
   persist provider conversation identity, and dispatch lifecycle reactions
   through the same mode-aware session manager. A durable, capability-gated
   drain/interrupt handoff can move the same native conversation
@@ -70,10 +70,10 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   OMP, Qwen, DeepSeek Harness, GitHub Copilot, Gemini CLI, MiniMax Code, MiMo
   Code, Devin, Muse, fx, Open Interpreter, Stakpak, Prime Agent, OpenHands
   (each native ACP), Aider, Amp, Crush, Continue, memcode, Codewhale, Mastra
-  Code, and Tau (headless CLIs behind AO's `ao chat-bridge` ACP agent, which
+  Code, Tau, and Perplexity (headless CLIs behind AO's `ao chat-bridge` ACP agent, which
   like Pi are admitted only in bypass-permissions because headless modes
-  cannot ask for approval; Amp is also admitted in auto, which it already
-  runs with `--dangerously-allow-all`), and
+  cannot ask for approval; Amp and Perplexity are also admitted in auto, where
+  they already run commands without asking), and
   the built-in Unreal Agent library. Unreal Agent Chat runs on macOS and Linux
   behind AO's detached provider host, persists its native session plus an
   acknowledged AO event journal, and currently requires an explicit
@@ -133,11 +133,9 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   desktop restarts while their runtimes live. Explicit close, confirmed exit,
   and session/worktree teardown remain cleanup boundaries; new trusted command
   and authentication terminals remain scoped to their originating app launch.
-- Terminal mux over WebSocket (`/mux`): detached native PTY host for new macOS
-  and Linux sessions, per-client `tmux attach` for persisted legacy handles
-  and native-host startup fallback, and a ConPTY loopback host on Windows.
-  macOS spawn still checks configured/bundled/system tmux; Linux native spawn
-  skips that check, while `doctor` continues to probe tmux on both platforms.
+- Terminal mux over WebSocket (`/mux`): detached native PTY host on macOS
+  and Linux, and a ConPTY loopback host on Windows. On start the daemon stops
+  any session an older version left running in tmux.
 - Lifecycle reducer plus reaper (`internal/observe/reaper`).
 - Agent adapter platform under `internal/adapters/agent/` (see the public capability catalog for the current harness set) with a
   registry and `ao hooks` activity dispatch.
@@ -151,8 +149,8 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   Harness → Account tab. An account is a CLI config folder (`CLAUDE_CONFIG_DIR`
   or `CODEX_HOME`) signed in by the CLI's own login; history stays shared, AO
   never reads a token, and new tasks start on the provider's default account.
-  A session's Summary shows its account and moves the session to another one
-  (restart plus native resume, rolled back on failure).
+  A session's Summary (in V2, its details card) shows its account and moves the
+  session to another one (restart plus native resume, rolled back on failure).
   The older device-global Codex switcher has no UI; its daemon API
   (`/api/v1/agents/codex/accounts*`) remains.
   Users can sign accounts out and delete inactive signed-out accounts.
@@ -216,7 +214,7 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   spawn-orchestrator flow.
 - SessionView renders from the session's persisted mode: the existing terminal
   surface for TUI, or the durable Chat timeline/composer for Chat. Chat retains
-  access to session-scoped worktree shells without creating an agent tmux pane.
+  access to session-scoped worktree shells without creating an agent terminal.
 - Compatible sessions expose "Switch to chat UI" / "Switch to terminal UI".
   The available direction, finish/stop policy, and recovery action depend on
   the harness and controller state. The dialog warns about drafts/queued turns;
