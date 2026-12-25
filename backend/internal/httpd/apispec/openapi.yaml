@@ -31979,6 +31979,8 @@ components:
           type: boolean
         supportsFileReferences:
           type: boolean
+        supportsSteerExcerpts:
+          type: boolean
         threadState:
           $ref: '#/components/schemas/ConversationThreadStatePayload'
         title:
@@ -41087,6 +41089,10 @@ components:
           type: array
         clientMessageId:
           type: string
+        excerpts:
+          items:
+            $ref: '#/components/schemas/ConversationExcerptReferenceRequest'
+          type: array
         recoverOnly:
           type: boolean
         senderName:

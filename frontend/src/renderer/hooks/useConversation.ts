@@ -2992,7 +2992,7 @@ export function useConversationCommands(
 			return { sentOn: currentTurnIdRef.current };
 		},
 		onError: (_error, _input, sent) => setSteerRefusedOn({ sentOn: sent?.sentOn, arrivedOn: currentTurnIdRef.current }),
-		mutationFn: async (input: { text: string; attachments?: WireImageContent[]; clientMessageId?: string; recoverOnly?: boolean }) => {
+		mutationFn: async (input: { text: string; attachments?: WireImageContent[]; clientMessageId?: string; recoverOnly?: boolean; excerpts?: WireExcerptReference[] }) => {
 			const { data, error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/steer",
 				{
@@ -3459,10 +3459,10 @@ export function useConversationCommands(
 		}
 	});
 	const activateBranchCommand = useLatestCallback((branchId: string) => activateBranch.mutateAsync(branchId));
-	const steerCommand = useLatestCallback(async (text: string, attachments?: WireImageContent[], clientMessageId?: string, recoverOnly?: boolean): Promise<ChatSteerOutcome> => {
+	const steerCommand = useLatestCallback(async (text: string, attachments?: WireImageContent[], clientMessageId?: string, recoverOnly?: boolean, excerpts?: WireExcerptReference[]): Promise<ChatSteerOutcome> => {
 		try {
 			if (sessionId) recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
-			await steer.mutateAsync({ text, attachments, clientMessageId, recoverOnly });
+			await steer.mutateAsync(excerpts?.length ? { text, attachments, clientMessageId, recoverOnly, excerpts } : { text, attachments, clientMessageId, recoverOnly });
 			return { status: "accepted" };
 		} catch (error) {
 			const outcome = steerNonAcceptance(error);
@@ -3667,6 +3667,8 @@ const DEFINITIVE_STEER_NON_ACCEPTANCE_CODES = new Set([
 	"CHAT_CONTROLLER_NOT_READY",
 	"CHAT_AUTH_REQUIRED",
 	"CHAT_OPEN_ELSEWHERE",
+	"CHAT_EXCERPT_INVALID",
+	"CHAT_EXCERPT_STALE",
 ]);
 
 function steerNonAcceptance(error: unknown): ChatSteerOutcome | undefined {
@@ -4165,6 +4167,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		continueTurnId: wire.continueTurnId,
 		conversationId: wire.conversationId,
 		supportsFileReferences: wire.supportsFileReferences,
+		supportsSteerExcerpts: wire.supportsSteerExcerpts,
 		sessionId: wire.sessionId,
 		harness: wire.harness ?? "",
 		mode: wire.mode as SessionMode,
