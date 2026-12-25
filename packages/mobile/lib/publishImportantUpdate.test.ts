@@ -9,9 +9,10 @@ const appJson = readFileSync(new URL("../app.json", import.meta.url), "utf8");
 
 describe("publish-important-update", () => {
 	it("raises the number in the real app.json and changes nothing else", () => {
-		const { text, next } = raise(appJson, 1_800_000_000_999);
-		expect(next).toBe(1_800_000_000);
 		const before = JSON.parse(appJson);
+		const publishedAt = before.expo.extra.importantUpdate + 10;
+		const { text, next } = raise(appJson, publishedAt * 1000 + 999);
+		expect(next).toBe(publishedAt);
 		expect(JSON.parse(text)).toEqual({
 			expo: { ...before.expo, extra: { ...before.expo.extra, importantUpdate: next } },
 		});
