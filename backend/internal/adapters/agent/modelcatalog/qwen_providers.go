@@ -101,7 +101,7 @@ func qwenConfiguredProviders(workingDir string, env map[string]string) []string 
 			return true
 		}
 		for _, path := range envFiles {
-			if envFileHasKey(path, name) {
+			if credentialPresence(readQwenDotenv(path)[name]) != "" {
 				return true
 			}
 		}
@@ -216,9 +216,7 @@ func qwenEnvLookup(env, settingsEnv map[string]string) func(string) string {
 		if dir == "" {
 			continue
 		}
-		if raw, err := readModelConfig(filepath.Join(dir, ".env")); err == nil {
-			dotenvs = append(dotenvs, parseDotenv(raw))
-		}
+		dotenvs = append(dotenvs, readQwenDotenv(filepath.Join(dir, ".env")))
 	}
 	return func(name string) string {
 		if value := credentialPresence(envValue(env, name)); value != "" {
@@ -231,6 +229,18 @@ func qwenEnvLookup(env, settingsEnv map[string]string) func(string) string {
 		}
 		return credentialPresence(settingsEnv[name])
 	}
+}
+
+// readQwenDotenv skips non-regular files: opening a FIFO with no writer blocks forever.
+func readQwenDotenv(path string) map[string]string {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	raw, err := readModelConfig(path)
+	if err != nil {
+		return nil
+	}
+	return parseDotenv(raw)
 }
 
 // uniqueProviders drops repeated provider IDs, keeping first-seen order.
