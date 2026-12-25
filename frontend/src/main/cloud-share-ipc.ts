@@ -1099,7 +1099,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		// A write made while the list was in flight wins over the older list.
 		const since = await deps.records.generation();
 		const links = await listShareLinks(deps, baseUrl).catch((error: unknown) => {
-			if ((error instanceof CloudShareError && error.code === "timeout") || isUnreachableFetchError(chromiumFetchError(error))) {
+			if ((error instanceof CloudShareError && error.code === "timeout" && error.status === 0) || isUnreachableFetchError(chromiumFetchError(error))) {
 				throw new ExpectedIpcError((error as Error).message, { cause: error });
 			}
 			throw error;
