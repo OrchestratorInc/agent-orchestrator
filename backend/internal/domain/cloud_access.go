@@ -15,6 +15,7 @@ const (
 // CloudAccessRequest is a Cloud session's ask to use this computer.
 type CloudAccessRequest struct {
 	SessionID   string    `json:"sessionId"`
+	OrgID       string    `json:"orgId"`
 	Name        string    `json:"name"`
 	ProjectName string    `json:"projectName"`
 	Request     string    `json:"request"`

@@ -1,6 +1,7 @@
 -- +goose Up
 CREATE TABLE cloud_session_access (
     cloud_session_id TEXT PRIMARY KEY,
+    org_id           TEXT      NOT NULL DEFAULT '',
     name             TEXT      NOT NULL DEFAULT '',
     project_name     TEXT      NOT NULL DEFAULT '',
     request          TEXT      NOT NULL DEFAULT '',

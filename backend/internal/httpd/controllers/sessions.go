@@ -473,7 +473,7 @@ func (c *SessionsController) cloudSpawn(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	origin, ok := cloudOrigin(w, r, in.Origin)
-	if !ok || in.Walled && !cloudAccessAllowed(w, r, c.CloudAccess, origin, in.Origin.OutsideFeedback, in.Prompt) {
+	if !ok || in.Walled && !cloudAccessAllowed(w, r, c.CloudAccess, origin, in.Origin, in.Prompt) {
 		return
 	}
 	origin.Walled = in.Walled

@@ -27905,6 +27905,8 @@ components:
           type: string
         name:
           type: string
+        orgId:
+          type: string
         outsideFeedback:
           type: string
         projectName:
@@ -27915,6 +27917,7 @@ components:
           type: string
       required:
       - sessionId
+      - orgId
       - name
       - projectName
       - request
@@ -27978,6 +27981,8 @@ components:
       properties:
         name:
           maxLength: 200
+          type: string
+        orgId:
           type: string
         outsideFeedback:
           type: string

@@ -851,6 +851,7 @@ type CloudSessionIDParam struct {
 // CloudSpawnOrigin is the Cloud session that asked for the start.
 type CloudSpawnOrigin struct {
 	SessionID   string `json:"sessionId" minLength:"1" maxLength:"128"`
+	OrgID       string `json:"orgId,omitempty"`
 	Name        string `json:"name" maxLength:"200"`
 	ProjectName string `json:"projectName" maxLength:"200"`
 	// OutsideFeedback marks the newest feedback someone other than the owner gave the Cloud session or its workers.

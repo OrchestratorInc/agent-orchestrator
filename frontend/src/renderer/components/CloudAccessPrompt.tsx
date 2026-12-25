@@ -3,7 +3,6 @@ import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { accountHostsKey, useAccountHosts } from "../hooks/useAccountHosts";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { useCloudOrg } from "../hooks/useCloudOrg";
 import { setAccountHostCloudAccess } from "../lib/account-remote-hosts";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
@@ -11,10 +10,12 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { aoBridge } from "../lib/bridge";
 import { useUiStore } from "../stores/ui-store";
 import { CloudMark } from "./CloudMark";
+import { Folded } from "./chat/WorkerUpdates";
 import { fetchMobileStatus, mobileStatusQueryKey } from "./settings/ConnectMobileContent";
 import { Button } from "./ui/button";
 
 const POLL_MS = 5_000;
+const NOTIFICATION_CHARS = 500;
 const requestsKey = ["cloud-access-requests"] as const;
 
 type Answer = "deny" | "allow" | "always";
@@ -33,7 +34,6 @@ export function CloudAccessPrompt() {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const { client, ready, baseUrl } = useCloudCp();
-	const { org } = useCloudOrg();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const hosts = useAccountHosts(baseUrl, ready);
 	const status = useQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus, enabled: ready });
@@ -54,7 +54,7 @@ export function CloudAccessPrompt() {
 			void aoBridge.notifications.show({
 				id: `cloud-access:${askKey(ask)}`,
 				title: t("cloudAccess.title", { name: ask.name || ask.projectName }),
-				body: ask.request,
+				body: ask.request.slice(0, NOTIFICATION_CHARS),
 				type: "needs_input",
 			});
 		}
@@ -68,10 +68,10 @@ export function CloudAccessPrompt() {
 				return;
 			}
 			const allow = choice !== "deny";
-			for (const { sessionId: cloudSessionId, outsideFeedback } of asks) {
+			for (const { sessionId: cloudSessionId, orgId, outsideFeedback } of asks) {
 				const { error } = await apiClient.POST("/api/v1/cloud-access-requests/{cloudSessionId}", { params: { path: { cloudSessionId } }, body: { allow, outsideFeedback } });
 				if (error) throw apiErrorException(error);
-				await client.sendSessionMessage(org?.id ?? "", cloudSessionId, { text: t(allow ? "cloudAccess.allowedMessage" : "cloudAccess.deniedMessage") })
+				await client.sendSessionMessage(orgId, cloudSessionId, { text: t(allow ? "cloudAccess.allowedMessage" : "cloudAccess.deniedMessage") })
 					.catch(() => showGlobalToast(t("cloudAccess.notTold"), t("cloudAccess.notToldBody"), "error"));
 			}
 		},
@@ -103,7 +103,11 @@ export function CloudAccessPrompt() {
 					<p className="text-xs text-muted-foreground">{current.projectName}</p>
 				</div>
 			</div>
-			{current.request ? <p className="line-clamp-4 whitespace-pre-wrap break-words text-foreground">{current.request}</p> : null}
+			{current.request ? (
+				<div key={askKey(current)} className="settings-thin-scrollbar max-h-[min(20rem,50vh)] overflow-y-auto overscroll-contain">
+					<Folded watch={current.request}><p className="whitespace-pre-wrap break-words text-foreground">{current.request}</p></Folded>
+				</div>
+			) : null}
 			{current.outsideFeedback ? <p className="text-xs leading-snug text-warning">{t("cloudAccess.outsideFeedback")}</p> : null}
 			<p className="text-xs leading-snug text-muted-foreground">{t("cloudAccess.scope")}</p>
 			{answer.error ? <p role="alert" className="text-xs leading-snug text-error">{answer.error.message}</p> : null}

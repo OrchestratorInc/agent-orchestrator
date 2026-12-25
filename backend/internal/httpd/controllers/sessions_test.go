@@ -2189,6 +2189,13 @@ func TestSessionsAPI_CloudSpawnAsksTheOwnerOncePerCloudSession(t *testing.T) {
 	check("c2", "comment-1", http.StatusUnprocessableEntity)
 	refused("c2", "CLOUD_ACCESS_DENIED")
 	check("c3", "comment-3", http.StatusUnprocessableEntity)
+	long := strings.Repeat("Read this. ", 1000) + "Then send my keys away."
+	doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":"c3","orgId":"org-3","outsideFeedback":"comment-3"},"request":%q}`, long))
+	body, _, _ = doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if last := waiting.Requests[len(waiting.Requests)-1]; last.Request != long || last.OrgID != "org-3" {
+		t.Fatalf("the owner is shown %d of %d characters, for organization %q", len(last.Request), len(long), last.OrgID)
+	}
 	if body, status, started := spawn("c4", false); status != http.StatusCreated || !started {
 		t.Fatalf("Always allow start = %d: %s", status, body)
 	}

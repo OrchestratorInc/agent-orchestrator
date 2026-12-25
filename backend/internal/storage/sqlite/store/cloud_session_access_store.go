@@ -13,7 +13,7 @@ func (s *Store) AskCloudAccess(ctx context.Context, ask domain.CloudAccessReques
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.AskCloudSessionAccess(ctx, gen.AskCloudSessionAccessParams{
-		CloudSessionID: ask.SessionID, Name: ask.Name, ProjectName: ask.ProjectName, Request: ask.Request, OutsideFeedback: ask.OutsideFeedback, AskedAt: ask.AskedAt,
+		CloudSessionID: ask.SessionID, OrgID: ask.OrgID, Name: ask.Name, ProjectName: ask.ProjectName, Request: ask.Request, OutsideFeedback: ask.OutsideFeedback, AskedAt: ask.AskedAt,
 	}); err != nil {
 		return "", errors.Errorf("ask Cloud session access: %w", err)
 	}
@@ -32,7 +32,7 @@ func (s *Store) WaitingCloudAccess(ctx context.Context) ([]domain.CloudAccessReq
 	}
 	asks := make([]domain.CloudAccessRequest, len(rows))
 	for i, row := range rows {
-		asks[i] = domain.CloudAccessRequest{SessionID: row.CloudSessionID, Name: row.Name, ProjectName: row.ProjectName, Request: row.Request, AskedAt: row.AskedAt, OutsideFeedback: row.OutsideFeedback}
+		asks[i] = domain.CloudAccessRequest{SessionID: row.CloudSessionID, OrgID: row.OrgID, Name: row.Name, ProjectName: row.ProjectName, Request: row.Request, AskedAt: row.AskedAt, OutsideFeedback: row.OutsideFeedback}
 	}
 	return asks, nil
 }

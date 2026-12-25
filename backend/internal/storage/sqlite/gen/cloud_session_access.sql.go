@@ -29,10 +29,10 @@ func (q *Queries) AnswerCloudSessionAccess(ctx context.Context, arg AnswerCloudS
 }
 
 const askCloudSessionAccess = `-- name: AskCloudSessionAccess :exec
-INSERT INTO cloud_session_access (cloud_session_id, name, project_name, request, outside_feedback, asked_at)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO cloud_session_access (cloud_session_id, org_id, name, project_name, request, outside_feedback, asked_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (cloud_session_id) DO UPDATE
-SET name = excluded.name, project_name = excluded.project_name, request = excluded.request,
+SET org_id = excluded.org_id, name = excluded.name, project_name = excluded.project_name, request = excluded.request,
     outside_feedback = excluded.outside_feedback, state = 'waiting',
     asked_at = CASE state WHEN 'allowed' THEN excluded.asked_at ELSE asked_at END
 WHERE state = 'waiting' OR (state = 'allowed' AND excluded.outside_feedback NOT IN ('', outside_feedback))
@@ -40,6 +40,7 @@ WHERE state = 'waiting' OR (state = 'allowed' AND excluded.outside_feedback NOT 
 
 type AskCloudSessionAccessParams struct {
 	CloudSessionID  string
+	OrgID           string
 	Name            string
 	ProjectName     string
 	Request         string
@@ -50,6 +51,7 @@ type AskCloudSessionAccessParams struct {
 func (q *Queries) AskCloudSessionAccess(ctx context.Context, arg AskCloudSessionAccessParams) error {
 	_, err := q.db.ExecContext(ctx, askCloudSessionAccess,
 		arg.CloudSessionID,
+		arg.OrgID,
 		arg.Name,
 		arg.ProjectName,
 		arg.Request,
@@ -71,7 +73,7 @@ func (q *Queries) GetCloudSessionAccessState(ctx context.Context, cloudSessionID
 }
 
 const listWaitingCloudSessionAccess = `-- name: ListWaitingCloudSessionAccess :many
-SELECT cloud_session_id, name, project_name, request, outside_feedback, state, asked_at FROM cloud_session_access WHERE state = 'waiting' ORDER BY asked_at
+SELECT cloud_session_id, org_id, name, project_name, request, outside_feedback, state, asked_at FROM cloud_session_access WHERE state = 'waiting' ORDER BY asked_at
 `
 
 func (q *Queries) ListWaitingCloudSessionAccess(ctx context.Context) ([]CloudSessionAccess, error) {
@@ -85,6 +87,7 @@ func (q *Queries) ListWaitingCloudSessionAccess(ctx context.Context) ([]CloudSes
 		var i CloudSessionAccess
 		if err := rows.Scan(
 			&i.CloudSessionID,
+			&i.OrgID,
 			&i.Name,
 			&i.ProjectName,
 			&i.Request,

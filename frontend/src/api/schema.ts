@@ -9304,6 +9304,7 @@ export interface components {
             /** Format: date-time */
             askedAt: string;
             name: string;
+            orgId: string;
             outsideFeedback: string;
             projectName: string;
             request: string;
@@ -9335,6 +9336,7 @@ export interface components {
         };
         CloudSpawnOrigin: {
             name: string;
+            orgId?: string;
             outsideFeedback?: string;
             projectName: string;
             sessionId: string;

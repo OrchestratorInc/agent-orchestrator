@@ -296,6 +296,7 @@ type ChatAttachmentLease struct {
 
 type CloudSessionAccess struct {
 	CloudSessionID  string
+	OrgID           string
 	Name            string
 	ProjectName     string
 	Request         string

@@ -14,8 +14,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 )
 
-const maxCloudAccessRequestRunes = 2000
-
 // CloudAccessStore keeps which Cloud sessions the owner let use this computer.
 type CloudAccessStore interface {
 	AskCloudAccess(ctx context.Context, ask domain.CloudAccessRequest) (domain.CloudAccessState, error)
@@ -44,7 +42,7 @@ func (c *CloudAccessController) check(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin, ok := cloudOrigin(w, r, in.Origin)
-	if !ok || !cloudAccessAllowed(w, r, c.Store, origin, in.Origin.OutsideFeedback, in.Request) {
+	if !ok || !cloudAccessAllowed(w, r, c.Store, origin, in.Origin, in.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -99,14 +97,15 @@ func cloudOrigin(w http.ResponseWriter, r *http.Request, in CloudSpawnOrigin) (d
 }
 
 // cloudAccessAllowed reports whether the owner let this Cloud session in. If not, it asks and writes the refusal.
-func cloudAccessAllowed(w http.ResponseWriter, r *http.Request, store CloudAccessStore, origin domain.CloudOrigin, outsideFeedback, request string) bool {
+func cloudAccessAllowed(w http.ResponseWriter, r *http.Request, store CloudAccessStore, origin domain.CloudOrigin, in CloudSpawnOrigin, request string) bool {
 	request = strings.TrimSpace(request)
-	if runes := []rune(request); len(runes) > maxCloudAccessRequestRunes {
-		request = string(runes[:maxCloudAccessRequestRunes])
+	if len(request) > maxPromptLen {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "PROMPT_TOO_LONG", "Prompt must be 100 KiB or fewer", nil)
+		return false
 	}
 	state, err := store.AskCloudAccess(r.Context(), domain.CloudAccessRequest{
-		SessionID: origin.SessionID, Name: origin.Name, ProjectName: origin.ProjectName, Request: request,
-		OutsideFeedback: outsideFeedback, AskedAt: time.Now().UTC(),
+		SessionID: origin.SessionID, OrgID: strings.TrimSpace(in.OrgID), Name: origin.Name, ProjectName: origin.ProjectName, Request: request,
+		OutsideFeedback: in.OutsideFeedback, AskedAt: time.Now().UTC(),
 	})
 	switch {
 	case err != nil:
