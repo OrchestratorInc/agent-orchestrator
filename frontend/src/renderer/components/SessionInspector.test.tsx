@@ -42,7 +42,6 @@ import type {
   PRState,
   PullRequestFacts,
   SessionArtifact,
-  SessionBranchState,
   WorkspaceSession,
   WorkspaceSummary,
 } from "../types/workspace";
@@ -407,7 +406,7 @@ beforeEach(() => {
   navigateMock.mockReset();
   patchMock.mockReset();
   postMock.mockReset();
-  useUiStore.setState({ developerMode: false, prView: false, inspectorSessions: {}, settingsModal: null });
+  useUiStore.setState({ developerMode: false, inspectorSessions: {}, settingsModal: null });
   putMock.mockReset();
   mockCommonGets();
   patchMock.mockResolvedValue({
@@ -748,11 +747,6 @@ describe("SessionInspector tabs", () => {
 });
 
 describe("SessionInspector PR section", () => {
-  // The one-card PR summary and its tab are the PR view, a Developer mode preview.
-  beforeEach(() => {
-    useUiStore.setState({ developerMode: true, prView: true });
-  });
-
   // Scope assertions to the PR section so the card order is explicit.
   const prSection = (title: string) =>
     within(
@@ -1117,12 +1111,8 @@ describe("SessionInspector PR section", () => {
 
   // The PR's own commit count is the provider's (issue #9595), not the local
   // branch's, and it only exists once the PR's details are read.
-  describe.each([
-    ["classic card", { developerMode: false, prView: false }],
-    ["PR view card", { developerMode: true, prView: true }],
-  ])("the %s's commit count", (_name, flags) => {
-    beforeEach(() => useUiStore.setState(flags));
 
+  describe("the PR card's commit count", () => {
     it("shows the provider's count once the details are read", async () => {
       servePR(prSummary(7, "open", { url: "https://example.com/pr/7", commitCount: 3, detailsObservedAt: "2026-06-15T12:00:00Z" }));
       expect(await screen.findByTestId("pr-commit-count")).toHaveTextContent("3 commits");
@@ -1143,8 +1133,7 @@ describe("SessionInspector PR section", () => {
     });
   });
 
-  it("has the classic card read a merged PR's missing details once, so its commit count can show", async () => {
-    useUiStore.setState({ developerMode: false, prView: false });
+  it("has the card read a merged PR's missing details once, so its commit count can show", async () => {
     postMock.mockImplementation(async () => new Promise(() => {}));
     servePR(prSummary(9, "merged", { url: "https://example.com/pr/9" }));
     await screen.findAllByText(/PR 9/);
@@ -2516,13 +2505,6 @@ describe("SessionInspector PR section", () => {
       await userEvent.click(within(thread).getByRole("button", { name: "Actions for src/search.ts:12" }));
       await userEvent.click(await screen.findByRole("menuitem", { name: "View in diff" }));
     };
-    // PR view off: the classic review can't draw it, so the file opens at the line.
-    act(() => useUiStore.setState({ prView: false }));
-    const off = servePRTab(summary, { onViewInDiff, session: onBranch() });
-    await viewThread();
-    expect(onViewInDiff).toHaveBeenLastCalledWith({ path: "src/search.ts", line: 12, threadId: undefined });
-    off.unmount();
-    act(() => useUiStore.setState({ developerMode: true, prView: true }));
     servePRTab(summary, { onViewInDiff, session: onBranch() });
     await viewThread();
     expect(onViewInDiff).toHaveBeenLastCalledWith({ path: "src/search.ts", line: 12, threadId: "PRRT_1" });
@@ -8342,11 +8324,8 @@ describe("SessionInspector Cloud reviews", () => {
     );
     expect(onOpenReviewerTerminal).not.toHaveBeenCalled();
   });
-  it.each([
-    { view: "classic", prView: false },
-    { view: "PR view", prView: true },
-  ])("shows a Cloud worker's branch and changes in Summary before any pull request ($view)", async ({ prView }) => {
-    useUiStore.setState({ developerMode: prView, prView });
+
+  it("shows a Cloud worker's branch and changes in Summary before any pull request", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
     const file = (path: string, additions: number) => ({ path, status: "untracked", additions, deletions: 0, size: 10, binary: false, editable: true, fileFingerprint: path });
     cloudCpMock.getWorkspaceReview.mockResolvedValue({
@@ -8368,7 +8347,6 @@ describe("SessionInspector Cloud reviews", () => {
       view.unmount();
     } finally {
       cloudCpMock.getWorkspaceReview.mockReset().mockImplementation(() => new Promise(() => {}));
-      useUiStore.setState({ developerMode: false, prView: false });
     }
   });
   it("does not ask a waking session's absent worker for its files count", async () => {
@@ -8398,11 +8376,6 @@ describe("SessionInspector Cloud reviews", () => {
 });
 
 describe("SessionInspector branch summary", () => {
-  // The one-card PR summary and its tab are the PR view, a Developer mode preview.
-  beforeEach(() => {
-    useUiStore.setState({ developerMode: true, prView: true });
-  });
-
   const changedFile = (path: string, additions: number, deletions: number) => ({
     path,
     status: "modified" as const,
@@ -8571,7 +8544,6 @@ describe("SessionInspector branch summary", () => {
     ["github:acme/demo#42", "Intake issue: acme/demo#42", "https://github.com/acme/demo/issues/42"],
     ["group/sub/demo#7", "Issue: group/sub/demo#7", "https://gitlab.local:8443/group/sub/demo/-/issues/7"],
   ])("links issue %s in the default inspector", async (issueId, label, url) => {
-    useUiStore.setState({ developerMode: false, prView: false });
     mockGitState({});
     const respond = getMock.getMockImplementation()!;
     getMock.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}"
@@ -8582,8 +8554,7 @@ describe("SessionInspector branch summary", () => {
     expect(issue).toHaveAttribute("href", url);
   });
 
-  it.each([false, true])("links an issue before an imported session is resumed (PR view=%s)", async (prView) => {
-    useUiStore.setState({ developerMode: prView, prView });
+  it("links an issue before an imported session is resumed", async () => {
     mockGitState({});
     renderWithQuery(<SessionInspector session={session([], { needsResume: true, issueId: "github:acme/demo#42" })} />);
     const issue = await screen.findByRole("link", { name: "Intake issue: acme/demo#42" });
@@ -9463,45 +9434,6 @@ describe("SessionInspector branch summary", () => {
     expect(checks.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["build Passed"]);
   });
 
-  // The classic summary, shown while the PR view is off, hides Create PR once
-  // the merged PR has the pushed head; the PR view's own tests cover it there.
-  describe("before the PR view", () => {
-    beforeEach(() => {
-      useUiStore.setState({ developerMode: false, prView: false });
-    });
-
-    const mergedHead = "a".repeat(40);
-    const mergedPR = () => prSummary(7, "merged", { url: "https://example.com/pr/7", headSha: mergedHead });
-    const renderMerged = (branchState: SessionBranchState) =>
-      renderWithQuery(<SessionInspector session={session([pr(7, "merged")], { branchState })} />, undefined, (client) =>
-        seedPRSummaries(client, [mergedPR()]),
-      );
-
-    it("offers no Create PR once the merged PR has the pushed head", async () => {
-      mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [mergedPR()] });
-      renderMerged({ ...pushed(4), remoteHead: mergedHead });
-
-      expect(await branch().findByText("→ main")).toBeInTheDocument();
-      expect(branch().getByText("4 commits")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Create PR" })).not.toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "More git actions" })).not.toBeInTheDocument();
-    });
-
-    it("offers a new PR for commits pushed after the merge", async () => {
-      mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [mergedPR()] });
-      renderMerged({ ...pushed(5), remoteHead: "b".repeat(40) });
-
-      expect(await screen.findByRole("button", { name: "Create PR" })).toBeInTheDocument();
-    });
-
-    it("offers a new PR for work made after the merge", async () => {
-      mockGitState({ uncommitted: [changedFile("src/c.ts", 4, 0)], committed: [changedFile("src/a.ts", 5, 0)], prs: [mergedPR()] });
-      renderMerged({ ...pushed(4), remoteHead: mergedHead });
-
-      expect(await screen.findByRole("button", { name: "Commit & create PR" })).toBeInTheDocument();
-    });
-  });
-
   it("leaves the loading state once the PR appears", async () => {
     mockGitState({ committed: [changedFile("src/a.ts", 5, 0)] });
     const { queryClient, rerender } = renderWithQuery(<SessionInspector session={session([], { branchState: pushed(2) })} />);
@@ -9560,90 +9492,6 @@ describe("SessionInspector branch summary", () => {
 
     expect(await screen.findByText("Session is terminated")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Commit & push" })).toBeEnabled();
-  });
-});
-
-describe("SessionInspector without the PR view", () => {
-  // The PR view is a Developer mode preview. Off, the default, the PR section
-  // is the card list it was before: a card per PR with its own Merge button.
-  const readyPR = () => prSummary(7, "open", {
-    url: "https://example.com/pr/7",
-    headSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] },
-  });
-
-  it.each([
-    ["off", { developerMode: false, prView: false }],
-    ["on without Developer mode", { developerMode: false, prView: true }],
-    ["off in Developer mode", { developerMode: true, prView: false }],
-  ])("lists a card per PR, with no PR tab or comments, while the PR view is %s", (_label, flags) => {
-    useUiStore.setState(flags);
-    const prs = [readyPR(), prSummary(8, "open", { url: "https://example.com/pr/8" })];
-    const respond = commonGetsResponder();
-    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
-      ? { data: { prs, linkedPrs: [] } }
-      : respond(path));
-    renderWithQuery(
-      <SessionInspector session={session([pr(7, "open"), pr(8, "open")])} />,
-      undefined,
-      (client) => seedPRSummaries(client, prs),
-    );
-
-    expect(screen.getByRole("link", { name: "Open PR #7" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open PR #8" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Merge PR #7" })).toBeEnabled();
-    expect(screen.queryByTestId("pr-card")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("pr-focus")).not.toBeInTheDocument();
-    expect(screen.queryByText("Open tab")).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Comments \(/)).not.toBeInTheDocument();
-  });
-
-  it("opens a PR from the classic card in the sidebar with Developer mode off", async () => {
-    useUiStore.setState({ developerMode: false, prView: false });
-    function OpenTabs() {
-      const tabs = usePRTabs(sessionUiKey("sess-1"));
-      return <output data-testid="pr-tabs">{tabs.sidebar?.url}</output>;
-    }
-    const prs = [readyPR()];
-    const respond = commonGetsResponder();
-    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
-      ? { data: { prs, linkedPrs: [] } }
-      : respond(path));
-    renderWithQuery(
-      <><SessionInspector session={session([pr(7, "open")])} /><OpenTabs /></>,
-      undefined,
-      (client) => seedPRSummaries(client, prs),
-    );
-
-    await userEvent.click(screen.getByRole("link", { name: "Open PR #7" }));
-
-    expect(screen.getByTestId("pr-tabs")).toHaveTextContent("https://example.com/pr/7");
-    expect(useUiStore.getState().inspectorSessions[sessionUiKey("sess-1")]?.view).toBe("pr:https://example.com/pr/7");
-  });
-
-  it("merges from the card through the daemon, as before the PR view", async () => {
-    postMock.mockImplementation(async (path: string) => path === "/api/v1/prs/{id}/merge"
-      ? { data: { ok: true, prNumber: 7, method: "squash", state: "merged", stateChangedAt: "2026-10-19T11:06:22Z" }, error: undefined }
-      : { data: { ok: true, sessionId: "sess-1" }, error: undefined });
-    const prs = [readyPR()];
-    const respond = commonGetsResponder();
-    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
-      ? { data: { prs, linkedPrs: [] } }
-      : respond(path));
-    renderWithQuery(
-      <SessionInspector session={session([pr(7, "open")])} />,
-      undefined,
-      (client) => seedPRSummaries(client, prs),
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Merge PR #7" }));
-
-    await waitFor(() =>
-      expect(postMock).toHaveBeenCalledWith("/api/v1/prs/{id}/merge", {
-        params: { path: { id: "7" } },
-        body: { prUrl: "https://example.com/pr/7", expectedHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
-      }),
-    );
   });
 });
 

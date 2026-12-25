@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBareOrchestratorTurn, isDaemonLead, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
+import { isBareOrchestratorTurn, isDaemonLead, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
 import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationTurn } from "./types";
 
 let sequence = 0;
@@ -59,6 +59,20 @@ describe("orchestratorEras", () => {
 	});
 });
 
+describe("orchestratorEraSeams", () => {
+	it("splits a turn that ran across a V1/V2 line, and nothing else", () => {
+		const ask = message("user", "human", "Ship it", "t1");
+		const before = activity("command", { command: "npm test" }, "t1");
+		const line = activity("system", { event: "orchestrator.v1" });
+		const after = activity("command", { command: "npm run build" }, "t1");
+		const reply = message("assistant", "provider", "Built.", "t1");
+		const next = message("user", "human", "Thanks", "t2");
+		const items = [ask, before, line, after, reply, next];
+		expect([...orchestratorEraSeams(items, orchestratorEras(items, false))]).toEqual([after.id]);
+		expect(orchestratorEraSeams([ask, before, reply], [true, true, true]).size).toBe(0);
+	});
+});
+
 describe("orchestratorV2Items", () => {
 	it("shows the user's turn whole and of a wake only its tell", () => {
 		const ask = message("user", "human", "Ship 2.6", "t1");
@@ -70,6 +84,18 @@ describe("orchestratorV2Items", () => {
 		const told = tell("t2", "2.6 is ready.");
 		const items = [ask, working, reply, wake, wakeWork, wakeReply, told];
 		expect(ids(orchestratorV2Items(items, [turn("t1"), turn("t2")]))).toEqual(ids([ask, working, reply, told]));
+	});
+	it("never shows a reply marked for the digest, whoever opened its turn", () => {
+		const ask = message("user", "human", "Anything new?", "t1");
+		const marked = message("assistant", "provider", "**[Digest]** Nothing new.", "t1");
+		const review = message("user", "automation", "AO review done: approved\nPR: https://github.com/o/r/pull/12688", "t2");
+		const passed = message("assistant", "provider", "[digest] #12688 passed review.", "t2");
+		const bare = message("assistant", "provider", "[digest]", "t2");
+		const streaming = message("assistant", "provider", "[dig", "t3", { streaming: true });
+		const ask2 = message("user", "human", "Merge it", "t4");
+		const merged = message("assistant", "provider", "Merged #12688.", "t4");
+		const items = [ask, marked, review, passed, bare, streaming, ask2, merged];
+		expect(ids(orchestratorV2Items(items, [turn("t1"), turn("t2"), turn("t3", { state: "running" }), turn("t4")]))).toEqual(ids([ask, ask2, merged]));
 	});
 	it("hides a running wake entirely until it tells", () => {
 		const wake = message("user", "daemon", "Why you woke", "t1");
