@@ -10360,6 +10360,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			continue;
 		}
 		if (turn.state === "running" || turn.state === "queued" || turn.state === "cancelled") continue;
+		if (turn.state === "interrupted" && snapshot.turns.some((entry) => entry.retryOfTurnId === turn.id)) continue;
 		const stoppedBeforeStart = turn.state === "interrupted" && !turn.startedAt;
 		if (stoppedBeforeStart && !turn.notRun && !turn.sessionEnded && !turn.stoppedBy && !turn.errorMessage &&
 			group.items.every((item) => item.kind === "message" && item.role === "user" &&

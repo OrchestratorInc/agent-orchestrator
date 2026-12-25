@@ -2205,6 +2205,23 @@ func (q *Queries) MarkConversationCompacted(ctx context.Context, arg MarkConvers
 	return err
 }
 
+const markConversationSteerHeld = `-- name: MarkConversationSteerHeld :exec
+UPDATE conversation_activities
+SET detail_json = json_set(detail_json, '$.held', 1),
+    updated_at = ?1
+WHERE id = ?2
+`
+
+type MarkConversationSteerHeldParams struct {
+	UpdatedAt time.Time
+	ID        string
+}
+
+func (q *Queries) MarkConversationSteerHeld(ctx context.Context, arg MarkConversationSteerHeldParams) error {
+	_, err := q.db.ExecContext(ctx, markConversationSteerHeld, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const markConversationSteerReturned = `-- name: MarkConversationSteerReturned :exec
 UPDATE conversation_activities
 SET detail_json = json_set(detail_json, '$.event', 'steer_returned'),
@@ -6154,29 +6171,31 @@ func (q *Queries) SelectTurnLeadUserMessage(ctx context.Context, arg SelectTurnL
 	return i, err
 }
 
-const selectTurnRunningTools = `-- name: SelectTurnRunningTools :many
-SELECT id FROM conversation_activities
-WHERE turn_id = ?1
-  AND status IN ('pending', 'running')
-  AND kind IN ('command', 'file_change', 'mcp_tool')
-  AND CASE WHEN json_valid(detail_json) THEN COALESCE(json_extract(detail_json, '$.background'), 0) ELSE 0 END = 0
+const selectTurnReplyTimes = `-- name: SelectTurnReplyTimes :many
+SELECT sequence, streaming, updated_at FROM conversation_messages
+WHERE turn_id = ?1 AND role = 'assistant' AND text <> ''
+ORDER BY sequence
 `
 
-// The tools a turn is waiting on now, leaving out work it put in the background.
-// Claude Code keeps a call pending for its first 30 seconds.
-func (q *Queries) SelectTurnRunningTools(ctx context.Context, turnID sql.NullString) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, selectTurnRunningTools, turnID)
+type SelectTurnReplyTimesRow struct {
+	Sequence  int64
+	Streaming int64
+	UpdatedAt time.Time
+}
+
+func (q *Queries) SelectTurnReplyTimes(ctx context.Context, turnID sql.NullString) ([]SelectTurnReplyTimesRow, error) {
+	rows, err := q.db.QueryContext(ctx, selectTurnReplyTimes, turnID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []SelectTurnReplyTimesRow{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i SelectTurnReplyTimesRow
+		if err := rows.Scan(&i.Sequence, &i.Streaming, &i.UpdatedAt); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -6187,45 +6206,95 @@ func (q *Queries) SelectTurnRunningTools(ctx context.Context, turnID sql.NullStr
 	return items, nil
 }
 
-const selectTurnUntakenUserSteers = `-- name: SelectTurnUntakenUserSteers :many
-SELECT steer.id, CAST(json_extract(steer.detail_json, '$.sourceTurnId') AS TEXT) AS source_turn_id
-FROM conversation_activities AS steer
-WHERE steer.conversation_id = ?1
-  AND steer.turn_id = ?2
-  AND steer.kind = 'system'
-  AND json_extract(steer.detail_json, '$.event') = 'steer'
-  AND COALESCE(json_extract(steer.detail_json, '$.sourceTurnId'), '') <> ''
-  AND (json_extract(steer.detail_json, '$.authoredByUser') = 1
-       OR (json_extract(steer.detail_json, '$.origin') = 'human'
-           AND COALESCE(json_extract(steer.detail_json, '$.senderSessionId'), '') = ''))
-  AND NOT EXISTS (
-      SELECT 1 FROM conversation_messages AS said
-      WHERE said.turn_id = steer.turn_id AND said.role = 'assistant' AND said.text <> ''
-        AND said.sequence > steer.sequence)
-ORDER BY steer.sequence
+const selectTurnToolTimes = `-- name: SelectTurnToolTimes :many
+SELECT id, status, created_at, updated_at FROM conversation_activities
+WHERE turn_id = ?1
+  AND kind IN ('command', 'file_change', 'mcp_tool')
+  AND CASE WHEN json_valid(detail_json) THEN COALESCE(json_extract(detail_json, '$.background'), 0) ELSE 0 END = 0
+ORDER BY sequence
 `
 
-type SelectTurnUntakenUserSteersParams struct {
-	ConversationID string
-	TurnID         sql.NullString
+type SelectTurnToolTimesRow struct {
+	ID        string
+	Status    domain.ActivityStatus
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
-type SelectTurnUntakenUserSteersRow struct {
-	ID           string
-	SourceTurnID string
-}
-
-// The user's messages that joined a turn the agent has said nothing in since.
-func (q *Queries) SelectTurnUntakenUserSteers(ctx context.Context, arg SelectTurnUntakenUserSteersParams) ([]SelectTurnUntakenUserSteersRow, error) {
-	rows, err := q.db.QueryContext(ctx, selectTurnUntakenUserSteers, arg.ConversationID, arg.TurnID)
+// A turn's tool calls, leaving out work it put in the background.
+func (q *Queries) SelectTurnToolTimes(ctx context.Context, turnID sql.NullString) ([]SelectTurnToolTimesRow, error) {
+	rows, err := q.db.QueryContext(ctx, selectTurnToolTimes, turnID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []SelectTurnUntakenUserSteersRow{}
+	items := []SelectTurnToolTimesRow{}
 	for rows.Next() {
-		var i SelectTurnUntakenUserSteersRow
-		if err := rows.Scan(&i.ID, &i.SourceTurnID); err != nil {
+		var i SelectTurnToolTimesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const selectTurnUserSteers = `-- name: SelectTurnUserSteers :many
+SELECT id, sequence, created_at,
+       CAST(COALESCE(json_extract(detail_json, '$.sourceTurnId'), '') AS TEXT) AS source_turn_id,
+       CAST(COALESCE(json_extract(detail_json, '$.held'), 0) AS INTEGER) AS held
+FROM conversation_activities
+WHERE conversation_id = ?1
+  AND turn_id = ?2
+  AND kind = 'system'
+  AND json_extract(detail_json, '$.event') = 'steer'
+  AND (json_extract(detail_json, '$.authoredByUser') = 1
+       OR (json_extract(detail_json, '$.origin') = 'human'
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''))
+ORDER BY sequence
+`
+
+type SelectTurnUserSteersParams struct {
+	ConversationID string
+	TurnID         sql.NullString
+}
+
+type SelectTurnUserSteersRow struct {
+	ID           string
+	Sequence     int64
+	CreatedAt    time.Time
+	SourceTurnID string
+	Held         int64
+}
+
+// The user's messages that joined a turn; held marks one the turn was stopped for before the agent took it.
+func (q *Queries) SelectTurnUserSteers(ctx context.Context, arg SelectTurnUserSteersParams) ([]SelectTurnUserSteersRow, error) {
+	rows, err := q.db.QueryContext(ctx, selectTurnUserSteers, arg.ConversationID, arg.TurnID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SelectTurnUserSteersRow{}
+	for rows.Next() {
+		var i SelectTurnUserSteersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Sequence,
+			&i.CreatedAt,
+			&i.SourceTurnID,
+			&i.Held,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -6834,6 +6903,20 @@ type SettleStreamingConversationMessagesForTurnParams struct {
 func (q *Queries) SettleStreamingConversationMessagesForTurn(ctx context.Context, arg SettleStreamingConversationMessagesForTurnParams) error {
 	_, err := q.db.ExecContext(ctx, settleStreamingConversationMessagesForTurn, arg.UpdatedAt, arg.ConversationID, arg.TurnID)
 	return err
+}
+
+const turnAsksUser = `-- name: TurnAsksUser :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM conversation_activities
+    WHERE turn_id = ?1 AND kind IN ('approval', 'user_input') AND status IN ('pending', 'running')
+) AS INTEGER)
+`
+
+func (q *Queries) TurnAsksUser(ctx context.Context, turnID sql.NullString) (int64, error) {
+	row := q.db.QueryRowContext(ctx, turnAsksUser, turnID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const updateConversationAccount = `-- name: UpdateConversationAccount :exec

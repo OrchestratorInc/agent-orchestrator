@@ -2800,32 +2800,45 @@ WHERE turn_id = sqlc.arg(turn_id)
        OR (json_extract(detail_json, '$.origin') = 'human'
            AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''));
 
--- The tools a turn is waiting on now, leaving out work it put in the background.
--- Claude Code keeps a call pending for its first 30 seconds.
--- name: SelectTurnRunningTools :many
-SELECT id FROM conversation_activities
+-- A turn's tool calls, leaving out work it put in the background.
+-- name: SelectTurnToolTimes :many
+SELECT id, status, created_at, updated_at FROM conversation_activities
 WHERE turn_id = sqlc.arg(turn_id)
-  AND status IN ('pending', 'running')
   AND kind IN ('command', 'file_change', 'mcp_tool')
-  AND CASE WHEN json_valid(detail_json) THEN COALESCE(json_extract(detail_json, '$.background'), 0) ELSE 0 END = 0;
+  AND CASE WHEN json_valid(detail_json) THEN COALESCE(json_extract(detail_json, '$.background'), 0) ELSE 0 END = 0
+ORDER BY sequence;
 
--- The user's messages that joined a turn the agent has said nothing in since.
--- name: SelectTurnUntakenUserSteers :many
-SELECT steer.id, CAST(json_extract(steer.detail_json, '$.sourceTurnId') AS TEXT) AS source_turn_id
-FROM conversation_activities AS steer
-WHERE steer.conversation_id = sqlc.arg(conversation_id)
-  AND steer.turn_id = sqlc.arg(turn_id)
-  AND steer.kind = 'system'
-  AND json_extract(steer.detail_json, '$.event') = 'steer'
-  AND COALESCE(json_extract(steer.detail_json, '$.sourceTurnId'), '') <> ''
-  AND (json_extract(steer.detail_json, '$.authoredByUser') = 1
-       OR (json_extract(steer.detail_json, '$.origin') = 'human'
-           AND COALESCE(json_extract(steer.detail_json, '$.senderSessionId'), '') = ''))
-  AND NOT EXISTS (
-      SELECT 1 FROM conversation_messages AS said
-      WHERE said.turn_id = steer.turn_id AND said.role = 'assistant' AND said.text <> ''
-        AND said.sequence > steer.sequence)
-ORDER BY steer.sequence;
+-- name: TurnAsksUser :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM conversation_activities
+    WHERE turn_id = sqlc.arg(turn_id) AND kind IN ('approval', 'user_input') AND status IN ('pending', 'running')
+) AS INTEGER);
+
+-- name: SelectTurnReplyTimes :many
+SELECT sequence, streaming, updated_at FROM conversation_messages
+WHERE turn_id = sqlc.arg(turn_id) AND role = 'assistant' AND text <> ''
+ORDER BY sequence;
+
+-- The user's messages that joined a turn; held marks one the turn was stopped for before the agent took it.
+-- name: SelectTurnUserSteers :many
+SELECT id, sequence, created_at,
+       CAST(COALESCE(json_extract(detail_json, '$.sourceTurnId'), '') AS TEXT) AS source_turn_id,
+       CAST(COALESCE(json_extract(detail_json, '$.held'), 0) AS INTEGER) AS held
+FROM conversation_activities
+WHERE conversation_id = sqlc.arg(conversation_id)
+  AND turn_id = sqlc.arg(turn_id)
+  AND kind = 'system'
+  AND json_extract(detail_json, '$.event') = 'steer'
+  AND (json_extract(detail_json, '$.authoredByUser') = 1
+       OR (json_extract(detail_json, '$.origin') = 'human'
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''))
+ORDER BY sequence;
+
+-- name: MarkConversationSteerHeld :exec
+UPDATE conversation_activities
+SET detail_json = json_set(detail_json, '$.held', 1),
+    updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id);
 
 -- name: RequeuePromotedConversationTurn :execrows
 UPDATE conversation_turns

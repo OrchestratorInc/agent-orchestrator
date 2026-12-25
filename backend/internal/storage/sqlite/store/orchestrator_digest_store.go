@@ -165,48 +165,68 @@ func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (domain.TurnSt
 }
 
 // WakeTurnUser reports the turn a wake ended in, whether the user's own message joined it, and what the
-// orchestrator wrote after that.
+// orchestrator wrote after that, over every turn its input was sent again in.
 func (s *Store) WakeTurnUser(ctx context.Context, turnID string) (endedIn string, joined bool, said []string, err error) {
-	turn, err := s.redeliveredTurn(ctx, turnID)
+	turns, err := s.redeliveredTurns(ctx, turnID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return turnID, false, nil, nil
 	}
 	if err != nil {
 		return "", false, nil, err
 	}
-	sequence, err := s.qr.SelectTurnFirstUserSteerSequence(ctx, nullableString(turn.ID))
-	if err != nil {
-		return "", false, nil, errors.Errorf("read user steer of turn %s: %w", turn.ID, err)
+	for _, turn := range turns {
+		endedIn = turn.ID
+		after := int64(0)
+		if !joined {
+			after, err = s.qr.SelectTurnFirstUserSteerSequence(ctx, nullableString(turn.ID))
+			if err != nil {
+				return "", false, nil, errors.Errorf("read user steer of turn %s: %w", turn.ID, err)
+			}
+			if after == 0 {
+				continue
+			}
+			joined = true
+		}
+		texts, err := s.qr.SelectTurnAssistantTextsAfter(ctx, gen.SelectTurnAssistantTextsAfterParams{
+			TurnID: nullableString(turn.ID), AfterSequence: after,
+		})
+		if err != nil {
+			return "", false, nil, errors.Errorf("read replies of turn %s: %w", turn.ID, err)
+		}
+		said = append(said, texts...)
 	}
-	if sequence == 0 {
-		return turn.ID, false, nil, nil
-	}
-	said, err = s.qr.SelectTurnAssistantTextsAfter(ctx, gen.SelectTurnAssistantTextsAfterParams{
-		TurnID: nullableString(turn.ID), AfterSequence: sequence,
-	})
-	if err != nil {
-		return "", false, nil, errors.Errorf("read replies of turn %s: %w", turn.ID, err)
-	}
-	return turn.ID, true, said, nil
+	return endedIn, joined, said, nil
 }
 
-// redeliveredTurn follows a turn that was stopped or failed to the one its input was sent again in.
 func (s *Store) redeliveredTurn(ctx context.Context, turnID string) (gen.ConversationTurn, error) {
-	turn, err := s.qr.SelectConversationTurnByID(ctx, turnID)
-	for hops := 0; err == nil && hops < maxRetryLineageHops && (turn.State == domain.TurnStateInterrupted || turn.State == domain.TurnStateFailed); hops++ {
-		next, nextErr := s.qr.SelectConversationRetryTurnIDBySource(ctx, gen.SelectConversationRetryTurnIDBySourceParams{
+	turns, err := s.redeliveredTurns(ctx, turnID)
+	if err != nil {
+		return gen.ConversationTurn{}, err
+	}
+	return turns[len(turns)-1], nil
+}
+
+// redeliveredTurns follows a turn that was stopped or failed through the ones its input was sent again in.
+func (s *Store) redeliveredTurns(ctx context.Context, turnID string) ([]gen.ConversationTurn, error) {
+	var turns []gen.ConversationTurn
+	for next := turnID; len(turns) <= maxRetryLineageHops; {
+		turn, err := s.qr.SelectConversationTurnByID(ctx, next)
+		if err != nil {
+			return nil, errors.Errorf("read turn %s: %w", next, err)
+		}
+		turns = append(turns, turn)
+		if turn.State != domain.TurnStateInterrupted && turn.State != domain.TurnStateFailed {
+			break
+		}
+		next, err = s.qr.SelectConversationRetryTurnIDBySource(ctx, gen.SelectConversationRetryTurnIDBySourceParams{
 			ConversationID: turn.ConversationID, RetryOfTurnID: nullableString(turn.ID),
 		})
-		if errors.Is(nextErr, sql.ErrNoRows) {
-			return turn, nil
+		if errors.Is(err, sql.ErrNoRows) {
+			break
 		}
-		if nextErr != nil {
-			return turn, errors.Errorf("read redelivery of turn %s: %w", turn.ID, nextErr)
+		if err != nil {
+			return nil, errors.Errorf("read redelivery of turn %s: %w", turn.ID, err)
 		}
-		turn, err = s.qr.SelectConversationTurnByID(ctx, next)
 	}
-	if err != nil {
-		return turn, errors.Errorf("read turn %s: %w", turnID, err)
-	}
-	return turn, nil
+	return turns, nil
 }

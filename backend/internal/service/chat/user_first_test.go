@@ -193,24 +193,52 @@ func TestUserMessageTooLateForTheWakeRunsNextOnItsOwn(t *testing.T) {
 	}
 }
 
-func (r *userFirstRig) tool(status domain.ActivityStatus) {
+func (r *userFirstRig) tool(turn int, status domain.ActivityStatus) {
 	kind := ports.ChatEventActivityStarted
 	if status == domain.ActivityStatusCompleted {
 		kind = ports.ChatEventActivityCompleted
 	}
 	r.provider.emit(ports.ChatEvent{
-		Kind: kind, ProviderTurnID: providerTurn(1), ProviderItemID: "tool-1",
+		Kind: kind, ProviderTurnID: providerTurn(turn), ProviderItemID: "tool-" + providerTurn(turn),
 		ActivityKind: domain.ActivityKindCommand, ActivityStatus: status, Summary: "go test ./...",
 	})
 }
 
-func (r *userFirstRig) awaitTool(t *testing.T, status domain.ActivityStatus) {
+func (r *userFirstRig) awaitTool(t *testing.T, turn int, status domain.ActivityStatus) {
 	t.Helper()
-	r.tool(status)
+	r.advance(time.Second)
+	r.tool(turn, status)
 	r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return slices.ContainsFunc(s.Activities, func(a domain.ConversationActivity) bool {
-			return a.Kind == domain.ActivityKindCommand && a.Status == status
+			return a.ProviderItemID == "tool-"+providerTurn(turn) && a.Status == status
 		})
+	})
+}
+
+func (r *userFirstRig) says(t *testing.T, turn int, text string) {
+	t.Helper()
+	r.advance(time.Second)
+	r.provider.emit(ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: providerTurn(turn), ProviderItemID: "said:" + text, Text: text})
+	r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return slices.ContainsFunc(s.Messages, func(m domain.ConversationMessage) bool { return m.Text == text && !m.Streaming })
+	})
+}
+
+func (r *userFirstRig) asks(t *testing.T) {
+	t.Helper()
+	r.provider.emit(ports.ChatEvent{
+		Kind: ports.ChatEventApprovalRequested, ProviderTurnID: providerTurn(1), RequestID: "ask-1",
+		ActivityKind: domain.ActivityKindApproval, ActivityStatus: domain.ActivityStatusPending, Summary: "Run git push?",
+	})
+	r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return slices.ContainsFunc(s.Activities, func(a domain.ConversationActivity) bool { return a.Kind == domain.ActivityKindApproval })
+	})
+}
+
+func (r *userFirstRig) quiet(t *testing.T) {
+	t.Helper()
+	r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return !slices.ContainsFunc(s.Turns, func(turn domain.ConversationTurn) bool { return !turn.State.Terminal() })
 	})
 }
 
@@ -232,7 +260,7 @@ func TestALongToolCallDoesNotKeepTheUsersMessageFromTheAgent(t *testing.T) {
 			r := newUserFirstRig(t, true)
 			r.endsAs = endsAs
 			r.hold(t, 50*time.Millisecond)
-			r.awaitTool(t, tool)
+			r.awaitTool(t, 1, tool)
 
 			r.send(t, questionText, domain.MessageOriginHuman)
 
@@ -255,18 +283,19 @@ func TestALongToolCallDoesNotKeepTheUsersMessageFromTheAgent(t *testing.T) {
 
 func TestAnAgentThatCanTakeTheUsersMessageIsNotStopped(t *testing.T) {
 	for name, takes := range map[string]func(*testing.T, *userFirstRig){
-		"the tool call ends": func(t *testing.T, r *userFirstRig) { r.awaitTool(t, domain.ActivityStatusCompleted) },
-		"the agent answers": func(t *testing.T, r *userFirstRig) {
-			r.provider.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: providerTurn(1), ProviderItemID: "answer", Delta: "All green."})
-			r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-				return slices.ContainsFunc(s.Messages, func(m domain.ConversationMessage) bool { return m.Text == "All green." })
-			})
+		"the tool call ends": func(t *testing.T, r *userFirstRig) { r.awaitTool(t, 1, domain.ActivityStatusCompleted) },
+		"the agent ends its reply and starts another": func(t *testing.T, r *userFirstRig) {
+			r.says(t, 1, "Merging now.")
+			r.says(t, 1, "All green.")
+		},
+		"an approval is open": func(t *testing.T, r *userFirstRig) {
+			r.asks(t)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newUserFirstRig(t, true)
 			r.hold(t, time.Second)
-			r.awaitTool(t, domain.ActivityStatusRunning)
+			r.awaitTool(t, 1, domain.ActivityStatusRunning)
 			r.send(t, questionText, domain.MessageOriginHuman)
 
 			takes(t, r)
@@ -277,6 +306,135 @@ func TestAnAgentThatCanTakeTheUsersMessageIsNotStopped(t *testing.T) {
 				t.Fatalf("provider got %q with interrupts %v, want the wake to finish and only the report after it", sent, r.interrupts())
 			}
 		})
+	}
+}
+
+// What the agent was already writing when the message arrived is not an answer to it.
+func TestTextTheAgentWasWritingDoesNotCountAsTakingTheMessage(t *testing.T) {
+	r := newUserFirstRig(t, true)
+	r.hold(t, 200*time.Millisecond)
+	r.send(t, questionText, domain.MessageOriginHuman)
+
+	r.says(t, 1, "Merging now.")
+	r.awaitTool(t, 1, domain.ActivityStatusRunning)
+
+	if sent := r.awaitSent(t, 2); sent[1] != questionText {
+		t.Fatalf("provider got %q, want the wake stopped and the user's message next", sent)
+	}
+}
+
+func TestANewerMessageGoesBeforeTheUsersOwnLongTurnWhichThenResumes(t *testing.T) {
+	const earlier, newest = "Run every test.", "What is the weather?"
+	for name, steers := range map[string]bool{"steered": true, "queued": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newUserFirstRig(t, steers)
+			r.hold(t, 100*time.Millisecond)
+			r.end(t, 1, domain.TurnStateCompleted)
+			r.started(t, 2)
+			r.end(t, 2, domain.TurnStateCompleted)
+			r.quiet(t)
+			r.send(t, earlier, domain.MessageOriginHuman)
+			r.started(t, 3)
+			r.awaitTool(t, 3, domain.ActivityStatusRunning)
+			r.send(t, "Worker C is done.", domain.MessageOriginAutomation)
+
+			r.send(t, newest, domain.MessageOriginHuman)
+
+			if sent := r.awaitSent(t, 4); sent[3] != newest || !slices.Equal(r.interrupts(), []string{providerTurn(3)}) {
+				t.Fatalf("provider got %q with interrupts %v, want the newest message next", sent, r.interrupts())
+			}
+			r.started(t, 4)
+			r.end(t, 4, domain.TurnStateCompleted)
+			sent := r.awaitSent(t, 5)
+			if !strings.HasPrefix(sent[4], earlier) || !strings.HasSuffix(sent[4], orchestratorv2.ResumeNote) || strings.Contains(sent[4], newest) || strings.Contains(sent[4], "Worker C") {
+				t.Fatalf("then came %q, want the earlier request alone", sent[4])
+			}
+			r.started(t, 5)
+			r.awaitTool(t, 5, domain.ActivityStatusRunning)
+			r.send(t, "And tomorrow?", domain.MessageOriginHuman)
+			if sent := r.awaitSent(t, 6); sent[5] != "And tomorrow?" {
+				t.Fatalf("provider got %q, want the third message to stop the resumed request", sent)
+			}
+			r.started(t, 6)
+			r.end(t, 6, domain.TurnStateCompleted)
+			if sent := r.awaitSent(t, 7); strings.Count(sent[6], orchestratorv2.ResumeNote) != 1 || !strings.HasPrefix(sent[6], earlier) {
+				t.Fatalf("then came %q, want the earlier request again with one note", sent[6])
+			}
+			r.started(t, 7)
+			r.end(t, 7, domain.TurnStateCompleted)
+			if sent := r.awaitSent(t, 8); sent[7] != "Worker C is done." {
+				t.Fatalf("last came %q, want the report", sent[7])
+			}
+			r.started(t, 8)
+			r.end(t, 8, domain.TurnStateCompleted)
+			r.quiet(t)
+			snapshot := r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return true })
+			shown := 0
+			for _, m := range snapshot.Messages {
+				if strings.HasPrefix(m.Text, earlier) && !m.Continuation {
+					shown++
+				}
+			}
+			if sent := r.provider.sentTexts(); len(sent) != 8 || shown != 1 {
+				t.Fatalf("provider got %d turns and the earlier request shows %d times, want 8 and once", len(sent), shown)
+			}
+		})
+	}
+}
+
+func TestAStoppedWakeTheUserJoinedResumesInTheirSight(t *testing.T) {
+	r := newUserFirstRig(t, true)
+	r.hold(t, 100*time.Millisecond)
+	r.awaitTool(t, 1, domain.ActivityStatusRunning)
+	r.send(t, questionText, domain.MessageOriginHuman)
+	r.awaitTool(t, 1, domain.ActivityStatusCompleted)
+	r.says(t, 1, "All green.")
+	r.provider.emit(ports.ChatEvent{
+		Kind: ports.ChatEventActivityStarted, ProviderTurnID: providerTurn(1), ProviderItemID: "tool-2",
+		ActivityKind: domain.ActivityKindCommand, ActivityStatus: domain.ActivityStatusRunning, Summary: "sleep 60",
+	})
+
+	r.send(t, "And the tests?", domain.MessageOriginHuman)
+
+	if sent := r.awaitSent(t, 2); sent[1] != "And the tests?" {
+		t.Fatalf("provider got %q, want only the newest message next", sent)
+	}
+	r.started(t, 2)
+	r.end(t, 2, domain.TurnStateCompleted)
+	sent := r.awaitSent(t, 3)
+	if !strings.Contains(sent[2], wakeText) || !strings.Contains(sent[2], questionText) || !strings.HasSuffix(sent[2], orchestratorv2.ResumeNote) || strings.Contains(sent[2], "And the tests?") {
+		t.Fatalf("then came %q, want the wake with the message it had taken", sent[2])
+	}
+	r.started(t, 3)
+	r.says(t, 3, "[digest] Merged.")
+	r.end(t, 3, domain.TurnStateCompleted)
+	snapshot := r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(r.provider.sentTexts()) == 4 })
+	if !slices.ContainsFunc(snapshot.Messages, func(m domain.ConversationMessage) bool { return m.Continuation && m.Text == sent[2] }) {
+		t.Fatal("the resumed wake is not marked as the user's to see")
+	}
+	endedIn, joined, said, err := r.st.WakeTurnUser(context.Background(), snapshot.Turns[0].ID)
+	if err != nil || !joined || !slices.Equal(said, []string{"All green.", "[digest] Merged."}) || endedIn == snapshot.Turns[0].ID {
+		t.Fatalf("wake ended in %q joined %v said %q (%v), want its answer kept across the stop", endedIn, joined, said, err)
+	}
+}
+
+func TestAnOpenApprovalIsNotStoppedForTheUsersMessage(t *testing.T) {
+	r := newUserFirstRig(t, false)
+	r.hold(t, 100*time.Millisecond)
+	r.asks(t)
+
+	r.send(t, questionText, domain.MessageOriginHuman)
+	time.Sleep(300 * time.Millisecond)
+	if got := r.interrupts(); len(got) != 0 {
+		t.Fatalf("interrupted %v, want the approval left open", got)
+	}
+
+	r.provider.emit(ports.ChatEvent{
+		Kind: ports.ChatEventApprovalResolved, ProviderTurnID: providerTurn(1), RequestID: "ask-1",
+		ActivityKind: domain.ActivityKindApproval, ActivityStatus: domain.ActivityStatusResolved, Summary: "Run git push?",
+	})
+	if sent := r.awaitSent(t, 2); sent[1] != questionText {
+		t.Fatalf("provider got %q, want the user's message once the approval is answered", sent)
 	}
 }
 
@@ -292,7 +450,7 @@ func TestUserMessageRunsAfterAWakeFails(t *testing.T) {
 	}
 }
 
-func TestUserMessageDoesNotStopTheUsersOwnTurn(t *testing.T) {
+func TestUserMessageDoesNotStopTheUsersOwnTurnWhileNoToolRuns(t *testing.T) {
 	r := newUserFirstRig(t, false)
 	r.send(t, questionText, domain.MessageOriginHuman)
 	r.started(t, 2)

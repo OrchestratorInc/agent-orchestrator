@@ -145,10 +145,11 @@ type Store interface {
 
 	RetryPrompt(ctx context.Context, conversationID, turnID string) (domain.RetryPrompt, error)
 	RunningTurnPrompt(ctx context.Context, conversationID, turnID string) (domain.RetryPrompt, error)
-	// UserSteeredTurn reports whether the user's own message joined the turn while it ran.
+	// UserSteeredTurn reports whether the user's own message joined the turn while it ran, or one it was sent again from.
 	UserSteeredTurn(ctx context.Context, turnID string) (bool, error)
-	SteerHold(ctx context.Context, conversationID, turnID string) (waiting bool, tools []string, err error)
-	ReturnUntakenSteers(ctx context.Context, conversationID, turnID string, now time.Time) (int, error)
+	SteerHold(ctx context.Context, conversationID, turnID string) (domain.SteerHold, error)
+	HoldUntakenSteers(ctx context.Context, conversationID, turnID string, now time.Time) error
+	ReturnHeldSteers(ctx context.Context, conversationID, turnID string, now time.Time) error
 	RetryTurnIDForSource(ctx context.Context, conversationID, sourceTurnID string) (string, bool, error)
 
 	TurnByID(ctx context.Context, turnID string) (domain.ConversationTurn, error)
@@ -300,7 +301,7 @@ type Controller struct {
 	bgCancel         context.CancelFunc
 	bgClosed         bool
 	bgWG             sync.WaitGroup
-	// userFirst reports a V2 orchestrator, whose user's messages never wait behind background turns.
+	// userFirst reports a V2 orchestrator, whose user's newest message never waits behind a long step.
 	userFirst func(context.Context) bool
 	// userHold is how long one tool call may keep the user's message from the agent before its turn is stopped.
 	userHold time.Duration

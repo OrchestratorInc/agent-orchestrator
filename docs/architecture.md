@@ -789,16 +789,19 @@ row shows Steer. Cmd/Ctrl+Enter in an empty composer steers the next message,
 as Cmd/Ctrl+Enter steers a typed draft. A plain Enter in an empty composer does
 nothing.
 
-An Orchestrator V2 orchestrator's user never waits behind its background turns
-(wakes, reports, automations). The daemon records their message, then steers it
-into the running turn ahead of anything queued. When the agent cannot take it, the
-daemon queues the background turn's input again, stops that turn, and runs the
-user's message next; the stopped work runs after it. It does the same when one tool
-call keeps the message from the agent for 10 seconds: the message leaves the stopped
-turn and runs on its own. A steer whose outcome is
-unknown is never sent again, and a turn the user started is never stopped. The
-desktop shows the message in the conversation, not the dock, and shows what a wake
-says from the message that joined it on.
+An Orchestrator V2 orchestrator's newest user message never waits behind a long
+step. The daemon records the message, then steers it into the running turn ahead
+of anything queued. When one tool call has kept it from the agent for 10 seconds,
+the daemon queues the turn's input again, stops the turn, and runs the message on
+its own; the stopped work runs after it. A background turn (a wake, report or
+automation) whose agent cannot take the message is stopped at once. Work the user
+started or joined resumes before reports, as a continuation whose replies they
+see. The agent has taken a message once every tool call it was waiting on ended,
+or it ended one reply and began another; text alone does not count. The daemon
+never stops a turn with an open approval or question, or one that runs no tool
+call and can be steered or is the user's. A steer whose outcome is unknown is
+never sent again. The desktop shows the message in the conversation, not the
+dock, and shows what a wake says from the message that joined it on.
 
 ---
 
