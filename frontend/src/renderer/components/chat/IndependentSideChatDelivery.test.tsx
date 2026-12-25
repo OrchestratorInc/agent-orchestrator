@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 
 describe("side delivery draft ownership", () => {
-	let accept: (value: { error?: object }) => void;
+	let accept: (value: { error?: object; response?: { status: number } }) => void;
 	let reject: (error: Error) => void;
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -209,6 +209,23 @@ describe("side delivery draft ownership", () => {
 		expect(delivery?.[1].params.path.sideId).toBe("new-side");
 		expect(delivery?.[1].body.text).toBe("first");
 	});
+	it("keeps an identical follow-up when the first question is accepted", async () => {
+		const hook = await beginSend("again");
+		act(() => hook.result.current.setQuestionDraft("side", "again"));
+		await act(async () => { accept({}); await hook.sending; });
+		expect(JSON.parse(put.mock.calls.at(-1)![1].body.contentJson).text).toBe("again");
+	});
+
+	it("retains a rejected question separately from the next draft", async () => {
+		const hook = await beginSend("original");
+		act(() => hook.result.current.setQuestionDraft("side", "next"));
+		await act(async () => {
+			accept({ error: {}, response: { status: 400 } });
+			await hook.sending;
+		});
+		expect(JSON.parse(put.mock.calls.at(-1)![1].body.contentJson)).toMatchObject({ text: "next", failedQuestions: ["original"] });
+	});
+
 	it("reuses an uncertain receipt and preserves a newer draft", async () => {
 		const hook = await beginSend("original");
 		const original = post.mock.calls[0][1].body;

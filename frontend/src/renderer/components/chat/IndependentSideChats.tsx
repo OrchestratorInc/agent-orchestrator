@@ -843,7 +843,8 @@ export function useIndependentSideChats(
 		const { pendingDelivery: _, ...rest } = current;
 		const next: SideChatDraft = {
 			...rest,
-			text: current.text === receipt.submitted.text ? "" : current.text,
+			followUp: undefined,
+			text: !current.followUp && current.text === receipt.submitted.text ? "" : current.text,
 			attachments: current.attachments.filter(file => !receipt.submitted.attachments.some(sent => JSON.stringify(sent) === JSON.stringify(file))),
 			references: current.references.filter(ref => !receipt.submitted.references.some(sent => JSON.stringify(sent) === JSON.stringify(ref))),
 			openingDelivery: opening ? {
@@ -1329,7 +1330,11 @@ export function useIndependentSideChats(
 		if (text !== (draftsRef.current[sideId]?.text ?? "")) editedDraftText.current.add(sideId);
 		setDrafts((current) => ({
 			...current,
-			[sideId]: { ...(current[sideId] ?? emptySideChatDraft()), text },
+			[sideId]: {
+				...(current[sideId] ?? emptySideChatDraft()),
+				text,
+				followUp: sendingRef.current.has(sideId) || Boolean(current[sideId]?.pendingDelivery || current[sideId]?.pendingCommand) || undefined,
+			},
 		}));
 	}, []);
 	const replaceDraft = useCallback(
@@ -1624,7 +1629,8 @@ export function useIndependentSideChats(
 					const { pendingCommand: _, ...rest } = current;
 					const next = {
 						...rest,
-						text: current.text === original.text ? "" : current.text,
+						followUp: undefined,
+						text: !current.followUp && current.text === original.text ? "" : current.text,
 						attachments: current.attachments.filter((file) => !original.attachments.some((submitted) => JSON.stringify(submitted) === JSON.stringify(file))),
 						references: current.references.filter((reference) => !original.references.some((submitted) => JSON.stringify(submitted) === JSON.stringify(reference))),
 					};
@@ -1834,6 +1840,9 @@ export function useIndependentSideChats(
 					const current = draftsRef.current[sideId];
 					if (current?.pendingDelivery?.clientMessageId === deliveryId) {
 						const next = { ...current, pendingDelivery: { ...current.pendingDelivery, failure: { kind: failureKind, message } } };
+						setDrafts(drafts => ({ ...drafts, [sideId]: next }));
+					} else if (failureKind === "rejected" && current?.followUp && text && !opening) {
+						const next = { ...current, followUp: undefined, failedQuestions: [...(current.failedQuestions ?? []), text] };
 						setDrafts(drafts => ({ ...drafts, [sideId]: next }));
 					}
 					const settled = draftsRef.current[sideId];
@@ -2262,7 +2271,7 @@ export function useIndependentSideChats(
 			activeId: currentActiveId,
 			create: canCreate && !pending ? () => void create(undefined, true).catch(() => undefined) : undefined,
 		} : { items: [] });
-	}, [onTabsChange, currentTabItems, enabled, sessionId, sides, currentActiveId, canCreate, pending, create, closeStates, renameId, renameText, inlineTabs, t]);
+	}, [onTabsChange, currentTabItems, enabled, sessionId, sides, currentActiveId, canCreate, pending, create, closeStates, closeRevision, renameId, renameText, inlineTabs, t]);
 
 	const tabBar = enabled && inlineTabs ? (
 		<header ref={tabRowRef} tabIndex={-1} className="browser-panel__tab-row">
@@ -2512,6 +2521,24 @@ export function useIndependentSideChats(
 									<p>{t("sideChat.cancelHandoffHelp")}</p>
 									{!drafts[activeId]?.pendingCommand?.cancelRequested ? <Button type="button" size="sm" variant="ghost" disabled={sending} onClick={() => void cancelHandoff(activeId)}>{t("sideChat.cancelHandoff")}</Button> : null}
 								</> : null}
+							</div>
+						) : null}
+						{!readOnly && drafts[activeId]?.failedQuestions?.length ? (
+							<div className="max-h-32 shrink-0 overflow-y-auto px-4 py-2 text-xs">
+								{drafts[activeId].failedQuestions?.map((question, index) => (
+									<div key={index} className="flex items-start gap-2">
+										<p className="min-w-0 flex-1 select-text whitespace-pre-wrap break-words text-destructive">{question}</p>
+										<Button type="button" variant="destructive-ghost" size="icon-xs" aria-label={t("sideChat.remove", { value1: question })} onClick={() => {
+											if (!operationCurrent(activeId)()) return;
+											setDrafts(current => ({
+												...current,
+												[activeId]: { ...current[activeId], failedQuestions: current[activeId].failedQuestions?.filter((_, i) => i !== index) },
+											}));
+										}}>
+											<X className="size-icon-xs" />
+										</Button>
+									</div>
+								))}
 							</div>
 						) : null}
 						{!readOnly ? <SideComposer

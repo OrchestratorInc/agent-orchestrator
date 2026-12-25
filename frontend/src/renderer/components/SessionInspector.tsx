@@ -862,7 +862,8 @@ export const SessionInspector = memo(function SessionInspector({
 			closingSide.close?.();
 			return;
 		}
-		const index = openTabIds.indexOf(target);
+		const matchesTarget = (id: InspectorView) => id === target || (target === "sideChat" && sideTabs.has(id));
+		const index = openTabIds.findIndex(matchesTarget);
 		if (index === -1) return;
 		const closingBrowserTabId = browserTabIdFromView(target);
 		if (closingBrowserTabId === PENDING_BROWSER_TAB_ID) {
@@ -871,7 +872,7 @@ export const SessionInspector = memo(function SessionInspector({
 		} else if (closingBrowserTabId && browserView) {
 			void browserView.closeTab(closingBrowserTabId);
 		}
-		const nextTabIds = openTabIds.filter((id) => id !== target);
+		const nextTabIds = openTabIds.filter((id) => !matchesTarget(id));
 		if (!closingBrowserTabId) {
 			closedTabsRef.current = [...closedTabsRef.current.filter((id) => id !== target), target].slice(-20);
 		}
