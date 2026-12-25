@@ -480,8 +480,9 @@ export function registerRemotesIpc(
 		if (!host.hostId || !ACCOUNT_TOKEN.test(host.token ?? "")) throw new ExpectedIpcError("Invalid account host credential.");
 		const saved = async () => (await readRemotes(file)).find((entry) => entry.hostId === host.hostId);
 		let local = await saved();
-		if (local && local.url !== host.url) {
-			await afterConnects(local.url);
+		if (local?.url !== host.url) {
+			if (local) await afterConnects(local.url);
+			await afterConnects(host.url);
 			local = await saved();
 		}
 		// Keep the original password on the machine that performed pairing; a
