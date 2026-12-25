@@ -154,6 +154,9 @@ func TestV2WorkerPromptTeachesDoneBlockedAndWaitingOnly(t *testing.T) {
 		}
 		v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, OrchestratorSessionID: "ao-1", Chat: chat, Project: promptProject{ID: "ao", Repo: "o/r"}})
 		for version, prompt := range []string{v1, v2} {
+			if !strings.Contains(prompt, "wait and recheck in the foreground at intervals") {
+				t.Errorf("chat=%v: V%d worker cannot confirm required results while CI is pending", chat, version+1)
+			}
 			if !strings.Contains(prompt, "unless the user explicitly requests a watcher") {
 				t.Errorf("chat=%v: V%d worker should leave monitoring to Orchestrator by default", chat, version+1)
 			}

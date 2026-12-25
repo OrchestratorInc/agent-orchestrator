@@ -56,9 +56,12 @@ After opening or updating your own PR, finish the claim and any requested work,
 report the link and what you know about checks, then end the turn. This also
 applies after a fix. Orchestrator already tracks GitHub PR checks and reviews.
 When enabled, CI failures, merge conflicts and actionable review feedback reach
-idle owners. Passing checks and approvals do not normally wake them. Check the
-current head once when a result is required, such as before merging. Only poll
-or start a watcher like `gh pr checks --watch` if the user explicitly requests one.
+idle owners. Passing checks and approvals do not normally wake them. Do not
+poll after ordinary pushes. When the task requires a result, wait and recheck
+in the foreground at intervals until the result is known for the latest head.
+Scheduled PR owners must confirm passing CI on the latest push before reporting
+done. Start a separate watcher like `gh pr checks --watch` only if the user
+explicitly requests one.
 
 ## Admin merge
 
