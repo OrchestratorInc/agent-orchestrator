@@ -1,20 +1,20 @@
 import { type ComponentProps, type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useBrowserView } from "../../hooks/useBrowserView";
 import { useCloudCp } from "../../hooks/useCloudCp";
-import { useCloudSessionPresence } from "../../hooks/useCloudSessionPresence";
 import { useHostConnection } from "../../hooks/useHostConnection";
+import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { sessionPreviewUnavailable } from "../../lib/artifact-preview";
 import { nextArtifactRequestKey } from "../../lib/artifact-requests";
 import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
 import { useSideChatsAvailable, useSideChatTab } from "../../lib/side-chats";
-import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-store";
 import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, useUiStore } from "../../stores/ui-store";
-import { sessionDeliverables, sessionIsActive, type WorkspaceSession } from "../../types/workspace";
+import { sessionDeliverables, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { useBrowserAnnotationQueue } from "../BrowserPanel";
 import type { ArtifactOpenRequest } from "../SessionArtifactsView";
 import { SessionFileExplorer } from "../SessionFileExplorer";
-import { SessionInspector, sessionTabView } from "../SessionInspector";
+import { SessionInspector } from "../SessionInspector";
 import {
 	QUICK_DETAILS_DOCK_MIN_WIDTH_PX,
 	QUICK_DETAILS_INSET_PX,
@@ -23,12 +23,12 @@ import {
 	SessionQuickDetailsPanel,
 	SessionQuickDetailsTrigger,
 } from "../SessionQuickDetails";
-import { CloudSessionChatSurface } from "../chat/CloudSessionChatSurface";
-import { SessionChatSurface } from "../chat/SessionChatSurface";
+import { SessionTabChat } from "../SessionTabChat";
 import { BotMascot } from "./BotMascot";
 import { BotPanel } from "./BotPanel";
 import { type BotView, useBotOps } from "./bot-ops";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
+import { opensInPanel, sessionTabView, type SessionOpenOptions } from "../../lib/session-panel";
 
 const NO_SESSIONS: WorkspaceSession[] = [];
 
@@ -112,14 +112,17 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	}, [uiKey]);
 	const revealSubagents = useCallback(() => openView("subagents"), [openView]);
 	// A session with a chat opens beside the bot's own; a terminal needs its page.
-	const panelSessions = useMemo(() => botSessions.filter((session) => session.cloud || session.mode === "chat"), [botSessions]);
+	const panelSessions = useMemo(() => botSessions.filter(opensInPanel), [botSessions]);
+	const queryClient = useQueryClient();
 	const openSessionInPanel = useCallback((sessionId: string) => {
-		if (!panelSessions.some((session) => session.id === sessionId)) return false;
+		const otherChat = !hostId && sessionId !== home?.id && (queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey) ?? [])
+			.some((workspace) => workspace.sessions.some((session) => session.id === sessionId && opensInPanel(session)));
+		if (!otherChat && !panelSessions.some((session) => session.id === sessionId)) return false;
 		openView(sessionTabView(sessionId));
 		return true;
-	}, [openView, panelSessions]);
-	const openSession = useCallback((sessionId: string) => {
-		if (!openSessionInPanel(sessionId)) openSessionPage(sessionId);
+	}, [home?.id, hostId, openView, panelSessions, queryClient]);
+	const openSession = useCallback((sessionId: string, options?: SessionOpenOptions) => {
+		if (options?.mainView || !openSessionInPanel(sessionId)) openSessionPage(sessionId);
 	}, [openSessionInPanel, openSessionPage]);
 	const sessionTabs = useMemo(() => ({
 		sessions: panelSessions,
@@ -309,21 +312,5 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 			prSessions={prSessions}
 			sessionTabs={sessionTabs}
 		/>
-	);
-}
-
-/** One of the bot's sessions, its chat drawn in the rail as it is on its own page. */
-function SessionTabChat({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
-	const { baseUrl: hostBase } = useHostConnection(hostId);
-	useCloudSessionPresence(session.cloud?.orgId, session.cloud ? session.id : undefined, Boolean(session.cloud));
-	const markRead = useSessionReadStore((state) => state.markRead);
-	useEffect(() => {
-		const updated = Date.parse(session.updatedAt);
-		if (Number.isFinite(updated)) markRead(sessionReadKey(session), updated);
-	}, [markRead, session]);
-	return session.cloud ? (
-		<CloudSessionChatSurface session={session} sideChatsHosted={false} />
-	) : (
-		<SessionChatSurface session={session} hostId={hostId} assetBaseUrl={hostBase} daemonReady={hostId ? Boolean(hostBase) : undefined} sideChatsHosted={false} />
 	);
 }

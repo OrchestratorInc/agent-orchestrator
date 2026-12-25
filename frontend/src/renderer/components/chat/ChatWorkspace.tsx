@@ -1,4 +1,5 @@
 import type { ComposerBot } from "./botMentions";
+import type { SessionOpenOptions } from "../../lib/session-panel";
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { bottomAnchorOffset, bottomAnchorProbe, scrollTopForBottomAnchor } from "../../lib/chat-resize-anchor";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
@@ -199,6 +200,7 @@ import {
 	BotEraLook,
 	ChatBotIdentity,
 	BubbleReplies,
+	HideTurnChanges,
 	HideSubagentLaunches,
 	ChatHostId,
 	FirstNewMessage,
@@ -248,6 +250,7 @@ import {
 	workerUpdatesOf,
 	isOpeningBrief,
 	OpeningBrief,
+	ChatProject,
 	OpeningBriefTitle,
 	openingBriefTitle,
 } from "./WorkerUpdates";
@@ -669,7 +672,7 @@ export interface ChatWorkspaceProps {
 	/** Open an HTTP(S) link in this session's AO Browser panel. */
 	onLinkOpen?: (url: string) => void;
 	hostLocalLinks?: boolean;
-	onSessionLinkOpen?: (url: string) => void;
+	onSessionLinkOpen?: (url: string, options?: SessionOpenOptions) => void;
 	/** Opens a PR link in the PR view of the session that owns it; false when none does. */
 	onPullRequestOpen?: (url: string) => boolean;
 	/** A send or decision is in flight. */
@@ -3238,6 +3241,7 @@ function ChatWorkspaceContent({
 
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<BotQuestion.Provider value={botQuestion}>
+								<ChatProject.Provider value={session?.workspaceId}>
 								<OpeningBriefTitle.Provider value={briefTitle}>
 								<Timeline
 									shownAt={panelShownAt}
@@ -3316,6 +3320,7 @@ function ChatWorkspaceContent({
 									arriving={arrivingInChat}
 								/>
 								</OpeningBriefTitle.Provider>
+								</ChatProject.Provider>
 								</BotQuestion.Provider>
 							</ChatReviewerProvider>
 							</ChatTokenSkills.Provider>
@@ -8287,7 +8292,7 @@ const TurnGroup = memo(function TurnGroup({
 	// A message refused for its login, in a turn that did nothing else, says what
 	// happens to it under its own bubble, so the turn needs no outcome of its own.
 	const loginNoteMessageId = login?.align === "end"
-		? group.items.find((item) => item.kind === "message" && item.role === "user" && item.origin === "human")?.id
+		? group.items.find((item) => item.kind === "message" && item.role === "user" && (item.origin === "human" || relayedVia(item)?.automation))?.id
 		: undefined;
 	// Counted here, not in the outcome, so a failure shown as a login note counts too.
 	// A usage limit carries no failure code of its own, so it is named here; any
@@ -8550,7 +8555,8 @@ const TurnGroup = memo(function TurnGroup({
 	}
 	const tail = workedRuns.at(-1);
 	const tailIsReply = group.live && tail !== undefined && isReplyRun(tail);
-	const replyReplacesStatus = bubbleReplies && tailIsReply && !rendersNothing(tail) &&
+	const planStep = group.live ? group.plan?.steps.find((step) => step.status === "in_progress")?.text?.trim() || undefined : undefined;
+	const replyReplacesStatus = bubbleReplies && tailIsReply && !rendersNothing(tail) && !planStep &&
 		!liveRowTaken && !liveCompaction && !group.blocked && !currentTask && (!liveStep || !stepInProgress(liveStep));
 	// The live row sits at the end of the turn, under what the agent has written so
 	// far, where the reader is already looking: orb, current step, timer. A provider
@@ -8571,6 +8577,7 @@ const TurnGroup = memo(function TurnGroup({
 				task={liveTask ? liveTaskLabel(liveTask) : group.live && !group.blocked ? idleTask : undefined}
 				step={liveStep}
 				call={botCall}
+				planStep={planStep}
 				stepStartedAt={stepStartedAt}
 				blocked={group.live && group.blocked}
 				compaction={liveCompaction}
@@ -8722,7 +8729,7 @@ const TurnGroup = memo(function TurnGroup({
 			    itself off and a file list that grows both change while the reader
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
-			{group.plan ? <TurnPlan plan={group.plan} live={group.live} stateKey={group.turnId} /> : null}
+			{group.plan && !bubbleReplies ? <TurnPlan plan={group.plan} live={group.live} stateKey={group.turnId} /> : null}
 			</TurnResults>
 			{group.live ? <TurnLiveStatus blocked={group.blocked} /> : null}
 			{/* No assistant prose to hang the undo on — still offer it so a tool-only
@@ -8955,7 +8962,7 @@ const TimelineItem = memo(function TimelineItem({
 		// message (a PR event, a notice) lands on it like any other message.
 		return (
 			<div className="min-w-0" data-chat-focus-id={item.id}>
-				<FromAgent item={item} queued={queued}>
+				<FromAgent item={item} queued={queued} status={status}>
 					<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} queued={queued} />} />
 				</FromAgent>
 			</div>
@@ -9005,6 +9012,7 @@ const TimelineItem = memo(function TimelineItem({
 	// provider turn AO never correlated. The turn-level checklist cannot show it, so
 	// the row carries it. AO cannot tell when such work stops, so its step never spins.
 	if (item.activityKind === "plan") {
+		if (bubbleChat) return null;
 		const plan = activityPlan(item);
 		return plan ? <TurnPlan plan={plan} stateKey={item.id} /> : <ActivityRow activity={item} />;
 	}
@@ -9043,15 +9051,25 @@ function PendingBotQuestion({ activity }: { activity: ConversationActivity }) {
 /**
  * One turn group's look. A bot's chat draws bubbles only in the bot's stretch.
  * The orchestrator's own chat (`look` set) draws that stretch as the bot's chat
- * drew it: its face, its bubbles and Copy alone under a reply.
+ * drew it: its face, its bubbles, no turn changes and Copy alone under a reply.
+ * A bot's chat draws the orchestrator's stretch with its turn changes, as V1 did.
  */
 function BotEraGroup({ look, bot, bubbles, children }: { look: { face: ReactNode; bubbles: boolean } | undefined; bot: boolean; bubbles: boolean; children: ReactNode }) {
-	if (!look) return <BubbleReplies.Provider value={bubbles && bot}>{children}</BubbleReplies.Provider>;
+	if (!look && !bot) {
+		return (
+			<HideTurnChanges.Provider value={false}>
+				<BubbleReplies.Provider value={false}>{children}</BubbleReplies.Provider>
+			</HideTurnChanges.Provider>
+		);
+	}
+	if (!look) return <BubbleReplies.Provider value={bubbles}>{children}</BubbleReplies.Provider>;
 	if (!bot) return <>{children}</>;
 	return (
 		<LiveWorkingMarkOverride.Provider value={look.face}>
 			<TurnActionsCopyOnly.Provider value>
-				<BubbleReplies.Provider value={look.bubbles}>{children}</BubbleReplies.Provider>
+				<HideTurnChanges.Provider value>
+					<BubbleReplies.Provider value={look.bubbles}>{children}</BubbleReplies.Provider>
+				</HideTurnChanges.Provider>
 			</TurnActionsCopyOnly.Provider>
 		</LiveWorkingMarkOverride.Provider>
 	);
