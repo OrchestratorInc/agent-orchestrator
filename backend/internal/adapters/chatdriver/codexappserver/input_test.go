@@ -660,7 +660,13 @@ func TestAsyncQuestionRetriesUntilAnswerQueued(t *testing.T) {
 	if retry.UserMessage(event.RequestID).ClientMessageID == first.UserMessage(event.RequestID).ClientMessageID {
 		t.Fatal("retry would replay the failed receipt")
 	}
-	retry.FinishSend(nil)
+	closed := &conn{closed: true}
+	retry.FinishSend(closed.request(context.Background(), "turn/start", nil, nil))
+	afterClose := answer()
+	if afterClose.UserMessage(event.RequestID).ClientMessageID == retry.UserMessage(event.RequestID).ClientMessageID {
+		t.Fatal("pre-write connection failure trapped the answer on a failed receipt")
+	}
+	afterClose.FinishSend(nil)
 	select {
 	case ev := <-c.events:
 		if ev.Kind != ports.ChatEventInputResolved || ev.RequestID != "q1" || !bytes.Contains(ev.Detail, []byte("Start review")) {
