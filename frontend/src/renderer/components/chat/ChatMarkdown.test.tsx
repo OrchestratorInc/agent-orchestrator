@@ -596,6 +596,17 @@ describe("ChatMarkdown", () => {
 		expect(onSessionLinkOpen).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
 	});
 
+	it("offers no preview of an image on the remote host itself, however its address is written", () => {
+		const { container } = render(<ChatLinkProvider onLinkOpen={vi.fn()} remoteHost>
+			<ChatMarkdown text={"![one](http://127.0.0.1:3001/a.png) ![two](//localhost:3001/a.png) ![three](http:127.0.0.1:3001/a.png)"} />
+		</ChatLinkProvider>);
+		for (const name of ["one", "two", "three"]) {
+			expect(screen.getByText(name)).toHaveAttribute("title", expect.stringContaining("remote host"));
+		}
+		expect(screen.queryByRole("button")).toBeNull();
+		expect(container.querySelector("img")).toBeNull();
+	});
+
 	it("renders remote workspace paths as text while keeping external links working", async () => {
 		const onLinkOpen = vi.fn();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
@@ -1612,6 +1623,9 @@ describe("ChatMarkdown images", () => {
 
 			rerender(reply("![diagram](//other.example/d.png)"));
 			await waitFor(() => expect(screen.getByRole("button", { name: "Open image: diagram" })).toHaveAttribute("title", "https://other.example/d.png"));
+			expect(screen.queryByRole("dialog")).toBeNull();
+			rerender(reply("![diagram](//example.com/d.png)"));
+			await waitFor(() => expect(screen.getByRole("button", { name: "Open image: diagram" })).toHaveAttribute("title", "https://example.com/d.png"));
 			expect(screen.queryByRole("dialog")).toBeNull();
 			expect(container.ownerDocument.querySelector("img")).toBeNull();
 		});

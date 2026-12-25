@@ -20,16 +20,20 @@ export function isAbsoluteMarkdownAssetSrc(src: string): boolean {
 
 const WEB_HOST = "markdown-asset.invalid";
 
-/** True when showing `src` would contact a web host: `https:` or `http:` with or without `//`, or a `//host` path. */
-export function isWebMarkdownAssetSrc(src: string): boolean {
-	return ["http:", "https:"].some((scheme) => {
+/**
+ * The web address showing `src` would contact: `https:` or `http:` with or
+ * without `//`, or a `//host` path, read as https. Undefined for any other source.
+ */
+export function webMarkdownAssetAddress(src: string): string | undefined {
+	for (const scheme of ["https:", "http:"]) {
 		try {
 			const url = new URL(src, `${scheme}//${WEB_HOST}/`);
-			return (url.protocol === "http:" || url.protocol === "https:") && url.host !== WEB_HOST;
+			if ((url.protocol === "http:" || url.protocol === "https:") && url.host !== WEB_HOST) return url.href;
 		} catch {
-			return false;
+			return undefined;
 		}
-	});
+	}
+	return undefined;
 }
 
 /**

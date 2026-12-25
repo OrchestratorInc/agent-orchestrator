@@ -4,7 +4,7 @@ import { mediaCrossOrigin } from "../../lib/file-media";
 import { snapshotBlobUrl } from "../../hooks/useSessionWorkspaceFiles";
 import { getApiBaseUrl } from "../../lib/api-client";
 import { MarkdownFileContext } from "./markdown-file-context";
-import { isWebMarkdownAssetSrc, resolveMarkdownAssetPath, resolveArtifactImageSrc, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
+import { resolveMarkdownAssetPath, resolveArtifactImageSrc, resolveMarkdownImageSrc, webMarkdownAssetAddress } from "../../lib/markdown-image-resolver";
 import { baseUrlForHost } from "../../lib/host-clients";
 import { MediaViewer, useMediaGalleryItem, type MediaViewerItem } from "../MediaViewer";
 import { PRDescriptionImage } from "../PRDescriptionImage";
@@ -45,7 +45,8 @@ export function MarkdownImage({ src, alt, interactive = true }: { src?: string; 
 				: src;
 
 	const label = alt ?? "";
-	const web = Boolean(src && isWebMarkdownAssetSrc(src));
+	const webAddress = src ? webMarkdownAssetAddress(src) : undefined;
+	const web = Boolean(webAddress);
 	const usable = Boolean(!web && resolvedSrc && resolvedSrc !== failedSrc && interactive && !inLink);
 	const viewerItem = useMemo<MediaViewerItem | null>(
 		() => (usable && resolvedSrc ? { kind: "image", src: resolvedSrc, name: label || t("chat.image.untitled") } : null),
@@ -53,7 +54,7 @@ export function MarkdownImage({ src, alt, interactive = true }: { src?: string; 
 	);
 	const openInGallery = useMediaGalleryItem(galleryId, viewerItem, triggerRef);
 
-	if (web) return <PRDescriptionImage alt={alt} src={src} pullRequest={false} inert={!interactive || inLink} />;
+	if (web) return <PRDescriptionImage alt={alt} src={webAddress} pullRequest={false} inert={!interactive || inLink} />;
 	if (!resolvedSrc || resolvedSrc === failedSrc) return <span className="text-muted-foreground">{label}</span>;
 
 	if (!interactive || inLink) {

@@ -16,12 +16,6 @@ export function isWebImageUrl(src: string | undefined): src is string {
 	}
 }
 
-/** The address a web image names, reading a `//host` form as https; undefined for anything else. */
-function webImageAddress(src: string | undefined): string | undefined {
-	const address = src?.trim().replace(/^[/\\]{2}/, "https://");
-	return isWebImageUrl(address) ? address : undefined;
-}
-
 /** The hast node react-markdown hands a link renderer, as far as this check reads it. */
 type LinkNode = { children?: Array<{ type: string; tagName?: string; value?: string }> } | undefined;
 
@@ -47,8 +41,9 @@ export function linksOnlyImages(node: LinkNode): boolean {
  */
 export function PRDescriptionImage({ alt, src, pullRequest = true, inert = false }: { alt?: string; src?: string; pullRequest?: boolean; inert?: boolean }) {
 	const { t } = useTranslation();
-	const address = webImageAddress(src);
+	const address = isWebImageUrl(src) ? src : undefined;
 	const [opened, setOpened] = useState<string>();
+	if (opened !== undefined && opened !== address) setOpened(undefined);
 	const name = alt?.trim() || t("pr.description.image");
 	const items = useMemo<MediaViewerItem[]>(() => (address ? [{
 		kind: "image",
