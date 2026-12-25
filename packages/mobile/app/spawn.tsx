@@ -5,9 +5,8 @@ import { leaveThroughHold } from "../lib/navigationHold";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
-import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, keepStagedFiles, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
+import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AoError } from "../../shared/telemetry/ao-error";
 import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { agentErrorCopy } from "../lib/agentError";
@@ -70,9 +69,7 @@ import { useChatKeyboard } from "../lib/chat/useChatKeyboard";
 import { SYSTEM_GLASS_HEADER } from "../lib/stackScreenOptions";
 import { PillHeaderFrame } from "../lib/headerPill";
 import { useGlassBarInset } from "../lib/useHeaderOverlap";
-import { useOrchestratorPresentation } from "../lib/orchestrator/useOrchestratorPresentation";
-import { askOrchestrator } from "../lib/orchestrator/askOrchestrator";
-import { AskTargetSwitch } from "../lib/orchestrator/AskTargetSwitch";
+import { useOrchestratorNames } from "../lib/orchestrator/useOrchestratorPresentation";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../lib/RouteErrorBoundary";
 
@@ -228,13 +225,7 @@ function SpawnPage() {
 	}, [cloudSelected, liveConfig, refreshHost, selectedHost, selectedHostId]);
 
 	const [projectId, setProjectId] = useState<string | null>(null);
-	// On a V2 machine a project is its orchestrator: New task asks it by default,
-	// and it decides who does the work. Starting a worker directly stays one tap away.
-	const pickedProject = !cloudSelected && projectId ? projects.find((item) => item.id === projectId) : undefined;
-	const askTarget = useOrchestratorPresentation(cloudSelected ? null : selectedHostId, pickedProject?.name ?? "", pickedProject?.identity);
-	const [startWorker, setStartWorker] = useState(false);
-	const askable = Boolean(pickedProject) && askTarget.kind === "orchestrator";
-	const asking = askable && !startWorker;
+	const nameOf = useOrchestratorNames();
 	// Only a session the plan pays for is the plan's to stop: Coder the
 	// organization runs free still starts on Free.
 	const cloudProjectProvider = cloudState.projects.find((item) => item.id === projectId)?.config.sandboxProvider;
@@ -341,11 +332,10 @@ function SpawnPage() {
 		...(fast ? { fastMode: true } : {}),
 		...(ultracode ? { ultracode: true } : {}),
 		...(approvalChoice ? { approvalMode: approvalChoice } : {}),
-		...(startWorker ? { startWorker: true } : {}),
 		mode,
 		// Only an account picked (or one restored, not yet put back): the default goes unnamed, as in a Start.
 		...(accountPick ? { accountId: accountPick, accountHarness: harness } : restoredAccount ? { accountId: restoredAccount.accountId, accountHarness: restoredAccount.harness } : {}),
-	}), [accountPick, agentTouched, approvalChoice, effort, fast, harness, mode, model, projectId, restoredAccount, startWorker, ultracode]);
+	}), [accountPick, agentTouched, approvalChoice, effort, fast, harness, mode, model, projectId, restoredAccount, ultracode]);
 	useEffect(() => {
 		if (!draftRestored || !accountKnown) return;
 		if ((draftUnread.current || draftElsewhere.current) && !prompt.trim() && attachments.length === 0) return;
@@ -380,7 +370,6 @@ function SpawnPage() {
 		if (picked.effort) setEffort(picked.effort);
 		if (picked.fastMode) setFast(true);
 		if (picked.ultracode) setUltracode(true);
-		if (picked.startWorker) setStartWorker(true);
 		if (isApprovalMode(picked.approvalMode)) setApprovalChoice(picked.approvalMode);
 		if (picked.accountId && picked.accountHarness) setRestoredAccount({ hostId: restoredHostId.current, harness: picked.accountHarness, accountId: picked.accountId });
 	};
@@ -460,7 +449,6 @@ function SpawnPage() {
 		setFast(false);
 		setUltracode(false);
 		setRestoredAccount(null);
-		setStartWorker(false);
 		restoreDraft();
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [accountKnown, draftAccountId]);
@@ -1159,10 +1147,6 @@ function SpawnPage() {
 	}, [incomingShare, draftRestored, busy, attachmentsSettled]);
 
 	const onSpawn = async (prompt: string) => {
-		if (asking) {
-			await onAsk(prompt);
-			return;
-		}
 		if (!selectedHostId || (!config && !cloudSelected)) {
 			setError("Choose a connected machine before starting this task.");
 			return;
@@ -1314,62 +1298,6 @@ function SpawnPage() {
 	// Before the list lands the seed can name a project the picker doesn't list
 	// yet. It shows under its id, the name it was created with, so Start never
 	// sends a task somewhere the picker calls "Choose project".
-	const onAsk = async (prompt: string) => {
-		if (!config || !selectedHostId || !projectId || askTarget.kind !== "orchestrator") return;
-		if (pickingAttachments.current) {
-			setAttachmentError("Wait for attachments to finish loading.");
-			return;
-		}
-		setBusy(true);
-		holding.current = true;
-		setError(null);
-		try {
-			const files = attachmentsRef.current.map(({ data, bytes: _bytes, ...file }) => ({ ...file, readData: async () => data }));
-			// Sent again unchanged it keeps its id, so a lost answer never sends it twice. A
-			// refusal keeps it too: it says nothing of an earlier try whose answer was lost.
-			const payload = JSON.stringify({ ask: true, hostId: selectedHostId, projectId, prompt: prompt.trim() });
-			let sent: SpawnDraftRequest = requestMatches(requestRef.current, payload, attachmentsRef.current)
-				? requestRef.current
-				: { payload, attachments: attachmentsKey(attachmentsRef.current), id: `ask-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` };
-			const draft = { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections };
-			requestRef.current = sent;
-			if (await saveBeforeStart(draftSaver, { ...draft, request: sent }) === "dropped") throw new AoError("SPAWN_DRAFT_DROPPED", START_DROPPED_NOTICE);
-			const result = await askOrchestrator(config, {
-				projectId, text: prompt.trim(), files, clientMessageId: sent.id, staged: sent.staged,
-				onStaged: async (staged) => {
-					// The account changed while the files went up: the draft is no longer this one's.
-					if (requestRef.current !== sent) throw new AoError("SPAWN_DRAFT_DROPPED", START_DROPPED_NOTICE);
-					sent = { ...sent, staged };
-					requestRef.current = sent;
-					const keep = () => keepStagedFiles(sent);
-					await keep().catch(keep).catch(() => {});
-				},
-			});
-			holding.current = false;
-			if (result.kind === "project") {
-				// Its agent can't chat: it is a project here, and the task starts a worker.
-				setStartWorker(true);
-				setError(`${askTarget.name} can't take messages in Chat. Start a worker instead.`);
-				setBusy(false);
-				return;
-			}
-			startedDraft.current = { prompt, attachments: attachmentsRef.current };
-			void draftSaver.flush().then(() => clearStartedSpawnDraft(sent.id, draft)).catch(() => {});
-			rememberLastProject(selectedHostId, projectId);
-			if (!navigation.isFocused()) {
-				setBusy(false);
-				return;
-			}
-			haptics.success();
-			router.replace({ pathname: "/session/[id]", params: { id: result.sessionId, projectId, hostId: selectedHostId } });
-		} catch (e) {
-			holding.current = false;
-			haptics.error();
-			setError(e instanceof Error && e.message ? e.message : spawnErrorCopy(e));
-			setBusy(false);
-		}
-	};
-
 	const unlistedProject = projectId && projectId !== STANDALONE_PROJECT && projectId !== NEW_CLOUD_PROJECT && !projects.some((item) => item.id === projectId)
 		? [{ id: projectId, label: projectId, icon: "folder" as const }]
 		: [];
@@ -1404,7 +1332,6 @@ function SpawnPage() {
 					</View> : null}
 				</View> : null}
 
-				{askable && askTarget.kind === "orchestrator" ? <AskTargetSwitch name={askTarget.name} look={askTarget.look} asking={asking} onChange={(next) => setStartWorker(!next)} disabled={busy} /> : null}
 				<SpawnComposerControls
 					hosts={hostOptions}
 					hostId={selectedHostId}
@@ -1413,10 +1340,10 @@ function SpawnPage() {
 						// A cloud project is created from here; a standalone agent, where
 						// offered, needs none.
 						? cloudSpawnProjectOptions(
-							[...unlistedProject, ...projects.map((item) => ({ id: item.id, label: item.name, icon: "folder" as const }))],
+							[...unlistedProject, ...projects.map((item) => ({ id: item.id, label: nameOf({ ...item, hostId: selectedHostId ?? undefined }), icon: "folder" as const }))],
 							cloudStandaloneOffered,
 						)
-						: [...unlistedProject, ...projects.map((item) => ({ id: item.id, label: item.name, icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }]}
+						: [...unlistedProject, ...projects.map((item) => ({ id: item.id, label: nameOf({ ...item, hostId: selectedHostId ?? undefined }), icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }]}
 					projectId={projectId}
 					onSelectProject={edited(changeProject)}
 					agents={agents.filter((item) => item.selectable).map((item) => ({ id: item.id, label: item.label }))}
@@ -1447,7 +1374,7 @@ function SpawnPage() {
 					prompt={prompt}
 					onChangePrompt={edited(setPrompt)}
 					onLoadSkills={loadSkills}
-					placeholder={asking ? `Ask ${askTarget.name}…` : harnessLabel ? `Ask ${harnessLabel}` : "What should this worker do?"}
+					placeholder={harnessLabel ? `Ask ${harnessLabel}` : "What should this worker do?"}
 					attachments={<ComposerAttachmentTray
 						items={trayItems}
 						onRemove={edited((key: string) => {
@@ -1458,8 +1385,6 @@ function SpawnPage() {
 						})}
 					/>}
 					onSpawn={(text) => { void onSpawn(text); }}
-					sendLabel={asking ? "Send" : undefined}
-					hideRunSettings={asking}
 					busy={busy}
 					disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}
 				/>

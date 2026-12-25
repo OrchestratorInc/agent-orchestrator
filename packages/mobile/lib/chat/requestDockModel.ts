@@ -76,7 +76,8 @@ export type RequestDockModel = {
 /** An approval is the cheaper of the two to answer, so it goes first. */
 export function requestDockModel(
 	snapshot: ConversationSnapshot | undefined,
-	pending: { approval: boolean; input: boolean },
+	/** `inputInChat`: the conversation asks the question itself (see questionInChat). */
+	pending: { approval: boolean; input: boolean; inputInChat?: boolean },
 ): RequestDockModel | null {
 	if (!snapshot) return null;
 
@@ -96,7 +97,7 @@ export function requestDockModel(
 		};
 	}
 
-	const input = pendingInput(snapshot);
+	const input = pending.inputInChat ? undefined : pendingInput(snapshot);
 	if (!input) return null;
 
 	const title = requestPresentation("input", true).title;
