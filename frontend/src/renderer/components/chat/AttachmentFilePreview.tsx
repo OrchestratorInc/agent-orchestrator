@@ -241,6 +241,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 				if (controller.signal.aborted) return;
 				if (error instanceof BinaryPlistError) {
 					setBinaryPlistSrc(src);
+					setOpen(false);
 					return;
 				}
 				fail(src);
@@ -293,7 +294,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 			) : null}
 			{open && src && kind === "video" && !openInGallery ? (
 				<AttachmentLightbox open onOpenChange={setOpen} kind="video" src={src} name={name} details={type} onError={onError} />
-			) : open && src && kind === "text" ? (
+			) : open && src && kind === "text" && !binaryPlist ? (
 				<TextViewer src={src} name={name} start={text} onOpenChange={setOpen} />
 			) : open && src ? (
 				<Dialog open onOpenChange={setOpen}>
