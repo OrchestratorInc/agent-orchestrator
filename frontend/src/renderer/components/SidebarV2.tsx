@@ -1670,7 +1670,6 @@ function OrchestratorsSection({
 			/>
 		);
 	};
-	const listGapClass = detailed ? "gap-1.5" : "gap-0.5";
 	const sortLabel: Record<SidebarOrchestratorSort, string> = {
 		recent: t("shell.sortRecent"),
 		name: t("shell.sortName"),
@@ -1724,12 +1723,12 @@ function OrchestratorsSection({
 					onDragStart={() => setListDragging(true)}
 					sensors={sensors}
 				>
-					<div className={cn("flex flex-col", listGapClass)} ref={listRef}>
+					<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5")} ref={listRef}>
 						{places ? places.map((place) => (
 							<OrchestratorPlaceGroup
+								detailed={detailed}
 								host={place.hostId ? remoteHosts.find((host) => host.hostId === place.hostId) : undefined}
 								key={place.key}
-								listClassName={listGapClass}
 								place={place}
 							>
 								<SortableContext items={place.projects.map((project) => sessionUiKey(project.id, project.hostId))} strategy={verticalListSortingStrategy}>
@@ -1775,10 +1774,10 @@ function groupOrchestratorsByPlace(listed: readonly BotWorkspace[], remoteHosts:
 	];
 }
 
-function OrchestratorPlaceGroup({ place, host, listClassName, children }: {
+function OrchestratorPlaceGroup({ place, host, detailed, children }: {
 	place: OrchestratorPlace;
 	host?: RemoteHost;
-	listClassName: string;
+	detailed: boolean;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -1808,7 +1807,7 @@ function OrchestratorPlaceGroup({ place, host, listClassName, children }: {
 							<TooltipTrigger asChild>
 								<Button
 									aria-label={t("remote.retryHost", { label })}
-									className={`size-5 text-muted-foreground hover:text-foreground ${ROW_ACTION_BUTTON_CLASS}`}
+									className={`size-5 ${ROW_ACTION_BUTTON_CLASS}`}
 									disabled={!retry.canRetry}
 									onClick={() => void retry.retry()}
 									size="none"
@@ -1823,7 +1822,7 @@ function OrchestratorPlaceGroup({ place, host, listClassName, children }: {
 					</>
 				) : null}
 			</div>
-			<div className={cn("flex flex-col", listClassName, offline && "opacity-75")}>{children}</div>
+			<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5", offline && "opacity-75")}>{children}</div>
 		</div>
 	);
 }
