@@ -1530,6 +1530,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const openShellTab = useCallback((agent?: string) => {
 		const shell = openShellTerminal.open({ projectId: session?.workspaceId, sessionId, cloud: session?.cloud, agent });
 		if (!shell) return;
+		deactivatePRTab(uiSessionId);
 		setFileTabsBySession((current) => ({
 			...current,
 			[uiSessionId]: activateSessionFile(current[uiSessionId] ?? EMPTY_SESSION_FILE_TABS, null),

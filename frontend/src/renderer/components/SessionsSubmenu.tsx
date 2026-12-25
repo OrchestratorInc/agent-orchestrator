@@ -59,7 +59,9 @@ export function SessionsSubmenu({ exclude, icon = false, label, onOpen, testId }
 	const orchestratorProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
 	const orchestratorOrder = useSidebarViewStore((state) => state.orchestratorOrder);
 	const orchestratorSort = useSidebarViewStore((state) => state.orchestratorSort);
-	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
+	const liveActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
+	const [openedActivityAt, setOpenedActivityAt] = useState<typeof liveActivityAt>();
+	const orchestratorActivityAt = openedActivityAt ?? liveActivityAt;
 	const pinnedOrchestratorIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
 	const cloudUserId = useCloudMeUserId();
 	const excludeKey = exclude.join("\n");
@@ -89,6 +91,7 @@ export function SessionsSubmenu({ exclude, icon = false, label, onOpen, testId }
 	return (
 		<DropdownMenuSub onOpenChange={(open) => {
 			setOpenedWorkspaces(open ? liveWorkspaces : undefined);
+			setOpenedActivityAt(open ? liveActivityAt : undefined);
 			if (!open) setQuery("");
 		}}>
 			<DropdownMenuSubTrigger data-testid={`${testId}-trigger`}>
