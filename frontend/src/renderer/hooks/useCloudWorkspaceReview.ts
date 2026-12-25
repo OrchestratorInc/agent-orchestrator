@@ -611,6 +611,8 @@ export function useCloudFileReferenceEvents(args: { baseUrl: string; orgId?: str
 		},
 		types: FILE_REFERENCE_EVENT_TYPES,
 		onSkip: () => {
+			// A replacement worker's connect may be among the events skipped.
+			if (args.unsupported) args.unsupported.current = false;
 			if (args.orgId) void invalidateCloudFileReferences(queryClient, args.baseUrl, args.orgId, args.sessionId, { type: "workspace.changed" });
 		},
 	});

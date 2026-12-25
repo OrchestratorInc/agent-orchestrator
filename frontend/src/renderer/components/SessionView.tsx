@@ -611,16 +611,19 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 	// The loader's own poll learns the workspace link as soon as the workspace
 	// exists, ahead of the session list's slower refresh.
 	const [polledWorkspaceUrl, setPolledWorkspaceUrl] = useState<string>();
+	// Under a Chat session the steps follow the chat's own list of the events.
+	const chatEventsKey = cloudChatEventsQueryKey(orgId, sessionId);
+	const chatEvents = useCachedQueryData<CloudCpClientEvent[]>(chatEventsKey, Boolean(orgId) && !terminalOnly && eventsFromChat);
 	// The session's shared event stream, from its start: the Setup log and the
-	// stages need every one of their events. Under a mounted chat they follow the
-	// chat's list, and asking from the start would replay the conversation to it.
+	// stages need every one of their events. Once a mounted chat has its list they
+	// follow that, and asking from the start would replay the conversation to it.
 	const streamOpen = useCloudSessionEventStream({
 		baseUrl,
 		orgId,
 		sessionId,
-		enabled: !terminalOnly && (!eventsFromChat || resolving),
+		enabled: !terminalOnly && (!eventsFromChat || resolving || !chatEvents),
 		types: STARTUP_EVENT_TYPES,
-		resumeAfter: () => 0,
+		resumeAfter: () => (eventsFromChat ? queryClient.getQueryData<CloudCpClientEvent[]>(chatEventsKey)?.at(-1)?.sequence : undefined) ?? 0,
 		onEvent: (event) => {
 			if (event.sessionId === sessionId) recordCloudScriptStepEvents(queryClient, orgId, sessionId, [event]);
 			if (orgId) recordCloudWorkspaceStartupEvent(orgId, sessionId, event);
@@ -665,8 +668,6 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 			if (timer !== undefined) window.clearTimeout(timer);
 		};
 	}, [baseUrl, client, orgId, queryClient, sessionId, terminalOnly]);
-	// Under a Chat session the steps follow the chat's own list of the events.
-	const chatEvents = useCachedQueryData<CloudCpClientEvent[]>(cloudChatEventsQueryKey(orgId, sessionId), Boolean(orgId) && !terminalOnly && eventsFromChat);
 	useEffect(() => {
 		const latest = chatEvents && startupEventProgress(chatEvents, replayCutoff.current);
 		if (latest) setProgress((current) => latest.index > current.index ? latest : current);
