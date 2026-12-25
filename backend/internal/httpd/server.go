@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 )
 
+// ErrRequestedShutdownTimeout marks a timed-out shutdown requested over HTTP.
 var ErrRequestedShutdownTimeout = errors.New("requested daemon shutdown timed out")
 
 // Server is the daemon's HTTP server together with its lifecycle: bind the
