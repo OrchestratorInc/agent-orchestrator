@@ -313,6 +313,11 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 	var responseErr apiResponseError
 	hasResponseErr := errors.As(err, &responseErr)
 	picks := opts.picks()
+	if id == callerSession() {
+		for i, warning := range result.Warnings {
+			result.Warnings[i] = strings.TrimSuffix(warning, " (--force stops it now)")
+		}
+	}
 	switched.sessionSwitchResponse = result
 	switch {
 	case err == nil:
@@ -320,9 +325,6 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 			switched.Outcome = "updated"
 		}
 		for _, warning := range result.Warnings {
-			if id == callerSession() {
-				warning = strings.TrimSuffix(warning, " (--force stops it now)")
-			}
 			if _, err := fmt.Fprintf(errOut, "warning: %s\n", warning); err != nil {
 				return switched, err
 			}

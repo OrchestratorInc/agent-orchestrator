@@ -491,9 +491,11 @@ func TestSessionSwitchSelfIsNotToldToForce(t *testing.T) {
 	calls.switchBody = `{"settingsUpdated":true,"warnings":["the next turn uses the new ones (--force stops it now)"]}`
 	writeRunFileFor(t, cfg, srv)
 	for id, hint := range map[string]bool{"self": false, "demo-8": true} {
-		_, errOut, err := executeCLI(t, deps, "session", "switch", id, "--model", "opus")
-		if err != nil || !strings.Contains(errOut, "the next turn uses the new ones") || strings.Contains(errOut, "--force") != hint {
-			t.Fatalf("%s warning = %q, %v", id, errOut, err)
+		out, errOut, err := executeCLI(t, deps, "session", "switch", id, "--model", "opus", "--json")
+		for _, got := range []string{out, errOut} {
+			if err != nil || !strings.Contains(got, "the next turn uses the new ones") || strings.Contains(got, "--force") != hint {
+				t.Fatalf("%s warning = %q, %v", id, got, err)
+			}
 		}
 	}
 }
