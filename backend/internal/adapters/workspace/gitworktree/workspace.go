@@ -791,8 +791,11 @@ func (w *Workspace) repairWorkspaceRootDefault(ctx context.Context, repo string)
 func (w *Workspace) DestroyWorkspaceProject(ctx context.Context, info ports.WorkspaceProjectInfo) error {
 	var firstErr error
 	var kept []string
-	for i := len(info.Worktrees) - 1; i >= 0; i-- {
-		wt := info.Worktrees[i]
+	worktrees := slices.Clone(info.Worktrees)
+	// Last to first must visit a repo nested in another child before that child.
+	slices.SortFunc(worktrees, func(a, b ports.WorkspaceRepoInfo) int { return strings.Compare(a.Path, b.Path) })
+	for i := len(worktrees) - 1; i >= 0; i-- {
+		wt := worktrees[i]
 		if wt.Path == "" {
 			continue
 		}

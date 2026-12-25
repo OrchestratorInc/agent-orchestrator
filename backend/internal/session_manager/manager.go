@@ -6999,6 +6999,9 @@ func (m *Manager) destroyWorkspaceProjectRows(ctx context.Context, rows []ports.
 	aggregate := ports.WorkspaceReclaimAlreadyAbsent
 	var firstErr error
 	var kept []string
+	rows = slices.Clone(rows)
+	// Last to first must visit a repo nested in another child before that child.
+	slices.SortFunc(rows, func(a, b ports.WorkspaceRepoInfo) int { return strings.Compare(a.Path, b.Path) })
 	for i := len(rows) - 1; i >= 0; i-- {
 		if rows[i].Path == "" {
 			continue

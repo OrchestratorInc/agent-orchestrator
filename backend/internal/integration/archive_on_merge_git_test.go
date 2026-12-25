@@ -150,38 +150,56 @@ func TestKillKeepsTheSessionBranchAndItsUnpushedCommits(t *testing.T) {
 	}
 }
 
-// The root repo ignores its child repos, so a root worktree looks clean while a
-// child inside it still holds work. A child that cannot be removed keeps the root.
-func TestKillKeepsAWorkspaceProjectWhoseChildRepoMoved(t *testing.T) {
-	ctx := context.Background()
-	s := newGitStack(t)
-	api := filepath.Join(s.repo, "api")
-	runGit(t, s.git, s.repo, "clone", gitOutput(t, s.git, s.repo, "remote", "get-url", "origin"), api)
-	writeFile(t, filepath.Join(s.repo, ".gitignore"), "/api/\n")
-	runGit(t, s.git, s.repo, "add", ".gitignore")
-	runGit(t, s.git, s.repo, "commit", "-m", "ignore child repos")
-	project, _, err := s.store.GetProject(ctx, "mer")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project.Kind = domain.ProjectKindWorkspace
-	if err := s.store.UpsertWorkspaceProject(ctx, project, []domain.WorkspaceRepoRecord{
-		{ProjectID: "mer", Name: "api", RelativePath: "api", RegisteredAt: time.Now()},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	rec := s.spawnWorker(t, "")
-	work := filepath.Join(rec.Metadata.WorkspacePath, "api", "work.txt")
-	writeFile(t, work, "uncommitted\n")
-	if err := os.Rename(api, api+"-renamed"); err != nil {
-		t.Fatal(err)
-	}
+// A repo ignores the child repos inside it, so its worktree looks clean while a
+// child still holds work. A child that is kept must keep every folder around it.
+func TestKillKeepsUncommittedWorkInChildRepos(t *testing.T) {
+	for _, tc := range []struct {
+		name, child string
+		repos       []string
+		moved       bool
+	}{
+		{name: "child repo moved", child: "api", repos: []string{"api"}, moved: true},
+		{name: "child inside another child", child: "web/api", repos: []string{"web", "web/api"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := newGitStack(t)
+			origin := gitOutput(t, s.git, s.repo, "remote", "get-url", "origin")
+			writeFile(t, filepath.Join(s.repo, ".git", "info", "exclude"), "/api/\n/web/\n")
+			var records []domain.WorkspaceRepoRecord
+			for _, path := range tc.repos {
+				repo := filepath.Join(s.repo, path)
+				runGit(t, s.git, s.repo, "clone", origin, repo)
+				writeFile(t, filepath.Join(repo, ".git", "info", "exclude"), "/api/\n")
+				records = append(records, domain.WorkspaceRepoRecord{
+					ProjectID: "mer", Name: filepath.Base(path), RelativePath: path, RegisteredAt: time.Now(),
+				})
+			}
+			project, _, err := s.store.GetProject(ctx, "mer")
+			if err != nil {
+				t.Fatal(err)
+			}
+			project.Kind = domain.ProjectKindWorkspace
+			if err := s.store.UpsertWorkspaceProject(ctx, project, records); err != nil {
+				t.Fatal(err)
+			}
+			rec := s.spawnWorker(t, "")
+			work := filepath.Join(rec.Metadata.WorkspacePath, tc.child, "work.txt")
+			writeFile(t, work, "uncommitted\n")
+			if tc.moved {
+				repo := filepath.Join(s.repo, tc.child)
+				if err := os.Rename(repo, repo+"-renamed"); err != nil {
+					t.Fatal(err)
+				}
+			}
 
-	if freed, err := s.manager.Kill(ctx, rec.ID); err != nil || freed {
-		t.Fatalf("kill = %v, %v, want the worktree kept", freed, err)
-	}
-	if _, err := os.Stat(work); err != nil {
-		t.Fatalf("uncommitted file after archive: %v", err)
+			if freed, err := s.manager.Kill(ctx, rec.ID); err != nil || freed {
+				t.Errorf("kill = %v, %v, want the worktree kept", freed, err)
+			}
+			if _, err := os.Stat(work); err != nil {
+				t.Fatalf("uncommitted file after archive: %v", err)
+			}
+		})
 	}
 }
 
