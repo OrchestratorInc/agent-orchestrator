@@ -544,7 +544,8 @@ func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 	for _, want := range []string{
 		"## Background Work and Monitoring",
 		"Pending or unknown CI and reviews do not block completion",
-		"Do not poll, sleep, or start a monitor",
+		"Orchestrator already tracks GitHub PR checks and reviews",
+		"Passing CI and approvals do not normally wake you",
 		"End the turn the same way after each follow-up push",
 		"Never end a turn promising future work",
 		"When your task is complete, always send your final report (`ao report --done`)",
@@ -578,6 +579,7 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 		"You are proactive: move the work toward your objective without waiting to be asked.",
 		"## Every Question Gets an Answer",
 		"Let workers go idle after PR/MR pushes",
+		"Only add or delegate a watcher when the user explicitly requests one",
 		"make sure something brings you back before you say you'll get back to them",
 		"This comes before every rule below about staying silent.",
 		"You are asleep between turns.",

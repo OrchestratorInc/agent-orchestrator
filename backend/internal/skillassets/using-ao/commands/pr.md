@@ -54,8 +54,11 @@ user priority.
 
 After opening or updating your own PR, finish the claim and any requested work,
 report the link and what you know about checks, then end the turn. This also
-applies after a fix. Leave pending checks and reviews to Orchestrator. Only wait
-when explicitly asked or when the task requires the result, such as a merge.
+applies after a fix. Orchestrator already tracks GitHub PR checks and reviews.
+When enabled, CI failures, merge conflicts and actionable review feedback reach
+idle owners. Passing checks and approvals do not normally wake them. Check the
+current head once when a result is required, such as before merging. Only poll
+or start a watcher like `gh pr checks --watch` if the user explicitly requests one.
 
 ## Admin merge
 
