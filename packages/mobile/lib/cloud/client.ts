@@ -1,4 +1,5 @@
 import { AoError } from "../../../shared/telemetry/ao-error";
+import type { InputResponse } from "../chat/types";
 import { noteRequestAnswered } from "../answeredRequests";
 import { isTimeoutError, request } from "../request";
 import { CLOUD_API_PREFIX, cloudAddressIsSafe, cloudWebSocketBase } from "./config";
@@ -33,6 +34,8 @@ import type {
 	CloudPage,
 	CloudProject,
 	CloudProjectConfig,
+	CloudProjectRepository,
+	CloudProjectRoutine,
 	CloudProviderConnection,
 	CloudSendMessageInput,
 	CloudSession,
@@ -73,6 +76,8 @@ type SendOptions = {
 	query?: Query;
 	body?: unknown;
 	idempotencyKey?: string;
+	/** The sender's zone, which an orchestrator's new routines run in. */
+	timeZone?: string;
 	signal?: AbortSignal;
 	timeoutMs?: number;
 	/**
@@ -81,6 +86,14 @@ type SendOptions = {
 	 */
 	resourceForbidden?: boolean;
 };
+
+function deviceTimeZone(): string | undefined {
+	try {
+		return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+	} catch {
+		return undefined;
+	}
+}
 
 export type CloudClientOptions = {
 	baseUrl: string;
@@ -236,6 +249,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
 		if (init.body !== undefined) headers["Content-Type"] = "application/json";
 		if (init.idempotencyKey !== undefined) headers["Idempotency-Key"] = init.idempotencyKey;
+		if (init.timeZone) headers["X-AO-Timezone"] = init.timeZone;
 		const startedAt = Date.now();
 		let answered = false;
 		let answer: Response | undefined;
@@ -305,6 +319,27 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<{ project: CloudProject }>("POST", `${org(orgId)}/projects/standalone`, { body: input, idempotencyKey }),
 		createGitHubProject: (orgId: string, input: { githubRepositoryId: string; displayName?: string; config?: CloudProjectConfig }, idempotencyKey = options.newKey()) =>
 			json<{ project: CloudProject }>("POST", `${org(orgId)}/github/projects`, { body: input, idempotencyKey }),
+		/** Offering orchestrators. A project with no repository yet, the caller's own, named and in its look. */
+		createOrchestrator: (orgId: string, input: { name: string; color: string; objective?: string; objectiveTemplate?: string }, idempotencyKey = options.newKey()) =>
+			json<{ project: CloudProject }>("POST", `${org(orgId)}/orchestrators`, { body: input, idempotencyKey }),
+		setOrchestratorIdentity: (orgId: string, projectId: string, input: { name?: string; color?: string; objective?: string; objectiveRules?: string }) =>
+			json<{ project: CloudProject }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/identity`, { body: input }),
+		/** Which orchestrator the project runs, for everyone in it. Its creator's to choose, or an organization owner's or admin's. */
+		setOrchestratorMode: (orgId: string, projectId: string, mode: "v1" | "v2") =>
+			json<{ project: CloudProject }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/orchestrator-mode`, { body: { mode }, resourceForbidden: true }),
+		/** Starts the orchestrator in Chat, or switches it there; asked again until it is ready. */
+		ensureChatOrchestrator: (orgId: string, projectId: string, input: { harness?: string } = {}) =>
+			json<unknown>("POST", `${org(orgId)}/projects/${seg(projectId)}/orchestrator/ensure-chat`, { body: input }),
+		listProjectRepositories: (orgId: string, projectId: string) =>
+			json<{ repositories: CloudProjectRepository[] }>("GET", `${org(orgId)}/projects/${seg(projectId)}/repos`),
+		addProjectRepository: (orgId: string, projectId: string, githubRepositoryId: string) =>
+			json<unknown>("POST", `${org(orgId)}/projects/${seg(projectId)}/repos`, { body: { githubRepositoryId } }),
+		removeProjectRepository: (orgId: string, projectId: string, name: string) =>
+			json<unknown>("DELETE", `${org(orgId)}/projects/${seg(projectId)}/repos/${seg(name)}`),
+		listProjectRoutines: (orgId: string, projectId: string) =>
+			json<{ routines: CloudProjectRoutine[] }>("GET", `${org(orgId)}/projects/${seg(projectId)}/routines`),
+		pauseProjectRoutine: (orgId: string, projectId: string, routineId: string, paused: boolean) =>
+			json<unknown>("POST", `${org(orgId)}/projects/${seg(projectId)}/routines/${seg(routineId)}/pause`, { body: { paused } }),
 		deleteProject: (orgId: string, projectId: string) =>
 			json<{ project: { id: string; deleted: boolean } }>("DELETE", `${org(orgId)}/projects/${seg(projectId)}`),
 
@@ -550,10 +585,10 @@ export function createCloudClient(options: CloudClientOptions) {
 		 * the newest below it (see chatHistory.ts); `since` narrows a `before`
 		 * read to events created at or after a time.
 		 */
-		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; signal?: AbortSignal }) =>
-			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500 }, signal: query.signal }),
+		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; types?: string; signal?: AbortSignal }) =>
+			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500, types: query.types }, signal: query.signal }),
 		sendMessage: (orgId: string, sessionId: string, input: CloudSendMessageInput, idempotencyKey = options.newKey(), quotesOthers = false) =>
-			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { query: { quotesOthers: quotesOthers || undefined }, body: input, idempotencyKey }),
+			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { query: { quotesOthers: quotesOthers || undefined }, body: input, idempotencyKey, timeZone: deviceTimeZone() }),
 		/** Stop or turn back on the run, at its reset, of a turn its agent's own usage limit holds. */
 		setAgentUsageLimitAutoResume: (orgId: string, sessionId: string, turnId: string, enabled: boolean) =>
 			json<{ sessionId: string }>("PUT", `${session(orgId, sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled } }),
@@ -572,6 +607,9 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<{ ok: boolean; pending?: boolean }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/delete`),
 		decideApproval: (orgId: string, sessionId: string, requestId: string, decisionId: string) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/approvals/${seg(requestId)}/decide`, { body: { decisionId } }),
+		/** Answers a question the agent asked in its turn; chat.input_resolved follows. */
+		resolveChatInput: (orgId: string, sessionId: string, requestId: string, answer: InputResponse) =>
+			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/inputs/${seg(requestId)}/resolve`, { body: answer }),
 		listChatModels: (orgId: string, sessionId: string) =>
 			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS }),
 		/** The models a new task can pick for an agent, before any session exists. */

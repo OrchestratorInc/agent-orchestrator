@@ -10,7 +10,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 	},
 }));
 
-import { afterDraftWrites, attachmentFingerprint, clearPendingSend, failedSendBanner, needsAttachmentRecovery, pendingDraft, pendingSendKey, readPendingSend, receivedAsSameMessage, reservePendingSend, retriedDraft } from "./pendingSend";
+import { afterDraftWrites, attachmentFingerprint, clearPendingSend, failedSendBanner, needsAttachmentRecovery, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSend, receivedAsSameMessage, reservePendingSend, retriedDraft } from "./pendingSend";
 
 beforeEach(() => saved.clear());
 
@@ -216,6 +216,12 @@ describe("receivedAsSameMessage", () => {
 		const resume = (resumeTurnId: string) => ({ ...base, providerSwitch: { targetHarness: "codex", resumeTurnId } });
 		expect(receivedAsSameMessage(resume("turn-1"), resume("turn-2"))).toBe(false);
 		expect(receivedAsSameMessage(resume("turn-1"), resume("turn-1"))).toBe(true);
+	});
+	it("does not match, or resend as, a message that mentioned other orchestrators", () => {
+		const to = (...ids: string[]) => ({ ...base, botMentions: ids.map((projectId) => ({ projectId, name: projectId })) });
+		expect(receivedAsSameMessage(to("qa"), to("bo"))).toBe(false);
+		expect(pendingSendConflict(base, to("qa"))).toBeDefined();
+		expect(pendingSendConflict(to("qa", "bo"), to("bo", "qa"))).toBeUndefined();
 	});
 	it("does not match the same text sent to another agent or model", () => {
 		expect(receivedAsSameMessage({ ...base, providerSwitch: { targetHarness: "codex" } }, { ...base, providerSwitch: { targetHarness: "claude-code" } })).toBe(false);

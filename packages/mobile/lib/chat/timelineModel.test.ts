@@ -222,6 +222,7 @@ describe("mobile Chat timeline model", () => {
 		expect(newestLiveGroupIndex(groups)).toBe(1);
 		expect(newestLiveGroupIndex(groups.slice(0, 2))).toBe(1);
 		expect(newestLiveGroupIndex([])).toBe(-1);
+		expect(newestLiveGroupIndex(groups, groups[2]!.turnId)).toBe(2);
 	});
 
 	it("shows a starting session's opening brief as sent instead of queued", () => {
