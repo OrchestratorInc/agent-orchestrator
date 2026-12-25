@@ -26,7 +26,7 @@ class TextSink {
 	private length = 0;
 	private newlines = 2;
 	more = false;
-	constructor(private readonly limit: number) {}
+	constructor(readonly limit: number) {}
 	add(text: string) {
 		if (!text || this.more) return;
 		this.push(text);
@@ -106,12 +106,12 @@ function writeOdt(node: Node, sink: TextSink) {
 				break;
 			case "note":
 				sink.add(" [");
-				sink.add((childrenNamed(child, "note-body")[0]?.textContent ?? "").trim());
+				sink.add(childrenNamed(child, "note-body").map((body) => odtLine(body, sink)).join(" "));
 				sink.add("]");
 				break;
 			case "table-row":
 				sink.line();
-				sink.add(childrenNamed(child, "table-cell").map((cell) => Array.from(cell.children, (block) => block.textContent ?? "").join(" ").replace(/\s+/g, " ").trim()).join("\t"));
+				sink.add(childrenNamed(child, "table-cell").map((cell) => odtLine(cell, sink)).join("\t"));
 				sink.hardLine();
 				break;
 			case "p":
@@ -123,6 +123,12 @@ function writeOdt(node: Node, sink: TextSink) {
 				writeOdt(child, sink);
 		}
 	}
+}
+
+function odtLine(node: Node, sink: TextSink): string {
+	const inner = new TextSink(sink.limit);
+	writeOdt(node, inner);
+	return inner.result().text.replace(/\s+/g, " ").trim();
 }
 
 const childrenNamed = (element: Element, name: string) => Array.from(element.children).filter((child) => child.localName === name);
@@ -187,12 +193,14 @@ async function readEpub(bytes: Uint8Array, sink: TextSink) {
 	if (encryption !== undefined && !encryptionDocument) throw unreadable("Protected");
 	const encrypted = new Set((encryptionDocument ? byName(encryptionDocument, "CipherReference") : []).map((entry) => resolvePath("", entry.getAttribute("URI") ?? "")));
 	const items = new Map(byName(book, "item").map((item) => [item.getAttribute("id"), item.getAttribute("href")]));
+	const seen = new Set<string>();
 	let chapters = 0;
 	for (const entry of byName(book, "itemref")) {
 		if (sink.more) return;
 		const href = items.get(entry.getAttribute("idref"));
 		const path = href ? resolvePath(packagePath, href) : undefined;
-		if (!path) continue;
+		if (!path || seen.has(path)) continue;
+		seen.add(path);
 		if (encrypted.has(path)) throw unreadable("Protected");
 		const source = await read(path);
 		if (source === undefined) continue;
@@ -208,6 +216,7 @@ async function readEpub(bytes: Uint8Array, sink: TextSink) {
 
 const RTF_SKIPPED = new Set(["fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header", "headerl", "headerr", "headerf", "footer", "footerl", "footerr", "footerf", "themedata", "datastore", "xmlnstbl", "listtable", "listoverridetable", "revtbl", "rsidtbl", "generator", "fldinst", "bkmkstart", "bkmkend", "annotation", "atnid", "atnauthor", "tc", "xe", "nonshppict", "sp"]);
 const RTF_SYMBOLS: Record<string, string> = { tab: "\t", emdash: "—", endash: "–", bullet: "•", lquote: "‘", rquote: "’", ldblquote: "“", rdblquote: "”", emspace: "\u2003", enspace: "\u2002", cell: "\t", nestcell: "\t" };
+const RTF_CHUNK_BYTES = 64 * 1024;
 const RTF_LINES = new Set(["par", "line", "row", "nestrow", "sect", "page"]);
 /** Windows character sets, by the number a font gives, as the code pages text is in. */
 const RTF_CHARSETS: Record<number, number> = { 128: 932, 129: 949, 134: 936, 136: 950, 161: 1253, 162: 1254, 163: 1258, 177: 1255, 178: 1256, 186: 1257, 204: 1251, 222: 874, 238: 1250 };
@@ -237,17 +246,22 @@ function readRtf(bytes: Uint8Array, sink: TextSink) {
 	let pending: number[] = [];
 	let toSkip = 0;
 	const silent = () => group.skip || group.hidden;
-	const flush = () => {
-		if (pending.length === 0) return;
+	let streaming: TextDecoder | undefined;
+	const flush = (stream = false) => {
+		if (pending.length === 0 && !streaming) return;
 		const code = fontPages.get(group.font) ?? page;
-		let decoder = decoders.get(code);
+		let decoder = streaming ?? decoders.get(code);
 		if (!decoder) decoders.set(code, decoder = codePageDecoder(code));
-		sink.add(decoder.decode(Uint8Array.from(pending)));
+		sink.add(decoder.decode(Uint8Array.from(pending), { stream }));
+		streaming = stream ? decoder : undefined;
 		pending = [];
 	};
 	const byte = (value: number) => {
 		if (toSkip > 0) toSkip -= 1;
-		else if (!silent()) pending.push(value);
+		else if (!silent()) {
+			pending.push(value);
+			if (pending.length >= RTF_CHUNK_BYTES) flush(true);
+		}
 	};
 	const text = (value: string) => {
 		if (toSkip > 0) {

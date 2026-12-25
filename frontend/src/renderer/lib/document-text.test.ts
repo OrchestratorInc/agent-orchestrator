@@ -36,6 +36,12 @@ describe("RTF", () => {
 		expect(await rtf(String.raw`{\rtf1\ansicpg932 \'93\'fa\'96\'7b{\*\x\bin3 }}}}ok}`)).toBe("日本ok");
 	});
 
+	it("reads a long multi-byte paragraph whole, and stops at the limit", async () => {
+		const long = bytes(`{\\rtf1\\ansicpg932 x${"\x93\xfa".repeat(70_000)}}`);
+		expect(await readDocumentText(long, "rtf", LIMIT)).toEqual({ text: `x${"日".repeat(70_000)}`, more: false });
+		expect(await readDocumentText(long, "rtf", 10)).toEqual({ text: `x${"日".repeat(9)}`, more: true });
+	});
+
 	it("refuses a file that is not RTF or ends early", async () => {
 		await expect(rtf("hello")).rejects.toThrow(DocumentUnreadableError);
 		await expect(rtf(String.raw`{\rtf1 cut`)).rejects.toThrow(DocumentUnreadableError);
@@ -44,7 +50,7 @@ describe("RTF", () => {
 
 describe("ODT", () => {
 	it("reads paragraphs, spacing and tables, without deleted text or comments", async () => {
-		const file = await odt('<text:tracked-changes><text:p>deleted</text:p></text:tracked-changes><text:h>Title</text:h><text:p>a<text:s text:c="3"/>b<text:tab/><text:span>c</text:span><office:annotation><text:p>comment</text:p></office:annotation></text:p><text:p/><table:table><table:table-row><table:table-cell><text:p>x</text:p><text:p>y</text:p></table:table-cell><table:table-cell><text:p>z</text:p></table:table-cell></table:table-row></table:table>');
+		const file = await odt('<text:tracked-changes><text:p>deleted</text:p></text:tracked-changes><text:h>Title</text:h><text:p>a<text:s text:c="3"/>b<text:tab/><text:span>c</text:span><office:annotation><text:p>comment</text:p></office:annotation></text:p><text:p/><table:table><table:table-row><table:table-cell><text:p>x</text:p><text:p>y</text:p></table:table-cell><table:table-cell><text:p>z<office:annotation><text:p>comment</text:p></office:annotation></text:p></table:table-cell></table:table-row></table:table>');
 		expect((await readDocumentText(file, "odt", LIMIT)).text).toBe("Title\na   b\tc\n\nx y\tz");
 	});
 
@@ -64,6 +70,11 @@ describe("EPUB", () => {
 		const { text } = await readDocumentText(await book(), "epub", LIMIT);
 		expect(text).toBe("One\n\nFirst bold line\nnext\n\n• item\n\nUnclosed \u00a0\n\nTwo");
 		expect((window as { __ran?: boolean }).__ran).toBeUndefined();
+	});
+
+	it("reads a chapter once however often the book lists it", async () => {
+		const file = await book({ "OEBPS/book.opf": `<package><manifest><item id="b" href="text/two.xhtml"/></manifest><spine>${'<itemref idref="b"/>'.repeat(3)}</spine></package>` });
+		expect((await readDocumentText(file, "epub", LIMIT)).text).toBe("Unclosed \u00a0\n\nTwo");
 	});
 
 	it("reads a book whose fonts alone are encrypted, and refuses one whose chapters are", async () => {
