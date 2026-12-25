@@ -179,6 +179,19 @@ export function withinEnd(from: number, next: number, end: number): number {
 	return next > from ? Math.min(next, Math.max(end, from)) : next;
 }
 
+/** How soon after a shrink iOS makes its second move for it (see `heldAtEnd`). */
+export const SHRINK_SETTLE_MS = 50;
+
+/**
+ * Where the list belongs after content above shrank near its end. iOS pulls a
+ * list left past its end back `pulled` points, then also moves it by all that
+ * shrank to hold the first row in view, so the text dropped by `pulled`.
+ */
+export function heldAtEnd(offset: number, pulled: number, end: number): number {
+	"worklet";
+	return offset < end ? Math.min(offset + pulled, end) : offset;
+}
+
 /** Where a send's new message will be found: after the newest item the conversation had. */
 export function newestSequence(items: readonly { sequence: number }[]): number {
 	let newest = 0;

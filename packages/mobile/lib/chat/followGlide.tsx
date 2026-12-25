@@ -17,7 +17,7 @@ import Animated, {
 } from "react-native-reanimated";
 import type { CardGlide } from "./cardGlide";
 import type { SentRoomLift } from "./sentRoomLift";
-import { contentEnd, GLIDE_WAIT_MS, glideStep, withinEnd } from "./timelineScroll";
+import { contentEnd, GLIDE_WAIT_MS, glideStep, heldAtEnd, SHRINK_SETTLE_MS, withinEnd } from "./timelineScroll";
 
 type ChatScrollProps = ComponentProps<typeof KeyboardChatScrollView>;
 type ScrollHost = Animated.ScrollView;
@@ -71,7 +71,7 @@ export type FollowGlide = {
 	touching: SharedValue<boolean>;
 	/** Glides to the end of content `height` tall (see `contentEnd`); one already under way takes the new end without starting over. */
 	glideTo(height: number, shown: number, top: number, reach: number): void;
-	/** The list was put at `offset` by something else (an instant scroll of ours, a drag that came to rest). */
+	/** The list was put at `offset` by an instant scroll of ours. */
 	place(offset: number): void;
 	stop(): void;
 	/** Whether a glide is moving the list. */
@@ -106,6 +106,8 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 	const touching = useSharedValue(false);
 	const reach = useSharedValue(0);
 	const waited = useSharedValue(0);
+	// How far a shrink left the list past its end, and when: iOS counts that much twice (see `heldAtEnd`).
+	const pulled = useSharedValue({ by: 0, at: 0 });
 	// Bumped by every glide asked for, so a glide that came to rest cannot stop the frames of a newer one.
 	const ticket = useSharedValue(0);
 	const parked = useSharedValue(true);
@@ -151,12 +153,28 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 			touching.value = true;
 			gliding.value = false;
 		} else if (event.eventName.endsWith("onScrollEndDrag")) touching.value = false;
+		const before = tall.value;
 		tall.value = event.contentSize.height;
-		if (!gliding.value) position.value = event.contentOffset.y;
-		else if (Platform.OS === "ios" && !stepping.value) {
-			position.value = event.contentOffset.y;
-			target.value = contentEnd(event.contentSize.height, shown.value, top.value);
+		if (Platform.OS !== "ios") {
+			if (!gliding.value) position.value = event.contentOffset.y;
+			return;
 		}
+		if (stepping.value) return;
+		const end = contentEnd(event.contentSize.height, shown.value, top.value);
+		if (event.contentSize.height !== before) {
+			const follows = !touching.value && !keyboardMoving.value && (gliding.value || position.value >= contentEnd(before, shown.value, top.value) - 1);
+			pulled.value = { by: follows && event.contentSize.height < before ? Math.max(0, position.value - end) : 0, at: Date.now() };
+		}
+		position.value = event.contentOffset.y;
+		if (gliding.value) target.value = end;
+		if (pulled.value.by === 0 || touching.value || keyboardMoving.value || Date.now() - pulled.value.at > SHRINK_SETTLE_MS) return;
+		const held = heldAtEnd(event.contentOffset.y, pulled.value.by, end);
+		if (held === event.contentOffset.y) return;
+		pulled.value = { by: 0, at: 0 };
+		position.value = held;
+		stepping.value = true;
+		scrollTo(scrollRef, 0, held, false);
+		stepping.value = false;
 	}, SCROLL_EVENTS as unknown as string[]) as unknown as { workletEventHandler?: { registerForEvents(tag: number): void; unregisterFromEvents(tag: number): void } };
 	useEffect(() => scrollRef.observe((tag) => {
 		const handler = watch.workletEventHandler;

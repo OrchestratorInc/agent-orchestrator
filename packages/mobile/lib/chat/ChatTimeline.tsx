@@ -1056,7 +1056,8 @@ function Timeline({
 			return;
 		}
 		const offset = event.nativeEvent.contentOffset.y;
-		glide.place(offset);
+		// Only a stop: the glide saw this rest on the UI thread, and iOS may have moved the list since.
+		glide.stop();
 		const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);
 		setFollowsTail(released ? resting : followsAfterRest(releasedAt.current, offset, resting));
 		// Only once whether to follow is final: the native follow is handed the

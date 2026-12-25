@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createReplyPacer, receiveReplyText, stepReplyPacer } from "./replyPacer";
-import { contentEnd, glideStep, isSentItem, matchesSend, newestSequence, optimisticSentItem, SENT_ROOM_SHARE, sentTurnRoom, type SendAnchor, withinEnd } from "./timelineScroll";
+import { contentEnd, glideStep, heldAtEnd, isSentItem, matchesSend, newestSequence, optimisticSentItem, SENT_ROOM_SHARE, sentTurnRoom, type SendAnchor, withinEnd } from "./timelineScroll";
 
 const FRAME_MS = 1000 / 60;
 
@@ -76,6 +76,20 @@ describe("withinEnd", () => {
 	});
 	it("goes no further past an end it is already past", () => {
 		expect(withinEnd(400, 450, 300)).toBe(400);
+	});
+});
+
+describe("heldAtEnd", () => {
+	// Recorded on an iPhone as rows above shrank by 704: iOS pulled the list back 700 to
+	// its new end, then moved it 704 more, so the text dropped 700 until a glide brought it back.
+	it("undoes the part of a shrink iOS counts twice", () => {
+		const before = 27391;
+		const end = contentEnd(27647, 956, -100);
+		expect(heldAtEnd(25987, before - end, end)).toBe(before - 704);
+	});
+	it("never goes past the end, and leaves a list already there alone", () => {
+		expect(heldAtEnd(250, 100, 300)).toBe(300);
+		expect(heldAtEnd(300, 100, 300)).toBe(300);
 	});
 });
 

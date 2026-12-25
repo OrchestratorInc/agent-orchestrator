@@ -199,8 +199,9 @@ describe("following a growing reply", () => {
 		expect(source).toContain("const animated = requestedAnimated && !reduceMotion;");
 	});
 
-	it("starts the next glide where a drag left the list", () => {
-		expect(source).toContain("const offset = event.nativeEvent.contentOffset.y;\n\t\tglide.place(offset);");
+	it("leaves where a drag came to rest to the UI thread, which may know of a later move", () => {
+		expect(source).not.toContain("glide.place(offset)");
+		expect(source).toContain("glide.stop();\n\t\tconst resting = ");
 	});
 });
 
