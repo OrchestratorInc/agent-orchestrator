@@ -1,6 +1,7 @@
 import { createWorkOS, type User } from "@workos-inc/node";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { app, dialog, ipcMain, safeStorage, shell } from "electron";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmod,
@@ -246,6 +247,32 @@ export function protectedStorageAvailable(): boolean {
   if (process.platform !== "linux") return true;
   const backend = safeStorage.getSelectedStorageBackend();
   return backend !== "basic_text" && backend !== "unknown";
+}
+
+function unlockKeyringWithoutPrompt(): boolean {
+  try {
+    const reply = execFileSync(
+      "gdbus",
+      [
+        "call", "--session", "--timeout", "2",
+        "--dest", "org.freedesktop.secrets",
+        "--object-path", "/org/freedesktop/secrets",
+        "--method", "org.freedesktop.Secret.Service.Unlock",
+        "['/org/freedesktop/secrets/aliases/default']",
+      ],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3_000 },
+    );
+    return reply.startsWith("([objectpath ");
+  } catch {
+    return false;
+  }
+}
+
+// Choosing a keyring that needs a password would block startup on its prompt.
+export function selectLinuxKeyring(env: Record<string, string | undefined>): void {
+  if (process.platform !== "linux" || app.commandLine.hasSwitch("password-store")) return;
+  const usesKWallet = env.XDG_CURRENT_DESKTOP?.split(":").includes("KDE");
+  if (!usesKWallet && unlockKeyringWithoutPrompt()) app.commandLine.appendSwitch("password-store", "gnome-libsecret");
 }
 
 function encodeStore(store: AuthStore): Buffer {

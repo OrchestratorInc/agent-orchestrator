@@ -35,7 +35,7 @@ export function BotWorkingBubble({ face, phrase, label, resting }: {
 			{/* The reply bubble's type and vertical padding (styles.css), so this line and a
 			    line of reply stand the same height. */}
 			<div className="bot-working-label chat-bubble flex min-w-0 select-none text-sm leading-body-md">
-				<span className="chat-working-sweep-host min-w-0 truncate">
+				<span className="chat-working-sweep-host min-w-0 truncate" title={text}>
 					<span className="text-muted-foreground">{text}</span>
 					<WorkingSweep text={text} />
 				</span>

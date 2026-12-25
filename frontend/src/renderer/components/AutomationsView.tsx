@@ -295,11 +295,15 @@ export function AutomationsView() {
 	// Projects that own at least one automation, so the filter never offers an empty choice.
 	const projectOptions = [...new Map(automations.map((item) => [projectKey(item), { id: projectKey(item), name: projectLabel(item) }])).values()];
 	const needle = search.trim().toLocaleLowerCase();
+	const matchesSearch = (item: ListedAutomation) => {
+		const text = `${item.displayName} ${projectLabel(item)}`.toLocaleLowerCase();
+		return text.includes(needle) || text.normalize("NFC").includes(needle.normalize("NFC"));
+	};
 	const visibleAutomations = sortAutomations(
 		automations.filter((item) =>
 			(status === "all" || (status === "enabled" ? item.enabled : !item.enabled)) &&
 			(!projectId || projectKey(item) === projectId) &&
-			`${item.displayName} ${projectLabel(item)}`.toLocaleLowerCase().includes(needle)),
+			matchesSearch(item)),
 		sort,
 	);
 	const hasAutomations = automations.length > 0;
@@ -891,7 +895,7 @@ function AutomationDetails({ item, hostId, hostLabel, projectName, busy, runNowP
 																<CircleAlert aria-hidden="true" className="size-icon-sm text-destructive" />
 															</Pressable>
 														</TooltipTrigger>
-														<TooltipContent side="left" className="max-w-72">{run.errorMessage}</TooltipContent>
+														<TooltipContent side="left" className="max-w-72 break-words">{run.errorMessage}</TooltipContent>
 													</Tooltip>
 												) : (
 													<span className={statusClass}>{status}</span>
