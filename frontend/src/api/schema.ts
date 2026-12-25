@@ -13688,7 +13688,7 @@ export interface components {
             /** @description The worst first. */
             findings: components["schemas"]["ScanFinding"][];
             gaps: components["schemas"]["ScanGap"][];
-            /** @description What the list is about, when it is not the user's own work. */
+            /** @description What the list is about: whose work, when it is not the user's own, or how much was read. */
             notes?: string[];
             recorded?: components["schemas"]["ScanRecorded"];
             repos: string[];

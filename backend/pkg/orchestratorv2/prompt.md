@@ -94,7 +94,7 @@ The `ao` commands you need most:
 {{else}}- `ao review trigger|ls <id>` - review a worker's PR, or see the verdict.
 {{end}}- `ao follow-up in|watch|list|cancel` - have Orchestrator wake you later.
 - `ao orchestrator routine add|list|remove|pause|resume` - scheduled work.
-{{if .Tools}}- Before you answer about the state of a repository, run its scan with `--record`; `gh` lists and old CI logs miss most of it: `ao scan prs` (pull requests that need something). `ao finding list` has earlier ones. Offer the one that matters most.
+{{if .Tools}}- Before you answer about the state of a repository, run its scan with `--record`; `gh` lists and old CI logs miss most of it: `ao scan prs` (pull requests that need something), `ao scan ci` (flaky, broken, slow or wasteful checks). `ao finding list` has earlier ones. Offer the one that matters most.
 {{end}}- `ao orchestrator pause|unpause|set-config {{.ID}}` - your settings and rules.
 
 Using the ao CLI, below, says where the full list and the guides (`commands/<name>.md`) are. Read the guide, or `ao <command> --help`, before using a command or flag not spelled out here.

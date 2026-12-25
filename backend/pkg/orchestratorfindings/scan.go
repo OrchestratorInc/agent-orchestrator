@@ -13,7 +13,7 @@ import (
 // Scans are the scans of `ao scan`, in the order its help lists them.
 //
 // To add one: write it in a file of its own, add it here, and add recorded cases under findingstest/scans.
-var Scans = []Scan{prsScan}
+var Scans = []Scan{prsScan, ciScan}
 
 // maxScanFindings is the most findings one scan reports.
 const maxScanFindings = 200
@@ -85,7 +85,8 @@ type Result struct {
 	// Skipped are repositories the scan is not for, each with the reason, such as "lab (not on GitHub)". Unlike a gap,
 	// that does not make the list incomplete.
 	Skipped []string
-	// Notes say what the list is about when it is not what the scan's name promises.
+	// Notes say what the list is about when it is not what the scan's name promises, or how much of it was read. Each is
+	// a sentence.
 	Notes []string
 }
 
@@ -100,7 +101,7 @@ type ScanReport struct {
 	At      time.Time `json:"at" description:"When the scan started."`
 	Repos   []string  `json:"repos"`
 	Skipped []string  `json:"skipped" description:"Repositories the scan is not for, and why."`
-	Notes   []string  `json:"notes,omitempty" description:"What the list is about, when it is not the user's own work."`
+	Notes   []string  `json:"notes,omitempty" description:"What the list is about: whose work, when it is not the user's own, or how much was read."`
 	// Findings are ranked, the worst first.
 	Findings []ScanFinding `json:"findings" description:"The worst first."`
 	Complete bool          `json:"complete" description:"False when something could not be read; gaps say what."`

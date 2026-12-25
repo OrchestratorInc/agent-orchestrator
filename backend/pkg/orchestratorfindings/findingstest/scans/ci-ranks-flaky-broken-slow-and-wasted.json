@@ -1,0 +1,631 @@
+{
+ "scan": "ci",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [{"name": "web", "gitHub": "acme/web"}],
+ "answers": [
+  {"on": "GET /repos/acme/web", "body": {"full_name": "acme/web", "html_url": "https://github.com/acme/web", "default_branch": "main", "archived": false}},
+  {
+   "on": "GET /repos/acme/web/actions/runs?created=%3E%3D2026-01-31&event=pull_request&exclude_pull_requests=true&page=1&per_page=100",
+   "body": {
+    "workflow_runs": [
+     {"id": 1039, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c13", "head_branch": "change-13", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1039", "html_url": "https://github.com/acme/web/actions/runs/1039", "created_at": "2026-02-28T13:00:00Z"},
+     {"id": 1041, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c13", "head_branch": "change-13", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1041", "html_url": "https://github.com/acme/web/actions/runs/1041", "created_at": "2026-02-28T13:00:00Z"},
+     {"id": 1036, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c12", "head_branch": "change-12", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1036", "html_url": "https://github.com/acme/web/actions/runs/1036", "created_at": "2026-02-28T01:00:00Z"},
+     {"id": 1038, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c12", "head_branch": "change-12", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1038", "html_url": "https://github.com/acme/web/actions/runs/1038", "created_at": "2026-02-28T01:00:00Z"},
+     {"id": 1033, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c11", "head_branch": "change-11", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1033", "html_url": "https://github.com/acme/web/actions/runs/1033", "created_at": "2026-02-27T13:00:00Z"},
+     {"id": 1035, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c11", "head_branch": "change-11", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1035", "html_url": "https://github.com/acme/web/actions/runs/1035", "created_at": "2026-02-27T13:00:00Z"},
+     {"id": 1030, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c10", "head_branch": "change-10", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1030", "html_url": "https://github.com/acme/web/actions/runs/1030", "created_at": "2026-02-27T01:00:00Z"},
+     {"id": 1032, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c10", "head_branch": "change-10", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1032", "html_url": "https://github.com/acme/web/actions/runs/1032", "created_at": "2026-02-27T01:00:00Z"},
+     {"id": 1027, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c09", "head_branch": "change-9", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1027", "html_url": "https://github.com/acme/web/actions/runs/1027", "created_at": "2026-02-26T13:00:00Z"},
+     {"id": 1029, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c09", "head_branch": "change-9", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1029", "html_url": "https://github.com/acme/web/actions/runs/1029", "created_at": "2026-02-26T13:00:00Z"},
+     {"id": 1024, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c08", "head_branch": "change-8", "head_repository": {"id": 1}, "run_attempt": 2, "check_suite_node_id": "CS_1024", "html_url": "https://github.com/acme/web/actions/runs/1024", "created_at": "2026-02-26T01:00:00Z"},
+     {"id": 1026, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c08", "head_branch": "change-8", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1026", "html_url": "https://github.com/acme/web/actions/runs/1026", "created_at": "2026-02-26T01:00:00Z"},
+     {"id": 1021, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c07", "head_branch": "change-7", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1021", "html_url": "https://github.com/acme/web/actions/runs/1021", "created_at": "2026-02-25T13:00:00Z"},
+     {"id": 1023, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c07", "head_branch": "change-7", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1023", "html_url": "https://github.com/acme/web/actions/runs/1023", "created_at": "2026-02-25T13:00:00Z"},
+     {"id": 1018, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c06", "head_branch": "change-6", "head_repository": {"id": 1}, "run_attempt": 2, "check_suite_node_id": "CS_1018", "html_url": "https://github.com/acme/web/actions/runs/1018", "created_at": "2026-02-25T01:00:00Z"},
+     {"id": 1020, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c06", "head_branch": "change-6", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1020", "html_url": "https://github.com/acme/web/actions/runs/1020", "created_at": "2026-02-25T01:00:00Z"},
+     {"id": 1015, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c05", "head_branch": "change-5", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1015", "html_url": "https://github.com/acme/web/actions/runs/1015", "created_at": "2026-02-24T13:00:00Z"},
+     {"id": 1017, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c05", "head_branch": "change-5", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1017", "html_url": "https://github.com/acme/web/actions/runs/1017", "created_at": "2026-02-24T13:00:00Z"},
+     {"id": 1012, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c04", "head_branch": "change-4", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1012", "html_url": "https://github.com/acme/web/actions/runs/1012", "created_at": "2026-02-24T01:00:00Z"},
+     {"id": 1014, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c04", "head_branch": "change-4", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1014", "html_url": "https://github.com/acme/web/actions/runs/1014", "created_at": "2026-02-24T01:00:00Z"},
+     {"id": 1009, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c03", "head_branch": "change-3", "head_repository": {"id": 1}, "run_attempt": 2, "check_suite_node_id": "CS_1009", "html_url": "https://github.com/acme/web/actions/runs/1009", "created_at": "2026-02-23T13:00:00Z"},
+     {"id": 1011, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c03", "head_branch": "change-3", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1011", "html_url": "https://github.com/acme/web/actions/runs/1011", "created_at": "2026-02-23T13:00:00Z"},
+     {"id": 1006, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c02", "head_branch": "change-2", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1006", "html_url": "https://github.com/acme/web/actions/runs/1006", "created_at": "2026-02-23T01:00:00Z"},
+     {"id": 1008, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c02", "head_branch": "change-2", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1008", "html_url": "https://github.com/acme/web/actions/runs/1008", "created_at": "2026-02-23T01:00:00Z"},
+     {"id": 1003, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c01", "head_branch": "change-1", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1003", "html_url": "https://github.com/acme/web/actions/runs/1003", "created_at": "2026-02-22T13:00:00Z"},
+     {"id": 1005, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c01", "head_branch": "change-1", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1005", "html_url": "https://github.com/acme/web/actions/runs/1005", "created_at": "2026-02-22T13:00:00Z"},
+     {"id": 1000, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c00", "head_branch": "change-0", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1000", "html_url": "https://github.com/acme/web/actions/runs/1000", "created_at": "2026-02-22T01:00:00Z"},
+     {"id": 1002, "path": ".github/workflows/licences.yml", "event": "pull_request", "status": "completed", "conclusion": "failure", "head_sha": "c00", "head_branch": "change-0", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1002", "html_url": "https://github.com/acme/web/actions/runs/1002", "created_at": "2026-02-22T01:00:00Z"}
+    ]
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/actions/runs?created=%3E%3D2026-01-31&event=push&exclude_pull_requests=true&page=1&per_page=100",
+   "body": {
+    "workflow_runs": [
+     {"id": 1040, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c13", "head_branch": "change-13", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1040", "html_url": "https://github.com/acme/web/actions/runs/1040", "created_at": "2026-02-28T13:00:00Z"},
+     {"id": 1037, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c12", "head_branch": "change-12", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1037", "html_url": "https://github.com/acme/web/actions/runs/1037", "created_at": "2026-02-28T01:00:00Z"},
+     {"id": 1034, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c11", "head_branch": "change-11", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1034", "html_url": "https://github.com/acme/web/actions/runs/1034", "created_at": "2026-02-27T13:00:00Z"},
+     {"id": 1031, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c10", "head_branch": "change-10", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1031", "html_url": "https://github.com/acme/web/actions/runs/1031", "created_at": "2026-02-27T01:00:00Z"},
+     {"id": 1028, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c09", "head_branch": "change-9", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1028", "html_url": "https://github.com/acme/web/actions/runs/1028", "created_at": "2026-02-26T13:00:00Z"},
+     {"id": 1025, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c08", "head_branch": "change-8", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1025", "html_url": "https://github.com/acme/web/actions/runs/1025", "created_at": "2026-02-26T01:00:00Z"},
+     {"id": 1022, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c07", "head_branch": "change-7", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1022", "html_url": "https://github.com/acme/web/actions/runs/1022", "created_at": "2026-02-25T13:00:00Z"},
+     {"id": 1019, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c06", "head_branch": "change-6", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1019", "html_url": "https://github.com/acme/web/actions/runs/1019", "created_at": "2026-02-25T01:00:00Z"},
+     {"id": 1016, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c05", "head_branch": "change-5", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1016", "html_url": "https://github.com/acme/web/actions/runs/1016", "created_at": "2026-02-24T13:00:00Z"},
+     {"id": 1013, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c04", "head_branch": "change-4", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1013", "html_url": "https://github.com/acme/web/actions/runs/1013", "created_at": "2026-02-24T01:00:00Z"},
+     {"id": 1010, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c03", "head_branch": "change-3", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1010", "html_url": "https://github.com/acme/web/actions/runs/1010", "created_at": "2026-02-23T13:00:00Z"},
+     {"id": 1007, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c02", "head_branch": "change-2", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1007", "html_url": "https://github.com/acme/web/actions/runs/1007", "created_at": "2026-02-23T01:00:00Z"},
+     {"id": 1004, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c01", "head_branch": "change-1", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1004", "html_url": "https://github.com/acme/web/actions/runs/1004", "created_at": "2026-02-22T13:00:00Z"},
+     {"id": 1001, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "c00", "head_branch": "change-0", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1001", "html_url": "https://github.com/acme/web/actions/runs/1001", "created_at": "2026-02-22T01:00:00Z"}
+    ]
+   }
+  },
+  {"on": "GET /repos/acme/web/actions/runs?created=%3E%3D2026-01-31&event=merge_group&exclude_pull_requests=true&page=1&per_page=100", "body": {"workflow_runs": []}},
+  {
+   "on": "ScanJobs",
+   "owner": "acme",
+   "with": "node(id: \"CS_1039\")",
+   "body": {
+    "data": {
+     "r0": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 103900, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:00:00Z", "completedAt": "2026-02-28T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1039/job/103900"},
+        {"databaseId": 103901, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:00:00Z", "completedAt": "2026-02-28T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1039/job/103901"},
+        {"databaseId": 103902, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:05:00Z", "completedAt": "2026-02-28T13:30:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1039/job/103902"},
+        {"databaseId": 103903, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:05:00Z", "completedAt": "2026-02-28T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1039/job/103903"},
+        {"databaseId": 103904, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:05:00Z", "completedAt": "2026-02-28T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1039/job/103904"},
+        {"databaseId": 103905, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:05:00Z", "completedAt": "2026-02-28T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1039/job/103905"},
+        {"databaseId": 103906, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:34:00Z", "completedAt": "2026-02-28T13:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1039/job/103906"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r1": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 104100, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-28T13:00:00Z", "completedAt": "2026-02-28T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1041/job/104100"},
+        {"databaseId": 104101, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:00:00Z", "completedAt": "2026-02-28T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1041/job/104101"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r2": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 104000, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:00:00Z", "completedAt": "2026-02-28T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1040/job/104000"},
+        {"databaseId": 104001, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:00:00Z", "completedAt": "2026-02-28T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1040/job/104001"},
+        {"databaseId": 104002, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:05:00Z", "completedAt": "2026-02-28T13:30:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1040/job/104002"},
+        {"databaseId": 104003, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:05:00Z", "completedAt": "2026-02-28T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1040/job/104003"},
+        {"databaseId": 104004, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:05:00Z", "completedAt": "2026-02-28T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1040/job/104004"},
+        {"databaseId": 104005, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:05:00Z", "completedAt": "2026-02-28T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1040/job/104005"},
+        {"databaseId": 104006, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-28T13:34:00Z", "completedAt": "2026-02-28T13:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1040/job/104006"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r3": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 103600, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:00:00Z", "completedAt": "2026-02-28T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1036/job/103600"},
+        {"databaseId": 103601, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:00:00Z", "completedAt": "2026-02-28T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1036/job/103601"},
+        {"databaseId": 103602, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:05:00Z", "completedAt": "2026-02-28T01:29:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1036/job/103602"},
+        {"databaseId": 103603, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:05:00Z", "completedAt": "2026-02-28T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1036/job/103603"},
+        {"databaseId": 103604, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:05:00Z", "completedAt": "2026-02-28T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1036/job/103604"},
+        {"databaseId": 103605, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:05:00Z", "completedAt": "2026-02-28T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1036/job/103605"},
+        {"databaseId": 103606, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:34:00Z", "completedAt": "2026-02-28T01:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1036/job/103606"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r4": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 103800, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-28T01:00:00Z", "completedAt": "2026-02-28T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1038/job/103800"},
+        {"databaseId": 103801, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:00:00Z", "completedAt": "2026-02-28T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1038/job/103801"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r5": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 103700, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:00:00Z", "completedAt": "2026-02-28T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1037/job/103700"},
+        {"databaseId": 103701, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:00:00Z", "completedAt": "2026-02-28T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1037/job/103701"},
+        {"databaseId": 103702, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:05:00Z", "completedAt": "2026-02-28T01:29:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1037/job/103702"},
+        {"databaseId": 103703, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:05:00Z", "completedAt": "2026-02-28T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1037/job/103703"},
+        {"databaseId": 103704, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:05:00Z", "completedAt": "2026-02-28T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1037/job/103704"},
+        {"databaseId": 103705, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:05:00Z", "completedAt": "2026-02-28T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1037/job/103705"},
+        {"databaseId": 103706, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:34:00Z", "completedAt": "2026-02-28T01:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1037/job/103706"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r6": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 103300, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:00:00Z", "completedAt": "2026-02-27T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1033/job/103300"},
+        {"databaseId": 103301, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:00:00Z", "completedAt": "2026-02-27T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1033/job/103301"},
+        {"databaseId": 103302, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:05:00Z", "completedAt": "2026-02-27T13:32:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1033/job/103302"},
+        {"databaseId": 103303, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:05:00Z", "completedAt": "2026-02-27T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1033/job/103303"},
+        {"databaseId": 103304, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:05:00Z", "completedAt": "2026-02-27T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1033/job/103304"},
+        {"databaseId": 103305, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:05:00Z", "completedAt": "2026-02-27T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1033/job/103305"},
+        {"databaseId": 103306, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:34:00Z", "completedAt": "2026-02-27T13:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1033/job/103306"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r7": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 103500, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-27T13:00:00Z", "completedAt": "2026-02-27T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1035/job/103500"},
+        {"databaseId": 103501, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:00:00Z", "completedAt": "2026-02-27T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1035/job/103501"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r8": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 103400, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:00:00Z", "completedAt": "2026-02-27T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1034/job/103400"},
+        {"databaseId": 103401, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:00:00Z", "completedAt": "2026-02-27T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1034/job/103401"},
+        {"databaseId": 103402, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:05:00Z", "completedAt": "2026-02-27T13:32:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1034/job/103402"},
+        {"databaseId": 103403, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:05:00Z", "completedAt": "2026-02-27T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1034/job/103403"},
+        {"databaseId": 103404, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:05:00Z", "completedAt": "2026-02-27T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1034/job/103404"},
+        {"databaseId": 103405, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:05:00Z", "completedAt": "2026-02-27T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1034/job/103405"},
+        {"databaseId": 103406, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-27T13:34:00Z", "completedAt": "2026-02-27T13:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1034/job/103406"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r9": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 103000, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:00:00Z", "completedAt": "2026-02-27T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1030/job/103000"},
+        {"databaseId": 103001, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:00:00Z", "completedAt": "2026-02-27T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1030/job/103001"},
+        {"databaseId": 103002, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:05:00Z", "completedAt": "2026-02-27T01:31:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1030/job/103002"},
+        {"databaseId": 103003, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:05:00Z", "completedAt": "2026-02-27T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1030/job/103003"},
+        {"databaseId": 103004, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:05:00Z", "completedAt": "2026-02-27T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1030/job/103004"},
+        {"databaseId": 103005, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:05:00Z", "completedAt": "2026-02-27T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1030/job/103005"},
+        {"databaseId": 103006, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:34:00Z", "completedAt": "2026-02-27T01:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1030/job/103006"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r10": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 103200, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-27T01:00:00Z", "completedAt": "2026-02-27T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1032/job/103200"},
+        {"databaseId": 103201, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:00:00Z", "completedAt": "2026-02-27T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1032/job/103201"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r11": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 103100, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:00:00Z", "completedAt": "2026-02-27T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1031/job/103100"},
+        {"databaseId": 103101, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:00:00Z", "completedAt": "2026-02-27T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1031/job/103101"},
+        {"databaseId": 103102, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:05:00Z", "completedAt": "2026-02-27T01:31:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1031/job/103102"},
+        {"databaseId": 103103, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:05:00Z", "completedAt": "2026-02-27T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1031/job/103103"},
+        {"databaseId": 103104, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:05:00Z", "completedAt": "2026-02-27T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1031/job/103104"},
+        {"databaseId": 103105, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:05:00Z", "completedAt": "2026-02-27T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1031/job/103105"},
+        {"databaseId": 103106, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:34:00Z", "completedAt": "2026-02-27T01:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1031/job/103106"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r12": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 102700, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:00:00Z", "completedAt": "2026-02-26T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1027/job/102700"},
+        {"databaseId": 102701, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:00:00Z", "completedAt": "2026-02-26T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1027/job/102701"},
+        {"databaseId": 102702, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:05:00Z", "completedAt": "2026-02-26T13:30:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1027/job/102702"},
+        {"databaseId": 102703, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:05:00Z", "completedAt": "2026-02-26T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1027/job/102703"},
+        {"databaseId": 102704, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:05:00Z", "completedAt": "2026-02-26T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1027/job/102704"},
+        {"databaseId": 102705, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:05:00Z", "completedAt": "2026-02-26T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1027/job/102705"},
+        {"databaseId": 102706, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:34:00Z", "completedAt": "2026-02-26T13:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1027/job/102706"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r13": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 102900, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-26T13:00:00Z", "completedAt": "2026-02-26T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1029/job/102900"},
+        {"databaseId": 102901, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:00:00Z", "completedAt": "2026-02-26T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1029/job/102901"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r14": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 102800, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:00:00Z", "completedAt": "2026-02-26T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1028/job/102800"},
+        {"databaseId": 102801, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:00:00Z", "completedAt": "2026-02-26T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1028/job/102801"},
+        {"databaseId": 102802, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:05:00Z", "completedAt": "2026-02-26T13:30:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1028/job/102802"},
+        {"databaseId": 102803, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:05:00Z", "completedAt": "2026-02-26T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1028/job/102803"},
+        {"databaseId": 102804, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:05:00Z", "completedAt": "2026-02-26T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1028/job/102804"},
+        {"databaseId": 102805, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:05:00Z", "completedAt": "2026-02-26T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1028/job/102805"},
+        {"databaseId": 102806, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-26T13:34:00Z", "completedAt": "2026-02-26T13:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1028/job/102806"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r15": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 102400, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:00:00Z", "completedAt": "2026-02-26T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102400"},
+        {"databaseId": 102401, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:00:00Z", "completedAt": "2026-02-26T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102401"},
+        {"databaseId": 102402, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:05:00Z", "completedAt": "2026-02-26T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102402"},
+        {"databaseId": 102403, "name": "test (2/3)", "conclusion": "FAILURE", "startedAt": "2026-02-26T01:05:00Z", "completedAt": "2026-02-26T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102403"},
+        {"databaseId": 102404, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:05:00Z", "completedAt": "2026-02-26T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102404"},
+        {"databaseId": 102405, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:05:00Z", "completedAt": "2026-02-26T01:29:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102405"},
+        {"databaseId": 102406, "name": "all green", "conclusion": "FAILURE", "startedAt": "2026-02-26T01:30:00Z", "completedAt": "2026-02-26T01:31:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102406"},
+        {"databaseId": 102407, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:40:00Z", "completedAt": "2026-02-26T01:50:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102407"},
+        {"databaseId": 102408, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:51:00Z", "completedAt": "2026-02-26T01:52:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102408"},
+        {"databaseId": 102409, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:00:00Z", "completedAt": "2026-02-26T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102409"},
+        {"databaseId": 102410, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:00:00Z", "completedAt": "2026-02-26T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102410"},
+        {"databaseId": 102411, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:05:00Z", "completedAt": "2026-02-26T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102411"},
+        {"databaseId": 102412, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:05:00Z", "completedAt": "2026-02-26T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102412"},
+        {"databaseId": 102413, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:05:00Z", "completedAt": "2026-02-26T01:29:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102413"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r16": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 102600, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-26T01:00:00Z", "completedAt": "2026-02-26T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1026/job/102600"},
+        {"databaseId": 102601, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:00:00Z", "completedAt": "2026-02-26T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1026/job/102601"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r17": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 102500, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:00:00Z", "completedAt": "2026-02-26T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1025/job/102500"},
+        {"databaseId": 102501, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:00:00Z", "completedAt": "2026-02-26T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1025/job/102501"},
+        {"databaseId": 102502, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:05:00Z", "completedAt": "2026-02-26T01:29:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1025/job/102502"},
+        {"databaseId": 102503, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:05:00Z", "completedAt": "2026-02-26T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1025/job/102503"},
+        {"databaseId": 102504, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:05:00Z", "completedAt": "2026-02-26T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1025/job/102504"},
+        {"databaseId": 102505, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:05:00Z", "completedAt": "2026-02-26T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1025/job/102505"},
+        {"databaseId": 102506, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-26T01:34:00Z", "completedAt": "2026-02-26T01:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1025/job/102506"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r18": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 102100, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:00:00Z", "completedAt": "2026-02-25T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1021/job/102100"},
+        {"databaseId": 102101, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:00:00Z", "completedAt": "2026-02-25T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1021/job/102101"},
+        {"databaseId": 102102, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:05:00Z", "completedAt": "2026-02-25T13:32:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1021/job/102102"},
+        {"databaseId": 102103, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:05:00Z", "completedAt": "2026-02-25T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1021/job/102103"},
+        {"databaseId": 102104, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:05:00Z", "completedAt": "2026-02-25T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1021/job/102104"},
+        {"databaseId": 102105, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:05:00Z", "completedAt": "2026-02-25T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1021/job/102105"},
+        {"databaseId": 102106, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:34:00Z", "completedAt": "2026-02-25T13:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1021/job/102106"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r19": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 102300, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-25T13:00:00Z", "completedAt": "2026-02-25T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1023/job/102300"},
+        {"databaseId": 102301, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:00:00Z", "completedAt": "2026-02-25T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1023/job/102301"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanJobs",
+   "owner": "acme",
+   "with": "node(id: \"CS_1022\")",
+   "body": {
+    "data": {
+     "r0": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 102200, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:00:00Z", "completedAt": "2026-02-25T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1022/job/102200"},
+        {"databaseId": 102201, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:00:00Z", "completedAt": "2026-02-25T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1022/job/102201"},
+        {"databaseId": 102202, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:05:00Z", "completedAt": "2026-02-25T13:32:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1022/job/102202"},
+        {"databaseId": 102203, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:05:00Z", "completedAt": "2026-02-25T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1022/job/102203"},
+        {"databaseId": 102204, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:05:00Z", "completedAt": "2026-02-25T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1022/job/102204"},
+        {"databaseId": 102205, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:05:00Z", "completedAt": "2026-02-25T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1022/job/102205"},
+        {"databaseId": 102206, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-25T13:34:00Z", "completedAt": "2026-02-25T13:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1022/job/102206"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r1": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 101800, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:00:00Z", "completedAt": "2026-02-25T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101800"},
+        {"databaseId": 101801, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:00:00Z", "completedAt": "2026-02-25T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101801"},
+        {"databaseId": 101802, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:05:00Z", "completedAt": "2026-02-25T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101802"},
+        {"databaseId": 101803, "name": "test (2/3)", "conclusion": "FAILURE", "startedAt": "2026-02-25T01:05:00Z", "completedAt": "2026-02-25T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101803"},
+        {"databaseId": 101804, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:05:00Z", "completedAt": "2026-02-25T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101804"},
+        {"databaseId": 101805, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:05:00Z", "completedAt": "2026-02-25T01:29:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101805"},
+        {"databaseId": 101806, "name": "all green", "conclusion": "FAILURE", "startedAt": "2026-02-25T01:30:00Z", "completedAt": "2026-02-25T01:31:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101806"},
+        {"databaseId": 101807, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:40:00Z", "completedAt": "2026-02-25T01:50:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101807"},
+        {"databaseId": 101808, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:51:00Z", "completedAt": "2026-02-25T01:52:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101808"},
+        {"databaseId": 101809, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:00:00Z", "completedAt": "2026-02-25T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101809"},
+        {"databaseId": 101810, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:00:00Z", "completedAt": "2026-02-25T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101810"},
+        {"databaseId": 101811, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:05:00Z", "completedAt": "2026-02-25T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101811"},
+        {"databaseId": 101812, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:05:00Z", "completedAt": "2026-02-25T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101812"},
+        {"databaseId": 101813, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:05:00Z", "completedAt": "2026-02-25T01:29:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101813"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r2": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 102000, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-25T01:00:00Z", "completedAt": "2026-02-25T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1020/job/102000"},
+        {"databaseId": 102001, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:00:00Z", "completedAt": "2026-02-25T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1020/job/102001"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r3": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 101900, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:00:00Z", "completedAt": "2026-02-25T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1019/job/101900"},
+        {"databaseId": 101901, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:00:00Z", "completedAt": "2026-02-25T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1019/job/101901"},
+        {"databaseId": 101902, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:05:00Z", "completedAt": "2026-02-25T01:31:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1019/job/101902"},
+        {"databaseId": 101903, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:05:00Z", "completedAt": "2026-02-25T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1019/job/101903"},
+        {"databaseId": 101904, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:05:00Z", "completedAt": "2026-02-25T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1019/job/101904"},
+        {"databaseId": 101905, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:05:00Z", "completedAt": "2026-02-25T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1019/job/101905"},
+        {"databaseId": 101906, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-25T01:34:00Z", "completedAt": "2026-02-25T01:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1019/job/101906"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r4": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 101500, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:00:00Z", "completedAt": "2026-02-24T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1015/job/101500"},
+        {"databaseId": 101501, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:00:00Z", "completedAt": "2026-02-24T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1015/job/101501"},
+        {"databaseId": 101502, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:05:00Z", "completedAt": "2026-02-24T13:30:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1015/job/101502"},
+        {"databaseId": 101503, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:05:00Z", "completedAt": "2026-02-24T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1015/job/101503"},
+        {"databaseId": 101504, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:05:00Z", "completedAt": "2026-02-24T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1015/job/101504"},
+        {"databaseId": 101505, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:05:00Z", "completedAt": "2026-02-24T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1015/job/101505"},
+        {"databaseId": 101506, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:34:00Z", "completedAt": "2026-02-24T13:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1015/job/101506"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r5": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 101700, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-24T13:00:00Z", "completedAt": "2026-02-24T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1017/job/101700"},
+        {"databaseId": 101701, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:00:00Z", "completedAt": "2026-02-24T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1017/job/101701"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r6": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 101600, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:00:00Z", "completedAt": "2026-02-24T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1016/job/101600"},
+        {"databaseId": 101601, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:00:00Z", "completedAt": "2026-02-24T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1016/job/101601"},
+        {"databaseId": 101602, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:05:00Z", "completedAt": "2026-02-24T13:30:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1016/job/101602"},
+        {"databaseId": 101603, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:05:00Z", "completedAt": "2026-02-24T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1016/job/101603"},
+        {"databaseId": 101604, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:05:00Z", "completedAt": "2026-02-24T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1016/job/101604"},
+        {"databaseId": 101605, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:05:00Z", "completedAt": "2026-02-24T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1016/job/101605"},
+        {"databaseId": 101606, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-24T13:34:00Z", "completedAt": "2026-02-24T13:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1016/job/101606"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r7": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 101200, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:00:00Z", "completedAt": "2026-02-24T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1012/job/101200"},
+        {"databaseId": 101201, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:00:00Z", "completedAt": "2026-02-24T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1012/job/101201"},
+        {"databaseId": 101202, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:05:00Z", "completedAt": "2026-02-24T01:29:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1012/job/101202"},
+        {"databaseId": 101203, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:05:00Z", "completedAt": "2026-02-24T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1012/job/101203"},
+        {"databaseId": 101204, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:05:00Z", "completedAt": "2026-02-24T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1012/job/101204"},
+        {"databaseId": 101205, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:05:00Z", "completedAt": "2026-02-24T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1012/job/101205"},
+        {"databaseId": 101206, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:34:00Z", "completedAt": "2026-02-24T01:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1012/job/101206"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r8": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 101400, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-24T01:00:00Z", "completedAt": "2026-02-24T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1014/job/101400"},
+        {"databaseId": 101401, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:00:00Z", "completedAt": "2026-02-24T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1014/job/101401"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r9": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 101300, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:00:00Z", "completedAt": "2026-02-24T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1013/job/101300"},
+        {"databaseId": 101301, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:00:00Z", "completedAt": "2026-02-24T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1013/job/101301"},
+        {"databaseId": 101302, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:05:00Z", "completedAt": "2026-02-24T01:29:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1013/job/101302"},
+        {"databaseId": 101303, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:05:00Z", "completedAt": "2026-02-24T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1013/job/101303"},
+        {"databaseId": 101304, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:05:00Z", "completedAt": "2026-02-24T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1013/job/101304"},
+        {"databaseId": 101305, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:05:00Z", "completedAt": "2026-02-24T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1013/job/101305"},
+        {"databaseId": 101306, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-24T01:34:00Z", "completedAt": "2026-02-24T01:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1013/job/101306"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r10": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 100900, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:00:00Z", "completedAt": "2026-02-23T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100900"},
+        {"databaseId": 100901, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:00:00Z", "completedAt": "2026-02-23T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100901"},
+        {"databaseId": 100902, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:05:00Z", "completedAt": "2026-02-23T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100902"},
+        {"databaseId": 100903, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:05:00Z", "completedAt": "2026-02-23T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100903"},
+        {"databaseId": 100904, "name": "test (3/3)", "conclusion": "FAILURE", "startedAt": "2026-02-23T13:05:00Z", "completedAt": "2026-02-23T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100904"},
+        {"databaseId": 100905, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:05:00Z", "completedAt": "2026-02-23T13:29:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100905"},
+        {"databaseId": 100906, "name": "all green", "conclusion": "FAILURE", "startedAt": "2026-02-23T13:30:00Z", "completedAt": "2026-02-23T13:31:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100906"},
+        {"databaseId": 100907, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:40:00Z", "completedAt": "2026-02-23T13:50:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100907"},
+        {"databaseId": 100908, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:51:00Z", "completedAt": "2026-02-23T13:52:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100908"},
+        {"databaseId": 100909, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:00:00Z", "completedAt": "2026-02-23T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100909"},
+        {"databaseId": 100910, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:00:00Z", "completedAt": "2026-02-23T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100910"},
+        {"databaseId": 100911, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:05:00Z", "completedAt": "2026-02-23T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100911"},
+        {"databaseId": 100912, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:05:00Z", "completedAt": "2026-02-23T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100912"},
+        {"databaseId": 100913, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:05:00Z", "completedAt": "2026-02-23T13:29:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100913"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r11": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 101100, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-23T13:00:00Z", "completedAt": "2026-02-23T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1011/job/101100"},
+        {"databaseId": 101101, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:00:00Z", "completedAt": "2026-02-23T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1011/job/101101"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r12": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 101000, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:00:00Z", "completedAt": "2026-02-23T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1010/job/101000"},
+        {"databaseId": 101001, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:00:00Z", "completedAt": "2026-02-23T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1010/job/101001"},
+        {"databaseId": 101002, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:05:00Z", "completedAt": "2026-02-23T13:32:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1010/job/101002"},
+        {"databaseId": 101003, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:05:00Z", "completedAt": "2026-02-23T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1010/job/101003"},
+        {"databaseId": 101004, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:05:00Z", "completedAt": "2026-02-23T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1010/job/101004"},
+        {"databaseId": 101005, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:05:00Z", "completedAt": "2026-02-23T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1010/job/101005"},
+        {"databaseId": 101006, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-23T13:34:00Z", "completedAt": "2026-02-23T13:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1010/job/101006"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r13": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 100600, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:00:00Z", "completedAt": "2026-02-23T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1006/job/100600"},
+        {"databaseId": 100601, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:00:00Z", "completedAt": "2026-02-23T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1006/job/100601"},
+        {"databaseId": 100602, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:05:00Z", "completedAt": "2026-02-23T01:31:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1006/job/100602"},
+        {"databaseId": 100603, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:05:00Z", "completedAt": "2026-02-23T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1006/job/100603"},
+        {"databaseId": 100604, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:05:00Z", "completedAt": "2026-02-23T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1006/job/100604"},
+        {"databaseId": 100605, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:05:00Z", "completedAt": "2026-02-23T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1006/job/100605"},
+        {"databaseId": 100606, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:34:00Z", "completedAt": "2026-02-23T01:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1006/job/100606"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r14": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 100800, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-23T01:00:00Z", "completedAt": "2026-02-23T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1008/job/100800"},
+        {"databaseId": 100801, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:00:00Z", "completedAt": "2026-02-23T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1008/job/100801"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r15": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 100700, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:00:00Z", "completedAt": "2026-02-23T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1007/job/100700"},
+        {"databaseId": 100701, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:00:00Z", "completedAt": "2026-02-23T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1007/job/100701"},
+        {"databaseId": 100702, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:05:00Z", "completedAt": "2026-02-23T01:31:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1007/job/100702"},
+        {"databaseId": 100703, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:05:00Z", "completedAt": "2026-02-23T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1007/job/100703"},
+        {"databaseId": 100704, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:05:00Z", "completedAt": "2026-02-23T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1007/job/100704"},
+        {"databaseId": 100705, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:05:00Z", "completedAt": "2026-02-23T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1007/job/100705"},
+        {"databaseId": 100706, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-23T01:34:00Z", "completedAt": "2026-02-23T01:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1007/job/100706"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r16": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 100300, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:00:00Z", "completedAt": "2026-02-22T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1003/job/100300"},
+        {"databaseId": 100301, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:00:00Z", "completedAt": "2026-02-22T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1003/job/100301"},
+        {"databaseId": 100302, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:05:00Z", "completedAt": "2026-02-22T13:30:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1003/job/100302"},
+        {"databaseId": 100303, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:05:00Z", "completedAt": "2026-02-22T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1003/job/100303"},
+        {"databaseId": 100304, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:05:00Z", "completedAt": "2026-02-22T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1003/job/100304"},
+        {"databaseId": 100305, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:05:00Z", "completedAt": "2026-02-22T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1003/job/100305"},
+        {"databaseId": 100306, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:34:00Z", "completedAt": "2026-02-22T13:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1003/job/100306"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r17": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 100500, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-22T13:00:00Z", "completedAt": "2026-02-22T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1005/job/100500"},
+        {"databaseId": 100501, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:00:00Z", "completedAt": "2026-02-22T13:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1005/job/100501"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r18": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 100400, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:00:00Z", "completedAt": "2026-02-22T13:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1004/job/100400"},
+        {"databaseId": 100401, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:00:00Z", "completedAt": "2026-02-22T13:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1004/job/100401"},
+        {"databaseId": 100402, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:05:00Z", "completedAt": "2026-02-22T13:30:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1004/job/100402"},
+        {"databaseId": 100403, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:05:00Z", "completedAt": "2026-02-22T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1004/job/100403"},
+        {"databaseId": 100404, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:05:00Z", "completedAt": "2026-02-22T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1004/job/100404"},
+        {"databaseId": 100405, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:05:00Z", "completedAt": "2026-02-22T13:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1004/job/100405"},
+        {"databaseId": 100406, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-22T13:34:00Z", "completedAt": "2026-02-22T13:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1004/job/100406"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r19": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 100000, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:00:00Z", "completedAt": "2026-02-22T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1000/job/100000"},
+        {"databaseId": 100001, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:00:00Z", "completedAt": "2026-02-22T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1000/job/100001"},
+        {"databaseId": 100002, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:05:00Z", "completedAt": "2026-02-22T01:29:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1000/job/100002"},
+        {"databaseId": 100003, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:05:00Z", "completedAt": "2026-02-22T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1000/job/100003"},
+        {"databaseId": 100004, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:05:00Z", "completedAt": "2026-02-22T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1000/job/100004"},
+        {"databaseId": 100005, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:05:00Z", "completedAt": "2026-02-22T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1000/job/100005"},
+        {"databaseId": 100006, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:34:00Z", "completedAt": "2026-02-22T01:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1000/job/100006"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanJobs",
+   "owner": "acme",
+   "with": "node(id: \"CS_1002\")",
+   "body": {
+    "data": {
+     "r0": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 100200, "name": "licences (npm)", "conclusion": "FAILURE", "startedAt": "2026-02-22T01:00:00Z", "completedAt": "2026-02-22T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1002/job/100200"},
+        {"databaseId": 100201, "name": "licences (go)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:00:00Z", "completedAt": "2026-02-22T01:01:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1002/job/100201"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r1": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 100100, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:00:00Z", "completedAt": "2026-02-22T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1001/job/100100"},
+        {"databaseId": 100101, "name": "lint", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:00:00Z", "completedAt": "2026-02-22T01:02:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1001/job/100101"},
+        {"databaseId": 100102, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:05:00Z", "completedAt": "2026-02-22T01:29:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1001/job/100102"},
+        {"databaseId": 100103, "name": "test (1/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:05:00Z", "completedAt": "2026-02-22T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1001/job/100103"},
+        {"databaseId": 100104, "name": "test (2/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:05:00Z", "completedAt": "2026-02-22T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1001/job/100104"},
+        {"databaseId": 100105, "name": "test (3/3)", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:05:00Z", "completedAt": "2026-02-22T01:15:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1001/job/100105"},
+        {"databaseId": 100106, "name": "all green", "conclusion": "SUCCESS", "startedAt": "2026-02-22T01:34:00Z", "completedAt": "2026-02-22T01:35:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1001/job/100106"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     }
+    }
+   }
+  }
+ ]
+}
