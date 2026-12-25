@@ -167,6 +167,7 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 				setJob(data as InstallJobWithNotice);
 				pollFnRef.current(nextTarget);
 			}
+			if (data.status === "succeeded" && mountedRef.current) onSucceededRef.current();
 		} catch {
 			// The requirements gate remains usable if plan inspection fails. The
 			// POST action will still surface its own concrete error when selected.
