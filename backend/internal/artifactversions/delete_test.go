@@ -3,14 +3,18 @@ package artifactversions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
@@ -133,6 +137,7 @@ func (h *harness) files() map[string]string {
 
 func TestDeleteFilesDeletesTheCountedFilesAndKeepsTheRest(t *testing.T) {
 	h := newHarness(t)
+	h.needsFileIdentity()
 	h.write("report.html", "<h1>v1</h1>")
 	h.write("copy.html", "<h1>v1</h1>")
 	h.write("Brand.icon/icon.json", "{}")
@@ -238,11 +243,100 @@ func TestDeleteFilesDeletesNothingWhenACountedFileChanged(t *testing.T) {
 	}
 }
 
+func TestDeleteFilesDeletesNothingWhenABundleHoldsFilesPastTheListing(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	for i := range sessionartifacts.MaxFiles {
+		h.write(fmt.Sprintf("App.app/Contents/f%04d.txt", i), "x")
+	}
+	h.tick()
+	rows, err := h.store.ListSessionArtifacts(h.ctx, h.sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := make(map[string]string)
+	for _, row := range rows {
+		if strings.HasPrefix(row.Path, "App.app/") {
+			counted[row.Path] = row.ID
+		}
+	}
+	if len(counted) != sessionartifacts.MaxFiles {
+		t.Fatalf("setup: %d files counted, want %d", len(counted), sessionartifacts.MaxFiles)
+	}
+	h.write("App.app/Contents/zz-backup.sql", "backup")
+	before := h.files()
+
+	if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+		t.Fatal("DeleteFiles succeeded, want it to delete nothing")
+	}
+
+	if got := h.files(); !maps.Equal(got, before) {
+		t.Fatalf("%d files after a refused delete, want the %d there before", len(got), len(before))
+	}
+}
+
+func TestDeleteFilesDeletesNothingWhenAFileIsReplacedDuringTheDelete(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("a.md", "counted")
+	h.tick()
+	h.tick()
+	counted := h.counted("a.md")
+	reads := 0
+	h.cap.now = func() time.Time {
+		reads++
+		// The second read names the trash entry, after the files were checked.
+		if reads == 2 {
+			h.rename("a.md", "b.md")
+			h.write("a.md", "written since")
+		}
+		return time.Now()
+	}
+
+	if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+		t.Fatal("DeleteFiles succeeded, want it to delete nothing")
+	}
+
+	if got := h.files(); got["a.md"] != "written since" || got["b.md"] != "counted" {
+		t.Fatalf("files after a refused delete = %v, want both kept", got)
+	}
+	h.tick()
+	if h.row("b.md").ID != counted["a.md"] || len(h.versions("b.md")) != 1 {
+		t.Fatal("the counted artifact lost its ID or its version, want both kept")
+	}
+}
+
+func TestDeleteFilesNeverPutsAFileBackOverOneWrittenSince(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("a.html", "counted")
+	h.tick()
+	h.tick()
+	writeAgain := func() { h.write("a.html", "written since") }
+
+	if err := New(failingArtifactDeletes{Store: h.store, before: writeAgain}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html")); err == nil {
+		t.Fatal("DeleteFiles succeeded, want the database error")
+	}
+
+	if got := h.files()["a.html"]; got != "written since" {
+		t.Fatalf("a.html = %q, want the file written since kept", got)
+	}
+	trash := filepath.Join(h.dataDir(), trashDir)
+	entries, _ := os.ReadDir(trash)
+	if len(entries) != 1 {
+		t.Fatalf("trash entries = %v, want the counted file kept there", entries)
+	}
+	if got, err := os.ReadFile(filepath.Join(trash, entries[0].Name(), "a.html")); err != nil || string(got) != "counted" {
+		t.Fatalf("counted a.html in the trash = %q, %v; want it kept", got, err)
+	}
+}
+
 func TestDeleteFilesPutsEverythingBackWhenAMoveFails(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a directory this user cannot change")
 	}
 	h := newHarness(t)
+	h.needsFileIdentity()
 	h.write("a.html", "a")
 	h.write("locked/b.html", "b")
 	h.tick()
@@ -280,6 +374,7 @@ func (s failingArtifactDeletes) DeleteSessionArtifactsWithVersions(context.Conte
 
 func TestDeleteFilesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) {
 	h := newHarness(t)
+	h.needsFileIdentity()
 	h.write("a.html", "a")
 	h.write("b.html", "b")
 	h.tick()
@@ -306,6 +401,7 @@ func TestDeleteFilesKeepsFilesItCannotPutBackFromLaterDeletes(t *testing.T) {
 		t.Skip("needs a directory this user cannot change")
 	}
 	h := newHarness(t)
+	h.needsFileIdentity()
 	h.write("a.html", "a")
 	h.tick()
 	h.tick()

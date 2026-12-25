@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -84,10 +85,17 @@ func (c *Capturer) DeleteSession(ctx context.Context, id domain.SessionID) error
 // name: the person confirmed the files the dialog listed, not what the folder
 // holds now.
 //
+// Another writer can still change the folder after that check, so the counted
+// entries are moved into the trash and checked again there, out of its way:
+// each file must be the one its artifact row saw, by file identity, and a
+// bundle must hold no other file List would show, however many it holds.
+// Where the file system reports no file identity, nothing is deleted.
+//
 // It holds the capture and track locks, so no capture or read sees a folder
-// half deleted. After a failed move or database write it tries to put the
-// files back; a file it cannot put back stays in the trash under a .pending
-// entry, which no later delete removes.
+// half deleted. After a failed check, move or database write it tries to put
+// the files back, never over a file written at their path since; a file it
+// cannot put back stays in the trash under a .pending entry, which no later
+// delete removes.
 func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -98,12 +106,16 @@ func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, i
 	if err != nil {
 		return err
 	}
-	entries, err := countedEntries(files, ids)
+	c.trackMu.Lock()
+	defer c.trackMu.Unlock()
+	rows, err := c.store.ListSessionArtifacts(ctx, sess.ID)
+	if err != nil {
+		return err
+	}
+	entries, identities, err := countedEntries(files, rows, ids)
 	if err != nil {
 		return errors.Errorf("delete artifacts %s: %w", sess.ID, err)
 	}
-	c.trackMu.Lock()
-	defer c.trackMu.Unlock()
 	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
 	trash := filepath.Join(c.dataDir, trashDir)
 	c.emptyTrash(trash)
@@ -112,6 +124,9 @@ func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, i
 	movedEntries, err := moveEntries(dir, staged, entries)
 	if err != nil {
 		return errors.Errorf("delete artifacts %s: %w", sess.ID, err)
+	}
+	if err := sameFiles(ctx, staged, identities); err != nil {
+		return errors.Join(errors.Errorf("delete artifacts %s: %w", sess.ID, err), putBack(dir, staged, movedEntries))
 	}
 	sums, err := c.forgetEntries(ctx, sess.ID, entries)
 	if err != nil {
@@ -128,31 +143,52 @@ func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, i
 }
 
 // countedEntries returns the entries, files and bundle directories, that hold
-// the counted files ids names and no other listed file, or why it cannot.
-func countedEntries(files []domain.SessionArtifactFile, ids map[string]string) ([]string, error) {
+// the counted files ids names and no other of the listed files, with the
+// identity each counted file's artifact row saw, or why it cannot.
+func countedEntries(files []domain.SessionArtifactFile, rows []domain.SessionArtifactRecord, ids map[string]string) ([]string, map[string]domain.FileIdentity, error) {
 	entryOf := func(path string) string { return cmp.Or(sessionartifacts.BundleOf(path), path) }
 	entries := make(map[string]bool, len(ids))
 	for path := range ids {
 		entries[entryOf(path)] = true
 	}
-	found := 0
 	for _, file := range files {
-		if !entries[entryOf(file.Path)] {
-			continue
+		if _, counted := ids[file.Path]; !counted && entries[entryOf(file.Path)] {
+			return nil, nil, errors.Errorf("%q was not counted", file.Path)
 		}
-		id, counted := ids[file.Path]
+	}
+	identities := make(map[string]domain.FileIdentity, len(ids))
+	for _, row := range rows {
+		if id, counted := ids[row.Path]; counted && id == row.ID && row.File.SameFile(row.File) {
+			identities[row.Path] = row.File
+		}
+	}
+	if len(identities) < len(ids) {
+		return nil, nil, errors.New("a counted file is gone, or not the file that was counted")
+	}
+	return slices.Sorted(maps.Keys(entries)), identities, nil
+}
+
+// sameFiles reports why the files moved into trash are not the counted files,
+// each the file its artifact row saw, alone among the files List would show
+// there, if they are not. It reads every moved file, past List's limits.
+func sameFiles(ctx context.Context, trash string, identities map[string]domain.FileIdentity) error {
+	moved, err := sessionartifacts.ListAll(ctx, trash)
+	if err != nil {
+		return err
+	}
+	for _, file := range moved {
+		identity, counted := identities[file.Path]
 		if !counted {
-			return nil, errors.Errorf("%q was not counted", file.Path)
+			return errors.Errorf("%q was not counted", file.Path)
 		}
-		if id == "" || id != file.ID {
-			return nil, errors.Errorf("%q is not the file that was counted", file.Path)
+		if found, err := sessionartifacts.Registrable(trash, file.Path); err != nil || !found.File.SameFile(identity) {
+			return errors.Errorf("%q is not the file that was counted", file.Path)
 		}
-		found++
 	}
-	if found < len(ids) {
-		return nil, errors.New("a counted file is no longer there")
+	if len(moved) < len(identities) {
+		return errors.New("a counted file is no longer there")
 	}
-	return slices.Sorted(maps.Keys(entries)), nil
+	return nil
 }
 
 // moveEntries moves each entry, a path inside dir, to the same path inside
@@ -174,12 +210,12 @@ func moveEntries(dir, trash string, entries []string) ([]string, error) {
 	return moved, nil
 }
 
-// putBack moves the moved entries from trash back into dir, and removes trash
-// once all of them are back.
+// putBack moves the moved entries from trash back into dir, never over a file
+// written at their path since, and removes trash once all of them are back.
 func putBack(dir, trash string, moved []string) error {
 	var errs []error
 	for _, entry := range moved {
-		if err := os.Rename(filepath.Join(trash, filepath.FromSlash(entry)), filepath.Join(dir, filepath.FromSlash(entry))); err != nil {
+		if err := fspath.RenameNoReplace(filepath.Join(trash, filepath.FromSlash(entry)), filepath.Join(dir, filepath.FromSlash(entry))); err != nil {
 			errs = append(errs, err)
 		}
 	}
