@@ -2708,8 +2708,6 @@
 	"settings.harness.updateAllSkipped": "{{agent}} ({{count}})",
 	"settings.harness.installGuide": "Открыть руководство по установке",
 	"settings.harness.installed": "Установлено",
-	"settings.harness.builtIn": "Встроено",
-	"settings.harness.orchestratorVersion": "Версия Orchestrator",
 	"settings.harness.configured": "Настроено",
 	"settings.harness.installationUnknown": "Статус установки неизвестен",
 	"settings.harness.installing": "Установка…",

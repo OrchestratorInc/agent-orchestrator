@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { githubAuthRequirementQueryOptions } from "../../hooks/useSystemRequirementsGate";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as agentAuth from "../../hooks/useAgentAuth";
 import * as readiness from "../../hooks/useAgentReadinessQuery";
 import { agentReadiness } from "../../test/agent-readiness-fixtures";
@@ -224,25 +224,6 @@ describe("FirstRunOnboarding flow", () => {
 		fireEvent.click(check);
 		await waitFor(() => expect(next).toBeEnabled());
 		expect(probe).toHaveBeenCalledWith("opencode-v2");
-	});
-
-	it.each([
-		["unauthorized", false],
-		["authorized", true],
-	] as const)("lists a built-in harness on Tools only once it is set up (%s)", async (authentication, listed) => {
-		const agents = [
-			agentReadiness("codex", "Codex", { authentication: "unauthorized" }),
-			{ ...agentReadiness("unreal-agent", "Unreal Agent", { authentication }), builtIn: true },
-		];
-		const query = vi.spyOn(readiness, "useAgentReadinessQuery").mockReturnValue({ data: { agents } } as never);
-		onTestFinished(() => query.mockRestore());
-		renderOnboarding();
-		expect(await pageTitle()).toHaveTextContent("Your tools");
-		const names = screen.getAllByRole("listitem").map((row) => row.textContent);
-		expect(names.some((name) => name?.startsWith("Codex"))).toBe(true);
-		expect(names.includes("Unreal AgentBuilt in")).toBe(listed);
-		expect(names.some((name) => name?.startsWith("Unreal Agent"))).toBe(listed);
-		expect(Boolean(screen.queryByText("1 more harness"))).toBe(!listed);
 	});
 
 	it("shows the default agent on Tools, refreshed on focus", async ({ onTestFinished }) => {

@@ -95,7 +95,7 @@ wake a hibernated session. OS processes remain separate, optional Diagnostics.
 | --- | --- | --- |
 | Claude Code | Patched ACP bridge, native full background-task snapshots | Complete when the installed CLI emits snapshots; otherwise reported events |
 | Codex | Paginated `thread/backgroundTerminals/list`, launch/turn completion, idle reconnect snapshots and collaboration events | Always partial: shells need launch-lifecycle evidence, and event-derived subagents may predate attachment |
-| Unreal Agent | No background mode in the pinned harness | Unavailable; Bash operations are foreground tool calls |
+| Unreal Agent | No background mode in its runner | Unavailable; Bash operations are foreground tool calls |
 | All other ACP bindings | Explicitly backgrounded tool metadata and provider-reported lifecycle events | Reported jobs; complete native inventory is not available in ACP v1 |
 
 The shared ACP path includes Cursor, OpenCode v1/v2, Droid, Kimi, Kimchi, Pi,

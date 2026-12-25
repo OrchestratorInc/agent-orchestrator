@@ -17,6 +17,7 @@ type providerConfig struct {
 	ProviderConversationID string `json:"providerConversationId"`
 	DataDir                string `json:"dataDir"`
 	WorkspacePath          string `json:"workspacePath"`
+	RunnerPath             string `json:"runnerPath"`
 	Model                  string `json:"model,omitempty"`
 	Effort                 string `json:"effort,omitempty"`
 	SystemPrompt           string `json:"systemPrompt,omitempty"`
@@ -67,6 +68,9 @@ func readProviderConfig(path string) (providerConfig, error) {
 func validateProviderConfig(cfg providerConfig) error {
 	if !filepath.IsAbs(cfg.DataDir) || !filepath.IsAbs(cfg.WorkspacePath) {
 		return errors.New("unreal agent provider requires absolute data and workspace paths")
+	}
+	if !filepath.IsAbs(cfg.RunnerPath) {
+		return errors.New("unreal agent provider requires an absolute runner path")
 	}
 	if cfg.AOSessionID == "" || filepath.Base(cfg.AOSessionID) != cfg.AOSessionID || strings.ContainsAny(cfg.AOSessionID, `/\\`) {
 		return errors.New("invalid Orchestrator-managed session id for Unreal Agent")

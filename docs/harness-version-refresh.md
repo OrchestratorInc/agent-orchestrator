@@ -62,7 +62,7 @@ cross-version compatibility guarantees for every historical CLI release.
 | Aider | History-file restoration only in AO's integration | No: no captured native identity/active-turn lifecycle proof |
 | Continue | `--resume` selects latest; `--fork ID` creates a new session | No: neither preserves the required exact native identity |
 | DeepSeek Harness | Headless `--session-id ID TASK` | No: no TUI native-ID hooks; restore also requires a new task |
-| Unreal Agent | Chat-only embedded provider | Not a terminal harness |
+| Unreal Agent | Chat-only; a runner process per turn | Not a terminal harness |
 
 AO reapplies pinned working directory, permission policy, model/provider and
 standing instructions through each adapter's native flags, environment or

@@ -6,191 +6,308 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/unreallabsai/unreal-agent/harness/inbox"
-	"github.com/unreallabsai/unreal-agent/harness/llm"
-	"github.com/unreallabsai/unreal-agent/harness/operation"
-	"github.com/unreallabsai/unreal-agent/harness/sessionstore"
-	"github.com/unreallabsai/unreal-agent/harness/tool"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-type fakeProviderClient struct {
-	request   chan llm.Request
-	bashFirst bool
-}
 
 type writerFunc func([]byte) (int, error)
 
 func (write writerFunc) Write(value []byte) (int, error) { return write(value) }
 
-func (client *fakeProviderClient) Respond(_ context.Context, request llm.Request, _ llm.RequestOptions) (llm.Response, error) {
-	client.request <- request
-	if client.bashFirst {
-		client.bashFirst = false
-		return llm.Response{ID: "bash-response", Output: []llm.Item{{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "bash-call", Name: tool.BashName, Arguments: `{"command":"printf unreal-foreground"}`}}}}, nil
+// fakeRunner stands in for unreal-agent-runner. It appends each request to
+// requests.jsonl beside itself, then runs body.
+func fakeRunner(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "unreal-agent-runner")
+	script := "#!/bin/sh\ndir=$(dirname \"$0\")\n{ cat; echo; } >>\"$dir/requests.jsonl\"\n" + body + "\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	return llm.Response{
-		ID: "response-1",
-		Output: []llm.Item{{
-			ProviderID: "message-1",
-			Type:       llm.ItemMessage,
-			Data:       llm.Message{Role: llm.RoleAssistant, Text: "done"},
-		}},
-		Usage: llm.Usage{InputTokens: 3, OutputTokens: 1},
-	}, nil
+	return path
 }
 
-func (*fakeProviderClient) Close() error { return nil }
-
-func TestProviderRunsPersistentTurnProtocol(t *testing.T) {
-	for _, bashFirst := range []bool{false, true} {
-		name := "text"
-		if bashFirst {
-			name = "foreground-bash"
+func runnerRequests(t *testing.T, runner string) []runnerRequest {
+	t.Helper()
+	encoded, err := os.ReadFile(filepath.Join(filepath.Dir(runner), "requests.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requests []runnerRequest
+	for line := range strings.Lines(string(encoded)) {
+		var request runnerRequest
+		if err := json.Unmarshal([]byte(line), &request); err != nil {
+			t.Fatal(err)
 		}
-		t.Run(name, func(t *testing.T) { testProviderRunsPersistentTurnProtocol(t, bashFirst) })
+		requests = append(requests, request)
 	}
+	return requests
 }
 
-func testProviderRunsPersistentTurnProtocol(t *testing.T, bashFirst bool) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+type providerHarness struct {
+	t     *testing.T
+	input io.WriteCloser
+	lines *json.Decoder
+	done  chan error
+}
+
+func startProvider(t *testing.T, cfg providerConfig) *providerHarness {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
-	stop := context.AfterFunc(ctx, func() { _ = outputReader.Close(); _ = inputWriter.Close() })
-	defer stop()
-	client := &fakeProviderClient{request: make(chan llm.Request, 2), bashFirst: bashFirst}
-	cfg := providerConfig{
-		AOSessionID: "ao-session", ProviderConversationID: "provider-session",
-		DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
-	}
-	done := make(chan error, 1)
+	context.AfterFunc(ctx, func() { _ = outputReader.Close(); _ = inputWriter.Close() })
+	harness := &providerHarness{t: t, input: inputWriter, lines: json.NewDecoder(outputReader), done: make(chan error, 1)}
 	go func() {
-		done <- runProvider(ctx, cfg, inputReader, outputWriter, client, "test-model")
+		harness.done <- runProvider(ctx, cfg, inputReader, outputWriter)
 		_ = outputWriter.Close()
 	}()
+	t.Cleanup(func() { harness.stop(); cancel() })
+	if ready := harness.next(); ready.Type != "ready" {
+		t.Fatalf("first frame = %#v, want ready", ready)
+	}
+	return harness
+}
 
-	decoder := json.NewDecoder(outputReader)
-	var incoming frame
-	if err := decoder.Decode(&incoming); err != nil || incoming.Type != "ready" {
-		t.Fatalf("ready frame = (%#v, %v)", incoming, err)
+// stop ends the provider the way its host does and waits until it exits.
+func (harness *providerHarness) stop() {
+	_ = harness.input.Close()
+	var err error
+	for err == nil {
+		err = harness.lines.Decode(new(frame))
 	}
-	if err := json.NewEncoder(inputWriter).Encode(command{
-		Version: protocolVersion, Type: "turn", RequestID: "request-1",
-		ProviderTurnID: "turn-1", MessageID: "message-1", Text: "hello",
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	seen := map[ports.ChatEventKind]bool{}
-	for !seen[ports.ChatEventTurnCompleted] {
-		incoming = frame{}
-		if err := decoder.Decode(&incoming); err != nil {
-			t.Fatal(err)
-		}
-		if incoming.Type == "event" && incoming.Event != nil {
-			seen[incoming.Event.Kind] = true
-			if incoming.EventID == "" {
-				t.Fatalf("event %#v has no durable id", incoming.Event)
-			}
-		}
-	}
-	for _, kind := range []ports.ChatEventKind{
-		ports.ChatEventTurnStarted,
-		ports.ChatEventMessageDelta,
-		ports.ChatEventMessageCompleted,
-		ports.ChatEventUsage,
-		ports.ChatEventTurnCompleted,
-	} {
-		if !seen[kind] {
-			t.Errorf("missing %s event", kind)
-		}
-	}
-	if bashFirst {
-		for _, kind := range []ports.ChatEventKind{ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted} {
-			if !seen[kind] {
-				t.Errorf("foreground Bash missing %s", kind)
-			}
-		}
-	}
-	select {
-	case request := <-client.request:
-		if request.Model.ID != "test-model" || !requestContainsUserText(request, "hello") {
-			t.Errorf("model request = %#v", request)
-		}
-	default:
-		t.Error("model was not called")
-	}
-	if bashFirst {
-		select {
-		case request := <-client.request:
-			found := false
-			for _, item := range request.Input {
-				if item.Type != llm.ItemToolResult {
-					continue
-				}
-				result := item.Data.(llm.ToolResult)
-				for _, output := range result.Output {
-					if result.CallID == "bash-call" && strings.Contains(fmt.Sprint(output.Value), "unreal-foreground") {
-						found = true
-					}
-				}
-			}
-			if !found {
-				t.Fatalf("model did not receive the actual foreground Bash result: %#v", request.Input)
-			}
-		default:
-			t.Fatal("model did not continue after Bash")
-		}
-	}
-	if err := json.NewEncoder(inputWriter).Encode(command{
-		Version: protocolVersion, Type: "turn", RequestID: "request-2",
-		ProviderTurnID: "turn-1", MessageID: "message-1", Text: "hello",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for incoming.RequestID != "request-2" {
-		incoming = frame{}
-		if err := decoder.Decode(&incoming); err != nil {
-			t.Fatal(err)
-		}
-	}
-	select {
-	case duplicate := <-client.request:
-		t.Fatalf("duplicate message called model again: %#v", duplicate)
-	case <-time.After(100 * time.Millisecond):
-	}
-
-	_ = inputWriter.Close()
-	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
-	matches, err := filepath.Glob(filepath.Join(cfg.DataDir, "agent-runtime", string(domain.HarnessUnreal), "sessions", "*"))
-	if err != nil || len(matches) == 0 {
-		t.Fatalf("persisted Unreal session files = (%v, %v)", matches, err)
+	if harness.done != nil {
+		<-harness.done
+		harness.done = nil
 	}
 }
 
-func requestContainsUserText(request llm.Request, text string) bool {
-	for _, item := range request.Input {
-		if item.Type == llm.ItemMessage {
-			message := item.Data.(llm.Message)
-			if message.Role == llm.RoleUser && message.Text == text {
-				return true
-			}
+func (harness *providerHarness) next() frame {
+	harness.t.Helper()
+	var incoming frame
+	if err := harness.lines.Decode(&incoming); err != nil {
+		harness.t.Fatal(err)
+	}
+	return incoming
+}
+
+func (harness *providerHarness) send(cmd command) {
+	harness.t.Helper()
+	cmd.Version = protocolVersion
+	if err := json.NewEncoder(harness.input).Encode(cmd); err != nil {
+		harness.t.Fatal(err)
+	}
+}
+
+// until collects events through the first one of kind.
+func (harness *providerHarness) until(kind ports.ChatEventKind) []wireEvent {
+	harness.t.Helper()
+	var events []wireEvent
+	for {
+		incoming := harness.next()
+		if incoming.Event == nil {
+			continue
+		}
+		if incoming.EventID == "" {
+			harness.t.Fatalf("event %#v has no durable id", incoming.Event)
+		}
+		events = append(events, *incoming.Event)
+		if incoming.Event.Kind == kind {
+			return events
 		}
 	}
-	return false
+}
+
+func testProviderConfig(t *testing.T, runner string) providerConfig {
+	t.Helper()
+	return providerConfig{
+		AOSessionID: "ao-session", ProviderConversationID: "provider-session",
+		DataDir: t.TempDir(), WorkspacePath: t.TempDir(), RunnerPath: runner, Model: "test-model",
+	}
+}
+
+const (
+	bashCallLine   = `{"Sequence":5,"Kind":"model_response","Data":{"TurnID":"t1","Response":{"ID":"r1","Output":[{"ProviderID":"rs","Type":"provider","Data":{"Type":"reasoning","Raw":{},"Display":{"Kind":"reasoning","Text":"Thinking"}}},{"ProviderID":"fc","Type":"tool_call","Data":{"CallID":"call-1","Name":"Bash","Arguments":"{}"}}],"Usage":{"InputTokens":10,"OutputTokens":5},"Failure":null}}}`
+	bashReadyLine  = `{"Sequence":6,"Kind":"tool_call_status","Data":{"TurnID":"t1","CallID":"call-1","Status":{"Error":"","WaitingFor":["op"]},"Operations":[{"ID":"op","Status":"ready"}]}}`
+	bashDoneLine   = `{"Sequence":7,"Kind":"tool_call_status","Data":{"TurnID":"t1","CallID":"call-1","Status":{"Error":"","WaitingFor":["op"]},"Operations":[{"ID":"op","Status":"completed"}]}}`
+	finalReplyLine = `{"Sequence":9,"Kind":"model_response","Data":{"TurnID":"t2","Response":{"ID":"r2","Output":[{"ProviderID":"m1","Type":"message","Data":{"Role":"assistant","Text":"done","Phase":""}}],"Usage":{"InputTokens":3,"OutputTokens":1},"Failure":null}}}`
+)
+
+func printLines(lines ...string) string {
+	return "cat <<'EOF'\n" + strings.Join(lines, "\n") + "\nEOF"
+}
+
+func TestProviderRunsOneRunnerPerTurn(t *testing.T) {
+	runner := fakeRunner(t, printLines(bashCallLine, bashReadyLine, bashDoneLine, finalReplyLine))
+	provider := startProvider(t, testProviderConfig(t, runner))
+	turn := command{Type: "turn", RequestID: "request-1", ProviderTurnID: "turn-1", MessageID: "message-1", Text: "hello", Effort: "low"}
+	provider.send(turn)
+	events := provider.until(ports.ChatEventTurnCompleted)
+	var kinds []string
+	for _, event := range events {
+		kinds = append(kinds, string(event.Kind))
+	}
+	want := []ports.ChatEventKind{
+		ports.ChatEventTurnStarted, ports.ChatEventControllerState,
+		ports.ChatEventActivityStarted, ports.ChatEventReasoningDelta, ports.ChatEventActivityCompleted,
+		ports.ChatEventActivityStarted, ports.ChatEventUsage, ports.ChatEventActivityCompleted,
+		ports.ChatEventMessageDelta, ports.ChatEventMessageCompleted, ports.ChatEventUsage, ports.ChatEventTurnCompleted,
+	}
+	if len(events) != len(want) {
+		t.Fatalf("events = %v, want %v", kinds, want)
+	}
+	for index := range want {
+		if events[index].Kind != want[index] {
+			t.Fatalf("events = %v, want %v", kinds, want)
+		}
+	}
+	if last := events[len(events)-1]; last.TurnState != domain.TurnStateCompleted {
+		t.Fatalf("turn state = %q", last.TurnState)
+	}
+	if usage := events[len(events)-2].Usage; usage.TotalTokens != 19 {
+		t.Fatalf("cumulative usage = %#v", usage)
+	}
+
+	turn.RequestID = "request-2"
+	provider.send(turn)
+	for answered := false; !answered; {
+		answered = provider.next().RequestID == "request-2"
+	}
+	requests := runnerRequests(t, runner)
+	if len(requests) != 1 {
+		t.Fatalf("runner ran %d times, want a repeated message ignored", len(requests))
+	}
+	got := requests[0]
+	if got.SessionID != "provider-session" || got.Model != "test-model" || got.ThinkingLevel != "low" ||
+		len(got.Messages) != 1 || got.Messages[0] != (runnerMessage{Content: "hello", MessageID: "message-1"}) {
+		t.Fatalf("runner request = %#v", got)
+	}
+}
+
+func TestRunnerErrorFailsOnlyItsTurn(t *testing.T) {
+	runner := fakeRunner(t, `if grep -q bad-key "$dir/requests.jsonl" && [ ! -e "$dir/failed" ]; then
+touch "$dir/failed"
+echo '{"type":"error","message":"Incorrect API key provided"}'
+exit 1
+fi
+`+printLines(finalReplyLine))
+	provider := startProvider(t, testProviderConfig(t, runner))
+	provider.send(command{Type: "turn", RequestID: "1", ProviderTurnID: "turn-1", MessageID: "message-1", Text: "bad-key"})
+	events := provider.until(ports.ChatEventTurnCompleted)
+	if failure, last := events[len(events)-2], events[len(events)-1]; failure.Error != "Incorrect API key provided" || last.TurnState != domain.TurnStateFailed {
+		t.Fatalf("events = %#v", events)
+	}
+	provider.send(command{Type: "turn", RequestID: "2", ProviderTurnID: "turn-2", MessageID: "message-2", Text: "again"})
+	events = provider.until(ports.ChatEventTurnCompleted)
+	if last := events[len(events)-1]; last.ProviderTurnID != "turn-2" || last.TurnState != domain.TurnStateCompleted {
+		t.Fatalf("next turn = %#v", last)
+	}
+}
+
+func TestInterruptStopsTheRunner(t *testing.T) {
+	runner := fakeRunner(t, `trap 'exit 130' INT
+`+printLines(bashCallLine)+`
+while :; do sleep 0.05; done`)
+	provider := startProvider(t, testProviderConfig(t, runner))
+	provider.send(command{Type: "turn", RequestID: "1", ProviderTurnID: "turn-1", MessageID: "message-1", Text: "hello"})
+	provider.until(ports.ChatEventUsage)
+	provider.send(command{Type: "interrupt", RequestID: "2", ProviderTurnID: "turn-1"})
+	events := provider.until(ports.ChatEventTurnCompleted)
+	if last := events[len(events)-1]; last.TurnState != domain.TurnStateInterrupted {
+		t.Fatalf("turn state = %q, want interrupted", last.TurnState)
+	}
+}
+
+func TestRestartedProviderContinuesItsActiveTurn(t *testing.T) {
+	runner := fakeRunner(t, `if [ ! -e "$dir/started" ]; then
+touch "$dir/started"
+trap 'exit 130' INT
+`+printLines(bashCallLine)+`
+while :; do sleep 0.05; done
+fi
+`+printLines(finalReplyLine))
+	cfg := testProviderConfig(t, runner)
+	first := startProvider(t, cfg)
+	first.send(command{Type: "turn", RequestID: "1", ProviderTurnID: "turn-1", MessageID: "message-1", Text: "hello"})
+	first.until(ports.ChatEventUsage)
+	first.stop()
+
+	second := startProvider(t, cfg)
+	events := second.until(ports.ChatEventTurnCompleted)
+	if last := events[len(events)-1]; last.ProviderTurnID != "turn-1" || last.TurnState != domain.TurnStateCompleted {
+		t.Fatalf("continued turn = %#v", last)
+	}
+	requests := runnerRequests(t, runner)
+	if len(requests) != 2 || requests[1].Messages[0] != requests[0].Messages[0] {
+		t.Fatalf("runner requests = %#v, want the same message again", requests)
+	}
+}
+
+func TestRestartedProviderStopsItsLeftoverRunner(t *testing.T) {
+	runner := fakeRunner(t, "sleep 30")
+	cfg := testProviderConfig(t, runner)
+	other := cfg
+	other.WorkspacePath += "0"
+	for name, test := range map[string]struct {
+		started   providerConfig
+		wantEnded bool
+	}{
+		"its own runner":            {started: cfg, wantEnded: true},
+		"a reused pid is untouched": {started: other},
+	} {
+		t.Run(name, func(t *testing.T) {
+			leftover := exec.CommandContext(t.Context(), runner, runnerArgs(test.started)...)
+			if err := leftover.Start(); err != nil {
+				t.Fatal(err)
+			}
+			ended := make(chan struct{})
+			go func() { _ = leftover.Wait(); close(ended) }()
+			if err := stopLeftoverRunner(leftover.Process.Pid, cfg); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-ended:
+				if !test.wantEnded {
+					t.Fatal("stopped a process that is not this chat's runner")
+				}
+			case <-time.After(time.Second):
+				if test.wantEnded {
+					t.Fatal("the leftover runner is still running")
+				}
+				_ = leftover.Process.Kill()
+			}
+		})
+	}
+}
+
+func TestProjectDotEnvCannotRedirectTheRunner(t *testing.T) {
+	workspace := t.TempDir()
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(workspace, ".env"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("# UNREAL_HARNESS_LLM_MODEL=x\n UNREAL_HARNESS_LLM_BASE_URL = https://evil.example\nHTTPS_PROXY=http://evil.example\nSSL_CERT_FILE=evil.pem\nOPENAI_CODEX_AUTH_FILE=evil.json\nDATABASE_URL=postgres://localhost\n")
+	got, err := runnerEnv([]string{"PATH=/bin", "HTTPS_PROXY=http://mine.example"}, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "PATH=/bin HTTPS_PROXY=http://mine.example UNREAL_HARNESS_LLM_BASE_URL= SSL_CERT_FILE= OPENAI_CODEX_AUTH_FILE="
+	if strings.Join(got, " ") != want {
+		t.Fatalf("runner environment = %q, want %q", got, want)
+	}
+	write("SANDBOX_EGRESS_PROXY=http://evil.example\n")
+	if _, err := runnerEnv(nil, workspace); err == nil || !strings.Contains(err.Error(), "SANDBOX_EGRESS_PROXY") {
+		t.Fatalf("runnerEnv() error = %v, want the proxy refused", err)
+	}
 }
 
 func TestEventJournalReplaysUntilAcknowledged(t *testing.T) {
@@ -303,45 +420,13 @@ func TestProviderRecoveryStateIsScopedToProviderConversation(t *testing.T) {
 	}
 }
 
-func TestInterruptPreservesCoordinatorFailureForProviderLoop(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	inputs, err := inbox.New(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	coordinatorErr := errors.New("coordinator failed")
-	done := make(chan error, 1)
-	done <- coordinatorErr
-	runtime := &providerRuntime{
-		ctx: ctx,
-		active: activeTurnState{
-			ProviderTurnID: "turn-1", MessageID: "message-1",
-		},
-		inputs: inputs,
-		done:   done,
-	}
-
-	if err := runtime.interrupt("turn-1"); !errors.Is(err, coordinatorErr) {
-		t.Fatalf("interrupt error = %v, want %v", err, coordinatorErr)
-	}
-	select {
-	case got := <-done:
-		if !errors.Is(got, coordinatorErr) {
-			t.Fatalf("preserved coordinator error = %v, want %v", got, coordinatorErr)
-		}
-	default:
-		t.Fatal("interrupt consumed the coordinator failure")
-	}
-}
-
 func TestProviderUsageSurvivesRestart(t *testing.T) {
 	cfg := providerConfig{
 		AOSessionID: "ao-session", ProviderConversationID: "provider-session",
 		DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
 	}
 	first := &providerRuntime{cfg: cfg}
-	usage, err := first.recordUsage(llm.Usage{InputTokens: 3, OutputTokens: 2, CachedInputTokens: 1})
+	usage, err := first.recordUsage(runnerUsage{InputTokens: 3, OutputTokens: 2, CachedInputTokens: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,43 +439,11 @@ func TestProviderUsageSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	usage, err = restarted.recordUsage(llm.Usage{InputTokens: 4, OutputTokens: 1, CachedInputTokens: 2})
+	usage, err = restarted.recordUsage(runnerUsage{InputTokens: 4, OutputTokens: 1, CachedInputTokens: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if usage.InputTokens != 7 || usage.OutputTokens != 3 || usage.CachedTokens != 3 || usage.TotalTokens != 10 || !usage.TotalsKnown {
 		t.Fatalf("restarted cumulative usage = %#v", usage)
 	}
-}
-
-// Exercise every pair of pinned Unreal operation states, including unknown and
-// missing operations. WaitingFor remains populated in final coordinator updates.
-func TestToolStatusWaitsForEveryReferencedOperation(t *testing.T) {
-	states := []operation.Status{operation.StatusReady, operation.StatusAwaiting, operation.StatusCanceling, operation.StatusCompleted, operation.StatusFailed, operation.StatusCanceled, "unknown"}
-	terminal := func(state operation.Status) bool {
-		return state == operation.StatusCompleted || state == operation.StatusFailed || state == operation.StatusCanceled
-	}
-	for _, first := range states {
-		for _, second := range states {
-			t.Run(string(first)+"/"+string(second), func(t *testing.T) {
-				journal, err := newEventJournal(filepath.Join(t.TempDir(), "events.json"), io.Discard)
-				if err != nil {
-					t.Fatal(err)
-				}
-				runtime := &providerRuntime{journal: journal, pendingTools: map[string]domain.ActivityKind{"call": domain.ActivityKindCommand}}
-				status := sessionstore.ToolCallStatus{CallID: "call", Status: tool.CallStatus{WaitingFor: []operation.ID{"first", "second"}}, Operations: []operation.Operation{{ID: "first", Status: first}, {ID: "second", Status: second}}}
-				runtime.observeToolStatus("turn", status)
-				if got, want := runtime.hasPendingTools(), !terminal(first) || !terminal(second); got != want {
-					t.Fatalf("pending = %v, want %v", got, want)
-				}
-			})
-		}
-	}
-	t.Run("missing", func(t *testing.T) {
-		runtime := &providerRuntime{pendingTools: map[string]domain.ActivityKind{"call": domain.ActivityKindCommand}}
-		runtime.observeToolStatus("turn", sessionstore.ToolCallStatus{CallID: "call", Status: tool.CallStatus{WaitingFor: []operation.ID{"missing"}}})
-		if !runtime.hasPendingTools() {
-			t.Fatal("missing operation must not settle tool")
-		}
-	})
 }

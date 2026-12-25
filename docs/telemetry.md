@@ -1020,8 +1020,7 @@ AO Cloud and send none of these.
   message).
 - `other_agents_ready` counts the other agents that are installed and not
   signed out on this computer, from the daemon's cached agent checks, and
-  `other_agents_ready_ids` lists their ids, sorted and comma-separated. Unreal
-  Agent is left out because it is built in and always present.
+  `other_agents_ready_ids` lists their ids, sorted and comma-separated.
   `other_login_ready` is whether the same agent has another saved login with
   room left that AO could move the session to. It is `false` both when there
   is none and when AO could not read the other logins' limits, and absent

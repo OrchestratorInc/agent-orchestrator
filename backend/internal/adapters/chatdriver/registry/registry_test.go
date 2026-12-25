@@ -13,7 +13,7 @@ import (
 // Registration is the whole capability gate — a harness with no driver here cannot
 // run chat mode — so the shipped set is a release decision, not an implementation
 // detail. Every user-selectable harness except Autohand and Freebuff has a Chat driver: Codex uses its
-// native app-server; Unreal Agent is embedded behind the persistent host; every
+// native app-server; Unreal Agent runs its headless runner behind the persistent host; every
 // harness with a first-party ACP server uses the reusable ACP transport; and the
 // headless one-shot CLIs (Aider, Amp, Crush, Continue, memcode, Codewhale,
 // Mastra Code, Tau, Perplexity) run behind AO's own ACP bridge. Autohand stays TUI-only

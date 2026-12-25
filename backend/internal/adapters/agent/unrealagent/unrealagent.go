@@ -1,56 +1,60 @@
-// Package unrealagent exposes AO's built-in Unreal Agent harness.
+// Package unrealagent finds the user-installed Unreal Agent. Only its headless
+// runner is supported, behind AO Chat.
 package unrealagent
 
 import (
 	"context"
-	"os"
 	"runtime"
-	"strings"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 const adapterID = "unreal-agent"
 
-// Plugin represents the harness compiled into AO. Structured Chat is its only
-// interface because the Unreal library does not expose an interactive terminal.
+var runnerSpec = binaryutil.BinarySpec{
+	Label:         "Unreal Agent",
+	Names:         []string{"unreal-agent-runner"},
+	UnixPaths:     []string{"/opt/homebrew/bin/unreal-agent-runner", "/usr/local/bin/unreal-agent-runner", "/home/linuxbrew/.linuxbrew/bin/unreal-agent-runner"},
+	UnixHomePaths: [][]string{{".local", "bin", "unreal-agent-runner"}, {"go", "bin", "unreal-agent-runner"}},
+}
+
+// Plugin supplies installation discovery and provider metadata for Chat.
 type Plugin struct {
 	agentbase.Base
 	binaryMu       sync.Mutex
 	resolvedBinary string
-	executable     func() (string, error)
 	goos           string
 }
 
-// New creates the agent metadata adapter for AO's embedded Unreal harness.
-func New() *Plugin { return &Plugin{executable: os.Executable, goos: runtime.GOOS} }
+// New returns the Unreal Agent metadata plugin.
+func New() *Plugin { return &Plugin{goos: runtime.GOOS} }
 
 var _ adapters.Adapter = (*Plugin)(nil)
 var _ ports.Agent = (*Plugin)(nil)
 var _ ports.AgentBinaryResolver = (*Plugin)(nil)
 var _ ports.AgentBinaryResolutionInvalidator = (*Plugin)(nil)
 
-// Manifest describes the built-in harness.
+// Manifest describes the user-installed harness.
 func (*Plugin) Manifest() adapters.Manifest {
 	return adapters.Manifest{
 		ID: adapterID, Name: "Unreal Agent",
-		Description:  "Built-in async-first Unreal Agent harness.",
-		Version:      "0.1.1",
+		Description:  "User-installed Unreal Agent, Chat only.",
+		Version:      "0.0.1",
 		Capabilities: []adapters.Capability{adapters.CapabilityAgent},
 	}
 }
 
 // GetConfigSpec exposes the model override supported by the harness.
 func (*Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
-	return agentbase.ModelConfigSpec(ctx, "Model passed to the built-in Unreal Agent harness.")
+	return agentbase.ModelConfigSpec(ctx, "Model passed to Unreal Agent.")
 }
 
-// GetLaunchCommand rejects terminal launches because Unreal is Chat-only.
+// GetLaunchCommand rejects terminal launches because AO runs Unreal in Chat only.
 func (*Plugin) GetLaunchCommand(ctx context.Context, _ ports.LaunchConfig) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -58,13 +62,12 @@ func (*Plugin) GetLaunchCommand(ctx context.Context, _ ports.LaunchConfig) ([]st
 	return nil, errors.New("unreal agent is available in chat mode only")
 }
 
-// ResolveBinary returns AO's own executable because the harness is embedded.
-// AO builds without the harness have no binary for it.
+// ResolveBinary finds the installed headless runner. Unreal has no Windows build.
 func (p *Plugin) ResolveBinary(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if p.goos != "" && !domain.HarnessUnreal.BuiltInOn(p.goos) {
+	if p.goos == "windows" {
 		return "", errors.Errorf("%w: Unreal Agent supports macOS and Linux", ports.ErrAgentBinaryNotFound)
 	}
 	p.binaryMu.Lock()
@@ -72,19 +75,15 @@ func (p *Plugin) ResolveBinary(ctx context.Context) (string, error) {
 	if p.resolvedBinary != "" {
 		return p.resolvedBinary, nil
 	}
-	resolve := p.executable
-	if resolve == nil {
-		resolve = os.Executable
-	}
-	binary, err := resolve()
+	binary, err := binaryutil.ResolveBinary(ctx, runnerSpec)
 	if err != nil {
 		return "", err
 	}
-	p.resolvedBinary = strings.TrimSpace(binary)
-	return p.resolvedBinary, nil
+	p.resolvedBinary = binary
+	return binary, nil
 }
 
-// InvalidateBinaryResolution clears the cached AO executable path.
+// InvalidateBinaryResolution clears the cached runner path.
 func (p *Plugin) InvalidateBinaryResolution() {
 	p.binaryMu.Lock()
 	p.resolvedBinary = ""

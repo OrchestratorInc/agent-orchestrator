@@ -15,7 +15,6 @@ import {
 	type InstallJob,
 } from "../../../hooks/useHarnessUpdates";
 import type { AgentId } from "../../../lib/agent-options";
-import { isBuiltInAgent, isUnusedBuiltInAgent } from "../../../lib/agent-select-options";
 import type { AuthTerminalWorkflow } from "./HarnessAuthTerminalPanel";
 import type { HarnessTone } from "./harness-ui";
 
@@ -60,8 +59,6 @@ export type HarnessDescribeInput = {
 export function describeHarness(input: HarnessDescribeInput) {
 	const { agentId, t, plan, job, readinessAgent, authPlan, authState, attempt, actionError, pending } = input;
 	const isInstalled = input.installed;
-	const isBuiltIn = isInstalled && isBuiltInAgent(readinessAgent);
-	const isUnusedBuiltIn = isInstalled && isUnusedBuiltInAgent(readinessAgent);
 	const availableMethods = plan?.methods.filter((method) => method.available) ?? [];
 	// The recommended method unless the user picked another, so an install
 	// that fails one way can be retried through another available method.
@@ -136,7 +133,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 	// a successful check.
 	const authTone: HarnessTone = input.authCheckFailed || readinessAgent?.authentication.freshness !== "fresh" || loginUnconfirmed || perplexityNotConnected ? "off"
 		: renewsOnRun || authStatus === "authorized" || authStatus === "not_applicable" ? "ok"
-		: authStatus === "unauthorized" && !isUnusedBuiltIn ? "error" : "off";
+		: authStatus === "unauthorized" ? "error" : "off";
 	const authSummary = renewsOnRun ? t("settings.harness.loggedIn")
 		: loginUnconfirmed ? t("settings.harness.loginUnconfirmed")
 		: perplexityNotConnected ? t("settings.harness.perplexityNotConnected")
@@ -157,7 +154,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 		: currentOperation === "update" ? t("settings.harness.updating")
 		: currentOperation === "install" ? t("settings.harness.installing") : t("settings.harness.working");
 	const rowError = actionError ?? authState?.error ?? (jobFailed ? npmInstallFailureSummary(job, t) ?? job?.error ?? t("settings.harness.installFailed") : undefined);
-	const listTone: HarnessTone = !isInstalled || isUnusedBuiltIn ? (rowError ? "error" : "off")
+	const listTone: HarnessTone = !isInstalled ? (rowError ? "error" : "off")
 		: rowError || needsLogin || perplexityNotConnected ? "error" : "ok";
 	const authProgress = rowAuthWorkflow?.phase === "verifying" ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.checkingLogout" : "settings.harness.checkingLogin")
 		: rowAuthWorkflow?.phase === "closing" ? t("settings.harness.authClosing")
@@ -175,7 +172,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 	const versionUnverified = Boolean(advisoryQuery?.isError || job?.status === "verifying" || (currentOperation === "update" && (busy || failed)));
 	const canRelogin = Boolean(authPlan?.available && authPlan.action !== "instructions" && (authStatus === "authorized" || authStatus === "configured"));
 	return {
-		agentId, plan, job, isInstalled, isBuiltIn, isUnusedBuiltIn, availableMethods, installMethod, methodId, maintenanceMethod, canUpdate, manualOnly, updateReason,
+		agentId, plan, job, isInstalled, availableMethods, installMethod, methodId, maintenanceMethod, canUpdate, manualOnly, updateReason,
 		advisoryQuery, advisory, updateUnknown, updateAvailable, currentVersion, busy, failed, jobFailed, currentOperation, readinessAgent,
 		authPlan, authState, authStatus, authSummary, authTone, renewsOnRun, loginUnconfirmed, perplexityNotConnected, unverifiedProvider, accountDescription, rowAuthWorkflow, authBusy, needsLogin, showSetup, isSetupAction, isDocumentationAction, canRelogin,
 		showUpdate, hasDiagnostics, installWarning, rowError, versionText, versionUnverified, updatedAt: input.updatedAt, progressLabel, installationPending, installNote, listTone, statusLabel,

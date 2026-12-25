@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package unrealagent
 
 import (
@@ -13,9 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/unreallabsai/unreal-agent/harness/session"
-	"github.com/unreallabsai/unreal-agent/harness/sessionstore"
-	"github.com/unreallabsai/unreal-agent/harness/sessionstore/localfile"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -100,75 +95,220 @@ func forkNativeSession(ctx context.Context, dataDir, sourceID, anchor string) (s
 	if !filepath.IsAbs(dataDir) || sourceID == "" {
 		return "", errors.Errorf("unreal agent fork requires an absolute data directory and source id")
 	}
-	store, err := localfile.New(nativeSessionDirectory(dataDir))
-	if err != nil {
-		return "", err
-	}
 	nativeTurn, err := nativeForkTurn(ctx, dataDir, sourceID, anchor)
 	if err != nil {
 		return "", errors.Errorf("read Unreal Agent fork source: %w", err)
 	}
 	id := uuid.NewString()
-	if _, err := store.Fork(ctx, session.ID(id), session.ID(sourceID), nativeTurn); err != nil {
+	encoded, err := forkedSession(ctx, dataDir, sourceID, id, nativeTurn)
+	if err != nil {
 		return "", errors.Errorf("fork Unreal Agent session: %w", err)
+	}
+	path := nativeSessionPath(dataDir, id)
+	temporary := path + ".tmp"
+	if err := os.WriteFile(temporary, encoded, 0o600); err != nil {
+		return "", errors.Errorf("write Unreal Agent fork: %w", err)
+	}
+	if err := os.Rename(temporary, path); err != nil {
+		_ = os.Remove(temporary)
+		return "", errors.Errorf("publish Unreal Agent fork: %w", err)
 	}
 	return id, nil
 }
 
-// Read only input/turn identifiers; the SDK validates and decodes the full log
-// once when writing the fork, including compaction and tool history.
-func nativeForkTurn(ctx context.Context, dataDir, sourceID, anchor string) (session.TurnID, error) {
-	if sourceID == "." || sourceID == ".." || strings.ContainsAny(sourceID, "/\\") {
-		return "", errors.New("invalid source session id")
+// nativeSessionFormat is the version of Unreal's session files AO can fork.
+const nativeSessionFormat = 2
+
+type nativeRecord struct {
+	Type string          `json:"type"`
+	Data json.RawMessage `json:"data"`
+}
+
+type nativeSessionHeader struct {
+	Version int
+	Session struct {
+		ID        string
+		CreatedAt time.Time
 	}
-	file, err := os.Open(filepath.Join(nativeSessionDirectory(dataDir), sourceID+".session.jsonl"))
+}
+
+type nativeFork struct {
+	ParentID       string
+	PreviousTurnID string
+}
+
+type nativeItem struct {
+	Sequence   int64
+	RecordedAt time.Time
+	Kind       string
+	Data       any
+}
+
+type nativeItemIDs struct {
+	Kind string
+	Data struct {
+		ID     string
+		Kind   string
+		TurnID string
+	}
+}
+
+// forkedSession rewrites sourceID's log the way Unreal's own Fork does: every
+// item through turn, without the operations, then a record naming the parent.
+// Unreal's programs have no command for it.
+func forkedSession(ctx context.Context, dataDir, sourceID, id, turn string) ([]byte, error) {
+	var items [][]byte
+	boundary := 0
+	err := readNativeRecords(ctx, dataDir, sourceID, func(record nativeRecord) (bool, error) {
+		switch record.Type {
+		case "session":
+			var header nativeSessionHeader
+			if err := json.Unmarshal(record.Data, &header); err != nil {
+				return false, err
+			}
+			if header.Version != nativeSessionFormat {
+				return false, errors.Errorf("%w: Unreal Agent session format %d cannot be forked", ports.ErrChatCapabilityUnavailable, header.Version)
+			}
+		case "item":
+			var stored struct{ Item json.RawMessage }
+			if err := json.Unmarshal(record.Data, &stored); err != nil {
+				return false, err
+			}
+			var ids nativeItemIDs
+			if err := json.Unmarshal(stored.Item, &ids); err != nil {
+				return false, err
+			}
+			if boundary > 0 && ids.Kind == "turn" {
+				return false, nil
+			}
+			line, err := nativeLine("item", map[string]json.RawMessage{"Item": stored.Item})
+			if err != nil {
+				return false, err
+			}
+			items = append(items, line)
+			if ids.Kind == "turn" && ids.Data.ID == turn || ids.Data.TurnID == turn {
+				boundary = len(items)
+			}
+		}
+		return true, nil
+	})
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	now := time.Now().UTC()
+	header := nativeSessionHeader{Version: nativeSessionFormat}
+	header.Session.ID, header.Session.CreatedAt = id, now
+	encoded, err := nativeLine("session", header)
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range items[:boundary] {
+		encoded = append(encoded, line...)
+	}
+	last, err := nativeLine("item", map[string]nativeItem{"Item": {
+		Sequence: int64(boundary) + 1, RecordedAt: now, Kind: "fork",
+		Data: nativeFork{ParentID: sourceID, PreviousTurnID: turn},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return append(encoded, last...), nil
+}
+
+func nativeLine(kind string, data any) ([]byte, error) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	line, err := json.Marshal(nativeRecord{Type: kind, Data: raw})
+	if err != nil {
+		return nil, err
+	}
+	return append(line, '\n'), nil
+}
+
+func nativeSessionPath(dataDir, id string) string {
+	return filepath.Join(nativeSessionDirectory(dataDir), id+".session.jsonl")
+}
+
+// readNativeRecords calls visit for each committed record until it returns
+// false. An unfinished last line is ignored, as Unreal does.
+func readNativeRecords(ctx context.Context, dataDir, id string, visit func(nativeRecord) (bool, error)) error {
+	if id == "." || id == ".." || strings.ContainsAny(id, "/\\") {
+		return errors.New("invalid source session id")
+	}
+	file, err := os.Open(nativeSessionPath(dataDir, id))
+	if err != nil {
+		return err
 	}
 	defer func() { _ = file.Close() }()
 	reader := bufio.NewReader(file)
-	// AO identifies a request by its external input ID. One request can span
-	// several native turns (tools or compaction); copy through its final turn.
-	var nativeTurn session.TurnID
-	found := anchor == ""
 	for {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return err
 		}
 		line, err := reader.ReadBytes('\n')
 		if errors.Is(err, io.EOF) {
-			break
-		} // Ignore uncommitted trailing records, as the SDK does.
+			return nil
+		}
 		if err != nil {
-			return "", err
+			return err
 		}
-		var record struct {
-			Type string
-			Data struct {
-				Item struct {
-					Kind sessionstore.ItemKind
-					Data struct {
-						ID   string
-						Kind string
-					}
-				}
-			}
-		}
+		var record nativeRecord
 		if err := json.Unmarshal(line, &record); err != nil {
-			return "", err
+			return err
 		}
-		item := record.Data.Item
+		if more, err := visit(record); err != nil || !more {
+			return err
+		}
+	}
+}
+
+func readNativeItems(ctx context.Context, dataDir, id string, visit func(nativeItemIDs) bool) error {
+	return readNativeRecords(ctx, dataDir, id, func(record nativeRecord) (bool, error) {
 		if record.Type != "item" {
-			continue
+			return true, nil
 		}
-		if item.Kind == sessionstore.ItemInput && item.Data.Kind == "external" && anchor != "" {
+		var stored struct{ Item nativeItemIDs }
+		if err := json.Unmarshal(record.Data, &stored); err != nil {
+			return false, err
+		}
+		return visit(stored.Item), nil
+	})
+}
+
+// nativeInputIDs returns the messages the session has already recorded.
+func nativeInputIDs(dataDir, id string) (map[string]struct{}, error) {
+	seen := make(map[string]struct{})
+	err := readNativeItems(context.Background(), dataDir, id, func(item nativeItemIDs) bool {
+		if item.Kind == "input" && item.Data.Kind == "external" {
+			seen[item.Data.ID] = struct{}{}
+		}
+		return true
+	})
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.Errorf("read Unreal Agent session: %w", err)
+	}
+	return seen, nil
+}
+
+func nativeForkTurn(ctx context.Context, dataDir, sourceID, anchor string) (string, error) {
+	// AO identifies a request by its external input ID. One request can span
+	// several native turns (tools or compaction); copy through its final turn.
+	nativeTurn, found := "", anchor == ""
+	err := readNativeItems(ctx, dataDir, sourceID, func(item nativeItemIDs) bool {
+		if item.Kind == "input" && item.Data.Kind == "external" && anchor != "" {
 			if found && item.Data.ID != anchor {
-				break
+				return false
 			}
 			found = item.Data.ID == anchor
-		} else if item.Kind == sessionstore.ItemTurn && found {
-			nativeTurn = session.TurnID(item.Data.ID)
+		} else if item.Kind == "turn" && found {
+			nativeTurn = item.Data.ID
 		}
+		return true
+	})
+	if err != nil {
+		return "", err
 	}
 	if !found || nativeTurn == "" {
 		return "", errors.Errorf("%w: Unreal Agent fork anchor is unavailable", ports.ErrChatCapabilityUnavailable)
@@ -186,8 +326,8 @@ func deleteNativeFork(ctx context.Context, dataDir, parentID, id string) error {
 	if _, err := uuid.Parse(id); err != nil {
 		return errors.Errorf("invalid Unreal Agent fork id: %w", err)
 	}
-	// The pinned SDK has no delete API. Only AO-registered child IDs reach here.
-	err := os.Remove(filepath.Join(nativeSessionDirectory(dataDir), id+".session.jsonl"))
+	// Unreal has no delete command. Only AO-registered child IDs reach here.
+	err := os.Remove(nativeSessionPath(dataDir, id))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

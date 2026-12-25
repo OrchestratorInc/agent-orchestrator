@@ -3,20 +3,19 @@ package unrealagent
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func TestAdapterIsBuiltInAndChatOnly(t *testing.T) {
-	plugin := &Plugin{executable: func() (string, error) { return "/Applications/AO.app/ao", nil }}
-	if got, err := plugin.ResolveBinary(context.Background()); err != nil || got != "/Applications/AO.app/ao" {
-		t.Fatalf("ResolveBinary() = (%q, %v)", got, err)
-	}
+func TestAdapterIsChatOnly(t *testing.T) {
+	plugin := New()
 	if _, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{}); err == nil {
 		t.Fatal("terminal launch unexpectedly succeeded")
 	}
@@ -26,16 +25,29 @@ func TestAdapterIsBuiltInAndChatOnly(t *testing.T) {
 	}
 }
 
-func TestResolveBinaryFollowsPlatformSupport(t *testing.T) {
-	for goos, supported := range map[string]bool{"darwin": true, "linux": true, "windows": false} {
-		plugin := &Plugin{executable: func() (string, error) { return "/ao", nil }, goos: goos}
-		_, err := plugin.ResolveBinary(context.Background())
-		if domain.HarnessUnreal.BuiltInOn(goos) != supported || (err == nil) != supported {
-			t.Fatalf("%s: built in = %v, err = %v", goos, domain.HarnessUnreal.BuiltInOn(goos), err)
-		}
-		if !supported && !errors.Is(err, ports.ErrAgentBinaryNotFound) {
-			t.Fatalf("%s: err = %v, want binary not found", goos, err)
-		}
+func TestResolveBinaryNeedsTheInstalledRunner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unreal Agent has no Windows build")
+	}
+	fixedPaths := runnerSpec.UnixPaths
+	runnerSpec.UnixPaths = nil
+	t.Cleanup(func() { runnerSpec.UnixPaths = fixedPaths })
+	dir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", dir)
+	plugin := New()
+	if got, err := plugin.ResolveBinary(context.Background()); !errors.Is(err, ports.ErrAgentBinaryNotFound) {
+		t.Fatalf("ResolveBinary() without the runner = (%q, %v), want not found", got, err)
+	}
+	runner := filepath.Join(dir, "unreal-agent-runner")
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := plugin.ResolveBinary(context.Background()); err != nil || got != runner {
+		t.Fatalf("ResolveBinary() = (%q, %v), want %q", got, err, runner)
+	}
+	if got, err := (&Plugin{goos: "windows"}).ResolveBinary(context.Background()); !errors.Is(err, ports.ErrAgentBinaryNotFound) {
+		t.Fatalf("ResolveBinary() on Windows = (%q, %v), want not found", got, err)
 	}
 }
 

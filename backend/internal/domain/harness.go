@@ -74,12 +74,6 @@ func (h AgentHarness) ChatOnly() bool {
 	return h == HarnessUnreal || h == HarnessDockerAgent
 }
 
-// BuiltInOn reports whether AO's build for goos contains h, so there is no
-// separate CLI to install.
-func (h AgentHarness) BuiltInOn(goos string) bool {
-	return h == HarnessUnreal && (goos == "darwin" || goos == "linux")
-}
-
 // IsKnown reports whether h is one of the supported harnesses.
 func (h AgentHarness) IsKnown() bool {
 	for _, k := range AllHarnesses {

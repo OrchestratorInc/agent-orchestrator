@@ -11,7 +11,7 @@ import (
 func newUnrealProviderCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:    "unreal-provider <config-file>",
-		Short:  "Run the embedded Unreal Agent provider (internal)",
+		Short:  "Run the Unreal Agent chat provider (internal)",
 		Hidden: true,
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 1 {

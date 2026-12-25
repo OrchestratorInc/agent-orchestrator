@@ -20,6 +20,10 @@ type authPlugin struct {
 	envStatus ports.AgentAuthStatus
 }
 
+func (authPlugin) ResolveBinary(context.Context) (string, error) {
+	return "/path/to/unreal-agent-runner", nil
+}
+
 func (plugin authPlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
 	return plugin.status, nil
 }
@@ -98,7 +102,7 @@ func TestReplayFailureTerminatesFreshHost(t *testing.T) {
 	}
 	cfg := providerConfig{
 		AOSessionID: "ao-session", ProviderConversationID: "provider-session",
-		DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+		DataDir: t.TempDir(), WorkspacePath: t.TempDir(), RunnerPath: "/path/to/unreal-agent-runner",
 	}
 
 	_, err := driver.connect(t.Context(), cfg, nil, nil, "scope")

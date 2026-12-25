@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -22,6 +21,7 @@ import (
 )
 
 type plugin interface {
+	ResolveBinary(context.Context) (string, error)
 	AuthStatus(context.Context) (ports.AgentAuthStatus, error)
 }
 
@@ -31,7 +31,7 @@ type environmentAuthPlugin interface {
 
 type connectHostFunc func(context.Context, persistenthost.Config) (*persistenthost.Transport, error)
 
-// Driver embeds Unreal Agent as a persistent AO Chat provider.
+// Driver runs the installed Unreal Agent as a persistent AO Chat provider.
 type Driver struct {
 	plugin       plugin
 	log          *slog.Logger
@@ -40,7 +40,7 @@ type Driver struct {
 	shutdownHost func(context.Context, string, string) error
 }
 
-// New creates the built-in Unreal Agent Chat adapter.
+// New creates the Unreal Agent Chat adapter.
 func New(plugin plugin, log *slog.Logger) *Driver {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -67,16 +67,16 @@ func capabilities() ports.ChatCapabilities {
 	}
 }
 
-// Probe verifies platform support, the embedded executable, and provider auth.
+// Probe verifies the installed runner and provider auth.
 func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !domain.HarnessUnreal.BuiltInOn(runtime.GOOS) {
-		return nil, errors.Errorf("%w: Unreal Agent supports macOS and Linux", ports.ErrChatDriverUnavailable)
-	}
 	if d.plugin == nil {
 		return nil, errors.Errorf("%w: Unreal Agent plugin is unavailable", ports.ErrChatDriverUnavailable)
+	}
+	if _, err := d.plugin.ResolveBinary(ctx); err != nil {
+		return nil, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 	}
 	if _, err := d.executable(); err != nil {
 		return nil, errors.Errorf("%w: locate Orchestrator executable: %w", ports.ErrChatDriverUnavailable, err)
@@ -216,6 +216,11 @@ func (d *Driver) connect(
 			if err != nil {
 				return persistenthost.PreparedProvider{}, errors.Errorf("locate Orchestrator executable: %w", err)
 			}
+			runner, err := d.plugin.ResolveBinary(prepareCtx)
+			if err != nil {
+				return persistenthost.PreparedProvider{}, err
+			}
+			cfg.RunnerPath = runner
 			configPath, err := writeProviderConfig(cfg)
 			if err != nil {
 				return persistenthost.PreparedProvider{}, err

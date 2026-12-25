@@ -126,7 +126,7 @@ func New(drivers ...ports.ChatDriver) *Registry {
 // Hermes, and GitHub Copilot expose ACP themselves, so AO launches the exact
 // executable resolved by each existing agent plugin. No path scrapes terminal output or
 // packages a second provider CLI.
-// Unreal Agent is compiled into AO and runs behind the same detached host seam.
+// Unreal Agent's runner works one turn at a time behind the same detached host seam.
 //
 // Every other harness stays TUI-only until the same is true of it. The driver
 // reuses the harness's existing agent plugin for binary resolution and auth, so

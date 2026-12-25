@@ -74,7 +74,7 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   like Pi are admitted only in bypass-permissions because headless modes
   cannot ask for approval; Amp and Perplexity are also admitted in auto, where
   they already run commands without asking), and
-  the built-in Unreal Agent library. Unreal Agent Chat runs on macOS and Linux
+  Unreal Agent through its headless runner. Unreal Agent Chat runs on macOS and Linux
   behind AO's detached provider host, persists its native session plus an
   acknowledged AO event journal, and currently requires an explicit
   bypass-permissions session because the upstream harness has no interactive
@@ -89,8 +89,7 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   approval modes, so AO admits Pi Chat only after the user explicitly chooses the
   per-session bypass-permissions fallback. The binding reuses the existing Pi config environment and auth
   probe and is never downloaded by AO. AO reuses each harness's existing
-  binary/auth/environment resolution and does not bundle provider CLIs; Unreal
-  Agent is the library-backed exception. Cursor has both Chat and TUI adapters; cross-interface history handoff is a separate capability and must not be inferred from Chat registration.
+  binary/auth/environment resolution and does not bundle provider CLIs. Cursor has both Chat and TUI adapters; cross-interface history handoff is a separate capability and must not be inferred from Chat registration.
   Per-binding launch shapes, permission mappings, standing-instruction handling,
   and the headless bridge are in
   [docs/harnesses/acp-bindings.md](harnesses/acp-bindings.md).

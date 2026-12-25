@@ -34,7 +34,7 @@ Coding agents start at [AGENTS.md](../AGENTS.md): repo map, checks and hard rule
 | [../frontend/docs/desktop-release.md](../frontend/docs/desktop-release.md) | Desktop build, signing and release. |
 | [harnesses/acp-bindings.md](harnesses/acp-bindings.md) | Every ACP Chat binding: launch shape, permission mapping and limits. |
 | [gemini-cli.md](gemini-cli.md)                         | Gemini CLI setup, permission mapping, and current limits. |
-| [harnesses/unreal-agent.md](harnesses/unreal-agent.md) | Built-in Unreal Agent Chat setup, provider environment, persistence, and current limits.                              |
+| [harnesses/unreal-agent.md](harnesses/unreal-agent.md) | Unreal Agent installation, Chat setup, provider environment, persistence, and current limits.                              |
 | [harnesses/mimo-code.md](harnesses/mimo-code.md)       | MiMo Code TUI setup, permissions, activity hooks, exact restore, and current limits.                                 |
 | [harnesses/deepseek-harness.md](harnesses/deepseek-harness.md) | DeepSeek Harness Chat over ACP, headless task mode, credentials, and current limits.                        |
 | [harnesses/command-code.md](harnesses/command-code.md)   | Command Code TUI setup, activity hooks, Chat over `cmd acp`, exact restore, and current limits.                 |

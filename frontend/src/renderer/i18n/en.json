@@ -2711,8 +2711,6 @@
 	"settings.harness.updateAllSkipped": "{{agent}} ({{count}})",
 	"settings.harness.installGuide": "Open installation guide",
 	"settings.harness.installed": "Installed",
-	"settings.harness.builtIn": "Built in",
-	"settings.harness.orchestratorVersion": "Orchestrator version",
 	"settings.harness.configured": "Configured",
 	"settings.harness.installationUnknown": "Installation status unknown",
 	"settings.harness.installing": "Installing…",

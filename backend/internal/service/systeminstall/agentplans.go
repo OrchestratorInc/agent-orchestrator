@@ -11,7 +11,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -269,11 +268,12 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 			agentDocumentationURLs[target],
 		)}
 	case TargetUnreal:
-		reason := "Unreal Agent is built into Orchestrator; update Orchestrator to update the harness."
-		if !domain.HarnessUnreal.BuiltInOn(s.goos) {
-			reason = "Unreal Agent is available only in Orchestrator for macOS and Linux."
+		if s.goos == "darwin" || s.goos == "linux" {
+			manual := manualPlan(target, "Install the official Unreal Agent release and put unreal-agent-runner on PATH.", agentDocumentationURLs[target])
+			plans = []Plan{s.planBrewCask(target, "unreallabsai/tap/unreal-agent"), manual}
+		} else {
+			plans = []Plan{manualPlan(target, "Unreal Agent supports macOS and Linux only.", agentDocumentationURLs[target])}
 		}
-		plans = []Plan{{Target: target, Unsupported: true, Method: "manual", Reason: reason}}
 	case TargetMiniMaxCode:
 		// The official installers install npm latest into ~/.minimax-code
 		// (%USERPROFILE%\.minimax-code on Windows) with a private Node runtime

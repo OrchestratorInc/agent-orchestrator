@@ -3874,8 +3874,6 @@
 	"settings.harness.installFailure.permissionDenied": "npm wurde der Schreibzugriff auf eine Datei verweigert. Die Diagnose zeigt den Pfad. Versuche es danach erneut.",
 	"settings.harness.installGuide": "Installationsanleitung öffnen",
 	"settings.harness.installed": "Installed",
-	"settings.harness.builtIn": "Integriert",
-	"settings.harness.orchestratorVersion": "Orchestrator-Version",
 	"settings.harness.configured": "Konfiguriert",
 	"settings.harness.installationUnknown": "Installationsstatus unbekannt",
 	"settings.harness.installing": "Installing…",

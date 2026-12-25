@@ -135,7 +135,6 @@ func (t *chatLimitTelemetry) report(ctx context.Context, id domain.SessionID, na
 	})
 }
 
-// Unreal Agent is built in, so it is always present and left out.
 func (t *chatLimitTelemetry) otherAgentsReady(ctx context.Context, limited domain.AgentHarness) ([]string, bool) {
 	if t.readiness == nil {
 		return nil, false
@@ -146,7 +145,7 @@ func (t *chatLimitTelemetry) otherAgentsReady(ctx context.Context, limited domai
 	}
 	ready := []string{}
 	for _, agent := range readiness.Agents {
-		if agent.ID == string(limited) || agent.ID == string(domain.HarnessUnreal) ||
+		if agent.ID == string(limited) ||
 			agent.Installation.State != domain.AgentInstallationInstalled ||
 			agent.Authentication.State == domain.AgentAuthenticationUnauthorized {
 			continue

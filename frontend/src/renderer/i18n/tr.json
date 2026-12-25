@@ -2625,8 +2625,6 @@
 	"settings.harness.updateAllSkipped": "{{agent}} ({{count}})",
 	"settings.harness.installGuide": "Yükleme kılavuzunu aç",
 	"settings.harness.installed": "Kurulu",
-	"settings.harness.builtIn": "Yerleşik",
-	"settings.harness.orchestratorVersion": "Orchestrator sürümü",
 	"settings.harness.configured": "Yapılandırıldı",
 	"settings.harness.installationUnknown": "Kurulum durumu bilinmiyor",
 	"settings.harness.installing": "Kuruluyor…",
