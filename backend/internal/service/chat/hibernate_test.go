@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -306,6 +308,33 @@ func TestKillDoesNotWaitForProviderSend(t *testing.T) {
 	<-sent
 	if err != nil {
 		t.Fatalf("Kill waited for the provider call: %v", err)
+	}
+}
+
+func TestHoldSendsDeliversOnceControllerStarts(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st),
+		Drivers: fakeRegistry{driver: fakeDriver{conv: newFakeConversation()}},
+		Log:     slog.New(slog.DiscardHandler), NewID: uuid.NewString})
+	t.Cleanup(func() { _ = svc.Stop(ctx, testSession) })
+	release := svc.HoldSends(testSession)
+	sent := make(chan error, 1)
+	go func() {
+		_, err := svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "early", ClientMessageID: "early-send"})
+		sent <- err
+	}()
+	select {
+	case err := <-sent:
+		t.Fatalf("held message returned early: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := <-sent; err != nil {
+		t.Fatalf("held message: %v", err)
 	}
 }
 
@@ -2274,6 +2303,34 @@ func TestStaleEndpointRefreshPreservesQueueHoldAfterFailure(t *testing.T) {
 			t.Fatalf("stale provider received %d SendTurn calls, want 0", staleConv.sendCallCount())
 		}
 	}
+
+	t.Run("send_now_is_accepted_while_the_refresh_runs", func(t *testing.T) {
+		ctx := context.Background()
+		h, staleConv, freshConv, wakeCalls := setup(t, false, nil)
+		staleCtrl := h.ctrl
+		staleConv.needsRefresh.Store(false)
+		staleConv.emit(ports.ChatEvent{
+			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+			TurnState: domain.TurnStateFailed, Err: errors.New("provider unavailable"),
+		})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return turnStateByText(t, s)["first turn"] == domain.TurnStateFailed
+		})
+		next, err := h.st.NextQueuedTurn(ctx, "conv-stale-hold")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		staleConv.needsRefresh.Store(true)
+		if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, next.TurnID); err != nil {
+			t.Fatalf("PromoteQueuedTurn: %v", err)
+		}
+		awaitRefreshed(t, h, staleCtrl, staleConv, wakeCalls)
+		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(freshConv.sentTexts()) > 0 })
+		if got := freshConv.sentTexts(); len(got) != 1 || got[0] != "queued follow-up" {
+			t.Fatalf("refreshed agent received %q, want the message once", got)
+		}
+	})
 
 	t.Run("failure_holds_queue_across_refresh_until_retry", func(t *testing.T) {
 		ctx := context.Background()

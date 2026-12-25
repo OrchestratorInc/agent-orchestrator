@@ -8,6 +8,7 @@
 // (a short message, more under "Show more") or a digest (a few lines it held
 // back). The chat shows the user's own turns whole, and of each wake turn only
 // that message. A reply marked for the digest never shows.
+import { botReplyOf } from "./botMentions";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
 import type { ControllerState, ConversationActivity, ConversationItem, ConversationTurn } from "./types";
@@ -39,8 +40,9 @@ export function orchestratorMessageOf(item: ConversationItem): OrchestratorMessa
 	return { kind: record.kind === "digest" ? "digest" : "tell", text: headline, ...(detail ? { detail } : {}), items };
 }
 
+/** What was recorded in the chat for the user: a tell, a digest or a mentioned orchestrator's answer. */
 export function isOrchestratorMessage(item: ConversationItem): boolean {
-	return orchestratorMessageOf(item) !== undefined;
+	return orchestratorMessageOf(item) !== undefined || botReplyOf(item) !== undefined;
 }
 
 /** Where a chat became an orchestrator's ("v2") or went back to a project's ("v1"). */
@@ -61,9 +63,9 @@ export function isGreetingNote(item: ConversationItem): boolean {
 	return item.kind === "message" && item.role === "user" && item.origin !== "human" && Boolean(item.clientMessageId?.startsWith("orchestrator-greeting:"));
 }
 
-/** Nothing has been said in the chat yet beyond the note that asks for its hello. */
+/** Nothing has been said or asked in the chat yet beyond the note that asks for its hello. */
 export function onlyGreetingNote(items: readonly ConversationItem[]): boolean {
-	return items.every((item) => item.kind !== "message" || isGreetingNote(item));
+	return items.every((item) => item.kind === "message" ? isGreetingNote(item) : item.activityKind !== "user_input" && item.activityKind !== "approval");
 }
 
 /** An empty chat whose orchestrator is still on its way: its agent is starting, or its hello is being written. */
@@ -109,6 +111,19 @@ export function orchestratorEras(items: readonly ConversationItem[], tailV2: boo
 		if (mark) v2 = mark === "v2";
 		return v2;
 	});
+}
+
+/** The items where a turn crosses a V1/V2 line, so its rows on each side draw in their own version. */
+export function orchestratorEraSeams(items: readonly ConversationItem[], eras: readonly boolean[]): Set<string> {
+	const seams = new Set<string>();
+	const last = new Map<string, boolean>();
+	items.forEach((item, index) => {
+		if (!item.turnId) return;
+		const before = last.get(item.turnId);
+		if (before !== undefined && before !== eras[index]) seams.add(item.id);
+		last.set(item.turnId, eras[index]!);
+	});
+	return seams;
 }
 
 /** The turn failed on the user's account (a usage limit, a sign-in): the user has to see it. */
@@ -206,6 +221,17 @@ export function saidInOrchestratorChat(item: ConversationItem): boolean {
 	if (item.activityKind === "ao_action") return item.detail?.routine !== true;
 	if (item.activityKind === "plan") return false;
 	return item.detail?.event !== undefined && !compactionUnderWay(item);
+}
+
+export type StartedWorker = { sessionId: string; projectId?: string; name?: string; harness?: string };
+
+/** The worker a recorded spawn started, for its card; a subagent and a routine's hidden worker have none. */
+export function startedWorkerOf(item: ConversationItem): StartedWorker | undefined {
+	if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.status !== "completed") return undefined;
+	const { action, targetSessionId, subagent, routine, displayName, harness } = (item.detail ?? {}) as Record<string, unknown>;
+	const sessionId = text(targetSessionId);
+	if (action !== "session.spawned" || !sessionId || subagent === true || routine === true) return undefined;
+	return { sessionId, name: text(displayName) || undefined, harness: text(harness) || undefined };
 }
 
 function compactionUnderWay(item: ConversationItem): boolean {

@@ -41,7 +41,7 @@ func (s *configSpawner) ResumeAutomationAgent(context.Context, domain.SessionID,
 	return nil
 }
 
-func (s *configSpawner) SendAutomationPrompt(context.Context, domain.SessionID, string, string, string) error {
+func (s *configSpawner) SendAutomationPrompt(context.Context, domain.SessionID, string, string, string, string) error {
 	return nil
 }
 

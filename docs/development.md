@@ -17,10 +17,6 @@ Additional runtime dependencies for the daemon:
 - **A running agent CLI** (Claude Code, Codex, Aider, etc.). See [the installation
   guide](https://docs.orchestrator.inc/installation).
 
-For source terminal runs on macOS, install/configure tmux; packaged builds
-bundle it. New macOS/Linux sessions use detached native PTY hosts, while old
-handles and host-start fallback use tmux. `ao doctor` still checks tmux on both.
-
 ## Project layout
 
 ```text
@@ -203,12 +199,16 @@ terminal.
 cd frontend
 npm run web:capture -- --route /projects/ao-demo --out /tmp/board.png   # Headless screenshot (default for UI captures)
 npm run web:capture -- --route /projects/ao-demo --gif /tmp/flow.gif --click 'text=Resolve reviewer feedback' --pause 800
+npm run web:capture -- --sample v2 --out /tmp/bot.png   # Orchestrator V2 bot chat at /orchestrators/web-app
 npm run web:preview    # Interactive web preview on a free port (Rosé Pine dark + sample bridge)
+npm run web:preview -- --stop   # Stop this worktree's preview server and captures
 npm run dev:web        # Bare Vite renderer dev server (no preview bridge)
 npm run dev            # Full Electron dev app + daemon (only when Electron/native/daemon behavior is needed)
 ```
 
 `web:capture` and `web:preview` strip inherited `AO_*` env vars, pick a free loopback port, disable macOS translucency so headless screenshots have a solid background, apply the Rosé Pine dark theme at a fixed `1440x900` viewport, and answer read-only `/api/v1/*` routes from in-memory fixtures (refusing mutating requests with `405`). Pass `--daemon http://127.0.0.1:<port>` to load a frozen, read-only `GET` snapshot from an isolated dev daemon (port `3001` and non-loopback hosts are refused so real user data is never touched). Use `web:capture --url http://127.0.0.1:<port>` to reuse a running `web:preview` server across captures.
+
+Each run records its PID and port in `frontend/.web-preview/` (gitignored). A second `web:preview` in the same worktree reuses the running server, and fails with a hint if you asked for a different port, `--daemon`, `--sample`, theme or style. `npm run web:preview -- --stop` (or `npm run web:capture -- --stop`) stops only the server and captures recorded for this worktree: it checks that each PID is still Node running this worktree's `frontend/scripts/web-capture.mjs` before signalling it, and deletes records whose process is gone. On Windows it cannot read another process's working directory, so it leaves recorded previews running and exits 1; stop those with Ctrl+C in their terminal. Never stop a preview with `pkill`, `killall` or `kill` by name or port; other worktrees run the same command.
 
 Bare `dev:web` answers `/api` and `/mux` with a 502 instead of reaching a daemon.
 `AO_DEV_API_TARGET` forwards them to one, for example
@@ -218,8 +218,19 @@ the browser renderer use that daemon: its same-origin requests carry
 tools that call the dev server's `/api` without browser headers (scripts,
 Node `fetch`) get through, and they reach that daemon's data, so use a dev or
 isolated daemon. To test Electron main/preload/IPC, native window chrome,
-`WebContentsView` browser composition, live PTY/tmux terminals, or mutating
+`WebContentsView` browser composition, live PTY terminals, or mutating
 daemon flows, launch the desktop app (see `.agents/skills/ao-desktop-dev/SKILL.md`).
+
+`--sample v2` (for `web:capture` or `web:preview`) switches the sample data to
+Orchestrator V2: two bots, Atlas (`/orchestrators/web-app`) and Nova
+(`/orchestrators/docs-site`), with one Atlas worker in each worker-card state,
+unread and time rows, and a bot chat with a live working turn. It clears a
+stored legacy-sidebar setting, even in `web:preview`, so the V2 sidebar always
+shows. The workspaces
+live in `frontend/src/renderer/lib/mock-data.ts` (`mockV2Workspaces`) and the
+chats in `frontend/scripts/web-preview-bridge.mjs`. It cannot be combined with
+`--daemon` or `--url`; to capture against a running V2 preview, start
+`web:preview -- --sample v2` and pass `--route` with `--url`.
 
 ### Build
 
