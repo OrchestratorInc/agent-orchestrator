@@ -910,6 +910,8 @@ func TestOnlyAConnectorOnThisComputerSignsInAtALocalAddress(t *testing.T) {
 		{"[::ffff:127.0.0.1]:8080", false, false},
 		{"0.0.0.0:8080", false, false},
 		{"[::]:8080", false, false},
+		{"[::%lo]:8080", false, false},
+		{"[::1%lo]:8080", false, false},
 		{"169.254.169.254:80", false, false},
 		{"[fe80::1]:443", false, false},
 		{"224.0.0.1:443", false, false},

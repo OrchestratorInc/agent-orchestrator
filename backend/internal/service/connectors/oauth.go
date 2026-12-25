@@ -606,7 +606,7 @@ func signInAddressAllowed(address string, onThisComputer bool, daemon *url.URL) 
 	if err != nil {
 		return err
 	}
-	ip := target.Addr().Unmap()
+	ip := target.Addr().Unmap().WithZone("")
 	if !ip.IsLoopback() && !ip.IsUnspecified() && !ip.IsLinkLocalUnicast() && !ip.IsMulticast() {
 		return nil
 	}
