@@ -91,7 +91,12 @@ func (w *Workspace) checkSubmodules(ctx context.Context, path string) error {
 		if len(status) > 0 {
 			return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
 		}
-		for _, tip := range []string{"HEAD", staged} {
+		tips := []string{"HEAD"}
+		// A staged commit that the submodule does not have was not made here.
+		if _, err := w.run(ctx, w.binary, "-C", dir, "cat-file", "-e", staged+"^{commit}"); err == nil {
+			tips = append(tips, staged)
+		}
+		for _, tip := range tips {
 			unpushed, err := w.run(ctx, w.binary, "-C", dir, "rev-list", "--max-count=1", tip, "--not", "--remotes")
 			if err != nil || (len(unpushed) > 0 && !bytes.Contains(fetched, bytes.TrimSpace(unpushed))) {
 				return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)

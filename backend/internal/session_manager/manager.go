@@ -8135,6 +8135,8 @@ func cleanupRefusalFor(err error) cleanupRefusal {
 		return cleanupRefusal{domain.CleanupSkipScriptFailed, step.Error()}
 	case errors.Is(err, ErrCleanupScript):
 		return cleanupRefusal{domain.CleanupSkipScriptFailed, "workspace cleanup script failed"}
+	case errors.Is(err, ports.ErrTransferSubmodule):
+		return cleanupRefusal{domain.CleanupSkipDirty, "a submodule has work that is not pushed"}
 	case errors.Is(err, ports.ErrWorkspaceDirty):
 		return refusedDirty
 	case errors.Is(err, ports.ErrWorkspaceDeferred):
