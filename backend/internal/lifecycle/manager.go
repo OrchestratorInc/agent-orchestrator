@@ -140,7 +140,7 @@ type projectConfigLoader interface {
 }
 
 type sessionTerminator interface {
-	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+	KillMerged(ctx context.Context, id domain.SessionID, launchID string) (bool, error)
 	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 }
 
@@ -551,6 +551,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 			next := cur
 			next.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: timeOr(f.ObservedAt, now)}
 			delete(m.flights, id)
+			terminationLaunch = currentLaunch
 			exitedWithMergePolicy = canAutoArchiveOnPRMerge(cur) && m.completionTerminator != nil
 			return next, true
 		}
@@ -575,7 +576,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 	}
 	if exitedWithMergePolicy {
 		if done, err := m.sessionComplete(ctx, id); err != nil || done {
-			m.scheduleDeferredMerge(ctx, id)
+			m.scheduleDeferredMerge(ctx, id, terminationLaunch)
 		}
 	}
 	if !shouldTerminate {
@@ -1329,7 +1330,7 @@ retryProjection:
 	m.resolveNotifications(ctx, resolutions...)
 	if quiescedWithMergePolicy {
 		if done, err := m.sessionComplete(ctx, id); err != nil || done {
-			m.scheduleDeferredMerge(ctx, id)
+			m.scheduleDeferredMerge(ctx, id, next.Metadata.RuntimeLaunchID)
 		}
 	}
 	return nil
@@ -1350,15 +1351,15 @@ func (m *Manager) recordReply(ctx context.Context, id domain.SessionID, at time.
 	}
 }
 
-func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID) {
+func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID, launchID string) {
 	m.deferredWG.Add(1)
-	go m.terminateDeferredMerge(context.WithoutCancel(ctx), id)
+	go m.terminateDeferredMerge(context.WithoutCancel(ctx), id, launchID)
 }
 
-func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.SessionID) (admitted, retry bool, err error) {
+func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.SessionID, launchID string) (admitted, retry bool, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if ready, retry, err := m.mergeTeardownReady(ctx, id); !ready {
+	if ready, retry, err := m.mergeTeardownReady(ctx, id, launchID); !ready {
 		return false, retry, err
 	}
 	if m.teardownAdmitted == nil {
@@ -1387,7 +1388,7 @@ func (m *Manager) HoldMergeArchive(id domain.SessionID) func() {
 }
 
 // mergeTeardownReady decides from stored facts alone; the caller holds m.mu.
-func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID) (ready, retry bool, err error) {
+func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID, launchID string) (ready, retry bool, err error) {
 	if m.teardownAdmitted[id] || m.desktopMerges[id] > 0 {
 		return false, false, nil
 	}
@@ -1395,7 +1396,7 @@ func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID) (
 	if err != nil {
 		return false, true, err
 	}
-	if !ok || rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {
+	if !ok || rec.Metadata.RuntimeLaunchID != launchID || rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {
 		return false, false, nil
 	}
 	// Some agents report a finished turn as waiting_input; an unanswered prompt tells the two apart.
@@ -1452,10 +1453,10 @@ func (m *Manager) inUseSinceMerge(ctx context.Context, rec domain.SessionRecord)
 	return true, nil
 }
 
-func (m *Manager) archiveMerged(ctx context.Context, id domain.SessionID) (retry bool, err error) {
+func (m *Manager) archiveMerged(ctx context.Context, id domain.SessionID, launchID string) (retry bool, err error) {
 	m.mu.Lock()
 	terminator := m.completionTerminator
-	ready, retry, err := m.mergeTeardownReady(ctx, id)
+	ready, retry, err := m.mergeTeardownReady(ctx, id, launchID)
 	m.mu.Unlock()
 	if !ready {
 		return retry, err
@@ -1463,7 +1464,7 @@ func (m *Manager) archiveMerged(ctx context.Context, id domain.SessionID) (retry
 	if terminator != nil && terminator.HoldsArchive(ctx, id) {
 		return true, nil
 	}
-	if admitted, retry, err := m.admitDeferredMergeTeardown(ctx, id); !admitted {
+	if admitted, retry, err := m.admitDeferredMergeTeardown(ctx, id, launchID); !admitted {
 		return retry, err
 	}
 	defer func() {
@@ -1471,14 +1472,14 @@ func (m *Manager) archiveMerged(ctx context.Context, id domain.SessionID) (retry
 		delete(m.teardownAdmitted, id)
 		m.mu.Unlock()
 	}()
-	return false, m.terminateCompletedSession(ctx, id)
+	return false, m.terminateCompletedSession(ctx, id, launchID)
 }
 
-func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionID) {
+func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionID, launchID string) {
 	defer m.deferredWG.Done()
 	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	retry, err := m.archiveMerged(checkCtx, id)
+	retry, err := m.archiveMerged(checkCtx, id, launchID)
 	if retry {
 		delay := m.deferredRetryDelay
 		if delay <= 0 {
@@ -1491,7 +1492,7 @@ func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionI
 			return
 		case <-timer.C:
 		}
-		_, err = m.archiveMerged(checkCtx, id)
+		_, err = m.archiveMerged(checkCtx, id, launchID)
 	}
 	if err != nil {
 		slog.Default().Warn("lifecycle: deferred merge teardown failed", "session", id, "err", err)

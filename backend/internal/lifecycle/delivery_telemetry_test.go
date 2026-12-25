@@ -132,7 +132,7 @@ type terminateThenFail struct {
 
 func (terminateThenFail) HoldsArchive(context.Context, domain.SessionID) bool { return false }
 
-func (k terminateThenFail) Kill(_ context.Context, id domain.SessionID) (bool, error) {
+func (k terminateThenFail) KillMerged(_ context.Context, id domain.SessionID, _ string) (bool, error) {
 	if k.terminate {
 		rec := k.st.sessions[id]
 		rec.IsTerminated = true
@@ -149,7 +149,7 @@ func TestMergeTeardownReportsEndWhenCleanupFailsAfterTermination(t *testing.T) {
 		st.sessions["mer-1"] = rec
 		m.SetCompletionTerminator(terminateThenFail{st: st, terminate: terminate})
 
-		if err := m.terminateCompletedSession(ctx, "mer-1"); err == nil {
+		if err := m.terminateCompletedSession(ctx, "mer-1", ""); err == nil {
 			t.Fatal("teardown error was swallowed")
 		}
 		ended := endedEvents(sink)
@@ -163,7 +163,7 @@ func TestMergeTeardownReportsEndWhenCleanupFailsAfterTermination(t *testing.T) {
 			t.Fatalf("ended = %#v, want one pr_opened outcome", ended)
 		}
 		// The poller retries a failed teardown; the end is reported only once.
-		_ = m.terminateCompletedSession(ctx, "mer-1")
+		_ = m.terminateCompletedSession(ctx, "mer-1", "")
 		if got := len(endedEvents(sink)); got != 1 {
 			t.Fatalf("ended events after retry = %d, want 1", got)
 		}

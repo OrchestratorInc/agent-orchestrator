@@ -4065,14 +4065,19 @@ type KillResult struct {
 
 // Kill waits for workspace retirement for internal callers that depend on it.
 func (m *Manager) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
-	result, err := m.kill(ctx, id, cleanupNow)
+	result, err := m.kill(ctx, id, cleanupNow, nil)
+	return result.Freed, err
+}
+
+func (m *Manager) KillMerged(ctx context.Context, id domain.SessionID, launchID string) (bool, error) {
+	result, err := m.kill(ctx, id, cleanupNow, &launchID)
 	return result.Freed, err
 }
 
 // RequestKill stops the agent and persists terminal intent before returning.
 // Configured cleanup commands use the daemon's existing background workers.
 func (m *Manager) RequestKill(ctx context.Context, id domain.SessionID) (KillResult, error) {
-	return m.kill(ctx, id, cleanupInBackground)
+	return m.kill(ctx, id, cleanupInBackground, nil)
 }
 
 // stopSessionController tears down a session's one controller for a kill,
@@ -4108,7 +4113,7 @@ const (
 	keepWorkspace
 )
 
-func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCleanup) (KillResult, error) {
+func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCleanup, expectedLaunch *string) (KillResult, error) {
 	// Teardown deliberately stops riding the caller's context. Kill runs a
 	// sequence (stop the agent, tear the controller down, mark the row
 	// terminated, drop the worktree) where being cancelled partway leaves a session
@@ -4124,8 +4129,10 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	}
 	ctx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), budget)
 	defer cancelTeardown()
-	if err := m.cancelAsyncChatSpawn(ctx, id); err != nil {
-		return KillResult{}, errors.Errorf("kill %s: cancel provisioning: %w", id, err)
+	if expectedLaunch == nil {
+		if err := m.cancelAsyncChatSpawn(ctx, id); err != nil {
+			return KillResult{}, errors.Errorf("kill %s: cancel provisioning: %w", id, err)
+		}
 	}
 
 	if err := m.beginKillOperation(ctx, id); err != nil {
@@ -4150,8 +4157,8 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	if err != nil {
 		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
 	}
-	if !ok {
-		return KillResult{}, nil // already gone: benign race
+	if !ok || (expectedLaunch != nil && rec.Metadata.RuntimeLaunchID != *expectedLaunch) {
+		return KillResult{}, nil
 	}
 	if err := m.EndSubagents(ctx, id); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: end subagents: %w", id, err)

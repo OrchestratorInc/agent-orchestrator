@@ -4731,6 +4731,18 @@ func TestSpawn_WorkspaceProjectRollsBackWhenWorktreeRowsFail(t *testing.T) {
 	}
 }
 
+func TestKillMergedPreservesReplacementLaunch(t *testing.T) {
+	m, st, rt, ws := newManager()
+	rec := mkLive("mer-1")
+	rec.Metadata.RuntimeLaunchID = "replacement"
+	st.sessions[rec.ID] = rec
+
+	freed, err := m.KillMerged(ctx, rec.ID, "original")
+	if err != nil || freed || rt.destroyed != 0 || ws.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
+		t.Fatalf("stale merge teardown: freed=%v runtime=%d workspace=%d err=%v", freed, rt.destroyed, ws.destroyed, err)
+	}
+}
+
 func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {
 	m, st, rt, ws := newManager()
 	preview := &fakePreviewLifecycle{}
