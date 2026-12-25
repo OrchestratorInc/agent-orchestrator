@@ -839,6 +839,13 @@ async function completeCloudSignIn(
   dataDir: string,
 ): Promise<CompletedCloudSignIn> {
   if (!workos) throw new Error("WorkOS is not configured.");
+  if (code === null && callbackState === null) {
+    // The return page drops its query, so reloading its tab opens the bare link.
+    const { session, pkce } = await withAuthMutation(dataDir, () => readAuthStore(dataDir));
+    if (session && !isLocalSession(session) && !pkce) {
+      return { account: publicAccount(session), exchanged: false, pendingKept: false };
+    }
+  }
   if (!code || !callbackState) throw new Error("WorkOS callback is incomplete.");
 
   const callbackDigest = createHash("sha256")
