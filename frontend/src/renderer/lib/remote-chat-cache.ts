@@ -1,4 +1,5 @@
 import type { InfiniteData, QueryClient, QueryKey } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 import type { ConversationSnapshot } from "../types/conversation";
 
 // What a remote host showed last: its project and session lists and the live page
@@ -12,7 +13,31 @@ const STORE = "pages";
 const MAX_CHATS = 50;
 const WRITE_DELAY_MS = 1_000;
 
-type Entry = { key: string; hostId: string; queryKey: QueryKey; savedAt: number; data: unknown };
+type Entry = { key: string; hostId: string; queryKey: QueryKey; savedAt: number; answeredAt?: number; data: unknown };
+
+// When each host last answered a read of its project or session list. Local writes to those lists (an optimistic
+// change or its rollback) also move a query's dataUpdatedAt, so it cannot say when the host answered.
+const answeredAt = new Map<string, number>();
+const answerListeners = new Set<() => void>();
+
+export function noteRemoteHostAnswered(hostId: string, at = Date.now()): void {
+	if ((answeredAt.get(hostId) ?? 0) >= at) return;
+	answeredAt.set(hostId, at);
+	for (const listener of answerListeners) listener();
+}
+
+function forgetRemoteHostAnswer(hostId: string): void {
+	if (answeredAt.delete(hostId)) for (const listener of answerListeners) listener();
+}
+
+function subscribeAnswers(listener: () => void): () => void {
+	answerListeners.add(listener);
+	return () => answerListeners.delete(listener);
+}
+
+export function useRemoteHostAnsweredAt(hostId: string): number | undefined {
+	return useSyncExternalStore(subscribeAnswers, () => answeredAt.get(hostId));
+}
 
 let database: Promise<IDBDatabase> | undefined;
 
@@ -54,6 +79,7 @@ let loaded = false;
  */
 export async function syncRemoteCache(queryClient: QueryClient, hostIds: string[]): Promise<void> {
 	const hosts = new Set(hostIds);
+	for (const hostId of [...answeredAt.keys()]) if (!hosts.has(hostId)) forgetRemoteHostAnswer(hostId);
 	for (const query of queryClient.getQueryCache().findAll()) {
 		const host = cachedHost(query.queryKey);
 		if (host && !hosts.has(host)) queryClient.removeQueries({ queryKey: query.queryKey, exact: true });
@@ -75,6 +101,7 @@ export async function syncRemoteCache(queryClient: QueryClient, hostIds: string[
 				store.delete(entry.key);
 				continue;
 			}
+			if (!isChat(entry.queryKey)) noteRemoteHostAnswered(entry.hostId, entry.answeredAt ?? entry.savedAt);
 			if (queryClient.getQueryData(entry.queryKey) !== undefined) continue;
 			saved.add(entry.data as object);
 			const data = isChat(entry.queryKey) ? { pages: [entry.data], pageParams: [undefined] } : entry.data;
@@ -87,6 +114,7 @@ export async function syncRemoteCache(queryClient: QueryClient, hostIds: string[
 
 /** Drops everything kept for a host, for one that refused this device's password. */
 export async function forgetRemoteHost(queryClient: QueryClient, hostId: string): Promise<void> {
+	forgetRemoteHostAnswer(hostId);
 	queryClient.removeQueries({ queryKey: ["remote-conversation", hostId] });
 	queryClient.removeQueries({ queryKey: ["remote-workspaces", hostId] });
 	if (typeof indexedDB === "undefined") return;
@@ -117,7 +145,7 @@ export function persistRemoteCache(queryClient: QueryClient): () => void {
 			const data = isChat(queryKey) ? (state as InfiniteData<ConversationSnapshot> | undefined)?.pages[0] : state;
 			if (!data || saved.has(data as object)) return;
 			saved.add(data as object);
-			const entry: Entry = { key, hostId, queryKey, savedAt: Date.now(), data };
+			const entry: Entry = { key, hostId, queryKey, savedAt: Date.now(), answeredAt: isChat(queryKey) ? undefined : answeredAt.get(hostId), data };
 			void openDatabase()
 				.then((db) => done(db.transaction(STORE, "readwrite").objectStore(STORE).put(entry)))
 				.catch(() => saved.delete(data as object));

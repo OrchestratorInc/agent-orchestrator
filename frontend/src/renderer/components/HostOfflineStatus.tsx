@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -8,16 +7,17 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { EmptyState } from "./EmptyState";
 import { noDragStyle } from "./PageTopbar";
 import { formatTimeCompact } from "../lib/format-time";
+import { useRemoteHostAnsweredAt } from "../lib/remote-chat-cache";
 import { useShellMaybe } from "../lib/shell-context";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { offlineReason, retryWithFeedback } from "../lib/remote-host-offline";
 
-/** Still being tried on its own: not listed yet, connecting, or not answering (retried with backoff). */
+/** Still being tried on its own: not listed yet, connecting, missing checks, or not answering (retried with backoff). */
 function hostReconnecting(host: RemoteHost | undefined, listSettled: boolean): boolean {
 	if (!host) return !listSettled;
-	return host.status === "connecting" || (host.status === "offline" && host.unreachable === true);
+	return host.status === "connecting" || host.missedCheck === true || (host.status === "offline" && host.unreachable === true);
 }
 
 function reconnectingText(label: string, t: TFunction): string {
@@ -84,16 +84,9 @@ export function HostOfflineStatus({ host, hostId, label, updatedAt }: { host: Re
 	);
 }
 
-/** When the host last answered: the newest read of its project or session lists. */
-function useHostLastSeenAt(hostId: string): number | undefined {
-	const queryClient = useQueryClient();
-	const seen = Math.max(0, ...queryClient.getQueryCache().findAll({ queryKey: ["remote-workspaces", hostId] }).map((query) => query.state.dataUpdatedAt));
-	return seen || undefined;
-}
-
 export function HostAwayBanner({ hostId }: { hostId: string }) {
 	const host = useShellMaybe()?.remoteHosts?.find((candidate) => candidate.hostId === hostId);
-	const lastSeenAt = useHostLastSeenAt(hostId);
+	const lastSeenAt = useRemoteHostAnsweredAt(hostId);
 	return (
 		<div className="flex shrink-0 items-center border-b border-border bg-surface px-4 py-2">
 			<HostOfflineStatus host={host} hostId={hostId} label={host?.label ?? ""} updatedAt={lastSeenAt} />

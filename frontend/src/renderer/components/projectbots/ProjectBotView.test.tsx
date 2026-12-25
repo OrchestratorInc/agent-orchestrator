@@ -171,6 +171,12 @@ describe("ProjectBotView", () => {
 		expect(screen.queryByRole("alert")).toBeNull();
 		expect(ensureEnabled).not.toHaveBeenCalledWith(true);
 		unmount();
+		state.ensure = { data: undefined, error: new Error("socket hang up") };
+		const failedBefore = show("h1");
+		expect(screen.getByText("chat ao-1")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).toBeNull();
+		failedBefore.unmount();
+		state.ensure = { data: undefined, error: null };
 		state.workspace = undefined;
 		const second = show("h1");
 		expect(screen.getByRole("heading", { name: "Reconnecting to Studio…" })).toBeVisible();
