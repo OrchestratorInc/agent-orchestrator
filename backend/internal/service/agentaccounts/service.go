@@ -507,12 +507,16 @@ func markSameLogin(views []AccountView) {
 			continue
 		}
 		for _, saved := range views {
-			if !saved.Account.Device() && saved.Account.Provider == device.Account.Provider && saved.SignedIn && strings.EqualFold(saved.Account.Email, device.Account.Email) && sameOrg(saved.OrgID, device.OrgID) {
+			if !saved.Account.Device() && saved.Account.Provider == device.Account.Provider && saved.SignedIn && sameAccountLogin(device.Account.Email, device.OrgID, saved.Account.Email, saved.OrgID) {
 				device.SameLoginAs = saved.Account.ID
 				break
 			}
 		}
 	}
+}
+
+func sameAccountLogin(emailA, orgA, emailB, orgB string) bool {
+	return emailA != "" && strings.EqualFold(emailA, emailB) && sameOrg(orgA, orgB)
 }
 
 func sameOrg(a, b string) bool {
@@ -1861,18 +1865,30 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	if err != nil {
 		return "", err
 	}
+	readings := make([]*reading, len(accounts))
 	headroom := make([]float64, len(accounts))
+	var currentReading *reading
 	var wg sync.WaitGroup
+	hasCandidate := false
 	for i, account := range accounts {
 		if account.Provider != p || account.ID == current.ID || account.Device() || account.PerToken() || s.beingRemoved(account.ID) {
 			continue
 		}
+		hasCandidate = true
 		wg.Go(func() {
 			if r := s.read(ctx, account); r != nil && r.identityErr == "" && r.identity.SignedIn && r.limitsErr == "" && r.limits != nil {
+				readings[i] = r
 				headroom[i], _ = r.limits.HandoffHeadroom(p, model)
 			}
 		})
 	}
+	if !hasCandidate {
+		s.log.Info("account handoff: no target", "session", id, "model", model)
+		return "", nil
+	}
+	wg.Go(func() {
+		currentReading = s.read(ctx, current)
+	})
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -1882,9 +1898,17 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	} else if after.ID != current.ID {
 		return "", ports.ErrAgentAccountChanged
 	}
+	currentEmail, currentOrg := s.accountIdentity(current, currentReading)
 	best := -1
 	for i, room := range headroom {
-		if room > 0 && (best < 0 || room > headroom[best]) {
+		if room <= 0 {
+			continue
+		}
+		candidateEmail, candidateOrg := s.accountIdentity(accounts[i], readings[i])
+		if sameAccountLogin(currentEmail, currentOrg, candidateEmail, candidateOrg) {
+			continue
+		}
+		if best < 0 || room > headroom[best] {
 			best = i
 		}
 	}
@@ -1894,6 +1918,26 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	}
 	s.log.Info("account handoff: target", "session", id, "model", model, "target", accounts[best].ID)
 	return accounts[best].ID, nil
+}
+
+func (s *Service) accountIdentity(account domain.AgentAccount, r *reading) (email, orgID string) {
+	email = account.Email
+	s.mu.Lock()
+	orgID = s.lastOrg[account.ID].id
+	cached := s.readings[account.ID]
+	s.mu.Unlock()
+	if email == "" && cached != nil && cached.identity.SignedIn {
+		email = cached.identity.Email
+	}
+	if r != nil && r.identity.SignedIn {
+		if r.identity.Email != "" {
+			email = r.identity.Email
+		}
+		if r.identity.OrgID != "" {
+			orgID = r.identity.OrgID
+		}
+	}
+	return email, orgID
 }
 
 func (s *Service) boundAccount(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider) (domain.AgentAccount, error) {
