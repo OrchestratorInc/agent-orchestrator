@@ -25,7 +25,7 @@ import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from ".
  */
 
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type SyntheticEvent } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode, type SyntheticEvent } from "react";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
 import { daemonTurnIds } from "./background-turns";
@@ -112,7 +112,7 @@ const QUEUE_PRESS_GUARD_MS = 500;
 /** Swallows presses that begin on the boxes above the composer just after the switch bar left and they dropped into its place. */
 function useQueuePressGuard(barShown: boolean) {
 	const guardedUntil = useRef(0);
-	const pressSwallowed = useRef(false);
+	const swallowedPointers = useRef(new Set<number>());
 	useLayoutEffect(() => {
 		if (!barShown) return;
 		guardedUntil.current = 0;
@@ -123,21 +123,17 @@ function useQueuePressGuard(barShown: boolean) {
 			event.preventDefault();
 			event.stopPropagation();
 		};
-		// Keyboard and screen reader activations send no pointerdown, so they are never held back.
-		const swallowRestOfPress = (event: SyntheticEvent) => {
-			if (pressSwallowed.current) swallow(event);
-		};
 		return {
-			onPointerDownCapture: (event: SyntheticEvent) => {
+			onPointerDownCapture: (event: PointerEvent) => {
 				const stack = (event.target as Element).closest(".chat-composer-floating-stack");
-				pressSwallowed.current = event.nativeEvent.timeStamp < guardedUntil.current && event.currentTarget.contains(stack);
-				swallowRestOfPress(event);
+				swallowedPointers.current.delete(event.pointerId);
+				if (event.nativeEvent.timeStamp >= guardedUntil.current || !event.currentTarget.contains(stack)) return;
+				swallowedPointers.current.add(event.pointerId);
+				swallow(event);
 			},
-			onMouseDownCapture: swallowRestOfPress,
-			onClickCapture: (event: SyntheticEvent<Element, MouseEvent>) => {
-				if (event.nativeEvent.detail === 0) return;
-				swallowRestOfPress(event);
-				pressSwallowed.current = false;
+			// A click carries its press's pointerId; keyboard and screen reader clicks have none, so they are never held back.
+			onClickCapture: (event: SyntheticEvent) => {
+				if (swallowedPointers.current.delete((event.nativeEvent as globalThis.PointerEvent).pointerId)) swallow(event);
 			},
 		};
 	}, []);

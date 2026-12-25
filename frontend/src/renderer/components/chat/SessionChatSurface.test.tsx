@@ -2945,18 +2945,24 @@ describe("SessionChatSurface switch and continue", () => {
 			view.rerender(surface({ ...session }));
 		};
 		const lastDelete = () => screen.getAllByRole("button", { name: "Delete queued message" }).at(-1)!;
+		const pointer = (type: "pointerDown" | "click", element: Element, pointerId: number) => {
+			const event = type === "click" ? createEvent.click(element, { detail: 1 }) : createEvent.pointerDown(element, { button: 0 });
+			// jsdom stamps events with Date.now() and gives clicks no pointerId; browsers use the performance.now() clock.
+			fireEvent(element, Object.defineProperties(event, { timeStamp: { value: performance.now() }, pointerId: { value: pointerId } }));
+		};
 		const press = async (element: Element, whileHeld?: () => void) => {
 			await act(async () => {
-				// jsdom stamps events with Date.now(); browsers use the performance.now() clock.
-				fireEvent(element, Object.defineProperty(createEvent.pointerDown(element, { button: 0 }), "timeStamp", { value: performance.now() }));
+				pointer("pointerDown", element, 1);
 				whileHeld?.();
-				fireEvent.click(element, { detail: 1 });
+				pointer("click", element, 1);
 			});
 		};
 
 		expect(barButton()).toBeInTheDocument();
 		show("gpt-5.4");
 		expect(barButton()).toBeNull();
+		await press(lastDelete(), () => { pointer("pointerDown", view.container.firstElementChild!, 2); });
+		expect(cancelQueuedTurn).not.toHaveBeenCalled();
 		await press(lastDelete(), () => { fireEvent.click(lastDelete(), { detail: 0 }); });
 		expect(cancelQueuedTurn.mock.calls).toEqual([["q-2"]]);
 
