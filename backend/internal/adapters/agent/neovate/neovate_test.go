@@ -428,3 +428,17 @@ func TestLaunchNeedsAModelFromAOOrNeovate(t *testing.T) {
 		}
 	}
 }
+
+func TestLaunchStartsNodeInsteadOfTheWindowsShim(t *testing.T) {
+	dir := t.TempDir()
+	node, entry := filepath.Join(dir, "node.exe"), filepath.Join(dir, "node_modules", "@neovate", "code", "dist", "cli.mjs")
+	writeTestFile(t, node, "")
+	writeTestFile(t, entry, "")
+	shim := filepath.Join(dir, "neovate.cmd")
+	writeTestFile(t, shim, "@ECHO off\r\nIF EXIST \"%dp0%/node.exe\" (\r\n  SET \"_prog=%dp0%/node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\n"+
+		"endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%/node_modules/@neovate/code/dist/cli.mjs\" %*\r\n")
+	cmd, err := (&Plugin{resolvedBinary: shim}).GetLaunchCommand(context.Background(), ports.LaunchConfig{WorkspacePath: dir, SessionID: "ao-session", Prompt: "one\ntwo & three", Config: ports.AgentConfig{Model: "local/custom"}})
+	if err != nil || len(cmd) < 3 || cmd[0] != node || cmd[1] != entry || cmd[len(cmd)-1] != "one\ntwo & three" {
+		t.Fatalf("command = %q, %v", cmd, err)
+	}
+}

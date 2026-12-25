@@ -39,6 +39,11 @@ type npmShimProgram struct {
 	Target string
 }
 
+// ResolveWindowsShimArgv is the same rewrite for other npm-installed harnesses.
+func ResolveWindowsShimArgv(argv []string) []string {
+	return resolveWindowsShimArgv(argv, exec.LookPath)
+}
+
 // resolveWindowsShimArgv rewrites a launch argv whose program is a Windows npm
 // command shim so the shim's own target is started directly. It returns argv
 // unchanged when it is not a batch shim, when the shim cannot be parsed, or

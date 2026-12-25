@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -141,7 +142,8 @@ func (p *Plugin) command(ctx context.Context, workspace, session string, mode po
 	if prompt != "" {
 		cmd = append(cmd, "--", prompt)
 	}
-	return cmd, nil
+	// cmd.exe would cut a multi-line task at its first newline, so start Node directly on Windows.
+	return deepseekharness.ResolveWindowsShimArgv(cmd), nil
 }
 
 // SessionInfo returns the native identity captured from Neovate's own hooks.
