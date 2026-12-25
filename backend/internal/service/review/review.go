@@ -1139,7 +1139,7 @@ func (s *Service) postReview(ctx context.Context, run domain.ReviewRun) (domain.
 	if !domain.HasReviewRunMarker(body) {
 		body += "\n\n" + domain.ReviewRunMarker(run.ID)
 	}
-	result, err := s.publisher.PublishReview(ctx, ports.SCMReviewPostRequest{PR: ref, RunID: run.ID, CommitID: run.TargetSHA, Body: body, Findings: run.Findings})
+	result, err := s.publisher.PublishReview(ctx, ports.SCMReviewPostRequest{PR: ref, RunID: run.ID, StartedAt: run.CreatedAt, CommitID: run.TargetSHA, Body: body, Findings: run.Findings})
 	switch {
 	case err == nil:
 		return domain.ReviewPublishPublished, "", result.ID

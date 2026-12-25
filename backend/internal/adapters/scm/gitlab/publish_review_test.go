@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,8 @@ type fakeMergeRequest struct {
 	posts       int
 	// account is who the token belongs to, maya when empty.
 	account string
+	// paged is the list served one item per page: /notes or /versions.
+	paged string
 	// answer may take over the nth POST; save records the note first.
 	answer func(post int, w http.ResponseWriter, save func()) bool
 }
@@ -45,6 +48,7 @@ func (f *fakeMergeRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.posts++
 		id := 100 + f.posts
 		note["id"], note["resolvable"] = id, route == "/discussions"
+		note["created_at"] = time.Now()
 		note["author"] = map[string]any{"username": account}
 		discussion := map[string]any{"id": fmt.Sprintf("d%d", id), "individual_note": route == "/notes", "notes": []any{note}}
 		save := func() { f.discussions = append(f.discussions, discussion) }
@@ -60,8 +64,18 @@ func (f *fakeMergeRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(discussion)
 		return
 	}
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	page = max(page, 1)
+	next := func() {
+		w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?page=%d>; rel="next"`, r.Host, r.URL.EscapedPath(), page+1))
+	}
 	switch route {
 	case "/versions":
+		if f.paged == route {
+			next()
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 9, "head_commit_sha": strings.Repeat("9", 40)}})
+			return
+		}
 		_ = json.NewEncoder(w).Encode([]map[string]any{
 			{"id": 9, "head_commit_sha": strings.Repeat("9", 40)},
 			{"id": 8, "head_commit_sha": reviewedHead},
@@ -78,6 +92,12 @@ func (f *fakeMergeRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var notes []any
 		for _, d := range slices.Backward(f.discussions) {
 			notes = append(notes, d["notes"].([]any)...)
+		}
+		if f.paged == route && len(notes) > 0 {
+			if page < len(notes) {
+				next()
+			}
+			notes = notes[page-1 : page]
 		}
 		_ = json.NewEncoder(w).Encode(notes)
 	case "/discussions":
@@ -333,5 +353,53 @@ func TestInlineCommentWithARunMarkerStaysFeedback(t *testing.T) {
 	}
 	if _, err := p.PublishReview(ctx(), reviewPost()); err != nil || mr.posts != 1 {
 		t.Fatalf("posts = %d, err %v, want the summary posted", mr.posts, err)
+	}
+}
+
+// A list cut off at the page cap proves nothing about what is not in it.
+func TestPublishReviewDoesNotTrustCutOffLists(t *testing.T) {
+	started := time.Now()
+	otherNotes := func(mr *fakeMergeRequest, at time.Time) {
+		for i := range maxPaginationPages + 1 {
+			note := noteBy("omar", 500+i, "chat")
+			note["created_at"] = at
+			mr.add(true, note)
+		}
+	}
+	request := reviewPost(domain.ReviewFinding{Path: "new.go", Line: 2, Body: "first"})
+	request.StartedAt = started
+
+	cut := &fakeMergeRequest{answer: func(post int, w http.ResponseWriter, _ func()) bool {
+		if post == 2 {
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+		return post == 2
+	}}
+	_, p := testServer(t, cut)
+	if _, err := p.PublishReview(ctx(), request); err == nil {
+		t.Fatal("first attempt succeeded, want it cut short")
+	}
+	otherNotes(cut, started.Add(time.Minute))
+	cut.paged = "/notes"
+	if _, err := p.PublishReview(ctx(), request); err == nil || cut.posts != 2 {
+		t.Errorf("err = %v, posts = %d, want a stop before posting the finding again", err, cut.posts)
+	}
+
+	busy := &fakeMergeRequest{paged: "/notes"}
+	_, p = testServer(t, busy)
+	otherNotes(busy, started.Add(-24*time.Hour))
+	summaryOnly := request
+	summaryOnly.Findings = nil
+	if _, err := p.PublishReview(ctx(), summaryOnly); err != nil || busy.posts != 1 {
+		t.Errorf("err = %v, posts = %d, want a first review posted on a merge request with a long history", err, busy.posts)
+	}
+	if _, err := p.PublishReview(ctx(), request); err != nil || busy.posts != 1 {
+		t.Errorf("err = %v, posts = %d, want the posted summary to end the retry", err, busy.posts)
+	}
+
+	busy.paged = "/versions"
+	request.RunID = "run-2"
+	if _, err := p.PublishReview(ctx(), request); err == nil || errors.Is(err, ports.ErrSCMHeadChanged) || busy.posts != 1 {
+		t.Errorf("err = %v, want an incomplete version list not to claim that the head moved", err)
 	}
 }

@@ -188,10 +188,12 @@ type SCMReviewPostRequest struct {
 	PR SCMPRRef
 	// RunID identifies the review run, so a provider that posts a review in
 	// several calls can find what an earlier attempt already posted.
-	RunID    string
-	CommitID string
-	Body     string
-	Findings []domain.ReviewFinding
+	RunID string
+	// StartedAt is when the run began: nothing it posted is older.
+	StartedAt time.Time
+	CommitID  string
+	Body      string
+	Findings  []domain.ReviewFinding
 }
 
 // SCMReviewPostResult identifies a posted review: on GitLab, its summary note.

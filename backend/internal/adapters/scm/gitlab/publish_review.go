@@ -25,6 +25,8 @@ const (
 	reviewPostReserve = 4 * time.Second
 	// reviewRecheckTimeout bounds the read that settles an unclear answer.
 	reviewRecheckTimeout = 5 * time.Second
+	// reviewClockSkew is how far this computer's clock may be off GitLab's.
+	reviewClockSkew = time.Hour
 )
 
 // PublishReview posts each finding as an inline discussion, then the body as a
@@ -59,6 +61,7 @@ func (p *Provider) PublishReview(ctx context.Context, request ports.SCMReviewPos
 		path:   fmt.Sprintf("/projects/%s/merge_requests/%d", projectPath(request.PR.Repo.Owner, request.PR.Repo.Name), request.PR.Number),
 		runID:  request.RunID,
 		author: account.Login,
+		since:  request.StartedAt.Add(-reviewClockSkew),
 	}
 	if poster.posted, err = poster.postedNotes(ctx); err != nil {
 		return ports.SCMReviewPostResult{}, errors.Errorf("read merge request notes: %w", err)
@@ -81,6 +84,8 @@ type reviewPoster struct {
 	path   string
 	runID  string
 	author string
+	// since is a time before the run posted anything.
+	since time.Time
 	// posted maps a finding key to its note; the summary's key is empty.
 	posted map[string]int
 }
@@ -174,7 +179,7 @@ func (r *reviewPoster) post(ctx context.Context, key, body string, position *not
 	recheckCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reviewRecheckTimeout)
 	defer cancel()
 	posted, readErr := r.postedNotes(recheckCtx)
-	if id, ok := posted[key]; readErr == nil && ok {
+	if id, ok := posted[key]; ok {
 		r.posted[key] = id
 		return id, nil
 	}
@@ -186,23 +191,29 @@ func (r *reviewPoster) post(ctx context.Context, key, body string, position *not
 	return 0, errors.Errorf("%w: %w", ports.ErrSCMOutcomeUnknown, err)
 }
 
-// postedNotes finds this run's notes by author and marker. Newest first, so the page cap
-// can only cut off notes older than the run.
+// postedNotes finds this run's notes by author and marker. It reads newest
+// first and fails when the page cap ends the list before reaching the run's
+// start, unless it saw the summary, which is posted last.
 func (r *reviewPoster) postedNotes(ctx context.Context) (map[string]int, error) {
 	posted := map[string]int{}
+	var oldest time.Time
 	q := url.Values{"sort": {"desc"}, "order_by": {"created_at"}}
-	_, err := r.client.doGETPaginated(ctx, r.path+"/notes", q, func(body []byte) error {
+	truncated, err := r.client.doGETPaginated(ctx, r.path+"/notes", q, func(body []byte) error {
 		var notes []restNote
 		if err := json.Unmarshal(body, &notes); err != nil {
 			return errors.Errorf("gitlab scm: decode notes: %w", err)
 		}
 		for _, note := range notes {
+			oldest = safeTime(note.CreatedAt)
 			if runID, key, ok := note.reviewMarker(r.author); ok && runID == r.runID {
 				posted[key] = note.ID
 			}
 		}
 		return nil
 	})
+	if _, done := posted[""]; err == nil && truncated && !done && (oldest.IsZero() || !oldest.Before(r.since)) {
+		err = errors.Errorf("gitlab scm: too many newer notes to tell which comments are already posted")
+	}
 	return posted, err
 }
 
@@ -210,7 +221,7 @@ func (r *reviewPoster) postedNotes(ctx context.Context) (map[string]int, error) 
 // comments stay on the code the reviewer read when the head has moved on.
 func (r *reviewPoster) reviewedDiff(ctx context.Context, commitID string) (reviewDiff, error) {
 	versionID := 0
-	_, err := r.client.doGETPaginated(ctx, r.path+"/versions", nil, func(body []byte) error {
+	truncated, err := r.client.doGETPaginated(ctx, r.path+"/versions", nil, func(body []byte) error {
 		var versions []reviewDiff
 		if err := json.Unmarshal(body, &versions); err != nil {
 			return errors.Errorf("gitlab scm: decode diff versions: %w", err)
@@ -224,6 +235,9 @@ func (r *reviewPoster) reviewedDiff(ctx context.Context, commitID string) (revie
 	})
 	if err != nil {
 		return reviewDiff{}, errors.Errorf("read merge request diff versions: %w", err)
+	}
+	if versionID == 0 && truncated {
+		return reviewDiff{}, errors.Errorf("gitlab scm: too many diff versions to find reviewed commit %s", commitID)
 	}
 	if versionID == 0 {
 		return reviewDiff{}, errors.Errorf("%w: the merge request has no diff for reviewed commit %s", ports.ErrSCMHeadChanged, commitID)
