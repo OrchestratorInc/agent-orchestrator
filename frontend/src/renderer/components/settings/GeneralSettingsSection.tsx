@@ -32,7 +32,7 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { OrchestratorModeRow } from "./OrchestratorModeRow";
-import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -605,7 +605,6 @@ export function GeneralSettingsSection({
 				<CliLinkSettings />
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
-				{developerMode && <CanvasRow />}
 				{developerMode && <NotificationsRevampRow />}
 				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
@@ -757,29 +756,6 @@ function PointerCursorRow() {
 	return (
 		<SettingsRow label={t("settings.pointerCursor")} description={t("settings.pointerCursorHint")}>
 			<Switch aria-label={t("settings.pointerCursor")} checked={pointerCursor} onCheckedChange={setPointerCursor} />
-		</SettingsRow>
-	);
-}
-
-/**
- * Developer Mode-only: the design canvas. Daemon-owned, because the daemon
- * gives new chat sessions the canvas tools. Hidden on a daemon that predates it.
- */
-function CanvasRow() {
-	const { t } = useTranslation();
-	const { settings } = useSettings();
-	const { update, saving, error } = useUpdateCanvas();
-	if (settings?.canvas === undefined) return null;
-	return (
-		<SettingsRow
-			label={t("settings.canvas")}
-			description={
-				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
-					{error ? t("settings.canvasSaveFailed") : t("settings.canvasHint")}
-				</span>
-			}
-		>
-			<Switch aria-label={t("settings.canvas")} checked={settings.canvas} disabled={saving} onCheckedChange={update} />
 		</SettingsRow>
 	);
 }

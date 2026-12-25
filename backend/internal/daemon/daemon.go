@@ -1037,8 +1037,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// first poll spawns already sees the setting.
 	sessMgr.SetCommitAttributionEnabled(settingsSvc.CommitAttributionEnabled)
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
-	// The design canvas (Developer mode) gives new chat sessions the canvas tools.
-	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
 	// Claude in Chrome applies to every Claude Code launch; a change restarts
 	// open Claude chats in the background.
 	claudeInChromeEnabled := func(mode domain.ClaudeInChromeMode, env map[string]string, workDir string) bool {
@@ -1270,9 +1268,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	wireConnectors(connectorSvc, store, sessMgr)
 	aoMCP := newAOMCPService(cfg, buildVersion, aoMCPDeps{
-		getSession:    store.GetSession,
-		sideByHostID:  chatSvc.SideByHostID,
-		canvasEnabled: settingsSvc.CanvasEnabled,
+		getSession:   store.GetSession,
+		sideByHostID: chatSvc.SideByHostID,
 	})
 	sessMgr.SetAOMCP(func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
 		return aoMCPServerConfig(aoMCP.ForSessionWithComputerUse(sessionID, computerUseTarget))
@@ -2735,9 +2732,8 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 }
 
 type aoMCPDeps struct {
-	getSession    func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
-	sideByHostID  func(hostID string) (domain.SideConversation, bool)
-	canvasEnabled func(ctx context.Context) bool
+	getSession   func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+	sideByHostID func(hostID string) (domain.SideConversation, bool)
 }
 
 func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mcpserver.HTTPService {
@@ -2752,7 +2748,6 @@ func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mc
 		return mcpserver.SessionConfig{
 			SessionID:          callerID,
 			SideConversationID: sideConversationID,
-			Canvas:             deps.canvasEnabled != nil && deps.canvasEnabled(lookupCtx),
 			DataDir:            cfg.DataDir,
 			RunFile:            cfg.RunFilePath,
 			WorkspacePath:      rec.Metadata.WorkspacePath,

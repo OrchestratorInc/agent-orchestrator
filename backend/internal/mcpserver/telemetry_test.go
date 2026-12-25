@@ -9,8 +9,6 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 )
 
 func TestEveryToolCallIsReportedWithoutItsArguments(t *testing.T) {
@@ -18,7 +16,6 @@ func TestEveryToolCallIsReportedWithoutItsArguments(t *testing.T) {
 		"GET /api/v1/projects":         fixed(200, `{"projects":[]}`),
 		"GET /api/v1/sessions/missing": fixed(404, `{"message":"session not found","code":"SESSION_NOT_FOUND"}`),
 	})
-	t.Setenv(config.EnvCanvas, "")
 	s := newServer(NewDaemonClient(), SessionConfigFromEnv(), "test")
 	var mu sync.Mutex
 	var reported []string
@@ -44,15 +41,13 @@ func TestEveryToolCallIsReportedWithoutItsArguments(t *testing.T) {
 	if res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "session_get", Arguments: map[string]any{"sessionId": "missing"}}); err != nil || !res.IsError {
 		t.Fatalf("session_get missing: %v %+v", err, res)
 	}
-	for _, name := range []string{"delete_everything", "canvas_read"} {
-		if _, err := client.CallTool(ctx, &mcp.CallToolParams{Name: name}); err == nil {
-			t.Fatalf("%s was answered by a server that did not register it", name)
-		}
+	if _, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "delete_everything"}); err == nil {
+		t.Fatalf("delete_everything was answered by a server that did not register it")
 	}
 
 	mu.Lock()
 	defer mu.Unlock()
-	want := []string{"project_list failed=false", "session_get failed=true", "other failed=true", "other failed=true"}
+	want := []string{"project_list failed=false", "session_get failed=true", "other failed=true"}
 	if !slices.Equal(reported, want) {
 		t.Fatalf("reported %q, want %q", reported, want)
 	}

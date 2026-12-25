@@ -30,7 +30,7 @@ import {
 } from "@/components/app-icons";
 import { useOrchestratorV2Cached } from "../hooks/useOrchestratorMode";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
+import { useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
 	isChangedWorkspaceFile,
 	sessionWorkspaceFilesQueryOptions,
@@ -243,7 +243,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
 	// The design canvas lives on this computer's daemon, so only a local session has one.
-	const canvasAvailable = useCanvasEnabled(!hostId) && !session.cloud && !hostId;
+	const canvasAvailable = !session.cloud && !hostId;
 	// The inspector beside this card keeps the canvas current; no second stream.
 	const designFrames = useSessionCanvas(session.id, canvasAvailable, false).data?.frames.length ?? 0;
 	const { branch } = sessionBranchPresentation(session);

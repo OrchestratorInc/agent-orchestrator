@@ -578,6 +578,7 @@ export const ChatComposer = memo(function ChatComposer({
 	handoffSessionId,
 	assetBaseUrl,
 	remoteHost = false,
+	canvasAvailable,
 	assetSessionId,
 	acceptedClientMessageIds,
 	emptyPlaceholder,
@@ -822,6 +823,8 @@ export const ChatComposer = memo(function ChatComposer({
 	assetBaseUrl?: string;
 	/** The session belongs to a remote host, even if its proxy is disconnected. */
 	remoteHost?: boolean;
+	/** Whether the design canvas is available for this session (local non-Cloud sessions only). Defaults to `!remoteHost`. */
+	canvasAvailable?: boolean;
 	/** Daemon wire session ID when draft storage uses a host-scoped identity. */
 	assetSessionId?: string;
 	/** Client ids already present in daemon-authoritative conversation history. */
@@ -854,7 +857,8 @@ export const ChatComposer = memo(function ChatComposer({
 	// Comments pinned on the design canvas wait here as tiles until a message
 	// takes them to the agent. Only a local session's own composer offers them.
 	const canvasSessionId = assetSessionId ?? draftSessionId;
-	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, !remoteHost && !queuedDraftScope && !editingQueuedTurnId);
+	const canvasEnabled = canvasAvailable ?? !remoteHost;
+	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, canvasEnabled && !queuedDraftScope && !editingQueuedTurnId);
 	const heldCanvasIds = useHeldCanvasComments(canvasSessionId);
 	const pendingCanvasComments = useMemo(() => {
 		const unsent = (canvasQuery.data?.comments ?? []).filter((comment) => !comment.sent && !heldCanvasIds.has(comment.id));
@@ -1553,19 +1557,12 @@ export const ChatComposer = memo(function ChatComposer({
 	const changedPaths = references?.changedPaths;
 	const changedAtOpen = useRef<{ key: string; paths: ReadonlySet<string> | undefined } | undefined>(undefined);
 	// Orchestrator's features in the `/` menu, each offered only where it works.
-	// Read from the settings cache like the canvas above: an observer here would
-	// hand the shared settings query its own fetch function.
-	const featureSettings = useSyncExternalStore(
+	// Read from the settings cache: an observer here would hand the shared
+	// settings query its own fetch function.
+	const computerUseOn = useSyncExternalStore(
 		useCallback((onChange: () => void) => queryClient.getQueryCache().subscribe(onChange), [queryClient]),
-		() => {
-			const cached = queryClient.getQueryData<{ canvas?: boolean; computerUse?: boolean }>(["settings"]);
-			return `${cached?.canvas === true}:${cached?.computerUse === true}`;
-		},
+		() => queryClient.getQueryData<{ computerUse?: boolean }>(["settings"])?.computerUse === true,
 	);
-	const developerModeOn = useUiStore((state) => state.developerMode);
-	// Canvas is this computer's Dev Mode setting: a session on another host never offers it.
-	const canvasEnabled = developerModeOn && !remoteHost && featureSettings.startsWith("true:");
-	const computerUseOn = featureSettings.endsWith(":true");
 	const features = useMemo(
 		() => composerFeatures(t, { canvas: canvasEnabled, computerUse: computerUseOn }),
 		[canvasEnabled, computerUseOn, t],

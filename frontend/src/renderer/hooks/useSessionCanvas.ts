@@ -4,25 +4,12 @@ import type { components } from "../../api/schema";
 import { apiClient, eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { computeSseRetryDelayMs } from "../lib/sse-backoff";
-import { useUiStore } from "../stores/ui-store";
-import { useSettings } from "./useSettings";
 
 export type SessionCanvas = components["schemas"]["CanvasResponse"];
 export type CanvasFrame = components["schemas"]["CanvasFrame"];
 export type CanvasComment = components["schemas"]["CanvasComment"];
 
 const EVENTSOURCE_CLOSED = 2;
-
-/**
- * Whether the design canvas is on: a Developer mode switch (Settings, General)
- * the daemon owns, since it decides which sessions get the canvas tools.
- */
-export function useCanvasEnabled(local = true): boolean {
-	const developerMode = useUiStore((state) => state.developerMode);
-	// The setting is this computer's: a session on another host never reads it.
-	const { settings } = useSettings(undefined, developerMode && local);
-	return developerMode && local && settings?.canvas === true;
-}
 
 export const sessionCanvasQueryKey = (sessionId: string) => ["session-canvas", sessionId] as const;
 
@@ -203,18 +190,10 @@ const detachedQueryClient = new QueryClient();
 export function useComposerCanvas(sessionId: string | undefined, wanted: boolean) {
 	const appClient = useContext(QueryClientContext);
 	const client = appClient ?? detachedQueryClient;
-	const developerMode = useUiStore((state) => state.developerMode);
-	// The shell polls settings into the cache ("settings", useSettingsPolling).
-	// The composer reads that entry straight from the cache: an observer, even a
-	// disabled one, would hand the shared query its own fetch function.
-	const canvasOn = useSyncExternalStore(
-		useCallback((onChange) => client.getQueryCache().subscribe(onChange), [client]),
-		() => client.getQueryData<{ canvas?: boolean }>(["settings"])?.canvas === true,
-	);
 	const query = useQuery({
 		queryKey: sessionCanvasQueryKey(sessionId ?? ""),
 		queryFn: ({ signal }) => fetchCanvas(sessionId ?? "", signal),
-		enabled: Boolean(appClient) && developerMode && canvasOn && wanted && Boolean(sessionId),
+		enabled: Boolean(appClient) && wanted && Boolean(sessionId),
 		staleTime: 30_000,
 		retry: false,
 	}, client);

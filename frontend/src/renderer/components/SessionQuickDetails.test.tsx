@@ -3,7 +3,6 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@te
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionCanvasQueryKey, type SessionCanvas } from "../hooks/useSessionCanvas";
-import { settingsQueryKey } from "../hooks/useSettings";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { markCloudTried, resetCloudTried, useCloudTriedStore } from "../lib/cloud-tried";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
@@ -269,7 +268,7 @@ describe("SessionQuickDetailsPanel", () => {
 		});
 	});
 
-	it("shows a Design row with the canvas's frame count that opens the Canvas tab, only while the canvas is on", () => {
+	it("shows a Design row with the canvas's frame count that opens the Canvas tab", () => {
 		const session = makeSession();
 		const queryClient = makeQueryClient();
 		const frame = { title: "Home", x: 0, y: 0, width: 390, height: 844, revision: 1 };
@@ -281,13 +280,6 @@ describe("SessionQuickDetailsPanel", () => {
 		const onOpenInspectorView = vi.fn();
 		const panel = <SessionQuickDetailsPanel onOpenInspectorView={onOpenInspectorView} orchestrator={false} session={session} subagentsAvailable />;
 
-		// Off by default: no row even though the session has frames.
-		const { unmount } = renderWithProviders(panel, queryClient);
-		expect(screen.queryByTestId("quick-details-design-row")).not.toBeInTheDocument();
-		unmount();
-
-		useUiStore.setState({ developerMode: true });
-		queryClient.setQueryData(settingsQueryKey, { canvas: true });
 		renderWithProviders(panel, queryClient);
 		const row = screen.getByTestId("quick-details-design-row");
 		expect(within(row).getByText("Design")).toBeInTheDocument();
