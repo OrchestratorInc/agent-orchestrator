@@ -3721,8 +3721,6 @@
 	"settings.legacySidebarSaveFailed": "无法保存侧边栏布局。重启应用后，布局可能会重置。",
 	"settings.pointerCursor": "手型光标",
 	"settings.pointerCursorHint": "悬停在按钮、标签页和列表行上时显示手型光标，而非桌面默认箭头。",
-	"settings.prView": "PR 视图",
-	"settings.prViewHint": "在单独的标签页中打开拉取请求，查看其描述、评论、检查和堆栈。",
 	"settings.notificationsRevamp": "通知改版",
 	"settings.notificationsRevampHint": "实验性功能。试用改版后的通知：侧边栏底部的铃铛与更简洁的行、通知到达时的应用内弹窗，以及打开会话后自动标为已读的通知。",
 	"settings.projectInstructions": "项目指令",
