@@ -374,6 +374,26 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "idle", dirty: false, error: undefined })));
 	});
 
+	it.each([
+		["an outside change to another setting", { autoReview: false }, true],
+		["an outside change to the orchestrator it failed to switch", { orchestratorAgent: "goose" }, false],
+	])("keeps a failed save's error after %s", async (_name, outside, dirty) => {
+		let fail!: (error: Error) => void;
+		const save = vi.fn().mockReturnValue(new Promise<{}>((_resolve, reject) => { fail = reject; }));
+		const onSaveState = vi.fn();
+		const queryClient = new QueryClient();
+		const view = render(refreshedEditor(initialValues, save, onSaveState, queryClient));
+		fireEvent.change(screen.getByLabelText("orchestrator choice"), { target: { value: "goose" } });
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+		view.rerender(refreshedEditor({ ...initialValues, ...outside }, save, onSaveState, queryClient));
+		await act(async () => fail(new Error("switch failed")));
+		view.rerender(refreshedEditor({ ...initialValues, ...outside, workerModel: "outside-model" }, save, onSaveState, queryClient));
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 700)));
+		expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed", error: "switch failed", dirty }));
+		expect(save).toHaveBeenCalledTimes(1);
+	});
+
 	it("saves an outside change again when the page's own save may have overwritten it", async () => {
 		let finish!: (result: {}) => void;
 		const save = vi.fn().mockReturnValueOnce(new Promise<{}>((resolve) => { finish = resolve; })).mockResolvedValue({});
