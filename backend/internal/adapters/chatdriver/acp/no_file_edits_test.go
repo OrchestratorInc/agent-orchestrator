@@ -614,6 +614,9 @@ func TestACPNoFileEditsUsesExecuteCwd(t *testing.T) {
 			t.Fatalf("MkdirAll(%q): %v", dir, err)
 		}
 	}
+	if err := os.Symlink(otherSubdir, filepath.Join(artifacts, "link")); err != nil {
+		t.Fatalf("Symlink: %v", err)
+	}
 	options := []acpsdk.PermissionOption{
 		{OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
 		{OptionId: "reject-once", Name: "Reject", Kind: acpsdk.PermissionOptionKindRejectOnce},
@@ -627,6 +630,7 @@ func TestACPNoFileEditsUsesExecuteCwd(t *testing.T) {
 		{"artifact write via cwd", map[string]any{"command": "echo x > report.md", "cwd": artifacts}, "allow-once"},
 		{"other repo write via Cwd", map[string]any{"CommandLine": "rm ../main.go", "Cwd": otherSubdir}, "reject-once"},
 		{"other repo write via relative Cwd", map[string]any{"CommandLine": "rm ../main.go", "Cwd": filepath.Join("..", "other-repo", "backend")}, "reject-once"},
+		{"other repo write via symlink parent Cwd", map[string]any{"CommandLine": "echo x > main.go", "Cwd": strings.Join([]string{"..", "artifacts", "ao-1", "link", ".."}, string(filepath.Separator))}, "reject-once"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conv := &conversation{

@@ -197,15 +197,11 @@ func executeDir(raw any, workDir string) string {
 	}
 	for _, key := range []string{"cwd", "Cwd"} {
 		dir, ok := input[key].(string)
-		if !ok {
-			continue
-		}
-		dir = strings.TrimSpace(dir)
-		if dir == "" {
+		if !ok || strings.TrimSpace(dir) == "" {
 			continue
 		}
 		if !filepath.IsAbs(dir) && workDir != "" {
-			return filepath.Join(workDir, dir)
+			return workDir + string(filepath.Separator) + dir
 		}
 		return dir
 	}
