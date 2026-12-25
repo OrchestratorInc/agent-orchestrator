@@ -797,8 +797,21 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 		const terminal = /^ao send(?= |$)/.test(via.name);
 		const [agent = "", ...rest] = via.name.split(" ");
 		const grokBot = /^grok bot\b/i.test(via.name);
-		const harness = Object.hasOwn(AGENT_LABELS, agent) ? (agent as AgentId) : undefined;
-		const name = terminal ? t("settings.sessionInterface.terminal") + via.name.slice("ao send".length) : harness ? [AGENT_LABELS[harness], ...rest].join(" ") : via.name;
+		const exactPrefix = !grokBot && Object.hasOwn(AGENT_LABELS, agent) ? (agent as AgentId) : undefined;
+		const lower = via.name.toLowerCase();
+		const exactName = !exactPrefix && !grokBot
+			? (Object.hasOwn(AGENT_LABELS, lower)
+				? (lower as AgentId)
+				: (Object.keys(AGENT_LABELS) as AgentId[]).find((id) => AGENT_LABELS[id].toLowerCase() === lower))
+			: undefined;
+		const harness = exactPrefix ?? exactName;
+		const name = terminal
+			? t("settings.sessionInterface.terminal") + via.name.slice("ao send".length)
+			: exactPrefix
+				? [AGENT_LABELS[exactPrefix], ...rest].join(" ")
+				: exactName
+					? AGENT_LABELS[exactName]
+					: via.name;
 		const images = item.kind === "activity" ? (item.detail?.content ?? []).filter((content) => content.type === "image") : [];
 		return (
 			<>
