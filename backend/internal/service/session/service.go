@@ -249,8 +249,7 @@ type Service struct {
 	manager           commander
 	terminalTitles    terminalTitleSource
 	remoteHandoffNote func(ctx context.Context, rec domain.SessionRecord, source string) (string, error)
-	// hostMoves holds each session's last daemon-run move: domain.SessionID -> *hostMoveRun.
-	hostMoves sync.Map
+	hostMoves         hostMoveRuns
 	// projectMoves holds each project's last move: domain.ProjectID -> *projectMoveRun.
 	projectMoves  sync.Map
 	projectIntake ProjectIntake
@@ -595,6 +594,7 @@ func NewWithDeps(d Deps) *Service {
 		backgroundContext = context.Background()
 	}
 	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, milestones: d.Milestones, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementDelay: defaultDelegatedTaskTitleDelay, titleRefinementQuietWindow: defaultDelegatedTaskTitleQuietWindow, titleRefinementMaxQuietWait: defaultDelegatedTaskTitleMaxQuietWait, titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
+	s.hostMoves.beforeStop, s.hostMoves.stop = context.WithCancel(context.Background())
 	s.terminalTitles, _ = d.Store.(terminalTitleSource)
 	if s.prClaimer == nil {
 		if w, ok := d.Store.(ports.PRClaimer); ok {

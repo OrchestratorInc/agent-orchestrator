@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -49,6 +50,8 @@ type moveFixture struct {
 	// joins starts once the orchestrator has moved, as an intake poll that read the setting before the pause would.
 	joins *domain.Session
 }
+
+func noStop() *hostMoveRuns { return &hostMoveRuns{beforeStop: context.Background()} }
 
 func newMoveFixture(t *testing.T) *moveFixture {
 	f := &moveFixture{t: t, hostID: "host-b", signedIn: true, activity: domain.ActivityIdle}
@@ -217,7 +220,7 @@ func (f *moveFixture) run(in HostMoveRequest) HostMoveStatus {
 	in.Destination = hostcall.Host{HostID: "host-b", Label: "MacBook B", URL: f.server.URL, Token: "tok"}
 	in.ProjectID, in.TransferID = "web-b", "tr0123456789"
 	run := &hostMoveRun{cancel: make(chan struct{})}
-	runHostMove(context.Background(), f, slog.New(slog.DiscardHandler), "web-1", in, run)
+	runHostMove(context.Background(), f, slog.New(slog.DiscardHandler), noStop(), "web-1", in, run)
 	return run.get()
 }
 
@@ -262,7 +265,7 @@ func TestHostMoveConflictingRetryKeepsSourceStopped(t *testing.T) {
 	move := func(project domain.ProjectID) HostMoveStatus {
 		in.ProjectID = project
 		run := &hostMoveRun{status: HostMoveStatus{State: "moving", TransferID: in.TransferID}}
-		runHostMove(t.Context(), source, slog.New(slog.DiscardHandler), "1", in, run)
+		runHostMove(t.Context(), source, slog.New(slog.DiscardHandler), noStop(), "1", in, run)
 		return run.get()
 	}
 
@@ -373,7 +376,7 @@ func TestHostMoveAfterTheTurnWaitsAndCanBeCancelled(t *testing.T) {
 	run := &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{State: "waiting"}}
 	finished := make(chan struct{})
 	go func() {
-		runHostMove(context.Background(), f, slog.New(slog.DiscardHandler), "web-1", HostMoveRequest{AfterTurn: true, Destination: hostcall.Host{HostID: "host-b", URL: f.server.URL, Token: "tok"}, ProjectID: "web-b"}, run)
+		runHostMove(context.Background(), f, slog.New(slog.DiscardHandler), noStop(), "web-1", HostMoveRequest{AfterTurn: true, Destination: hostcall.Host{HostID: "host-b", URL: f.server.URL, Token: "tok"}, ProjectID: "web-b"}, run)
 		close(finished)
 	}()
 	close(run.cancel)
@@ -409,8 +412,76 @@ func TestHostMoveHonorsCancellationDuringIdleRead(t *testing.T) {
 		}
 	}}
 	in := HostMoveRequest{AfterTurn: true, Destination: hostcall.Host{HostID: f.hostID, URL: f.server.URL}, ProjectID: "p", TransferID: newTransferID()}
-	runHostMove(t.Context(), source, slog.New(slog.DiscardHandler), id, in, run)
+	runHostMove(t.Context(), source, slog.New(slog.DiscardHandler), noStop(), id, in, run)
 	if st := run.get(); st.State != "failed" || st.Code != "MOVE_CANCELLED" || len(f.calls) != 0 || f.receives != 0 {
 		t.Fatalf("state = %s, code = %s, calls = %q, receives = %d", st.State, st.Code, f.calls, f.receives)
 	}
+}
+
+func TestStopSendsAMoveBackBeforeItCopiesAndWaitsForItAfter(t *testing.T) {
+	const cancelled, committed = "prepare host-b web-b|cancel", "prepare host-b web-b|commit host-b web-b-7 resumed=true"
+	for _, tc := range []struct {
+		name, hold string
+		quitting   bool
+		calls      string
+	}{
+		{"preparing", "prepare", false, cancelled + "|resume"},
+		{"preparing at a quit", "prepare", true, cancelled},
+		{"copying", "/archive", false, committed},
+		{"receiving at a quit", "/transfer/receive", true, committed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMoveFixture(t)
+			svc := NewWithDeps(Deps{Store: newFakeStore()})
+			stopped, release := make(chan error, 1), make(chan struct{})
+			stop := func() {
+				go func() { stopped <- svc.StopHostMoves(context.Background(), tc.quitting) }()
+				<-svc.hostMoves.beforeStop.Done()
+				select {
+				case err := <-stopped:
+					t.Errorf("the stop did not wait for the running move: %v", err)
+				case <-time.After(20 * time.Millisecond):
+				}
+			}
+			serve := f.server.Config.Handler
+			f.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				if strings.HasSuffix(r.URL.Path, tc.hold) && string(body) != "{}" {
+					stop()
+					close(release)
+				}
+				serve.ServeHTTP(w, r)
+			})
+			var source moveSource = f
+			if tc.hold == "prepare" {
+				source = &stopInPrepare{f, func() { stop(); close(release) }}
+			}
+			run := &hostMoveRun{cancel: make(chan struct{})}
+			move := func() HostMoveStatus {
+				runHostMove(t.Context(), source, slog.New(slog.DiscardHandler), &svc.hostMoves, "web-1", HostMoveRequest{
+					Destination: hostcall.Host{HostID: "host-b", URL: f.server.URL, Token: "tok"}, ProjectID: "web-b", TransferID: "tr0123456789",
+				}, run)
+				return run.get()
+			}
+			move()
+			<-release
+			if err := <-stopped; err != nil || strings.Join(f.calls, "|") != tc.calls {
+				t.Fatalf("stop = %v, status = %+v, calls = %q", err, run.get(), f.calls)
+			}
+			if st := move(); st.Code != errMoveStopped.Code {
+				t.Fatalf("a move during the stop: %+v", st)
+			}
+		})
+	}
+}
+
+type stopInPrepare struct {
+	*moveFixture
+	stop func()
+}
+
+func (s *stopInPrepare) PrepareTransfer(ctx context.Context, id domain.SessionID, tid, label string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error) {
+	s.stop()
+	return s.moveFixture.PrepareTransfer(ctx, id, tid, label, dest, stopTurn)
 }

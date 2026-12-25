@@ -1935,6 +1935,17 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}()
 	}
 
+	// Moves get the time in which the server drains its requests too.
+	hostMovesDone := make(chan struct{})
+	go func() {
+		defer close(hostMovesDone)
+		<-srv.ShutdownRequested()
+		moveStopCtx, moveStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer moveStopCancel()
+		if err := sessionSvc.StopHostMoves(moveStopCtx, srv.StopAgentsRequested()); err != nil {
+			log.Error("session move shutdown", "err", err)
+		}
+	}()
 	var startupReconcileDone <-chan struct{}
 	var usageLimitResumeDone <-chan struct{}
 	runErr := srv.RunWithReady(ctx, func() {
@@ -2164,6 +2175,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// runs before the cancel: a non-signal exit path would hang otherwise.
 	// stop only cancels workers; deferred stopSignals keeps a second automatic
 	// SIGTERM from terminating the process while installer restoration runs.
+	srv.RequestShutdown() // The server can also end on its own.
+	<-hostMovesDone
 	stopStarted := time.Now()
 	stop()
 	if usageLimitResumeDone != nil {

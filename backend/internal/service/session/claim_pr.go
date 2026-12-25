@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -228,9 +229,15 @@ func (s *Service) ClaimCreatedPRs(id domain.SessionID, urls []string) {
 // WaitCreatedPRClaims waits for the running claims, since no later run tries
 // them again, and refuses new ones.
 func (s *Service) WaitCreatedPRClaims(ctx context.Context) error {
+	return lockUntil(ctx, &s.createdPRClaimWork)
+}
+
+// lockUntil waits for everything that holds work, and refuses more: TryRLock
+// fails from here on.
+func lockUntil(ctx context.Context, work *sync.RWMutex) error {
 	done := make(chan struct{})
 	go func() {
-		s.createdPRClaimWork.Lock()
+		work.Lock()
 		close(done)
 	}()
 	select {
