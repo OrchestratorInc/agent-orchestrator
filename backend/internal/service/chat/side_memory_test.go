@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestMemorySideStoreRetainsCreationAliasesUntilLaunchEnds(t *testing.T) {
@@ -259,12 +260,19 @@ func TestMemorySideStoreResolvesProjectedUserInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.UpsertSideActivity("side-1", "g", domain.SideActivity{
-		ID: "activity-1", SideID: "side-1", Kind: "user_input", Status: "pending", RequestID: "request-1",
+		ID: "activity-1", SideID: "side-1", TurnID: "turn-1", Kind: "user_input", Status: "pending", RequestID: "request-1",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.SideInput("side-1", "request-1"); err != nil {
 		t.Fatalf("pending user input unavailable: %v", err)
+	}
+	manager := &sideManager{store: store}
+	runtime := &sideRuntime{side: domain.SideConversation{ID: "side-1", Generation: "g"}}
+	manager.projectSideActivity(runtime, ports.ChatEvent{Kind: ports.ChatEventInputResolved, RequestID: "request-1"})
+	activities := store.SideActivities("side-1", []string{"turn-1"})
+	if len(activities) != 1 || activities[0].Status != "completed" {
+		t.Fatalf("idle resolution lost the original question: %+v", activities)
 	}
 }
 

@@ -8069,3 +8069,36 @@ func TestQueuedInputAnswerSettlesBeforeTheNextTurn(t *testing.T) {
 		t.Fatalf("question still actionable after enqueue: %+v", snapshot.Activities)
 	}
 }
+
+func TestDuplicateFailedAnswerDoesNotSettleQuestion(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderItemID: "q1", RequestID: "q1",
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Start review?"},
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
+	})
+	h.conv.mu.Lock()
+	h.conv.inputErr = &ports.ChatInputAnswerMessage{Text: "Start review", FinishSend: func(error) {}}
+	h.conv.sendErr = errors.New("provider refused turn")
+	h.conv.mu.Unlock()
+	response := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Start review"}}
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err == nil {
+		t.Fatal("expected send failure")
+	}
+	h.conv.mu.Lock()
+	h.conv.sendErr = nil
+	h.conv.mu.Unlock()
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); !errors.Is(err, ports.ErrChatReplyUndelivered) {
+		t.Fatalf("duplicate of failed answer returned %v", err)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Activities) != 1 || snapshot.Activities[0].Status != domain.ActivityStatusPending {
+		t.Fatalf("failed answer closed the question: %+v", snapshot.Activities)
+	}
+}

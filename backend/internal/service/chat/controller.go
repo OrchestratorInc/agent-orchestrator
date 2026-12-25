@@ -3651,9 +3651,18 @@ func (c *Controller) recordInputResponse(ctx context.Context, requestID string, 
 	return nil
 }
 
-func (c *Controller) finishInputSend(ctx context.Context, requestID string, response ports.ChatInputResponse, msg *ports.ChatInputAnswerMessage, err error) error {
+func (c *Controller) finishInputSend(
+	ctx context.Context, requestID string, response ports.ChatInputResponse,
+	msg *ports.ChatInputAnswerMessage, turn domain.ConversationTurn, err error,
+) error {
 	if msg.FinishSend == nil {
 		return err
+	}
+	if err == nil && turn.ID == "" {
+		turn, _, err = sentMessageReceipt(ctx, c.store, c.conversation.ID, msg.UserMessage(requestID), true)
+	}
+	if err == nil && (turn.ID == "" || turn.State == domain.TurnStateFailed || turn.State == domain.TurnStateCancelled) {
+		err = ports.ErrChatReplyUndelivered
 	}
 	msg.FinishSend(err)
 	if err != nil {
