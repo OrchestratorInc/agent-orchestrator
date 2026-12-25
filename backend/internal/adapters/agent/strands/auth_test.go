@@ -96,6 +96,29 @@ func TestNativeAuthProbeRejectsCustomConfigurationAndWrongPackage(t *testing.T) 
 	}
 }
 
+func TestNativeAuthProbeReportsUnfinishedSetupAsUnauthorized(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	t.Setenv("OPENAI_API_KEY", "fixture-secret-must-not-escape")
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin", "strands.js")
+	mustWriteAuthFixture(t, bin, "")
+	mustWriteAuthFixture(t, filepath.Join(root, "package.json"), `{"name":"@strands-agents/cli","version":"0.2.0","type":"module"}`)
+	_, _ = setup(t, `{"onboarding":{"version":0},"profile":{"model":"openai/fixture"}}`)
+	for _, name := range []string{"unfinished", "missing"} {
+		if name == "missing" {
+			if err := os.Remove(filepath.Join(os.Getenv("HOME"), ".strands", "cli", "config.json")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		status, err := probeNativeAuthentication(context.Background(), bin)
+		if err != nil || status != ports.AgentAuthStatusUnauthorized {
+			t.Fatalf("%s setup: status=%s error=%v", name, status, err)
+		}
+	}
+}
+
 func TestNativeAuthProbeOutputRejectsAnythingExceptStatus(t *testing.T) {
 	for _, raw := range []string{`{"status":"authorized","secret":"must-not-escape"}`, `{"status":"made-up"}`, `{"status":"authorized"} trailing`} {
 		if _, err := nativeAuthenticationStatus([]byte(raw)); err == nil {

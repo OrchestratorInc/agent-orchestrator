@@ -25,6 +25,7 @@ async function probe(root) {
     if (error.code !== "ENOENT") return "unknown";
   }
   if (!config || typeof config !== "object" || Array.isArray(config)) return "unknown";
+  if (!(config.onboarding?.version >= 1)) return "unauthorized";
   if (config.agentProject || config.profile?.modelModule) return "unknown";
   const model = config.profile?.model;
   const provider = typeof model === "string" && model.includes("/") ? model.split("/")[0] : "bedrock";
