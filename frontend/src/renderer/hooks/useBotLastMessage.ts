@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 import { assistantMessageTimes, latestBotMessagePreview, shownChatMessages, type BotMessagePreview } from "../lib/bot-message-preview";
 import { CLOUD_CHAT_NEWEST } from "../lib/cloud-chat-history";
 import { CLOUD_PREVIEW_EVENT_TYPES, CLOUD_PROMPT_EVENT_TYPES, cloudPreviewMessages, missesPrompts } from "../lib/cloud-message-preview";
-import { getEventsConnectionState } from "../lib/events-connection";
+import { getEventsConnectionState, subscribeEventsConnection } from "../lib/events-connection";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
 import { toSnapshot } from "./useConversation";
@@ -67,6 +68,7 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
 export function useBotLastMessage(homeSessionId: string | undefined, hostId?: string, cloudOrgId?: string, cloudV2 = false) {
 	const { client: cloud } = useCloudCp(Boolean(cloudOrgId));
 	const localV2 = useOrchestratorMode(!cloudOrgId) === "v2";
+	const connection = useSyncExternalStore(subscribeEventsConnection, getEventsConnectionState, getEventsConnectionState);
 	return useQuery({
 		queryKey: [...botLastMessageQueryKey(homeSessionId ?? "", hostId, cloudOrgId), cloudOrgId ? cloudV2 : localV2],
 		queryFn: async ({ signal }): Promise<BotMessagePreview | null> => {
@@ -99,6 +101,6 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 		},
 		enabled: Boolean(homeSessionId),
 		// This daemon's events refresh it when its chat changes (event-transport).
-		refetchInterval: (query) => !homeSessionId || (!cloudOrgId && !hostId && getEventsConnectionState() === "connected" && query.state.status !== "error") ? false : BOT_LAST_MESSAGE_REFETCH_MS,
+		refetchInterval: (query) => !homeSessionId || (!cloudOrgId && !hostId && connection === "connected" && query.state.status !== "error") ? false : BOT_LAST_MESSAGE_REFETCH_MS,
 	});
 }
