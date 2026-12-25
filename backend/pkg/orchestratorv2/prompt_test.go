@@ -31,7 +31,7 @@ func TestPromptNamesTheToolsOnlyWhereTheyExist(t *testing.T) {
 		without := SystemPrompt(in)
 		in.Tools = true
 		with := SystemPrompt(in)
-		for _, command := range []string{"ao budget"} {
+		for _, command := range []string{"ao budget", "ao finding", "ao scan"} {
 			if strings.Contains(without, command) || !strings.Contains(with, command) {
 				t.Errorf("host %d: %q must show only with Tools", host, command)
 			}

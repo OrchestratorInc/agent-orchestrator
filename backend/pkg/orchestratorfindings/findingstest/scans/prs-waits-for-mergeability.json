@@ -1,0 +1,449 @@
+{
+ "scan": "prs",
+ "now": "2026-03-02T09:00:00Z",
+ "login": "ada",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanRepos",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "r0": {
+      "nameWithOwner": "acme/web",
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "defaultBranchRef": {
+       "name": "main"
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanOpenPRs",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "person": {
+      "pullRequests": {
+       "nodes": [
+        {
+         "number": 1,
+         "repository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         }
+        },
+        {
+         "number": 2,
+         "repository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         }
+        },
+        {
+         "number": 3,
+         "repository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         }
+        }
+       ],
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanPRs",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "p0": {
+      "pullRequest": {
+       "state": "OPEN",
+       "title": "Known at once",
+       "url": "https://github.com/acme/web/pull/1",
+       "isDraft": false,
+       "updatedAt": "2026-03-01T15:00:00Z",
+       "mergeable": "CONFLICTING",
+       "mergeStateStatus": "DIRTY",
+       "isInMergeQueue": false,
+       "reviewDecision": "REVIEW_REQUIRED",
+       "latestOpinionatedReviews": {
+        "nodes": []
+       },
+       "reviewThreads": {
+        "totalCount": 0,
+        "nodes": []
+       },
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "statusCheckRollup": {
+            "state": "SUCCESS",
+            "contexts": {
+             "nodes": [
+              {
+               "__typename": "CheckRun",
+               "name": "unit",
+               "status": "COMPLETED",
+               "conclusion": "SUCCESS",
+               "checkSuite": {
+                "workflowRun": null
+               }
+              }
+             ],
+             "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     "p1": {
+      "pullRequest": {
+       "state": "OPEN",
+       "title": "Known later",
+       "url": "https://github.com/acme/web/pull/2",
+       "isDraft": false,
+       "updatedAt": "2026-03-01T15:00:00Z",
+       "mergeable": "UNKNOWN",
+       "mergeStateStatus": "UNKNOWN",
+       "isInMergeQueue": false,
+       "reviewDecision": "REVIEW_REQUIRED",
+       "latestOpinionatedReviews": {
+        "nodes": []
+       },
+       "reviewThreads": {
+        "totalCount": 0,
+        "nodes": []
+       },
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "statusCheckRollup": {
+            "state": "SUCCESS",
+            "contexts": {
+             "nodes": [
+              {
+               "__typename": "CheckRun",
+               "name": "unit",
+               "status": "COMPLETED",
+               "conclusion": "SUCCESS",
+               "checkSuite": {
+                "workflowRun": null
+               }
+              }
+             ],
+             "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     "p2": {
+      "pullRequest": {
+       "state": "OPEN",
+       "title": "Never known",
+       "url": "https://github.com/acme/web/pull/3",
+       "isDraft": false,
+       "updatedAt": "2026-03-01T15:00:00Z",
+       "mergeable": "UNKNOWN",
+       "mergeStateStatus": "UNKNOWN",
+       "isInMergeQueue": false,
+       "reviewDecision": "REVIEW_REQUIRED",
+       "latestOpinionatedReviews": {
+        "nodes": []
+       },
+       "reviewThreads": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "isResolved": false,
+          "isOutdated": false,
+          "comments": {
+           "nodes": [
+            {
+             "author": {
+              "__typename": "User",
+              "login": "grace"
+             }
+            }
+           ]
+          }
+         }
+        ]
+       },
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "statusCheckRollup": {
+            "state": "SUCCESS",
+            "contexts": {
+             "nodes": [
+              {
+               "__typename": "CheckRun",
+               "name": "unit",
+               "status": "COMPLETED",
+               "conclusion": "SUCCESS",
+               "checkSuite": {
+                "workflowRun": null
+               }
+              }
+             ],
+             "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanPRs",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "p0": {
+      "pullRequest": {
+       "state": "OPEN",
+       "title": "Known later",
+       "url": "https://github.com/acme/web/pull/2",
+       "isDraft": false,
+       "updatedAt": "2026-03-01T15:00:00Z",
+       "mergeable": "CONFLICTING",
+       "mergeStateStatus": "DIRTY",
+       "isInMergeQueue": false,
+       "reviewDecision": "REVIEW_REQUIRED",
+       "latestOpinionatedReviews": {
+        "nodes": []
+       },
+       "reviewThreads": {
+        "totalCount": 0,
+        "nodes": []
+       },
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "statusCheckRollup": {
+            "state": "SUCCESS",
+            "contexts": {
+             "nodes": [
+              {
+               "__typename": "CheckRun",
+               "name": "unit",
+               "status": "COMPLETED",
+               "conclusion": "SUCCESS",
+               "checkSuite": {
+                "workflowRun": null
+               }
+              }
+             ],
+             "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     "p1": {
+      "pullRequest": {
+       "state": "OPEN",
+       "title": "Never known",
+       "url": "https://github.com/acme/web/pull/3",
+       "isDraft": false,
+       "updatedAt": "2026-03-01T15:00:00Z",
+       "mergeable": "UNKNOWN",
+       "mergeStateStatus": "UNKNOWN",
+       "isInMergeQueue": false,
+       "reviewDecision": "REVIEW_REQUIRED",
+       "latestOpinionatedReviews": {
+        "nodes": []
+       },
+       "reviewThreads": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "isResolved": false,
+          "isOutdated": false,
+          "comments": {
+           "nodes": [
+            {
+             "author": {
+              "__typename": "User",
+              "login": "grace"
+             }
+            }
+           ]
+          }
+         }
+        ]
+       },
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "statusCheckRollup": {
+            "state": "SUCCESS",
+            "contexts": {
+             "nodes": [
+              {
+               "__typename": "CheckRun",
+               "name": "unit",
+               "status": "COMPLETED",
+               "conclusion": "SUCCESS",
+               "checkSuite": {
+                "workflowRun": null
+               }
+              }
+             ],
+             "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanPRs",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "p0": {
+      "pullRequest": {
+       "state": "OPEN",
+       "title": "Never known",
+       "url": "https://github.com/acme/web/pull/3",
+       "isDraft": false,
+       "updatedAt": "2026-03-01T15:00:00Z",
+       "mergeable": "UNKNOWN",
+       "mergeStateStatus": "UNKNOWN",
+       "isInMergeQueue": false,
+       "reviewDecision": "REVIEW_REQUIRED",
+       "latestOpinionatedReviews": {
+        "nodes": []
+       },
+       "reviewThreads": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "isResolved": false,
+          "isOutdated": false,
+          "comments": {
+           "nodes": [
+            {
+             "author": {
+              "__typename": "User",
+              "login": "grace"
+             }
+            }
+           ]
+          }
+         }
+        ]
+       },
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "statusCheckRollup": {
+            "state": "SUCCESS",
+            "contexts": {
+             "nodes": [
+              {
+               "__typename": "CheckRun",
+               "name": "unit",
+               "status": "COMPLETED",
+               "conclusion": "SUCCESS",
+               "checkSuite": {
+                "workflowRun": null
+               }
+              }
+             ],
+             "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "with": "number: 3"
+  },
+  {
+   "on": "ScanMergedPRs",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "person": {
+      "pullRequests": {
+       "nodes": [],
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       }
+      }
+     }
+    }
+   }
+  }
+ ]
+}

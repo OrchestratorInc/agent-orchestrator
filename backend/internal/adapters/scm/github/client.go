@@ -30,6 +30,8 @@ var (
 	ErrNotFound    = ports.ErrSCMNotFound
 	ErrAuthFailed  = errors.New("github scm: authentication failed")
 	ErrRateLimited = errors.New("github scm: rate limited")
+	// errForbidden marks the ErrAuthFailed of an account that is signed in but may not read or do this.
+	errForbidden = errors.New("not permitted")
 	// errGraphQL marks a GraphQL error payload that is not an auth, rate-limit,
 	// or not-found failure. For a mutation it is the provider refusing the
 	// request.
@@ -303,6 +305,15 @@ type notFoundError struct {
 func (e *notFoundError) Error() string { return e.err.Error() }
 func (e *notFoundError) Unwrap() error { return e.err }
 
+// graphQLErrors keeps every error of a GraphQL response beside err, which describes the first.
+type graphQLErrors struct {
+	all []graphQLError
+	err error
+}
+
+func (e *graphQLErrors) Error() string { return e.err.Error() }
+func (e *graphQLErrors) Unwrap() error { return e.err }
+
 // notFoundPaths returns the path of each error, or false when any error is
 // not NOT_FOUND or has no path.
 func notFoundPaths(errs []graphQLError) ([][]any, bool) {
@@ -383,11 +394,11 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 		case strings.Contains(low, "could not resolve") || strings.Contains(low, "not found"):
 			err := errors.Errorf("%w: %s", ErrNotFound, msg)
 			if paths, ok := notFoundPaths(decoded.Errors); ok {
-				return decoded.Data, &notFoundError{paths: paths, err: err}
+				err = &notFoundError{paths: paths, err: err}
 			}
-			return decoded.Data, err
+			return decoded.Data, &graphQLErrors{all: decoded.Errors, err: err}
 		default:
-			return decoded.Data, errors.Errorf("%w: %s", errGraphQL, msg)
+			return decoded.Data, &graphQLErrors{all: decoded.Errors, err: errors.Errorf("%w: %s", errGraphQL, msg)}
 		}
 	}
 	return decoded.Data, nil
@@ -503,7 +514,7 @@ func classifyError(resp *http.Response, body []byte) error {
 		if isRateLimited(resp, msg) {
 			return rateLimited(resp, msg)
 		}
-		return errors.Errorf("%w: %s", ErrAuthFailed, msg)
+		return errors.Errorf("%w: %w: %s", ErrAuthFailed, errForbidden, msg)
 	}
 	return errors.Errorf("github scm: %d %s", resp.StatusCode, msg)
 }

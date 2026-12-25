@@ -1,0 +1,394 @@
+{
+ "scan": "prs",
+ "now": "2026-03-02T09:00:00Z",
+ "app": "ao-app",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  },
+  {
+   "name": "api",
+   "gitHub": "Acme/API"
+  },
+  {
+   "name": "secret",
+   "gitHub": "acme/secret"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanRepos",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "r0": {
+      "nameWithOwner": "acme/web",
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "defaultBranchRef": {
+       "name": "main"
+      }
+     },
+     "r1": {
+      "nameWithOwner": "Acme/API",
+      "url": "https://github.com/Acme/API",
+      "isArchived": false,
+      "defaultBranchRef": {
+       "name": "main"
+      }
+     },
+     "r2": {
+      "nameWithOwner": "acme/secret",
+      "url": "https://github.com/acme/secret",
+      "isArchived": false,
+      "defaultBranchRef": {
+       "name": "main"
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanOpenPRs",
+   "owner": "acme",
+   "with": "repository(owner: \"Acme\", name: \"API\") { pullRequests(states: OPEN, first: 100, after: null,",
+   "body": {
+    "data": {
+     "r0": {
+      "pullRequests": {
+       "nodes": [
+        {
+         "number": 7,
+         "repository": {
+          "nameWithOwner": "Acme/API"
+         },
+         "author": {
+          "__typename": "User",
+          "login": "grace"
+         }
+        }
+       ],
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanOpenPRs",
+   "owner": "acme",
+   "with": "repository(owner: \"acme\", name: \"secret\") { pullRequests(states: OPEN, first: 100, after: null,",
+   "body": {
+    "data": {
+     "r0": null
+    },
+    "errors": [
+     {
+      "type": "FORBIDDEN",
+      "path": [
+       "r0",
+       "pullRequests"
+      ],
+      "message": "Resource not accessible by integration"
+     }
+    ]
+   }
+  },
+  {
+   "on": "ScanOpenPRs",
+   "owner": "acme",
+   "with": "repository(owner: \"acme\", name: \"web\") { pullRequests(states: OPEN, first: 100, after: null,",
+   "body": {
+    "data": {
+     "r0": {
+      "pullRequests": {
+       "nodes": [
+        {
+         "number": 1,
+         "repository": {
+          "nameWithOwner": "acme/web"
+         },
+         "author": {
+          "__typename": "Bot",
+          "login": "ao-app"
+         }
+        }
+       ],
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "page1"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanOpenPRs",
+   "owner": "acme",
+   "with": "repository(owner: \"acme\", name: \"web\") { pullRequests(states: OPEN, first: 100, after: \"page1\",",
+   "body": {
+    "data": {
+     "r0": {
+      "pullRequests": {
+       "nodes": [
+        {
+         "number": 2,
+         "repository": {
+          "nameWithOwner": "acme/web"
+         },
+         "author": {
+          "__typename": "User",
+          "login": "ada"
+         }
+        },
+        null
+       ],
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       }
+      }
+     }
+    },
+    "errors": [
+     {
+      "path": [
+       "r0",
+       "pullRequests",
+       "nodes",
+       1
+      ],
+      "message": "Something went wrong"
+     }
+    ]
+   }
+  },
+  {
+   "on": "ScanPRs",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "p0": {
+      "pullRequest": {
+       "state": "OPEN",
+       "title": "In the other repository",
+       "url": "https://github.com/Acme/API/pull/7",
+       "isDraft": false,
+       "updatedAt": "2026-03-01T15:00:00Z",
+       "mergeable": "CONFLICTING",
+       "mergeStateStatus": "DIRTY",
+       "isInMergeQueue": false,
+       "reviewDecision": "REVIEW_REQUIRED",
+       "latestOpinionatedReviews": {
+        "nodes": []
+       },
+       "reviewThreads": {
+        "totalCount": 0,
+        "nodes": []
+       },
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "statusCheckRollup": {
+            "state": "SUCCESS",
+            "contexts": {
+             "nodes": [
+              {
+               "__typename": "CheckRun",
+               "name": "unit",
+               "status": "COMPLETED",
+               "conclusion": "SUCCESS",
+               "checkSuite": {
+                "workflowRun": null
+               }
+              }
+             ],
+             "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     "p1": {
+      "pullRequest": {
+       "state": "OPEN",
+       "title": "By a session",
+       "url": "https://github.com/acme/web/pull/1",
+       "isDraft": false,
+       "updatedAt": "2026-03-01T15:00:00Z",
+       "mergeable": "CONFLICTING",
+       "mergeStateStatus": "DIRTY",
+       "isInMergeQueue": false,
+       "reviewDecision": "REVIEW_REQUIRED",
+       "latestOpinionatedReviews": {
+        "nodes": []
+       },
+       "reviewThreads": {
+        "totalCount": 0,
+        "nodes": []
+       },
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "statusCheckRollup": {
+            "state": "SUCCESS",
+            "contexts": {
+             "nodes": [
+              {
+               "__typename": "CheckRun",
+               "name": "unit",
+               "status": "COMPLETED",
+               "conclusion": "SUCCESS",
+               "checkSuite": {
+                "workflowRun": null
+               }
+              }
+             ],
+             "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     "p2": {
+      "pullRequest": {
+       "state": "OPEN",
+       "title": "On the second page",
+       "url": "https://github.com/acme/web/pull/2",
+       "isDraft": false,
+       "updatedAt": "2026-03-01T15:00:00Z",
+       "mergeable": "CONFLICTING",
+       "mergeStateStatus": "DIRTY",
+       "isInMergeQueue": false,
+       "reviewDecision": "REVIEW_REQUIRED",
+       "latestOpinionatedReviews": {
+        "nodes": []
+       },
+       "reviewThreads": {
+        "totalCount": 0,
+        "nodes": []
+       },
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "statusCheckRollup": {
+            "state": "SUCCESS",
+            "contexts": {
+             "nodes": [
+              {
+               "__typename": "CheckRun",
+               "name": "unit",
+               "status": "COMPLETED",
+               "conclusion": "SUCCESS",
+               "checkSuite": {
+                "workflowRun": null
+               }
+              }
+             ],
+             "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanMergedPRs",
+   "owner": "acme",
+   "with": "repository(owner: \"Acme\", name: \"API\") { pullRequests(states: MERGED, first: 100, after: null,",
+   "body": {
+    "data": {
+     "r0": {
+      "pullRequests": {
+       "nodes": [
+        {
+         "headRefName": "docs",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "Acme/API"
+         },
+         "headRef": {
+          "target": {
+           "oid": "a1"
+          },
+          "refUpdateRule": null,
+          "associatedPullRequests": {
+           "totalCount": 0
+          }
+         },
+         "author": {
+          "__typename": "User",
+          "login": "grace"
+         }
+        }
+       ],
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanMergedPRs",
+   "owner": "acme",
+   "with": "repository(owner: \"acme\", name: \"web\") { pullRequests(states: MERGED, first: 100, after: null,",
+   "body": {
+    "data": {
+     "r0": {
+      "pullRequests": {
+       "nodes": [],
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanBases",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "b0": {
+      "pullRequests": {
+       "totalCount": 0
+      }
+     }
+    }
+   }
+  }
+ ]
+}

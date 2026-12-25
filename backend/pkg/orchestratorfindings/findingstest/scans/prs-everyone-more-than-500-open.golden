@@ -1,0 +1,31 @@
+0 findings in acme/web, globex/tools.
+No GitHub account is linked, so these are everyone's open pull requests in the project's repositories, not only the user's. Sign in again.
+This list is NOT complete:
+  - Only the 250 most recently updated open pull requests of acme/web were read.
+  - Only the 250 most recently updated open pull requests of globex/tools were read.
+
+== json
+{
+  "scan": "prs",
+  "at": "2026-03-02T09:00:00Z",
+  "repos": [
+    "acme/web",
+    "globex/tools"
+  ],
+  "skipped": [],
+  "notes": [
+    "No GitHub account is linked, so these are everyone's open pull requests in the project's repositories, not only the user's. Sign in again."
+  ],
+  "findings": [],
+  "complete": false,
+  "gaps": [
+    {
+      "keyPrefix": "acme/web#",
+      "why": "Only the 250 most recently updated open pull requests of acme/web were read."
+    },
+    {
+      "keyPrefix": "globex/tools#",
+      "why": "Only the 250 most recently updated open pull requests of globex/tools were read."
+    }
+  ]
+}

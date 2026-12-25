@@ -1,0 +1,107 @@
+{
+ "zone": "UTC",
+ "steps": [
+  {
+   "at": "2026-03-02T09:00:00Z",
+   "fill": {
+    "status": "dismissed",
+    "count": 998
+   }
+  },
+  {
+   "at": "2026-03-02T09:00:00Z",
+   "fill": {
+    "status": "accepted",
+    "count": 1
+   }
+  },
+  {
+   "at": "2026-03-02T09:01:00Z",
+   "add": {
+    "kind": "docs.outdated",
+    "title": "The last one that fits",
+    "severity": "high"
+   }
+  },
+  {
+   "at": "2026-03-02T09:02:00Z",
+   "add": {
+    "kind": "docs.outdated",
+    "title": "One too many",
+    "severity": "high"
+   }
+  },
+  {
+   "at": "2026-03-02T09:03:00Z",
+   "add": {
+    "kind": "docs.outdated",
+    "title": "The last one that fits",
+    "severity": "high"
+   }
+  },
+  {
+   "at": "2026-03-02T09:04:00Z",
+   "record": {
+    "source": "prs",
+    "reports": [
+     {
+      "key": "acme/web#1",
+      "kinds": [
+       "pr.conflict"
+      ],
+      "title": "acme/web#1: merge conflict",
+      "severity": "high"
+     },
+     {
+      "key": "acme/web#2",
+      "kinds": [
+       "pr.conflict"
+      ],
+      "title": "acme/web#2: merge conflict",
+      "severity": "low"
+     },
+     {
+      "key": "accepted-1",
+      "kinds": [
+       "pr.inactive"
+      ],
+      "title": "Still there",
+      "severity": "low"
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-03-02T09:05:00Z",
+   "record": {
+    "source": "prs",
+    "reports": [
+     {
+      "key": "acme/web#1",
+      "kinds": [
+       "pr.conflict"
+      ],
+      "title": "acme/web#1: merge conflict",
+      "severity": "high"
+     },
+     {
+      "key": "acme/web#2",
+      "kinds": [
+       "pr.conflict"
+      ],
+      "title": "acme/web#2: merge conflict",
+      "severity": "low"
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-03-02T09:06:00Z",
+   "list": "open"
+  },
+  {
+   "at": "2026-03-02T09:06:00Z",
+   "list": "held"
+  }
+ ]
+}

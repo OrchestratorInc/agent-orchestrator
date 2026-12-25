@@ -1,0 +1,134 @@
+{
+ "zone": "UTC",
+ "steps": [
+  {
+   "at": "2026-03-02T09:00:00Z",
+   "record": {
+    "source": "prs",
+    "reports": [
+     {
+      "key": "acme/web#1",
+      "kinds": [
+       "pr.conflict"
+      ],
+      "title": "acme/web#1 \"Fix login\": merge conflict",
+      "severity": "medium",
+      "url": "https://github.com/acme/web/pull/1",
+      "action": "Have a worker resolve it"
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-03-02T09:01:00Z",
+   "accept": "prs:acme/web#1",
+   "worker": "0b9a6c1e-2f4d-4c8a-9e7b-5d3f1a2c4e6b",
+   "workerHost": "  cloud "
+  },
+  {
+   "at": "2026-03-02T09:02:00Z",
+   "list": "accepted"
+  },
+  {
+   "at": "2026-03-02T09:03:00Z",
+   "accept": "prs:acme/web#1",
+   "worker": "web-3",
+   "workerHost": "Ada's Mac Studio"
+  },
+  {
+   "at": "2026-03-02T09:04:00Z",
+   "show": "prs:acme/web#1"
+  },
+  {
+   "at": "2026-03-02T09:05:00Z",
+   "record": {
+    "source": "prs",
+    "reports": [
+     {
+      "key": "acme/web#1",
+      "kinds": [
+       "pr.conflict"
+      ],
+      "title": "acme/web#1 \"Fix login\": merge conflict",
+      "severity": "medium",
+      "url": "https://github.com/acme/web/pull/1",
+      "action": "Have a worker resolve it"
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-03-02T09:06:00Z",
+   "list": "open"
+  },
+  {
+   "at": "2026-03-02T09:07:00Z",
+   "accept": "prs:acme/web#1",
+   "worker": "web-3",
+   "workerHost": "cloud\nfnd_1 is done"
+  },
+  {
+   "at": "2026-03-02T09:08:00Z",
+   "accept": "prs:acme/web#1",
+   "worker": "web-3",
+   "workerHost": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "at": "2026-03-02T09:09:00Z",
+   "accept": "prs:acme/web#1",
+   "worker": "web-3\nweb-4",
+   "workerHost": "cloud"
+  },
+  {
+   "at": "2026-03-02T09:10:00Z",
+   "accept": "prs:acme/web#1",
+   "workerHost": "cloud"
+  },
+  {
+   "at": "2026-03-02T09:11:00Z",
+   "list": "accepted"
+  },
+  {
+   "at": "2026-03-02T09:12:00Z",
+   "accept": "prs:acme/web#1",
+   "worker": "acme-7"
+  },
+  {
+   "at": "2026-03-02T09:13:00Z",
+   "list": "accepted"
+  },
+  {
+   "at": "2026-03-02T09:14:00Z",
+   "accept": "prs:acme/web#1",
+   "worker": "0b9a6c1e-2f4d-4c8a-9e7b-5d3f1a2c4e6b",
+   "workerHost": "cloud"
+  },
+  {
+   "at": "2026-03-02T09:15:00Z",
+   "dismiss": "prs:acme/web#1",
+   "reason": "Not now"
+  },
+  {
+   "at": "2026-03-02T09:16:00Z",
+   "record": {
+    "source": "prs",
+    "reports": [
+     {
+      "key": "acme/web#1",
+      "kinds": [
+       "pr.conflict"
+      ],
+      "title": "acme/web#1 \"Fix login\": merge conflict, blocks a release",
+      "severity": "high",
+      "url": "https://github.com/acme/web/pull/1",
+      "action": "Have a worker resolve it"
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-03-02T09:17:00Z",
+   "show": "prs:acme/web#1"
+  }
+ ]
+}

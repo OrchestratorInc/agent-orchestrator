@@ -1,0 +1,185 @@
+{
+ "scan": "prs",
+ "now": "2026-03-02T09:00:00Z",
+ "login": "ada",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanRepos",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "r0": {
+      "nameWithOwner": "acme/web",
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "defaultBranchRef": {
+       "name": "main"
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanOpenPRs",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "person": {
+      "pullRequests": {
+       "nodes": [
+        {
+         "number": 1,
+         "repository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         }
+        },
+        {
+         "number": 2,
+         "repository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         }
+        }
+       ],
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanPRs",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "p0": {
+      "pullRequest": {
+       "state": "OPEN",
+       "title": "Comments denied too",
+       "url": "https://github.com/acme/web/pull/1",
+       "isDraft": false,
+       "updatedAt": "2026-03-01T15:00:00Z",
+       "mergeable": "CONFLICTING",
+       "mergeStateStatus": "DIRTY",
+       "isInMergeQueue": false,
+       "reviewDecision": "REVIEW_REQUIRED",
+       "latestOpinionatedReviews": {
+        "nodes": []
+       },
+       "reviewThreads": {
+        "totalCount": 0,
+        "nodes": []
+       },
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "statusCheckRollup": null
+          }
+         }
+        ]
+       }
+      }
+     },
+     "p1": {
+      "pullRequest": {
+       "state": "OPEN",
+       "title": "Only checks denied",
+       "url": "https://github.com/acme/web/pull/2",
+       "isDraft": false,
+       "updatedAt": "2026-03-01T15:00:00Z",
+       "mergeable": "CONFLICTING",
+       "mergeStateStatus": "DIRTY",
+       "isInMergeQueue": false,
+       "reviewDecision": "REVIEW_REQUIRED",
+       "latestOpinionatedReviews": {
+        "nodes": []
+       },
+       "reviewThreads": {
+        "totalCount": 0,
+        "nodes": []
+       },
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "statusCheckRollup": null
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    "errors": [
+     {
+      "type": "FORBIDDEN",
+      "path": [
+       "p0",
+       "pullRequest",
+       "commits",
+       "nodes",
+       0,
+       "commit",
+       "statusCheckRollup"
+      ],
+      "message": "Resource not accessible by integration"
+     },
+     {
+      "type": "FORBIDDEN",
+      "path": [
+       "p0",
+       "pullRequest",
+       "reviewThreads"
+      ],
+      "message": "Resource not accessible by integration"
+     },
+     {
+      "type": "FORBIDDEN",
+      "path": [
+       "p1",
+       "pullRequest",
+       "commits",
+       "nodes",
+       0,
+       "commit",
+       "statusCheckRollup"
+      ],
+      "message": "Resource not accessible by integration"
+     }
+    ]
+   }
+  },
+  {
+   "on": "ScanMergedPRs",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "person": {
+      "pullRequests": {
+       "nodes": [],
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       }
+      }
+     }
+    }
+   }
+  }
+ ]
+}

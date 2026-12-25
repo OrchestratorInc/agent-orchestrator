@@ -1,0 +1,31 @@
+0 findings in acme/s00, acme/s01, acme/s02, acme/s03, acme/s04, acme/s05, acme/s06, acme/s07, acme/s08, acme/s09, acme/s10, acme/s11.
+No GitHub account is linked, so these are everyone's open pull requests in the project's repositories, not only the user's. Sign in again.
+Not listed: 12 open pull requests by bots (dependabot 12).
+
+== json
+{
+  "scan": "prs",
+  "at": "2026-03-02T09:00:00Z",
+  "repos": [
+    "acme/s00",
+    "acme/s01",
+    "acme/s02",
+    "acme/s03",
+    "acme/s04",
+    "acme/s05",
+    "acme/s06",
+    "acme/s07",
+    "acme/s08",
+    "acme/s09",
+    "acme/s10",
+    "acme/s11"
+  ],
+  "skipped": [],
+  "notes": [
+    "No GitHub account is linked, so these are everyone's open pull requests in the project's repositories, not only the user's. Sign in again.",
+    "Not listed: 12 open pull requests by bots (dependabot 12)."
+  ],
+  "findings": [],
+  "complete": true,
+  "gaps": []
+}

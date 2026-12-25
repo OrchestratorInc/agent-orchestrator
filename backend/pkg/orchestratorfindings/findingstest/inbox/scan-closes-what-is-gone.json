@@ -1,0 +1,97 @@
+{
+ "zone": "UTC",
+ "steps": [
+  {
+   "at": "2026-03-02T09:00:00Z",
+   "record": {
+    "source": "prs",
+    "reports": [
+     {
+      "key": "acme/web#1",
+      "kinds": [
+       "pr.conflict"
+      ],
+      "title": "acme/web#1: merge conflict",
+      "severity": "medium"
+     },
+     {
+      "key": "acme/web#2",
+      "kinds": [
+       "pr.conflict"
+      ],
+      "title": "acme/web#2: merge conflict",
+      "severity": "medium"
+     },
+     {
+      "key": "acme/api#1",
+      "kinds": [
+       "pr.conflict"
+      ],
+      "title": "acme/api#1: merge conflict",
+      "severity": "medium"
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-03-02T09:01:00Z",
+   "add": {
+    "kind": "docs.outdated",
+    "title": "The README describes the old <b>setup</b>",
+    "severity": "low",
+    "url": "https://github.com/acme/web/blob/main/README.md"
+   }
+  },
+  {
+   "at": "2026-03-02T09:02:00Z",
+   "accept": "prs:acme/web#2",
+   "worker": "acme-7"
+  },
+  {
+   "at": "2026-03-03T09:00:00Z",
+   "record": {
+    "source": "prs",
+    "reports": [],
+    "gaps": [
+     {
+      "keyPrefix": "acme/api#",
+      "why": "acme/api could not be read."
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-03-03T09:01:00Z",
+   "list": "all"
+  },
+  {
+   "at": "2026-03-03T09:02:00Z",
+   "accept": "prs:acme/web#2",
+   "worker": "acme-8"
+  },
+  {
+   "at": "2026-03-04T09:00:00Z",
+   "record": {
+    "source": "prs",
+    "reports": [
+     {
+      "key": "acme/web#1",
+      "kinds": [
+       "pr.conflict"
+      ],
+      "title": "acme/web#1: merge conflict",
+      "severity": "medium"
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-03-04T09:01:00Z",
+   "list": "open"
+  },
+  {
+   "at": "2026-03-04T09:02:00Z",
+   "show": "prs:none"
+  }
+ ]
+}

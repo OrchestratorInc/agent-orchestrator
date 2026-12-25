@@ -85,6 +85,7 @@ type APIDeps struct {
 	Notifications      controllers.NotificationService
 	Reports            controllers.ReportService
 	FollowUps          controllers.FollowUpService
+	Findings           controllers.FindingService
 	Routines           controllers.RoutineStatusService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
@@ -244,6 +245,7 @@ type API struct {
 	reports       *controllers.ReportsController
 	budget        *controllers.BudgetController
 	followUps     *controllers.FollowUpsController
+	findings      *controllers.FindingsController
 	routines      *controllers.RoutinesController
 	push          *controllers.PushController
 	webhook       *controllers.WebhookController
@@ -332,6 +334,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		budget:        &controllers.BudgetController{Svc: deps.Budget},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
+		findings:      &controllers.FindingsController{Svc: deps.Findings},
 		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
 		webhook:       &controllers.WebhookController{Svc: deps.Webhook, Owners: sessionOwners(deps.Sessions)},
@@ -475,6 +478,7 @@ func (a *API) Register(root chi.Router) {
 				question := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				stackMerge := middleware.Timeout(max(timeout, 3*time.Minute))(next)
 				connectorTest := middleware.Timeout(max(timeout, 2*time.Minute))(next)
+				scan := middleware.Timeout(max(timeout, 3*time.Minute))(next)
 				browserCommand := middleware.Timeout(max(timeout, browserCommandBudget))(next)
 				deviceCommand := middleware.Timeout(max(timeout, deviceCommandBudget))(next)
 				storageDelete := middleware.Timeout(max(timeout, controllers.StorageDeleteBudget))(next)
@@ -525,6 +529,11 @@ func (a *API) Register(root chi.Router) {
 					}
 					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/prs/{id}/stack/merge" {
 						stackMerge.ServeHTTP(w, req)
+						return
+					}
+					// A scan reads page after page from GitHub.
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/projects/{id}/scans/{scan}" {
+						scan.ServeHTTP(w, req)
 						return
 					}
 					// A spawn, an orchestrator start or a restore runs the project's
@@ -607,6 +616,7 @@ func (a *API) Register(root chi.Router) {
 			a.reports.Register(r)
 			a.budget.Register(r)
 			a.followUps.Register(r)
+			a.findings.Register(r)
 			a.routines.Register(r)
 			a.push.Register(r)
 			a.webhook.Register(r)

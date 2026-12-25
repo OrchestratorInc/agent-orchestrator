@@ -1,0 +1,342 @@
+{
+ "scan": "prs",
+ "now": "2026-03-02T09:00:00Z",
+ "login": "ada",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  },
+  {
+   "name": "api",
+   "gitHub": "Acme/API"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanRepos",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "r0": {
+      "nameWithOwner": "acme/web",
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "defaultBranchRef": {
+       "name": "main"
+      }
+     },
+     "r1": {
+      "nameWithOwner": "Acme/API",
+      "url": "https://github.com/Acme/API",
+      "isArchived": false,
+      "defaultBranchRef": {
+       "name": "develop"
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanOpenPRs",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "person": {
+      "pullRequests": {
+       "nodes": [],
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanMergedPRs",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "person": {
+      "pullRequests": {
+       "nodes": [
+        {
+         "headRefName": "fix-login",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRef": {
+          "target": {
+           "oid": "a1"
+          },
+          "refUpdateRule": null,
+          "associatedPullRequests": {
+           "totalCount": 0
+          }
+         }
+        },
+        {
+         "headRefName": "fix-login",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRef": {
+          "target": {
+           "oid": "a1"
+          },
+          "refUpdateRule": null,
+          "associatedPullRequests": {
+           "totalCount": 0
+          }
+         }
+        },
+        {
+         "headRefName": "add-paging",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRef": {
+          "target": {
+           "oid": "a1"
+          },
+          "refUpdateRule": null,
+          "associatedPullRequests": {
+           "totalCount": 0
+          }
+         }
+        },
+        {
+         "headRefName": "moved-on",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRef": {
+          "target": {
+           "oid": "b2"
+          },
+          "refUpdateRule": null,
+          "associatedPullRequests": {
+           "totalCount": 0
+          }
+         }
+        },
+        {
+         "headRefName": "release",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRef": {
+          "target": {
+           "oid": "a1"
+          },
+          "refUpdateRule": {
+           "allowsDeletions": false
+          },
+          "associatedPullRequests": {
+           "totalCount": 0
+          }
+         }
+        },
+        {
+         "headRefName": "main",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRef": {
+          "target": {
+           "oid": "a1"
+          },
+          "refUpdateRule": null,
+          "associatedPullRequests": {
+           "totalCount": 0
+          }
+         }
+        },
+        {
+         "headRefName": "again-open",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRef": {
+          "target": {
+           "oid": "a1"
+          },
+          "refUpdateRule": null,
+          "associatedPullRequests": {
+           "totalCount": 1
+          }
+         }
+        },
+        {
+         "headRefName": "deleted",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRef": null
+        },
+        {
+         "headRefName": "stack-base",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRef": {
+          "target": {
+           "oid": "a1"
+          },
+          "refUpdateRule": null,
+          "associatedPullRequests": {
+           "totalCount": 0
+          }
+         }
+        },
+        {
+         "headRefName": "not-known",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRef": {
+          "target": {
+           "oid": "a1"
+          },
+          "refUpdateRule": null,
+          "associatedPullRequests": {
+           "totalCount": 0
+          }
+         }
+        },
+        {
+         "headRefName": "from-a-fork",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "ada/web"
+         },
+         "headRef": {
+          "target": {
+           "oid": "a1"
+          },
+          "refUpdateRule": null,
+          "associatedPullRequests": {
+           "totalCount": 0
+          }
+         }
+        },
+        {
+         "headRefName": "fork-is-gone",
+         "headRefOid": "a1",
+         "headRepository": null,
+         "headRef": {
+          "target": {
+           "oid": "a1"
+          },
+          "refUpdateRule": null,
+          "associatedPullRequests": {
+           "totalCount": 0
+          }
+         }
+        },
+        {
+         "headRefName": "develop",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "Acme/API"
+         },
+         "headRef": {
+          "target": {
+           "oid": "a1"
+          },
+          "refUpdateRule": null,
+          "associatedPullRequests": {
+           "totalCount": 0
+          }
+         }
+        },
+        {
+         "headRefName": "docs",
+         "headRefOid": "a1",
+         "headRepository": {
+          "nameWithOwner": "Acme/API"
+         },
+         "headRef": {
+          "target": {
+           "oid": "a1"
+          },
+          "refUpdateRule": null,
+          "associatedPullRequests": {
+           "totalCount": 0
+          }
+         }
+        }
+       ],
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       }
+      }
+     }
+    },
+    "errors": [
+     {
+      "type": "FORBIDDEN",
+      "path": [
+       "person",
+       "pullRequests",
+       "nodes",
+       11,
+       "headRepository"
+      ],
+      "message": "Resource not accessible"
+     }
+    ]
+   }
+  },
+  {
+   "on": "ScanBases",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "b0": {
+      "pullRequests": {
+       "totalCount": 0
+      }
+     },
+     "b1": {
+      "pullRequests": {
+       "totalCount": 0
+      }
+     },
+     "b2": {
+      "pullRequests": {
+       "totalCount": 1
+      }
+     },
+     "b3": null,
+     "b4": {
+      "pullRequests": {
+       "totalCount": 0
+      }
+     }
+    },
+    "errors": [
+     {
+      "path": [
+       "b3"
+      ],
+      "message": "Something went wrong"
+     }
+    ]
+   }
+  }
+ ]
+}
