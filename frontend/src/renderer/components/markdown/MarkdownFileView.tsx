@@ -15,9 +15,9 @@ import type { FilesSource } from "../../hooks/useSessionWorkspaceFiles";
  *     diagrams through the shared `MermaidBlock` (strict mode plus DOMPurify,
  *     active-content tags forbidden), and formulas, which the shared
  *     `MathFormula` typesets with KaTeX's `trust: false`, matching the chat surface.
- *   - Fenced code reuses the app's Shiki engine (`lib/code-highlight.ts`).
- *     Its JavaScript regex engine needs no WASM or CSP exception, and its
- *     syntax classes use AO's existing palette in both themes.
+ *   - Fenced code reuses the app's highlighter (`lib/code-highlight.ts`).
+ *     Its WebAssembly runs under the renderer's existing `wasm-unsafe-eval`, and
+ *     its syntax classes use AO's existing palette in both themes.
  *
  * Document colors follow AO's active CSS tokens, including custom themes,
  * rather than the operating system's preferred color scheme.
@@ -47,7 +47,8 @@ import "../chat/code-theme.css";
 import "github-markdown-css/github-markdown.css";
 import "./markdown-file.css";
 import { MarkdownFileContext } from "./markdown-file-context";
-import { MarkdownImage } from "./MarkdownImage";
+import { MarkdownImage, MarkdownImageLinkScope } from "./MarkdownImage";
+import { MediaGalleryProvider } from "../MediaViewer";
 import { MarkdownExternalLink } from "./MarkdownExternalLink";
 
 const REMARK_PLUGINS = [remarkGfm];
@@ -157,7 +158,7 @@ export function MarkdownFileView({
 					</code>
 				),
 
-			img: ({ src, alt }) => <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} />,
+			img: ({ src, alt }) => <MarkdownImage interactive={!thumbnail} src={typeof src === "string" ? src : undefined} alt={alt} />,
 
 			// A dispatcher, not a single link renderer: a same-page heading fragment
 			// scrolls to that heading; a genuine http(s)/mailto link opens
@@ -178,12 +179,16 @@ export function MarkdownFileView({
 								onFragmentClick(href);
 							}}
 						>
-							{children}
+							<MarkdownImageLinkScope>{children}</MarkdownImageLinkScope>
 						</a>
 					);
 				}
 				if (isWebLink(href) || href.startsWith("mailto:")) {
-					return <MarkdownExternalLink href={href}>{children}</MarkdownExternalLink>;
+					return (
+						<MarkdownExternalLink href={href}>
+							<MarkdownImageLinkScope>{children}</MarkdownImageLinkScope>
+						</MarkdownExternalLink>
+					);
 				}
 				return <span>{children}</span>;
 			},
@@ -192,7 +197,7 @@ export function MarkdownFileView({
 	);
 	return (
 		<MarkdownFileContext.Provider value={contextValue}>
-			<div className={cn("ao-document-surface min-h-full", thumbnail && "h-full")} inert={thumbnail || undefined}>
+			<div className={cn("ao-document-surface min-h-full select-text", thumbnail && "h-full")} inert={thumbnail || undefined}>
 				{truncated && !thumbnail ? (
 					<div className="shrink-0 border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning">
 						{t("files.contentTruncated")}
@@ -200,11 +205,20 @@ export function MarkdownFileView({
 				) : null}
 				{/* github-markdown-css hangs each heading's `.anchor` link icon 20px
 				    into the left gutter (`margin-left: -20px`), so the inline padding
-				    must be wider than that or the scroll container clips the icon. */}
-				<div className={cn("markdown-body ao-markdown", thumbnail && "min-h-full")} ref={bodyRef} style={{ visibility: fontsReady ? "visible" : "hidden" }}>
-					<Markdown remarkPlugins={renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
-						{thumbnail ? body.slice(0, 4000) : body}
-					</Markdown>
+				    must be wider than that or the scroll container clips the icon.
+				    Once the fonts are ready, inherit the surrounding pane's visibility. */}
+				<div className={cn("markdown-body ao-markdown", thumbnail && "min-h-full")} ref={bodyRef} style={fontsReady ? undefined : { visibility: "hidden" }}>
+					{thumbnail ? (
+						<Markdown remarkPlugins={renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
+							{body.slice(0, 4000)}
+						</Markdown>
+					) : (
+						<MediaGalleryProvider>
+							<Markdown remarkPlugins={renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
+								{body}
+							</Markdown>
+						</MediaGalleryProvider>
+					)}
 				</div>
 			</div>
 		</MarkdownFileContext.Provider>

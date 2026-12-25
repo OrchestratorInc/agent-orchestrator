@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,6 +85,9 @@ func TestWindowsProviderBridge(t *testing.T) {
 	}
 	child := exec.Command(os.Args[0], "-test.run=^TestWindowsProviderGrandchild$")
 	child.Env = append(os.Environ(), "AO_WINDOWS_JOB_GRANDCHILD=1")
+	// Keep the host's stderr-copy pipe open after the bridge exits. The job
+	// must reap descendants before exec.Cmd.Wait can finish draining stderr.
+	child.Stderr = os.Stderr
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +174,8 @@ func TestWindowsProviderJobReapsGrandchild(t *testing.T) {
 			}
 			select {
 			case err := <-done:
-				if err != nil && !(tc.providerExit && errors.Is(err, io.EOF)) {
+				// The bridge exits 0, so its exit is a clean host exit too.
+				if err != nil {
 					t.Fatal(err)
 				}
 			case <-time.After(8 * time.Second):

@@ -31,7 +31,9 @@ test("renderer: packaged bundle launches and paints @T0 @INS", async ({ page }) 
 	// on-image install itself stays in the pod INS script.
 	await installFakeBridge(page, { version: "9.9.9-test" });
 	await page.goto("/");
-	await expect(page.getByText("Jump back right in")).toBeVisible();
+	// Home is the New session page, and stays Home (not /new). Recents need data, so they are not required.
+	await expect(page.locator('[data-telemetry-surface="new_chat"]')).toBeVisible();
+	await expect(page).not.toHaveURL(/\/new\b/);
 	await page.goto("/#/settings");
 	await expect(page.getByTestId("settings-page")).toBeVisible();
 	await page.getByRole("button", { name: "Updates" }).click();
@@ -61,7 +63,9 @@ test("renderer: first-run home renders with the app launched @T0 @INS", async ({
 	// (proof the shell booted). The empty-state testid (`board-welcome`) is wired
 	// for the real empty-dir pod run.
 	await page.goto("/");
-	await expect(page.getByText("Jump back right in")).toBeVisible();
+	// Home is the New session page, and stays Home (not /new). Recents need data, so they are not required.
+	await expect(page.locator('[data-telemetry-surface="new_chat"]')).toBeVisible();
+	await expect(page).not.toHaveURL(/\/new\b/);
 	await expect(page.getByTestId("daemon-status")).toBeAttached();
 	await expect(page.getByText("Projects", { exact: true })).toBeVisible();
 });
@@ -171,9 +175,14 @@ test("renderer: board renders all status columns @T0 @BRD", async ({ page }) => 
 
 // #2483 BRD-012.
 test("renderer: route nav home to board to session detail and back @T0 @BRD", async ({ page }) => {
+	await page.addInitScript(() => {
+		window.localStorage.setItem("ao.openOrchestratorOnProjectClick", "false");
+	});
 	// home
 	await page.goto("/");
-	await expect(page.getByText("Jump back right in")).toBeVisible();
+	// Home is the New session page, and stays Home (not /new). Recents need data, so they are not required.
+	await expect(page.locator('[data-telemetry-surface="new_chat"]')).toBeVisible();
+	await expect(page).not.toHaveURL(/\/new\b/);
 
 	// → project board
 	await page.locator('[data-sidebar="menu-button"]').filter({ hasText: "ao-demo" }).first().click();
@@ -196,11 +205,11 @@ test("renderer: route nav home to board to session detail and back @T0 @BRD", as
 // #2483 SET-001.
 test("renderer: global settings page renders all sections @T0 @SET", async ({ page }) => {
 	// The settings revamp (#2797) reduced the page to General + Updates + Help;
-	// Help now renders the report form inline rather than opening another dialog.
+	// Help renders the report action and support links inline.
 	await page.goto("/#/settings");
 	await expect(page.getByTestId("settings-page")).toBeVisible();
 	await page.getByRole("button", { name: "Updates" }).click();
 	await expect(page.locator('[data-testid="settings-section"][data-section="updates"]')).toBeVisible();
 	await page.getByRole("button", { name: "Help" }).click();
-	await expect(page.getByLabel("Title")).toBeVisible();
+	await expect(page.getByRole("button", { name: "Report a problem" })).toBeVisible();
 });

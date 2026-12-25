@@ -8,8 +8,21 @@
 // current time. runtime.ts holds the state in memory (seeded from AsyncStorage
 // so a crash-restart loop cannot reset the daily ceiling) and persists it.
 
+import { UI_EVENTS } from "./uiUsage";
+
 export const EVENTS_PER_NAME_PER_MINUTE = 5;
 export const EVENTS_PER_NAME_PER_DAY = 200;
+
+/**
+ * The caps for one event name. A step in a journey is a screen change, which a
+ * busy phone makes several hundred times a day: under the usual caps the paths
+ * of the people who use the app most would lose their middles.
+ */
+export function rateLimitsFor(name: string): { perMinute: number; perDay: number } {
+	return name === UI_EVENTS.journeyStep
+		? { perMinute: 60, perDay: 1_000 }
+		: { perMinute: EVENTS_PER_NAME_PER_MINUTE, perDay: EVENTS_PER_NAME_PER_DAY };
+}
 
 type NameWindow = {
 	minuteStart: number; // epoch ms of the current minute window
@@ -36,10 +49,7 @@ export function checkRateLimit(
 	state: RateLimitState,
 	name: string,
 	nowMs: number,
-	limits: { perMinute: number; perDay: number } = {
-		perMinute: EVENTS_PER_NAME_PER_MINUTE,
-		perDay: EVENTS_PER_NAME_PER_DAY,
-	},
+	limits: { perMinute: number; perDay: number } = rateLimitsFor(name),
 ): { allowed: boolean; state: RateLimitState } {
 	const prev = state[name];
 	const day = utcDay(nowMs);

@@ -1,0 +1,19 @@
+---
+title: Hermes
+description: Built-in Terminal UI and native ACP Chat support for the user's Hermes Agent installation.
+---
+
+Orchestrator resolves your local `hermes` executable and reuses its authentication.
+
+```bash
+ao agent ls --refresh
+ao spawn --project my-app --name hermes-task --agent hermes --mode chat
+```
+
+Hermes can run as its native Terminal UI or through its native ACP interface (`hermes acp`) in structured Chat. Chat sessions advertise Hermes' own model catalog and edit-approval modes, and Orchestrator retains the provider conversation identity for continuity.
+
+Orchestrator starts each terminal conversation under its own `ao-` title so a restore resumes that exact native conversation, and delivers standing instructions through `HERMES_EPHEMERAL_SYSTEM_PROMPT` so they are applied at inference time without being persisted into the transcript. Project model and reasoning overrides apply to new conversations only; Hermes refuses them on resume.
+
+Hermes has no workspace-local hook surface, so Orchestrator installs no lifecycle hooks for it. Terminal sessions report activity by reading Hermes' rendered terminal screen. Approval behavior in a terminal session follows Hermes' own configuration, with `bypass permissions` mapping to `--yolo`; Hermes has no accept-edits or auto tier, so those modes keep its native prompts. Orchestrator tool allow and deny lists are unsupported. Structured Chat sessions report activity, approvals, and diffs natively over ACP.
+
+Hermes is not a shipped reviewer harness. Sessions can switch between Chat and Terminal UI, but history does not carry over to Chat: a switch to Chat starts a new Chat conversation and leaves the native history in Terminal. A switch back to Terminal UI resumes the Chat session's conversation in the terminal, not the earlier Terminal conversation, when Orchestrator can find it in Hermes' own records, and otherwise starts a fresh terminal.

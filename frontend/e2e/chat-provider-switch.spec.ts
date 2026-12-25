@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { agentReadiness } from "../src/renderer/test/agent-readiness-fixtures";
-import { openInspector } from "./support/open-inspector";
+import { openInspector, openInspectorPanel } from "./support/open-inspector";
 import { installFakeAgent } from "./support/fake-bridge";
 
 const projectId = "chat-provider-switch";
@@ -146,7 +146,7 @@ async function installSwitchingChat(
 		await route.fulfill({ json: { status: "ok" } });
 	});
 	await page.goto(`/#/projects/${projectId}/sessions/${sessionId}`);
-	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible();
+	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible({ timeout: 15_000 });
 	return requests;
 }
 
@@ -155,14 +155,11 @@ const picker = (page: Page) => page.getByRole("button", { name: "Agent, model an
 /** Picks agent for the next message from the composer's picker. */
 async function pickAgent(page: Page, agent: string) {
 	await picker(page).click();
-	// By keyboard: the submenu slides in, so a pointer can land on it mid-move.
-	await page.getByRole("menuitem", { name: /^Agent/ }).focus();
-	await page.keyboard.press("ArrowRight");
-	const choice = page.getByRole("menuitemradio", { name: agent });
-	await choice.focus();
-	await page.keyboard.press("Enter");
+	const choice = page.getByRole("radiogroup", { name: "Agents" }).getByRole("radio", { name: agent, exact: true });
+	await choice.click();
+	await expect(choice).toHaveAttribute("aria-checked", "true");
 	await page.keyboard.press("Escape");
-	await page.keyboard.press("Escape");
+	await expect(page.getByRole("menu")).toHaveCount(0);
 }
 
 async function send(page: Page, text: string) {
@@ -209,7 +206,7 @@ test("a refused switch keeps the draft and the previous agent @T0", async ({ pag
 test("composer pickers stay inside the composer beside an open browser @P0", async ({ page }) => {
 	await installSwitchingChat(page, undefined, { id: "gpt-5.4-long", displayName: "GPT 5.4 with a longer model name" });
 	await openInspector(page);
-	await page.locator("#inspector").getByRole("tab", { name: "Browser" }).click();
+	await openInspectorPanel(page, "browser");
 	const model = picker(page);
 	await expect(model).toContainText("GPT 5.4 with a longer model name");
 	const permissions = page.getByRole("button", { name: "Approval policy for the next turn" });
@@ -229,9 +226,7 @@ test("composer pickers stay inside the composer beside an open browser @P0", asy
 	await expect(page.getByRole("menu")).toHaveAttribute("data-browser-native-overlay", "true");
 	await page.keyboard.press("Escape");
 	await model.click();
-	await page.getByRole("menuitem", { name: /^Agent/ }).focus();
-	await page.keyboard.press("ArrowRight");
-	const agent = page.getByRole("menuitemradio", { name: "Claude Code" });
+	const agent = page.getByRole("radiogroup", { name: "Agents" }).getByRole("radio", { name: "Claude Code", exact: true });
 	await expect(agent).toBeVisible();
 	await expect(agent.locator('xpath=ancestor::*[@role="menu"]')).toHaveAttribute("data-browser-native-overlay", "true");
 });

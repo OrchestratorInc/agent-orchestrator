@@ -1,24 +1,46 @@
-import { contrastRatio, mixColor, withAlpha } from "./theme-color";
+import { contrastRatio, mixColor, relativeLuminance, withAlpha } from "./theme-color";
 import { THEMES, type ThemeDefinition, type ThemePalette } from "./theme-palettes";
 
 type Mode = "dark" | "light";
 
-/**
- * Label color for a filled surface: white when it clears AA (the conventional
- * choice on saturated fills), otherwise whichever of white or black contrasts
- * more. Mid-tone fills like #da702c or #4493f8 get black.
- */
+/** Match the selected 22% lighter label bias, also used by button.css. */
 function textOn(fill: string): string {
-	const onWhite = contrastRatio(fill, "#ffffff");
-	return onWhite >= 4.5 || onWhite >= contrastRatio(fill, "#000000") ? "#ffffff" : "#000000";
+	const automatic = Math.sqrt(0.05 * 1.05) - 0.05;
+	const cutoff = automatic + (1 - automatic) * 0.22;
+	return relativeLuminance(fill) < cutoff ? "#ffffff" : "#000000";
+}
+
+/** How the user's bubble is coloured in a chat drawn as bubbles. */
+/** "both" is the soft wash, with the agent's bubble on the theme's card colour inside a hairline. */
+type UserBubble = "accent" | "soft" | "ink" | "both";
+
+/**
+ * The user's bubble per named theme, chosen by eye for each. Orchestrate's is in
+ * tokens.css. A dark theme not listed takes its accent.
+ */
+const USER_BUBBLES: Record<Mode, Record<string, UserBubble>> = {
+	dark: { vercel: "ink", github: "both", gruvbox: "ink" },
+	light: {
+		vercel: "ink", github: "accent", one: "ink", catppuccin: "soft", "tokyo-night": "ink",
+		dracula: "accent", nord: "ink", gruvbox: "accent", "rose-pine": "soft", solarized: "soft",
+		kanagawa: "accent", vscode: "accent", monokai: "soft", material: "soft", ayu: "soft",
+		"night-owl": "ink", everforest: "soft", vitesse: "accent", flexoki: "soft",
+	},
+};
+
+/** The fill and text of the user's bubble: the accent, a wash of it, or the text colour inverted. */
+function userBubble(p: ThemePalette, mode: Mode, kind: UserBubble): [fill: string, text: string] {
+	if (kind === "soft" || kind === "both") return [mixColor(p.bg, p.accent, mode === "dark" ? 0.29 : 0.28), p.text];
+	if (kind === "ink") return [mixColor(p.bg, p.text, mode === "dark" ? 0.9 : 0.88), p.bg];
+	return [p.accent, contrastRatio(p.accent, "#ffffff") >= contrastRatio(p.accent, "#000000") ? "#ffffff" : "#000000"];
 }
 
 /**
- * Resolve a palette into every color token tokens.css defines, as concrete
+ * Resolve a palette into its theme-dependent color tokens, as concrete
  * hex. Covers the shadcn base, status, links, brand mark, charts/passive text
- * and the terminal ANSI slots so no Orchestrate color leaks into a named theme.
+ * and terminal ANSI slots. Destructive colors stay shared in tokens.css.
  */
-export function deriveThemeTokens(p: ThemePalette, mode: Mode): Record<string, string> {
+export function deriveThemeTokens(p: ThemePalette, mode: Mode, bubble: UserBubble = "accent"): Record<string, string> {
 	const dark = mode === "dark";
 	const primary = p.primary ?? p.accent;
 	const onPrimary = textOn(primary);
@@ -28,6 +50,11 @@ export function deriveThemeTokens(p: ThemePalette, mode: Mode): Record<string, s
 	const fade = (amount: number) => mixColor(p.bg, p.text, amount);
 	const bright = (color: string) => mixColor(color, dark ? "#ffffff" : p.text, 0.22);
 	const inReview = mixColor(p.orange, p.yellow, 0.5);
+	// Pink, as in Orchestrate: a red/purple mix stays apart from Building, Ready
+	// and In review. Palettes have no pink role, and `p.cyan` would not do: it
+	// equals blue in Dracula and Monokai and green in Rosé Pine.
+	const validating = mixColor(p.red, p.purple, 0.5);
+	const [bubbleFill, bubbleText] = userBubble(p, mode, bubble);
 
 	return {
 		"--background": p.bg,
@@ -44,7 +71,6 @@ export function deriveThemeTokens(p: ThemePalette, mode: Mode): Record<string, s
 		"--muted-foreground": p.muted,
 		"--accent": p.element,
 		"--accent-foreground": p.text,
-		"--destructive": p.red,
 		"--border": withAlpha(p.text, dark ? 0.09 : 0.11),
 		"--input": withAlpha(p.text, dark ? 0.06 : 0.07),
 		"--ring": p.accent,
@@ -61,17 +87,21 @@ export function deriveThemeTokens(p: ThemePalette, mode: Mode): Record<string, s
 		"--sidebar-accent-foreground": p.text,
 		"--sidebar-ring": p.accent,
 
-		"--color-text-passive": fade(0.5),
+		"--color-chat-user-bubble": bubbleFill,
+		"--color-chat-user-bubble-foreground": bubbleText,
+
+		"--color-text-passive": fade(0.62),
 		"--color-brand-logo": p.accent,
 		"--color-brand-logo-bright": bright(p.accent),
 		"--color-brand-logo-foreground": onAccent,
+		"--color-brand-logo-text": p.accent,
 		"--color-text-markdown-code": p.accent,
 		"--color-text-markdown-link": p.accent,
 		"--color-text-markdown-link-hover": bright(p.accent),
 
 		"--color-status-working": p.blue,
 		"--color-status-needs-you": p.orange,
-		"--color-status-validating": p.yellow,
+		"--color-status-validating": validating,
 		"--color-status-in-review": inReview,
 		"--color-status-ready": p.green,
 		"--color-status-merged": p.purple,
@@ -121,11 +151,24 @@ export function buildThemeStylesheet(themes: readonly ThemeDefinition[] = THEMES
 		.flatMap((theme) => {
 			const selector = `:root[data-style-theme="${theme.id}"]`;
 			return [
-				block(selector, deriveThemeTokens(theme.dark, "dark"), "dark"),
-				block(`${selector}[data-theme="light"]`, deriveThemeTokens(theme.light, "light"), "light"),
+				block(selector, { ...deriveThemeTokens(theme.dark, "dark", USER_BUBBLES.dark[theme.id]), ...replyBubble(theme, "dark") }, "dark"),
+				block(`${selector}[data-theme="light"]`, { ...deriveThemeTokens(theme.light, "light", USER_BUBBLES.light[theme.id]), ...replyBubble(theme, "light") }, "light"),
 			];
 		})
 		.join("\n");
+}
+
+/**
+ * The agent's bubble, for a theme with a "both" mode: its card colour inside a
+ * hairline there, and back to the bubble's own fill in the theme's other mode,
+ * which the dark block's selector also matches.
+ */
+function replyBubble(theme: ThemeDefinition, mode: Mode): Record<string, string> {
+	if (USER_BUBBLES.dark[theme.id] !== "both" && USER_BUBBLES.light[theme.id] !== "both") return {};
+	const p = theme[mode];
+	return USER_BUBBLES[mode][theme.id] === "both"
+		? { "--color-chat-reply-bubble": p.panel, "--color-chat-reply-bubble-line": mixColor(p.bg, p.text, 0.12) }
+		: { "--color-chat-reply-bubble": "initial", "--color-chat-reply-bubble-line": "transparent" };
 }
 
 const STYLE_ELEMENT_ID = "ao-theme-catalog";

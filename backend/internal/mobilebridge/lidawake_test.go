@@ -250,6 +250,17 @@ func TestLidStopDoesNotBlockStatus(t *testing.T) {
 	}
 }
 
+func TestDefaultDataDirectoryDoesNotReportIsolated(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// An empty helper path exits without probing or registering any host job.
+	l := NewLidAwake(os.Getpid(), "", filepath.Join(home, ".ao", "data"))
+	_, _, reason := l.Status()
+	if reason == "isolated_data_dir" {
+		t.Fatal("normal app data directory was classified as isolated")
+	}
+}
+
 func TestCustomDataDirectoryCannotProbeOrInstallHostWake(t *testing.T) {
 	root := t.TempDir()
 	l := NewLidAwake(os.Getpid(), filepath.Join(root, "missing-helper"), root)
@@ -332,20 +343,10 @@ func TestDesktopLeaseCarriesItsNativePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := &LidAwake{directory: directory, id: "desktop", pid: 42, started: 99}
-	end := time.Now().Add(time.Minute)
-	if err := l.ConfigurePolicy(false, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.SetDeadline(end); err != nil {
+	if err := l.ConfigurePolicy(false); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.SetProtection(30); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.ConfigureLowPower(40, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.ConfigureEffects(true, []string{"example.app"}, true, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.renew(); err != nil {
@@ -359,25 +360,7 @@ func TestDesktopLeaseCarriesItsNativePolicy(t *testing.T) {
 	if err := json.Unmarshal(data, &lease); err != nil {
 		t.Fatal(err)
 	}
-	if lease.LidClosed == nil || *lease.LidClosed || !lease.DisplayAwake || lease.ExpiresAt == nil || lease.StopBatteryPercent != 30 || lease.LowPowerBatteryPercent != 40 || !lease.LowPowerOnSeriousHeat || !lease.MuteAudio || !lease.RestoreDisplay || !lease.DarkenKeyboard || len(lease.PauseApps) != 1 {
+	if lease.LidClosed == nil || *lease.LidClosed || lease.StopBatteryPercent != 30 {
 		t.Fatalf("policy lost in native lease: %+v", lease)
-	}
-	// Policy reconciliation stops here, while the independent lease writer keeps
-	// advancing its sequence. It must never move the policy-owned expiry.
-	for i := 0; i < 8; i++ {
-		previous := lease.Sequence
-		if err := l.renew(); err != nil {
-			t.Fatal(err)
-		}
-		data, err := os.ReadFile(filepath.Join(directory, "leases/desktop.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(data, &lease); err != nil {
-			t.Fatal(err)
-		}
-		if lease.Sequence != previous+1 || lease.ExpiresAt == nil || *lease.ExpiresAt != float64(end.Add(idleRenewalMargin).UnixMilli())/1000 {
-			t.Fatalf("sequence renewal changed the policy deadline: %+v", lease)
-		}
 	}
 }

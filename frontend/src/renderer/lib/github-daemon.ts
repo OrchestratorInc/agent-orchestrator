@@ -1,4 +1,5 @@
-import { getApiBaseUrl } from "./api-client";
+import { getApiBaseUrl, reportingFetch } from "./api-client";
+import { markApiError } from "./reported-errors";
 
 export interface GitHubStatusResponse {
 	connected: boolean;
@@ -19,6 +20,7 @@ export interface GitHubReposResponse {
 }
 
 export class GitHubDaemonError extends Error {
+	readonly telemetryCode: string = "GITHUB_DAEMON_ERROR";
 	constructor(
 		message: string,
 		readonly status: number,
@@ -26,6 +28,7 @@ export class GitHubDaemonError extends Error {
 	) {
 		super(message);
 		this.name = "GitHubDaemonError";
+		markApiError(this);
 	}
 }
 
@@ -36,7 +39,8 @@ export function isGitHubAuthInvalidError(error: unknown): boolean {
 async function daemonFetch<T>(path: string, init?: RequestInit): Promise<T> {
 	const baseUrl = getApiBaseUrl();
 	if (!baseUrl) throw new Error("Daemon is not running.");
-	const res = await fetch(`${baseUrl}${path}`, init);
+	// Shares the API client's failure reporting; these calls used to bypass it.
+	const res = await reportingFetch(new Request(`${baseUrl}${path}`, init));
 	if (!res.ok) {
 		const body = await res.json().catch(() => ({}));
 		const message = typeof body?.message === "string" ? body.message : typeof body?.error === "string" ? body.error : `Request failed (${res.status})`;
@@ -52,26 +56,4 @@ export async function getGitHubStatus(): Promise<GitHubStatusResponse> {
 
 export async function listGitHubRepos(): Promise<GitHubReposResponse> {
 	return daemonFetch<GitHubReposResponse>("/api/v1/github/repos");
-}
-
-export interface GitHubOAuthRefresh {
-	refreshToken?: string;
-	expiresIn?: number;
-	refreshTokenExpiresIn?: number;
-}
-
-// saveGitHubPAT stores a token on the daemon. For an expiring GitHub App OAuth
-// token, pass the refresh material so the daemon can renew it transparently
-// instead of forcing a reconnect; a plain PAT passes only the token.
-export async function saveGitHubPAT(pat: string, oauth?: GitHubOAuthRefresh): Promise<void> {
-	await daemonFetch<{ status: string }>("/api/v1/github/pat", {
-		method: "PUT",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
-			pat,
-			...(oauth?.refreshToken ? { refreshToken: oauth.refreshToken } : {}),
-			...(oauth?.expiresIn ? { expiresIn: oauth.expiresIn } : {}),
-			...(oauth?.refreshTokenExpiresIn ? { refreshTokenExpiresIn: oauth.refreshTokenExpiresIn } : {}),
-		}),
-	});
 }

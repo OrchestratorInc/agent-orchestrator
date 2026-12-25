@@ -28,6 +28,7 @@ vi.mock("../../hooks/useCloudCp", () => ({
 	}),
 }));
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: mocks.org.value }) }));
+vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: [] }) }));
 vi.mock("../../hooks/useOrgCoderConfig", () => ({
 	orgCoderConfigQueryKey: ["cloud-org-coder-config"],
 	useOrgCoderConfig: () => mocks.config,
@@ -87,7 +88,7 @@ describe("CoderSettingsSection templates list", () => {
 		mocks.config.data = savedConfig;
 		mocks.templates.value = {
 			templates: [
-				{ id: "t-1", name: "ao-devkit-medium", displayName: "AO Dev-kit (Medium)", description: "4 vCPU / 16 GB", icon: "", parameters: [] },
+				{ id: "t-1", name: "ao-devkit-medium", displayName: "Orchestrator Dev-kit (Medium)", description: "4 vCPU / 16 GB", icon: "", parameters: [] },
 				{ id: "t-2", name: "ao-devkit-large", displayName: "", description: "", icon: "", parameters: [] },
 			],
 			isLoading: false,
@@ -98,7 +99,7 @@ describe("CoderSettingsSection templates list", () => {
 		// card (dividers come from the card), so there is no separate list element.
 		const list = within(screen.getByRole("heading", { name: "Templates on your Coder" }).closest("section")!);
 		// Prefers displayName, with the short description as subtext.
-		expect(list.getByText("AO Dev-kit (Medium)")).toBeInTheDocument();
+		expect(list.getByText("Orchestrator Dev-kit (Medium)")).toBeInTheDocument();
 		expect(list.getByText("4 vCPU / 16 GB")).toBeInTheDocument();
 		// Falls back to the slug name when no displayName is set.
 		expect(list.getByText("ao-devkit-large")).toBeInTheDocument();
@@ -327,7 +328,7 @@ describe("CoderSettingsSection dev environment", () => {
 		mocks.config.data = undefined;
 		const user = userEvent.setup();
 		renderSection();
-		await user.type(screen.getByLabelText("Coder URL or IP *"), "https://coder.test");
+		await user.type(screen.getByLabelText("Coder URL *"), "https://coder.test");
 		await user.type(screen.getByLabelText("API token *"), "secret");
 		await user.click(screen.getByRole("button", { name: "Save and fetch templates" }));
 		await waitFor(() => expect(mocks.putOrgCoderConfig).toHaveBeenCalledTimes(1));
@@ -352,7 +353,7 @@ describe("CoderSettingsSection removing the connection", () => {
 		renderSection(queryClient);
 		await user.click(screen.getByRole("button", { name: "Remove connection" }));
 		const dialog = await screen.findByRole("dialog");
-		expect(within(dialog).getByText(/New Coder sessions will run on AO's managed Coder/)).toBeInTheDocument();
+		expect(within(dialog).getByText(/Projects that run on Coder can't start new sessions until a Coder is connected again/)).toBeInTheDocument();
 		expect(mocks.deleteOrgCoderConfig).not.toHaveBeenCalled();
 		await user.click(within(dialog).getByRole("button", { name: "Remove" }));
 		await waitFor(() => expect(mocks.deleteOrgCoderConfig).toHaveBeenCalledWith("org-1"));
@@ -387,7 +388,7 @@ describe("CoderSettingsSection removing the connection", () => {
 			"Sessions still run on this Coder connection. Remove their projects or sessions first.",
 		);
 		// The connection stays on the page.
-		expect(screen.getByLabelText("Coder URL or IP *")).toHaveValue("https://coder.test");
+		expect(screen.getByLabelText("Coder URL *")).toHaveValue("https://coder.test");
 	});
 
 	it("offers no removal without a stored connection", () => {
@@ -407,7 +408,7 @@ describe("CoderSettingsSection removing the connection", () => {
 		mocks.config.data = { ...currentConfig, editable: true };
 		renderSection();
 		expect(screen.queryByText(/can no longer connect its own Coder/)).toBeNull();
-		expect(screen.getByLabelText("Coder URL or IP *")).toBeEnabled();
+		expect(screen.getByLabelText("Coder URL *")).toBeEnabled();
 		expect(screen.getByRole("button", { name: "Save and fetch templates" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Remove connection" })).toBeInTheDocument();
 	});
@@ -416,7 +417,7 @@ describe("CoderSettingsSection removing the connection", () => {
 		mocks.config.data = { ...currentConfig, editable: false, workerUser: "workspace" };
 		renderSection();
 		expect(screen.getByText("Your organization can no longer connect its own Coder. You can remove this connection.")).toBeInTheDocument();
-		expect(screen.getByLabelText("Coder URL or IP *")).toBeDisabled();
+		expect(screen.getByLabelText("Coder URL *")).toBeDisabled();
 		expect(screen.getByLabelText("API token *")).toBeDisabled();
 		expect(screen.getByRole("switch", { name: "Run the agent as the workspace user" })).toBeDisabled();
 		expect(screen.queryByRole("button", { name: "Save and fetch templates" })).toBeNull();

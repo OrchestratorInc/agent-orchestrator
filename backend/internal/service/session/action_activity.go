@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -12,7 +11,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
@@ -50,11 +51,14 @@ type actionDetail struct {
 	DisplayName         string `json:"displayName,omitempty"`
 	PreviousDisplayName string `json:"previousDisplayName,omitempty"`
 	Harness             string `json:"harness,omitempty"`
-	PreviousHarness     string `json:"previousHarness,omitempty"`
-	Href                string `json:"href,omitempty"`
-	PRNumber            int    `json:"prNumber,omitempty"`
-	PRTitle             string `json:"prTitle,omitempty"`
-	Error               string `json:"error,omitempty"`
+	Subagent            bool   `json:"subagent,omitempty"`
+	// Routine marks a hidden worker started for a routine run.
+	Routine         bool   `json:"routine,omitempty"`
+	PreviousHarness string `json:"previousHarness,omitempty"`
+	Href            string `json:"href,omitempty"`
+	PRNumber        int    `json:"prNumber,omitempty"`
+	PRTitle         string `json:"prTitle,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 func (s *Service) recordAction(ctx context.Context, audience domain.SessionID, detail actionDetail, status domain.ActivityStatus) {
@@ -94,9 +98,32 @@ func (s *Service) recordAction(ctx context.Context, audience domain.SessionID, d
 		Detail:         encoded,
 		ProviderItemID: providerItemID,
 	}
-	if err := writer.UpsertActivity(ctx, conversation.ID, "", activity, s.now()); err != nil && s.logger != nil {
+	if err := writer.UpsertActivity(ctx, conversation.ID, s.callerTurn(ctx, audience, conversation.ID), activity, s.now()); err != nil && s.logger != nil {
 		s.logger.Warn("action activity: write failed", "session", audience, "action", detail.Action, "err", err)
 	}
+}
+
+type runningTurnLister interface {
+	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
+}
+
+// callerTurn names the turn an action belongs to: the audience's one running
+// turn, when the audience itself ran the command (its shell sent the caller
+// header). A click in the desktop, another session's command, or an ambiguous
+// set of running turns leaves the action turn-less, shown on its own.
+func (s *Service) callerTurn(ctx context.Context, audience domain.SessionID, conversationID string) string {
+	if caller.From(ctx) != string(audience) {
+		return ""
+	}
+	lister, ok := s.store.(runningTurnLister)
+	if !ok {
+		return ""
+	}
+	turns, err := lister.ListVisibleRunningTurnProviderIDs(ctx, conversationID)
+	if err != nil || len(turns) != 1 {
+		return ""
+	}
+	return turns[0]
 }
 
 func actionSummary(action string) string {
@@ -116,7 +143,7 @@ func actionSummary(action string) string {
 	case actionPullRequestCreated:
 		return "Created a pull request"
 	default:
-		return "AO action"
+		return "Orchestrator action"
 	}
 }
 
@@ -160,6 +187,8 @@ func (s *Service) recordSpawnOutcome(ctx context.Context, cfg ports.SpawnConfig,
 		TargetSessionID: string(child.ID),
 		DisplayName:     child.DisplayName,
 		Harness:         string(child.Harness),
+		Subagent:        cfg.Kind == domain.KindSubagent,
+		Routine:         cfg.RequestedOutput == domain.RequestedOutputRoutine,
 		Href:            sessionActionHref(child.ProjectID, child.ID),
 		Error:           actionErrorText(err),
 	}
@@ -177,8 +206,11 @@ func (s *Service) recordTerminated(ctx context.Context, id domain.SessionID, sta
 		}
 		operationID = failed
 	}
+	// The spawn parent's chat shows only terminations it asked for. A child the
+	// user or another session archived is not the parent's action, and would
+	// otherwise land beside whatever the parent is running at that moment.
 	audience := id
-	if parent, ok := s.spawnParent(ctx, id); ok {
+	if parent, ok := s.spawnParent(ctx, id); ok && actionCaller(ctx) == parent {
 		audience = parent
 	}
 	s.recordAction(ctx, audience, actionDetail{
@@ -193,6 +225,23 @@ func (s *Service) recordTerminated(ctx context.Context, id domain.SessionID, sta
 }
 
 func (s *Service) recordRenamed(ctx context.Context, id domain.SessionID, previous, next string, status domain.ActivityStatus, err error) {
+	// Only record renames initiated by the session itself or its spawn parent.
+	// Human renames from the UI, mobile, or shell terminal carry no caller
+	// session, and comparing against resolved sessions upholds caller's
+	// untrusted-header boundary.
+	callerID := domain.SessionID(caller.From(ctx))
+	if callerID == "" {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	audience := id
+	if callerID != id {
+		parent, ok := s.spawnParent(ctx, id)
+		if !ok || callerID != parent {
+			return
+		}
+		audience = parent
+	}
 	if status == domain.ActivityStatusCompleted && previous == next {
 		return
 	}
@@ -208,13 +257,19 @@ func (s *Service) recordRenamed(ctx context.Context, id domain.SessionID, previo
 		}
 		operationID = failed
 	}
-	s.recordAction(ctx, id, actionDetail{
+	// Only include a session link when the caller renamed a different session;
+	// linking to the conversation the reader is already viewing is redundant.
+	href := ""
+	if audience != id {
+		href = sessionActionHref(rec.ProjectID, id)
+	}
+	s.recordAction(ctx, audience, actionDetail{
 		Action:              actionSessionRenamed,
 		OperationID:         operationID,
 		TargetSessionID:     string(id),
 		DisplayName:         next,
 		PreviousDisplayName: previous,
-		Href:                sessionActionHref(rec.ProjectID, id),
+		Href:                href,
 		Error:               actionErrorText(err),
 	}, status)
 }
@@ -283,6 +338,23 @@ func (s *Service) spawnParent(ctx context.Context, id domain.SessionID) (domain.
 	return parent, true
 }
 
+type actionCallerKey struct{}
+
+// WithActionCaller records which AO session issued the request, so an action
+// is shown in the chat of the session that asked for it.
+func WithActionCaller(ctx context.Context, session domain.SessionID) context.Context {
+	session = domain.SessionID(strings.TrimSpace(string(session)))
+	if session == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, actionCallerKey{}, session)
+}
+
+func actionCaller(ctx context.Context) domain.SessionID {
+	session, _ := ctx.Value(actionCallerKey{}).(domain.SessionID)
+	return session
+}
+
 func (s *Service) lookupActionSession(ctx context.Context, id domain.SessionID) domain.SessionRecord {
 	if s == nil || s.store == nil || id == "" {
 		return domain.SessionRecord{}
@@ -299,17 +371,12 @@ func failureOperationID(ctx context.Context, kind string) string {
 	return "failed:" + kind + ":" + requestID
 }
 
-// standaloneSessionProject matches the desktop scratchpad workspace id.
-// ao://sessions/{project}/{session} needs two segments, and a standalone
-// session has no project. The app routes this id to /sessions/{session}.
-const standaloneSessionProject = "__standalone__"
-
 func sessionActionHref(project domain.ProjectID, id domain.SessionID) string {
 	if id == "" {
 		return ""
 	}
 	if project == "" {
-		project = standaloneSessionProject
+		project = domain.StandaloneLinkProject
 	}
 	return "ao://sessions/" + url.PathEscape(string(project)) + "/" + url.PathEscape(string(id))
 }

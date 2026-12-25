@@ -2,12 +2,15 @@ package kimchiacp
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -149,4 +152,72 @@ func TestSessionOptionsIncludeModelAndPermissionMode(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("options = %#v, want %#v", got, want)
 	}
+}
+
+func TestConfigureRejectsImportedRootMismatchWithoutChangingHome(t *testing.T) {
+	home := t.TempDir()
+	sourceRoot := filepath.Join(home, ".config", "kimchi", "harness")
+	otherHome := t.TempDir()
+	env := map[string]string{"HOME": otherHome, "USERPROFILE": otherHome, "KIMCHI_CODING_AGENT_DIR": sourceRoot}
+	_, _, err := configure(context.Background(), acpdriver.LaunchConfig{
+		ProviderConversationID: "native-import",
+		Env:                    env,
+	})
+	if err == nil || !strings.Contains(err.Error(), "ignores KIMCHI_CODING_AGENT_DIR") {
+		t.Fatalf("incompatible child root was not rejected before launch: %v", err)
+	}
+	if env["HOME"] != otherHome || env["USERPROFILE"] != otherHome || env["KIMCHI_CODING_AGENT_DIR"] != sourceRoot {
+		t.Fatalf("root validation changed native tool/config home: %v", env)
+	}
+}
+
+func TestConfigureAcceptsNativeRootAndEquivalentAlias(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, ".config", "kimchi", "harness")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "native-root")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{root, alias} {
+		env := map[string]string{"HOME": home, "USERPROFILE": home, "KIMCHI_CODING_AGENT_DIR": source}
+		_, overrides, err := configure(context.Background(), acpdriver.LaunchConfig{
+			ProviderConversationID: "native-import",
+			Env:                    env,
+		})
+		if err != nil || overrides != nil {
+			t.Fatalf("native root rejected or home overridden: %v, %v", overrides, err)
+		}
+	}
+}
+
+func TestSubagentLaunchIsKimchisAgentCall(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		input map[string]any
+		want  acpdriver.AnnouncedLaunch
+		ok    bool
+	}{
+		{"foreground by default", map[string]any{"prompt": "Read the docs", "description": " Docs ", "subagent_type": "general-purpose"},
+			acpdriver.AnnouncedLaunch{ToolName: "Task", Title: "Docs", Prompt: "Read the docs", Foreground: true}, true},
+		{"background with its type", map[string]any{"prompt": "Review", "description": "Review", "subagent_type": "reviewer", "run_in_background": true},
+			acpdriver.AnnouncedLaunch{ToolName: "Task", Title: "Review", Prompt: "Review", AgentType: "reviewer"}, true},
+		{"no agent type", map[string]any{"prompt": "Continue", "description": "Continue"}, acpdriver.AnnouncedLaunch{}, false},
+		{"a shell command", map[string]any{"command": "ls"}, acpdriver.AnnouncedLaunch{}, false},
+	} {
+		got, ok := subagentLaunch(acpdriver.AnnouncedCall{Title: "Docs", RawInput: test.input})
+		if ok != test.ok || got != test.want {
+			t.Errorf("%s: launch = %+v, %v; want %+v, %v", test.name, got, ok, test.want, test.ok)
+		}
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := versionProbe(t.Context(), filepath.Join(t.TempDir(), "missing-kimchi"))
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/kimchiacp")
 }

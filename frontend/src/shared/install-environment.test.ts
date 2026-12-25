@@ -26,6 +26,14 @@ describe("detectInstallSource", () => {
 		expect(detectInstallSource(probe({}))).toBe("dmg");
 		expect(detectInstallSource(probe({ exists: (f) => f === "/opt/homebrew/Caskroom/agent-orchestrator" }))).toBe("brew-cask");
 		expect(detectInstallSource(probe({ exists: (f) => f === "/usr/local/Caskroom/agent-orchestrator" }))).toBe("brew-cask");
+		// The receipt only counts for the bundle the cask installed: a copy
+		// running from ~/.ao or Downloads on the same machine is not the cask's.
+		const cask = (f: string) => f === "/opt/homebrew/Caskroom/agent-orchestrator";
+		expect(detectInstallSource(probe({ exists: cask, execPath: "/Users/x/.ao/staging/Agent Orchestrator.app/Contents/MacOS/agent-orchestrator" }))).toBe("dmg");
+		expect(detectInstallSource(probe({ exists: cask, execPath: "/Users/x/Downloads/Agent Orchestrator.app/Contents/MacOS/agent-orchestrator" }))).toBe("dmg");
+		expect(detectInstallSource(probe({ exists: cask, execPath: "/Applications/Tools/Agent Orchestrator.app/Contents/MacOS/agent-orchestrator" }))).toBe("dmg");
+		// A cask installed with --appdir=~/Applications still counts.
+		expect(detectInstallSource(probe({ exists: cask, execPath: "/Users/x/Applications/Agent Orchestrator.app/Contents/MacOS/agent-orchestrator" }))).toBe("brew-cask");
 	});
 	it("reports exe on Windows", () => {
 		expect(detectInstallSource(probe({ platform: "win32", execPath: "C:\\Users\\x\\AppData\\Local\\Programs\\ao\\agent-orchestrator.exe" }))).toBe("exe");
@@ -50,13 +58,14 @@ describe("normalizeInstallSource", () => {
 
 describe("detectCiEnvironment", () => {
 	const none = () => false;
-	it("flags CI env vars and containers, and honors CI=false", () => {
-		expect(detectCiEnvironment({}, none)).toEqual({ isCi: false });
-		expect(detectCiEnvironment({ CI: "true" }, none)).toEqual({ isCi: true, ciSignal: "ci_env" });
-		expect(detectCiEnvironment({ CI: "false" }, none)).toEqual({ isCi: false });
-		expect(detectCiEnvironment({ GITHUB_ACTIONS: "true" }, none)).toEqual({ isCi: true, ciSignal: "ci_env" });
-		expect(detectCiEnvironment({}, (f) => f === "/.dockerenv")).toEqual({ isCi: true, ciSignal: "container" });
-		expect(detectCiEnvironment({ KUBERNETES_SERVICE_HOST: "10.0.0.1" }, none)).toEqual({ isCi: true, ciSignal: "container" });
+	it("classifies CI and containers independently", () => {
+		expect(detectCiEnvironment({}, none)).toEqual({ isCi: false, isContainer: false });
+		expect(detectCiEnvironment({ CI: "true" }, none)).toEqual({ isCi: true, isContainer: false });
+		expect(detectCiEnvironment({ CI: "false" }, none)).toEqual({ isCi: false, isContainer: false });
+		expect(detectCiEnvironment({ GITHUB_ACTIONS: "true" }, none)).toEqual({ isCi: true, isContainer: false });
+		expect(detectCiEnvironment({}, (f) => f === "/.dockerenv")).toEqual({ isCi: false, isContainer: true });
+		expect(detectCiEnvironment({ KUBERNETES_SERVICE_HOST: "10.0.0.1" }, none)).toEqual({ isCi: false, isContainer: true });
+		expect(detectCiEnvironment({ CI: "true" }, (f) => f === "/.dockerenv")).toEqual({ isCi: true, isContainer: true });
 	});
 });
 

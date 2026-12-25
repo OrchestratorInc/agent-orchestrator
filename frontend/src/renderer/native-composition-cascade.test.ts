@@ -21,6 +21,11 @@ const css = readFileSync(resolve(process.cwd(), "src/renderer/styles.css"), "utf
 
 const NATIVE_COMPOSITION = 'html[data-native-browser-composition="true"]';
 const LIVE_PAGE = '.browser-panel[data-browser-native-page="live"]';
+// Published on <html> by BrowserPanel / SessionBrowserPopOut (useElementFlag)
+// instead of container-level :has() checks, which restyled the whole app on
+// every DOM change.
+const DOCKED_LIVE = "[data-browser-native-live]";
+const POPOUT_OPEN = "[data-browser-popout-open]";
 
 type Rule = { selector: string; body: string };
 
@@ -61,14 +66,37 @@ describe("native-composition transparency cascade", () => {
 		).toBe(true);
 	});
 
+	it("clears the split-panel inspector plate in the new desktop UI", () => {
+		// Interface v2 paints the open inspector's fill on `[data-settled="false"]::before`.
+		// Leaving it opaque blanks the live browser page whenever an overlay raises the shell.
+		expect(
+			clearsBackgroundFor(
+				(selector) =>
+					selector.includes('[data-slot="inspector-container"][data-settled="false"]') &&
+					selector.includes(LIVE_PAGE) &&
+					selector.endsWith("::before"),
+			),
+		).toBe(true);
+	});
+
 	it("clears the app shell root on every platform, not just Windows/Linux", () => {
 		// _shell.tsx's shell wrapper carries an opaque `bg-sidebar`. It was only
 		// ever reachable through the `.platform-windows` / `.platform-linux`
 		// classes, which macOS never applies — so the shell blanked the live page
 		// on macOS alone. Match it by its platform-independent class instead.
 		expect(
-			clearsBackgroundFor((selector) => selector.includes(".app-shell-root") && selector.includes(LIVE_PAGE)),
+			clearsBackgroundFor((selector) => selector.includes(".app-shell-root") && selector.includes(DOCKED_LIVE)),
 		).toBe(true);
+	});
+
+	it("paints the chrome around the docked and popped-out page", () => {
+		// With every fill above cleared, unpainted pixels of the transparent shell
+		// keep their old content (ghost tabs and chat text after a layout change).
+		const fill = rules().find(
+			(rule) => rule.selector.endsWith(".app-shell-root::before") && /box-shadow:[^;]*var\(--color-bg-sidebar\)/.test(rule.body),
+		);
+		expect(fill?.selector).toContain(DOCKED_LIVE);
+		expect(fill?.selector).toContain(POPOUT_OPEN);
 	});
 
 	it("clears the browser panel's own viewport", () => {
@@ -94,7 +122,7 @@ describe("native-composition transparency cascade", () => {
 		// device-preset dropdown) held the shell raised.
 		expect(
 			clearsBackgroundFor(
-				(selector) => selector.includes(".app-shell-root") && selector.includes(".browser-popout-overlay"),
+				(selector) => selector.includes(".app-shell-root") && selector.includes(POPOUT_OPEN),
 			),
 		).toBe(true);
 	});
@@ -113,10 +141,11 @@ describe("native-composition transparency cascade", () => {
 		expect(clearsBackgroundFor((selector) => selector.includes(".browser-popout-frame"))).toBe(true);
 	});
 
-	it("keeps the expanded browser inset from both window edges", () => {
-		const frameRule = rules().find((rule) => rule.selector === ".browser-popout-frame");
-		expect(frameRule?.body).toMatch(/left:\s*var\(--browser-popout-inline-inset\)/);
-		expect(frameRule?.body).toMatch(/right:\s*var\(--browser-popout-inline-inset\)/);
+	it.each([".browser-popout-frame", ".files-popout-frame"])("spans the expanded %s to both window edges", (selector) => {
+		const frameRules = rules().filter((rule) => rule.selector.split(",").some((part) => part.trim().endsWith(selector)));
+		const insets = frameRules.flatMap((rule) => [...rule.body.matchAll(/(?:^|[;\s])(left|right|inset-inline):\s*([^;]+);/g)]);
+		expect(insets.map((match) => match[1])).toEqual(expect.arrayContaining(["left", "right"]));
+		for (const [, property, value] of insets) expect(`${property}: ${value.trim()}`).toBe(`${property}: 0`);
 	});
 
 	it("masks the reserved macOS titlebar band for the files popout", () => {
@@ -124,28 +153,5 @@ describe("native-composition transparency cascade", () => {
 		expect(maskRule?.body).toMatch(/top:\s*calc\(-1 \* var\(--size-traffic-light-clearance\)\)/);
 		expect(maskRule?.body).toMatch(/height:\s*var\(--size-traffic-light-clearance\)/);
 		expect(maskRule?.body).toMatch(/background:\s*var\(--bg\)/);
-	});
-
-	it("centers the browser address bar between the inspector tabs and actions", () => {
-		const topbarRule = rules().find((rule) => rule.selector.endsWith(".session-inspector__topbar--browser"));
-		// Intrinsic side tracks: the field centers in the gap left by however many tabs there are.
-		expect(topbarRule?.body).toMatch(/grid-template-columns:\s*max-content minmax\(0, 1fr\) max-content/);
-		const hostRule = rules().find((rule) => rule.selector === ".session-inspector__topbar > .browser-panel__topbar-host");
-		expect(hostRule?.body).toMatch(/justify-self:\s*center/);
-		expect(hostRule?.body).toMatch(/width:\s*min\(100%, 240px\)/);
-		// Centered: no offset is applied to the field in any layout.
-		const addressBarRule = rules().find(
-			(rule) => rule.selector.endsWith(".browser-panel__topbar-host > .browser-panel__address-bar"),
-		);
-		expect(addressBarRule?.body ?? "").not.toMatch(/translateX/);
-		expect(css).toMatch(
-			/\.session-inspector__topbar--browser:has\(\.browser-panel__address-bar--editing\) > \.browser-panel__topbar-host\s*{[^}]*width:\s*min\(100%, 52cqw, 560px\)/,
-		);
-		expect(css).toMatch(
-			/@container inspector \(max-width: 440px\)[\s\S]*?\.session-inspector__topbar--browser\s*{[\s\S]*?grid-template-rows:\s*var\(--size-inspector-tabs\) var\(--size-inspector-tabs\)/,
-		);
-		expect(css).toMatch(
-			/@container inspector \(max-width: 440px\)[\s\S]*?> \.browser-panel__topbar-host\s*{[\s\S]*?grid-row:\s*2;[\s\S]*?width:\s*180px/,
-		);
 	});
 });

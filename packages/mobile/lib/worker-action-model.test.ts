@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
+import { materialDrawableNames } from "./toolbarIcon.types";
 
 import {
 	ARCHIVE_SESSION_HINT,
 	ARCHIVE_SESSION_CONFIRM,
-	hasWorkerActionDrawable,
-	workerActionGlyph,
-	workerActionSymbol,
+	workerAccessibilityActions,
+	workerActionNamed,
+	workerActionSymbols,
 	workerContextActions,
+	type WorkerActionId,
 	type WorkerActionState,
 } from "./worker-action-model";
+
+const ALL_ACTIONS: readonly WorkerActionId[] = ["open", "pin", "unpin", "markRead", "markUnread", "rename", "resume", "restore", "openPr", "delete"];
 
 const state = (over: Partial<WorkerActionState> = {}): WorkerActionState => ({
 	pinned: false,
@@ -23,6 +27,13 @@ const ids = (over: Partial<WorkerActionState> = {}) => workerContextActions(stat
 describe("workerContextActions", () => {
 	it("offers the always-available actions on a plain running worker", () => {
 		expect(ids()).toEqual(["open", "pin", "rename", "delete"]);
+	});
+
+	it("offers marking read or unread after pin, only where the machine keeps read state", () => {
+		expect(ids({ readable: true, unread: true })).toEqual(["open", "pin", "markRead", "rename", "delete"]);
+		expect(ids({ readable: true, unread: false })).toEqual(["open", "pin", "markUnread", "rename", "delete"]);
+		expect(ids({ unread: true })).not.toContain("markRead");
+		expect(workerContextActions(state({ readable: true })).find((item) => item.id === "markUnread")?.title).toBe("Mark as unread");
 	});
 
 	it("flips pin to unpin for a pinned worker", () => {
@@ -44,6 +55,14 @@ describe("workerContextActions", () => {
 		expect(ids({ stopped: true })).not.toContain("restore");
 		expect(ids({ terminated: true })).toContain("restore");
 		expect(ids({ terminated: true })).not.toContain("resume");
+	});
+
+	// A session whose spawn failed before it had a workspace is refused by the
+	// daemon on every restore, so the menu must not offer one (or a resume).
+	it("offers no restore for a terminated session the daemon cannot restore", () => {
+		expect(ids({ terminated: true, restorable: false })).not.toContain("restore");
+		expect(ids({ terminated: true, restorable: false })).not.toContain("resume");
+		expect(ids({ terminated: true, restorable: true })).toContain("restore");
 	});
 
 	it("prefers restore when a session is both terminated and stopped", () => {
@@ -80,68 +99,51 @@ describe("workerContextActions", () => {
 			cancel: "No",
 			confirm: "Confirm",
 		});
-		expect(ARCHIVE_SESSION_HINT).toMatch(/Deletes the worktree folder unless it has uncommitted changes/);
+		// Short enough for the two lines iOS's menu gives a subtitle.
+		expect(ARCHIVE_SESSION_HINT).toBe("Stops the agent. Keeps uncommitted work.");
 	});
 
 	it("opens with Open, so the menu's first item is the row's own tap", () => {
 		expect(ids({ terminated: true, hasPr: true, pinned: true })[0]).toBe("open");
 	});
-});
 
-describe("workerActionSymbol", () => {
-	it("gives every action an SF Symbol, since iOS resolves them by name", () => {
-		for (const action of workerContextActions(state({ hasPr: true, stopped: true }))) {
-			expect(workerActionSymbol(action.id).length).toBeGreaterThan(0);
-		}
-	});
-
-	it("distinguishes pin from unpin", () => {
-		expect(workerActionSymbol("pin")).not.toBe(workerActionSymbol("unpin"));
-	});
-
-	it("uses the archive box for the restorable session action", () => {
-		expect(workerActionSymbol("delete")).toBe("archivebox");
+	// A session someone shared is its owner's: as on the desktop, a guest
+	// doesn't pin, rename, resume, restore or archive it.
+	it("offers only Open and the pull request on a shared session", () => {
+		expect(ids({ shared: true })).toEqual(["open"]);
+		expect(ids({ shared: true, hasPr: true, pinned: true, stopped: true })).toEqual(["open", "openPr"]);
+		expect(ids({ shared: true, terminated: true })).toEqual(["open"]);
 	});
 });
 
-describe("workerActionGlyph", () => {
-	// Android renders its own Modal, not the native menu, so these are what that
-	// list actually shows. Every action needs one or a row renders iconless beside
-	// rows that don't.
-	it("gives every action a glyph", () => {
-		for (const id of ["pin", "unpin", "rename", "delete", "open", "openPr", "resume", "restore"] as const) {
-			expect(workerActionGlyph(id).name).toBeTruthy();
-		}
+describe("workerAccessibilityActions", () => {
+	// A screen reader can neither swipe a row open nor long-press it, so the
+	// menu's actions have to be the row's own accessibility actions.
+	it("offers every menu action but Open, which is the row's activation", () => {
+		const actions = workerContextActions(state({ hasPr: true, stopped: true }));
+		expect(workerAccessibilityActions(actions)).toEqual([
+			{ name: "resume", label: "Resume agent" },
+			{ name: "pin", label: "Pin" },
+			{ name: "rename", label: "Rename" },
+			{ name: "openPr", label: "Review pull request" },
+			{ name: "delete", label: "Archive session" },
+		]);
 	});
 
-	// The swipe rail already offers pin and unpin with a pushpin; a menu that drew
-	// the same action differently would read as a different action.
-	// The renderer pins with Lucide's Pin/PinOff, so the rail does too — the same
-	// pushpin the desktop shows, not a filled Material one.
-	it("pins with the same pushpin the desktop uses", () => {
-		expect(workerActionGlyph("pin")).toEqual({ family: "feather", name: "pin" });
-		expect(workerActionGlyph("unpin")).toEqual({ family: "feather", name: "pin-off" });
-	});
-
-	it("uses the archive glyph for the restorable session action", () => {
-		expect(workerActionGlyph("delete")).toEqual({ family: "feather", name: "archive" });
-	});
-
-	// Destructive and recovery actions are the ones you must not confuse.
-	it("keeps delete, resume and restore distinct", () => {
-		const names = [workerActionGlyph("delete"), workerActionGlyph("resume"), workerActionGlyph("restore")].map((glyph) => glyph.name);
-		expect(new Set(names).size).toBe(3);
+	it("routes only the actions the row offers", () => {
+		const actions = workerContextActions(state());
+		expect(workerActionNamed(actions, "delete")).toBe("delete");
+		expect(workerActionNamed(actions, "activate")).toBeUndefined();
+		expect(workerActionNamed(actions, "restore")).toBeUndefined();
 	});
 });
 
-describe("hasWorkerActionDrawable", () => {
-	// Android and the fallback menu require() a bundled drawable, and a missing
-	// file is a bundle-time failure rather than a blank icon — so this list has to
-	// track assets/icons exactly. Every action now ships one, so the Android menu
-	// reads like the iOS one rather than a half-iconned list.
-	it("claims an icon for every action", () => {
-		for (const id of ["pin", "unpin", "rename", "delete", "open", "openPr", "resume", "restore"] as const) {
-			expect(hasWorkerActionDrawable(id)).toBe(true);
-		}
+describe("workerActionSymbols", () => {
+	// Android's menu takes a bundled drawable, and a missing file is a
+	// bundle-time failure rather than a blank icon, so every action's Material
+	// Symbol has to be one the shared registry bundles (lib/toolbarIcon.test.ts
+	// checks its files).
+	it.each(ALL_ACTIONS)("draws %s's Material Symbol from the shared drawable registry", (id) => {
+		expect(materialDrawableNames).toContain(workerActionSymbols[id].android);
 	});
 });

@@ -35,6 +35,9 @@ vi.mock("./bridge", () => ({
 }));
 
 vi.mock("./api-client", () => ({
+	apiErrorCode: () => undefined,
+	// Streams keep the daemon base URL here; api-client.test.ts covers the stream host.
+	eventStreamBaseUrl: (baseUrl: string) => baseUrl.replace(/\/+$/, ""),
 	getApiBaseUrl: getApiBaseUrlMock,
 	hasTrustedApiBaseUrl: hasTrustedApiBaseUrlMock,
 	subscribeApiBaseUrl: subscribeApiBaseUrlMock,
@@ -46,11 +49,15 @@ vi.mock("./host-clients", () => ({
 	clientForSessionHost: () => ({ GET: remoteGetMock }),
 }));
 
-import { createEventTransport } from "./event-transport";
+import { createEventTransport, EVENT_STREAM_STALL_MS } from "./event-transport";
+import { interfaceTransitionRefetchInterval } from "../hooks/useSessionInterfaceTransition";
 import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
+import { conversationQueryOptions } from "../hooks/useConversation";
 
 class EventSourceStub {
 	static instances: EventSourceStub[] = [];
+	/** How many upcoming constructions throw, as a browser may for a refused URL. */
+	static failNext = 0;
 	url: string;
 	closed = false;
 	readyState = 0; // CONNECTING
@@ -60,6 +67,10 @@ class EventSourceStub {
 	listeners: string[] = [];
 	handlers = new Map<string, (event: Event) => void>();
 	constructor(url: string) {
+		if (EventSourceStub.failNext > 0) {
+			EventSourceStub.failNext -= 1;
+			throw new Error("EventSource construction failed");
+		}
 		this.url = url;
 		EventSourceStub.instances.push(this);
 	}
@@ -76,27 +87,37 @@ class EventSourceStub {
 	}
 }
 
-function fakeQueryClient() {
+/** openChats are the remote chats a view is showing: [hostId, sessionId]. */
+function fakeQueryClient(openChats: Array<[string, string]> = []) {
+	const open = openChats.map(([hostId, sessionId]) => ({ queryKey: ["remote-conversation", hostId, sessionId] }));
+	const matches = (key: readonly unknown[], prefix: readonly unknown[]) => prefix.every((part, index) => key[index] === part);
 	return {
 		invalidateQueries: vi.fn().mockResolvedValue(undefined),
 		isFetching: vi.fn().mockReturnValue(0),
+		isMutating: vi.fn().mockReturnValue(0),
 		refetchQueries: vi.fn().mockResolvedValue(undefined),
 		setQueryData: vi.fn(),
 		getQueryData: vi.fn(),
+		getQueryCache: () => ({
+			find: ({ queryKey }: { queryKey: readonly unknown[] }) => open.find((query) => query.queryKey.length === queryKey.length && matches(query.queryKey, queryKey)),
+			findAll: ({ queryKey }: { queryKey: readonly unknown[] }) => open.filter((query) => matches(query.queryKey, queryKey)),
+			subscribe: () => () => undefined,
+		}),
 	} as unknown as Parameters<typeof createEventTransport>[0];
 }
 
+const remoteLivePage = (sessionId: string) => ({
+	params: { path: { sessionId }, query: { beforeSequence: undefined, limit: 30, outputLimit: 512 } },
+});
+
 function cdcSources() {
 	// The local stream has no path prefix; remote hosts are mounted under /<host>/.
-	return EventSourceStub.instances.filter((source) => /^http:\/\/127\.0\.0\.1:\d+\/api\/v1\/events\?after=latest$/.test(source.url));
-}
-
-function accountSources() {
-	return EventSourceStub.instances.filter((source) => source.url.endsWith("/agents/codex/accounts/events"));
+	return EventSourceStub.instances.filter((source) => /^http:\/\/127\.0\.0\.1:\d+\/api\/v1\/events\?after=latest&deltas=1$/.test(source.url));
 }
 
 beforeEach(() => {
 	EventSourceStub.instances = [];
+	EventSourceStub.failNext = 0;
 	onStatusMock.mockReset().mockReturnValue(removeStatusMock);
 	removeStatusMock.mockReset();
 	getApiBaseUrlMock.mockReset().mockReturnValue("http://127.0.0.1:3001");
@@ -125,7 +146,7 @@ describe("createEventTransport", () => {
 		try {
 			connectedHostsMock.mockReturnValue(["tunnel", "direct"]);
 			baseUrlForHostMock.mockImplementation((hostId) => `http://127.0.0.1:4000/${hostId}`);
-			const client = fakeQueryClient();
+			const client = fakeQueryClient([["tunnel", "open-chat"]]);
 			const disconnect = createEventTransport(client).connect();
 			expect(EventSourceStub.instances.map((source) => source.url)).toContain("http://127.0.0.1:4000/tunnel/api/v1/events?after=latest");
 			expect(EventSourceStub.instances.map((source) => source.url)).toContain("http://127.0.0.1:4000/direct/api/v1/events?after=latest");
@@ -134,6 +155,8 @@ describe("createEventTransport", () => {
 			expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "tunnel"] }, { cancelRefetch: false });
 			expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "tunnel"] }, { cancelRefetch: false });
 			expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["remote-conversation", "tunnel"] }, { cancelRefetch: false });
+			// Without a stream, the open chat's live page is part of the poll.
+			expect(remoteGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", remoteLivePage("open-chat"));
 			expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "direct"] }, { cancelRefetch: false });
 			EventSourceStub.instances.find((source) => source.url.includes("/direct/"))!.emit("cursor", "0");
 			vi.mocked(client.invalidateQueries).mockClear();
@@ -149,7 +172,7 @@ describe("createEventTransport", () => {
 	});
 
 	it("streams each connected remote host and refreshes only its live conversation page", async () => {
-		const client = fakeQueryClient();
+		const client = fakeQueryClient([["box-a", "same"]]);
 		connectedHostsMock.mockReturnValue(["box-a", "box-b"]);
 		baseUrlForHostMock.mockImplementation((hostId) => `http://127.0.0.1:4000/${hostId}`);
 		const disconnect = createEventTransport(client).connect();
@@ -158,29 +181,36 @@ describe("createEventTransport", () => {
 		expect(remoteA.url).toBe("http://127.0.0.1:4000/box-a/api/v1/events?after=latest");
 		expect(remoteB.url).toBe("http://127.0.0.1:4000/box-b/api/v1/events?after=latest");
 		await Promise.resolve();
+		// The first frame proves the stream is live, which refreshes everything once.
+		remoteA.emit("cursor", "0");
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["remote-conversation", "box-a"] }, { cancelRefetch: false });
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "box-a"] }, { cancelRefetch: false });
+		await Promise.resolve();
 		vi.mocked(client.invalidateQueries).mockClear();
 
 		remoteA.emit("session_updated", JSON.stringify({ sessionId: "same", payload: { conversationId: "remote-conversation" } }));
+		remoteA.emit("session_updated", JSON.stringify({ sessionId: "closed", payload: { conversationId: "closed-conversation" } }));
 		remoteA.emit("review_run_updated", JSON.stringify({ sessionId: "same", payload: { reviewId: "review-1", conversationId: "review-conversation" } }));
+		remoteA.emit("session_updated", JSON.stringify({ sessionId: "same", type: "session_updated", payload: { id: "same", sessionId: "same", reviewId: "review-2", reviewSurface: true, reviewerHandleId: "" } }));
+		// Conversation and review-surface events refresh only their target caches, not the host's lists.
+		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "box-a"] }, { cancelRefetch: false });
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "box-a", "review-1"] }, { cancelRefetch: false });
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["session-reviews", "box-a", "same"] }, { cancelRefetch: false });
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "box-a", "review-2"] }, { cancelRefetch: false });
+		await vi.waitFor(() => expect(remoteGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", remoteLivePage("same")));
+		expect(remoteGetMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", remoteLivePage("closed"));
+		remoteA.emit("pr_updated", JSON.stringify({ sessionId: "same", payload: { id: "pr-1" } }));
 		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "box-a"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["project-config", "box-a"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["session-usage", "detail", "box-a"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["session-reviews", "box-a"] }, { cancelRefetch: false });
-		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "box-a", "review-1"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["session-interface-transition", "box-a"] }, { cancelRefetch: false });
-		await vi.waitFor(() => expect(remoteGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", {
-			params: { path: { sessionId: "same" }, query: { beforeSequence: undefined, limit: 200 } },
-		}));
-		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["remote-conversation", "box-a"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "box-b"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["project-config", "box-b"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["session-usage", "detail", "box-b"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["session-reviews", "box-b"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "box-b", "review-1"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["session-interface-transition", "box-b"] }, { cancelRefetch: false });
-		remoteA.emit("cursor", "0");
-		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["remote-conversation", "box-a"] }, { cancelRefetch: false });
-		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "box-a"] }, { cancelRefetch: false });
 
 		connectedHostsMock.mockReturnValue(["box-b"]);
 		const hostsChanged = subscribeConnectedHostsMock.mock.calls[0][0] as () => void;
@@ -197,7 +227,7 @@ describe("createEventTransport", () => {
 		baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box-a");
 		const replies: Array<(value: unknown) => void> = [];
 		remoteGetMock.mockImplementation(() => new Promise((resolve) => replies.push(resolve)));
-		const disconnect = createEventTransport(fakeQueryClient()).connect();
+		const disconnect = createEventTransport(fakeQueryClient([["box-a", "same"]])).connect();
 		const remote = EventSourceStub.instances.find((source) => source.url.includes("/box-a/"))!;
 		const event = JSON.stringify({ sessionId: "same", payload: { conversationId: "remote-conversation" } });
 		for (let i = 0; i < 10; i += 1) remote.emit("session_updated", event);
@@ -207,6 +237,32 @@ describe("createEventTransport", () => {
 		replies[1]({ data: { conversationId: "remote-conversation", sessionId: "same", mode: "chat", controller: "idle", latestSequence: 0, messages: [], activities: [] } });
 		await vi.waitFor(() => expect(remoteGetMock).toHaveBeenCalledTimes(2));
 		disconnect();
+	});
+
+	it("rate limits id-only remote session updates and refreshes a chat that is not ready", async () => {
+		vi.useFakeTimers();
+		try {
+			connectedHostsMock.mockReturnValue(["box-a"]);
+			baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box-a");
+			const client = fakeQueryClient([["box-a", "waking"]]);
+			const disconnect = createEventTransport(client).connect();
+			const remote = EventSourceStub.instances.find((source) => source.url.includes("/box-a/"))!;
+			remote.emit("cursor", "0");
+			await vi.advanceTimersByTimeAsync(0);
+			vi.mocked(client.invalidateQueries).mockClear();
+			remoteGetMock.mockClear();
+			const idOnly = JSON.stringify({ type: "session_updated", sessionId: "waking", payload: { id: "waking" } });
+			remote.emit("session_updated", idOnly);
+			remote.emit("session_updated", idOnly);
+			// The stream opening refreshed the lists just now, so the id-only updates wait.
+			expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "box-a"] }, { cancelRefetch: false });
+			// The chat has no ready controller in the cache, so it reads its page.
+			expect(remoteGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", remoteLivePage("waking"));
+			await vi.advanceTimersByTimeAsync(5_000);
+			const listRefreshes = vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters) === JSON.stringify({ queryKey: ["remote-workspaces", "box-a"] }));
+			expect(listRefreshes).toHaveLength(1);
+			disconnect();
+		} finally { vi.useRealTimers(); }
 	});
 
 	it("refetches only the affected host when its live stream drops", async () => {
@@ -226,6 +282,65 @@ describe("createEventTransport", () => {
 		vi.mocked(client.invalidateQueries).mockClear();
 		remoteA.onerror?.();
 		expect(client.invalidateQueries).not.toHaveBeenCalled();
+		disconnect();
+	});
+
+	it("reopens a dropped host stream and stops polling once it delivers again", async () => {
+		vi.useFakeTimers();
+		try {
+			connectedHostsMock.mockReturnValue(["box-a"]);
+			baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box-a");
+			const client = fakeQueryClient();
+			const disconnect = createEventTransport(client).connect();
+			const streams = () => EventSourceStub.instances.filter((source) => source.url.includes("/box-a/"));
+			const listPolled = async () => {
+				// A refresh still settling queues one catch-up; let it land first.
+				await vi.advanceTimersByTimeAsync(0);
+				vi.mocked(client.invalidateQueries).mockClear();
+				await vi.advanceTimersByTimeAsync(2_000);
+				return vi.mocked(client.invalidateQueries).mock.calls.some(([filters]) => JSON.stringify(filters) === JSON.stringify({ queryKey: ["remote-workspaces", "box-a"] }));
+			};
+			streams()[0].emit("cursor", "0");
+			expect(await listPolled()).toBe(false);
+
+			// The host stays connected, so nothing else would ever reopen the stream.
+			streams()[0].onerror?.();
+			expect(await listPolled()).toBe(true);
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(streams()).toHaveLength(2);
+			streams()[1].emit("cursor", "0");
+			expect(await listPolled()).toBe(false);
+
+			// A host that leaves cancels the pending reopen.
+			streams()[1].onerror?.();
+			connectedHostsMock.mockReturnValue([]);
+			(subscribeConnectedHostsMock.mock.calls[0][0] as () => void)();
+			await vi.advanceTimersByTimeAsync(120_000);
+			expect(streams()).toHaveLength(2);
+			disconnect();
+		} finally { vi.useRealTimers(); }
+	});
+
+	it("clears an open chat's failed read when its host returns, with no event to prompt one", async () => {
+		const refreshFailed = ["remote-conversation-refresh-error", "box-a", "same"];
+		connectedHostsMock.mockReturnValue(["box-a"]);
+		baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box-a");
+		const client = fakeQueryClient([["box-a", "same"]]);
+		const disconnect = createEventTransport(client).connect();
+		const hostsChanged = subscribeConnectedHostsMock.mock.calls[0][0] as () => void;
+		const stream = () => EventSourceStub.instances.filter((source) => source.url.includes("/box-a/")).at(-1)!;
+		remoteGetMock.mockRejectedValueOnce(new Error("host away"));
+		stream().emit("session_updated", JSON.stringify({ sessionId: "same", payload: { conversationId: "remote-conversation" } }));
+		await vi.waitFor(() => expect(client.setQueryData).toHaveBeenCalledWith(refreshFailed, true));
+
+		connectedHostsMock.mockReturnValue([]);
+		hostsChanged();
+		connectedHostsMock.mockReturnValue(["box-a"]);
+		hostsChanged();
+		vi.mocked(client.setQueryData).mockClear();
+		// The stream answers at once, so the fallback poll never ticks.
+		stream().emit("cursor", "0");
+		await vi.waitFor(() => expect(client.setQueryData).toHaveBeenCalledWith(refreshFailed, false));
 		disconnect();
 	});
 
@@ -258,20 +373,16 @@ describe("createEventTransport", () => {
 			const client = fakeQueryClient();
 			const disconnect = createEventTransport(client).connect();
 			const cdc = cdcSources()[0];
-			const accounts = accountSources()[0];
 			disconnect();
 			cdc.onopen?.();
 			cdc.onerror?.();
-			accounts.onopen?.();
-			accounts.onerror?.();
-			accounts.emit("codex_account", JSON.stringify({ accounts: [], accountRevision: 1 }));
 			onStatusMock.mock.calls[0][0]();
 			await vi.advanceTimersByTimeAsync(60_000);
 			expect(client.invalidateQueries).not.toHaveBeenCalled();
 			expect(client.refetchQueries).not.toHaveBeenCalled();
 			expect(client.setQueryData).not.toHaveBeenCalled();
 			expect(getEventsConnectionState()).toBe("idle");
-			expect(EventSourceStub.instances).toHaveLength(2);
+			expect(EventSourceStub.instances).toHaveLength(1);
 		} finally { vi.useRealTimers(); }
 	});
 
@@ -304,20 +415,17 @@ describe("createEventTransport", () => {
 		}
 	});
 
-	it("opens the CDC and Codex account SSE connections on connect", () => {
+	it("opens the CDC SSE connection on connect", () => {
 		createEventTransport(fakeQueryClient()).connect();
 
-		expect(EventSourceStub.instances).toHaveLength(2);
+		expect(EventSourceStub.instances).toHaveLength(1);
 		expect(cdcSources()).toHaveLength(1);
-		expect(accountSources()).toHaveLength(1);
-		expect(cdcSources()[0].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest");
-		expect(accountSources()[0].url).toBe("http://127.0.0.1:3001/api/v1/agents/codex/accounts/events");
+		expect(cdcSources()[0].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&deltas=1");
 		// All CDC event types plus onmessage are wired up.
 		expect(cdcSources()[0].listeners).toContain("session_updated");
 		expect(cdcSources()[0].listeners).toContain("review_run_created");
 		expect(cdcSources()[0].listeners).toContain("review_run_updated");
 		expect(cdcSources()[0].onmessage).toBeTypeOf("function");
-		expect(accountSources()[0].listeners).toContain("codex_account");
 	});
 
 	it("does not reconnect when a daemon status keeps the same base URL", () => {
@@ -326,23 +434,155 @@ describe("createEventTransport", () => {
 
 		onStatusHandler();
 
-		expect(EventSourceStub.instances).toHaveLength(2);
+		expect(EventSourceStub.instances).toHaveLength(1);
+	});
+
+	it("rebuilds a stream that stops delivering after heartbeats, and refreshes open chats", async () => {
+		vi.useFakeTimers();
+		try {
+			const queryClient = fakeQueryClient();
+			createEventTransport(queryClient).connect();
+			const first = cdcSources()[0];
+			first.readyState = 1;
+			first.onopen?.();
+			first.emit("heartbeat", "{}");
+			await vi.advanceTimersByTimeAsync(1_000);
+			(queryClient.invalidateQueries as ReturnType<typeof vi.fn>).mockClear();
+
+			// The browser still calls it open, but nothing arrives: no heartbeat, no event.
+			await vi.advanceTimersByTimeAsync(EVENT_STREAM_STALL_MS + 5_000);
+
+			expect(first.closed).toBe(true);
+			expect(cdcSources()).toHaveLength(2);
+			expect(getEventsConnectionState()).toBe("disconnected");
+			const replacement = cdcSources()[1];
+			replacement.readyState = 1;
+			replacement.onopen?.();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["conversation"] }, { cancelRefetch: false });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps a stream whose heartbeats keep arriving", async () => {
+		vi.useFakeTimers();
+		try {
+			createEventTransport(fakeQueryClient()).connect();
+			const source = cdcSources()[0];
+			source.readyState = 1;
+			source.onopen?.();
+			for (let beat = 0; beat < 12; beat += 1) {
+				source.emit("heartbeat", "{}");
+				await vi.advanceTimersByTimeAsync(10_000);
+			}
+			expect(cdcSources()).toHaveLength(1);
+			expect(source.closed).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("leaves an idle stream alone when the daemon has sent no heartbeat", async () => {
+		vi.useFakeTimers();
+		try {
+			createEventTransport(fakeQueryClient()).connect();
+			const source = cdcSources()[0];
+			source.readyState = 1;
+			source.onopen?.();
+			await vi.advanceTimersByTimeAsync(EVENT_STREAM_STALL_MS * 4);
+			expect(cdcSources()).toHaveLength(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("rebuilds a replacement that never opens once the daemon is known to send heartbeats", async () => {
+		vi.useFakeTimers();
+		try {
+			createEventTransport(fakeQueryClient()).connect();
+			const first = cdcSources()[0];
+			first.readyState = 1;
+			first.onopen?.();
+			first.emit("heartbeat", "{}");
+			await vi.advanceTimersByTimeAsync(EVENT_STREAM_STALL_MS + 5_000);
+			expect(cdcSources()).toHaveLength(2);
+
+			// The replacement hangs in CONNECTING: it is rebuilt in turn.
+			await vi.advanceTimersByTimeAsync(EVENT_STREAM_STALL_MS + 5_000);
+			expect(cdcSources()).toHaveLength(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("reopens a stream the browser closed without an error on the next status echo", () => {
+		createEventTransport(fakeQueryClient()).connect();
+		const pushStatus = onStatusMock.mock.calls[0][0] as (status: { state: string; port?: number; pid?: number }) => void;
+		pushStatus({ state: "ready", port: 3001, pid: 10 });
+		const source = cdcSources()[0];
+		source.readyState = 1;
+		source.onopen?.();
+
+		// Closed with no error event: no retry was scheduled.
+		source.readyState = 2;
+		pushStatus({ state: "ready", port: 3001, pid: 10 });
+
+		expect(cdcSources()).toHaveLength(2);
+		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&deltas=1");
+	});
+
+	it("leaves a scheduled retry's backoff alone on a status echo", () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 200 }));
+		try {
+			createEventTransport(fakeQueryClient()).connect();
+			const pushStatus = onStatusMock.mock.calls[0][0] as (status: { state: string; port?: number; pid?: number }) => void;
+			pushStatus({ state: "ready", port: 3001, pid: 10 });
+			const source = cdcSources()[0];
+			source.onopen?.();
+
+			// Closed with an error: the retry owns the next attempt.
+			source.readyState = 2;
+			source.onerror?.();
+			pushStatus({ state: "ready", port: 3001, pid: 10 });
+			expect(cdcSources()).toHaveLength(1);
+
+			vi.advanceTimersByTime(5_000);
+			expect(cdcSources()).toHaveLength(2);
+		} finally {
+			vi.useRealTimers();
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("retries a stream whose construction threw", async () => {
+		vi.useFakeTimers();
+		try {
+			EventSourceStub.failNext = 1;
+			createEventTransport(fakeQueryClient()).connect();
+			expect(cdcSources()).toHaveLength(0);
+			expect(getEventsConnectionState()).toBe("disconnected");
+
+			// The first retry lands within the 5s initial backoff, whatever the jitter.
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(cdcSources()).toHaveLength(1);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("closes the old connection and reconnects when the base URL changes", () => {
 		createEventTransport(fakeQueryClient()).connect();
 		const first = cdcSources()[0];
-		const firstAccount = accountSources()[0];
 		const onStatusHandler = onStatusMock.mock.calls[0][0] as () => void;
 
 		getApiBaseUrlMock.mockReturnValue("http://127.0.0.1:3099");
 		onStatusHandler();
 
 		expect(first.closed).toBe(true);
-		expect(firstAccount.closed).toBe(true);
 		expect(cdcSources()).toHaveLength(2);
-		expect(accountSources()).toHaveLength(2);
-		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3099/api/v1/events?after=latest");
+		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3099/api/v1/events?after=latest&deltas=1");
 	});
 
 	it("does not make a new daemon port serve the dead port's backoff delay", () => {
@@ -359,13 +599,11 @@ describe("createEventTransport", () => {
 			vi.advanceTimersByTime(computeSseRetryDelayMs(failure, () => 0.5));
 		}
 		const beforeCdcMove = cdcSources().length;
-		const beforeAccountMove = accountSources().length;
 
 		// The daemon comes back on a different port: a fresh target.
 		getApiBaseUrlMock.mockReturnValue("http://127.0.0.1:3099");
 		onStatusHandler();
 		expect(cdcSources()).toHaveLength(beforeCdcMove + 1);
-		expect(accountSources()).toHaveLength(beforeAccountMove + 1);
 
 		const moved = cdcSources().at(-1)!;
 		moved.readyState = 2;
@@ -382,15 +620,13 @@ describe("createEventTransport", () => {
 	it("closes the source and skips reconnecting when the base URL is untrusted", () => {
 		createEventTransport(fakeQueryClient()).connect();
 		const first = cdcSources()[0];
-		const firstAccount = accountSources()[0];
 		const onStatusHandler = onStatusMock.mock.calls[0][0] as () => void;
 
 		hasTrustedApiBaseUrlMock.mockReturnValue(false);
 		onStatusHandler();
 
 		expect(first.closed).toBe(true);
-		expect(firstAccount.closed).toBe(true);
-		expect(EventSourceStub.instances).toHaveLength(2);
+		expect(EventSourceStub.instances).toHaveLength(1);
 		expect(getEventsConnectionState()).toBe("disconnected");
 	});
 
@@ -520,6 +756,80 @@ describe("createEventTransport", () => {
 		}
 	});
 
+	it("refreshes the session's reviews on review-surface and reviewer-config CDC", () => {
+		vi.useFakeTimers();
+		try {
+			const surfaceClient = fakeQueryClient();
+			const disconnectSurface = createEventTransport(surfaceClient).connect();
+			cdcSources().at(-1)!.emit(
+				"session_updated",
+				JSON.stringify({
+					seq: 8,
+					projectId: "proj-1",
+					sessionId: "worker-1",
+					type: "session_updated",
+					payload: {
+						id: "worker-1",
+						sessionId: "worker-1",
+						reviewId: "review-1",
+						reviewSurface: true,
+						harness: "codex",
+						reviewerHandleId: "",
+						reviewerActivityState: "idle",
+						interfaceMode: "tui",
+						isArchived: false,
+					},
+					createdAt: "2026-12-20T21:55:00Z",
+				}),
+			);
+			vi.advanceTimersByTime(200);
+			expect(surfaceClient.invalidateQueries).toHaveBeenCalledWith({
+				queryKey: ["session-reviews", "worker-1"],
+			}, { cancelRefetch: false });
+			expect(surfaceClient.invalidateQueries).toHaveBeenCalledWith({
+				queryKey: ["reviewer-conversation", "review-1"],
+			}, { cancelRefetch: false });
+			expect(surfaceClient.invalidateQueries).not.toHaveBeenCalledWith({
+				queryKey: ["workspaces"],
+			}, { cancelRefetch: false });
+			expect(surfaceClient.invalidateQueries).not.toHaveBeenCalledWith({
+				queryKey: ["conversation", "worker-1"],
+			}, { cancelRefetch: false });
+			disconnectSurface();
+
+			const configClient = fakeQueryClient();
+			const disconnectConfig = createEventTransport(configClient).connect();
+			cdcSources().at(-1)!.emit(
+				"session_updated",
+				JSON.stringify({
+					seq: 9,
+					projectId: "proj-1",
+					sessionId: "worker-1",
+					type: "session_updated",
+					payload: {
+						id: "worker-1",
+						activity: "idle",
+						isTerminated: false,
+						autoReviewEnabled: true,
+						reviewerHarness: "claude-code",
+						reviewerConfigChanged: true,
+					},
+					createdAt: "2026-12-20T21:55:01Z",
+				}),
+			);
+			vi.advanceTimersByTime(200);
+			expect(configClient.invalidateQueries).toHaveBeenCalledWith({
+				queryKey: ["session-reviews", "worker-1"],
+			}, { cancelRefetch: false });
+			expect(configClient.invalidateQueries).toHaveBeenCalledWith({
+				queryKey: ["workspaces"],
+			}, { cancelRefetch: false });
+			disconnectConfig();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("invalidates editor-handoff readiness for a durable session update", () => {
 		vi.useFakeTimers();
 		try {
@@ -634,6 +944,50 @@ describe("createEventTransport", () => {
 		}
 	});
 
+	it("refreshes spent switch readiness on session-row CDC without resuming unbounded polling", async () => {
+		vi.useFakeTimers();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+		const queryKey = ["session-interface-transition", "slow-setup"] as const;
+		const waiting = { supported: false, targetMode: "chat", reasonCode: "NATIVE_SESSION_MISSING" };
+		const queryFn = vi.fn().mockResolvedValue(waiting);
+		const observer = new QueryObserver(queryClient, {
+			queryKey, queryFn, refetchInterval: interfaceTransitionRefetchInterval,
+		});
+		const unsubscribe = observer.subscribe(() => {});
+		const disconnect = createEventTransport(queryClient).connect();
+		try {
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(queryFn).toHaveBeenCalledTimes(11);
+			const emit = (payload: object) => cdcSources()[0].emit("session_updated", JSON.stringify({
+				type: "session_updated", sessionId: "slow-setup", payload,
+			}));
+			// Usage bookkeeping cannot reopen the spent readiness window.
+			emit({ id: "slow-setup" });
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(queryFn).toHaveBeenCalledTimes(11);
+			// A row update can still precede the native hook. It rechecks once,
+			// but the unchanged reason does not replenish the polling budget.
+			emit({ id: "slow-setup", activity: "active", provisionState: "ready" });
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(queryFn).toHaveBeenCalledTimes(12);
+			expect(queryClient.getQueryData(queryKey)).toEqual(waiting);
+			// Native identity changes emit the same row payload, even if activity
+			// did not change. That event must clear the stale disabled switch.
+			queryFn.mockResolvedValue({ supported: true, targetMode: "chat" });
+			emit({ id: "slow-setup", activity: "active", provisionState: "ready" });
+			await vi.advanceTimersByTimeAsync(200);
+			expect(queryClient.getQueryData(queryKey)).toEqual({ supported: true, targetMode: "chat" });
+			expect(queryFn).toHaveBeenCalledTimes(13);
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(queryFn).toHaveBeenCalledTimes(13);
+		} finally {
+			unsubscribe();
+			disconnect();
+			queryClient.clear();
+			vi.useRealTimers();
+		}
+	});
+
 	it("invalidates the named interface transition status for transition CDC", () => {
 		vi.useFakeTimers();
 		try {
@@ -664,59 +1018,12 @@ describe("createEventTransport", () => {
 		}
 	});
 
-	it("normalizes account stream snapshots without invalidating workspaces", () => {
-		let cached: unknown;
-		const queryClient = {
-			invalidateQueries: vi.fn(),
-			setQueryData: vi.fn((_key: readonly string[], update: unknown) => {
-				cached = typeof update === "function" ? update(undefined) : update;
-			}),
-		} as unknown as Parameters<typeof createEventTransport>[0];
-		createEventTransport(queryClient).connect();
-
-		accountSources()[0].emit("codex_account", JSON.stringify({
-			activeAccountId: "account-1",
-			accountRevision: 2,
-			accounts: [{ id: "account-1", active: true }],
-			capabilities: {},
-			deviceReconciliation: {
-				status: "verified",
-				activeAccountVerified: true,
-				reasonCode: "verified",
-				retryable: false,
-			},
-		}));
-
-		expect(cached).toMatchObject({ activeAccountId: "account-1", accountRevision: 2 });
-		expect(cached).toMatchObject({ accounts: [{ id: "account-1", active: true }] });
-		expect(queryClient.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["workspaces"] }, { cancelRefetch: false });
-	});
-
-	it("keeps account stream open and CDC invalidation within their own cache domains", () => {
-		vi.useFakeTimers();
-		try {
-			const queryClient = fakeQueryClient();
-			createEventTransport(queryClient).connect();
-			accountSources()[0].onopen?.();
-			expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["codex-accounts"] });
-			expect(queryClient.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["workspaces"] }, { cancelRefetch: false });
-
-			vi.mocked(queryClient.invalidateQueries).mockClear();
-			cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "session-1", payload: {} }));
-			vi.advanceTimersByTime(200);
-			expect(queryClient.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["codex-accounts"] });
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
 	it("tears down the source and the daemon listener on disconnect", () => {
 		const disconnect = createEventTransport(fakeQueryClient()).connect();
 
 		disconnect();
 
 		expect(cdcSources()[0].closed).toBe(true);
-		expect(accountSources()[0].closed).toBe(true);
 		expect(removeStatusMock).toHaveBeenCalledTimes(1);
 	});
 
@@ -786,7 +1093,7 @@ describe("createEventTransport", () => {
 			expect(cdcSources()).toHaveLength(1);
 			vi.advanceTimersByTime(5_000);
 			expect(cdcSources()).toHaveLength(2);
-			expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest");
+			expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&deltas=1");
 		} finally {
 			vi.useRealTimers();
 			vi.unstubAllGlobals();
@@ -804,11 +1111,11 @@ describe("createEventTransport", () => {
 			// An older daemon answers 400, so the stream closes without ever opening.
 			source.readyState = 2;
 			source.onerror?.();
-			expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:3001/api/v1/events?after=latest", expect.anything());
+			expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:3001/api/v1/events?after=latest&deltas=1", expect.anything());
 
 			await vi.advanceTimersByTimeAsync(5_000);
 			const latest = EventSourceStub.instances.filter((s) => s.url.includes("/api/v1/events")).at(-1);
-			expect(latest?.url).toBe("http://127.0.0.1:3001/api/v1/events");
+			expect(latest?.url).toBe("http://127.0.0.1:3001/api/v1/events?deltas=1");
 		} finally {
 			vi.useRealTimers();
 			vi.unstubAllGlobals();
@@ -837,16 +1144,21 @@ describe("createEventTransport", () => {
 		expect(subscribeApiBaseUrlMock).toHaveBeenCalledTimes(1);
 		const onBaseUrlChange = subscribeApiBaseUrlMock.mock.calls[0][0] as () => void;
 		const first = cdcSources()[0];
-		const firstAccount = accountSources()[0];
+		first.readyState = 1;
+		first.onopen?.();
+		expect(getEventsConnectionState()).toBe("connected");
 
 		getApiBaseUrlMock.mockReturnValue("http://127.0.0.1:4555");
 		onBaseUrlChange();
 
 		expect(first.closed).toBe(true);
-		expect(firstAccount.closed).toBe(true);
 		expect(cdcSources()).toHaveLength(2);
-		expect(accountSources()).toHaveLength(2);
-		expect(cdcSources()[1].url).toBe("http://127.0.0.1:4555/api/v1/events?after=latest");
+		expect(cdcSources()[1].url).toBe("http://127.0.0.1:4555/api/v1/events?after=latest&deltas=1");
+		expect(getEventsConnectionState()).toBe("idle");
+
+		cdcSources()[1].readyState = 1;
+		cdcSources()[1].onopen?.();
+		expect(getEventsConnectionState()).toBe("connected");
 	});
 
 	it("resets the connection state and unsubscribes on disconnect", () => {
@@ -863,6 +1175,32 @@ describe("createEventTransport", () => {
 	});
 });
 
+
+describe("turn settings changed elsewhere", () => {
+	it("reads the open chat's agent options again, and only when flagged", async () => {
+		const client = fakeQueryClient();
+		const disconnect = createEventTransport(client).connect();
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1" } }));
+		await Promise.resolve();
+		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false });
+		vi.mocked(client.invalidateQueries).mockClear();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1", turnSettings: true } }));
+		await vi.waitFor(() => expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false }));
+		disconnect();
+	});
+
+	it("reads nothing while a pick of the chat's options is being saved", async () => {
+		const client = fakeQueryClient();
+		vi.mocked(client.isMutating).mockImplementation((filters) => (JSON.stringify(filters?.mutationKey) === JSON.stringify(["conversation-config-options", "chat-1", "write"]) ? 1 : 0));
+		const disconnect = createEventTransport(client).connect();
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1", turnSettings: true } }));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(client.invalidateQueries).toHaveBeenCalled();
+		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false });
+		disconnect();
+	});
+});
 
 describe("bounded live refresh", () => {
 	const emit = (sessionId = "chat-1") => cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId, payload: { conversationId: "conv-1" } }));
@@ -1010,6 +1348,12 @@ describe("id-only session updates", () => {
 		vi.useFakeTimers();
 		const client = fakeQueryClient();
 		const disconnect = createEventTransport(client).connect();
+		const taskRefreshes = () => vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["background-tasks"]').length;
+		const initialTasks = taskRefreshes();
+		cdcSources()[0].emit("background_tasks_changed", JSON.stringify("busy"));
+		await vi.advanceTimersByTimeAsync(150);
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["background-tasks", "busy"] }, { cancelRefetch: false });
+		expect(taskRefreshes()).toBe(initialTasks);
 		idOnly("busy");
 		await vi.advanceTimersByTimeAsync(1_000);
 		idOnly("busy");
@@ -1025,12 +1369,31 @@ describe("id-only session updates", () => {
 		sessionRow("a", "active");
 		await vi.advanceTimersByTimeAsync(150);
 		expect(workspaceRefreshes(client)).toBe(3);
+		expect(taskRefreshes()).toBe(initialTasks);
 		cdcSources()[0].emit("session_created", JSON.stringify({ sessionId: "new", type: "session_created", payload: { id: "new" } }));
 		await vi.advanceTimersByTimeAsync(150);
 		expect(workspaceRefreshes(client)).toBe(4);
+		expect(taskRefreshes()).toBe(initialTasks + 1);
 		// Those refreshes already covered the waiting id-only update.
 		await vi.advanceTimersByTimeAsync(6_000);
 		expect(workspaceRefreshes(client)).toBe(4);
+		disconnect();
+	});
+
+	it("reads tasks again on a session update only while they could not be read", async () => {
+		vi.useFakeTimers();
+		const client = fakeQueryClient();
+		let availability = "unavailable";
+		vi.mocked(client.getQueryData).mockImplementation((key) => JSON.stringify(key) === '["background-tasks","a"]' ? { availability } : undefined);
+		const disconnect = createEventTransport(client).connect();
+		const taskReads = () => vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["background-tasks","a"]').length;
+		sessionRow("a", "active");
+		await vi.advanceTimersByTimeAsync(150);
+		expect(taskReads()).toBe(1);
+		availability = "ready";
+		sessionRow("a", "idle");
+		await vi.advanceTimersByTimeAsync(150);
+		expect(taskReads()).toBe(1);
 		disconnect();
 	});
 
@@ -1200,4 +1563,392 @@ it("refreshes again when a root catch-up joins an older targeted conversation fe
 		client.clear();
 		vi.useRealTimers();
 	}
+});
+
+describe("local chat tail refresh", () => {
+	const wire = (extra: Record<string, unknown>) => ({
+		data: { conversationId: "c1", sessionId: "local-chat", mode: "chat", controller: "busy", latestSequence: 4, activeBranchId: "b1", turns: [], messages: [], activities: [], ...extra },
+	});
+	const wireTurn = (id: string, state: string) => ({ id, state, requestedAt: `2026-11-03T00:00:0${id.slice(-1)}Z` });
+	const wireMessage = (id: string, turnId: string, sequence: number, text = id) => ({ kind: "message", id, turnId, sequence, revision: 1, role: "user", origin: "human", text, createdAt: "" });
+	// t1 settled at 1-2, so the floor is 2; t2 is still running at 3-4.
+	const wholePage = wire({ oldestSequence: 1, turns: [wireTurn("t1", "completed"), wireTurn("t2", "running")], messages: [wireMessage("m1", "t1", 1), wireMessage("r1", "t1", 2), wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "partial")] });
+	const emit = () => cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "local-chat", payload: { conversationId: "c1" } }));
+	const queries = () => remoteGetMock.mock.calls.map((call) => call[1].params.query);
+
+	it("catches up after an older-page read that overlapped a merged tail lands", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		// t0 is on the older page at 1-2; the live page holds t1 (settled, 3-4) and t2 (running, 5-6), so its floor is 4.
+		let liveText = "partial";
+		const livePage = () => wire({
+			latestSequence: 6, oldestSequence: 3, hasMoreBefore: true,
+			turns: [wireTurn("t1", "completed"), wireTurn("t2", "running")],
+			messages: [wireMessage("m1", "t1", 3), wireMessage("r1", "t1", 4), wireMessage("m2", "t2", 5), wireMessage("r2", "t2", 6, liveText)],
+		});
+		const olderPage = wire({ latestSequence: 2, oldestSequence: 1, turns: [wireTurn("t0", "completed")], messages: [wireMessage("m0", "t0", 1), wireMessage("r0", "t0", 2)] });
+		let finishTail: ((value: unknown) => void) | undefined;
+		let finishOlder: ((value: unknown) => void) | undefined;
+		let olderReads = 0;
+		let fullReads = 0;
+		remoteGetMock.mockReset().mockImplementation((_path: string, init: { params: { query: { afterSequence?: number; beforeSequence?: number } } }) => {
+			const { afterSequence, beforeSequence } = init.params.query;
+			if (afterSequence) return new Promise((resolve) => { finishTail = resolve; });
+			if (beforeSequence) {
+				// The first older read is the user's scroll, held open past the tail.
+				olderReads++;
+				return olderReads === 1 ? new Promise((resolve) => { finishOlder = resolve; }) : Promise.resolve(olderPage);
+			}
+			fullReads++;
+			return Promise.resolve(livePage());
+		});
+		const observer = new InfiniteQueryObserver(client, conversationQueryOptions("local-chat"));
+		const unsubscribe = observer.subscribe(() => undefined);
+		const disconnect = createEventTransport(client).connect();
+		const data = () => client.getQueryData<{ pages: Array<{ items: Array<{ id: string; text?: string }> }> }>(["conversation", "local-chat"]);
+		const text = (id: string) => data()?.pages[0].items.find((item) => item.id === id)?.text;
+		try {
+			await vi.waitFor(() => expect(text("r2")).toBe("partial"));
+			emit();
+			await vi.waitFor(() => expect(finishTail).toBeDefined());
+			void observer.fetchNextPage();
+			await vi.waitFor(() => expect(finishOlder).toBeDefined());
+
+			// The tail lands first and merges.
+			liveText = "partial and more";
+			finishTail!(wire({ afterSequence: 4, latestSequence: 6, oldestSequence: 5, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 5), wireMessage("r2", "t2", 6, "partial and more")] }));
+			await vi.waitFor(() => expect(text("r2")).toBe("partial and more"));
+			const readsBeforeOlder = fullReads;
+
+			// The older page lands last and writes back the live page it captured; a catch-up reads the chat again.
+			finishOlder!(olderPage);
+			await vi.waitFor(() => {
+				expect(data()?.pages).toHaveLength(2);
+				expect(text("r2")).toBe("partial and more");
+				expect(fullReads).toBeGreaterThan(readsBeforeOlder);
+			});
+		} finally {
+			disconnect();
+			unsubscribe();
+			client.clear();
+		}
+	});
+
+	it("reads only an open chat's tail and refetches the whole chat only when the tail cannot be merged", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		remoteGetMock.mockReset().mockResolvedValueOnce(wholePage);
+		const observer = new InfiniteQueryObserver(client, conversationQueryOptions("local-chat"));
+		const unsubscribe = observer.subscribe(() => undefined);
+		const disconnect = createEventTransport(client).connect();
+		const text = (id: string) => client.getQueryData<{ pages: Array<{ items: Array<{ id: string; text?: string }> }> }>(["conversation", "local-chat"])
+			?.pages[0].items.find((item) => item.id === id)?.text;
+		try {
+			await vi.waitFor(() => expect(text("r2")).toBe("partial"));
+
+			remoteGetMock.mockResolvedValueOnce(wire({ afterSequence: 2, oldestSequence: 3, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "partial and more")] }));
+			emit();
+			await vi.waitFor(() => expect(text("r2")).toBe("partial and more"));
+			expect(queries()).toEqual([{ beforeSequence: undefined, limit: 30, outputLimit: 512 }, { afterSequence: 2, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "2-52c58bb33ed4f4d7" }]);
+
+			// The turn settles: the tail merges in one delta read without refetching the whole chat.
+			remoteGetMock.mockResolvedValueOnce(wire({ afterSequence: 2, oldestSequence: 3, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "done")] }));
+			emit();
+			await vi.waitFor(() => expect(text("r2")).toBe("done"));
+			expect(queries().slice(2)).toEqual([{ afterSequence: 2, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "2-52c58bb33ed4f4d7" }]);
+
+			// A tail that cannot be merged (missing rows before it) falls back to reading the whole chat.
+			remoteGetMock
+				.mockResolvedValueOnce(wire({ afterSequence: 2, oldestSequence: 3, hasMoreBefore: true, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "overflow")] }))
+				.mockResolvedValueOnce(wire({ oldestSequence: 1, turns: [wireTurn("t1", "completed"), wireTurn("t2", "completed")], messages: [wireMessage("m1", "t1", 1), wireMessage("r1", "t1", 2), wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "overflow")] }));
+			emit();
+			await vi.waitFor(() => expect(text("r2")).toBe("overflow"));
+			expect(queries().slice(3)).toEqual([{ afterSequence: 2, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "2-52c58bb33ed4f4d7" }, { beforeSequence: undefined, limit: 30, outputLimit: 512 }]);
+		} finally {
+			disconnect();
+			unsubscribe();
+			client.clear();
+		}
+	});
+});
+
+describe("board PR summaries and kept artifacts", () => {
+	const scmCalls = (client: ReturnType<typeof fakeQueryClient>) =>
+		vi.mocked(client.invalidateQueries).mock.calls
+			.map(([filters]) => JSON.stringify(filters?.queryKey))
+			.filter((key) => key?.startsWith('["session-scm-summary"'));
+	const keptCalls = (client: ReturnType<typeof fakeQueryClient>) =>
+		vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["kept-artifacts"]').length;
+	const emitLocal = (type: string, event: Record<string, unknown>) =>
+		cdcSources()[0].emit(type, JSON.stringify({ seq: 1, type, createdAt: "2026-11-29T00:00:00Z", ...event }));
+
+	// A PR check on one session used to refetch every board card's PR summary.
+	it("refreshes only the PR summary of the session a PR event names", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("pr_check_recorded", { projectId: "proj-1", sessionId: "worker-1", payload: { pr: "https://github.com/o/r/pull/1", name: "ci", status: "in_progress" } });
+			vi.advanceTimersByTime(200);
+			expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspaces"] }, { cancelRefetch: false });
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]']);
+			expect(keptCalls(client)).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes both sessions when a PR moves from one to another", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("pr_session_changed", { projectId: "proj-1", sessionId: "worker-2", payload: { url: "https://github.com/o/r/pull/1", fromSession: "worker-1", toSession: "worker-2" } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client).sort()).toEqual(['["session-scm-summary","local","worker-1"]', '["session-scm-summary","local","worker-2"]']);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still refreshes every PR summary and what is kept for an event that names no session", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("pr_updated", { projectId: "proj-1", payload: { url: "https://github.com/o/r/pull/1" } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary"]']);
+			expect(keptCalls(client)).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still refreshes every PR summary and what is kept when the stream reopens", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			cdcSources()[0].onopen?.();
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary"]']);
+			expect(keptCalls(client)).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes only the named summary on the workspace schedule for id-only PR reports", async () => {
+		vi.useFakeTimers();
+		const client = fakeQueryClient();
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const update = (id: string) => emitLocal("session_updated", { projectId: "proj-1", sessionId: id, payload: { id } });
+			update("worker-1");
+			await vi.advanceTimersByTimeAsync(200);
+			update("worker-2");
+			await vi.advanceTimersByTimeAsync(200);
+			update("worker-2");
+			await vi.advanceTimersByTimeAsync(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]']);
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]', '["session-scm-summary","local","worker-2"]']);
+			expect(keptCalls(client)).toBe(0);
+		} finally {
+			disconnect();
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes the PR summary of the session that reported a PR", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("session_updated", { projectId: "proj-1", sessionId: "worker-1", payload: { id: "worker-1", reportedPR: "https://github.com/o/r/pull/5" } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]']);
+			expect(keptCalls(client)).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes what is kept when a session leaves the list or a project leaves or returns, and PR summaries when a project leaves", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const kept = () => invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["kept-artifacts"]').length;
+		const allSummaries = () => invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["session-scm-summary"]').length;
+		const list = (projects: Array<[string, string[]]>) => projects.map(([id, sessions]) => ({ id, name: id, sessions: sessions.map((sessionId) => ({ id: sessionId })) }));
+		// A key gets one refresh in flight and one queued catch-up; let each settle.
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+		client.setQueryData(["workspaces"], list([["p1", ["a", "b"]], ["p2", ["c"]]]));
+		const disconnect = createEventTransport(client).connect();
+		try {
+			client.setQueryData(["workspaces"], list([["p1", ["a", "b", "d"]], ["p2", ["c"]]]));
+			await settle();
+			expect(kept()).toBe(0);
+			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]], ["p2", ["c"]]]));
+			await settle();
+			expect(kept()).toBe(1);
+			expect(allSummaries()).toBe(0);
+			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]]]));
+			await settle();
+			expect(kept()).toBe(2);
+			expect(allSummaries()).toBe(1);
+			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]], ["p2", ["c"]]]));
+			await settle();
+			expect(kept()).toBe(3);
+			expect(allSummaries()).toBe(1);
+		} finally {
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it("patches active conversation cache at 0ms on chat_delta and decouples conversation flush from global lastFlushAt", () => {
+		vi.useFakeTimers();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const key = ["conversation", "chat-1"] as const;
+		client.setQueryData(key, {
+			pages: [{
+				conversationId: "conv-1",
+				sessionId: "chat-1",
+				harness: "claude-code",
+				mode: "chat",
+				controller: { state: "busy" },
+				turns: [{ id: "t1", state: "running", requestedAt: "2026-12-18T12:00:00Z" }],
+				items: [{ kind: "message", id: "u1", turnId: "t1", sequence: 1, revision: 0, role: "user", origin: "human", text: "hi", streaming: false, createdAt: "2026-12-18T12:00:00Z" }],
+				latestSequence: 1,
+				oldestSequence: 1,
+				hasMoreBefore: false,
+				settings: {},
+				activeBranchId: "b1",
+				nativeForkAvailableAfterSequence: 0,
+			}],
+			pageParams: [undefined],
+		});
+		const observer = new InfiniteQueryObserver(client, {
+			queryKey: key,
+			queryFn: async () => ({}),
+			initialPageParam: undefined as number | undefined,
+			getNextPageParam: () => undefined,
+			staleTime: Infinity,
+			refetchOnMount: false,
+		});
+		const unsub = observer.subscribe(() => {});
+		const disconnect = createEventTransport(client).connect();
+		try {
+			emitLocal("session_created", { sessionId: "chat-1", payload: { id: "chat-1" } });
+			vi.advanceTimersByTime(10);
+			cdcSources()[0].emit("chat_delta", JSON.stringify({
+				sessionId: "chat-1",
+				conversationId: "conv-1",
+				branchId: "b1",
+				turnId: "t1",
+				messageId: "a1",
+				sequence: 2,
+				revision: 0,
+				delta: "Hello",
+				streaming: true,
+				createdAt: "2026-12-18T12:00:01Z",
+			}));
+			const pageAfterDelta = (client.getQueryData(key) as { pages: Array<{ items: Array<{ id: string; text?: string; revision: number }> }> }).pages[0];
+			expect(pageAfterDelta.items.at(-1)).toMatchObject({ id: "a1", text: "Hello", revision: 0 });
+
+			invalidate.mockClear();
+			emitLocal("session_updated", { sessionId: "chat-2", payload: { conversationId: "conv-2" } });
+			expect(invalidate).toHaveBeenCalledWith({ queryKey: ["conversation", "chat-2"] }, { cancelRefetch: false });
+		} finally {
+			unsub();
+			disconnect();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
+
+	it("catches a closed orchestrator chat up as its events land, so it reopens current", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const key = ["conversation", "orch-chat"] as const;
+		client.setQueryData(["workspaces"], [{ id: "ao", name: "ao", sessions: [{ id: "orch-chat", kind: "orchestrator", mode: "chat" }] }]);
+		client.setQueryData(key, {
+			pages: [{
+				conversationId: "conv-orch",
+				sessionId: "orch-chat",
+				harness: "claude-code",
+				mode: "chat",
+				controller: { state: "idle" },
+				turns: [],
+				items: [],
+				latestSequence: 1,
+				oldestSequence: 1,
+				hasMoreBefore: false,
+				settings: {},
+				activeBranchId: "b1",
+				nativeForkAvailableAfterSequence: 0,
+			}],
+			pageParams: [undefined],
+		});
+		remoteGetMock.mockResolvedValue({ data: {
+			conversationId: "conv-orch", sessionId: "orch-chat", mode: "chat", controller: "idle",
+			latestSequence: 3, messages: [], activities: [],
+		} });
+		const disconnect = createEventTransport(client).connect();
+		try {
+			emitLocal("session_updated", { sessionId: "orch-chat", payload: { conversationId: "conv-orch" } });
+			await vi.advanceTimersByTimeAsync(200);
+			expect(remoteGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", expect.objectContaining({ params: expect.objectContaining({ path: { sessionId: "orch-chat" } }) }));
+			expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+			expect((client.getQueryData(key) as { pages: Array<{ latestSequence: number }> }).pages[0].latestSequence).toBe(3);
+		} finally {
+			disconnect();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
+
+	it("marks a closed cached conversation stale once instead of repeatedly invalidating on bursts", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const key = ["conversation", "bg-chat"] as const;
+		client.setQueryData(key, {
+			pages: [{
+				conversationId: "conv-bg",
+				sessionId: "bg-chat",
+				harness: "claude-code",
+				mode: "chat",
+				controller: { state: "busy" },
+				turns: [],
+				items: [],
+				latestSequence: 1,
+				oldestSequence: 1,
+				hasMoreBefore: false,
+				settings: {},
+				activeBranchId: "b1",
+				nativeForkAvailableAfterSequence: 0,
+			}],
+			pageParams: [undefined],
+		});
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const emitBg = () => emitLocal("session_updated", { sessionId: "bg-chat", payload: { conversationId: "conv-bg" } });
+			emitBg();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(invalidate).toHaveBeenCalledTimes(1);
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+
+			for (let i = 0; i < 6; i += 1) {
+				emitBg();
+				await vi.advanceTimersByTimeAsync(200);
+			}
+			expect(invalidate).toHaveBeenCalledTimes(1);
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+		} finally {
+			disconnect();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
 });

@@ -10,6 +10,7 @@ import type { TLSSocket } from "node:tls";
 import { WebSocket, WebSocketServer } from "ws";
 import { agentBrowserRunning, agentViewerUrl, HOP_BY_HOP_HEADERS, listenOnStablePort } from "./agent-viewer";
 import { getCloudAccessToken } from "./cloud-auth";
+import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 import { previewCertificate } from "./preview-certificate";
 
@@ -24,8 +25,8 @@ import { previewCertificate } from "./preview-certificate";
 // The agent browser can drive the person's logged-in pages: a socket or an
 // upload is taken only from the viewer's own origin.
 export type CloudAgentProxy = {
-	/** The session's agent browser for its agent tab; "" when the sandbox has none. */
-	agentBrowserUrl: (baseUrl: unknown, orgId: unknown, sessionId: unknown) => Promise<string>;
+	/** The session's agent browser for its agent tab; "" when the sandbox has none. With startBrowser, also one the agent has not used yet, and "forbidden" when the person may only view the session. */
+	agentBrowserUrl: (baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser?: unknown) => Promise<string>;
 	/** Whether a URL is one of the agent-browser viewers this proxy serves now. */
 	isAgentBrowserUrl: (url: string) => boolean;
 	close: () => Promise<void>;
@@ -77,7 +78,11 @@ export function retryAfterMs(header: string | null): number {
 	return Math.min(Math.max(seconds, 5), 300) * 1_000;
 }
 
-export function createCloudAgentProxy(getDataDir: () => string): CloudAgentProxy {
+/**
+ * controlPlaneUrl, when given, is the configured control plane: the bearer
+ * goes only there, and a session named on any other gets no agent browser.
+ */
+export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?: ControlPlaneUrlResolver): CloudAgentProxy {
 	const bearer = async (): Promise<string | null> => (await getCloudAccessToken(getDataDir()).catch(() => null)) || null;
 	let secret: Promise<Buffer> | undefined;
 	const loadKey = (): Promise<Buffer> =>
@@ -130,7 +135,7 @@ export function createCloudAgentProxy(getDataDir: () => string): CloudAgentProxy
 			});
 			const token = await bearer();
 			if (left) return;
-			if (!token) return answer(res, 401, "no AO Cloud session");
+			if (!token) return answer(res, 401, "no Orchestrator Cloud session");
 			const headers: OutgoingHttpHeaders = {};
 			for (const [name, value] of Object.entries(req.headers)) {
 				// HTTP/2 pseudo-headers (":authority", ":path") are not forwardable headers.
@@ -142,7 +147,7 @@ export function createCloudAgentProxy(getDataDir: () => string): CloudAgentProxy
 				if (left) return;
 				warn(`control plane failed on ${req.method} ${found.tail.split("/", 1)[0]} (${error.message})`);
 				if (res.headersSent) res.destroy(error);
-				else answer(res, 502, "AO Cloud unreachable");
+				else answer(res, 502, "Orchestrator Cloud unreachable");
 			};
 			const url = cpUrl(found.target, found.tail, found.search);
 			proxied = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, { method: req.method, headers }, (upstream) => {
@@ -242,10 +247,14 @@ export function createCloudAgentProxy(getDataDir: () => string): CloudAgentProxy
 	};
 
 	return {
-		agentBrowserUrl: async (baseUrl, orgId, sessionId) => {
+		agentBrowserUrl: async (baseUrl, orgId, sessionId, startBrowser) => {
 			const base = parseCloudBaseUrl(baseUrl);
 			if (typeof orgId !== "string" || typeof sessionId !== "string" || !ID.test(orgId) || !ID.test(sessionId)) {
 				throw new Error("invalid cloud agent browser session");
+			}
+			if (controlPlaneUrl) {
+				const configured = await controlPlaneUrl();
+				if (!configured || !sameControlPlaneUrl(base.href, configured)) return "";
 			}
 			const target: Target = { base, orgId, sessionId };
 			// Only a sandbox whose agent browser runs has an agent tab: the CP answers
@@ -256,7 +265,7 @@ export function createCloudAgentProxy(getDataDir: () => string): CloudAgentProxy
 			const now = Date.now();
 			// Forget sessions whose wait is over, so closed ones do not pile up.
 			for (const [key, until] of notConnectedUntil) if (until <= now) notConnectedUntil.delete(key);
-			if (notConnectedUntil.has(sessionKey)) return "";
+			if (startBrowser !== true && notConnectedUntil.has(sessionKey)) return "";
 			const token = await bearer();
 			if (!token) return "";
 			const probe = await fetch(cpUrl(target, "stats"), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000) })
@@ -266,7 +275,12 @@ export function createCloudAgentProxy(getDataDir: () => string): CloudAgentProxy
 			} else {
 				notConnectedUntil.delete(sessionKey);
 			}
-			if (!(await agentBrowserRunning(probe))) return "";
+			if (startBrowser === true && probe?.status === 403) {
+				await probe.body?.cancel().catch(() => undefined);
+				return "forbidden";
+			}
+			if (startBrowser === true && probe?.ok) await probe.body?.cancel().catch(() => undefined);
+			else if (!(await agentBrowserRunning(probe))) return "";
 			const key = await loadKey();
 			const { port, hosts } = await running(key);
 			// Its own origin per session, unguessable without the secret.

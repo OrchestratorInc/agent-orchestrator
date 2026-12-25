@@ -6,13 +6,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -39,6 +42,8 @@ func conversationTestServer(t *testing.T, service *fakeConversationService) *htt
 type fakeConversationService struct {
 	switchRequest     domain.ProviderSwitchRequest
 	switchErr         error
+	switchResult      domain.ProviderSwitchResult
+	switchState       *domain.ProviderSwitchState
 	history           []domain.HandoffTurn
 	historyTotal      int
 	historyOffset     int
@@ -50,6 +55,7 @@ type fakeConversationService struct {
 	viewCalls         int
 	snapshot          chatsvc.Snapshot
 	sendErr           error
+	activateBranchErr error
 	sendCtxErr        error
 	switchCtxErr      error
 	skills            []ports.ChatSkill
@@ -60,6 +66,9 @@ type fakeConversationService struct {
 	setConfigValue    ports.ChatConfigOptionValue
 	mcpServers        []domain.ConversationMCPServer
 	reloadErr         error
+	signIn            chatsvc.MCPSignIn
+	signInErr         error
+	signInCalls       []string
 	sent              ports.ChatUserMessage
 	approvalRequestID string
 	approvalDecision  ports.ChatDecision
@@ -149,7 +158,7 @@ func (f *fakeConversationService) EditMessage(context.Context, domain.SessionID,
 }
 
 func (f *fakeConversationService) ActivateBranch(context.Context, domain.SessionID, string) (string, error) {
-	return "", nil
+	return "", f.activateBranchErr
 }
 
 func (f *fakeConversationService) Snapshot(context.Context, domain.SessionID) (chatsvc.Snapshot, error) {
@@ -234,8 +243,12 @@ func (f *fakeConversationService) Compact(context.Context, domain.SessionID) (po
 
 // History operations belong to a sibling slice; stubbed so this fake satisfies the
 // controller's interface without pretending to implement them.
-func (f *fakeConversationService) Rollback(context.Context, domain.SessionID, string) (int, error) {
+func (f *fakeConversationService) Rollback(context.Context, domain.SessionID, string, string) (int, error) {
 	return 0, nil
+}
+
+func (f *fakeConversationService) RollbackPreview(context.Context, domain.SessionID, string) (chatsvc.RollbackPreview, error) {
+	return chatsvc.RollbackPreview{}, nil
 }
 
 func (f *fakeConversationService) RetryTurn(context.Context, domain.SessionID, string) (domain.ConversationTurn, error) {
@@ -253,19 +266,34 @@ func (f *fakeConversationService) ReloadMCPServers(
 	return f.mcpServers, f.reloadErr
 }
 
-func (f *fakeConversationService) SwitchProvider(ctx context.Context, _ domain.SessionID, request domain.ProviderSwitchRequest) error {
+func (f *fakeConversationService) SignInMCPServer(_ context.Context, _ domain.SessionID, name string) (chatsvc.MCPSignIn, error) {
+	f.signInCalls = append(f.signInCalls, "start "+name)
+	return f.signIn, f.signInErr
+}
+
+func (f *fakeConversationService) SetMCPServerEnabled(_ context.Context, _ domain.SessionID, name string, enabled bool) error {
+	f.signInCalls = append(f.signInCalls, "enabled "+name+" "+strconv.FormatBool(enabled))
+	return f.signInErr
+}
+
+func (f *fakeConversationService) FinishMCPSignIn(_ context.Context, _ domain.SessionID, name, address string) error {
+	f.signInCalls = append(f.signInCalls, "finish "+name+" "+address)
+	return f.signInErr
+}
+
+func (f *fakeConversationService) SwitchProviderReport(ctx context.Context, _ domain.SessionID, request domain.ProviderSwitchRequest) (domain.ProviderSwitchResult, error) {
 	f.switchRequest = request
 	f.switchCtxErr = ctx.Err()
-	return f.switchErr
+	return f.switchResult, f.switchErr
 }
 
 // SwitchProviderAndSend is the service's: a retry after the switch went through finds the target active.
-func (f *fakeConversationService) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, message ports.ChatUserMessage) (domain.ConversationTurn, bool, error) {
-	if err := f.SwitchProvider(ctx, id, request); err != nil && !errors.Is(err, domain.ErrProviderAlreadyActive) {
-		return domain.ConversationTurn{}, false, err
+func (f *fakeConversationService) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, message ports.ChatUserMessage) (chatsvc.ProviderSwitchSendResult, error) {
+	if _, err := f.SwitchProviderReport(ctx, id, request); err != nil && !errors.Is(err, domain.ErrProviderAlreadyActive) {
+		return chatsvc.ProviderSwitchSendResult{}, err
 	}
 	turn, err := f.Send(ctx, id, message)
-	return turn, true, err
+	return chatsvc.ProviderSwitchSendResult{Turn: turn, Switched: true, State: f.switchState}, err
 }
 
 func (f *fakeConversationService) SessionHistory(_ context.Context, _ domain.SessionID, offset, limit int) ([]domain.HandoffTurn, int, error) {
@@ -281,6 +309,11 @@ func (f *fakeConversationService) Skills(context.Context, domain.SessionID) ([]p
 // way a client sees it.
 func conversationSnapshotBody(t *testing.T, snapshot chatsvc.Snapshot) map[string]any {
 	t.Helper()
+	return conversationSnapshotBodyQuery(t, snapshot, "")
+}
+
+func conversationSnapshotBodyQuery(t *testing.T, snapshot chatsvc.Snapshot, query string) map[string]any {
+	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
 		Sessions:      newFakeSessionService(),
@@ -288,7 +321,7 @@ func conversationSnapshotBody(t *testing.T, snapshot chatsvc.Snapshot) map[strin
 	}, httpd.ControlDeps{}))
 	t.Cleanup(srv.Close)
 
-	resp, err := http.Get(srv.URL + "/api/v1/sessions/p1-1/conversation")
+	resp, err := http.Get(srv.URL + "/api/v1/sessions/p1-1/conversation" + query)
 	if err != nil {
 		t.Fatalf("GET conversation: %v", err)
 	}
@@ -332,10 +365,16 @@ func TestConversationSnapshotCarriesHumanPromptFactWithoutPagedMessage(t *testin
 		SessionID:    domain.SessionID("p1-1"),
 		Turns: []domain.ConversationTurn{
 			{ID: "human", State: domain.TurnStateFailed, HasHumanPrompt: true, RequestedAt: now},
-			{ID: "automation", State: domain.TurnStateFailed, RequestedAt: now},
+			{ID: "automation", State: domain.TurnStateFailed, HasEventPrompt: true, RequestedAt: now},
 		},
 	})
 	turns := body["turns"].([]any)
+	if got := turns[1].(map[string]any)["hasEventPrompt"]; got != true {
+		t.Errorf("event prompt fact = %#v, want true despite absent paged messages", got)
+	}
+	if got := turns[0].(map[string]any)["hasEventPrompt"]; got != nil && got != false {
+		t.Errorf("human turn's event prompt fact = %#v, want absent or false", got)
+	}
 	if got := turns[0].(map[string]any)["hasHumanPrompt"]; got != true {
 		t.Errorf("human prompt fact = %#v, want true despite absent paged messages", got)
 	}
@@ -770,6 +809,49 @@ func TestSnapshotPrefersStreamedOutputOverAggregate(t *testing.T) {
 	}
 }
 
+// outputLimit keeps the head and tail of a long output on rune boundaries and
+// reports the full size; a short output is untouched.
+func TestSnapshotOutputLimitKeepsHeadAndTail(t *testing.T) {
+	long := "spawned session w-1\n" + strings.Repeat("é", 100) + "\nresult: ok\n"
+	body := conversationSnapshotBodyQuery(t, chatsvc.Snapshot{
+		SessionID: domain.SessionID("p1-1"),
+		Mode:      domain.SessionModeChat,
+		Activities: []domain.ConversationActivity{
+			{ID: "long", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, CommandOutput: long, CreatedAt: time.Now().UTC()},
+			{ID: "short", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, CommandOutput: "ok\n", CreatedAt: time.Now().UTC()},
+		},
+	}, "?outputLimit=64")
+	activities := body["activities"].([]any)
+	cut := activities[0].(map[string]any)["detail"].(map[string]any)
+	output, _ := cut["output"].(string)
+	if !utf8.ValidString(output) || !strings.HasPrefix(output, "spawned session w-1\n") || !strings.HasSuffix(output, "\nresult: ok\n") || !strings.Contains(output, "\n…\n") {
+		t.Fatalf("cut output = %q", output)
+	}
+	if len(output) > 64+len("\n…\n") || cut["outputBytes"] != float64(len(long)) {
+		t.Fatalf("cut output is %d bytes, outputBytes = %#v, want <= 64 and %d", len(output), cut["outputBytes"], len(long))
+	}
+	short := activities[1].(map[string]any)["detail"].(map[string]any)
+	if short["output"] != "ok\n" || short["outputBytes"] != nil {
+		t.Fatalf("short detail = %#v", short)
+	}
+
+	for _, bad := range []string{"?outputLimit=1", "?afterSequence=0"} {
+		log := slog.New(slog.NewTextHandler(io.Discard, nil))
+		srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
+			Sessions: newFakeSessionService(), Conversations: &fakeConversationService{},
+		}, httpd.ControlDeps{}))
+		resp, err := http.Get(srv.URL + "/api/v1/sessions/p1-1/conversation" + bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		srv.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s status = %d, want 400", bad, resp.StatusCode)
+		}
+	}
+}
+
 // With no streamed output at all the aggregate stands, labelled as such.
 func TestSnapshotKeepsAggregateWhenNoStreamArrived(t *testing.T) {
 	aggregate, err := json.Marshal(map[string]any{
@@ -903,6 +985,52 @@ func TestContinuationUnavailableIsAConflict(t *testing.T) {
 	}
 }
 
+func TestImportedWakeAuthRejectionIsADefinitiveSignInRefusal(t *testing.T) {
+	service := &fakeConversationService{sendErr: fmt.Errorf("%w: reload imported conversation: %w", ports.ErrChatResumeFailed, ports.ErrAgentAuthRequired)}
+	server := conversationTestServer(t, service)
+	body, status, _ := doRequest(t, server, http.MethodPost,
+		"/api/v1/sessions/p1-1/conversation/messages", `{"text":"hi"}`)
+	var response struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	mustJSON(t, body, &response)
+	if status != http.StatusConflict || response.Code != "CHAT_RESUME_FAILED" || !strings.Contains(response.Message, "not signed in") {
+		t.Fatalf("imported wake auth rejection: %d %s", status, body)
+	}
+}
+
+func TestRuntimeSettingUnsupportedSurfacesRestartHint(t *testing.T) {
+	service := &fakeConversationService{
+		sendErr: fmt.Errorf("%w: Muse ACP sandbox is fixed at process launch (default); restart Chat to run it in bypass-permissions", ports.ErrChatRuntimeSettingUnsupported),
+	}
+	server := conversationTestServer(t, service)
+	body, status, _ := doRequest(t, server, http.MethodPost,
+		"/api/v1/sessions/p1-1/conversation/messages", `{"text":"hi"}`)
+	var response struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	mustJSON(t, body, &response)
+	if status != http.StatusConflict || response.Code != "CHAT_RUNTIME_SETTING_UNSUPPORTED" || !strings.Contains(response.Message, "restart Chat") {
+		t.Fatalf("runtime setting refusal: %d %s", status, body)
+	}
+}
+
+func TestBranchResumeAuthRejectionIsAuthRequired(t *testing.T) {
+	service := &fakeConversationService{activateBranchErr: fmt.Errorf("resume conversation branch b1: %w", ports.ErrAgentAuthRequired)}
+	server := conversationTestServer(t, service)
+	body, status, _ := doRequest(t, server, http.MethodPost,
+		"/api/v1/sessions/p1-1/conversation/branches/b1/activate", ``)
+	var response struct {
+		Code string `json:"code"`
+	}
+	mustJSON(t, body, &response)
+	if status != http.StatusConflict || response.Code != "CHAT_AUTH_REQUIRED" {
+		t.Fatalf("branch resume auth rejection: %d %s", status, body)
+	}
+}
+
 func TestConversationFileAnnotationsRoundTripAndValidateOwnership(t *testing.T) {
 	service := &fakeConversationService{}
 	server := conversationTestServer(t, service)
@@ -935,5 +1063,83 @@ func TestConversationFileAnnotationsRoundTripAndValidateOwnership(t *testing.T) 
 	defer rejected.Body.Close()
 	if rejected.StatusCode != http.StatusBadRequest {
 		t.Fatalf("cross-session status %d", rejected.StatusCode)
+	}
+}
+
+func TestSnapshotLeavesOutSettledRowsTheClientHolds(t *testing.T) {
+	now := time.Now().UTC()
+	tail := func(settledRevision int64) chatsvc.Snapshot {
+		return chatsvc.Snapshot{
+			SessionID:     domain.SessionID("p1-1"),
+			Mode:          domain.SessionModeChat,
+			Conversation:  domain.ConversationRecord{ID: "c1", LatestSequence: 7},
+			AfterSequence: 3,
+			Turns:         []domain.ConversationTurn{{ID: "t2", State: domain.TurnStateRunning, RequestedAt: now}},
+			Messages: []domain.ConversationMessage{
+				{ID: "m2", TurnID: "t2", Sequence: 4, Revision: 1, Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "go", CreatedAt: now},
+				{ID: "r2", TurnID: "t2", Sequence: 7, Revision: 2, Role: domain.MessageRoleAssistant, Origin: domain.MessageOriginProvider, Text: "partial and more", Streaming: true, CreatedAt: now},
+			},
+			Activities: []domain.ConversationActivity{
+				{ID: "a2", TurnID: "t2", Sequence: 5, Revision: settledRevision, Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, CreatedAt: now},
+				{ID: "a3", TurnID: "t2", Sequence: 6, Revision: 2, Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, CreatedAt: now},
+			},
+		}
+	}
+	rowIDs := func(body map[string]any) []string {
+		var ids []string
+		for _, key := range []string{"messages", "activities"} {
+			for _, row := range body[key].([]any) {
+				ids = append(ids, row.(map[string]any)["id"].(string))
+			}
+		}
+		return ids
+	}
+	// Must equal the renderer test's SETTLED_DIGEST for the same m2 and a2.
+	const named = "?afterSequence=3&settledThrough=5&settledDigest=2-27987ef6afad2e29"
+
+	body := conversationSnapshotBodyQuery(t, tail(2), named)
+	if body["settledThrough"] != float64(5) {
+		t.Fatalf("settledThrough = %#v, want 5", body["settledThrough"])
+	}
+	if got := strings.Join(rowIDs(body), ","); got != "r2,a3" {
+		t.Fatalf("rows = %s, want only the rows after settledThrough", got)
+	}
+	if turns := body["turns"].([]any); len(turns) != 1 || turns[0].(map[string]any)["id"] != "t2" {
+		t.Fatalf("turns = %#v, want the running turn still reported", body["turns"])
+	}
+
+	for name, tc := range map[string]struct {
+		snapshot chatsvc.Snapshot
+		query    string
+	}{
+		"a settled row changed":     {tail(3), named},
+		"floor not applied":         {func() chatsvc.Snapshot { s := tail(2); s.AfterSequence = 0; return s }(), named},
+		"tail did not reach floor":  {func() chatsvc.Snapshot { s := tail(2); s.HasMoreBefore = true; return s }(), named},
+		"settled range is empty":    {tail(2), "?afterSequence=3&settledThrough=3&settledDigest=0-cbf29ce484222325"},
+		"no digest":                 {tail(2), "?afterSequence=3&settledThrough=5"},
+		"no settled rows named":     {tail(2), "?afterSequence=3"},
+		"other rows than the named": {tail(2), "?afterSequence=3&settledThrough=6&settledDigest=2-27987ef6afad2e29"},
+	} {
+		body := conversationSnapshotBodyQuery(t, tc.snapshot, tc.query)
+		if _, ok := body["settledThrough"]; ok {
+			t.Errorf("%s: settledThrough = %#v, want absent", name, body["settledThrough"])
+		}
+		if got := strings.Join(rowIDs(body), ","); got != "m2,r2,a2,a3" {
+			t.Errorf("%s: rows = %s, want every row", name, got)
+		}
+	}
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
+		Sessions: newFakeSessionService(), Conversations: &fakeConversationService{},
+	}, httpd.ControlDeps{}))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/api/v1/sessions/p1-1/conversation?afterSequence=3&settledThrough=0&settledDigest=x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("settledThrough=0 status = %d, want 400", resp.StatusCode)
 	}
 }

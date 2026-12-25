@@ -2,16 +2,20 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"sync"
+	"time"
 
 	scmgithub "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
 	scmmulti "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/multi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/prwatch"
 	scmobserve "github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
@@ -20,7 +24,7 @@ import (
 // and GitLab providers via a multi Provider dispatcher. Missing credentials
 // for one provider do not prevent the other from starting; the observer is
 // disabled only when no provider has usable credentials.
-func startSCMObserver(ctx context.Context, store *sqlite.Store, lcm *lifecycle.Manager, branchStates scmobserve.BranchStateReconciler, gitlabCfg config.GitLabConfig, reviewRefresher *scmReviewRefresher, logger *slog.Logger) <-chan struct{} {
+func startSCMObserver(ctx context.Context, store *sqlite.Store, lcm *lifecycle.Manager, branchStates scmobserve.BranchStateReconciler, gitlabCfg config.GitLabConfig, reviewRefresher *scmReviewRefresher, telemetry ports.EventSink, prWatch prWatchWiring, logger *slog.Logger) <-chan struct{} {
 	var named []scmmulti.NamedProvider
 
 	ghProvider, ghErr := newGitHubSCMProvider(logger)
@@ -42,9 +46,42 @@ func startSCMObserver(ctx context.Context, store *sqlite.Store, lcm *lifecycle.M
 		return closedDone()
 	}
 	provider := scmmulti.New(named...)
-	observer := scmobserve.New(provider, store, lcm, scmobserve.Config{Logger: logger, ScopedIdentityResolver: provider, BranchStates: branchStates})
+	var observer *scmobserve.Observer
+	var watcher *prwatch.Watcher
+	var afterPoll func()
+	if ghErr == nil && prWatch.allowed {
+		watcher = prwatch.New(prwatch.Deps{
+			Provider: ghProvider, Store: store, Enabled: prWatch.enabled, Matched: prWatch.matched, Logger: logger,
+			WorkersLimited: func() bool { return observer.RateLimited("github") },
+		})
+		afterPoll = watcher.AfterWorkerPoll
+	}
+	observer = scmobserve.New(provider, store, lcm, scmobserve.Config{StartDelay: 2 * time.Second, Logger: logger, ScopedIdentityResolver: provider, BranchStates: branchStates, Telemetry: telemetry, AfterPoll: afterPoll})
+	lcm.SetReviewThreadReader(observer)
 	reviewRefresher.Bind(observer)
-	return observer.Start(ctx)
+	if watcher == nil {
+		return observer.Start(ctx)
+	}
+	watchDone := watcher.Start(ctx)
+	prWatch.watching(watcher.Baseline)
+	pollDone := observer.Start(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-pollDone
+		<-watchDone
+	}()
+	return done
+}
+
+// prWatchWiring connects the watcher of orchestrators' PRs, which runs behind the observer.
+type prWatchWiring struct {
+	// allowed is false when AO_PR_WATCH=off.
+	allowed bool
+	enabled func(context.Context) bool
+	matched func()
+	// watching is told that watched PRs are looked at from now on.
+	watching func(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error))
 }
 
 func newGitHubSCMProvider(logger *slog.Logger) (*scmgithub.Provider, error) {
@@ -53,6 +90,18 @@ func newGitHubSCMProvider(logger *slog.Logger) (*scmgithub.Provider, error) {
 		&scmgithub.GHTokenSource{},
 	}
 	return scmgithub.NewProvider(scmgithub.ProviderOptions{Token: tokens, SkipTokenPreflight: true, Logger: logger})
+}
+
+// newGitHubRepoResolver returns the resolver that follows github.com repository
+// renames and transfers, sharing AO's GitHub auth. It returns a nil interface
+// (not a typed nil) when the provider cannot be built, so callers degrade to
+// exact origin matching.
+func newGitHubRepoResolver(logger *slog.Logger) ports.GitHubRepositoryResolver {
+	gh, err := newGitHubSCMProvider(logger)
+	if err != nil {
+		return nil
+	}
+	return scmgithub.NewRepoResolver(gh)
 }
 
 func newGitLabSCMProvider(gitlabCfg config.GitLabConfig, logger *slog.Logger) (*scmgitlab.Provider, error) {
@@ -118,16 +167,22 @@ func newMultiSCMMerger(gitlabCfg config.GitLabConfig, logger *slog.Logger) *scmm
 	return scmmulti.NewMerger(named...)
 }
 
-// scmReviewRefresher hands review-refresh requests to the SCM observer once it
+// scmRefreshTarget is what the running observer offers early-refresh callers.
+type scmRefreshTarget interface {
+	reviewsvc.ThreadRefresher
+	RequestSessionRefresh(sessionID domain.SessionID)
+}
+
+// scmReviewRefresher hands early-refresh requests to the SCM observer once it
 // is running. Before then, or without any SCM provider, a request is dropped
-// and the observer's regular poll picks the review up.
+// and the observer's regular poll picks the change up.
 type scmReviewRefresher struct {
 	mu     sync.RWMutex
-	target reviewsvc.ThreadRefresher
+	target scmRefreshTarget
 }
 
 // Bind attaches the running observer.
-func (r *scmReviewRefresher) Bind(target reviewsvc.ThreadRefresher) {
+func (r *scmReviewRefresher) Bind(target scmRefreshTarget) {
 	if r == nil {
 		return
 	}
@@ -146,6 +201,16 @@ func (r *scmReviewRefresher) RequestReviewRefresh(prURL string) {
 	r.mu.RUnlock()
 	if target != nil {
 		target.RequestReviewRefresh(prURL)
+	}
+}
+
+// RequestSessionRefresh forwards to the bound observer without blocking.
+func (r *scmReviewRefresher) RequestSessionRefresh(id domain.SessionID) {
+	r.mu.RLock()
+	target := r.target
+	r.mu.RUnlock()
+	if target != nil {
+		target.RequestSessionRefresh(id)
 	}
 }
 

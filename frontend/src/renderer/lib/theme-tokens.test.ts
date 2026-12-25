@@ -1,12 +1,50 @@
+// @vitest-environment node
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { contrastRatio } from "./theme-color";
 import { THEMES } from "./theme-palettes";
 import { buildThemeStylesheet, deriveThemeTokens } from "./theme-tokens";
 
 const tokensCss = readFileSync(resolve(__dirname, "../../styles/tokens.css"), "utf8");
 
 describe("theme tokens", () => {
+	it.each([
+		["#0078d4", "#ffffff"],
+		["#4493f8", "#ffffff"],
+		["#cba6f7", "#000000"],
+		["#ffdf60", "#000000"],
+		["#000000", "#ffffff"],
+		["#ffffff", "#000000"],
+	])("uses the selected lighter label preference on %s", (fill, label) => {
+		for (const mode of ["dark", "light"] as const) {
+			const tokens = deriveThemeTokens({ ...THEMES[0][mode], primary: fill, accent: fill }, mode);
+			expect(tokens["--primary-foreground"]).toBe(label);
+			expect(tokens["--color-brand-logo-foreground"]).toBe(label);
+		}
+	});
+
+	it("gives each theme its own user bubble, readable in both modes", () => {
+		const css = buildThemeStylesheet();
+		const bubble = (selector: string) => {
+			const block = css.slice(css.indexOf(`${selector} {`));
+			return [/--color-chat-user-bubble: (#\w+);/, /--color-chat-user-bubble-foreground: (#\w+);/].map((line) => block.match(line)![1]);
+		};
+		for (const theme of THEMES.slice(1)) {
+			for (const selector of [`:root[data-style-theme="${theme.id}"]`, `:root[data-style-theme="${theme.id}"][data-theme="light"]`]) {
+				const [fill, text] = bubble(selector);
+				expect(contrastRatio(fill, text), selector).toBeGreaterThanOrEqual(4.5);
+			}
+		}
+		// Dark themes take their accent, but for the two picked as inverted text.
+		expect(bubble(':root[data-style-theme="one"]')[0]).toBe(THEMES[3].dark.accent);
+		// GitHub dark alone also moves the agent's bubble onto its card colour.
+		expect(css.match(/--color-chat-reply-bubble: #/g)).toHaveLength(1);
+		expect(css.slice(css.indexOf(':root[data-style-theme="github"] {'))).toContain(`--color-chat-reply-bubble: ${THEMES[2].dark.panel};`);
+		expect(bubble(':root[data-style-theme="vercel"]')[1]).toBe(THEMES[1].dark.bg);
+		expect(bubble(':root[data-style-theme="catppuccin"][data-theme="light"]')[1]).toBe(THEMES[4].light.text);
+	});
+
 	it("only derives tokens that tokens.css defines", () => {
 		const unknown = Object.keys(deriveThemeTokens(THEMES[1].dark, "dark")).filter(
 			(name) => !tokensCss.includes(`${name}:`),
@@ -21,6 +59,37 @@ describe("theme tokens", () => {
 			expect(css).toContain(`:root[data-style-theme="${theme.id}"][data-theme="light"] {`);
 		}
 		expect(css).not.toContain('"orchestrate"');
+	});
+
+	it("keeps the Validating lane off the yellow that In review already uses", () => {
+		for (const theme of THEMES.slice(1)) {
+			for (const mode of ["dark", "light"] as const) {
+				const tokens = deriveThemeTokens(theme[mode], mode);
+				const validating = tokens["--color-status-validating"];
+				expect(validating, `${theme.id}/${mode}`).not.toBe(theme[mode].yellow);
+				expect(validating, `${theme.id}/${mode}`).not.toBe(tokens["--color-status-in-review"]);
+				expect(validating, `${theme.id}/${mode}`).not.toBe(tokens["--color-status-working"]);
+				expect(validating, `${theme.id}/${mode}`).not.toBe(tokens["--color-status-ready"]);
+			}
+		}
+	});
+
+	// Add project, Clone repository and their pickers paint fields with the
+	// import-card surface on the import-modal surface. Dark lifts the field
+	// above the dialog; light must not paint both the same white, or the
+	// fields (folder, owner, repository URL) have no visible edge.
+	it("keeps light-theme import fields off the dialog surface", () => {
+		const block = tokensCss.match(/:root\[data-theme="light"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+		const declared = new Map([...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value.trim()]));
+		const resolve = (value: string, seen = new Set<string>()): string => {
+			const reference = value.match(/^var\((--[\w-]+)\)$/)?.[1];
+			if (!reference || seen.has(reference) || !declared.has(reference)) return value;
+			return resolve(declared.get(reference)!, new Set(seen).add(reference));
+		};
+		const field = resolve("var(--color-bg-import-card)");
+		const dialog = resolve("var(--color-bg-import-modal)");
+		expect(field).not.toBe("var(--color-bg-import-card)");
+		expect(field).not.toBe(dialog);
 	});
 
 	it("resolves every derived value to a concrete hex color for xterm", () => {

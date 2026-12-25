@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -81,6 +84,9 @@ func TestRequestLoggerRecords5xxCause(t *testing.T) {
 			}
 			if got := payload["error_kind"]; got != "internal" {
 				t.Fatalf("payload.error_kind = %#v, want internal", got)
+			}
+			if got := payload["error_type"]; got != "unknown" {
+				t.Fatalf("payload.error_type = %#v, want fixed unknown", got)
 			}
 			if got := payload["fingerprint"]; got == "" {
 				t.Fatalf("payload.fingerprint = %#v, want non-empty", got)
@@ -252,3 +258,150 @@ func (s *captureSink) Emit(_ context.Context, ev ports.TelemetryEvent) {
 }
 
 func (s *captureSink) Close(context.Context) error { return nil }
+
+// TestRequestLoggerCapturesRegisteredFaultCodes: a registered daemon fault is
+// captured even though it answers with a 4xx, while an ordinary 4xx, the
+// user's own setup script failing, and lock contention stay out of Sentry.
+func TestRequestLoggerCapturesRegisteredFaultCodes(t *testing.T) {
+	type captured struct{ category, status, code string }
+	var got []captured
+	router := chi.NewRouter()
+	router.Use(requestLoggerWithCapture(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil, func(_ context.Context, _ error, tags map[string]string, fingerprint string, _ telemetrymeta.SafeRoute, _ telemetrymeta.FailureSite) {
+		if len(fingerprint) != 16 {
+			t.Fatalf("fingerprint = %q, want a 16-char digest", fingerprint)
+		}
+		got = append(got, captured{tags["category"], tags["status"], tags["error_code"]})
+	}))
+	router.Post("/fault", func(w http.ResponseWriter, r *http.Request) {
+		envelope.WriteError(w, r, apierr.Conflict("SPAWN_TIMEOUT", "Session spawn timed out", nil))
+	})
+	router.Post("/git", func(w http.ResponseWriter, r *http.Request) {
+		envelope.WriteError(w, r, apierr.Invalid("GIT_INIT_FAILED", "Could not initialize", nil))
+	})
+	router.Post("/provision", func(w http.ResponseWriter, r *http.Request) {
+		envelope.WriteError(w, r, apierr.Conflict("WORKSPACE_PROVISION_FAILED", "setup script exited 1", nil))
+	})
+	router.Get("/missing", func(w http.ResponseWriter, r *http.Request) {
+		envelope.WriteError(w, r, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session"))
+	})
+	router.Get("/hang", func(w http.ResponseWriter, r *http.Request) {
+		envelope.WriteError(w, r, fmt.Errorf("git status: %w", context.DeadlineExceeded))
+	})
+	router.Get("/busy", func(w http.ResponseWriter, r *http.Request) {
+		envelope.WriteError(w, r, apierr.Unavailable("SERVICE_UNAVAILABLE", "busy"))
+	})
+	// An unfinished Codex sign-in is user setup state, even after a deadline.
+	router.Post("/codex-setup", func(w http.ResponseWriter, r *http.Request) {
+		envelope.WriteError(w, r, apierr.Unavailable("CODEX_ACCOUNT_SETUP_INCOMPLETE", "Codex account setup did not complete"))
+	})
+	router.Post("/codex-setup-hang", func(w http.ResponseWriter, r *http.Request) {
+		setup := apierr.Unavailable("CODEX_ACCOUNT_SETUP_INCOMPLETE", "Codex account setup did not complete")
+		setup.Cause = context.DeadlineExceeded
+		envelope.WriteError(w, r, setup)
+	})
+	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodPost, "/fault", nil),
+		httptest.NewRequest(http.MethodPost, "/git", nil),
+		httptest.NewRequest(http.MethodPost, "/provision", nil),
+		httptest.NewRequest(http.MethodGet, "/missing", nil),
+		httptest.NewRequest(http.MethodGet, "/hang", nil),
+		httptest.NewRequest(http.MethodGet, "/busy", nil),
+		httptest.NewRequest(http.MethodPost, "/codex-setup", nil),
+		httptest.NewRequest(http.MethodPost, "/codex-setup-hang", nil),
+	} {
+		router.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	want := []captured{
+		{"http_fault", "409", "SPAWN_TIMEOUT"},
+		{"http_fault", "400", "GIT_INIT_FAILED"},
+		{"http_timeout", "503", ""},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("captures = %#v, want %#v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("capture %d = %#v, want %#v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestLoggersHideHookKey(t *testing.T) {
+	for name, wrap := range map[string]func(*slog.Logger) func(http.Handler) http.Handler{
+		"request": func(l *slog.Logger) func(http.Handler) http.Handler { return requestLoggerWithCapture(l, nil, nil) },
+		"panic":   func(l *slog.Logger) func(http.Handler) http.Handler { return recoverTelemetry(l, nil) },
+	} {
+		var buf bytes.Buffer
+		handler := wrap(slog.New(slog.NewTextHandler(&buf, nil)))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			if name == "panic" {
+				panic("boom")
+			}
+		}))
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/hooks/secretKey123", nil))
+		if strings.Contains(buf.String(), "secretKey123") || !strings.Contains(buf.String(), "path=/hooks/{hookKey}") {
+			t.Fatalf("%s log = %q, want the hook key hidden", name, buf.String())
+		}
+	}
+}
+
+func firstFailureController(w http.ResponseWriter, r *http.Request) {
+	envelope.WriteError(w, r, apierr.Internal("RUNTIME_CREATE_FAILED", "private"))
+}
+func secondFailureController(w http.ResponseWriter, r *http.Request) {
+	envelope.WriteError(w, r, apierr.Internal("RUNTIME_CREATE_FAILED", "private"))
+}
+func TestHTTPFingerprintIncludesFailureSite(t *testing.T) {
+	var fingerprints []string
+	for _, controller := range []http.HandlerFunc{firstFailureController, secondFailureController} {
+		router := chi.NewRouter()
+		router.Use(requestLoggerWithCapture(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil, func(_ context.Context, _ error, _ map[string]string, fingerprint string, _ telemetrymeta.SafeRoute, _ telemetrymeta.FailureSite) {
+			fingerprints = append(fingerprints, fingerprint)
+		}))
+		router.Get("/failure", controller)
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/failure", nil))
+	}
+	if len(fingerprints) != 2 || fingerprints[0] == fingerprints[1] {
+		t.Fatalf("failure sites share a fingerprint: %v", fingerprints)
+	}
+}
+
+// A renderer API-error event and the daemon's own capture for the same request
+// share the daemon's request id, so Sentry can link them. The tag keeps only
+// chi's random-counter suffix: the hostname prefix and client-supplied ids
+// never leave the machine.
+func TestRequestLoggerTagsSentryCaptureWithRequestID(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		header string
+		want   *regexp.Regexp
+	}{
+		{name: "daemon-minted id keeps its suffix", want: regexp.MustCompile(`^[A-Za-z0-9]{10}-\d{6,}$`)},
+		// A client can set X-Request-Id, and chi keeps it. Only IDs the
+		// daemon minted may link captures, whatever their shape.
+		{name: "client-supplied id is dropped", header: "my-laptop.local/AbCdEf1234-000042", want: regexp.MustCompile(`^$`)},
+		{name: "foreign id is dropped", header: "../etc/passwd", want: regexp.MustCompile(`^$`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tags map[string]string
+			router := chi.NewRouter()
+			router.Use(middleware.RequestID)
+			router.Use(requestLoggerWithCapture(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil, func(_ context.Context, _ error, got map[string]string, _ string, _ telemetrymeta.SafeRoute, _ telemetrymeta.FailureSite) {
+				tags = got
+			}))
+			router.Get("/boom", func(w http.ResponseWriter, r *http.Request) {
+				envelope.WriteError(w, r, errors.New("boom"))
+			})
+			req := httptest.NewRequest(http.MethodGet, "/boom", nil)
+			if tc.header != "" {
+				req.Header.Set(middleware.RequestIDHeader, tc.header)
+			}
+			router.ServeHTTP(httptest.NewRecorder(), req)
+			if tags == nil {
+				t.Fatal("500 was not captured")
+			}
+			if got := tags["request_id"]; !tc.want.MatchString(got) {
+				t.Fatalf("request_id tag = %q, want match %s", got, tc.want)
+			}
+		})
+	}
+}

@@ -1,9 +1,14 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
 	claudeChoiceModel,
+	cloudDefaultModel,
+	cloudModelLabel,
 	filterDisabledModels,
 	foldClaudeAliasDefault,
+	mergeSameNamedModels,
 	offeredCatalogModels,
+	recordedModelName,
 	splitClaudeModels,
 	withoutLocalAvailability,
 } from "./agent-model-choices";
@@ -48,6 +53,37 @@ describe("splitClaudeModels", () => {
 		const { current, other } = splitClaudeModels(aliases);
 		expect(current.map((item) => item.id)).toEqual(["fable", "opus", "opus[1m]", "sonnet", "haiku"]);
 		expect(other).toEqual([]);
+	});
+});
+
+describe("mergeSameNamedModels", () => {
+	it("lists a model reached by two ids once, keeping the chosen id", () => {
+		const models = [model("Fable 5.1", "fable"), model("Opus 5.5", "opus"), model("Sonnet 5.5"), model("Opus 5.5", "claude-opus-5-5")];
+		const merged = mergeSameNamedModels(models, "claude-opus-5-5");
+		expect(merged.map((item) => item.id)).toEqual(["fable", "sonnet-5-5", "claude-opus-5-5"]);
+		expect(merged.find((item) => item.id === "claude-opus-5-5")).toMatchObject({ aliases: ["opus"] });
+		// With nothing chosen, the first listing stays.
+		expect(mergeSameNamedModels(models).map((item) => item.id)).toEqual(["fable", "opus", "sonnet-5-5"]);
+	});
+
+	it("keeps the row a chosen alias already folded into", () => {
+		const models = [{ ...model("Opus 5.5", "opus"), aliases: ["default"] }, model("Opus 5.5", "claude-opus-5-5")];
+		const merged = mergeSameNamedModels(models, "default");
+		expect(merged).toEqual([{ id: "opus", label: "Opus 5.5", aliases: ["default", "claude-opus-5-5"] }]);
+	});
+
+	it("with nothing chosen, keeps a twin the installed CLI can run", () => {
+		const gated = { ...model("Opus 5.5", "claude-opus-5-5"), unavailableReason: "Requires Claude Code 2.2" };
+		const merged = mergeSameNamedModels([gated, model("Opus 5.5", "opus")]);
+		expect(merged).toEqual([{ id: "opus", label: "Opus 5.5", aliases: ["claude-opus-5-5"] }]);
+	});
+
+	it("keeps distinct names, context variants, and the same name under different groups", () => {
+		const models = [
+			model("Opus 5.5"), model("Opus 5.5 (1M context)", "opus[1m]"),
+			{ ...model("GPT-6", "openai/gpt-6"), group: "OpenAI" }, { ...model("GPT-6", "codex/gpt-6"), group: "Codex" },
+		];
+		expect(mergeSameNamedModels(models).map((item) => item.id)).toEqual(["opus-5-5", "opus[1m]", "openai/gpt-6", "codex/gpt-6"]);
 	});
 });
 
@@ -103,6 +139,8 @@ describe("filterDisabledModels", () => {
 
 	it("falls back to the full catalog when every model is switched off", () => {
 		expect(filterDisabledModels(catalog, ["a", "b", "c"])).toEqual({ models: catalog, narrowed: false });
+		const locked = [{ id: "a" }, { id: "b", unavailableReason: "Needs Google AI Pro or Ultra" }];
+		expect(filterDisabledModels(locked, ["a"])).toEqual({ models: locked, narrowed: false });
 	});
 
 	it("matches entries through modelID", () => {
@@ -128,6 +166,45 @@ describe("claudeChoiceModel", () => {
 		expect(choiceModel("haiku", "Haiku 4.5")?.id).toBe("claude-haiku-4-5-20251001");
 		expect(choiceModel("opus", "Opus 5.5")?.id).toBe("claude-opus-5-5");
 		expect(choiceModel("haiku", "Haiku 4.1")).toBeUndefined();
+	});
+});
+
+describe("cloudModelLabel", () => {
+	const cloud = (id: string, displayName: string, description?: string) => ({ id, displayName, description });
+
+	it("names a Claude alias by the model its own list describes, which can be older than this computer's", () => {
+		expect(cloudModelLabel("claude-code", cloud("haiku", "Haiku", "Haiku 4.5 · Fastest for quick answers"))).toBe("Haiku 4.5");
+		expect(cloudModelLabel("claude-code", cloud("opus", "Opus", "Opus 5.5 · Most capable for complex work"))).toBe("Opus 5.5");
+		expect(cloudModelLabel("claude-code", cloud("sonnet[1m]", "Sonnet (1M context)", "Sonnet 4.6 with 1M context · Billed as extra usage"))).toBe("Sonnet 4.6 (1M context)");
+		expect(cloudModelLabel("claude-code", cloud("opus", "Claude Opus", "Claude Opus 5 · Best for everyday tasks"))).toBe("Claude Opus 5");
+	});
+
+	it("keeps a name that has a version, a placeholder, and one its description does not explain", () => {
+		expect(cloudModelLabel("claude-code", cloud("haiku", "Haiku 4.5", "Haiku 5.5 · Fastest"))).toBe("Haiku 4.5");
+		expect(cloudModelLabel("claude-code", cloud("claude-opus-5", "Claude Opus 5"))).toBe("Claude Opus 5");
+		expect(cloudModelLabel("claude-code", cloud("default", "Default (recommended)", "Opus 5.5 · Most capable"))).toBe("Default (recommended)");
+		expect(cloudModelLabel("claude-code", cloud("haiku", "Haiku", "Fastest for quick answers"))).toBe("Haiku");
+		expect(cloudModelLabel("claude-code", cloud("opus", "Opus", "Sonnet 4.6 · Best for everyday tasks"))).toBe("Opus");
+	});
+
+	it("leaves other agents' names as their list gives them", () => {
+		expect(cloudModelLabel("codex", cloud("gpt-6-luna", "Luna", "Haiku 4.5 · not a Claude model"))).toBe("Luna");
+	});
+});
+
+describe("cloudDefaultModel", () => {
+	const offered = [model("Opus 5", "claude-opus-5"), model("Opus 5.5 (1M context)", "opus[1m]"), model("Claude Opus 5.5", "claude-opus-5-5"), model("Opus 5.5", "opus"), model("Sonnet 4.6", "sonnet")];
+
+	it("is the model the catalog marks, when it is offered", () => {
+		expect(cloudDefaultModel([{ id: "sonnet", default: true }], offered)?.id).toBe("sonnet");
+		expect(cloudDefaultModel([{ id: "haiku", default: true }], offered)).toBeUndefined();
+		expect(cloudDefaultModel([{ id: "opus", default: false }], offered)).toBeUndefined();
+	});
+
+	it("reads a placeholder default as the alias for the model it describes, context variant included", () => {
+		expect(cloudDefaultModel([{ id: "default", description: "Opus 5.5 · Most capable", default: true }], offered)?.id).toBe("opus");
+		expect(cloudDefaultModel([{ id: "default", description: "Opus 5.5 with 1M context · Most capable", default: true }], offered)?.id).toBe("opus[1m]");
+		expect(cloudDefaultModel([{ id: "default", description: "Use the recommended model", default: true }], offered)).toBeUndefined();
 	});
 });
 
@@ -194,5 +271,33 @@ describe("offeredCatalogModels", () => {
 	it("offers the whole catalog when no configured provider has a model", () => {
 		expect(offeredCatalogModels({ ...pi, configuredProviders: [] }, undefined)).toHaveLength(3);
 		expect(offeredCatalogModels({ ...pi, configuredProviders: ["anthropic"] }, undefined)).toHaveLength(3);
+	});
+});
+
+describe("recordedModelName", () => {
+	// Claude Code's catalog as the daemon serves it: alphabetical, so each
+	// family's oldest model comes first, then the configured alias.
+	const claudeCatalog = [
+		model("Claude Fable 5", "claude-fable-5"),
+		model("Claude Fable 5.1", "claude-fable-5-1"),
+		model("Claude Fable 5.2", "claude-fable-5-2"),
+		model("Claude Haiku 4.5", "claude-haiku-4-5-20251001"),
+		model("Claude Haiku 5.5", "claude-haiku-5-5"),
+		model("Claude Opus 4.5", "claude-opus-4-5-20251101"),
+		model("Claude Opus 5.5", "claude-opus-5-5"),
+		model("Claude Sonnet 4.6", "claude-sonnet-4-6"),
+		model("Claude Sonnet 5.5", "claude-sonnet-5-5"),
+	];
+
+	it("names a Claude family alias by its family's newest model", () => {
+		expect(recordedModelName("claude-code", "fable", claudeCatalog)).toBe("Fable 5.2");
+		expect(recordedModelName("claude-code", "opus", claudeCatalog)).toBe("Opus 5.5");
+		expect(recordedModelName("claude-code", "opus[1m]", claudeCatalog)).toBe("Opus 5.5");
+		expect(recordedModelName("claude-code", "sonnet", claudeCatalog)).toBe("Sonnet 5.5");
+		expect(recordedModelName("claude-code", "haiku", claudeCatalog)).toBe("Haiku 5.5");
+	});
+
+	it("names a recorded id by its own catalog entry", () => {
+		expect(recordedModelName("claude-code", "claude-haiku-4-5-20251001", claudeCatalog)).toBe("Haiku 4.5");
 	});
 });

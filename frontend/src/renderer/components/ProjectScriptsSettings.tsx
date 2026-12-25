@@ -1,5 +1,6 @@
+import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Plus, Trash2 } from "lucide-react";
+import { Check, ChevronRight, Copy, Plus, Trash2 } from "@/components/app-icons";
 import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ProjectSettingsSection } from "@aoagents/product-ui";
@@ -9,10 +10,10 @@ import { clearTerminateSessionState } from "../hooks/useTerminateSession";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { apiClient } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpProject } from "../lib/cloud-cp";
-import { CODER_PROVIDER, FREESTYLE_PROVIDER, canManageBilling, projectSandboxProvider } from "../lib/cloud-offering";
+import { BOAT_PROVIDER, CODER_PROVIDER, FREESTYLE_PROVIDER, canManageBilling, projectSandboxProvider } from "../lib/cloud-offering";
 import {
 	DEFAULT_CLOUD_CLEANUP_STEP_TIMEOUT_MINUTES, DEFAULT_SETUP_STEP_TIMEOUT_MINUTES, MAX_SCRIPT_STEP_TIMEOUT_MINUTES, MIN_SCRIPT_STEP_TIMEOUT_MINUTES, gitHubFullName, parseLocalScriptStep,
 	parseScriptSteps, projectAdditionalRepos, repoDirName, scriptStepTimeoutMinutes, serializeLocalScriptStep, serializeScriptSteps, type ScriptStepDraft,
@@ -30,20 +31,20 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/t
 type Project = components["schemas"]["Project"];
 type ScriptKind = "setup" | "cleanup";
 
-export function ProjectScriptsSettings({ projectId, onSaveState }: { projectId: string; onSaveState?: (state: ProjectSettingsSaveState) => void }) {
+export function ProjectScriptsSettings({ projectId, onSaveState, asOrchestrator = false }: { projectId: string; onSaveState?: (state: ProjectSettingsSaveState) => void; asOrchestrator?: boolean }) {
 	const { t } = useTranslation();
 	const client = useQueryClient();
 	const query = useQuery({
 		queryKey: ["project", projectId],
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
-			if (error) throw new Error(apiErrorMessage(error));
-			if (data?.status !== "ok") throw new Error(t("settings.project.degraded"));
+			if (error) throw apiErrorException(error);
+			if (data?.status !== "ok") throw new Error(t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
 			return data.project as Project;
 		},
 	});
-	if (query.isLoading) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>;
-	if (query.isError || !query.data) return <p role="alert" className="px-(--settings-row-inset) text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p>;
+	if (query.isLoading) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t(asOrchestrator ? "settings.orchestrator.loading" : "settings.project.loading")}</p>;
+	if (query.isError || !query.data) return <p role="alert" className="px-(--settings-row-inset) text-sm text-error">{query.error instanceof Error ? query.error.message : t(asOrchestrator ? "settings.orchestrator.loadFailed" : "settings.project.loadFailed")}</p>;
 	const project = query.data;
 	const scratch = project.kind === "scratch";
 	const save = async (steps: ScriptSteps) => {
@@ -54,14 +55,14 @@ export function ProjectScriptsSettings({ projectId, onSaveState }: { projectId: 
 			...(steps.preRemove && { preRemove: steps.preRemove.map(serializeLocalScriptStep) }),
 		};
 		const current = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: project.id } } });
-		if (current.error) throw new Error(apiErrorMessage(current.error));
-		if (current.data?.status !== "ok" || !current.data.project) throw new Error(t("settings.project.degraded"));
+		if (current.error) throw apiErrorException(current.error);
+		if (current.data?.status !== "ok" || !current.data.project) throw new Error(t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
 		const latest = current.data.project as Project;
 		const { error } = await apiClient.PUT("/api/v1/projects/{id}", {
 			params: { path: { id: project.id } },
 			body: { displayName: latest.name, config: { ...latest.config, ...scripts } },
 		});
-		if (error) throw new Error(apiErrorMessage(error));
+		if (error) throw apiErrorException(error);
 	};
 	return <ScriptsEditor key={projectId} projectId={project.id} scratch={scratch} postCreate={localSteps(project.config?.postCreate)} preRemove={localSteps(project.config?.preRemove)}
 		save={save} onSaveState={onSaveState} onSaved={() => {
@@ -116,7 +117,7 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 }
 
 /** The cloud providers that run a project's Cleanup before deleting a session's workspace. */
-const CLEANUP_PROVIDERS = new Set([CODER_PROVIDER, FREESTYLE_PROVIDER, "docker"]);
+const CLEANUP_PROVIDERS = new Set([CODER_PROVIDER, FREESTYLE_PROVIDER, BOAT_PROVIDER, "docker"]);
 
 /** Whether Cleanup runs on provider; an unresolved provider ("") is not said not to. */
 function cleanupRunsOn(provider: string): boolean {
@@ -218,9 +219,9 @@ function CopyVariableButton({ text, label }: { text: string; label: string }) {
 		const timer = setTimeout(() => setCopied(false), 1400);
 		return () => clearTimeout(timer);
 	}, [copied]);
-	return <button aria-label={label} className="flex size-5 items-center justify-center rounded text-settings-muted hover:bg-interactive-hover hover:text-settings-label focus-visible:ring-2 focus-visible:ring-ring" onClick={() => { void aoBridge.clipboard.writeText(text).then(() => setCopied(true), () => {}); }} title={label} type="button">
-		{copied ? <Check aria-hidden="true" className="size-3 text-success" /> : <Copy aria-hidden="true" className="size-3" />}
-	</button>;
+	return <Button aria-label={label} onClick={() => { void aoBridge.clipboard.writeText(text).then(() => setCopied(true), () => {}); }} title={label} type="button" size="icon-xs" variant="quiet">
+		{copied ? <Check aria-hidden="true" className="size-icon-xs text-success" /> : <Copy aria-hidden="true" className="size-icon-xs" />}
+	</Button>;
 }
 
 function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories = [], cloud, save, onSaveState, onSaved }: {
@@ -284,7 +285,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories
 	const retry = useMutation({
 		mutationFn: async () => {
 			const { data, error } = await apiClient.POST("/api/v1/sessions/cleanup", { params: { query: { project: projectId ?? "" } } });
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: (result) => {
@@ -315,22 +316,22 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories
 				<TabsTrigger value="cleanup">{t("settings.project.scriptCleanup")}</TabsTrigger>
 			</TabsList>
 			{(["setup", "cleanup"] as const).map((kind) => <TabsContent key={kind} value={kind}>
-				{kind === "cleanup" && scratch ? <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.cleanupScratchUnavailable")}</p> : <ProjectSettingsSection title={t(kind === "setup" ? "settings.project.scriptSetup" : "settings.project.scriptCleanup")} titleHidden grouped>
-					<div className="settings-content-row flex flex-col gap-4">
-						{cloud ? <div className="space-y-1 text-pretty text-xs leading-4 text-settings-muted">
+				{kind === "cleanup" && scratch ? <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.cleanupScratchUnavailable")}</p> : <div className="flex flex-col gap-(--size-settings-section-inner-gap)">
+						{cloud ? <div className="space-y-1 text-pretty px-(--settings-row-inset) text-xs leading-4 text-settings-muted">
 							{cloud.readOnly && <p role="note" className="text-settings-label">{t("settings.project.cloudScriptsAdminOnly")}</p>}
 							<p>{t(kind === "setup" ? "settings.project.cloudSetupHint" : "settings.project.cloudCleanupHint")}</p>
 							<p>{t(kind === "setup" ? "settings.project.cloudSetupShellHint" : "settings.project.cloudCleanupShellHint")}</p>
 							{kind === "cleanup" && !cloud.cleanupRuns && <p role="note" className="text-settings-label">{t("settings.project.cloudCleanupUnsupported")}</p>}
-						</div> : <div className="space-y-1 text-pretty text-xs leading-4 text-settings-muted">
+						</div> : <div className="space-y-1 text-pretty px-(--settings-row-inset) text-xs leading-4 text-settings-muted">
 							<p>{t(kind === "setup" ? scratch ? "settings.project.setupHintScratch" : "settings.project.setupHintGit" : "settings.project.cleanupHint")}</p>
 							<p>{t(`settings.project.${kind}ShellHint`)}</p>
 							<p>{t("settings.project.setupPlatformHint")}</p>
 						</div>}
-						{!scratch && <details className="text-xs text-settings-muted">
-							<summary className="cursor-pointer font-medium text-settings-label">{t(cloud ? "settings.project.cloudVariables" : `settings.project.${kind}Paths`)}</summary>
+					<ProjectSettingsSection title={t(kind === "setup" ? "settings.project.scriptSetup" : "settings.project.scriptCleanup")} titleHidden grouped>
+						{!scratch && <details className="group/details text-xs text-settings-muted">
+							<summary className="flex list-none items-center gap-2 px-(--settings-row-inset) py-2.5 text-sm leading-5 text-settings-label [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-open/details:rotate-90" />{t(cloud ? "settings.project.cloudVariables" : `settings.project.${kind}Paths`)}</summary>
 							{/* The page is unselectable by default; these names are meant to be copied into a step. */}
-							{cloud ? <dl className="mt-2 grid select-text grid-cols-[max-content_1fr] items-center gap-x-3 gap-y-1">
+							{cloud ? <dl className="grid select-text px-(--settings-row-inset) pb-3 grid-cols-[max-content_1fr] items-center gap-x-3 gap-y-1">
 								{[
 									...cloudScriptVariables.map(([name, key]) => ({ name, description: t(key) })),
 									// Each additional repository is checked out in its own folder beside the main one.
@@ -339,16 +340,16 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories
 									<dt className="flex items-center gap-1"><code>{"$" + name}</code><CopyVariableButton label={t("settings.project.copyVariable", { defaultValue: "Copy {{name}}", name: "$" + name })} text={"$" + name} /></dt>
 									<dd>{description}</dd>
 								</Fragment>)}
-							</dl> : <div className="mt-2 select-text space-y-1">
+							</dl> : <div className="select-text space-y-1 px-(--settings-row-inset) pb-3">
 								<p><code>{"AO_SOURCE_TREE_PATH"}</code>: {t(`settings.project.${kind}SourcePath`)}</p>
 								<p><code>{"AO_WORKTREE_PATH"}</code>: {t(`settings.project.${kind}WorktreePath`)}</p>
 							</div>}
 						</details>}
 						{/* One provider for the list's time limit tooltips, so moving from one
 						    field to the next shows its tooltip at once. */}
-						<TooltipProvider><div className="space-y-4">
-							{drafts[kind].map((step, index) => <div key={index}>
-								<div className="mb-1 flex items-center justify-between gap-2">
+						<TooltipProvider>
+							{drafts[kind].map((step, index) => <div key={index} className="settings-content-row flex flex-col gap-2">
+								<div className="flex items-center justify-between gap-2">
 									<label className="text-sm font-medium text-settings-label" htmlFor={`${kind}-step-${index}`}>{t(`settings.project.${kind}Step`, { number: index + 1 })}</label>
 									<div className="flex min-w-0 items-center gap-1">
 										<StepTimeoutField
@@ -368,25 +369,25 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories
 											triggerClassName="w-fit max-w-64"
 											onChange={(folder) => updateSteps(kind, drafts[kind].map((item, i) => i === index ? { ...item, folder } : item))}
 										/> : null}
-										<button aria-label={t(kind === "setup" ? "settings.project.removeSetupStep" : "settings.project.removeCleanupStep", { number: index + 1 })} className="rounded p-1 text-settings-muted hover:text-error focus-visible:ring-2 focus-visible:ring-ring" disabled={locked} onClick={() => updateSteps(kind, drafts[kind].length === 1 ? [emptyStep()] : drafts[kind].filter((_, i) => i !== index))} type="button"><Trash2 aria-hidden="true" size={16} /></button>
+										<Button aria-label={t(kind === "setup" ? "settings.project.removeSetupStep" : "settings.project.removeCleanupStep", { number: index + 1 })} disabled={locked} size="icon-xs" variant="destructive-ghost" onClick={() => updateSteps(kind, drafts[kind].length === 1 ? [emptyStep()] : drafts[kind].filter((_, i) => i !== index))} type="button"><Trash2 aria-hidden="true" /></Button>
 									</div>
 								</div>
 								<textarea className="settings-field-control min-h-24 w-full px-4 py-3 font-mono text-xs" disabled={locked} id={`${kind}-step-${index}`} spellCheck={false} value={step.command} onChange={(event) => updateSteps(kind, drafts[kind].map((item, i) => i === index ? { ...item, command: event.target.value } : item))} />
 							</div>)}
-							{cloud && showRepositoryMenu ? <p className="text-xs text-settings-muted">{t("settings.project.stepRepositoryHint", { defaultValue: "Each step runs in the repository chosen for it, after every repository is checked out." })}</p> : null}
-							<Button className="gap-1.5 self-start text-settings-muted hover:text-settings-label" disabled={locked} onClick={() => updateSteps(kind, [...drafts[kind], emptyStep()])} size="sm" type="button" variant="ghost"><Plus aria-hidden="true" size={16} />{t(kind === "setup" ? "settings.project.addSetupStep" : "settings.project.addCleanupStep")}</Button>
-						</div></TooltipProvider>
-					</div>
+							{cloud && showRepositoryMenu ? <p className="px-(--settings-row-inset) py-2.5 text-xs text-settings-muted">{t("settings.project.stepRepositoryHint", { defaultValue: "Each step runs in the repository chosen for it, after every repository is checked out." })}</p> : null}
+							<Button className="flex min-h-10 w-full items-center justify-start gap-3 rounded-none px-(--settings-row-inset) text-sm text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60" disabled={locked} onClick={() => updateSteps(kind, [...drafts[kind], emptyStep()])} size="none" type="button" variant="ghost"><Plus aria-hidden="true" className="size-icon-sm shrink-0" />{t(kind === "setup" ? "settings.project.addSetupStep" : "settings.project.addCleanupStep")}</Button>
+						</TooltipProvider>
 					{kind === "cleanup" && !cloud && <div className="settings-content-row space-y-2">
 						<p className="text-xs text-settings-muted">{t("settings.project.cleanupRetryHint")}</p>
-						<Button disabled={dirty || mutation.isPending || retry.isPending} onClick={() => retry.mutate()} type="button" variant="ghost" size="sm" className="text-settings-muted hover:text-settings-label">{t("settings.project.retryCleanup")}</Button>
+						<Button disabled={dirty || mutation.isPending || retry.isPending} onClick={() => retry.mutate()} type="button" variant="quiet" size="sm">{t("settings.project.retryCleanup")}</Button>
 						{retry.isError && <p role="alert" className="text-sm text-error">{retry.error instanceof Error ? retry.error.message : t("settings.project.cleanupRetryFailed")}</p>}
 						{retry.data && <div role="status" className="space-y-1 text-sm text-settings-muted">
 							<p>{t("settings.project.cleanupRetryResult", { cleaned: retry.data.cleaned.length, skipped: retry.data.skipped.length })}</p>
 							{retry.data.skipped.map((item) => <p key={item.sessionId}>{item.sessionId}: {item.reason}</p>)}
 						</div>}
 					</div>}
-				</ProjectSettingsSection>}
+					</ProjectSettingsSection>
+				</div>}
 			</TabsContent>)}
 		</Tabs>
 		<SettingsSaveFooter dirty={dirty} disabled={locked || timeoutError !== undefined}

@@ -1,4 +1,4 @@
-import { Eraser, Import, MoreHorizontal, Pencil, Plus, Star, Trash2, UserRound } from "lucide-react";
+import { Eraser, Import, MoreHorizontal, Pencil, Plus, Star, Trash2, UserRound } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { BrowserProfileUsage } from "../../../shared/browser-profiles";
@@ -106,6 +106,8 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 		if (!bridge || !name.trim()) return;
 		try {
 			const created = await bridge.create(name);
+			// Mirrors the store: the first profile becomes the default.
+			if (profiles.length === 0) setDefaultProfileIdState(created.id);
 			setProfiles((current) => [...current, created]);
 			setName("");
 			setError("");
@@ -145,8 +147,11 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 			} else {
 				const result = await bridge.delete(pendingAction.profile.id, usage.map((session) => session.viewId));
 				if (result.error) throw new Error(result.error);
-				setProfiles((current) => current.filter((profile) => profile.id !== pendingAction.profile.id));
-				setDefaultProfileIdState((current) => (current === pendingAction.profile.id ? null : current));
+				const deletedId = pendingAction.profile.id;
+				setProfiles((current) => current.filter((profile) => profile.id !== deletedId));
+				// Mirrors the store: deleting the default promotes the oldest remaining profile.
+				const promotedId = profiles.find((profile) => profile.id !== deletedId)?.id ?? null;
+				setDefaultProfileIdState((current) => (current === deletedId ? promotedId : current));
 			}
 			setError("");
 			setPendingAction(null);
@@ -172,14 +177,13 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 			>
 				<SettingsRow label={t("settings.browserImport.rowLabel")}>
 					<Button
-						className="text-settings-muted hover:text-settings-label"
 						disabled={!bridge}
 						onClick={() => setImportOpen(true)}
 						size="sm"
 						type="button"
-						variant="ghost"
+						variant="quiet"
 					>
-						<Import aria-hidden="true" className="size-icon-base" />
+						<Import aria-hidden="true" className="size-icon-md" />
 						{t("settings.browserImport.action")}
 					</Button>
 				</SettingsRow>
@@ -189,6 +193,7 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 				>
 					{/* One field with its submit embedded at the trailing edge. */}
 					<form
+						data-field="field"
 						className="flex h-control-form w-52 min-w-0 items-center gap-1 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) pl-3 pr-1"
 						onSubmit={(event) => {
 							event.preventDefault();
@@ -197,7 +202,7 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 					>
 						<input
 							aria-label={t("settings.browserProfiles.name")}
-							className="h-full min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted disabled:cursor-not-allowed disabled:opacity-50"
+							className="h-full min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted disabled:opacity-50"
 							disabled={!bridge || loading}
 							maxLength={64}
 							onChange={(event) => setName(event.target.value)}
@@ -206,13 +211,13 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 						/>
 						<Button
 							aria-label={t("settings.browserProfiles.create")}
-							className="size-control-sm text-settings-muted hover:text-settings-label"
+							className="size-control-sm"
 							disabled={!name.trim() || !bridge || loading}
 							size="none"
 							type="submit"
-							variant="ghost"
+							variant="quiet"
 						>
-							<Plus aria-hidden="true" className="size-icon-base" />
+							<Plus aria-hidden="true" className="size-icon-md" />
 						</Button>
 					</form>
 				</SettingsRow>
@@ -335,13 +340,14 @@ function BrowserProfileRow({
 
 	return (
 		<div className="settings-row-bar min-w-0">
-			<UserRound aria-hidden="true" className="size-icon-lg shrink-0 text-settings-muted" />
+			<UserRound aria-hidden="true" className="size-icon-md shrink-0 text-settings-muted" />
 			{/* The name slot keeps the row's width whether it shows the name or the
 			    field, so the menu button never moves while renaming. */}
 			<div className="min-w-0 flex-1">
 				{renaming ? (
 					<input
 						aria-label={t("settings.browserProfiles.renameInput", { profile: profile.name })}
+						data-field="compact"
 						className="-ml-2 h-control-md w-full max-w-52 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-2 text-sm text-settings-label outline-none"
 						data-settings-inline-edit=""
 						maxLength={64}
@@ -373,14 +379,16 @@ function BrowserProfileRow({
 			</div>
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
-					<button
+					<Button
 						aria-label={t("settings.browserProfiles.actions", { profile: profile.name })}
-						className="settings-close-button shrink-0 focus-visible:bg-(--color-bg-settings-row-hover) focus-visible:text-settings-title data-[state=open]:bg-(--color-bg-settings-row-hover) data-[state=open]:text-settings-title"
+						className="shrink-0"
 						ref={triggerRef}
+						size="icon"
 						type="button"
+						variant="quiet"
 					>
-						<MoreHorizontal aria-hidden="true" className="size-4" />
-					</button>
+						<MoreHorizontal aria-hidden="true" className="size-icon-md" />
+					</Button>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent
 					align="end"

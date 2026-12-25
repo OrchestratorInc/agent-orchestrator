@@ -1,12 +1,12 @@
-import { Host } from "@expo/ui";
 import { HStack, Spacer } from "@expo/ui/swift-ui";
 import { frame, glassEffect } from "@expo/ui/swift-ui/modifiers";
 import { StyleSheet, View } from "react-native";
 import { useThemeState } from "../ThemeProvider";
+import { InlineHost } from "../native-host";
 
 /**
  * The glass behind the idle mic: the system Liquid Glass material, the same one
- * the Workers dock and the drawer buttons use.
+ * the Workers dock uses.
  *
  * Only the material comes from SwiftUI. The touch stays on the React Native
  * Pressable above it, because a SwiftUI Button has no press-in / press-out and
@@ -17,7 +17,7 @@ export function MicGlass({ size, radius }: { size: number; radius: number }) {
 	const circle = radius >= size / 2;
 	return (
 		<View pointerEvents="none" style={[StyleSheet.absoluteFill, { width: size, height: size }]}>
-			<Host style={{ width: size, height: size }} colorScheme={scheme}>
+			<InlineHost style={{ width: size, height: size }} colorScheme={scheme}>
 				<HStack
 					spacing={0}
 					modifiers={[
@@ -31,7 +31,7 @@ export function MicGlass({ size, radius }: { size: number; radius: number }) {
 				>
 					<Spacer />
 				</HStack>
-			</Host>
+			</InlineHost>
 		</View>
 	);
 }

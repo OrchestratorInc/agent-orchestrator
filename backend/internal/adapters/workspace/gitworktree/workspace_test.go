@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -99,6 +100,73 @@ func TestParseWorktreePorcelain(t *testing.T) {
 	}
 	if !recs[3].Bare {
 		t.Fatalf("bare record = %#v", recs[3])
+	}
+}
+
+func TestParseWorktreePorcelainKeepsLockReason(t *testing.T) {
+	recs, err := parseWorktreePorcelain("worktree /managed/a\nHEAD abc\nlocked initializing\n\nworktree /managed/b\nHEAD def\nlocked\n\n")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(recs) != 2 || !recs[0].Locked || recs[0].LockReason != "initializing" || !recs[1].Locked || recs[1].LockReason != "" {
+		t.Fatalf("records = %#v", recs)
+	}
+}
+
+func TestUntranslatedGitEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{
+			name: "LC_ALL moves to LANG",
+			in:   []string{"HOME=/h", "LC_ALL=de_DE.UTF-8", "LANG=fr_FR.UTF-8", "LC_COLLATE=C", "LC_MESSAGES=de_DE.UTF-8", "LANGUAGE=de"},
+			want: []string{"HOME=/h", "LANGUAGE=de", "LANG=de_DE.UTF-8", "LC_MESSAGES=C"},
+		},
+		{
+			name: "other categories are kept",
+			in:   []string{"LANG=de_DE.UTF-8", "LC_COLLATE=fr_FR.UTF-8", "LC_MESSAGES=de_DE.UTF-8"},
+			want: []string{"LANG=de_DE.UTF-8", "LC_COLLATE=fr_FR.UTF-8", "LC_MESSAGES=C"},
+		},
+		{
+			name: "empty LC_ALL is unset",
+			in:   []string{"LC_ALL=", "LANG=de_DE.UTF-8"},
+			want: []string{"LANG=de_DE.UTF-8", "LC_MESSAGES=C"},
+		},
+		{
+			name: "no locale",
+			in:   []string{"PATH=/bin"},
+			want: []string{"PATH=/bin", "LC_MESSAGES=C"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := untranslatedGitEnv(tc.in); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("env = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Only the commands whose messages are matched run untranslated; fetch and
+// update-ref, which run reference-transaction hooks, keep the user's locale.
+func TestReadsGitMessages(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{worktreeRemoveArgs("/r", "/w"), true},
+		{worktreeAddBranchArgs("/r", "/w", "b", false), true},
+		{worktreeListPorcelainArgs("/r"), true},
+		{statusPorcelainArgs("/w"), true},
+		{fetchBranchArgs("/r", "origin", "b"), false},
+		{updateRefArgs("/w", "refs/ao/x", "abc"), false},
+		{revParseHeadArgs("/w"), false},
+		{[]string{"-c", "core.quotepath=off", "-C", "/w", "status"}, true},
+	} {
+		if got := readsGitMessages(tc.args); got != tc.want {
+			t.Errorf("readsGitMessages(%q) = %v, want %v", tc.args, got, tc.want)
+		}
 	}
 }
 
@@ -306,8 +374,7 @@ func assertNoDestructiveRegistrationCleanup(t *testing.T, op, calls string) {
 // exercised that path when the git registration was ALSO gone. The observed
 // #2775 case (session agent-orchestrator-78) had a registration and DB row
 // that survived a directory deletion, so Restore returned a handle to a
-// missing directory and the tmux launch command's `cd <path> || exit` guard
-// exited instantly with no diagnostic.
+// missing directory and the launch exited instantly with no diagnostic.
 func TestRestoreRecreatesMissingRegisteredWorktreeWithForce(t *testing.T) {
 	root := t.TempDir()
 	repo := t.TempDir()
@@ -931,7 +998,7 @@ func TestStashUncommittedClassifiesNotGitRepositoryAsStale(t *testing.T) {
 		switch {
 		case strings.Contains(joined, "worktree list --porcelain"):
 			return []byte("worktree " + path + "\nbranch refs/heads/feature/one\n"), nil
-		case strings.Contains(joined, "status --porcelain"):
+		case strings.Contains(joined, "rev-parse --absolute-git-dir"):
 			return nil, commandError{args: append([]string{binary}, args...), output: "fatal: not a git repository", err: errors.New("exit status 128")}
 		default:
 			return nil, nil
@@ -1025,6 +1092,59 @@ func TestCreateRejectsInvalidBranchName(t *testing.T) {
 	}
 }
 
+// TestCreateDoesNotCallKilledBranchProbeInvalid covers #5043: a check-ref-format
+// probe that git never finished says nothing about the name, so it must not
+// surface as ports.ErrWorkspaceBranchInvalid (INVALID_BRANCH).
+func TestCreateDoesNotCallKilledBranchProbeInvalid(t *testing.T) {
+	killed := func(t *testing.T) error {
+		if runtime.GOOS == "windows" {
+			t.Skip("needs a POSIX signal")
+		}
+		err := exec.Command("sh", "-c", "kill -KILL $$").Run()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != -1 {
+			t.Fatalf("setup: want a signal-killed ExitError, got %v", err)
+		}
+		return err
+	}
+	for _, tc := range []struct {
+		name  string
+		ctx   func() context.Context
+		probe func(t *testing.T) error
+		want  string
+	}{
+		{"signal killed", context.Background, killed, "signal: killed"},
+		{"caller cancelled", func() context.Context {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx
+		}, func(*testing.T) error { return errors.New("exit status 1") }, "context canceled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			ws, err := New(Options{ManagedRoot: t.TempDir(), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatalf("new: %v", err)
+			}
+			probeErr := tc.probe(t)
+			ws.run = func(_ context.Context, binary string, args ...string) ([]byte, error) {
+				if strings.Contains(strings.Join(args, " "), "check-ref-format") {
+					return nil, commandError{args: append([]string{binary}, args...), err: probeErr}
+				}
+				t.Fatalf("no git beyond check-ref-format should run after a failed probe: %v", args)
+				return nil, nil
+			}
+			_, err = ws.Create(tc.ctx(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "ao/sess/root"})
+			if err == nil || errors.Is(err, ports.ErrWorkspaceBranchInvalid) {
+				t.Fatalf("err = %v, want a non-INVALID_BRANCH failure", err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want the real cause %q", err, tc.want)
+			}
+		})
+	}
+}
+
 // TestAddWorktreeReportsBranchNotFetched covers Bug 3 (b): if no local head,
 // no origin remote-tracking branch, no default branch ref, and no tag of the
 // same name is reachable, Create must surface ports.ErrWorkspaceBranchNotFetched
@@ -1046,6 +1166,8 @@ func TestAddWorktreeReportsBranchNotFetched(t *testing.T) {
 		case strings.Contains(joined, "worktree list --porcelain"):
 			return nil, nil
 		case strings.Contains(joined, "rev-parse"):
+			return nil, commandError{args: args, err: exitOne}
+		case strings.HasSuffix(joined, " remote"), strings.Contains(joined, " fetch "):
 			return nil, commandError{args: args, err: exitOne}
 		default:
 			t.Fatalf("unexpected git invocation: %v", args)
@@ -1089,7 +1211,7 @@ func TestResolveWorktreeRefsInfersRepoDefaultBranchWhenUnset(t *testing.T) {
 			return nil, nil
 		}
 	}
-	refs, err := ws.resolveWorktreeRefs(context.Background(), context.Background(), "/repo/child", "ao/work", "")
+	refs, err := ws.resolveWorktreeRefs(context.Background(), context.Background(), "/repo/child", "ao/work", "", true)
 	if err != nil {
 		t.Fatalf("resolveWorktreeRefs err = %v", err)
 	}

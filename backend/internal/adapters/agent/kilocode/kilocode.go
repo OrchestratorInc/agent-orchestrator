@@ -23,7 +23,6 @@ package kilocode
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -31,6 +30,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -84,7 +84,7 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 			{
 				Key:         "model",
 				Type:        ports.ConfigFieldString,
-				Description: "Model override written to the AO-generated Kilo agent (agent.<name>.model); format provider/model-id (e.g. anthropic/claude-haiku-4-20250514).",
+				Description: "Model override written to the Orchestrator-generated Kilo agent (agent.<name>.model); format provider/model-id (e.g. anthropic/claude-haiku-4-20250514).",
 			},
 		},
 	}, nil
@@ -137,6 +137,10 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, nil
 	}
 
+	if err := validateKiloImportedWorkspace(ports.WorkspaceHookConfig{ImportConfigDir: cfg.Session.Metadata[ports.MetadataKeyImportConfigDir], NativeSessionID: agentSessionID, Env: cfg.Env}); err != nil {
+		return nil, false, err
+	}
+
 	binary, err := p.kilocodeBinary(ctx)
 	if err != nil {
 		return nil, false, err
@@ -152,6 +156,11 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		cmd = append(cmd, "--agent", agentName)
 	}
 	cmd = append(cmd, "--session", agentSessionID)
+	if cfg.Session.Metadata[ports.MetadataKeyImportConfigDir] != "" {
+		// Release-channel binaries may default to kilo-rc.db. Resume the exact
+		// stable database that AO discovered and prepared, independent of channel.
+		cmd = append([]string{"env", "KILO_DB=kilo.db"}, cmd...)
+	}
 	return cmd, true, nil
 }
 
@@ -205,6 +214,10 @@ type kilocodeInlineConfig struct {
 }
 
 type kilocodeAgentSettings struct {
+	// Mode is Kilo's agent kind ("primary"/"subagent"/"all"). The TUI selects
+	// AO's agent with --agent and works either way; the ACP path selects it
+	// with default_agent, which Kilo honors only for a primary agent.
+	Mode   string `json:"mode,omitempty"`
 	Prompt string `json:"prompt,omitempty"`
 	Model  string `json:"model,omitempty"`
 }
@@ -214,11 +227,8 @@ type kilocodeAgentSettings struct {
 // empty when the command must select AO's generated agent with --agent.
 //
 // The var must reach Kilo as a process env var, not an argv flag. The runtime
-// runs the argv through a shell, which execs `env`, which sets the var and execs
-// kilocode. A bare `KILO_CONFIG_CONTENT=...` argv element would not work: the
-// runtime shell-quotes every element, and a quoted token is run as a command
-// rather than read as an assignment — hence the explicit `env` wrapper.
-// POSIX-only, which matches the tmux runtime.
+// execs `env`, which sets the var and execs kilocode. A bare
+// `KILO_CONFIG_CONTENT=...` argv element would be run as a command.
 func kilocodeConfigEnvPrefix(mode ports.PermissionMode, inlinePrompt, promptFile, sessionID, model string) ([]string, string, error) {
 	config := kilocodeInlineConfig{Permission: kilocodePermissionConfig(mode)}
 	agentName := ""
@@ -259,7 +269,7 @@ func kilocodeSystemPromptText(inline, file string) (string, error) {
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // path is AO-owned launch config
 	if err != nil {
-		return "", fmt.Errorf("kilocode: read system prompt file: %w", err)
+		return "", errors.Errorf("kilocode: read system prompt file: %w", err)
 	}
 	return string(data), nil
 }

@@ -3,8 +3,12 @@ import type { MessageKey } from "./messages";
 
 /** Exhaustive mappings keep dynamic domain identifiers inside the typed catalog. */
 export const shortcutLabelKeys: Record<AppShortcutId, MessageKey> = {
+	"find-in-chat": "shortcut.find-in-chat-or-board",
+	"add-selection-to-chat": "shortcut.add-selection-to-chat",
 	"new-session": "shortcut.new-session",
 	"new-shell-terminal": "shortcut.new-shell-terminal",
+	"split-shell-terminal": "shortcut.split-shell-terminal",
+	"split-shell-terminal-down": "shortcut.split-shell-terminal-down",
 	"close-shell-terminal": "shortcut.close-shell-terminal",
 	"reopen-closed-tab": "shortcut.reopen-closed-tab",
 	"keyboard-shortcuts": "shortcut.keyboard-shortcuts",
@@ -28,9 +32,14 @@ export const shortcutLabelKeys: Record<AppShortcutId, MessageKey> = {
 	"open-in-editor": "shortcut.open-in-editor",
 	"copy-session-path": "shortcut.copy-session-path",
 	"model-picker": "shortcut.model-picker",
+	dictate: "shortcut.dictate",
 	"open-orchestrator": "shortcut.open-orchestrator",
 	"toggle-browser-devtools": "titlebar.devtools",
 };
+
+export function shortcutLabelKey(id: AppShortcutId, orchestratorV2: boolean): MessageKey {
+	return orchestratorV2 && id === "jump-to-session" ? "shortcut.jump-to-orchestrator" : shortcutLabelKeys[id];
+}
 
 export const shortcutCategoryLabelKeys: Record<ShortcutCategory, MessageKey> = {
 	General: "shortcut.category.general",

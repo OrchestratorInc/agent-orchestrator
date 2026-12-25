@@ -7,8 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const manifestVersion = 1
@@ -76,7 +75,7 @@ func (e Environment) TUIEnvironment() map[string]string {
 // containment.
 func PrepareHostTrustedEnvironment(dataDir, reviewerID string) (Environment, error) {
 	if strings.TrimSpace(dataDir) == "" || !filepath.IsAbs(dataDir) {
-		return Environment{}, errors.New("review gateway: absolute AO data directory is required")
+		return Environment{}, errors.New("review gateway: absolute Orchestrator data directory is required")
 	}
 	if !safeID.MatchString(reviewerID) {
 		return Environment{}, errors.New("review gateway: invalid reviewer id")
@@ -101,10 +100,10 @@ func PrepareHostTrustedEnvironment(dataDir, reviewerID string) (Environment, err
 // in the project checkout.
 func PrepareEnvironment(dataDir string, manifest Manifest) (Environment, error) {
 	if strings.TrimSpace(dataDir) == "" {
-		return Environment{}, errors.New("review gateway: AO data directory is required")
+		return Environment{}, errors.New("review gateway: Orchestrator data directory is required")
 	}
 	if !filepath.IsAbs(dataDir) {
-		return Environment{}, errors.New("review gateway: AO data directory must be absolute")
+		return Environment{}, errors.New("review gateway: Orchestrator data directory must be absolute")
 	}
 	if err := validateManifest(&manifest); err != nil {
 		return Environment{}, err
@@ -126,7 +125,7 @@ func PrepareEnvironment(dataDir string, manifest Manifest) (Environment, error) 
 	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
-		return Environment{}, fmt.Errorf("review gateway: encode manifest: %w", err)
+		return Environment{}, errors.Errorf("review gateway: encode manifest: %w", err)
 	}
 	sum := sha256.Sum256(raw)
 	env.ManifestPath = filepath.Join(root, "manifests", hex.EncodeToString(sum[:])+".json")
@@ -136,21 +135,21 @@ func PrepareEnvironment(dataDir string, manifest Manifest) (Environment, error) 
 		}
 		return env, nil
 	} else if !errors.Is(readErr, os.ErrNotExist) {
-		return Environment{}, fmt.Errorf("review gateway: inspect manifest: %w", readErr)
+		return Environment{}, errors.Errorf("review gateway: inspect manifest: %w", readErr)
 	}
 	f, err := os.OpenFile(env.ManifestPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return Environment{}, fmt.Errorf("review gateway: create manifest: %w", err)
+		return Environment{}, errors.Errorf("review gateway: create manifest: %w", err)
 	}
 	if _, err = f.Write(raw); err == nil {
 		err = f.Sync()
 	}
 	closeErr := f.Close()
 	if err != nil {
-		return Environment{}, fmt.Errorf("review gateway: write manifest: %w", err)
+		return Environment{}, errors.Errorf("review gateway: write manifest: %w", err)
 	}
 	if closeErr != nil {
-		return Environment{}, fmt.Errorf("review gateway: close manifest: %w", closeErr)
+		return Environment{}, errors.Errorf("review gateway: close manifest: %w", closeErr)
 	}
 	return env, nil
 }
@@ -176,7 +175,7 @@ func validateManifest(manifest *Manifest) error {
 		}
 		prompt, err := filepath.Abs(task.TaskPromptFile)
 		if err != nil || !pathWithin(manifest.TaskPromptRoot, prompt) {
-			return errors.New("review gateway: task prompt is outside the AO prompt root")
+			return errors.New("review gateway: task prompt is outside the Orchestrator prompt root")
 		}
 		seen[task.RunID] = true
 	}
@@ -218,14 +217,14 @@ func validGitHubSegment(segment string) bool {
 
 func ensurePrivateDir(path string) error {
 	if err := os.MkdirAll(path, 0o700); err != nil {
-		return fmt.Errorf("review gateway: create private directory: %w", err)
+		return errors.Errorf("review gateway: create private directory: %w", err)
 	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return errors.New("review gateway: private path is not a real directory")
 	}
 	if err := os.Chmod(path, 0o700); err != nil { //nolint:gosec // directories require execute permission and remain owner-only
-		return fmt.Errorf("review gateway: secure private directory: %w", err)
+		return errors.Errorf("review gateway: secure private directory: %w", err)
 	}
 	return nil
 }

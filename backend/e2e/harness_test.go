@@ -79,14 +79,15 @@ func buildDaemon(t *testing.T) string {
 			buildErr = err
 			return
 		}
-		out := filepath.Join(dir, "ao")
-		cmd := exec.Command("go", "build", "-o", out, "./cmd/ao")
-		cmd.Dir = ".."
-		if combined, err := cmd.CombinedOutput(); err != nil {
-			buildErr = fmt.Errorf("go build ./cmd/ao: %w\n%s", err, combined)
-			return
+		for _, name := range []string{"ao", "ao-chat-host"} {
+			cmd := exec.Command("go", "build", "-o", filepath.Join(dir, name), "./cmd/"+name)
+			cmd.Dir = ".."
+			if combined, err := cmd.CombinedOutput(); err != nil {
+				buildErr = fmt.Errorf("go build ./cmd/%s: %w\n%s", name, err, combined)
+				return
+			}
 		}
-		aoBinary = out
+		aoBinary = filepath.Join(dir, "ao")
 	})
 	if buildErr != nil {
 		t.Fatalf("build daemon: %v", buildErr)
@@ -149,7 +150,7 @@ func startDaemon(t *testing.T, dataDir string) *daemon {
 	}
 	t.Cleanup(d.kill)
 	d.waitReady()
-	// Kill this daemon's sessions before it goes away. A TUI session's tmux lives
+	// Kill this daemon's sessions before it goes away. A TUI session's host lives
 	// outside the data dir and outlives the daemon, so without this the machine
 	// accumulates panes that later collide by name. Best-effort: the crash
 	// scenarios kill the daemon on purpose and these calls simply fail.
@@ -337,9 +338,8 @@ func (d *daemon) callExpectingError(method, path string, body any) (int, apiErro
 // seedProject creates a real git repo and registers it, because a session's
 // workspace is a real worktree cut from a real branch.
 //
-// The project id is made unique per run because session ids derive from it and a
-// TUI session's tmux name is global to the machine, not scoped to the data dir. A
-// fixed fixture name collides with its own leftovers from an earlier run.
+// The project id is made unique per run because session ids derive from it and
+// a unique name tells this run's processes from an earlier run's leftovers.
 func seedProject(t *testing.T, d *daemon, name string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), fmt.Sprintf("%s%d", name, uniqueSuffix()))
@@ -680,6 +680,28 @@ func (d *daemon) awaitConversation(sessionID string, timeout time.Duration, what
 	d.t.Fatalf("timed out after %s waiting for %s\n%s\n%s",
 		timeout, what, describe(last), d.tailLog())
 	return last
+}
+
+// awaitSessionStatus polls until the session reads as want. A status is
+// derived from the session's activity, which the controller records after it
+// persists what caused it (a pending approval is in the conversation a moment
+// before the session reads needs_input), so a single read can land between.
+func (d *daemon) awaitSessionStatus(sessionID, want string, timeout time.Duration) {
+	d.t.Helper()
+	deadline := time.Now().Add(timeout)
+	var read struct {
+		Session struct {
+			Status string `json:"status"`
+		} `json:"session"`
+	}
+	for time.Now().Before(deadline) {
+		d.mustCall("GET", "/sessions/"+sessionID, http.StatusOK, nil, &read)
+		if read.Session.Status == want {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	d.t.Fatalf("session %s status = %q after %s, want %q\n%s", sessionID, read.Session.Status, timeout, want, d.tailLog())
 }
 
 // awaitLiveController waits for a session to be live with a controller attached.

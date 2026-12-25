@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -126,6 +127,22 @@ describe("cloud agent proxy", () => {
 		await expect(proxy.agentBrowserUrl(baseUrl, "../x", "ses-1")).rejects.toThrow(/invalid/);
 	});
 
+	it("sends the bearer only to the configured control plane", async () => {
+		const other = await startCp();
+		const otherServer = cp;
+		const { baseUrl, seen } = await startCp();
+		try {
+			proxy = createCloudAgentProxy(() => dataDir, async () => baseUrl);
+			expect(await proxy.agentBrowserUrl(other.baseUrl, "org-1", "ses-1")).toBe("");
+			expect(other.seen).toEqual([]);
+			expect(await proxy.agentBrowserUrl(`${baseUrl}/`, "org-1", "ses-1")).not.toBe("");
+			expect(seen).toEqual([expect.objectContaining({ auth: "Bearer cloud-token" })]);
+		} finally {
+			otherServer?.closeAllConnections();
+			await new Promise<void>((resolve) => (otherServer ? otherServer.close(() => resolve()) : resolve()));
+		}
+	});
+
 	it("waits out the control plane's Retry-After for a session whose agent browser is not connected", async () => {
 		const { baseUrl, seen } = await startCp(() => 409, `{"code":"AGENT_BROWSER_UNAVAILABLE"}`, { "retry-after": "60" });
 		proxy = createCloudAgentProxy(() => dataDir);
@@ -153,6 +170,14 @@ describe("cloud agent proxy", () => {
 		proxy = createCloudAgentProxy(() => dataDir);
 		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
 		expect(seen.map((request) => request.url)).toEqual([route("stats")]);
+		expect(new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1", true)).pathname).toBe("/v/cdp");
+	});
+
+	it("says a person who may only view the session is refused, not that its browser is down", async () => {
+		const { baseUrl } = await startCp(() => 403, "{}");
+		proxy = createCloudAgentProxy(() => dataDir);
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1", true)).toBe("forbidden");
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
 	});
 
 	it("tries again after its server failed to start", async () => {
