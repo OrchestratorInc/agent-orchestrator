@@ -354,16 +354,16 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 				const range = comment.place.kind === "selection" ? findQuoteRange(container, comment.place.quote, index) : null;
 				return range ? [{ id: comment.id, number, range }] : [];
 			});
-			// Code view (a shadow tree this search does not read), a sorted table (rows out of order) and a file still drawing or cut short decide nothing.
+			const placed = new Set(found.map(({ id }) => id));
+			const before = useArtifactCommentsStore.getState().outdated[queueKey] ?? [];
+			// Code view (a shadow tree this search does not read), a sorted table (rows out of order) and a file still drawing or cut short decide nothing about a quote they do not show.
 			if (container.querySelector("diffs-container, [data-table-sorted], [data-file-drawing], [data-artifact-find-unavailable=partial]")) {
 				window.clearTimeout(settle);
-				if (changedLines) setOutdated(queueKey, withLines(useArtifactCommentsStore.getState().outdated[queueKey] ?? [], changedLines));
+				if (changedLines || before.some((id) => placed.has(id))) setOutdated(queueKey, withLines(before.filter((id) => !placed.has(id)), changedLines));
 			}
 			// Once shown (not loading or an error), a quote the file no longer has makes its thread outdated.
 			else if (!container.querySelector("[data-file-panel-message]")) {
-				const placed = new Set(found.map(({ id }) => id));
 				const missing = quoted.filter(({ comment }) => !placed.has(comment.id));
-				const before = useArtifactCommentsStore.getState().outdated[queueKey] ?? [];
 				// Text drawn since is current at once; text not drawn yet is not outdated until known.
 				setOutdated(queueKey, withLines(before.filter((id) => missing.some(({ comment }) => comment.id === id)), changedLines));
 				window.clearTimeout(settle);
@@ -407,7 +407,7 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 		const mutations = typeof MutationObserver === "undefined" || quoted.length + lined.length === 0 ? null : new MutationObserver((list) => {
 			if (list.some((mutation) => !ownUi(mutation.target))) later();
 		});
-		mutations?.observe(container, { attributeFilter: ["data-file-line-count"], childList: true, subtree: true, characterData: true });
+		mutations?.observe(container, { attributeFilter: ["data-file-line-count", "data-file-drawing"], childList: true, subtree: true, characterData: true });
 		const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(later);
 		resize?.observe(container);
 		// A table's rows get their real height when they are first drawn, which moves the rows below.

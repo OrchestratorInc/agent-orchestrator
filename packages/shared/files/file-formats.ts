@@ -36,9 +36,10 @@ export function isDelimitedTextPath(path: string): boolean {
 /**
  * Parses CSV (or TSV for a `.tsv` path) into rows of cells. Quoted fields may
  * hold the delimiter, newlines, and `""` for a literal quote, and may follow
- * leading whitespace. A trailing newline does not add an empty row.
+ * leading whitespace. A trailing newline does not add an empty row. The last
+ * row of a text `cut` short is dropped when it is unfinished, unless it is the only one.
  */
-export function parseDelimitedText(content: string, path: string): string[][] {
+export function parseDelimitedText(content: string, path: string, cut = false): string[][] {
 	const delimiter = /\.tsv$/i.test(path) ? "\t" : ",";
 	const text = content.startsWith("\uFEFF") ? content.slice(1) : content;
 	const rows: string[][] = [];
@@ -74,7 +75,7 @@ export function parseDelimitedText(content: string, path: string): string[][] {
 			cell += char;
 		}
 	}
-	if (cell !== "" || row.length > 0 || fieldStarted) {
+	if ((cell !== "" || row.length > 0 || fieldStarted) && !(cut && rows.length > 0)) {
 		row.push(cell);
 		rows.push(row);
 	}
@@ -100,8 +101,8 @@ export function cellNumber(cell: string): number {
  * padded to the widest, and a column whose non-empty cells are all numbers is
  * marked numeric.
  */
-export function delimitedTable(content: string, path: string): { header: string[]; rows: string[][]; numeric: boolean[] } {
-	const [first = [], ...rest] = parseDelimitedText(content, path);
+export function delimitedTable(content: string, path: string, cut = false): { header: string[]; rows: string[][]; numeric: boolean[] } {
+	const [first = [], ...rest] = parseDelimitedText(content, path, cut);
 	const width = rest.reduce((max, row) => Math.max(max, row.length), first.length);
 	const pad = (row: string[]) => Array.from({ length: width }, (_, index) => row[index] ?? "");
 	const rows = rest.map(pad);

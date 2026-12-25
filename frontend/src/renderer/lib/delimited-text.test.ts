@@ -42,4 +42,10 @@ describe("parseDelimitedText", () => {
 		expect(parseDelimitedText("header\n", "data.csv")).toEqual([["header"]]);
 		expect(parseDelimitedText("header\n", "data.tsv")).toEqual([["header"]]);
 	});
+
+	it("drops the unfinished last row of a text cut short, but never the only one", () => {
+		expect(parseDelimitedText('name,note\nalpha,1\n"beta\nline 2\n', "data.csv", true)).toEqual([["name", "note"], ["alpha", "1"]]);
+		expect(parseDelimitedText("name,note\ralpha,1\rbe", "data.csv", true)).toEqual([["name", "note"], ["alpha", "1"]]);
+		expect(parseDelimitedText("name,no", "data.csv", true)).toEqual([["name", "no"]]);
+	});
 });

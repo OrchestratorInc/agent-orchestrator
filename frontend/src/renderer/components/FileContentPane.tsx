@@ -499,7 +499,7 @@ export function FileContentPane({
 
 	const renderedView = markdownAvailable
 		? <MarkdownFileView content={detail.content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source)} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />
-		: canRenderTable(path, detail, source) ? <TableFileView content={detail.content} path={path} />
+		: canRenderTable(path, detail, source) ? <TableFileView content={detail.content} cut={detail.contentTruncated} path={path} />
 		: canRenderMermaid(path, detail) ? <div className="p-3"><MermaidBlock code={detail.content} /></div>
 		: <SvgFileView content={detail.content} notes={source.kind === "artifact" && source.savedVersion === undefined} path={path} />;
 	const firstRowsNotice = effectiveMode === "rendered" && renderedAvailable && showsFirstRows(path, detail, source) ? (

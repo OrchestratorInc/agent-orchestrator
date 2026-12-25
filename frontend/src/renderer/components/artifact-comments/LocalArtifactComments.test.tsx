@@ -65,7 +65,7 @@ function PdfLikeView({ canSend, children }: { canSend?: boolean; children?: Reac
 }
 
 /** A file's view showing `shown`; with `pdfText`, a PDF whose pages not drawn hold the rest of that text. */
-function TextView({ code = false, pdfText, shown }: { code?: boolean; pdfText?: string; shown: string }) {
+function TextView({ code = false, pdfText, shown, unfinished }: { code?: boolean; pdfText?: string; shown: string; unfinished?: Record<string, string> }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const pagesRef = useRef<HTMLDivElement>(null);
 	const queue = useArtifactCommentQueue({ name: "report.pdf", path: "report.pdf", sessionId: "sess-pdf" });
@@ -73,7 +73,7 @@ function TextView({ code = false, pdfText, shown }: { code?: boolean; pdfText?: 
 	return (
 		<TooltipProvider>
 			<div ref={ref}>
-				<div {...(pdfText === undefined ? {} : { "data-pdf-document": "" })} ref={pagesRef}>{code ? createElement("diffs-container") : <p>{shown}</p>}</div>
+				<div {...(pdfText === undefined ? {} : { "data-pdf-document": "" })} {...unfinished} ref={pagesRef}>{code ? createElement("diffs-container") : <p>{shown}</p>}</div>
 			</div>
 			<LocalArtifactCommentMarks containerRef={ref} queue={queue} />
 		</TooltipProvider>
@@ -245,6 +245,25 @@ describe("LocalArtifactCommentMarks", () => {
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
 		expect(screen.getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["a", "1", "b", "2"]);
 		expect(outdatedIds()).toEqual([]);
+	});
+
+	it("clears a thread's outdated mark once a file cut short shows its text again, and keeps the marks of text not shown", async () => {
+		const owner = { sessionId: "sess-pdf", path: "report.pdf", name: "report.pdf" };
+		useArtifactCommentsStore.getState().addThread(KEY, owner, { place: { kind: "selection", quote: "Cache it." }, body: "For how long?" });
+		const beyond = useArtifactCommentsStore.getState().addThread(KEY, owner, { place: { kind: "selection", quote: "Ship on Friday." }, body: "Which Friday?" })!;
+		const view = render(<TextView shown="Something else" />);
+		await waitFor(() => expect(outdatedIds()).toHaveLength(2), { timeout: 2000 });
+		view.rerender(<TextView shown="Cache it." unfinished={{ "data-artifact-find-unavailable": "partial" }} />);
+		await waitFor(() => expect(outdatedIds()).toEqual([beyond]));
+	});
+
+	it("marks a thread outdated when a view finishes drawing without adding anything", async () => {
+		const id = useArtifactCommentsStore.getState().addThread(KEY, { sessionId: "sess-pdf", path: "report.pdf", name: "report.pdf" }, { place: { kind: "selection", quote: "Cache it." }, body: "For how long?" })!;
+		const view = render(<TextView shown="Something else" unfinished={{ "data-file-drawing": "" }} />);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
+		expect(outdatedIds()).toEqual([]);
+		view.rerender(<TextView shown="Something else" />);
+		await waitFor(() => expect(outdatedIds()).toEqual([id]), { timeout: 2000 });
 	});
 
 	it("opens the delete dialog over the thread's card", async () => {
