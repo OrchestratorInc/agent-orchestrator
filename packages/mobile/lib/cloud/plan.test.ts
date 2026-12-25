@@ -93,16 +93,18 @@ describe("an entitled plan without its limits", () => {
 });
 
 // Plans sell the Cloud VM (boat, or Freestyle), and Coder for an organization that doesn't run it
-// free; one with its own Coder or the coder capability (customCoder) keeps
-// its Coder sessions on Free.
+// free; one with its own Coder or the coder capability keeps its Coder sessions
+// on Free. Every organization may connect a Coder (customCoder), which alone
+// gives it none to run on.
 describe("what a plan pays for", () => {
-	const coderFree = { defaultProvider: "coder", customCoder: true };
+	const coderFree = { providers: ["boat", "coder"], defaultProvider: "coder", customCoder: true };
+	const mayConnectCoder = { providers: ["boat"], defaultProvider: "boat", customCoder: true };
 	it("counts the Cloud VM (boat or Freestyle) always, Coder unless the organization runs it free, and nothing else", () => {
 		expect(cloudSessionBilled("freestyle", coderFree)).toBe(true);
 		expect(cloudSessionBilled("boat", coderFree)).toBe(true);
-		expect(cloudSessionBilled(undefined, { defaultProvider: "boat", customCoder: false })).toBe(true);
+		expect(cloudSessionBilled(undefined, { providers: ["boat"], defaultProvider: "boat", customCoder: false })).toBe(true);
 		expect(cloudSessionBilled("coder", coderFree)).toBe(false);
-		expect(cloudSessionBilled("coder", { defaultProvider: "freestyle", customCoder: false })).toBe(true);
+		expect(cloudSessionBilled("coder", { providers: ["freestyle", "coder"], defaultProvider: "freestyle", customCoder: false })).toBe(true);
 		expect(cloudSessionBilled("docker", coderFree)).toBe(false);
 		// The project names none: the organization's default.
 		expect(cloudSessionBilled(undefined, coderFree)).toBe(false);
@@ -113,7 +115,7 @@ describe("what a plan pays for", () => {
 	// free Coder, so Free can't say it has no cloud agents there.
 	it("says what Free includes: Coder only where Coder runs free, else no cloud agents", () => {
 		expect(freePlanSummary(coderFree)).toBe("Coder only");
-		expect(freePlanSummary({ customCoder: false })).toBe("No cloud agents");
+		expect(freePlanSummary({ providers: ["boat", "coder"], customCoder: false })).toBe("No cloud agents");
 		expect(freePlanSummary(undefined)).toBe("No cloud agents");
 	});
 
@@ -121,7 +123,14 @@ describe("what a plan pays for", () => {
 		expect(cloudPlanBlock(free, NOW, cloudSessionBilled("coder", coderFree))).toBeUndefined();
 		expect(cloudPlanBlock(free, NOW, cloudSessionBilled("freestyle", coderFree))).toMatchObject({ reason: "plan" });
 		expect(cloudAgentsOffered({ status: "ready", summary: free }, coderFree)).toBe(true);
-		expect(cloudAgentsOffered({ status: "ready", summary: free }, { customCoder: false })).toBe(false);
+		expect(cloudAgentsOffered({ status: "ready", summary: free }, { providers: ["boat", "coder"], customCoder: false })).toBe(false);
+	});
+
+	it("doesn't take leave to connect a Coder for having one", () => {
+		expect(cloudAgentsOffered({ status: "ready", summary: free }, mayConnectCoder)).toBe(false);
+		expect(freePlanSummary(mayConnectCoder)).toBe("No cloud agents");
+		expect(cloudSessionBilled(undefined, mayConnectCoder)).toBe(true);
+		expect(cloudSessionBilled("coder", mayConnectCoder)).toBe(true);
 	});
 });
 

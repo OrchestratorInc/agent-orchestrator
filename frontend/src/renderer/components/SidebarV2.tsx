@@ -8,18 +8,29 @@ import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars"
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import {
+	AutoScrollActivator,
 	DndContext,
 	KeyboardSensor,
 	PointerSensor,
 	closestCenter,
+	getClientRect,
+	pointerWithin,
 	useSensor,
 	useSensors,
+	type AutoScrollOptions,
+	type ClientRect,
+	type CollisionDetection,
+	type DataRef,
+	type DroppableContainer,
+	type KeyboardCoordinateGetter,
 	type Modifier,
 	type DragEndEvent,
+	type DragStartEvent,
+	type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal } from "@/components/app-icons";
+import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, RotateCw, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, memo, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
@@ -49,9 +60,10 @@ import { useLatestCallback } from "../hooks/useStable";
 import { useCloudLocalAuth } from "../hooks/useCloudLocalAuth";
 import { useLocalSignInDialogStore } from "../stores/local-signin-dialog-store";
 import { useShellMaybe } from "../lib/shell-context";
+import { offlineReason } from "../lib/remote-host-offline";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { MAX_SESSION_DISPLAY_NAME_LEN, useSessionRename } from "../hooks/useSessionRename";
-import { useSessionPreviewHover } from "../hooks/useSessionPreviewHover";
+import { setSessionPreviewDragSuppressed, useSessionPreviewHover } from "../hooks/useSessionPreviewHover";
 import { type AppShortcutId, effectiveShortcutBindings, shortcutBindingKeys } from "../../shared/shortcuts";
 import {
 	ContextMenu,
@@ -100,6 +112,7 @@ import { ProjectIcon } from "./ProjectIcon";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { OrchestratorIcon } from "./icons";
 import { Badge } from "./ui/badge";
+import { hostReconnecting, useHostRetry } from "./HostOfflineStatus";
 import { cn } from "../lib/utils";
 import { sessionPRLine } from "../lib/session-pr-line";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -226,12 +239,62 @@ const KEYBOARD_SENSOR_OPTIONS = {
 	keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space"] },
 };
 
-function useReorderSensors() {
+function useReorderSensors(keyboardOptions = KEYBOARD_SENSOR_OPTIONS) {
 	return useSensors(
 		useSensor(PointerSensor, POINTER_SENSOR_OPTIONS),
-		useSensor(KeyboardSensor, KEYBOARD_SENSOR_OPTIONS),
+		useSensor(KeyboardSensor, keyboardOptions),
 	);
 }
+
+const isPinnedOrchestrator = (entry: { data: DataRef } | null | undefined) => entry?.data.current?.pinned === true;
+const sameDropSide = (a: { data: DataRef } | null | undefined, b: { data: DataRef }) => isPinnedOrchestrator(a) === isPinnedOrchestrator(b) && a?.data.current?.place === b.data.current?.place;
+
+/** dnd-kit's drop-target map, holding only one side of the orchestrator pin boundary. */
+class SamePinDroppables extends Map<UniqueIdentifier, DroppableContainer> {
+	override get(id: UniqueIdentifier | null | undefined) {
+		return id == null ? undefined : super.get(id);
+	}
+	toArray() {
+		return Array.from(this.values());
+	}
+	getEnabled() {
+		return this.toArray().filter((container) => !container.disabled);
+	}
+	getNodeFor(id: UniqueIdentifier | null | undefined) {
+		return this.get(id)?.node.current ?? undefined;
+	}
+}
+
+// Pins and the rest each sort among themselves, by keyboard as by pointer.
+const orchestratorKeyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
+	const { active, droppableContainers } = args.context;
+	const scoped = new SamePinDroppables(droppableContainers.getEnabled().filter((container) => sameDropSide(active, container)).map((container): [UniqueIdentifier, DroppableContainer] => [container.id, container]));
+	return sortableKeyboardCoordinates(event, { ...args, context: { ...args.context, droppableContainers: scoped } });
+};
+const ORCHESTRATOR_KEYBOARD_SENSOR_OPTIONS = { ...KEYBOARD_SENSOR_OPTIONS, coordinateGetter: orchestratorKeyboardCoordinates };
+
+// The keyboard puts the dragged row's bottom on a later target's bottom and its top on an earlier one's top; rows with workers differ in height.
+const closestEdge: CollisionDetection = ({ active, collisionRect, droppableContainers, droppableRects }) => {
+	const home = droppableRects.get(active.id);
+	const below = Boolean(home && collisionRect.top > home.top);
+	return droppableContainers
+		.flatMap((container) => {
+			const rect = droppableRects.get(container.id);
+			const value = rect ? (below ? Math.abs(rect.bottom - collisionRect.bottom) : Math.abs(rect.top - collisionRect.top)) : null;
+			return value === null ? [] : [{ id: container.id, data: { droppableContainer: container, value } }];
+		})
+		.sort((a, b) => a.data.value - b.data.value);
+};
+
+// Rows with workers are tall, so the target is the row under the pointer, or the nearest one to it.
+const orchestratorCollisions: CollisionDetection = (args) => {
+	const scoped = { ...args, droppableContainers: args.droppableContainers.filter((container) => sameDropSide(args.active, container)) };
+	const pointer = args.pointerCoordinates;
+	if (!pointer) return closestEdge(scoped);
+	const pointed = pointerWithin(scoped);
+	if (pointed.length) return pointed;
+	return closestCenter({ ...scoped, collisionRect: { top: pointer.y, bottom: pointer.y, left: pointer.x, right: pointer.x, width: 0, height: 0 } });
+};
 
 // Browsers dispatch a click after pointerup even when dnd-kit has just completed
 // a drag. Suppress only that same-turn synthetic click; if no click follows,
@@ -731,10 +794,12 @@ export const SidebarV2 = memo(function SidebarV2({
 	const pinnedOrchestratorIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
 	const workerOwners = useMemo(() => sidebarWorkerOwners([...workspaces, ...remoteWorkspaces]), [workspaces, remoteWorkspaces]);
 	const cloudUserId = useCloudMeUserId();
-	const listedBots = useMemo(
+	const sortedBots = useMemo(
 		() => sidebarOrchestrators(projectWorkspaces, remoteWorkspaces, { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId }, workerOwners),
 		[projectWorkspaces, remoteWorkspaces, orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId, workerOwners],
 	);
+	const orchestratorPlaces = useMemo(() => groupOrchestratorsByPlace(sortedBots, remoteHosts), [sortedBots, remoteHosts]);
+	const listedBots = useMemo(() => orchestratorPlaces.flatMap((place) => place.projects), [orchestratorPlaces]);
 	const projectAvatars = useProjectAvatars(projectWorkspaces);
 	const { mutate: pinSessionMutate } = usePinSession();
 	const { mutate: unpinSessionMutate } = useUnpinSession();
@@ -1139,6 +1204,8 @@ export const SidebarV2 = memo(function SidebarV2({
 								activeSessionId={selection.activeSessionId}
 								onOpenSettings={openOrchestratorSettings}
 								listed={listedBots}
+								places={orchestratorPlaces}
+								remoteHosts={remoteHosts}
 								remoteProjects={remoteProjects}
 								selection={selection}
 							/>
@@ -1534,6 +1601,8 @@ function OrchestratorsSection({
 	onOpenEntry,
 	onRemoveProject,
 	listed,
+	places,
+	remoteHosts,
 	remoteProjects,
 	selection,
 	activeSessionId,
@@ -1545,6 +1614,8 @@ function OrchestratorsSection({
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onRemoveProject: (project: BotWorkspace) => void;
 	listed: readonly BotWorkspace[];
+	places: readonly OrchestratorPlace[];
+	remoteHosts: readonly RemoteHost[];
 	/** Self-hosted machines' projects, which V2 lists beside this computer's. */
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
 	selection: Pick<Selection, "activeRemoteHostId" | "activeRemoteSessionId">;
@@ -1563,35 +1634,63 @@ function OrchestratorsSection({
 	const setOrchestratorOrder = useSidebarViewStore((state) => state.setOrchestratorOrder);
 	const pinnedIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
 	const setOrchestratorPinned = useSidebarViewStore((state) => state.setOrchestratorPinned);
+	const setPinnedOrchestratorOrder = useSidebarViewStore((state) => state.setPinnedOrchestratorOrder);
 	const listedIds = useMemo(() => listed.map((project) => sessionUiKey(project.id, project.hostId)), [listed]);
-	const sensors = useReorderSensors();
+	const labelled = places.length > 1 || places[0]?.kind === "host";
+	const placeOf = useMemo(
+		() => new Map(places.flatMap((place) => place.ids.map((id) => [id, place.key] as const))),
+		[places],
+	);
+	const sensors = useReorderSensors(ORCHESTRATOR_KEYBOARD_SENSOR_OPTIONS);
 	const dragClickGuard = usePostDragClickGuard();
 	const [listDragging, setListDragging] = useState(false);
-	const [dropTransitionDisabledId, setDropTransitionDisabledId] = useState<string | null>(null);
-	const dropTransitionFrameRef = useRef<number | null>(null);
 	useGrabbingCursor(listDragging);
 	const listRef = useRef<HTMLDivElement>(null);
-	// Each row's parent is its own group, so bound drags by the whole list rather than dnd-kit's parent rect.
-	const restrictToOrchestratorList = useCallback<Modifier>(
-		(args) => restrictToListBounds({ ...args, containerNodeRect: listRef.current?.getBoundingClientRect() ?? args.containerNodeRect }),
-		[],
-	);
+	// The first and last orchestrator of the pinned rows, or of the rest, that the dragged row moves among.
+	const dragBlockRef = useRef<{ first: Element; last: Element } | null>(null);
+	const draggedRowRef = useRef<{ top: number; bottom: number } | null>(null);
+	const dragBlockRect = useCallback((): ClientRect | null => {
+		const list = listRef.current?.getBoundingClientRect();
+		const block = dragBlockRef.current;
+		if (!list) return null;
+		if (!block?.first.isConnected || !block.last.isConnected) return list;
+		const top = getClientRect(block.first, { ignoreTransform: true }).top;
+		const bottom = getClientRect(block.last, { ignoreTransform: true }).bottom;
+		return { left: list.left, right: list.right, width: list.width, top, bottom, height: bottom - top };
+	}, []);
+	const restrictToOrchestratorList = useCallback<Modifier>((args) => {
+		const transform = restrictToListBounds({ ...args, containerNodeRect: dragBlockRect() ?? args.containerNodeRect });
+		draggedRowRef.current = args.activeNodeRect ? { top: args.activeNodeRect.top + transform.y, bottom: args.activeNodeRect.bottom + transform.y } : null;
+		return transform;
+	}, [dragBlockRect]);
+	// Scroll only the Orchestrators list, toward the edge the dragged row is near, while its block continues past that edge.
+	const autoScroll = useMemo<AutoScrollOptions>(() => ({
+		activator: AutoScrollActivator.DraggableRect,
+		canScroll: (element) => {
+			const block = dragBlockRect();
+			const row = draggedRowRef.current;
+			if (!block || !row || element !== listRef.current?.closest("[data-sidebar-section-scroller]")) return false;
+			const view = element.getBoundingClientRect();
+			return row.top + row.bottom > view.top + view.bottom ? block.bottom > view.bottom + 1 : block.top < view.top - 1;
+		},
+	}), [dragBlockRect]);
 	const hasStickyRows = listedIds.some((key) => Boolean(workersByProject.get(key)?.length));
-	// Off while dragging: dnd-kit's transforms would be measured as covered rows.
 	useLayoutEffect(() => {
 		const list = listRef.current;
 		const scroller = list?.closest<HTMLElement>("[data-sidebar-section-scroller]");
-		if (!hasStickyRows || listDragging || !list || !scroller) return;
+		if (!hasStickyRows || !list || !scroller) return;
 		return keepStuckOrchestratorRowsClear(list, scroller);
-	}, [hasStickyRows, listDragging]);
+	}, [hasStickyRows]);
 
-	const clearDropTransitionFrame = useCallback(() => {
-		if (dropTransitionFrameRef.current !== null) {
-			cancelAnimationFrame(dropTransitionFrameRef.current);
-			dropTransitionFrameRef.current = null;
-		}
-	}, []);
-	useEffect(() => clearDropTransitionFrame, [clearDropTransitionFrame]);
+	useEffect(() => {
+		if (!listDragging) return;
+		setSessionPreviewDragSuppressed(true);
+		return () => {
+			dragBlockRef.current = null;
+			draggedRowRef.current = null;
+			setSessionPreviewDragSuppressed(false);
+		};
+	}, [listDragging]);
 
 	const handleSortChange = useCallback((value: string) => {
 		const next = value as SidebarOrchestratorSort;
@@ -1603,33 +1702,61 @@ function OrchestratorsSection({
 		setSort(next);
 	}, [listedIds, setOrchestratorOrder, setSort]);
 
+	const onDragStart = useCallback(({ active }: DragStartEvent) => {
+		const list = listRef.current;
+		const activeId = String(active.id);
+		const activePinned = pinnedIds.includes(activeId);
+		const rows = list ? Array.from(list.querySelectorAll("[data-orchestrator-group]")) : [];
+		const groups = rows.filter((_, index) => pinnedIds.includes(listedIds[index]) === activePinned && placeOf.get(listedIds[index]) === placeOf.get(activeId));
+		const first = groups.at(0);
+		const last = groups.at(-1);
+		dragBlockRef.current = first && last ? { first, last } : null;
+		setListDragging(true);
+	}, [listedIds, pinnedIds, placeOf]);
+
+	// The new order lands in the same commit that ends the drag, so the first frame after a drop shows it.
 	const onDragEnd = useCallback(({ active, over }: DragEndEvent) => {
 		const activeId = String(active.id);
+		const overId = over ? String(over.id) : null;
 		dragClickGuard.markDragEnded(activeId);
-		clearDropTransitionFrame();
-		// Pins keep their pin order, so a drop on or among them glides home.
-		if (!over || pinnedIds.includes(activeId) || pinnedIds.includes(String(over.id))) {
-			setListDragging(false);
-			setDropTransitionDisabledId(null);
-			return;
-		}
-		const next = reorderById(listedIds, activeId, String(over.id));
+		const activePinned = pinnedIds.includes(activeId);
 		flushSync(() => {
-			if (next) setOrchestratorOrder(next);
+			if (overId && pinnedIds.includes(overId) === activePinned && placeOf.get(overId) === placeOf.get(activeId)) {
+				const next = reorderById(activePinned ? pinnedIds : listedIds, activeId, overId);
+				if (next && activePinned) setPinnedOrchestratorOrder(next);
+				else if (next) setOrchestratorOrder(next);
+			}
 			setListDragging(false);
-			setDropTransitionDisabledId(activeId);
 		});
-		dropTransitionFrameRef.current = requestAnimationFrame(() => {
-			dropTransitionFrameRef.current = null;
-			setDropTransitionDisabledId(null);
-		});
-	}, [clearDropTransitionFrame, dragClickGuard, listedIds, pinnedIds, setOrchestratorOrder]);
+	}, [dragClickGuard, listedIds, pinnedIds, placeOf, setOrchestratorOrder, setPinnedOrchestratorOrder]);
 
-	const onDragCancel = useCallback(() => {
-		clearDropTransitionFrame();
-		setListDragging(false);
-		setDropTransitionDisabledId(null);
-	}, [clearDropTransitionFrame]);
+	const onDragCancel = useCallback(() => setListDragging(false), []);
+	const renderRow = (project: BotWorkspace) => {
+		const key = sessionUiKey(project.id, project.hostId);
+		return (
+			<SortableOrchestratorListRow
+				detailed={detailed}
+				expanded={expandedBots.get(key) === true}
+				toggleWorkers={toggleWorkers}
+				workers={workersByProject.get(key)}
+				onOpenEntry={onOpenEntry}
+				onRemoveProject={onRemoveProject}
+				activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
+				consumeDragClick={dragClickGuard.consumeClick}
+				grouped={labelled}
+				hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
+				key={JSON.stringify([key, project.kind, project.cloudOrgId])}
+				listIsDragging={listDragging}
+				onActivity={touchOrchestrator}
+				onOpenSettings={onOpenSettings}
+				onPinnedChange={setOrchestratorPinned}
+				optimisticActivityAt={orchestratorActivityAt[key]}
+				pinned={pinnedIds.includes(key)}
+				place={placeOf.get(key) ?? ""}
+				project={project}
+			/>
+		);
+	};
 	const sortLabel: Record<SidebarOrchestratorSort, string> = {
 		recent: t("shell.sortRecent"),
 		name: t("shell.sortName"),
@@ -1675,45 +1802,115 @@ function OrchestratorsSection({
 				wrapperClassName="flex flex-col flex-1"
 			>
 				<DndContext
-					collisionDetection={closestCenter}
+					autoScroll={autoScroll}
+					collisionDetection={orchestratorCollisions}
 					id={ORCHESTRATORS_DND_ID}
 					modifiers={[restrictToOrchestratorList]}
 					onDragCancel={onDragCancel}
 					onDragEnd={onDragEnd}
-					onDragStart={() => setListDragging(true)}
+					onDragStart={onDragStart}
 					sensors={sensors}
 				>
 					<SortableContext items={listedIds} strategy={verticalListSortingStrategy}>
 						<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5")} ref={listRef}>
-							{listed.map((project) => {
-								const key = sessionUiKey(project.id, project.hostId);
-								return (
-									<SortableOrchestratorListRow
-										detailed={detailed}
-										expanded={expandedBots.get(key) === true}
-										toggleWorkers={toggleWorkers}
-										workers={workersByProject.get(key)}
-										onOpenEntry={onOpenEntry}
-										onRemoveProject={onRemoveProject}
-										activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
-										consumeDragClick={dragClickGuard.consumeClick}
-										dropTransitionDisabled={dropTransitionDisabledId === key}
-										hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
-										key={JSON.stringify([key, project.kind, project.cloudOrgId])}
-										listIsDragging={listDragging}
-										onActivity={touchOrchestrator}
-										onOpenSettings={onOpenSettings}
-										onPinnedChange={setOrchestratorPinned}
-										optimisticActivityAt={orchestratorActivityAt[key]}
-										pinned={pinnedIds.includes(key)}
-										project={project}
-									/>
-								);
-							})}
+							{places.map((place) => (
+								<OrchestratorPlaceGroup
+									detailed={detailed}
+									host={place.hostId ? remoteHosts.find((host) => host.hostId === place.hostId) : undefined}
+									key={place.key}
+									labelled={labelled}
+									place={place}
+								>
+									{place.projects.map(renderRow)}
+								</OrchestratorPlaceGroup>
+							))}
 						</div>
 					</SortableContext>
 				</DndContext>
 			</SidebarSectionScroller>
+		</div>
+	);
+}
+
+type OrchestratorPlace = { key: string; kind: "local" | "cloud" | "host"; hostId?: string; label?: string; projects: BotWorkspace[]; ids: string[] };
+
+function groupOrchestratorsByPlace(listed: readonly BotWorkspace[], remoteHosts: readonly RemoteHost[]): OrchestratorPlace[] {
+	const local: BotWorkspace[] = [];
+	const cloud: BotWorkspace[] = [];
+	const hosts = new Map<string, BotWorkspace[]>();
+	for (const project of listed) {
+		if (project.hostId) hosts.set(project.hostId, [...(hosts.get(project.hostId) ?? []), project]);
+		else if (project.kind === CLOUD_PROJECT_KIND || newestActiveOrchestrator(project.sessions)?.cloud) cloud.push(project);
+		else local.push(project);
+	}
+	const hostOrder = new Map(remoteHosts.map((host, index) => [host.hostId, index]));
+	const remote = [...hosts].sort(([a], [b]) => (hostOrder.get(a) ?? hostOrder.size) - (hostOrder.get(b) ?? hostOrder.size));
+	const ids = (projects: readonly BotWorkspace[]) => projects.map((project) => sessionUiKey(project.id, project.hostId));
+	return [
+		...(local.length ? [{ key: "local", kind: "local" as const, projects: local, ids: ids(local) }] : []),
+		...(cloud.length ? [{ key: "cloud", kind: "cloud" as const, projects: cloud, ids: ids(cloud) }] : []),
+		...remote.map(([hostId, projects]) => ({
+			key: `host:${hostId}`,
+			kind: "host" as const,
+			hostId,
+			label: remoteHosts.find((host) => host.hostId === hostId)?.label || hostId,
+			projects,
+			ids: ids(projects),
+		})),
+	];
+}
+
+function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
+	place: OrchestratorPlace;
+	host?: RemoteHost;
+	detailed: boolean;
+	labelled: boolean;
+	children: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const listSettled = useShellMaybe()?.remoteHostsSettled === true;
+	const retry = useHostRetry(host);
+	const label = place.kind === "local" ? t("remote.thisComputer") : place.kind === "cloud" ? t("shell.cloudProjectBadge") : (place.label ?? "");
+	const remote = place.kind === "host";
+	const away = remote && (host?.status !== "connected" || host.missedCheck === true);
+	const attempting = away && (retry.retrying || host?.status === "connecting" || host?.missedCheck === true || (!host && !listSettled));
+	const reconnecting = away && (retry.retrying || hostReconnecting(host, listSettled));
+	return (
+		<div aria-label={labelled ? label : undefined} className="flex flex-col" data-orchestrator-place={place.kind} role={labelled ? "group" : undefined}>
+			{labelled ? <div className="flex h-7 shrink-0 items-center gap-1.5 pl-2.5 pr-1 pt-1 text-caption text-passive" data-orchestrator-place-label="">
+				<span className="min-w-0 flex-1 truncate">{label}</span>
+				{attempting ? <span className="shrink-0 text-muted-foreground" role="status">{t("remote.reconnectingUnnamed")}</span> : null}
+				{away && !attempting ? (
+					<>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<span className={cn("inline-flex shrink-0 items-center gap-1", reconnecting ? "text-muted-foreground" : "text-warning")} role="status" tabIndex={0}>
+									{reconnecting ? null : <WifiOff aria-hidden="true" className="size-icon-xs" />}
+									{reconnecting ? t("remote.reconnectingUnnamed") : t("remote.offline")}
+								</span>
+							</TooltipTrigger>
+							<TooltipContent className="max-w-72">{offlineReason(host, t)}</TooltipContent>
+						</Tooltip>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									aria-label={t("remote.retryHost", { label })}
+									className={`size-5 ${ROW_ACTION_BUTTON_CLASS}`}
+									disabled={!retry.canRetry}
+									onClick={() => void retry.retry()}
+									size="none"
+									type="button"
+									variant="quiet"
+								>
+									<RotateCw aria-hidden="true" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent>{t("remote.retry")}</TooltipContent>
+						</Tooltip>
+					</>
+				) : null}
+			</div> : null}
+			<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5", away && !attempting && "opacity-75")}>{children}</div>
 		</div>
 	);
 }
@@ -1810,14 +2007,17 @@ function SessionsSectionHeader({
 	);
 }
 
-const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
-	dropTransitionDisabled,
-	...row
-}: Omit<ComponentProps<typeof OrchestratorListRow>, "reorder"> & { dropTransitionDisabled: boolean }) {
-	const { project } = row;
+const noLayoutAnimation = () => false;
+
+const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({ place, ...row }: Omit<ComponentProps<typeof OrchestratorListRow>, "reorder"> & { place: string }) {
+	const { project, listIsDragging = false, pinned } = row;
+	const data = useMemo(() => ({ pinned, place }), [pinned, place]);
 	const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({
+		animateLayoutChanges: noLayoutAnimation,
+		data,
 		id: sessionUiKey(project.id, project.hostId),
 	});
+	const dropTransitionDisabled = !listIsDragging;
 	const reorder = useMemo(
 		() => ({ attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition, dropTransitionDisabled }),
 		[attributes, dropTransitionDisabled, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition],
@@ -1844,10 +2044,12 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	listIsDragging = false,
 	reorder,
 	hostLabel,
+	grouped = false,
 }: {
 	project: BotWorkspace;
 	/** The self-hosted machine it runs on, when not this computer. */
 	hostLabel?: string;
+	grouped?: boolean;
 	detailed: boolean;
 	activeSessionId?: string;
 	optimisticActivityAt?: number;
@@ -1941,15 +2143,6 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const sticky = expanded && Boolean(workers?.length);
 	const showRowActions = !dragging && !contextMenuOpen;
 	const preview = useSessionPreviewHover(Boolean(menuOpen || contextMenuOpen || dragging));
-	const setPreviewRow = preview.rowRef;
-	const setSortableNode = reorder?.setNodeRef;
-	const rowNodeRef = useCallback(
-		(node: HTMLDivElement | null) => {
-			setPreviewRow(node);
-			setSortableNode?.(node);
-		},
-		[setPreviewRow, setSortableNode],
-	);
 	const { buildMenuEntries, removeDialog } = useProjectRowMenu({
 		workspace: project,
 		v2Bot: true,
@@ -1972,8 +2165,14 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	);
 
 	return (
-		// Its own box, so the next orchestrator pushes a stuck row out.
-		<div className="flex flex-col [gap:inherit]" data-orchestrator-group="">
+		// Its own box, so the next orchestrator pushes a stuck row out; its workers move with it in a drag.
+		<div
+			className={cn("flex flex-col [gap:inherit]", reorder?.isDragging && "relative z-chrome opacity-60")}
+			data-orchestrator-group=""
+			ref={reorder?.setNodeRef}
+			// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
+			style={reorder ? sortableRowStyle(reorder) : undefined}
+		>
 		<ContextMenu
 			onOpenChange={(open) => {
 				setContextMenuOpen(open);
@@ -1993,15 +2192,13 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								active || unreadCount > 0 ? "text-foreground" : "text-muted-foreground",
 								// The highlight host clears its own fill on hover, so the backing is a pseudo-element.
 								sticky && "sticky top-0 z-[2] rounded-none before:absolute before:inset-0 before:bg-sidebar before:content-['']",
-								reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
+								reorder?.isDragging && "cursor-grabbing",
 							)}
 							data-dragging={reorder?.isDragging ? "true" : undefined}
 							data-orchestrator-row={project.id}
 							data-preview-open={preview.open ? "" : undefined}
 							data-unread={unreadCount > 0 ? "true" : undefined}
-							ref={rowNodeRef}
-							// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
-							style={reorder ? sortableRowStyle(reorder) : undefined}
+							ref={preview.rowRef}
 							{...preview.triggerProps}
 						>
 							<NavRowHighlight active={active} disabled={dragging} />
@@ -2036,8 +2233,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								<span className="z-[1] flex min-w-0 flex-col">
 									<span className={cn("flex min-w-0 items-center gap-1.5", detailed && "pb-4")}>
 										<span className={cn("truncate", unreadCount > 0 && "font-medium")}>{bot.name}</span>
-										{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
-										{cloud ? <CloudMark /> : null}
+										{cloud && !grouped ? <CloudMark /> : null}
 									</span>
 									{detailed ? (
 										<span className={cn("absolute bottom-1.5 left-13 right-10 truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
@@ -2155,12 +2351,13 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		{expanded && workers?.length ? (
 			<WorkerLabelContext.Provider value>
 			<SessionRowDisplayContext.Provider value={workerDisplay}>
-				<div className={cn("sidebar-tree", detailed && "-mt-1.5", dragging && "invisible")} data-orchestrator-workers={detailed ? "detailed" : "compact"}>
+				<div className={cn("sidebar-tree", detailed && "-mt-1.5")} data-orchestrator-workers={detailed ? "detailed" : "compact"}>
 					<SidebarMenuSub className={FLAT_LIST_CLASS}>
 						{workers.map((entry) => (
 							<ListSessionRow
 								active={entry === activeWorker}
 								entry={entry}
+								hideHost={grouped && entry.hostId === project.hostId}
 								key={entry.key}
 								onKilled={(session) => { if (session.id === activeSessionId) openBotView(); }}
 								onOpenEntry={onOpenEntry}
@@ -2585,19 +2782,21 @@ const ListSessionRow = memo(function ListSessionRow({
 	onOpenEntry,
 	onKilled,
 	tree = false,
+	hideHost = false,
 }: {
 	entry: SidebarListEntry;
 	active: boolean;
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onKilled: (session: WorkspaceSession) => void;
 	tree?: boolean;
+	hideHost?: boolean;
 }) {
 	const open = useCallback(() => onOpenEntry(entry), [entry, onOpenEntry]);
 	return (
 		<SessionRow
 			active={active}
 			cloud={entry.cloud}
-			hostLabel={entry.hostLabel}
+			hostLabel={hideHost ? undefined : entry.hostLabel}
 			indented={false}
 			onKilled={onKilled}
 			onOpen={open}
