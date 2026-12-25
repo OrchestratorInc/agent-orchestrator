@@ -595,7 +595,7 @@ func (s *Service) signInClient(rec *record) *http.Client {
 		}
 		// A configured proxy makes the connection itself.
 		if proxying, ok := base.(*http.Transport); ok && proxying.Proxy != nil {
-			if proxy, err := proxying.Proxy(req); err == nil && proxy != nil {
+			if proxy, err := proxying.Proxy(req); err != nil || proxy != nil {
 				return base.RoundTrip(req)
 			}
 		}

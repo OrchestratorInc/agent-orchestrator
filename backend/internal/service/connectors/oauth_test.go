@@ -956,6 +956,16 @@ func TestASignInStillUsesAConfiguredProxy(t *testing.T) {
 		t.Fatalf("through the proxy = %v, %d requests", err, proxied.Load())
 	}
 	_ = resp.Body.Close()
+	svc.http = &http.Client{Transport: &http.Transport{Proxy: func(*http.Request) (*url.URL, error) {
+		return nil, io.ErrUnexpectedEOF
+	}}}
+	resp, err = svc.signInClient(&record{URL: "https://example.com/mcp"}).Get("http://127.0.0.1:1/token")
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), io.ErrUnexpectedEOF.Error()) {
+		t.Errorf("a proxy that cannot be chosen = %v, want its own error", err)
+	}
 }
 
 func TestASignInRecognizesItsOwnServerByEffectivePort(t *testing.T) {
