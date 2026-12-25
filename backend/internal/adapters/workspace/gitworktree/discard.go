@@ -116,6 +116,8 @@ func removeWalledTrash(discarded string) {
 // rather than returned because no caller is left to act on them; a leftover
 // under the discard root is swept on the next daemon start.
 func (w *Workspace) removeInBackground(path string) {
+	// Without its git link, a leftover cannot pass for a session that later reuses its path.
+	_ = os.Remove(filepath.Join(path, ".git"))
 	w.discards.Add(1)
 	go func() {
 		defer w.discards.Done()
