@@ -3,6 +3,7 @@
 // (package.json test script) because it only auto-discovers vite.config.*.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vitest/config";
 import type { Plugin } from "vite";
 import { fileURLToPath, URL } from "node:url";
@@ -320,6 +321,41 @@ const katexWoff2Only: Plugin = {
 	},
 };
 
+const GITHUB_ALERT_ICONS_ID = "\0ao-github-alert-icons";
+
+type OcticonData = Record<string, { heights: Record<string, { path: string } | undefined> } | undefined>;
+
+function githubAlertIconsModule(alertsSource: string, octicons: OcticonData): string {
+	const names = [...alertsSource.matchAll(/octicons\["([^"]+)"\]\.heights\[16\]\?\.path/g)].map((match) => match[1] ?? "");
+	if (names.length === 0 || names.length !== alertsSource.match(/\bocticons\s*[.[(]/g)?.length) {
+		throw new Error("rehype-github-alerts reads @primer/octicons in a way ao-github-alert-icons does not cover");
+	}
+	const icons = names.map((name) => {
+		const path = octicons[name]?.heights[16]?.path;
+		if (typeof path !== "string") throw new Error(`@primer/octicons has no 16px "${name}" icon`);
+		return [name, { heights: { 16: { path } } }];
+	});
+	return `export default ${JSON.stringify(Object.fromEntries(icons))};`;
+}
+
+// rehype-github-alerts draws five icons but imports all 1.1 MB of @primer/octicons.
+const githubAlertIconsOnly: Plugin = {
+	name: "ao-github-alert-icons",
+	apply: "build",
+	enforce: "pre",
+	resolveId(source, importer) {
+		if (source !== "@primer/octicons") return null;
+		return importer?.replace(/\\/g, "/").includes("/node_modules/rehype-github-alerts/") ? GITHUB_ALERT_ICONS_ID : null;
+	},
+	load(id) {
+		if (id !== GITHUB_ALERT_ICONS_ID) return null;
+		return githubAlertIconsModule(
+			readFileSync(new URL("./node_modules/rehype-github-alerts/dist/index.js", import.meta.url), "utf8"),
+			JSON.parse(readFileSync(new URL("./node_modules/@primer/octicons/build/data.json", import.meta.url), "utf8")) as OcticonData,
+		);
+	},
+};
+
 // AO_REACT_COMPILER=0 disables the React 19 compiler for bisecting.
 const REACT_COMPILER_ENABLED = process.env.AO_REACT_COMPILER !== "0";
 
@@ -388,6 +424,7 @@ export default defineConfig({
 		stripGithubMarkdownHas,
 		pruneUnusedSyntaxThemes,
 		katexWoff2Only,
+		githubAlertIconsOnly,
 		react(),
 		...(REACT_COMPILER_ENABLED
 			? [
