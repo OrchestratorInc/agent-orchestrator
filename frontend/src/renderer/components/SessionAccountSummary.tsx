@@ -14,7 +14,7 @@ import type { AccountChoice } from "./chat/AgentSwitchPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { AccountLimits, LimitMeters } from "./settings/AgentAccountsSection";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
-import { cloudLimitWindows } from "./usage/CloudUsageLimits";
+import { cloudWindowLabel } from "./usage/CloudUsageLimits";
 
 /** The account a session's agent runs under, and the move to another account.
  * A move is the session's durable controller handoff: the agent restarts in the
@@ -305,7 +305,12 @@ function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) 
 	const { shown, choice, moving, status, dialog, error } = useCloudSessionAccountSwitch(session);
 	const limits = useCloudAgentAccountLimits(shown);
 	const reading = limits.data?.find((r) => r.accountId === choice?.value);
-	const windows = cloudLimitWindows(reading, new Date());
+	// A window that has reset since the reading starts again from nothing, as in Usage → Cloud.
+	const windows = (reading?.windows ?? []).map((w) => ({
+		...w,
+		label: cloudWindowLabel(w, session.provider, t),
+		usedPercent: w.resetsAt && Date.parse(w.resetsAt) <= Date.now() ? 0 : w.usedPercent,
+	}));
 	if (!shown || !choice) return null;
 	const current = choice.options.find((option) => option.id === choice.value);
 	const line = status || error;

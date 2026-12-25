@@ -32,6 +32,8 @@ function reading(overrides: Partial<CloudCpAgentAccountLimits>): CloudCpAgentAcc
 	};
 }
 
+const resets = (iso: string) => `Resets ${formatResetTime(iso, now, "en")}`;
+
 describe("CloudUsageLimits", () => {
 	it("shows each Claude and Codex account's windows with how much is used and when they reset", () => {
 		const codexId = "22222222-2222-4222-8222-222222222222";
@@ -52,15 +54,16 @@ describe("CloudUsageLimits", () => {
 			]}
 		/>);
 
+		expect(screen.getByRole("heading", { name: "AO Cloud accounts" })).toBeInTheDocument();
 		// Codex first, as the local Limits view orders them.
-		expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Codex", "Claude Code"]);
+		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Codex", "Claude Code"]);
 		expect(screen.getByText("claude@example.com")).toBeInTheDocument();
-		expect(screen.getByText("Max plan · Default for new tasks")).toBeInTheDocument();
-		expect(screen.getByRole("progressbar", { name: "Session (5h): 42% used" })).toHaveAttribute("aria-valuenow", "42");
+		expect(screen.getByText(/^Max plan · Default for new tasks · Checked/)).toBeInTheDocument();
+		expect(screen.getByRole("progressbar", { name: "5-hour: 42% used" })).toHaveAttribute("aria-valuenow", "42");
 		expect(screen.getByRole("progressbar", { name: "Weekly: 18% used" })).toHaveAttribute("aria-valuenow", "18");
-		expect(screen.getByText("Resets in 3h 10m")).toBeInTheDocument();
-		expect(screen.getByText("Resets in 2d 21h")).toBeInTheDocument();
-		const codexBar = screen.getByRole("progressbar", { name: "Session (5h): 91% used" });
+		expect(screen.getByText(resets("2026-11-30T15:10:00Z"))).toBeInTheDocument();
+		expect(screen.getByText(resets("2026-12-03T09:00:00Z"))).toBeInTheDocument();
+		const codexBar = screen.getByRole("progressbar", { name: "5-hour: 91% used" });
 		expect(codexBar.firstElementChild).toHaveClass("bg-warning");
 	});
 
@@ -82,9 +85,9 @@ describe("CloudUsageLimits", () => {
 			]}
 		/>);
 
-		expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Claude Code", "AGY"]);
+		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Claude Code", "AGY"]);
 		expect(screen.getByText("agy@example.com")).toBeInTheDocument();
-		expect(screen.getByText("Google AI Pro plan")).toBeInTheDocument();
+		expect(screen.getByText(/^Google AI Pro plan · Checked/)).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: /Gemini 4 Hydrogen: 25% used/ })).toHaveAttribute("aria-valuenow", "25");
 		expect(screen.getByRole("progressbar", { name: /Gemini 4 Neon: 40% used/ })).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: /Gemini 4 Argon: 60% used/ })).toBeInTheDocument();
@@ -111,7 +114,7 @@ describe("CloudUsageLimits", () => {
 				{ id: "five_hour", label: "Session (5h)", usedPercent: 80, durationMinutes: 300, resetsAt: "2026-11-30T11:30:00Z" },
 			] })]}
 		/>);
-		expect(screen.getByRole("progressbar", { name: "Session (5h): 0% used" })).toHaveAttribute("aria-valuenow", "0");
+		expect(screen.getByRole("progressbar", { name: "5-hour: 0% used" })).toHaveAttribute("aria-valuenow", "0");
 		expect(screen.getByText("Reset since this reading")).toBeInTheDocument();
 	});
 
@@ -160,13 +163,10 @@ describe("CloudUsageLimits", () => {
 			limits={[reading({ observedAt: "2026-11-30T11:55:00Z", windows: [
 				{ id: "five_hour", label: "Session (5h)", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T14:55:00Z" },
 				{ id: "seven_day", label: "Weekly", usedPercent: 25, durationMinutes: 10080, resetsAt: "2026-12-04T00:00:00Z" },
-				{ id: "model:scope-a", label: "Weekly · Fable", usedPercent: 30, resetsAt: "2026-12-04T00:00:00Z" },
 			] })]}
 		/>);
 		expect(screen.getByText("At this pace it runs out in 1h 55m")).toBeInTheDocument();
 		expect(screen.getByText("At this pace: about 50% used by the reset")).toBeInTheDocument();
-		// A model's weekly window has no length of its own, and still gets a pace.
-		expect(screen.getByText("At this pace: about 60% used by the reset")).toBeInTheDocument();
 	});
 
 	it("hides pace projection when the reading is stale, reset, signed out, or limited", () => {

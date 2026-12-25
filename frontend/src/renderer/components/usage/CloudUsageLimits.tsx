@@ -5,12 +5,12 @@ import type { TFunction } from "i18next";
 import { cloudAgentAccountName, isCloudSubscriptionAccount } from "../../hooks/useCloudAgentAccounts";
 import { agentLabel } from "../../lib/agent-options";
 import type { CloudCpAgentAccount, CloudCpAgentAccountLimitWindow, CloudCpAgentAccountLimits } from "../../lib/cloud-cp";
-import { formatResetTime } from "../../lib/usage-limits";
+import { formatResetTime, limitWindowPace, usedPercent } from "../../lib/usage-limits";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { formatPlanName } from "../settings/AgentAccountsSection";
-import { LIMIT_ROWS_GRID, LimitWindowRow } from "./UsageLimits";
+import { LimitWindowBar, LimitWindowPace } from "./UsageLimits";
 
 /**
  * The agents whose plan usage AO Cloud reads, in the local Limits view's order.
@@ -23,6 +23,9 @@ export const CLOUD_LIMIT_AGENTS = ["codex", "claude-code", "agy"] as const;
 export function isCloudLimitAgent(agent: string): boolean {
 	return (CLOUD_LIMIT_AGENTS as readonly string[]).includes(agent);
 }
+
+/** The grid one account's window rows sit in: label, percent used, bar, reset. */
+const CLOUD_LIMIT_GRID = "grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4";
 
 /**
  * A reading older than this may no longer match the plan: Claude's arrives only
@@ -60,22 +63,23 @@ export function CloudUsageLimits({ accounts, limits, now, className }: {
 	}
 
 	return (
-		<div className={cn("flex flex-col gap-10", className)} data-usage-cloud-limits="">
+		<section aria-labelledby="usage-cloud-limits" className={cn("flex flex-col gap-6", className)} data-usage-cloud-limits="">
+			<h2 id="usage-cloud-limits" className="text-control font-medium text-foreground">{t("usage.cloudLimits.title")}</h2>
 			{groups.map((group) => {
 				const checkedAt = latest(group.accounts.map((account) => readings.get(account.id)?.observedAt));
 				return (
 					<section key={group.agent} aria-labelledby={`usage-cloud-limits-${group.agent}`} className="flex flex-col gap-4">
 						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-							<h2 id={`usage-cloud-limits-${group.agent}`} className="inline-flex items-center gap-2 text-control font-medium text-foreground">
+							<h3 id={`usage-cloud-limits-${group.agent}`} className="inline-flex items-center gap-2 text-control font-medium text-foreground">
 								<AgentAvatar provider={group.agent} decorative className="size-4" />
 								{agentLabel(group.agent)}
-							</h2>
+							</h3>
 							<span className="text-xs text-muted-foreground">{t("usage.limits.accounts", { count: group.accounts.length })}</span>
 							{checkedAt ? (
 								<span className="ms-auto text-xs text-muted-foreground">{t("usage.limits.checked", { value: formatRelativeTime(checkedAt, now, i18n.language) })}</span>
 							) : null}
 						</div>
-						<div className={LIMIT_ROWS_GRID}>
+						<div className={cn(CLOUD_LIMIT_GRID, "gap-y-3")}>
 							{group.accounts.map((account, index) => (
 								<CloudAccountLimitRows key={account.id} account={account} reading={readings.get(account.id)} first={index === 0} now={now} />
 							))}
@@ -83,7 +87,7 @@ export function CloudUsageLimits({ accounts, limits, now, className }: {
 					</section>
 				);
 			})}
-		</div>
+		</section>
 	);
 }
 
@@ -94,14 +98,14 @@ function CloudAccountLimitRows({ account, reading, first, now }: {
 	now: Date;
 }) {
 	const { t, i18n } = useTranslation();
-	const windows = cloudLimitWindows(reading, now);
+	const windows = reading?.windows ?? [];
 	const plan = formatPlanName(account.plan);
 	const signedOut = account.validationState === "invalid";
 	const { checked, stale, issue } = cloudReadingStatus(reading, signedOut, now, t, i18n.language);
 	const meta = [
 		plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
 		account.isDefault ? t("settings.agentAccounts.default") : null,
-		stale ? checked : null,
+		checked,
 		stale ? t("usage.cloudLimits.stale") : null,
 	].filter(Boolean).join(" · ");
 	const paceAt = !stale && !issue ? reading?.observedAt : undefined;
@@ -112,7 +116,7 @@ function CloudAccountLimitRows({ account, reading, first, now }: {
 				{meta ? <span className={cn("text-xs", stale ? "text-warning" : "text-muted-foreground")}>{meta}</span> : null}
 				{issue ? <CloudReadingIssue issue={issue} /> : null}
 			</div>
-			{windows.map((window) => <LimitWindowRow key={window.id} window={window} fetchedAt={paceAt} harness={account.agent} now={now} resetNote={window.hasReset ? t("usage.cloudLimits.resetSince") : undefined} />)}
+			{windows.map((window) => <CloudLimitWindowRow key={window.id} window={window} observedAt={paceAt} harness={account.agent} now={now} />)}
 			{!reading && !signedOut ? <p className="col-span-full text-xs text-muted-foreground">{t("usage.cloudLimits.noReading")}</p> : null}
 			{reading && windows.length === 0 && !issue ? <p className="col-span-full text-xs text-muted-foreground">{t("usage.limits.noWindows")}</p> : null}
 		</>
@@ -160,21 +164,43 @@ export function CloudReadingStatusLine({ reading, now, className }: { reading: C
 	);
 }
 
-const WEEK_MINUTES = 7 * 24 * 60;
+function CloudLimitWindowRow({ window, observedAt, harness, now }: { window: CloudCpAgentAccountLimitWindow; observedAt?: string; harness: string; now: Date }) {
+	const { t, i18n } = useTranslation();
+	const resetAt = window.resetsAt ? new Date(window.resetsAt) : null;
+	// A window that has reset since the reading starts again from nothing.
+	const hasReset = resetAt !== null && resetAt.getTime() <= now.getTime();
+	const used = hasReset ? 0 : Math.round(usedPercent(window.usedPercent));
+	const pace = !hasReset && observedAt ? limitWindowPace(window, observedAt) : null;
+	const usedAtReset = pace ? Math.min(100, pace.atReset) : null;
+	const label = cloudWindowLabel(window, harness, t);
+	const percent = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(used / 100);
+	const resets = formatResetTime(window.resetsAt, now, i18n.language);
+	const resetTitle = resetAt && !hasReset
+		? new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }).format(resetAt)
+		: undefined;
+	return (
+		<>
+			<span className="truncate text-control text-foreground">{label}</span>
+			<span className="text-end">
+				<span className="text-heading-sm tabular-nums text-foreground">{percent}</span>
+				<span className="ms-1 text-xs text-muted-foreground">{t("usage.limits.used")}</span>
+			</span>
+			<LimitWindowBar label={label} percent={percent} used={used} usedAtReset={usedAtReset} harness={harness} />
+			<span className="whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground" title={resetTitle}>
+				{hasReset ? t("usage.cloudLimits.resetSince") : resets ? t("usage.cloudLimits.resets", { value: resets }) : ""}
+			</span>
+			{pace ? <LimitWindowPace pace={pace} usedAtReset={usedAtReset} now={now} /> : null}
+		</>
+	);
+}
 
-/** A reading's windows for the local limit rows. One that has reset since the reading starts again from nothing. */
-export function cloudLimitWindows(reading: CloudCpAgentAccountLimits | undefined, now: Date): Array<CloudCpAgentAccountLimitWindow & { hasReset: boolean }> {
-	return (reading?.windows ?? []).map((window) => {
-		const hasReset = window.resetsAt ? Date.parse(window.resetsAt) <= now.getTime() : false;
-		return {
-			...window,
-			// A model's weekly window comes without its length.
-			durationMinutes: window.durationMinutes ?? (window.id.startsWith("model:") ? WEEK_MINUTES : undefined),
-			usedPercent: hasReset ? 0 : window.usedPercent,
-			resetsAt: hasReset ? undefined : window.resetsAt,
-			hasReset,
-		};
-	});
+/** The plan's usual windows by their length, so they read the same in every language; any other keeps the label the control plane sent. */
+export function cloudWindowLabel(window: Pick<CloudCpAgentAccountLimitWindow, "label" | "durationMinutes">, harness: string, t: TFunction): string {
+	// agy's windows are one per model; a duration name would make two models' bars look the same.
+	if (harness === "agy") return window.label;
+	if (window.durationMinutes === 300) return t("usage.cloudLimits.window.fiveHour");
+	if (window.durationMinutes === 7 * 24 * 60) return t("usage.cloudLimits.window.weekly");
+	return window.label;
 }
 
 /** When a refused account can run again: its time, true when refused with no time given, or null once it may run. */

@@ -21,10 +21,10 @@ import {
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
-import { cloudLimitWindows } from "./usage/CloudUsageLimits";
+import { cloudWindowLabel } from "./usage/CloudUsageLimits";
 
 type AccountOption = AccountChoice["options"][number];
-type LimitWindow = { id: string; label: string; usedPercent: number; resetsAt?: string | null; hasReset?: boolean };
+type LimitWindow = { id: string; label: string; usedPercent: number; resetsAt?: string | null };
 
 function mostUsed(windows: readonly LimitWindow[]) {
 	return windows.reduce<LimitWindow | undefined>((top, window) => (!top || window.usedPercent > top.usedPercent ? window : top), undefined);
@@ -67,15 +67,14 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 	if (!accountSwitch.shown || !choice || (!current && !choice.value)) return null;
 
 	const resetSince = (window: LimitWindow) => window.resetsAt && Date.parse(window.resetsAt) <= Date.now() ? { ...window, usedPercent: 0 } : window;
-	const windowsFor = (accountId: string): LimitWindow[] => session.cloud
-		? cloudLimitWindows(cloudLimits.data?.find((reading) => reading.accountId === accountId), new Date())
-		: (localAccounts.data?.find((account) => account.id === accountId)?.limits?.windows ?? []).map(resetSince);
+	const windowsFor = (accountId: string): LimitWindow[] => (session.cloud
+		? (cloudLimits.data?.find((reading) => reading.accountId === accountId)?.windows ?? []).map((window) => ({ ...window, label: cloudWindowLabel(window, session.provider, t) }))
+		: (localAccounts.data?.find((account) => account.id === accountId)?.limits?.windows ?? [])).map(resetSince);
 	const remoteHost = Boolean(sessionHostId && sessionHostId !== LOCAL_HOST);
 	const usageTitle = (limits: readonly LimitWindow[]) => limits.map((window) => {
 		const reset = resetText(window.resetsAt, i18n.language);
 		const used = t("settings.codexAccounts.percentUsed", { value: `${Math.round(window.usedPercent)}%` });
-		const note = reset ? t("settings.codexAccounts.capacityResets", { value: reset }) : window.hasReset ? t("usage.cloudLimits.resetSince") : null;
-		return note ? `${window.label}: ${used} · ${note}` : `${window.label}: ${used}`;
+		return reset ? `${window.label}: ${used} · ${t("settings.codexAccounts.capacityResets", { value: reset })}` : `${window.label}: ${used}`;
 	}).join("\n");
 	const windows = current ? windowsFor(current.id) : [];
 	const rowLabel = current ? current.name || current.label : t("quickDetails.accountUnavailable");
