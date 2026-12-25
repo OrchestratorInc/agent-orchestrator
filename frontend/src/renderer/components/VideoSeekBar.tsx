@@ -247,7 +247,7 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 				ref={bubbleRef}
 			>
 				<canvas className="hidden rounded-sm border border-border bg-black shadow-md group-data-[preview-ready]/seek:block" ref={canvasRef} />
-				<span className="rounded-sm bg-popover px-1.5 py-0.5 text-caption font-medium text-popover-foreground tabular-nums shadow-md" ref={timeRef} />
+				<span className="rounded-sm bg-overlay px-1.5 py-0.5 text-caption font-medium text-popover-foreground tabular-nums shadow-md" ref={timeRef} />
 			</div>
 		</div>
 	);
