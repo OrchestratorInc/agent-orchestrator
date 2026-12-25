@@ -79,19 +79,13 @@ func (w *Workspace) discard(path, dirName string) (string, bool) {
 // undiscard moves a discarded directory back to its original path. It is the
 // rollback for a teardown that turned out to be refusable after the move. The
 // directory must survive a refusal, exactly as it did when git itself declined
-// to remove it. A process the agent left behind can recreate the path meanwhile;
-// that folder is moved aside unless it is a checkout of its own.
+// to remove it. A process the agent left behind can recreate the path meanwhile,
+// so whatever is there is moved aside first.
 func (w *Workspace) undiscard(discarded, path string) error {
-	err := os.Rename(discarded, path)
-	if err != nil {
-		if _, statErr := os.Lstat(filepath.Join(path, ".git")); errors.Is(statErr, os.ErrNotExist) {
-			if aside, asideErr := movePathAside(path, ".recreated-"+time.Now().UTC().Format("20060102T150405Z")); asideErr == nil {
-				w.logf("gitworktree: %q was recreated while its worktree was being removed; moved that folder to %q", path, aside)
-				err = os.Rename(discarded, path)
-			}
-		}
+	if aside, err := movePathAside(path, ".recreated-"+time.Now().UTC().Format("20060102T150405Z")); err == nil {
+		w.logf("gitworktree: %q was recreated while its worktree was being removed; moved that folder to %q", path, aside)
 	}
-	if err != nil {
+	if err := os.Rename(discarded, path); err != nil {
 		w.logf("gitworktree: could not restore discarded worktree %q to %q: %v", discarded, path, err)
 		return errors.Errorf("gitworktree: could not move the worktree back to %q, its files are at %q: %w", path, discarded, err)
 	}
@@ -160,8 +154,13 @@ func (w *Workspace) settleLeftover(leftover, dirName string) {
 		}
 	}
 	path, err := w.validateManagedPath(origin)
+	if err == nil {
+		if _, statErr := os.Lstat(filepath.Join(path, ".git")); !errors.Is(statErr, os.ErrNotExist) {
+			err = errors.Errorf("gitworktree: %q holds another worktree", path)
+		}
+	}
 	if err != nil || (box.Root(path) == "") != (box.Root(leftover) == "") {
-		w.logf("gitworktree: kept worktree %q from an interrupted removal: it may hold uncommitted changes and its original path is unknown", leftover)
+		w.logf("gitworktree: kept worktree %q from an interrupted removal: it may hold uncommitted changes and cannot go back to its original path %q", leftover, origin)
 		return
 	}
 	if err := w.undiscard(leftover, path); err == nil {
@@ -172,14 +171,23 @@ func (w *Workspace) settleLeftover(leftover, dirName string) {
 // leftoverOrigin returns the path git has the leftover registered at, or "" when
 // git no longer tracks it. known is false when that could not be read.
 func leftoverOrigin(leftover string) (origin string, known bool) {
-	if _, err := os.Lstat(filepath.Join(leftover, ".git")); errors.Is(err, os.ErrNotExist) {
+	gitFile := filepath.Join(leftover, ".git")
+	fi, err := os.Lstat(gitFile)
+	if errors.Is(err, os.ErrNotExist) {
 		return "", true
 	}
-	admin, err := linkedGitDir(leftover)
-	if err != nil || admin == "" {
+	if err != nil || !fi.Mode().IsRegular() {
 		return "", false
 	}
-	data, err := os.ReadFile(filepath.Join(admin, "gitdir"))
+	data, err := os.ReadFile(gitFile)
+	if err != nil {
+		return "", false
+	}
+	admin := gitDirFrom(leftover, data)
+	if admin == "" {
+		return "", false
+	}
+	data, err = os.ReadFile(filepath.Join(admin, "gitdir"))
 	if errors.Is(err, os.ErrNotExist) {
 		// Only a repository that is there can have dropped the worktree.
 		_, repoErr := os.Stat(filepath.Dir(filepath.Dir(admin)))
@@ -188,7 +196,7 @@ func leftoverOrigin(leftover string) (origin string, known bool) {
 	if err != nil {
 		return "", false
 	}
-	gitFile := strings.TrimSpace(string(data))
+	gitFile = strings.TrimSpace(string(data))
 	if !filepath.IsAbs(gitFile) {
 		gitFile = filepath.Join(admin, gitFile)
 	}
