@@ -38,7 +38,7 @@ func TestReleasedNeovateTUIConformance(t *testing.T) {
 	if binary == "" {
 		t.Skip("set AO_NEOVATE_BINARY to the released Neovate executable")
 	}
-	workspace, home := t.TempDir(), t.TempDir()
+	workspace, home, dataDir := t.TempDir(), t.TempDir(), t.TempDir()
 	requests := make(chan conformanceRequest, 8)
 	canceled := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +94,7 @@ func TestReleasedNeovateTUIConformance(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: binary}
 	install := func(prompt string) {
 		t.Helper()
-		if err := plugin.GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace, SessionID: "ao-session", SystemPrompt: prompt, Config: ports.AgentConfig{Model: "ao/test"}}); err != nil {
+		if err := plugin.GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{DataDir: dataDir, WorkspacePath: workspace, SessionID: "ao-session", SystemPrompt: prompt, Config: ports.AgentConfig{Model: "ao/test"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -108,7 +108,7 @@ func TestReleasedNeovateTUIConformance(t *testing.T) {
 	request := receiveConformanceRequest(t, requests, first)
 	assertConformancePrompt(t, request, initialTask, "AO_HIDDEN_FIRST")
 	waitConformanceEvent(t, hookLog, "stop", 1, first)
-	markerData, err := os.ReadFile(pluginPath(workspace, "ao-session") + ".session.json")
+	markerData, err := os.ReadFile(markerPath(dataDir, workspace, "ao-session"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,8 +126,12 @@ func TestReleasedNeovateTUIConformance(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.RemoveAll(workspace); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(workspace, "AGENTS.md"), "AO_PROJECT_RULE_PRESERVED")
 	install("AO_HIDDEN_RESTORED")
-	argv, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{Session: ports.SessionRef{ID: "ao-session", WorkspacePath: workspace, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: marker.NativeID}}, Prompt: "AO_RESTORE_FOLLOWUP", Config: ports.AgentConfig{Model: "ao/test"}})
+	argv, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{DataDir: dataDir, Session: ports.SessionRef{ID: "ao-session", WorkspacePath: workspace, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: marker.NativeID}}, Prompt: "AO_RESTORE_FOLLOWUP", Config: ports.AgentConfig{Model: "ao/test"}})
 	if err != nil || !ok {
 		t.Fatalf("restore = %v, %v", ok, err)
 	}
@@ -138,7 +142,7 @@ func TestReleasedNeovateTUIConformance(t *testing.T) {
 		t.Fatal("resume lost or duplicated original task, or retained stale hidden instructions")
 	}
 	waitConformanceEvent(t, hookLog, "stop", 2, restored)
-	if err := validateRestore(workspace, "ao-session", marker.NativeID, ports.PermissionModeDefault); err != nil {
+	if err := validateRestore(dataDir, workspace, "ao-session", marker.NativeID, ports.PermissionModeDefault); err != nil {
 		t.Fatal(err)
 	}
 
@@ -209,7 +213,7 @@ func TestReleasedNeovateTUIConformance(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeTestFile(t, marker.Transcript, string(history))
-			argv, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{Session: ports.SessionRef{ID: "ao-session", WorkspacePath: workspace, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: marker.NativeID}}, Permissions: tc.mode, Prompt: "AO_MUST_NOT_RUN_WITH_SAVED_GRANTS"})
+			argv, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{DataDir: dataDir, Session: ports.SessionRef{ID: "ao-session", WorkspacePath: workspace, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: marker.NativeID}}, Permissions: tc.mode, Prompt: "AO_MUST_NOT_RUN_WITH_SAVED_GRANTS"})
 			if err != nil || !ok {
 				t.Fatalf("clean restore: %v, %v", ok, err)
 			}

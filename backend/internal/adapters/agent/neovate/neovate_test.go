@@ -88,7 +88,7 @@ func TestRestoreRejectsWorkspaceMismatch(t *testing.T) {
 	seedTranscript(t, workspace, "ao-session", "a1b2c3d4")
 	marker, _ := json.Marshal(sessionMarker{NativeID: "a1b2c3d4", Workspace: t.TempDir(), Transcript: "/unrelated"})
 	writeTestFile(t, pluginPath(workspace, "ao-session")+".session.json", string(marker))
-	if err := validateRestore(workspace, "ao-session", "a1b2c3d4", ports.PermissionModeDefault); err == nil {
+	if err := validateRestore("", workspace, "ao-session", "a1b2c3d4", ports.PermissionModeDefault); err == nil {
 		t.Fatal("foreign workspace accepted")
 	}
 }
@@ -325,4 +325,30 @@ plugin.userPrompt.call(context, 'task', {sessionId: 'native'});`
 		t.Fatal(err)
 	}
 	submit()
+}
+
+func TestRestoreSurvivesARemovedWorktree(t *testing.T) {
+	dataDir, workspace := t.TempDir(), filepath.Join(t.TempDir(), "worktree")
+	hooks := ports.WorkspaceHookConfig{DataDir: dataDir, WorkspacePath: workspace, SessionID: "ao-session"}
+	plugin := &Plugin{resolvedBinary: "neovate"}
+	if err := plugin.GetAgentHooks(context.Background(), hooks); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(t.TempDir(), "a1b2c3d4.jsonl")
+	writeTestFile(t, transcript, `{"type":"message","sessionId":"a1b2c3d4","uuid":"one","role":"user","content":"task"}`)
+	marker, err := json.Marshal(sessionMarker{NativeID: "a1b2c3d4", Workspace: workspace, Transcript: transcript})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, markerPath(dataDir, workspace, "ao-session"), string(marker))
+	if err := os.RemoveAll(workspace); err != nil {
+		t.Fatal(err)
+	}
+	if err := plugin.GetAgentHooks(context.Background(), hooks); err != nil {
+		t.Fatal(err)
+	}
+	_, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{DataDir: dataDir, Session: ports.SessionRef{ID: "ao-session", WorkspacePath: workspace, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "a1b2c3d4"}}})
+	if err != nil || !ok {
+		t.Fatalf("restore after the worktree was removed = %v, %v", ok, err)
+	}
 }

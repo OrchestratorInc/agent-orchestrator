@@ -26,6 +26,15 @@ func pluginPath(workspace, session string) string {
 	return filepath.Join(workspace, ".neovate", "ao", hex.EncodeToString(sum[:16])+".mjs")
 }
 
+// markerPath lives in AO's data directory because archiving a clean session removes its worktree.
+func markerPath(dataDir, workspace, session string) string {
+	if dataDir == "" {
+		return pluginPath(workspace, session) + ".session.json"
+	}
+	sum := sha256.Sum256([]byte(session))
+	return filepath.Join(dataDir, "neovate", hex.EncodeToString(sum[:16])+".session.json")
+}
+
 // GetAgentHooks installs a dedicated plugin, without changing native user config.
 func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
 	if err := ctx.Err(); err != nil {
@@ -47,7 +56,8 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return err
 	}
 	path := pluginPath(workspace, cfg.SessionID)
-	config, err := json.Marshal(map[string]string{"workspace": workspace, "prompt": prompt, "marker": path + ".session.json", "model": strings.TrimSpace(cfg.Config.Model)})
+	marker := markerPath(cfg.DataDir, workspace, cfg.SessionID)
+	config, err := json.Marshal(map[string]string{"workspace": workspace, "prompt": prompt, "marker": marker, "model": strings.TrimSpace(cfg.Config.Model)})
 	if err != nil {
 		return err
 	}
@@ -58,6 +68,9 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
 		return err
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(path), filepath.Base(path), filepath.Base(path)+".session.json", filepath.Base(path)+".session.json.tmp", "*.mjs", "*.mjs.session.json", "*.mjs.session.json.tmp", ".ao-tmp-*"); err != nil {
@@ -119,11 +132,11 @@ type sessionMarker struct {
 	Transcript string `json:"transcript"`
 }
 
-func validateRestore(workspace, session, nativeID string, mode ports.PermissionMode) error {
+func validateRestore(dataDir, workspace, session, nativeID string, mode ports.PermissionMode) error {
 	if !validNativeID(nativeID) {
 		return errors.New("missing or invalid native session ID")
 	}
-	data, err := os.ReadFile(pluginPath(workspace, session) + ".session.json") //nolint:gosec // session-owned marker
+	data, err := os.ReadFile(markerPath(dataDir, workspace, session)) //nolint:gosec // session-owned marker
 	if err != nil {
 		return errors.Errorf("read native identity marker: %w", err)
 	}
