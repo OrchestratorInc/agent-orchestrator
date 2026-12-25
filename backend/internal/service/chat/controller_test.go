@@ -8070,7 +8070,7 @@ func TestQueuedInputAnswerSettlesBeforeTheNextTurn(t *testing.T) {
 	}
 }
 
-func TestFailedAnswerRetryNeedsFreshReceipt(t *testing.T) {
+func TestUnconfirmedAnswerKeepsReceiptOnRetry(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	h.conv.emit(ports.ChatEvent{
@@ -8081,17 +8081,21 @@ func TestFailedAnswerRetryNeedsFreshReceipt(t *testing.T) {
 		return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
 	})
 	h.conv.mu.Lock()
-	h.conv.inputErr = &ports.ChatInputAnswerMessage{Text: "Start review", FinishSend: func(error) {}}
-	h.conv.sendErr = errors.New("provider refused turn")
+	var outcome error
+	h.conv.inputErr = &ports.ChatInputAnswerMessage{Text: "Start review", FinishSend: func(err error) { outcome = err }}
+	h.conv.sendErr = context.Canceled
 	h.conv.mu.Unlock()
 	response := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Start review"}}
 	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err == nil {
 		t.Fatal("expected send failure")
 	}
+	if !errors.Is(outcome, context.Canceled) {
+		t.Fatalf("cancelled send reported as %v", outcome)
+	}
 	h.conv.mu.Lock()
 	h.conv.sendErr = nil
 	h.conv.mu.Unlock()
-	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); !errors.Is(err, ports.ErrChatReplyUndelivered) {
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); !errors.Is(err, ports.ErrChatReplyUnconfirmed) {
 		t.Fatalf("duplicate of failed answer returned %v", err)
 	}
 	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
@@ -8101,17 +8105,7 @@ func TestFailedAnswerRetryNeedsFreshReceipt(t *testing.T) {
 	if len(snapshot.Activities) != 1 || snapshot.Activities[0].Status != domain.ActivityStatusPending {
 		t.Fatalf("failed answer closed the question: %+v", snapshot.Activities)
 	}
-	h.conv.mu.Lock()
-	h.conv.inputErr = &ports.ChatInputAnswerMessage{Text: "Start review", Attempt: 1, FinishSend: func(error) {}}
-	h.conv.mu.Unlock()
-	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err = h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(snapshot.Activities) != 1 || snapshot.Activities[0].Status != domain.ActivityStatusResolved {
-		t.Fatalf("retry did not settle the question: %+v", snapshot.Activities)
+	if !errors.Is(outcome, ports.ErrChatReplyUnconfirmed) {
+		t.Fatalf("duplicate send reported as %v", outcome)
 	}
 }

@@ -2517,6 +2517,9 @@ func (c *Controller) dispatch(
 			domain.TurnStateFailed, "provider input could not be recorded: "+err.Error(), c.now()); settleErr != nil {
 			c.log.Error("failed to settle unrecorded provider input", "error", settleErr)
 		}
+		if strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) {
+			return domain.ConversationTurn{}, errors.Errorf("%w: record provider input: %w", ports.ErrChatReplyUndelivered, err)
+		}
 		return domain.ConversationTurn{}, errors.Errorf("record provider input: %w", err)
 	}
 	providerAccepted := false
@@ -3658,22 +3661,16 @@ func (c *Controller) finishInputSend(
 	if msg.FinishSend == nil {
 		return err
 	}
-	if turn.ID == "" {
-		var lookupErr error
-		turn, _, lookupErr = sentMessageReceipt(context.WithoutCancel(ctx), c.store, c.conversation.ID, msg.UserMessage(requestID), true)
-		if err == nil {
-			err = lookupErr
-		}
-	}
-	if turn.State == domain.TurnStateFailed || turn.State == domain.TurnStateCancelled {
-		msg.FinishSend(ports.ErrChatReplyUndelivered)
-		if err != nil {
-			return err
-		}
-		return ports.ErrChatReplyUndelivered
-	}
 	if err == nil && turn.ID == "" {
-		err = ports.ErrChatReplyUnconfirmed
+		turn, _, err = sentMessageReceipt(ctx, c.store, c.conversation.ID, msg.UserMessage(requestID), true)
+	}
+	if err == nil {
+		switch {
+		case turn.State == domain.TurnStateCancelled:
+			err = ports.ErrChatReplyUndelivered
+		case turn.ID == "" || turn.State == domain.TurnStateFailed:
+			err = ports.ErrChatReplyUnconfirmed
+		}
 	}
 	msg.FinishSend(err)
 	if err != nil {

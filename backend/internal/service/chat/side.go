@@ -2108,8 +2108,13 @@ func (s *Service) ResolveSideInput(ctx context.Context, session domain.SessionID
 		return err
 	}
 	turn, err := s.SendSideQuestion(ctx, session, sideID, asMessage.UserMessage(requestID))
-	if err == nil && (turn.State == "failed" || turn.State == "cancelled") {
-		err = ports.ErrChatReplyUndelivered
+	if err == nil {
+		switch turn.State {
+		case "cancelled":
+			err = ports.ErrChatReplyUndelivered
+		case "failed":
+			err = ports.ErrChatReplyUnconfirmed
+		}
 	}
 	if asMessage.FinishSend != nil {
 		asMessage.FinishSend(err)

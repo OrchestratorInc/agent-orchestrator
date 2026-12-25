@@ -432,7 +432,8 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 			}
 			if err != nil {
 				question.sending = false
-				if errors.Is(err, ports.ErrChatReplyUndelivered) {
+				var rejection *rpcError
+				if errors.Is(err, ports.ErrChatReplyUndelivered) || errors.As(err, &rejection) {
 					question.attempt++
 				}
 				c.mu.Unlock()

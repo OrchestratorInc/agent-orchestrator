@@ -647,12 +647,12 @@ func TestAsyncQuestionRetriesUntilAnswerQueued(t *testing.T) {
 		return msg
 	}
 	first := answer()
-	first.FinishSend(ports.ErrChatReplyUnconfirmed)
+	first.FinishSend(context.Canceled)
 	uncertain := answer()
 	if uncertain.UserMessage(event.RequestID).ClientMessageID != first.UserMessage(event.RequestID).ClientMessageID {
 		t.Fatal("uncertain delivery must reuse its receipt")
 	}
-	uncertain.FinishSend(ports.ErrChatReplyUndelivered)
+	uncertain.FinishSend(&rpcError{Code: -32602, Message: "invalid params"})
 	if len(c.events) != 0 {
 		t.Fatal("failed send settled the question")
 	}
