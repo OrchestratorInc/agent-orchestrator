@@ -79,7 +79,8 @@ An agent that never reports its activity cannot be waited on: the command
 fails with no_signal instead of calling it idle. To message a
 session and wait for its reply, use ` + "`ao send --wait`" + `: a message can reach
 the agent after ` + "`ao send`" + ` returns, so a wait started then can see the
-idle state from before the message.
+idle state from before the message. ` + "`ao send --host`" + ` takes no --wait: run
+this command with the same --host after it.
 
 Exit codes: 0 the agent finished its turn or exited; 3 the session waits for
 an answer or an approval; 4 no session settled before --timeout; 5 refused by
