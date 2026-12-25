@@ -8,7 +8,6 @@ const frontendRoot = path.resolve(scriptsDir, "..");
 const DESKTOP_TASKS = [
 	{ name: "build:daemon", script: "build-daemon.mjs" },
 	{ name: "build:browser-extension", script: "build-browser-extension.mjs" },
-	{ name: "build:tmux", script: "build-tmux.mjs" },
 	{ name: "browser-runtime:prepare", script: "prepare-agent-browser.mjs" },
 	{ name: "cloudflared:prepare", script: "prepare-cloudflared.mjs" },
 	{ name: "build:acp-runtime", script: "build-acp-runtime.mjs" },
@@ -16,7 +15,6 @@ const DESKTOP_TASKS = [
 
 const HOST_TASKS = [
 	{ name: "build:daemon", script: "build-daemon.mjs" },
-	{ name: "build:tmux", script: "build-tmux.mjs" },
 	{ name: "build:acp-runtime", script: "build-acp-runtime.mjs" },
 ];
 

@@ -53,8 +53,8 @@ type officialSource struct {
 
 var cursorDownloadVersion = regexp.MustCompile(`downloads\.cursor\.com/lab/(\d[0-9A-Za-z.-]*)/`)
 
-// opencodeV1Release matches an OpenCode 1 release, the only kind
-// opencode.ai/install installs: it exits for any 2.x.
+// opencodeV1Release matches an OpenCode 1 release, the line AO asks
+// opencode.ai/install for with VERSION.
 var opencodeV1Release = regexp.MustCompile(`^1\.`)
 
 // stableRelease matches a plain release, without a prerelease or build suffix.
@@ -92,8 +92,8 @@ func officialSourceFor(target Target, goos, goarch string) (officialSource, bool
 	case TargetCursor:
 		return officialSource{kind: officialPage, ref: "https://cursor.com/install", match: cursorDownloadVersion}, true
 	case TargetOpencode:
-		// GitHub's Latest release may be OpenCode 2, which opencode.ai/install
-		// refuses; it resolves the opencode-ai npm package, OpenCode 1 only.
+		// GitHub's Latest release may be OpenCode 2; the opencode-ai npm
+		// package is OpenCode 1 only.
 		return officialSource{kind: officialNPM, ref: "opencode-ai", match: opencodeV1Release}, true
 	case TargetOpencodeV2:
 		// opencode.ai/v2/install reads the same release document.

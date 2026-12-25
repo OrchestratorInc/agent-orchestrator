@@ -40,7 +40,8 @@ import { useInvalidateProviderKeys, useProviderKeys } from "../../../hooks/usePr
 import { shellTerminalsQueryKeyForHost, type ShellTerminal } from "../../../hooks/useShellTerminals";
 import { AgentCheckError } from "../../../lib/agent-check-error";
 import { agentLoginKey, isAgentLoginPending, pendingAgentLogins, subscribeAgentLogins } from "../../../lib/agent-login-lifecycle";
-import { agentLabel, AGENT_OPTIONS, type AgentId } from "../../../lib/agent-options";
+import { agentLabel, AGENT_OPTIONS, otherOpenCode, type AgentId } from "../../../lib/agent-options";
+import { isUnusedBuiltInAgent, listedAgentId, unknownAgentReadiness, withOneOpenCode } from "../../../lib/agent-select-options";
 import { apiErrorMessage } from "../../../lib/api-client";
 import { captureRendererEvent } from "../../../lib/telemetry";
 import { aoBridge } from "../../../lib/bridge";
@@ -245,12 +246,16 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	};
 	const needsAuthentication = (agentId: AgentId): boolean => needsHarnessLogin(agentAuthPlans.get(agentId), readinessAgents.get(agentId)?.authentication.state);
 	const normalizedSearch = search.trim().toLowerCase();
-	const targetAgentId = AGENT_OPTIONS.find((agentId) => agentId === focusAgentId) ?? null;
-	const rows = AGENT_OPTIONS
+	const focused = AGENT_OPTIONS.find((agentId) => agentId === focusAgentId) ?? null;
+	const targetAgentId = focused && !installed.has(focused) ? listedAgentId(focused, agents.data?.agents) as AgentId : focused;
+	const listed = new Set(withOneOpenCode(AGENT_OPTIONS.map((agentId) => readinessAgents.get(agentId) ?? unknownAgentReadiness(agentId, agentLabel(agentId)))).map((agent) => agent.id));
+	const rows = AGENT_OPTIONS.filter((agentId) => agentId === targetAgentId || (listed.has(agentId) && agentId !== otherOpenCode(targetAgentId ?? "")))
 		.filter((agentId) => agentId === targetAgentId || agentId === authWorkflow?.agentId || agentLabel(agentId).toLowerCase().includes(normalizedSearch))
 		.sort((left, right) => {
 			const leftAgent = readinessAgents.get(left);
 			const rightAgent = readinessAgents.get(right);
+			const unusedOrder = Number(isUnusedBuiltInAgent(leftAgent)) - Number(isUnusedBuiltInAgent(rightAgent));
+			if (unusedOrder !== 0) return unusedOrder;
 			const authOrder = AUTH_STATE_RANK[leftAgent?.authentication.state ?? "unknown"]
 				- AUTH_STATE_RANK[rightAgent?.authentication.state ?? "unknown"];
 			if (authOrder !== 0) return authOrder;
@@ -998,9 +1003,9 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							>
 								{/* sr-only is absolutely positioned: the list is `relative` so these stay inside its scroll box instead of stretching the app shell. */}
 								<span id={statusId} className="sr-only">{details.statusLabel}</span>
-								{/* Not-installed harnesses stay in place but recede. */}
-								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !details.isInstalled && "opacity-45 grayscale")} decorative provider={agentId} />
-								<span className={cn("min-w-0 flex-1 truncate text-sm", details.isInstalled || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
+								{/* Harnesses not installed, or built in and never set up, stay in place but recede. */}
+								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !details.isInstalled ? "opacity-45 grayscale" : details.isUnusedBuiltIn && "grayscale")} decorative provider={agentId} />
+								<span className={cn("min-w-0 flex-1 truncate text-sm", (details.isInstalled && !details.isUnusedBuiltIn) || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
 								{/* One status slot: progress replaces the update icon while an install, update or login runs. */}
 								{details.busy ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.progressLabel}</span></span>
 									: details.authBusy ? <LoaderCircle className="size-icon-md shrink-0 animate-spin text-settings-muted" aria-hidden="true" />

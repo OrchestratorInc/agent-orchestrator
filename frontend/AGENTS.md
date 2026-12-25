@@ -36,18 +36,20 @@ npm run typecheck:e2e && CI=true npm run test:e2e:renderer     # when e2e/ or a 
 
 ## Showing a change
 
-- **Default for UI screenshots, GIFs, and renderer checks:** use the headless web path instead of launching Electron + daemon + tmux. It strips `AO_*` env vars, picks its own free loopback port, applies the Rosé Pine dark theme (`#191724`, non-translucent) at a fixed `1440x900` viewport, and renders against realistic sample data (or a read-only snapshot from an isolated dev daemon via `--daemon http://127.0.0.1:<port>`, refusing port `3001`):
+- **Default for UI screenshots, GIFs, and renderer checks:** use the headless web path instead of launching Electron + daemon. It strips `AO_*` env vars, picks its own free loopback port, applies the Rosé Pine dark theme (`#191724`, non-translucent) at a fixed `1440x900` viewport, and renders against realistic sample data (`--sample v2` gives Orchestrator V2 bots with workers in every card state, unread rows and a live bot chat at `/orchestrators/web-app`; or a read-only snapshot from an isolated dev daemon via `--daemon http://127.0.0.1:<port>`, refusing port `3001`):
 
 ```bash
 cd frontend
 npm run web:capture -- --route /projects/ao-demo --out /tmp/board.png
 npm run web:capture -- --route /projects/ao-demo --gif /tmp/flow.gif --click 'text=Resolve reviewer feedback' --pause 800
-npm run web:preview                                                    # interactive server on a free port
+npm run web:preview                                                    # interactive server on a free port, reused per worktree
+npm run web:preview -- --stop                                          # stop this worktree's preview and captures
 npm run web:capture -- --url http://127.0.0.1:<port> --route /usage?view=spend --out /tmp/usage.png
 ```
 
+- Stop a preview only with `npm run web:preview -- --stop` (`npm run web:capture -- --stop` does the same). It stops only the server and captures recorded for this worktree in `frontend/.web-preview/`, after checking each PID still runs here. On Windows it cannot verify ownership, so stop the preview with Ctrl+C in its terminal. Never `pkill`, `killall` or `kill` by script name or port: other worktrees run the same command.
 - Run `ao preview [url]` from inside the session so a web page renders in the desktop Browser tab; do not just describe it. A new `ao preview` target, `ao browser open` or `ao browser tab new` reveals that tab. Passive browser commands only badge it, so mention "check the Browser tab" when those are the only update.
-- **Fall back to the real Electron app** (`.agents/skills/ao-desktop-dev/SKILL.md`) only when the change needs real Electron or native behavior: main/preload/IPC changes, macOS window translucency/traffic lights/native titlebar or menus, `WebContentsView` browser panel composition, live PTY/tmux terminals, live daemon/SQLite mutations or SSE streaming, OS file pickers/editor handoff/local-file access, auto-updater, Cloud OAuth sign-in, or native dictation.
+- **Fall back to the real Electron app** (`.agents/skills/ao-desktop-dev/SKILL.md`) only when the change needs real Electron or native behavior: main/preload/IPC changes, macOS window translucency/traffic lights/native titlebar or menus, `WebContentsView` browser panel composition, live PTY terminals, live daemon/SQLite mutations or SSE streaming, OS file pickers/editor handoff/local-file access, auto-updater, Cloud OAuth sign-in, or native dictation.
 
 ## UI hard rules
 

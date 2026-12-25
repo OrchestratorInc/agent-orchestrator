@@ -124,6 +124,7 @@ type fakeConversation struct {
 	turnSeq            int
 	sendErr            error
 	inputErr           error
+	onInterrupt        func(string)
 	onSend             func(providerTurnID string)
 	onClose            func()
 	closeStarted       chan struct{}
@@ -358,7 +359,12 @@ func (f *fakeConversation) sendCallCount() int {
 	return f.sendCalls
 }
 
-func (f *fakeConversation) Interrupt(context.Context, string) error { return nil }
+func (f *fakeConversation) Interrupt(_ context.Context, id string) error {
+	if f.onInterrupt != nil {
+		f.onInterrupt(id)
+	}
+	return nil
+}
 
 func (f *fakeConversation) ResolveRequest(_ context.Context, id string, d ports.ChatDecision) error {
 	f.mu.Lock()
@@ -6285,7 +6291,7 @@ func TestInitialPromptIsAttributedToTheUser(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 
-	if _, err := h.svc.StartChatTurn(ctx, testSession, "Explain the whole design system"); err != nil {
+	if _, err := h.svc.StartChatTurn(ctx, testSession, "Explain the whole design system", ports.PromptSender{}); err != nil {
 		t.Fatalf("StartChatTurn: %v", err)
 	}
 
@@ -6299,6 +6305,39 @@ func TestInitialPromptIsAttributedToTheUser(t *testing.T) {
 	}
 	if first.Role != domain.MessageRoleUser {
 		t.Errorf("initial prompt role = %q, want user", first.Role)
+	}
+}
+
+func TestOrchestratorBriefNamesItsSenderAndStaysTheUsersTask(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	if _, err := h.svc.StartChatTurn(ctx, testSession, "Fix the flaky login test", ports.PromptSender{SessionID: "orchestrator-1"}); err != nil {
+		t.Fatalf("StartChatTurn: %v", err)
+	}
+
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Messages) >= 1
+	})
+	first := snapshot.Messages[0]
+	if first.Origin != domain.MessageOriginHuman || first.SenderSessionID != "orchestrator-1" {
+		t.Fatalf("brief origin/sender = %q/%q, want human/orchestrator-1", first.Origin, first.SenderSessionID)
+	}
+	if !domain.UserSentMessage(first.Origin, first.SenderSessionID, first.AuthoredByUser) {
+		t.Fatal("an orchestrator's brief must still be delivered and queued as the user's task")
+	}
+}
+
+func TestAutomationBriefNamesItsAutomation(t *testing.T) {
+	h := newHarness(t)
+	sender := ports.PromptSender{AutomationRunID: "automation-run-1", AutomationName: "Nightly triage"}
+	if _, err := h.svc.StartChatTurn(context.Background(), testSession, "Review failed CI runs", sender); err != nil {
+		t.Fatalf("StartChatTurn: %v", err)
+	}
+
+	first := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) >= 1 }).Messages[0]
+	if first.Origin != domain.MessageOriginHuman || first.SenderDisplayName != "Nightly triage" || first.ClientMessageID != "automation-run-1" {
+		t.Fatalf("brief origin/sender/id = %q/%q/%q", first.Origin, first.SenderDisplayName, first.ClientMessageID)
 	}
 }
 
@@ -8010,4 +8049,76 @@ func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 		}
 		return resolved == 2
 	})
+}
+
+func TestQueuedInputAnswerSettlesBeforeTheNextTurn(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderItemID: "q1", RequestID: "q1",
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Start review?"},
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
+	})
+	h.conv.mu.Lock()
+	h.conv.inputErr = &ports.ChatInputAnswerMessage{Text: "Start review", FinishSend: func(error) {}}
+	h.conv.mu.Unlock()
+	response := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Start review"}}
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turnStateByText(t, snapshot)["Start review"] != domain.TurnStateQueued {
+		t.Fatalf("expected a queued answer, got %v", snapshot.Turns)
+	}
+	if len(snapshot.Activities) != 1 || snapshot.Activities[0].Status != domain.ActivityStatusResolved {
+		t.Fatalf("question still actionable after enqueue: %+v", snapshot.Activities)
+	}
+}
+
+func TestUnconfirmedAnswerKeepsReceiptOnRetry(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderItemID: "q1", RequestID: "q1",
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Start review?"},
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
+	})
+	h.conv.mu.Lock()
+	var outcome error
+	h.conv.inputErr = &ports.ChatInputAnswerMessage{Text: "Start review", FinishSend: func(err error) { outcome = err }}
+	h.conv.sendErr = context.Canceled
+	h.conv.mu.Unlock()
+	response := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Start review"}}
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err == nil {
+		t.Fatal("expected send failure")
+	}
+	if !errors.Is(outcome, context.Canceled) {
+		t.Fatalf("cancelled send reported as %v", outcome)
+	}
+	h.conv.mu.Lock()
+	h.conv.sendErr = nil
+	h.conv.mu.Unlock()
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); !errors.Is(err, ports.ErrChatReplyUnconfirmed) {
+		t.Fatalf("duplicate of failed answer returned %v", err)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Activities) != 1 || snapshot.Activities[0].Status != domain.ActivityStatusPending {
+		t.Fatalf("failed answer closed the question: %+v", snapshot.Activities)
+	}
+	if !errors.Is(outcome, ports.ErrChatReplyUnconfirmed) {
+		t.Fatalf("duplicate send reported as %v", outcome)
+	}
 }
