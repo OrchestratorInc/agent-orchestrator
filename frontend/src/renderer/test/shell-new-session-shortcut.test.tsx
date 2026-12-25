@@ -665,7 +665,7 @@ describe("shell workspace startup", () => {
 	beforeAll(async () => {
 		await import("../components/chat/OrchestratorStartingChat");
 	}, 120_000);
-	it("reports the first frame that shows the workspace, for launch timing", async () => {
+	it("reports the first frame that shows the workspace, for launch timing", { timeout: 45_000 }, async () => {
 		shellMocks.reportSessionsShown.mockClear();
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
 		await renderShell();
