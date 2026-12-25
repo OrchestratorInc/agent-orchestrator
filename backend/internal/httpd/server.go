@@ -277,6 +277,9 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		default:
 		}
 	}
+	if err != nil && s.shutdownIntent.Load() {
+		return errors.Errorf("%w: listener stopped: %v", ErrRequestedShutdownTimeout, err)
+	}
 	return err
 }
 
