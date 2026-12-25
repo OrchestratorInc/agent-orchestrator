@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { darkTheme, lightTheme } from "../theme";
+import { isShownMediaPost, readMediaRef } from "./mediaModel";
+import type { ConversationActivity } from "./types";
 import {
-	ARTIFACT_FRAME_HEIGHT,
 	RENDER_BRIDGE_SCRIPT,
-	artifactRenderRef,
 	readArtifactRef,
 	RENDER_MAX_HEIGHT,
 	REPORT_SETTLE_LIMIT_MS,
@@ -24,6 +24,10 @@ import {
 	isRenderPageLoad,
 	readRenderBridgeMessage,
 	readRenderRef,
+	cloudRenderTarget,
+	isRenderPath,
+	isLoadableRenderPath,
+	readCloudRenderRef,
 	renderTheme,
 	renderThemeFragment,
 	renderThemeRule,
@@ -61,16 +65,37 @@ describe("readRenderRef", () => {
 	});
 });
 
+describe("cloud render paths", () => {
+	it("reads a cloud session's render route only in a cloud chat, and nothing that only resembles it", () => {
+		const path = "/api/cloud/v1/orgs/org-1/sessions/s-1/renders/r1";
+		expect(isRenderPath(path)).toBe(false);
+		expect(readRenderRef({ event: "render", render: { id: "r1", title: "T", height: 400, path } }, "cloud")?.path).toBe(path);
+		// A machine's chat never frames a cloud page, nor a cloud chat a machine's.
+		expect(readRenderRef({ event: "render", render: { id: "r1", title: "T", height: 400, path } })).toBeUndefined();
+		expect(readRenderRef({ event: "render", render: { id: "r1", title: "T", height: 400, path: "/api/v1/sessions/s-1/renders/r1" } }, "cloud")).toBeUndefined();
+		expect(cloudRenderTarget(path)).toEqual({ orgId: "org-1", sessionId: "s-1", renderId: "r1" });
+		expect(cloudRenderTarget("/api/v1/sessions/s-1/renders/r1")).toBeUndefined();
+		for (const bad of ["/api/cloud/v1/orgs/o/sessions/s/renders/r/access", "/api/cloud/v1/render-pages/token", "https://evil.example/api/cloud/v1/orgs/o/sessions/s/renders/r"]) {
+			expect(readRenderRef({ event: "render", render: { id: "r", title: "T", height: 400, path: bad } }, "cloud"), bad).toBeUndefined();
+		}
+	});
+
+	it("loads a cloud page only once its own session's conversation named it", () => {
+		const path = "/api/cloud/v1/orgs/org-2/sessions/s-2/renders/r2";
+		expect(isLoadableRenderPath(path)).toBe(false);
+		// Another session's row naming it vouches for nothing.
+		expect(readCloudRenderRef({ event: "render", render: { id: "r2", title: "T", height: 400, path } }, "org-2", "s-other")).toBeUndefined();
+		expect(isLoadableRenderPath(path)).toBe(false);
+		expect(readCloudRenderRef({ event: "render", render: { id: "r2", title: "T", height: 400, path } }, "org-2", "s-2")?.path).toBe(path);
+		expect(isLoadableRenderPath(path)).toBe(true);
+		expect(isLoadableRenderPath("/api/v1/sessions/s-1/renders/r1")).toBe(true);
+	});
+});
+
 describe("readArtifactRef", () => {
-	it("reads the HTML page an agent reported, and builds the phone's own URL for it", () => {
+	it("reads the HTML page an agent reported by its path and name", () => {
 		const ref = readArtifactRef({ event: "artifact", artifact: { path: "site/report.html", name: "report.html", url: "/api/v1/sessions/ao-1/artifact-files/site/report.html" } } as never);
 		expect(ref).toEqual({ path: "site/report.html", name: "report.html" });
-		expect(artifactRenderRef("ao-1", ref!)).toEqual({
-			id: "artifact:site/report.html",
-			title: "report.html",
-			height: ARTIFACT_FRAME_HEIGHT,
-			path: "/api/v1/sessions/ao-1/preview/files/__ao_artifacts__/site/report.html",
-		});
 	});
 
 	it("ignores other events and paths that could leave the artifact folder", () => {
@@ -478,5 +503,30 @@ describe("withRenderTheme", () => {
 
 	it("leaves a page without the bootstrap as it is", () => {
 		expect(withRenderTheme("<p>hi</p>", theme)).toBe("<p>hi</p>");
+	});
+});
+
+describe("agent-posted media", () => {
+	const media = { id: "m1.mp4", kind: "video", mimeType: "video/mp4", title: "Demo", bytes: 2048, path: "/api/v1/sessions/s1/media/m1.mp4" };
+
+	it("reads a media row and loads only a machine session's media route", () => {
+		expect(readMediaRef({ event: "media", media: { ...media, caption: "  ", width: 0 } })).toEqual(media);
+		expect(readMediaRef({ event: "media", media: { ...media, kind: "image", width: 1200, height: 800 } })).toMatchObject({ width: 1200, height: 800 });
+		for (const path of ["https://evil.example/m1.mp4", "/api/v1/sessions/s1/renders/r1", "/api/v1/sessions/s1/media/../files/x"]) {
+			expect(readMediaRef({ event: "media", media: { ...media, path } })).toBeUndefined();
+		}
+		expect(readMediaRef({ event: "media", media: { ...media, kind: "audio" } })).toBeUndefined();
+	});
+
+	it("hides a finished media_post call only once it names the media it posted", () => {
+		const call = (patch: Partial<ConversationActivity>, text: string): ConversationActivity => ({
+			kind: "activity", id: "a1", sequence: 1, revision: 1, activityKind: "mcp_tool", status: "completed",
+			summary: "mcp__ao__media_post", createdAt: "", detail: { content: [{ type: "content", content: { type: "text", text } }] }, ...patch,
+		});
+		expect(isShownMediaPost(call({}, "Shown above your reply (media m1.mp4). Do not describe the video."))).toBe(true);
+		expect(isShownMediaPost(call({ summary: "Called ao/media_post" }, "Shown above your reply (media m1.mp4)."))).toBe(true);
+		expect(isShownMediaPost(call({}, "invalid media: unsupported media format (MEDIA_INVALID)"))).toBe(false);
+		expect(isShownMediaPost(call({ status: "running" }, ""))).toBe(false);
+		expect(isShownMediaPost(call({ summary: "mcp__ao__html_render" }, "Shown above your reply (media m1.mp4)."))).toBe(false);
 	});
 });

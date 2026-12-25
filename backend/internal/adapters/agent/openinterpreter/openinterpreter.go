@@ -4,8 +4,9 @@
 package openinterpreter
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -51,7 +52,7 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // beginning with a dash is data after --, and is never typed into onboarding.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
 	if len(cfg.AllowedTools) != 0 || len(cfg.DisallowedTools) != 0 {
-		return nil, fmt.Errorf("open-interpreter: tool allow/deny restrictions are not supported")
+		return nil, errors.Errorf("open-interpreter: tool allow/deny restrictions are not supported")
 	}
 	return p.command(ctx, "", cfg.WorkspacePath, cfg.Prompt, cfg.Config, cfg.Permissions)
 }
@@ -68,7 +69,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, err
 	}
 	if len(cfg.AllowedTools) != 0 || len(cfg.DisallowedTools) != 0 {
-		return nil, false, fmt.Errorf("open-interpreter: tool allow/deny restrictions are not supported")
+		return nil, false, errors.Errorf("open-interpreter: tool allow/deny restrictions are not supported")
 	}
 	available, err := p.validateRestoreWorkspace(ctx, cfg, id)
 	if err != nil {
@@ -133,14 +134,14 @@ func permissionArgs(mode ports.PermissionMode) ([]string, error) {
 	case ports.PermissionModeBypassPermissions:
 		return []string{"--dangerously-bypass-approvals-and-sandbox"}, nil
 	default:
-		return nil, fmt.Errorf("open-interpreter: unsupported permission mode %q", mode)
+		return nil, errors.Errorf("open-interpreter: unsupported permission mode %q", mode)
 	}
 }
 
 func nativeID(value string) (string, error) {
 	id, err := uuid.Parse(strings.TrimSpace(value))
 	if err != nil || id == uuid.Nil {
-		return "", fmt.Errorf("open-interpreter: exact native session UUID is required")
+		return "", errors.Errorf("open-interpreter: exact native session UUID is required")
 	}
 	return id.String(), nil
 }
@@ -193,7 +194,7 @@ func (p *Plugin) ResolveBinary(ctx context.Context) (string, error) {
 	probe.WaitDelay = 2 * time.Second
 	version, err := probe.CombinedOutput()
 	if err != nil || !isInspectedReleaseVersion(string(version)) {
-		return "", fmt.Errorf("open-interpreter: unsupported interpreter version (requires %s): %s", InspectedRelease, strings.TrimSpace(string(version)))
+		return "", errors.Errorf("open-interpreter: unsupported interpreter version (requires %s): %s", InspectedRelease, strings.TrimSpace(string(version)))
 	}
 	p.resolvedBinary = binary
 	return binary, nil

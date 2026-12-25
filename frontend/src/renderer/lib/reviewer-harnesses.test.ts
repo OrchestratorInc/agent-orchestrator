@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { KNOWN_REVIEWER_HARNESS_IDS, toReviewerHarnessId } from "./reviewer-harnesses";
 

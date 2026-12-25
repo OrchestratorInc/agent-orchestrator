@@ -1,5 +1,41 @@
-import { describe, expect, it } from "vitest";
-import { agentAccountLabel, agentAccountName, oneRowPerLogin, withoutSameLogins } from "./useAgentAccounts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
+import { act, createElement, type ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { agentAccountLabel, agentAccountName, agentAccountProviderFor, agentAccountProviderHarness, agentAccountProviderNames, oneRowPerLogin, useAgentAccounts, withoutSameLogins } from "./useAgentAccounts";
+
+const GET = vi.hoisted(() => vi.fn());
+vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET }) }));
+
+afterEach(() => vi.useRealTimers());
+
+describe("agentAccountProviderFor", () => {
+	it("names the account provider of each harness with accounts", () => {
+		expect(agentAccountProviderFor("claude-code")).toBe("claude");
+		expect(agentAccountProviderFor("codex")).toBe("codex");
+		expect(agentAccountProviderFor("agy")).toBe("agy");
+		expect(agentAccountProviderFor("gemini")).toBeNull();
+	});
+
+	it("leaves out a device-only provider, whose own login is the only one it has", () => {
+		expect(agentAccountProviderFor("opencode")).toBeNull();
+	});
+});
+
+describe("agentAccountProviderHarness", () => {
+	it("is the harness each provider's accounts sign in, the inverse of agentAccountProviderFor", () => {
+		expect(agentAccountProviderHarness).toEqual({ claude: "claude-code", codex: "codex", agy: "agy", opencode: "opencode" });
+		for (const [provider, harness] of Object.entries(agentAccountProviderHarness)) {
+			expect(agentAccountProviderFor(harness)).toBe(provider === "opencode" ? null : provider);
+		}
+	});
+});
+
+describe("agentAccountProviderNames", () => {
+	it("names each provider as people know it", () => {
+		expect(agentAccountProviderNames).toEqual({ claude: "Claude Code", codex: "Codex", agy: "AGY", opencode: "OpenCode" });
+	});
+});
 
 const cli = { id: "device-claude", sameLoginAs: "acct-a" };
 const a = { id: "acct-a" };
@@ -98,5 +134,25 @@ describe("agentAccountName", () => {
 	it("is the CLI login when signed out with no email", () => {
 		expect(agentAccountName({ provider: "claude", signedIn: false }, t)).toBe("Claude Code CLI login");
 		expect(agentAccountName({ provider: "codex", signedIn: false }, t)).toBe("Codex CLI login");
+	});
+});
+
+describe("useAgentAccounts", () => {
+	it("asks again soon only while the daemon replaces an old reading", async () => {
+		vi.useFakeTimers();
+		const account = { id: "device-claude", provider: "claude" };
+		GET.mockResolvedValueOnce({ data: { accounts: [{ ...account, refreshing: true }] } }).mockResolvedValue({ data: { accounts: [account] } });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result } = renderHook(() => useAgentAccounts(), {
+			wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),
+		});
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		expect(result.current.data?.[0]?.refreshing).toBe(true);
+		await act(() => vi.advanceTimersByTimeAsync(2_100));
+		expect(result.current.data?.[0]?.refreshing).toBeUndefined();
+		await act(() => vi.advanceTimersByTimeAsync(50_000));
+		expect(GET).toHaveBeenCalledTimes(2);
+		await act(() => vi.advanceTimersByTimeAsync(10_000));
+		expect(GET).toHaveBeenCalledTimes(3);
 	});
 });

@@ -76,7 +76,7 @@ export function TaskModelPicker({
 	if (agentId === "") {
 		return (
 			<span
-				className={`${MENU_TRIGGER_CHROME} composer-chip composer-toolbar-option pointer-events-none w-fit cursor-not-allowed justify-start opacity-50`}
+				className={`${MENU_TRIGGER_CHROME} composer-chip composer-toolbar-option pointer-events-none w-fit justify-start opacity-50`}
 				aria-disabled="true"
 				aria-label={t("newTask.model")}
 			>
@@ -152,6 +152,8 @@ export function TaskModelPicker({
 export function TaskModelSelection(props: TaskComposerModelControl & {
 	effort: string;
 	onEffortChange: (value: string) => void;
+	/** The picker clearing an effort its model does not offer, apart from a person's pick; defaults to onEffortChange. */
+	onEffortReset?: (value: string) => void;
 	onValidityChange: (valid: boolean) => void;
 	agentSwitch: AgentSwitchProps;
 	/** Why the agent's models could not be loaded or checked. */
@@ -163,7 +165,7 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	const { agentId, catalog, value, mode, effort, onEffortChange, onValidityChange } = props;
 	const models = catalog?.models;
 	const selectedModel = value || models?.find((item) => item.isDefault)?.id || "";
-	const { selected, invalidEffort } = useModelTuning({ models, model: selectedModel, effort, onEffortChange });
+	const { selected, invalidEffort } = useModelTuning({ models, model: selectedModel, effort, onEffortChange, onEffortReset: props.onEffortReset });
 	const problemId = useId();
 	const problem = props.warning ?? (invalidEffort ? t("settings.models.unsupportedTuning", { role: "" }) : undefined);
 	// Only an agent with no models to pick, or a level its model no longer offers, cannot be saved;
@@ -213,7 +215,7 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button type="button" variant="quiet" size="icon-xs" aria-label={t("newTask.modelNotice.icon")} aria-describedby={problemId} className={`shrink-0 cursor-default ${blocking ? "text-destructive hover:text-destructive focus-visible:text-destructive" : "text-warning hover:text-warning focus-visible:text-warning"}`}>
-								<TriangleAlert aria-hidden="true" className="size-3.5" />
+								<TriangleAlert aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="top" className="max-w-80">{problem}</TooltipContent>

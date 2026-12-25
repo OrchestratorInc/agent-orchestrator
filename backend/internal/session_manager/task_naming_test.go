@@ -1,7 +1,10 @@
 package sessionmanager
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,6 +15,7 @@ import (
 
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	chatregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -48,7 +52,7 @@ func TestTaskNamingAllShippedAgents(t *testing.T) {
 				launcher.err = ports.ErrChatCapabilityUnavailable
 				want = "fix-login-redirect"
 			}
-			m, st, _ := newChatManager(launcher)
+			m, st, _ := newChatManager(t, launcher)
 			m.dataDir = t.TempDir()
 			m.runBackground = func(work func()) { work() }
 			cfg := asyncChatSpawnConfig("Fix login redirect")
@@ -69,10 +73,11 @@ func TestTaskNamingAllShippedAgents(t *testing.T) {
 	}
 }
 
-func (l *taskNamingLauncher) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
+func (l *taskNamingLauncher) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string, content ...ports.ChatContent) (string, error) {
 	l.background = append(l.background, cfg)
 	l.backgroundHarnesses = append(l.backgroundHarnesses, harness)
 	l.backgroundPrompts = append(l.backgroundPrompts, prompt)
+	l.backgroundContent = append(l.backgroundContent, content)
 	if l.onNaming != nil {
 		l.onNaming()
 	}
@@ -196,7 +201,9 @@ func TestTaskNamingFallbackAndManualTitle(t *testing.T) {
 		err       error
 		slug      string
 		keepTitle bool
+		prompt    string
 	}{
+		{name: "token label is not the task", err: errors.New("offline"), prompt: "[via api-bot] Fix login redirect"},
 		{name: "generated slug keeps explicit title", result: `{"title":"Replace this title","slug":"login-redirect"}`, slug: "login-redirect", keepTitle: true},
 		{name: "provider error", err: errors.New("offline")},
 		{name: "malformed response", result: "Here is a title"},
@@ -206,7 +213,7 @@ func TestTaskNamingFallbackAndManualTitle(t *testing.T) {
 			m, st, _, _ := newGitTaskPreparationManager(t)
 			m.dataDir = t.TempDir()
 			m.chat = &taskNamingLauncher{result: tt.result, err: tt.err}
-			cfg := asyncChatSpawnConfig("Fix login redirect")
+			cfg := asyncChatSpawnConfig(cmp.Or(tt.prompt, "Fix login redirect"))
 			cfg.NameFromPrompt, cfg.Async, cfg.DisplayName = true, false, "My manual title"
 			cfg.KeepDisplayName = tt.keepTitle
 			rec, _, _, err := m.Spawn(context.Background(), cfg)
@@ -225,7 +232,7 @@ func TestTaskNamingFallbackAndManualTitle(t *testing.T) {
 }
 
 func TestTaskNamingDeadlineAndCapacity(t *testing.T) {
-	m, st, _ := newChatManager(&taskNamingLauncher{wait: true})
+	m, st, _ := newChatManager(t, &taskNamingLauncher{wait: true})
 	m.dataDir = t.TempDir()
 	cfg := asyncChatSpawnConfig("Fix login redirect")
 	cfg.NameFromPrompt = true
@@ -495,7 +502,7 @@ func TestTaskNamingRecordsSplitBranches(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			m, fake, _ := newChatManager(&recordingLauncher{})
+			m, fake, _ := newChatManager(t, &recordingLauncher{})
 			st := sqlitetest.MustOpen(t)
 			if err := st.UpsertProject(ctx, fake.projects["mer"]); err != nil {
 				t.Fatal(err)
@@ -639,4 +646,208 @@ func TestRetryRecreatesMissingWorktree(t *testing.T) {
 	}) {
 		t.Fatalf("retry checklist = %+v", actual.ProvisionSteps)
 	}
+}
+
+func TestTaskNamingForwardsImageAttachments(t *testing.T) {
+	launcher := &taskNamingLauncher{result: `{"title":"Fix sidebar alignment","slug":"sidebar-alignment"}`}
+	m, st, _ := newChatManager(t, launcher)
+	m.dataDir = t.TempDir()
+	m.attachments = attachmentstore.New(m.dataDir)
+	m.runBackground = func(work func()) { work() }
+
+	pngBytes := []byte("\x89PNG\r\n\x1a\nfake-png-body")
+	jpegBytes := []byte("\xff\xd8\xff\xe0fake-jpeg-body")
+	uploadID, _, err := m.attachments.Upload(context.Background(), bytes.NewReader(jpegBytes))
+	if err != nil {
+		t.Fatalf("Upload: %v", err)
+	}
+
+	cfg := asyncChatSpawnConfig("fix issue pr")
+	cfg.NameFromPrompt = true
+	cfg.Attachments = []ports.SpawnAttachment{
+		{Ext: ".png", Data: pngBytes},
+		{Ext: ".txt", Data: []byte("plain notes")},
+		{Ext: ".png", Upload: uploadID},
+	}
+
+	wait, stop := m.startTaskNaming(cfg, domain.SessionRecord{ID: "mer-1", Harness: domain.HarnessClaudeCode}, st.projects["mer"].Config)
+	defer stop()
+	got := wait()
+	if got.Title != "Fix sidebar alignment" || got.Slug != "sidebar-alignment" {
+		t.Fatalf("name = %+v, want title/slug from image-aware naming", got)
+	}
+	if len(launcher.backgroundContent) != 1 || len(launcher.backgroundContent[0]) != 2 {
+		t.Fatalf("backgroundContent = %#v, want 2 image blocks", launcher.backgroundContent)
+	}
+	first, second := launcher.backgroundContent[0][0], launcher.backgroundContent[0][1]
+	if first.Type != "image" || first.MIMEType != "image/png" || first.Data != base64.StdEncoding.EncodeToString(pngBytes) {
+		t.Fatalf("first image = %#v", first)
+	}
+	if second.Type != "image" || second.MIMEType != "image/jpeg" || second.Data != base64.StdEncoding.EncodeToString(jpegBytes) {
+		t.Fatalf("second image = %#v, want sniffed image/jpeg", second)
+	}
+
+	imageOnly := asyncChatSpawnConfig("")
+	imageOnly.NameFromPrompt = true
+	imageOnly.Attachments = []ports.SpawnAttachment{{Ext: ".png", Data: pngBytes}}
+	waitOnly, stopOnly := m.startTaskNaming(imageOnly, domain.SessionRecord{ID: "mer-2", Harness: domain.HarnessClaudeCode}, st.projects["mer"].Config)
+	defer stopOnly()
+	if got := waitOnly(); got.Slug != "sidebar-alignment" {
+		t.Fatalf("image-only name = %+v, want sidebar-alignment", got)
+	}
+}
+
+func TestTaskNamingDefersBackgroundCallAndRespectsCancel(t *testing.T) {
+	called := make(chan time.Time, 4)
+	launcher := &taskNamingLauncher{
+		result:   `{"title":"Fix login","slug":"fix-login"}`,
+		onNaming: func() { called <- time.Now() },
+	}
+	m, st, _ := newChatManager(t, launcher)
+	m.dataDir = t.TempDir()
+	m.taskNamingDelay = 60 * time.Millisecond
+	cfg := asyncChatSpawnConfig("Fix login")
+	cfg.NameFromPrompt = true
+	rec := domain.SessionRecord{ID: "mer-1", Harness: cfg.Harness}
+
+	started := time.Now()
+	wait, cancel := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
+	defer cancel()
+	if got := wait(); got.Slug != "fix-login" {
+		t.Fatalf("name = %+v, want fix-login", got)
+	}
+	if at := <-called; at.Sub(started) < m.taskNamingDelay {
+		t.Fatalf("naming ran after %s, want >= %s", at.Sub(started), m.taskNamingDelay)
+	}
+
+	m.taskNamingSlots = make(chan struct{}, 1)
+	m.taskNamingDelay = time.Hour
+	waitSleeping, stopSleeping := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
+	if occupied := len(m.taskNamingSlots); occupied != 0 {
+		stopSleeping()
+		t.Fatalf("taskNamingSlots occupied = %d while sleeping, want 0", occupied)
+	}
+	m.taskNamingDelay = 0
+	waitImmediate, stopImmediate := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
+	defer stopImmediate()
+	if got := waitImmediate(); got.Slug != "fix-login" {
+		stopSleeping()
+		t.Fatalf("immediate naming while another sleeps = %+v, want fix-login", got)
+	}
+	<-called
+
+	stopSleeping()
+	if got := waitSleeping(); got.Slug != "fix-login" {
+		t.Fatalf("cancelled fallback = %+v, want fix-login", got)
+	}
+	if err := m.WaitBackgroundWorkers(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-called:
+		t.Fatal("cancelled naming still invoked RunBackgroundTask")
+	default:
+	}
+}
+
+func TestAsyncChatSpawnMarksBranchNamingOnce(t *testing.T) {
+	m, st, _, _ := newGitTaskPreparationManager(t)
+	m.dataDir = t.TempDir()
+	m.chat = &taskNamingLauncher{result: `{"title":"Fix login","slug":"fix-login"}`}
+	store := &namingWritesStore{fakeStore: st, writes: make(chan bool, 8)}
+	m.store = store
+	cfg := asyncChatSpawnConfig("Fix login")
+	cfg.NameFromPrompt = true
+	if _, _, _, err := m.Spawn(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	var got []bool
+	for len(store.writes) > 0 {
+		got = append(got, <-store.writes)
+	}
+	if !slices.Equal(got, []bool{true, false}) {
+		t.Fatalf("SetSessionBranchNaming writes = %v, want [true false]", got)
+	}
+}
+
+func TestTaskNamingWaitsForSpawnQuietWindow(t *testing.T) {
+	t.Run("defers naming past subsequent spawn activity and respects maxWait cap", func(t *testing.T) {
+		called := make(chan time.Time, 2)
+		launcher := &taskNamingLauncher{
+			result:   `{"title":"Fix login","slug":"fix-login"}`,
+			onNaming: func() { called <- time.Now() },
+		}
+		m, st, _ := newChatManager(t, launcher)
+		m.dataDir = t.TempDir()
+		m.taskNamingDelay = 40 * time.Millisecond
+		m.taskNamingQuietWindow = 60 * time.Millisecond
+		m.taskNamingMaxQuietWait = 250 * time.Millisecond
+		cfg := asyncChatSpawnConfig("Fix login")
+		cfg.NameFromPrompt = true
+		rec := domain.SessionRecord{ID: "mer-1", Harness: cfg.Harness}
+
+		wait, cancel := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
+		defer cancel()
+
+		time.Sleep(25 * time.Millisecond)
+		bumpAt := time.Now()
+		m.noteTaskSpawnActivity()
+
+		if got := wait(); got.Slug != "fix-login" {
+			t.Fatalf("name = %+v, want fix-login", got)
+		}
+		at := <-called
+		// quietWindow is clamped to delay (40ms), so naming must wait >= 40ms after bumpAt.
+		if sinceBump := at.Sub(bumpAt); sinceBump < 35*time.Millisecond {
+			t.Fatalf("naming ran %s after subsequent spawn, want >= 40ms quiet window", sinceBump)
+		}
+
+		// Continuous spawn activity still settles once maxWait expires.
+		m.taskNamingDelay = 20 * time.Millisecond
+		m.taskNamingQuietWindow = 20 * time.Millisecond
+		m.taskNamingMaxQuietWait = 70 * time.Millisecond
+		stopBumps := make(chan struct{})
+		go func() {
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopBumps:
+					return
+				case <-ticker.C:
+					m.noteTaskSpawnActivity()
+				}
+			}
+		}()
+		capStart := time.Now()
+		waitCap, cancelCap := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
+		defer cancelCap()
+		if got := waitCap(); got.Slug != "fix-login" {
+			close(stopBumps)
+			t.Fatalf("capped name = %+v, want fix-login", got)
+		}
+		close(stopBumps)
+		atCap := <-called
+		if elapsed := atCap.Sub(capStart); elapsed < 70*time.Millisecond || elapsed > time.Second {
+			t.Fatalf("capped naming elapsed = %s, want within [70ms, 1s]", elapsed)
+		}
+	})
+
+	t.Run("defers branch rename when a spawn just occurred", func(t *testing.T) {
+		m, st, ws, _ := newGitTaskPreparationManager(t)
+		rec, root := launchedTaskSession(t, m, st, ws)
+		m.taskNamingDelay = 50 * time.Millisecond
+		m.taskNamingQuietWindow = 50 * time.Millisecond
+		m.taskNamingMaxQuietWait = 200 * time.Millisecond
+		bumpAt := time.Now()
+		m.noteTaskSpawnActivity()
+		m.nameTaskBranchLater(context.Background(), rec, root, nil, nameNow(generatedTaskName{Title: "Fix login", Slug: "fix-login"}), func() {})
+		elapsed := time.Since(bumpAt)
+		if elapsed < 45*time.Millisecond {
+			t.Fatalf("branch rename ran %s after spawn, want >= 50ms quiet window", elapsed)
+		}
+		if got := st.sessions[rec.ID].Metadata.Branch; got != "orchestrator/fix-login/root" {
+			t.Fatalf("branch = %q, want orchestrator/fix-login/root", got)
+		}
+	})
 }

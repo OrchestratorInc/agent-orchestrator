@@ -33,7 +33,7 @@ function BreadcrumbSeparator({ children, className, ...props }: React.ComponentP
 		<li
 			aria-hidden="true"
 			data-slot="breadcrumb-separator"
-			className={cn("inline-flex shrink-0 items-center text-passive [&>svg]:size-3.5", className)}
+			className={cn("inline-flex shrink-0 items-center text-passive [&>svg]:size-icon-sm", className)}
 			{...props}
 		>
 			{children ?? <ChevronRightIcon />}

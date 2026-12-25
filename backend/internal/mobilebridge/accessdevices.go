@@ -4,8 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,6 +12,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // AccessDevice is a paired device. Only its token's SHA-256 is stored.
@@ -76,12 +76,12 @@ func LoadAccessDevices(path string) (*AccessDevices, error) {
 		return r, nil
 	}
 	if err != nil {
-		err = r.moveAside(fmt.Errorf("read access devices: %w", err))
+		err = r.moveAside(errors.Errorf("read access devices: %w", err))
 		return r, err
 	}
 	var file accessDevicesFile
 	if err := json.Unmarshal(raw, &file); err != nil {
-		err = r.moveAside(fmt.Errorf("parse access devices: %w", err))
+		err = r.moveAside(errors.Errorf("parse access devices: %w", err))
 		return r, err
 	}
 	for _, device := range file.Devices {
@@ -99,7 +99,7 @@ func LoadAccessDevices(path string) (*AccessDevices, error) {
 
 func (r *AccessDevices) moveAside(cause error) error {
 	if err := os.Rename(r.path, r.path+".bad"); err != nil {
-		r.writeErr = fmt.Errorf("%w; moving it aside failed: %w", cause, err)
+		r.writeErr = errors.Errorf("%w; moving it aside failed: %w", cause, err)
 		return r.writeErr
 	}
 	return cause

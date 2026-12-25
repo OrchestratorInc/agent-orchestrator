@@ -80,8 +80,14 @@ export type DeliveryState = "queued" | "held" | "sending" | "accepted" | "uncert
  * the promise instead and remains fail-closed in the composer.
  */
 export type ChatSteerOutcome =
-	| { status: "accepted" }
-	| { status: "not-accepted"; reason: string };
+	| {
+		status: "accepted";
+		/** The steer was sent as this queued message, which is to be steered in from the queue. */
+		queuedTurnId?: string;
+		/** AO Cloud recorded the steer; the agent's answer follows on the chat's events. */
+		pending?: true;
+	}
+	| { status: "not-accepted"; reason: string; /** The daemon's refusal code, when it gave one. */ code?: string };
 
 /** Durable inline-edit acceptance; uncertainty remains a rejected promise. */
 export type ChatEditOutcome = ChatSteerOutcome;
@@ -92,6 +98,11 @@ export type PlanStepStatus = "pending" | "in_progress" | "completed";
 export interface PlanStep {
 	text: string;
 	status: PlanStepStatus;
+	/**
+	 * A step of a list that spans turns that this turn saw unfinished: added, carried
+	 * in unfinished, or reopened. Unset on a step it only carried along already done.
+	 */
+	worked?: boolean;
 }
 
 /**
@@ -161,6 +172,11 @@ export interface ConversationTurn {
 	 */
 	rolledBack?: boolean;
 	providerTurnId?: string;
+	model?: string;
+	reasoningEffort?: string;
+	/** The agent a queued turn waits to switch to. The turns queued behind it run there. */
+	switchTo?: string;
+	resetContext?: boolean;
 	/** Failed source whose durable prompt created this retry attempt. */
 	retryOfTurnId?: string;
 	/** A retry attempt exists, even if that child is outside the active branch. */
@@ -172,7 +188,9 @@ export interface ConversationTurn {
 	 * Where the turn's group sorts when that is not its first loaded item: a
 	 * turn whose prompt is above the loaded part of a history began before
 	 * every prompt in it, so it sorts ahead of them (between the sequence
-	 * before the loaded events and their first).
+	 * before the loaded events and their first). The daemon sets it for a
+	 * message a provider switch released from a held queue: its prompt was
+	 * recorded before the "Switched" row, but it ran on the new agent after it.
 	 */
 	anchorSequence?: number;
 	/**
@@ -196,6 +214,12 @@ export interface ConversationTurn {
 	 * starts the agent. It reads as the session getting ready, not as thinking.
 	 */
 	agentPending?: boolean;
+	/**
+	 * A Cloud message shown as the request being worked on that no worker has
+	 * taken yet (the control plane still has it queued). It cannot be stopped or
+	 * steered: cancelling a queued turn withdraws the message for good.
+	 */
+	unclaimed?: boolean;
 	usageLimit?: ConversationUsageLimit;
 	requestedAt: string;
 	startedAt?: string;
@@ -226,6 +250,12 @@ export interface DiffFile {
 	status: DiffStatus;
 	/** Set only for a rename. */
 	oldPath?: string;
+	/**
+	 * The daemon placed this path in neither the session worktree nor its
+	 * artifact directory (an agent's own memory file, say), so the Files panel
+	 * cannot open it.
+	 */
+	outsideWorkspace?: boolean;
 }
 
 /** One session artifact a turn changed, by its path in the artifact directory. */
@@ -382,6 +412,8 @@ export interface CommandDetail {
 	textTruncated?: boolean;
 	command?: string;
 	rawCommand?: string;
+	/** Full web-search query stored by Codex (the activity summary caps it at 120 chars). */
+	query?: string;
 	cwd?: string;
 	output?: string;
 	/**
@@ -423,10 +455,23 @@ export interface CommandDetail {
 	processId?: number;
 	/** ACP transcript hierarchy and richer provider terminal metadata. */
 	parentProviderItemId?: string;
+	/**
+	 * A subagent's step recorded on the subagent's own provider turn (Codex), not the
+	 * parent's. That turn is the child's: the subagent row shows how it is going.
+	 */
+	childTurn?: boolean;
 	nestedAgent?: boolean;
 	providerToolName?: string;
 	providerTitle?: string;
 	subagentType?: string;
+	/** A subagent launch that settles as soon as the child starts; its hand-back says when it finished. */
+	background?: boolean;
+	/**
+	 * A row a grandchild filed under its parent child's launch (Grok): a step of that
+	 * child's, never its report or a sign it is working again.
+	 */
+	nestedChild?: boolean;
+	sentToChild?: boolean;
 	subagentRetry?: unknown;
 	terminalId?: string;
 	signal?: string;
@@ -472,6 +517,8 @@ export interface FileChangeFile {
 	newText?: string;
 	/** The patch was cut at the daemon's cap, so it is not the whole change. */
 	patchTruncated?: boolean;
+	/** `patch` is the file's own contents, not a diff (Codex's added or deleted file). */
+	wholeFile?: boolean;
 }
 
 export interface FileChangeDetail {
@@ -513,9 +560,6 @@ export interface McpToolDetail {
 	progressTruncated?: boolean;
 }
 
-/** How much of a risk the provider judged an action to be. */
-export type ReviewRiskLevel = "low" | "medium" | "high" | "critical";
-
 /**
  * A decision the provider made on the user's behalf.
  *
@@ -544,13 +588,33 @@ export interface RenderRef {
 	id: string;
 	title: string;
 	height: number;
-	/** Daemon-relative route, `/api/v1/sessions/{id}/renders/{renderId}`. */
+	/**
+	 * Daemon-relative route, `/api/v1/sessions/{id}/renders/{renderId}`, or a
+	 * cloud session's control-plane route,
+	 * `/api/cloud/v1/orgs/{orgId}/sessions/{id}/renders/{renderId}`.
+	 */
 	path: string;
 	/** `[width, height]` pairs measured when the page was published, sorted by width. */
 	heights?: Array<[number, number]>;
 }
 
-/** An HTML session artifact the agent reported with `ao report --artifact`, shown inline in its turn. */
+/** An agent-posted photo or video (`media_post` / `ao media`), shown inline in its turn. */
+export interface MediaRef {
+	id: string;
+	kind: "image" | "video";
+	mimeType: string;
+	title: string;
+	caption?: string;
+	filename?: string;
+	bytes: number;
+	/** Daemon-relative route, `/api/v1/sessions/{id}/media/{mediaId}`. */
+	path: string;
+	/** A photo's or video's size in pixels, when the daemon could read it; holds its box while it loads. */
+	width?: number;
+	height?: number;
+}
+
+/** An HTML session artifact the agent reported with `ao report --artifact`, named (not framed) in its turn. */
 export interface ArtifactRef {
 	/** Relative to the session's artifact directory, slash-separated. */
 	path: string;
@@ -571,6 +635,10 @@ export interface AOActionDetail {
 	displayName?: string;
 	previousDisplayName?: string;
 	harness?: string;
+	/** The spawned session is a subagent of this chat. */
+	subagent?: boolean;
+	/** The spawned session is a hidden worker running one of this orchestrator's routines. */
+	routine?: boolean;
 	previousHarness?: string;
 	href?: string;
 	prNumber?: number;
@@ -585,6 +653,51 @@ export interface AOActionDetail {
  * the renderer to infer a compaction from the presence of token counts or a steer
  * from the presence of text. Read the discriminator, never the kind.
  */
+export interface OrchestratorMessageDetail {
+	kind: "tell" | "digest";
+	text: string;
+	/** A long tell's rest, shown when opened. */
+	detail?: string;
+	/** A digest's lines. */
+	items?: string[];
+	wakeKey?: string;
+	notificationId?: string;
+}
+
+export interface BotReplyDetail {
+	name: string;
+	projectId: string;
+	sessionId: string;
+	status: "answered" | "failed" | "needs_input" | "working";
+	text: string;
+	/** Ties the notices of one mention together. */
+	mention?: string;
+	reason?: "not_delivered" | "unconfirmed";
+}
+
+/** The daemon's longest tell (MaxTellCharacters). */
+const ORCHESTRATOR_TELL_LENGTH = 240;
+
+/**
+ * A tell and its detail as one reply. A daemon before the fix could end the tell
+ * inside a Markdown link; the two halves are put back together so the link draws.
+ */
+export function orchestratorTellText(text: string, detail?: string): string {
+	if (!detail) return text;
+	const cut = text.endsWith("…");
+	const head = cut ? text.slice(0, -1) : text;
+	const inLinkText = /\[[^\]]*$/.test(head) && /^[^[\]]*\]\([^)\s]*\)/.test(detail);
+	const inLinkTarget = /\]\([^)\s]*$/.test(head) && /^[^\s()]*\)/.test(detail);
+	if (!inLinkText && !inLinkTarget) return `${text}\n\n${detail}`;
+	// The tell was cut at a space or a line break, except when it ran to the full length.
+	const gap = !cut ? "\n" : [...head].length >= ORCHESTRATOR_TELL_LENGTH ? "" : " ";
+	return `${head}${gap}${detail}`;
+}
+
+/** What a tell or digest says, as the chat draws it. */
+export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
+	message.kind === "digest" ? (message.items ?? []).join("\n\n") : orchestratorTellText(message.text, message.detail);
+
 export interface SystemEventDetail {
 	event?:
 		| "compaction"
@@ -594,9 +707,13 @@ export interface SystemEventDetail {
 		| "steer"
 		| "plan"
 		| "context.reset"
+		| "orchestrator.v2"
+		| "orchestrator.v1"
 		| "context.boundary"
 		| "provider_switch"
+		| "context_reset"
 		| "render"
+		| "media"
 		| "artifact"
 		| "workspace.setup"
 		| "workspace.script.run"
@@ -605,7 +722,14 @@ export interface SystemEventDetail {
 		/** A Cloud turn ran a weaker approval mode than it asked for, which its model does not offer; the summary says which. */
 		| "approval_mode.substituted"
 		/** A Cloud session started on its agent's default because the account cannot run the project's model; the summary says which. */
-		| "session.model_unavailable";
+		| "session.model_unavailable"
+		/** Orchestrator V2: the orchestrator's tell, or a "While you were away" digest, for the user. */
+		| "orchestrator_message"
+		/** The answer of another orchestrator the user mentioned in this chat. */
+		| "bot_reply";
+	botReply?: BotReplyDetail;
+	/** orchestrator_message: what the user sees; never the wake prompt behind it. */
+	orchestratorMessage?: OrchestratorMessageDetail;
 	/** workspace.script.run: one Setup or Cleanup run, grouped from its workspace.script.step events. */
 	scriptRun?: ScriptRun;
 	/** account.switched: the account a stopped turn's conversation continues on. */
@@ -629,12 +753,16 @@ export interface SystemEventDetail {
 	chatPermissionMode?: ApprovalMode;
 	/** provider_switch: drawn before the daemon has switched, so the line shows it is still in progress. Never stored. */
 	switching?: boolean;
+	/** provider_switch: recorded on an untouched chat so the newest marker tracks the current agent's permission mode; never drawn in the transcript. */
+	silent?: boolean;
 	/** workspace.setup: a failed step's command, the user and groups it ran as, where, and its full log. */
 	setupFailure?: { command?: string; user?: string; groups?: string[]; dir?: string; logPath?: string };
 	/** workspace.setup: why a failed step likely failed (no Docker, no sudo, a refused path). */
 	setupHint?: string;
 	/** render */
 	render?: RenderRef;
+	/** media */
+	media?: MediaRef;
 	/** artifact */
 	artifact?: ArtifactRef;
 	/** model.rerouted */
@@ -650,11 +778,19 @@ export interface SystemEventDetail {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** steer: the label an AO Cloud automation steer carries in place of a sender. */
+	senderLabel?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** steer: asked of an AO Cloud agent, which has not taken it yet. */
+	pending?: boolean;
+	/** steer: the queued Cloud message a pending steer carries, which can still be deleted. */
+	queuedTurnId?: string;
+	/** steer: files it brought to an AO Cloud agent. */
+	cloudAttachments?: CloudAttachment[];
 	/** steer: the people and teams it named in a shared Cloud session, drawn as chips. */
 	mentions?: TimelineMention[];
 	/** steer: the aside it started in a shared Cloud session, as on a message. */
@@ -707,6 +843,10 @@ export interface CompactionDetail {
 	tokensAfter?: number;
 	tokensReclaimed?: number;
 	contextWindow?: number;
+	/** The agent was started over from a summary rather than compacting its own history (a Cloud chat). */
+	restartsFromSummary?: boolean;
+	/** Claude compacted the chat by itself while it sat idle. */
+	idle?: boolean;
 }
 
 /**
@@ -732,6 +872,21 @@ export function isCompaction(item: ConversationItem): boolean {
  */
 export function isSteer(item: ConversationItem): boolean {
 	return item.kind === "activity" && item.detail?.event === "steer";
+}
+
+/** Whether a timeline item is the line where a project's orchestrator became a bot (Orchestrator V2). */
+export function isOrchestratorV2Marker(item: ConversationItem): boolean {
+	return item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator.v2";
+}
+
+/** Whether a timeline item is the line where a bot's chat went back to the project's orchestrator (Orchestrator V2 turned off). */
+export function isOrchestratorV1Marker(item: ConversationItem): boolean {
+	return item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator.v1";
+}
+
+/** Which side a switch line opens: the bot's chat ("v2") or the orchestrator's ("v1"); undefined for any other item. */
+export function orchestratorModeMarker(item: ConversationItem): "v1" | "v2" | undefined {
+	return isOrchestratorV2Marker(item) ? "v2" : isOrchestratorV1Marker(item) ? "v1" : undefined;
 }
 
 /** The structured changed files on a `file_change`, or none. */
@@ -930,21 +1085,6 @@ export interface ConversationUsage {
 }
 
 /**
- * The account's quota position, which is why a turn can fail for reasons that
- * have nothing to do with what the user asked.
- */
-export interface ConversationRateLimits {
-	/** Percentages in 0..100. Negative means the provider did not report that
-	 *  window, which is not the same as reporting it empty. */
-	primaryUsedPercent: number;
-	secondaryUsedPercent: number;
-	/** Seconds remaining, not an absolute instant. */
-	primaryResetsInSeconds?: number;
-	secondaryResetsInSeconds?: number;
-	planLabel?: string;
-}
-
-/**
  * The provider answering with a model other than the one that was asked for.
  *
  * Deliberately separate from `settings`: settings say what the user chose, this says
@@ -1005,10 +1145,15 @@ export interface McpServer {
 	error?: string;
 	/** Its classification of the failure, which is actionable in a way a message is not. */
 	failureReason?: string;
+	/** A remote server's scheme and host, when the provider reports it. */
+	origin?: string;
 }
 
 export interface ConversationSnapshot {
+	switchingTurnId?: string;
 	supportsFileReferences?: boolean;
+	/** The daemon takes a steer's chat excerpts; an older one drops them, so a reply waits in the queue. */
+	supportsSteerExcerpts?: boolean;
 	/** Backend-selected dispatched turn; an empty value means Continue is unavailable. */
 	continueTurnId?: string;
 	conversationId: string;
@@ -1037,7 +1182,6 @@ export interface ConversationSnapshot {
 	/** Undefined until the provider reports. Distinct from a conversation using
 	 *  nothing, so the meter is withheld rather than drawn empty. */
 	usage?: ConversationUsage;
-	rateLimits?: ConversationRateLimits;
 	/**
 	 * When history was last summarized to reclaim context, or absent if never.
 	 *
@@ -1094,16 +1238,6 @@ export function can(snapshot: ConversationSnapshot, capability: string): boolean
 	return (snapshot.capabilities ?? []).includes(capability);
 }
 
-/**
- * Which model actually produced the answers.
- *
- * The reroute wins over the selection, because it is a correction to a claim the
- * selection already made.
- */
-export function answeringModel(snapshot: ConversationSnapshot): string | undefined {
-	return snapshot.modelReroute?.toModel ?? snapshot.settings.model;
-}
-
 /** Tool servers that will not answer, so the agent silently lacks their tools. */
 export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
 	return (snapshot.mcpServers ?? []).filter(
@@ -1136,6 +1270,42 @@ export function activeTurn(
 		(controllerStopped ? undefined : snapshot.turns.find((turn) => turn.state === "running")) ??
 		snapshot.turns.find((turn) => turn.state === "queued")
 	);
+}
+
+/** A request asked between turns is answerable only while the agent's process is. */
+export function providerLive(snapshot: ConversationSnapshot): boolean {
+	return snapshot.controller.state !== "stopped" && snapshot.controller.state !== "hibernated";
+}
+
+/**
+ * The newest pending approval or question the live turn is waiting on.
+ *
+ * A request with no turn id belongs to the session rather than a turn, so a
+ * turn-scoped one always wins; between equals the later sequence is the live one.
+ * It still shows when no turn is running, as long as the agent's process is
+ * alive: an agent woken by its own background work (a CI watch, a timer) asks
+ * between AO turns. Once the process is gone the request cannot be answered, and
+ * it stays pending only until the next start closes it.
+ */
+export function latestPendingInteraction(
+	items: ConversationItem[],
+	activityKind: "approval" | "user_input",
+	turn: ConversationTurn | undefined,
+	live: boolean,
+): ConversationActivity | undefined {
+	return items.reduce<ConversationActivity | undefined>((latest, item) => {
+		if (
+			item.kind !== "activity" ||
+			item.activityKind !== activityKind ||
+			item.status !== "pending" ||
+			(item.turnId ? item.turnId !== turn?.id : !turn && !live)
+		) {
+			return latest;
+		}
+		if (latest?.turnId && !item.turnId) return latest;
+		if (item.turnId && !latest?.turnId) return item;
+		return !latest || item.sequence > latest.sequence ? item : latest;
+	}, undefined);
 }
 
 /**

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { RemoteRegistry } from "./remote-registry";
 import type { ActiveProxy } from "./remote-proxy";
@@ -20,6 +21,8 @@ describe("connected remote hosts", () => {
 			close: async () => { closed++; },
 		}));
 		await registry.connect(workbox);
+		await expect(registry.connect({ ...workbox, label: "Studio" })).resolves.toMatchObject({ label: "Studio" });
+		expect(closed).toBe(0);
 		await registry.disconnectAll();
 		expect(closed).toBe(1);
 		await expect(registry.connect(workbox)).resolves.toMatchObject({ hostId: workbox.hostId });

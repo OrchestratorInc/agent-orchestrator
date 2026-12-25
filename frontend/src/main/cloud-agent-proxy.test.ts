@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -169,6 +170,14 @@ describe("cloud agent proxy", () => {
 		proxy = createCloudAgentProxy(() => dataDir);
 		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
 		expect(seen.map((request) => request.url)).toEqual([route("stats")]);
+		expect(new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1", true)).pathname).toBe("/v/cdp");
+	});
+
+	it("says a person who may only view the session is refused, not that its browser is down", async () => {
+		const { baseUrl } = await startCp(() => 403, "{}");
+		proxy = createCloudAgentProxy(() => dataDir);
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1", true)).toBe("forbidden");
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
 	});
 
 	it("tries again after its server failed to start", async () => {

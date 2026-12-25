@@ -76,7 +76,7 @@ describe("BrowserPasswordsSection", () => {
 		const dialog = await screen.findByRole("dialog");
 		const save = within(dialog).getByRole("button", { name: "Save" });
 		expect(save).toBeDisabled();
-		await userEvent.type(within(dialog).getByRole("textbox", { name: /Sites/ }), "localhost:4173");
+		await userEvent.type(within(dialog).getByRole("textbox", { name: /Sites/ }), "app.example.test");
 		await userEvent.type(within(dialog).getByRole("textbox", { name: "Username" }), "alice");
 		await userEvent.type(within(dialog).getByLabelText("Password"), "s3cret-pass");
 		await userEvent.type(within(dialog).getByLabelText("2FA setup key"), "JBSWY3DPEHPK3PXP");
@@ -84,7 +84,7 @@ describe("BrowserPasswordsSection", () => {
 		await waitFor(() =>
 			expect(bridge.save).toHaveBeenCalledWith({
 				label: "",
-				origins: ["localhost:4173"],
+				origins: ["app.example.test"],
 				username: "alice",
 				password: "s3cret-pass",
 				totpSeed: "JBSWY3DPEHPK3PXP",
@@ -125,14 +125,21 @@ describe("BrowserPasswordsSection", () => {
 	it("shows the save error next to the form", async () => {
 		window.ao!.vault = mockBridge({
 			save: vi.fn(async () => {
-				throw new Error("Error invoking remote method 'vault:save': Error: Only http and https sites can hold credentials");
+				throw new Error(
+					"Error invoking remote method 'vault:save': Error: http://localhost:4173 is a loopback site. Saved passwords cannot be filled automatically on localhost or loopback origins because another local process could reuse the port.",
+				);
 			}),
 		});
 		renderSection();
-		await userEvent.click(await screen.findByRole("button", { name: "Edit Demo login" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Add password" }));
 		const dialog = await screen.findByRole("dialog");
+		await userEvent.type(within(dialog).getByRole("textbox", { name: /Sites/ }), "http://localhost:4173");
+		await userEvent.type(within(dialog).getByLabelText("Password"), "s3cret-pass");
 		await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-		expect(await within(dialog).findByRole("alert")).toHaveTextContent(/^Only http and https sites can hold credentials$/);
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+			/^http:\/\/localhost:4173 is a loopback site\. Saved passwords cannot be filled automatically on localhost or loopback origins because another local process could reuse the port\.$/,
+		);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
 	it("confirms before deleting", async () => {

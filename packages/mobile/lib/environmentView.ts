@@ -1,6 +1,7 @@
 import type { ServerConfig } from "./config";
 import { endpointBaseUrl, endpointKey, type EndpointKind } from "./endpoints";
 import type { Host } from "./hosts";
+import type { MachineReach } from "./machineConnection";
 import type { Theme } from "./theme";
 
 export type EnvironmentEndpointRow = {
@@ -47,11 +48,17 @@ export function endpointDisplayAddress(address: string): { host: string; authori
 
 export type EnvironmentStatus = { kind: "connected" | "connecting" | "offline"; label: string };
 
-/** A machine's live connection, named in words so it never reads by colour alone. */
-export function environmentStatus(snapshot?: { connection: "closed" | "connecting" | "open"; loading: boolean } | null): EnvironmentStatus {
-	if (snapshot?.connection === "open") return { kind: "connected", label: "Connected" };
-	if (snapshot?.connection === "connecting" || snapshot?.loading) return { kind: "connecting", label: "Connecting" };
-	return { kind: "offline", label: "Offline" };
+/**
+ * A machine's live connection, named in words so it never reads by colour alone.
+ * Drawn from its reach (see machineConnection): "Connecting" only until its
+ * first attempt settles, never again while an offline machine is retried or a
+ * connected one's route is checked again.
+ */
+export function environmentStatus(snapshot?: { reach: MachineReach } | null): EnvironmentStatus {
+	if (!snapshot) return { kind: "offline", label: "Offline" };
+	if (snapshot.reach.phase === "connected") return { kind: "connected", label: "Connected" };
+	if (snapshot.reach.phase === "offline") return { kind: "offline", label: "Offline" };
+	return { kind: "connecting", label: "Connecting" };
 }
 
 /** The colour a status is drawn in, beside the word that names it. */

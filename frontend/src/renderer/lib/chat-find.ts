@@ -3,6 +3,7 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import foldExceptions from "./chat-find-fold.json";
+import { isBareBreakTag, isFlowParent } from "./remark-html-breaks";
 
 export type FindOccurrence = { messageId: string; revision: number; sequence: number; block: number; start: number; end: number };
 
@@ -18,7 +19,8 @@ export function findBlocks(source: string, isMarkdown: boolean): string[] {
 	const blocks: string[] = [];
 	const inline = (node: RootContent): string => {
 		if (node.type === "image" || node.type === "imageReference") return "";
-		if (node.type === "break") return "\n";
+		// An inline bare <br> renders as a line break (remark-html-breaks).
+		if (node.type === "break" || node.type === "html" && isBareBreakTag(node.value)) return "\n";
 		if ("value" in node) return node.value;
 		return "children" in node ? node.children.map((child) => inline(child as RootContent)).join("") : "";
 	};
@@ -27,7 +29,9 @@ export function findBlocks(source: string, isMarkdown: boolean): string[] {
 			if (!["mermaid", "math"].includes((node.lang ?? "").toLowerCase())) blocks.push(`${node.value}\n`);
 		} else if ("children" in node) {
 			if (node.children.every((child) => inlineKinds.has(child.type) || child.type === "image" || child.type === "imageReference")) {
-				const value = node.children.map((child) => inline(child as RootContent)).join("");
+				// An HTML block (an html child of a flow container) stays literal.
+				const flow = isFlowParent(node.type);
+				const value = node.children.map((child) => flow && child.type === "html" ? child.value : inline(child as RootContent)).join("");
 				if (value) blocks.push(value);
 			} else node.children.forEach((child) => visit(child as RootContent));
 		} else if (node.type === "html") blocks.push(node.value);

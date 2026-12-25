@@ -2,9 +2,10 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -25,12 +26,17 @@ var (
 	// ErrAgentVersionTooOld means the provider rejected the selected model
 	// because the installed agent CLI predates it; updating the CLI fixes it.
 	ErrAgentVersionTooOld = errors.New("agent CLI is too old for the selected model")
+	// ErrStandingInstructionsUnsupported means the session carries AO's private standing instructions but the harness has no qualified native channel for them.
+	ErrStandingInstructionsUnsupported = errors.New("agent has no private channel for standing instructions")
+	// ErrModelEffortProbeUnavailable means the agent cannot probe one model's
+	// advertised reasoning levels (for example a harness without an ACP probe).
+	ErrModelEffortProbeUnavailable = errors.New("model effort probe unavailable")
 )
 
 // ErrAgentBinaryNotFound is returned by agent adapters when neither PATH nor
 // any well-known install location holds the agent's binary. The session
 // manager surfaces this BEFORE creating the runtime so a missing CLI doesn't
-// silently launch into an empty tmux pane that the reaper later mistakes
+// silently launch into an empty pane that the reaper later mistakes
 // for a live session.
 var ErrAgentBinaryNotFound = errors.New("agent: binary not found on PATH")
 
@@ -56,6 +62,17 @@ var ErrAgentModelDiscoveryCredentialRejected = errors.New("agent: credential rej
 // a stored login whose access token expired while a refresh token remains.
 // The agent CLI renews such a login on its next run; it is not a sign-out.
 var ErrAgentModelDiscoveryCredentialExpired = errors.New("agent: stored login expired while listing models")
+
+// ErrAgentModelDiscoveryNoListing marks a provider that answered but offers no
+// model listing: a gateway that serves requests without a models endpoint
+// (HTTP 404 or 405), or one that lists none. A model the user configured for
+// that provider is then the only model it is known to serve.
+var ErrAgentModelDiscoveryNoListing = errors.New("agent: provider does not list its models")
+
+// ErrAgentModelConfigurationMissing marks a discovery that found no model
+// configuration for an agent that reads its models from config files. It is
+// setup state, not a transient failure: nothing changes it but the user.
+var ErrAgentModelConfigurationMissing = errors.New("model configuration was not found")
 
 // AgentAuthStatus describes the result of a short local auth probe for an
 // installed agent. It is advisory only: credentials, quota, selected model
@@ -382,6 +399,18 @@ type AgentReadinessProvider interface {
 	RecheckAgent(agentID string)
 }
 
+// SavedOpenCode is the agent a saved choice starts: OpenCode 2 for a saved OpenCode 1 once OpenCode 2 is known to be installed.
+func SavedOpenCode(ctx context.Context, readiness AgentReadinessProvider, saved domain.AgentHarness) domain.AgentHarness {
+	if readiness == nil || saved != domain.HarnessOpenCode {
+		return saved
+	}
+	v2, err := readiness.EnsureAgentReadiness(ctx, string(domain.HarnessOpenCodeV2), domain.AgentReadinessPurposeLaunch)
+	if err != nil || v2.Installation.State != domain.AgentInstallationInstalled {
+		return saved
+	}
+	return domain.AgentHarness(v2.ID)
+}
+
 // AgentNativeSessionTerminator is an optional adapter capability used before
 // AO destroys a terminal runtime or worktree whose agent may keep running in a
 // detached native process. Implementations must affect only the supplied
@@ -480,8 +509,9 @@ type AgentModelInfo struct {
 	// provider's own ascending order. Empty means the model takes no effort
 	// setting, which is a real answer rather than a missing one — Sonnet 4.5
 	// and Haiku 4.5 accept none while the 5 family accepts five — so a picker
-	// must render no effort control at all rather than an empty one.
-	Efforts       []string `json:"efforts,omitempty"`
+	// must render no effort control at all rather than an empty one. A nil list
+	// means the provider did not say.
+	Efforts       []string `json:"efforts,omitzero"`
 	DefaultEffort string   `json:"defaultEffort,omitempty"`
 	// SupportsFast reports that the model can run on the provider's faster tier.
 	SupportsFast bool `json:"supportsFast,omitempty"`
@@ -585,6 +615,20 @@ type AgentModelCatalogScopeCache interface {
 	ListAgentModelCatalogs(ctx context.Context) ([]CachedAgentModelCatalog, error)
 }
 
+// AgentModelEfforts are the reasoning levels an ACP session advertised for the
+// model it selected. Empty Efforts is a known answer that the model takes no
+// effort setting.
+type AgentModelEfforts struct {
+	Efforts       []string `json:"efforts"`
+	DefaultEffort string   `json:"defaultEffort,omitempty"`
+}
+
+// AgentModelEffortProber optionally probes the reasoning levels of one model
+// selected in task setup without rediscovering the model list.
+type AgentModelEffortProber interface {
+	ProbeModelEfforts(ctx context.Context, request AgentModelDiscoveryRequest) (AgentModelEfforts, error)
+}
+
 // AgentModelDiscoveryRequest describes one bounded, adapter-defined model
 // discovery attempt. Args remain owned by the concrete discovery adapter.
 type AgentModelDiscoveryRequest struct {
@@ -592,6 +636,9 @@ type AgentModelDiscoveryRequest struct {
 	Binary     string
 	WorkingDir string
 	Env        map[string]string
+	// Model names one advertised model for an effort probe; ordinary catalog
+	// discovery leaves it empty.
+	Model string
 	// CredentialType names a cloud credential kind (e.g. "anthropic_api_key")
 	// when discovery must reflect the models a *cloud* session's pushed
 	// credential can run rather than the local machine's own auth. Adapters that
@@ -652,12 +699,35 @@ type AgentAfterStartPromptBuilder interface {
 	BuildAfterStartPrompt(ctx context.Context, cfg LaunchConfig) (string, error)
 }
 
+// AgentTerminalMessageEncoder encodes semantic messages for native terminal input.
+type AgentTerminalMessageEncoder interface {
+	EncodeTerminalMessage(message string) (string, error)
+}
+
 // AgentAfterStartCommand selects native TUI state before AO delivers the first
 // task. Confirmation must come from the current terminal output, so an ignored
 // command cannot silently launch a task with the wrong model.
 type AgentAfterStartCommand interface {
 	AfterStartCommand(ctx context.Context, cfg LaunchConfig) (string, error)
 	AfterStartCommandApplied(cfg LaunchConfig, output string) bool
+}
+
+// AfterStartSubmitState reports whether a first turn typed after startup has been durably accepted by the native agent or remains in its current input.
+type AfterStartSubmitState string
+
+const (
+	// AfterStartSubmitted requires native acceptance evidence for this turn.
+	AfterStartSubmitted AfterStartSubmitState = "submitted"
+	// AfterStartDraftPending proves the typed turn remains in the current composer, where a bounded Enter-only retry can submit that draft.
+	AfterStartDraftPending AfterStartSubmitState = "draft"
+	// AfterStartSubmitUnknown proves neither. AO never retries Enter here.
+	AfterStartSubmitUnknown AfterStartSubmitState = "unknown"
+)
+
+// AgentAfterStartSubmitConfirmer confirms native acceptance of an after-start turn.
+type AgentAfterStartSubmitConfirmer interface {
+	PrimesAfterStartSubmit() bool
+	AfterStartSubmitState(context.Context, LaunchConfig, string, string) (AfterStartSubmitState, error)
 }
 
 // TerminalActivityDetector derives activity only from authoritative terminal UI markers.
@@ -699,6 +769,10 @@ type NativeMessage struct {
 
 // NativeSessionSnapshot is what a harness reports about one live top-level session.
 type NativeSessionSnapshot struct {
+	// SessionID and LaunchID name the AO launch it runs in, when the harness records them.
+	SessionID domain.SessionID
+	LaunchID  string
+
 	WorkspacePath  string
 	AgentSessionID string
 	TranscriptPath string
@@ -796,6 +870,10 @@ type PromptReadinessHints struct {
 	// contiguous run in raw output. Runtimes without a rendered view for the
 	// handle fall back to raw output.
 	RenderedScreen bool
+	// MatchRenderedScreen lets a reviewer recognize a structured prompt footer.
+	// It receives the reviewer ID and an ANSI-stripped rendered frame, never raw output or scrollback
+	// alone, and replaces Patterns as the readiness test when set.
+	MatchRenderedScreen func(reviewerID, screen string) bool
 	// BlockingPatterns hold readiness while any of them is visible, for startup
 	// dialogs that also show a ready marker. If one is still visible when
 	// Timeout elapses, delivery is abandoned instead of typed into the dialog.
@@ -964,6 +1042,11 @@ type LaunchConfig struct {
 	Env map[string]string
 }
 
+// AgentConnectorArgs is implemented by adapters whose CLI takes extra tool servers on its command line.
+type AgentConnectorArgs interface {
+	ConnectorArgs(ctx context.Context, servers []ChatMCPServerConfig, token, file string) (args []string, env map[string]string, err error)
+}
+
 // WorkspaceHookConfig carries inputs needed to install workspace-local agent hooks.
 type WorkspaceHookConfig struct {
 	Config           AgentConfig
@@ -973,6 +1056,7 @@ type WorkspaceHookConfig struct {
 	SystemPrompt     string
 	SystemPromptFile string
 	WorkspacePath    string
+	ChatMode         bool
 	// Restore fields are empty for fresh launches. NativeSessionID is the exact
 	// selected identity after imported-session preparation, never a guessed id;
 	// ImportConfigDir is set only while that identity is an import's.
@@ -1050,10 +1134,11 @@ const (
 	PermissionModeAcceptEdits       = domain.PermissionModeAcceptEdits
 	PermissionModeAuto              = domain.PermissionModeAuto
 	PermissionModeBypassPermissions = domain.PermissionModeBypassPermissions
+	PermissionModeAsk               = domain.PermissionModeAsk
 )
 
 // NormalizePermissionMode collapses an empty or unrecognized mode to
-// PermissionModeDefault, leaving the four known modes unchanged. Adapters call
+// PermissionModeDefault, leaving the known modes unchanged. Adapters call
 // it so a stored value they don't recognize defers to the agent's own config
 // (usually by emitting no flag) rather than mapping onto a bogus one.
 func NormalizePermissionMode(mode PermissionMode) PermissionMode {
@@ -1061,7 +1146,8 @@ func NormalizePermissionMode(mode PermissionMode) PermissionMode {
 	case PermissionModeDefault,
 		PermissionModeAcceptEdits,
 		PermissionModeAuto,
-		PermissionModeBypassPermissions:
+		PermissionModeBypassPermissions,
+		PermissionModeAsk:
 		return mode
 	default:
 		return PermissionModeDefault

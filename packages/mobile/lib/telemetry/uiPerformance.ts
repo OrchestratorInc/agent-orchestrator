@@ -7,13 +7,21 @@
 // phone. No route, session, host or address is recorded.
 
 export const PERF_EVENT = "mobile.usage.ui_performance";
-export const PERF_MEASUREMENT_SCHEMA_VERSION = 1;
+// 2 added the js_long_task_* counts: before it, their absence says nothing. A
+// window the long-task counts did not cover throughout is still sent as 1.
+export const PERF_MEASUREMENT_SCHEMA_VERSION = 2;
+const PERF_SCHEMA_WITHOUT_LONG_TASKS = 1;
 
 /** How the phone reached the machine that answered (lib/endpoints.ts). */
 export const TRANSPORTS = ["lan", "tailscale", "tunnel", "relay", "unknown"] as const;
 export type Transport = (typeof TRANSPORTS)[number];
 
-/** A main-thread stall: the JS thread was this much later than asked. */
+/**
+ * A stall: the probe's timer ran this much later than asked. On iOS timers run
+ * on the JS thread, so only a busy JS thread delays them; on Android they are
+ * driven from the UI thread's frame callback, so a long UI frame delays them
+ * too. The js_long_task_* counts are the JS thread alone, on both.
+ */
 export const STALL_MS = 100;
 export const LONG_STALL_MS = 500;
 /** Back in front without fresh data this long counts as a stale return. */
@@ -37,6 +45,12 @@ export type PerfWindow = {
 	sessionOpensDropped: number;
 	stalls: { count: number; long: number; totalMs: number; maxMs: number };
 	/**
+	 * JS tasks of 50 ms or more, as React Native's long-task observer reports
+	 * them; null for a window started by a build that did not count them, which
+	 * stays uncounted rather than reporting part of the window as all of it.
+	 */
+	jsLongTasks: LongTasks | null;
+	/**
 	 * Answered requests are the samples; `errors` counts those answered with an
 	 * error status, and `unanswered` the requests that got no answer at all.
 	 */
@@ -48,11 +62,18 @@ function emptySamples(edges?: readonly number[]): Samples {
 	return edges ? { values: [], next: 0, buckets: new Array(edges.length + 1).fill(0) } : { values: [], next: 0 };
 }
 
+type LongTasks = { count: number; over100: number; over500: number; totalMs: number; maxMs: number };
+
+function emptyLongTasks(): LongTasks {
+	return { count: 0, over100: 0, over500: 0, totalMs: 0, maxMs: 0 };
+}
+
 export function emptyPerf(): PerfWindow {
 	return {
 		sessionOpens: emptySamples(SESSION_OPEN_EDGES),
 		sessionOpensDropped: 0,
 		stalls: { count: 0, long: 0, totalMs: 0, maxMs: 0 },
+		jsLongTasks: emptyLongTasks(),
 		requests: { ...emptySamples(REQUEST_EDGES), errors: 0, unanswered: 0, byTransport: {} },
 		resumes: { count: 0, stale: 0, fresh: emptySamples(RESUME_EDGES) },
 	};
@@ -112,6 +133,22 @@ export function recordStall(perf: PerfWindow, lateMs: number): void {
 	perf.stalls.maxMs = Math.max(perf.stalls.maxMs, Math.round(lateMs));
 }
 
+/**
+ * A JS task the long-task observer reported; it reports only tasks of 50 ms or
+ * more. `over100` uses the stall threshold, so the two can be compared.
+ */
+export function recordLongTask(perf: PerfWindow, durationMs: number): void {
+	const tasks = perf.jsLongTasks;
+	if (!tasks || !Number.isFinite(durationMs) || durationMs <= 0) return;
+	const ms = Math.round(durationMs);
+	tasks.count += 1;
+	// The unrounded duration, so a 99.6 ms task is not counted as 100 ms or more.
+	if (durationMs >= STALL_MS) tasks.over100 += 1;
+	if (durationMs >= LONG_STALL_MS) tasks.over500 += 1;
+	tasks.totalMs += ms;
+	tasks.maxMs = Math.max(tasks.maxMs, ms);
+}
+
 /** A daemon request: its time to an answer, or `null` when none came (timeout, offline). */
 export function recordRequest(perf: PerfWindow, ms: number | null, transport: Transport, ok: boolean): void {
 	if (ms === null) {
@@ -142,7 +179,7 @@ export function recordResumeStale(perf: PerfWindow): void {
 }
 
 export function hasPerf(perf: PerfWindow): boolean {
-	return count(perf.sessionOpens) > 0 || perf.sessionOpensDropped > 0 || perf.stalls.count > 0 || count(perf.requests) > 0
+	return count(perf.sessionOpens) > 0 || perf.sessionOpensDropped > 0 || perf.stalls.count > 0 || (perf.jsLongTasks?.count ?? 0) > 0 || count(perf.requests) > 0
 		|| perf.requests.unanswered > 0 || perf.resumes.count > 0;
 }
 
@@ -156,6 +193,18 @@ function mergeSamples(a: Samples, b: Samples): Samples {
 		out.buckets = Array.from({ length }, (_, i) => (a.buckets?.[i] ?? 0) + (b.buckets?.[i] ?? 0));
 	}
 	return out;
+}
+
+// Counted for the merged window only if both parts were counted.
+function mergeLongTasks(a: LongTasks | null, b: LongTasks | null): LongTasks | null {
+	if (!a || !b) return null;
+	return {
+		count: a.count + b.count,
+		over100: a.over100 + b.over100,
+		over500: a.over500 + b.over500,
+		totalMs: a.totalMs + b.totalMs,
+		maxMs: Math.max(a.maxMs, b.maxMs),
+	};
 }
 
 export function mergePerf(a: PerfWindow, b: PerfWindow): PerfWindow {
@@ -173,6 +222,7 @@ export function mergePerf(a: PerfWindow, b: PerfWindow): PerfWindow {
 			totalMs: a.stalls.totalMs + b.stalls.totalMs,
 			maxMs: Math.max(a.stalls.maxMs, b.stalls.maxMs),
 		},
+		jsLongTasks: mergeLongTasks(a.jsLongTasks, b.jsLongTasks),
 		requests: {
 			...mergeSamples(a.requests, b.requests),
 			errors: a.requests.errors + b.requests.errors,
@@ -189,7 +239,16 @@ function isSamples(value: unknown, edges?: readonly number[]): value is Samples 
 		&& (!edges || (Array.isArray(s.buckets) && s.buckets.length === edges.length + 1 && s.buckets.every((v) => Number.isFinite(v))));
 }
 
-/** A saved window's perf part, trusted only in the shape this file writes; empty otherwise. */
+function restoreLongTasks(value: unknown): LongTasks | null {
+	const t = value as LongTasks | null;
+	return t && typeof t === "object" && [t.count, t.over100, t.over500, t.totalMs, t.maxMs].every(Number.isFinite) ? t : null;
+}
+
+/**
+ * A saved window's perf part, trusted only in the shape this file writes; empty
+ * otherwise. A window saved before the long-task counts existed keeps the rest,
+ * and is marked as not counting long tasks.
+ */
 export function restorePerf(value: unknown): PerfWindow {
 	const p = value as PerfWindow | null;
 	if (!p || typeof p !== "object" || !isSamples(p.sessionOpens, SESSION_OPEN_EDGES) || !isSamples(p.requests, REQUEST_EDGES) || !isSamples(p.resumes?.fresh, RESUME_EDGES)
@@ -202,12 +261,13 @@ export function restorePerf(value: unknown): PerfWindow {
 		const samples = p.requests.byTransport[transport];
 		if (isSamples(samples)) byTransport[transport] = samples;
 	}
-	return { ...p, requests: { ...p.requests, byTransport } };
+	return { ...p, jsLongTasks: restoreLongTasks(p.jsLongTasks), requests: { ...p.requests, byTransport } };
 }
 
 /** The event's own properties. Zeros and unmeasured percentiles are left out. */
 export function perfProperties(perf: PerfWindow): Record<string, number> {
-	const props: Record<string, number> = { measurement_schema_version: PERF_MEASUREMENT_SCHEMA_VERSION };
+	const longTasks = perf.jsLongTasks;
+	const props: Record<string, number> = { measurement_schema_version: longTasks ? PERF_MEASUREMENT_SCHEMA_VERSION : PERF_SCHEMA_WITHOUT_LONG_TASKS };
 	const set = (key: string, value: number | undefined) => {
 		if (value !== undefined && value > 0) props[key] = value;
 	};
@@ -219,6 +279,13 @@ export function perfProperties(perf: PerfWindow): Record<string, number> {
 	set("stall_long_count", perf.stalls.long);
 	set("stall_total_ms", perf.stalls.totalMs);
 	set("stall_max_ms", perf.stalls.maxMs);
+	if (longTasks) {
+		set("js_long_task_count", longTasks.count);
+		set("js_long_task_ge100_count", longTasks.over100);
+		set("js_long_task_ge500_count", longTasks.over500);
+		set("js_long_task_total_ms", longTasks.totalMs);
+		set("js_long_task_max_ms", longTasks.maxMs);
+	}
 	set("request_count", count(perf.requests));
 	set("request_error_count", perf.requests.errors);
 	set("request_unanswered_count", perf.requests.unanswered);
@@ -244,6 +311,7 @@ export function perfPropertyNames(): string[] {
 		"measurement_schema_version",
 		"session_open_count", "session_open_p75_ms", "session_open_dropped_count",
 		"stall_count", "stall_long_count", "stall_total_ms", "stall_max_ms",
+		"js_long_task_count", "js_long_task_ge100_count", "js_long_task_ge500_count", "js_long_task_total_ms", "js_long_task_max_ms",
 		"request_count", "request_error_count", "request_unanswered_count", "request_p75_ms", "request_p95_ms",
 		"resume_count", "resume_stale_count", "resume_fresh_p75_ms",
 	];

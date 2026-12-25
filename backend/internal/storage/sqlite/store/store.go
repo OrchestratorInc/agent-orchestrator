@@ -5,7 +5,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log/slog"
 	"runtime"
@@ -13,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -25,6 +25,7 @@ import (
 // never writes change_log, it only reads it for the CDC poller.
 type Store struct {
 	stopTimestampRepair   func()
+	stopCheckpoints       func() error
 	writeDB               *sql.DB
 	readDB                *sql.DB
 	qw                    *gen.Queries // bound to the single writer connection
@@ -67,6 +68,8 @@ func (s *Store) ResetSessionSearchIndex(ctx context.Context) error {
 // opened. Everything else keeps working; the daemon leaves search off.
 func (s *Store) SetSearchUnavailable(err error) {
 	s.searchErr = err
+	// Chat search then shares the app readers (searchReader), so give them room.
+	s.readDB.SetMaxOpenConns(8)
 }
 
 // SessionSearchUnavailable reports why the session search index could not be
@@ -248,7 +251,13 @@ func (s *Store) Close() error {
 	if s.stopTimestampRepair != nil {
 		s.stopTimestampRepair()
 	}
-	err := s.writeDB.Close()
+	var err error
+	if s.stopCheckpoints != nil {
+		err = s.stopCheckpoints()
+	}
+	if e := s.writeDB.Close(); e != nil && err == nil {
+		err = e
+	}
 	if e := s.readDB.Close(); e != nil && err == nil {
 		err = e
 	}
@@ -278,17 +287,17 @@ func (s *Store) inTxDB(ctx context.Context, what string, fn func(*gen.Queries, g
 			return errors.New("projection transaction database is missing")
 		}
 		if err := fn(q, db); err != nil {
-			return fmt.Errorf("%s: %w", what, err)
+			return errors.Errorf("%s: %w", what, err)
 		}
 		return nil
 	}
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin %s: %w", what, err)
+		return errors.Errorf("begin %s: %w", what, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := fn(s.txQueries(tx), utcTimes{tx}); err != nil {
-		return fmt.Errorf("%s: %w", what, err)
+		return errors.Errorf("%s: %w", what, err)
 	}
 	return tx.Commit()
 }
