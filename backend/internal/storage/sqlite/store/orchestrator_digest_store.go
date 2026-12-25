@@ -156,6 +156,9 @@ func (s *Store) UserTurnStartedAt(ctx context.Context, id domain.SessionID, at t
 	if err != nil {
 		return time.Time{}, false, errors.Errorf("turn of %s at %s: %w", id, at, err)
 	}
+	if row.CompletedAt.Valid && row.CompletedAt.Time.Before(at) {
+		return time.Time{}, false, nil
+	}
 	turn := turnToDomain(row)
 	start, ok, err := s.TurnStart(ctx, conversation.ID, turn.ProviderTurnID)
 	if err != nil || !ok || !domain.UserSentMessage(start.Origin, start.SenderSessionID, start.AuthoredByUser) {

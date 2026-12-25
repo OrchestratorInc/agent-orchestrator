@@ -105,6 +105,9 @@ func TestUserTurnStartedAtIsOnlyForTurnsTheUserLed(t *testing.T) {
 	if at, ok, err := s.UserTurnStartedAt(ctx, session, histClock.Add(30*time.Second)); err != nil || !ok || !at.Equal(histClock) {
 		t.Fatalf("user's turn: at=%v ok=%v err=%v", at, ok, err)
 	}
+	if _, ok, err := s.UserTurnStartedAt(ctx, session, histClock.Add(2*time.Minute)); err != nil || ok {
+		t.Fatalf("after the user's turn ended: ok=%v err=%v", ok, err)
+	}
 	if _, ok, err := s.UserTurnStartedAt(ctx, session, histClock.Add(time.Hour+time.Second)); err != nil || ok {
 		t.Fatalf("background turn: ok=%v err=%v", ok, err)
 	}

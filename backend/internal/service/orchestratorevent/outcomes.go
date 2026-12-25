@@ -52,6 +52,7 @@ type OutcomeStore interface {
 	MarkOrchestratorDigestItemsDelivered(ctx context.Context, ids []string, deliveredIn string, at time.Time) (int, error)
 	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
 	WakeTurnReply(ctx context.Context, turnID string) (domain.TurnState, string, error)
+	GetOrchestratorFollowUp(ctx context.Context, id string) (domain.OrchestratorFollowUp, bool, error)
 	TurnAbsorbedBy(ctx context.Context, turnID string) (string, error)
 	UserTurnStartedAt(ctx context.Context, id domain.SessionID, at time.Time) (time.Time, bool, error)
 	PutOrchestratorOpenWake(ctx context.Context, key string, session domain.SessionID, data string, openedAt time.Time) error
@@ -135,6 +136,8 @@ type openWake struct {
 	NeedsUser bool
 	// AskedAt is when the user asked for the subagent work that ended in this wake; zero when they did not, or it is not known.
 	AskedAt time.Time
+	// Asked is set when the user asked for anything behind this wake, so silent needs a reason.
+	Asked bool
 	// Choice is what finish_wake last chose, applied when the turn ends.
 	Choice *wakeChoice
 	// Reminded is set once the orchestrator was asked again to choose.
@@ -185,9 +188,10 @@ func (o *Outcomes) ComposeWake(ctx context.Context, in reportsvc.WakeInput) (rep
 	if !in.UserTurn {
 		fmt.Fprintf(&b, "Why you woke: %s\nWake key: %s\n", o.why(in), key)
 		if subagents {
-			if in.UserAskedAt = o.userAskedAt(ctx, in); !in.UserAskedAt.IsZero() {
-				b.WriteString("The user asked for this: yes\n")
-			}
+			in.UserAskedAt = o.userAskedAt(ctx, in)
+		}
+		if in.UserAsked = !in.UserAskedAt.IsZero() || o.userAsked(ctx, in); in.UserAsked {
+			b.WriteString("The user asked for this: yes\n")
 		}
 		b.WriteString("\n")
 	}
@@ -394,7 +398,7 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 	wake := &openWake{
 		Key: w.Key, ProjectID: in.ProjectID, SessionID: target, TriggerKind: cmp.Or(in.Trigger.Kind, domain.WakeTriggerWorkerReport),
 		TriggerRef: in.Trigger.Ref, Facts: slices.Clone(in.Trigger.Facts), StartedAt: o.d.Now().UTC(), TurnID: turnID,
-		Routines: slices.Clone(in.Trigger.Routines), AskedAt: in.UserAskedAt,
+		Routines: slices.Clone(in.Trigger.Routines), AskedAt: in.UserAskedAt, Asked: in.UserAsked,
 	}
 	for _, r := range in.Batch.Reports {
 		wake.ReportIDs = append(wake.ReportIDs, r.ID)

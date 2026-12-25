@@ -169,7 +169,7 @@ type WakeKeyParam struct {
 type FinishWakeRequest struct {
 	Show   string `json:"show" enum:"now,ask,digest,silent" description:"Whether and how the user hears about the wake."`
 	Text   string `json:"text,omitempty" description:"What the user reads; required unless show is silent."`
-	Reason string `json:"reason,omitempty" description:"Why, for the log."`
+	Reason string `json:"reason,omitempty" description:"Why, for the log; required for silent when the user asked for the work."`
 }
 
 // FinishWakeResponse echoes the recorded choice.

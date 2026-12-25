@@ -22,7 +22,7 @@ var finishWakeTool = &mcp.Tool{
 			"wake":   stringProp("The wake key, such as wk_1a2b3c."),
 			"show":   enumProp("now shows text in the chat, ask also notifies the user because you need their answer, digest keeps it for later, silent shows nothing.", "now", "ask", "digest", "silent"),
 			"text":   stringProp("What the user reads. Required unless show is silent."),
-			"reason": stringProp("Why, in a few words. Only logged."),
+			"reason": stringProp("Why, in a few words, for the log. Required for silent when the user asked for this."),
 		},
 		"required":             []string{"wake", "show"},
 		"additionalProperties": false,

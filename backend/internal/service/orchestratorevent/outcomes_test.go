@@ -1198,8 +1198,9 @@ type askedStore struct {
 	at time.Time
 }
 
-func (s askedStore) UserTurnStartedAt(context.Context, domain.SessionID, time.Time) (time.Time, bool, error) {
-	return s.at, true, nil
+// The user's turn covers what was created up to at.
+func (s askedStore) UserTurnStartedAt(_ context.Context, _ domain.SessionID, created time.Time) (time.Time, bool, error) {
+	return s.at, !created.After(s.at), nil
 }
 
 // askedWake wakes the orchestrator with a finished subagent the user asked for and returns the wake key.
@@ -1225,9 +1226,9 @@ func (r *outcomeRig) lastWakeKey() string {
 	return key
 }
 
-func (r *outcomeRig) finish(key string, show domain.WakeShow, text string) string {
+func (r *outcomeRig) finish(key string, show domain.WakeShow, text string, reason ...string) string {
 	r.t.Helper()
-	err := r.o.FinishWake(r.ctx, FinishWakeInput{SessionID: r.orchestratorID(), WakeKey: key, Show: show, Text: text})
+	err := r.o.FinishWake(r.ctx, FinishWakeInput{SessionID: r.orchestratorID(), WakeKey: key, Show: show, Text: text, Reason: strings.Join(reason, " ")})
 	var e *apierr.Error
 	if errors.As(err, &e) {
 		return e.Code
@@ -1271,12 +1272,83 @@ func TestSilentIsAllowedWhileOtherAskedWorkRuns(t *testing.T) {
 	r := newOutcomeRig(t)
 	key := r.askedWake()
 	r.askedSubagent(domain.ActivityActive)
-	if code := r.finish(key, domain.WakeShowSilent, ""); code != "" {
+	if code := r.finish(key, domain.WakeShowSilent, "", "the other helper is still running"); code != "" {
 		t.Fatalf("silent = %q, want allowed", code)
 	}
 	r.endWakeTurn("still going")
 	if got := r.noteTexts(); got != "" {
 		t.Fatalf("told = %q, want nothing", got)
+	}
+}
+
+func TestSilentNeedsAReasonForAnythingTheUserAskedFor(t *testing.T) {
+	worker := func(r *outcomeRig, createdAt time.Time) {
+		rec, err := r.store.CreateSession(r.ctx, domain.SessionRecord{
+			ProjectID: "proj", Kind: domain.KindWorker, ParentSessionID: r.orchestratorID(), Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: createdAt}, CreatedAt: createdAt, UpdatedAt: createdAt,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.report(rec.ID, domain.ReportDone, "export added")
+	}
+	timer := func(r *outcomeRig, createdAt time.Time) {
+		fu, err := r.store.CreateOrchestratorFollowUp(r.ctx, domain.OrchestratorFollowUp{
+			ID: "fu_t", ProjectID: "proj", Kind: domain.FollowUpTimer, Instruction: "check CI", CreatedBySessionID: r.orchestratorID(), CreatedAt: createdAt, DueAt: createdAt,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.filter.Handle(r.ctx, domain.FollowUpDueEvent(fu, r.now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	routine := func(managed bool) func(*outcomeRig, time.Time, time.Time) {
+		return func(r *outcomeRig, _, _ time.Time) {
+			r.editConfig(func(c *domain.ProjectConfig) {
+				c.Routines = []domain.OrchestratorRoutine{{ID: "rt_t", Name: "Triage", Schedule: "0 9 * * *", Instruction: "triage", ObjectiveManaged: managed}}
+			})
+			event := domain.RoutineWorkerEvent("proj", domain.RoutineWorkerPayload{Name: domain.RoutineWorkerNamePrefix + "Triage"}, r.now)
+			if err := r.filter.Handle(r.ctx, event); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		wake  func(r *outcomeRig, asked, later time.Time)
+		asked bool
+	}{
+		"asked worker":       {func(r *outcomeRig, asked, _ time.Time) { worker(r, asked) }, true},
+		"own worker":         {func(r *outcomeRig, _, later time.Time) { worker(r, later) }, false},
+		"asked timer":        {func(r *outcomeRig, asked, _ time.Time) { timer(r, asked) }, true},
+		"own timer":          {func(r *outcomeRig, _, later time.Time) { timer(r, later) }, false},
+		"user's routine":     {routine(false), true},
+		"objective routine":  {routine(true), false},
+		"one of two workers": {func(r *outcomeRig, asked, later time.Time) { worker(r, later); worker(r, asked) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOutcomeRig(t)
+			asked := r.now
+			r.o.d.Store = askedStore{r.o.d.Store, asked}
+			r.now = r.now.Add(time.Minute)
+			tc.wake(r, asked, r.now)
+			r.afterGather()
+			r.runDue()
+			key := r.lastWakeKey()
+			if got := strings.Contains(r.delivery.sent[0].message, "The user asked for this: yes"); got != tc.asked {
+				t.Fatalf("marked asked = %v, want %v:\n%s", got, tc.asked, r.delivery.sent[0].message)
+			}
+			want := ""
+			if tc.asked {
+				want = "FINISH_WAKE_REASON_REQUIRED"
+			}
+			if got := r.finish(key, domain.WakeShowSilent, ""); got != want {
+				t.Fatalf("silent = %q, want %q", got, want)
+			}
+			if got := r.finish(key, domain.WakeShowSilent, "", "review is still running"); got != "" {
+				t.Fatalf("silent with a reason = %q", got)
+			}
+		})
 	}
 }
 

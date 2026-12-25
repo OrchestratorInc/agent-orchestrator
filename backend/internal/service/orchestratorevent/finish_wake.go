@@ -3,6 +3,7 @@ package orchestratorevent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,6 +61,9 @@ func (o *Outcomes) FinishWake(ctx context.Context, in FinishWakeInput) error {
 			return err
 		} else if owed {
 			return apierr.Conflict("FINISH_WAKE_USER_ASKED", "The user asked for this work and none of it is still running, so silent is not allowed. Call finish_wake again with show now and the result as text.", nil)
+		}
+		if wake.Asked && strings.TrimSpace(in.Reason) == "" {
+			return apierr.Conflict("FINISH_WAKE_REASON_REQUIRED", "The user asked for something behind this wake. Call finish_wake again with show now, or with show silent and the reason they do not need to hear about it yet.", nil)
 		}
 	case domain.WakeShowDigest:
 		if on, err := o.digestOn(ctx, wake.ProjectID); err != nil {
@@ -138,11 +142,60 @@ func (o *Outcomes) userAskedAt(ctx context.Context, in reportsvc.WakeInput) time
 	return asked
 }
 
+// userAsked reports whether the user asked for any worker, follow-up or routine behind a wake: a session or follow-up
+// counts when the orchestrator created it in a turn the user led, and a routine unless Orchestrator set it up itself.
+func (o *Outcomes) userAsked(ctx context.Context, in reportsvc.WakeInput) bool {
+	inUserTurn := func(id domain.SessionID, at time.Time) bool {
+		_, ok, err := o.d.Store.UserTurnStartedAt(ctx, id, at)
+		if err != nil {
+			o.d.Logger.Warn("orchestrator wake: who asked", "sessionID", id, "error", err)
+		}
+		return err == nil && ok
+	}
+	routines := slices.Clone(in.Trigger.Routines)
+	followUps := slices.Clone(in.Trigger.FollowUpIDs)
+	for _, e := range in.Events {
+		if e.FollowUpID != "" {
+			followUps = append(followUps, e.FollowUpID)
+		}
+	}
+	for _, r := range in.Batch.Reports {
+		for _, f := range in.Batch.FollowUps[r.ID] {
+			if inUserTurn(f.CreatedBySessionID, f.CreatedAt) {
+				return true
+			}
+		}
+		if r.FilterDecision == domain.ReportFilterRideAlong || r.FromSubagent {
+			continue
+		}
+		if r.SessionHidden {
+			routines = append(routines, routineName(r.SessionDisplayName))
+			continue
+		}
+		rec, ok, err := o.d.Store.GetSession(ctx, r.SessionID)
+		if err == nil && ok && !rec.StartedByUser && rec.ParentSessionID == in.Target && inUserTurn(in.Target, rec.CreatedAt) {
+			return true
+		}
+	}
+	for _, id := range followUps {
+		if f, ok, err := o.d.Store.GetOrchestratorFollowUp(ctx, id); err == nil && ok && inUserTurn(f.CreatedBySessionID, f.CreatedAt) {
+			return true
+		}
+	}
+	if len(routines) == 0 {
+		return false
+	}
+	project, _, err := o.d.Store.GetProject(ctx, string(in.ProjectID))
+	return err == nil && slices.ContainsFunc(project.Config.Routines, func(r domain.OrchestratorRoutine) bool {
+		return !r.ObjectiveManaged && slices.Contains(routines, strings.TrimSpace(r.Name))
+	})
+}
+
 // passOnAsked moves what the user asked for from a wake that joined a running turn to that turn's own wake.
 func (o *Outcomes) passOnAsked(ctx context.Context, open []openWake) error {
 	var errs []error
 	for _, w := range open {
-		if w.AskedAt.IsZero() || w.TurnID == "" {
+		if !w.Asked || w.TurnID == "" {
 			continue
 		}
 		turnID, err := o.d.Store.TurnAbsorbedBy(ctx, w.TurnID)
@@ -152,8 +205,11 @@ func (o *Outcomes) passOnAsked(ctx context.Context, open []openWake) error {
 		}
 		o.mu.Lock()
 		for _, other := range o.open[w.SessionID] {
-			if other.TurnID == turnID && other.AskedAt.IsZero() {
-				other.AskedAt = w.AskedAt
+			if other.TurnID == turnID && (!other.Asked || other.AskedAt.IsZero() && !w.AskedAt.IsZero()) {
+				other.Asked = true
+				if other.AskedAt.IsZero() {
+					other.AskedAt = w.AskedAt
+				}
 				o.record(ctx, other)
 			}
 		}
@@ -242,7 +298,7 @@ func (o *Outcomes) remind(ctx context.Context, w *openWake, owed bool, sessions 
 		return true, nil
 	}
 	asked := ""
-	if owed {
+	if w.Asked {
 		asked = "The user asked for this: yes\n"
 	}
 	turnID, err := o.d.Remind(ctx, w.SessionID, fmt.Sprintf("Why you woke: You ended your last wake without saying whether the user should hear about it.\nWake key: %s\n%s\n%s", w.Key, asked, orchestratorv2.WakeReminder), "wake-reminder:"+w.Key)

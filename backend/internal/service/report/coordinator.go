@@ -110,6 +110,8 @@ type DueEvent struct {
 	Text string
 	// Why says in one line why this event woke the orchestrator.
 	Why string
+	// FollowUpID is the follow-up that came due.
+	FollowUpID string
 	// Commit runs once the event's message is accepted into turnID.
 	Commit func(ctx context.Context, turnID string) error
 }
@@ -123,6 +125,8 @@ type WakeTrigger struct {
 	// Why says in one line why the orchestrator woke; Text is the event's own message.
 	Why  string
 	Text string
+	// FollowUpIDs are the follow-ups it delivers, besides those in Events.
+	FollowUpIDs []string
 	// Facts are what the user must hear if the orchestrator ends the wake without an outcome.
 	Facts []string
 }
@@ -134,10 +138,12 @@ type WakeInput struct {
 	Batch     PreparedBatch
 	Events    []DueEvent
 	UserTurn  bool
-	// Target is the orchestrator a wake of subagent results goes to.
+	// Target is the orchestrator the wake goes to; empty on a user's own turn.
 	Target domain.SessionID
 	// UserAskedAt is when the user's turn that started the subagents began; zero when they did not ask, or it is not known.
 	UserAskedAt time.Time
+	// UserAsked is set when the user asked for any of the work, follow-ups or routines behind the wake.
+	UserAsked bool
 	// DeliveryID is the delivery's idempotency key; a retry of the same delivery keeps its wake key.
 	DeliveryID string
 }
@@ -667,7 +673,7 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 	delivery := deliveryKey(append(keys, batch.IdempotencyKey())...)
 	rerouted := lane.Target != "" && target.ID != lane.Target && target.Kind == domain.KindOrchestrator && !batch.fromSubagent()
 	if lane.Target == "" || rerouted {
-		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, Batch: batch, Events: events, DeliveryID: delivery}); composed {
+		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, Batch: batch, Events: events, Target: target.ID, DeliveryID: delivery}); composed {
 			message = wake.Text
 		}
 	} else if target.Kind == domain.KindOrchestrator && batch.fromSubagent() {
@@ -872,7 +878,7 @@ func (c *Coordinator) DeliverWake(ctx context.Context, projectID domain.ProjectI
 		return nil
 	}
 	delivery := deliveryKey(keys...)
-	wake, composed := c.composeWake(ctx, WakeInput{ProjectID: projectID, Trigger: trigger, Batch: batch, Events: events, DeliveryID: delivery})
+	wake, composed := c.composeWake(ctx, WakeInput{ProjectID: projectID, Trigger: trigger, Batch: batch, Events: events, Target: target.ID, DeliveryID: delivery})
 	if composed {
 		text = wake.Text
 	}
