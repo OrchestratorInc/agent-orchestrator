@@ -1856,7 +1856,7 @@ function StepLine({ activity, step, failed, fallback }: { activity: Conversation
 		<Feather name={glyph} size={STEP_ICON} color={failed ? t.red : t.textFaint} />
 		{/* A step's verb holds its width and its target gives way; a row with no step
 		    keeps its whole summary, which can be a sentence. */}
-		<Text numberOfLines={step ? 1 : activity.detail?.event === "session.model_unavailable" ? undefined : 2} style={[styles.stepVerb, step?.target ? styles.stepVerbFixed : null, failed && { color: t.red }]}>{verb}</Text>
+		<Text numberOfLines={step ? 1 : activity.detail?.event === "session.model_unavailable" || activity.detail?.event === "session.notice" ? undefined : 2} style={[styles.stepVerb, step?.target ? styles.stepVerbFixed : null, failed && { color: t.red }]}>{verb}</Text>
 		<StepTargetChips step={step} />
 		{step?.server ? <Text numberOfLines={1} style={styles.stepServer}>{step.server}</Text> : null}
 	</View>;

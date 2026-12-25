@@ -305,6 +305,16 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 			continue;
 		}
+		if (event.type === "session.notice") {
+			const message = str(payload.message)?.trim();
+			if (payload.code !== "sandbox_replaced" || !message) continue;
+			items.push({
+				kind: "activity", id: `cloud-sandbox-replaced-${event.sequence}`, sequence: event.sequence, revision: 1,
+				activityKind: "system", status: "completed", summary: message,
+				detail: { event: "session.notice" }, createdAt: event.createdAt,
+			});
+			continue;
+		}
 		if (event.type === "session.effort_unavailable" || event.type === "session.reviewer_model_unavailable") {
 			const model = str(payload.model)?.trim();
 			const effort = str(payload.effort)?.trim();

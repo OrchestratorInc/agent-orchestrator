@@ -3237,6 +3237,15 @@ describe("SessionView", () => {
 			expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
 		});
 
+		it("says that Cloud VMs are slow when the session runs on one", () => {
+			failedCloudSession({ runtimeState: "restoring", observedState: "restoring", compute: { kind: "ao_cloud", provider: "ao_cloud" },
+				startupError: { code: "provider_unavailable", message: "Cloud VMs are slow to start right now; AO will keep trying.", at: "2026-11-28T13:00:00Z" } });
+			render(<SessionView sessionId="sess-2" />);
+			expect(screen.getByTestId("cloud-session-startup-note")).toHaveTextContent(
+				"Cloud VMs are slow to start right now. Orchestrator is still retrying.",
+			);
+		});
+
 		it("names the provider when AO stopped waiting on it", () => {
 			const parked = { code: "provider_unavailable", message: "The sandbox provider didn't respond for 10 minutes.", at: "2026-11-28T13:10:00Z" };
 			failedCloudSession({ runtimeState: "terminated", startupError: parked });

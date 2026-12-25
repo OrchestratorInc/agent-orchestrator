@@ -777,6 +777,7 @@
 	"cloud.startupError.retryTimedOut": "Orchestrator Cloud から時間内に応答がありませんでした。もう一度お試しください。",
 	"cloud.startupError.stillRetrying": "Orchestrator は再試行を続けています。",
 	"cloud.startupError.providerWaiting": "サンドボックスプロバイダーを待っています。",
+	"cloud.startupError.cloudVmsSlow": "現在、Cloud VM の起動に時間がかかっています。",
 	"cloud.startupError.restoreToRetry": "このセッションは削除されました。再試行するにはセッションを復元してください。",
 	"cloud.startupError.workspaceSetupNotReadyTitle": "ワークスペースのセットアップが完了しませんでした",
 	"cloud.startupError.projectSetupFailedTitle": "プロジェクトのセットアップスクリプトが失敗しました",

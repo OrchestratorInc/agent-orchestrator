@@ -763,6 +763,7 @@
 	"cloud.startupError.retryTimedOut": "Orchestrator Cloud не ответил вовремя. Повторите попытку.",
 	"cloud.startupError.stillRetrying": "Orchestrator ещё выполняет повторную попытку.",
 	"cloud.startupError.providerWaiting": "Ожидание провайдера песочницы.",
+	"cloud.startupError.cloudVmsSlow": "Облачные ВМ сейчас запускаются медленно.",
 	"cloud.startupError.restoreToRetry": "Эта сессия удалена. Восстановите её, чтобы повторить попытку.",
 	"cloud.startupError.workspaceSetupNotReadyTitle": "Настройка рабочего пространства не завершена",
 	"cloud.startupError.projectSetupFailedTitle": "Ошибка скрипта подготовки проекта",

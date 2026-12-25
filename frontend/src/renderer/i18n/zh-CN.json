@@ -777,6 +777,7 @@
 	"cloud.startupError.retryTimedOut": "Orchestrator Cloud 未能及时响应。请重试。",
 	"cloud.startupError.stillRetrying": "Orchestrator 仍在重试。",
 	"cloud.startupError.providerWaiting": "正在等待沙盒提供商。",
+	"cloud.startupError.cloudVmsSlow": "Cloud 虚拟机目前启动较慢。",
 	"cloud.startupError.restoreToRetry": "此会话已删除。请恢复会话后重试。",
 	"cloud.startupError.workspaceSetupNotReadyTitle": "工作区设置未完成",
 	"cloud.startupError.projectSetupFailedTitle": "项目的 Setup 脚本失败",

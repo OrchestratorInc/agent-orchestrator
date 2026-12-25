@@ -723,6 +723,7 @@ export interface SystemEventDetail {
 		| "approval_mode.substituted"
 		/** A Cloud session started on its agent's default because the account cannot run the project's model; the summary says which. */
 		| "session.model_unavailable"
+		| "session.notice"
 		/** Orchestrator V2: the orchestrator's tell, or a "While you were away" digest, for the user. */
 		| "orchestrator_message"
 		/** The answer of another orchestrator the user mentioned in this chat. */

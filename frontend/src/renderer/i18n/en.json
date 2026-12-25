@@ -791,6 +791,7 @@
 	"cloud.startupError.retryTimedOut": "Orchestrator Cloud didn't answer in time. Try again.",
 	"cloud.startupError.stillRetrying": "Orchestrator is still retrying.",
 	"cloud.startupError.providerWaiting": "Waiting on the sandbox provider.",
+	"cloud.startupError.cloudVmsSlow": "Cloud VMs are slow to start right now.",
 	"cloud.startupError.restoreToRetry": "This session was deleted. Restore it to retry.",
 	"cloud.startupError.workspaceSetupNotReadyTitle": "The workspace setup didn't finish",
 	"cloud.startupError.projectSetupFailedTitle": "The project's Setup script failed",

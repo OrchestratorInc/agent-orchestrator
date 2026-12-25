@@ -790,6 +790,7 @@
 	"cloud.startupError.retryTimedOut": "Orchestrator Cloud no respondió a tiempo. Vuelve a intentarlo.",
 	"cloud.startupError.stillRetrying": "Orchestrator sigue reintentando.",
 	"cloud.startupError.providerWaiting": "Esperando al proveedor del sandbox.",
+	"cloud.startupError.cloudVmsSlow": "Las VM de Cloud tardan en iniciarse en este momento.",
 	"cloud.startupError.restoreToRetry": "Esta sesión se eliminó. Restáurala para volver a intentarlo.",
 	"cloud.startupError.workspaceSetupNotReadyTitle": "La configuración del espacio de trabajo no terminó",
 	"cloud.startupError.projectSetupFailedTitle": "El script de configuración del proyecto falló",

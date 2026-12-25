@@ -706,6 +706,7 @@
 	"cloud.startupError.retryTimedOut": "Orchestrator Cloud zamanında yanıt vermedi. Yeniden deneyin.",
 	"cloud.startupError.stillRetrying": "Orchestrator hâlâ yeniden deniyor.",
 	"cloud.startupError.providerWaiting": "Korumalı alan sağlayıcısı bekleniyor.",
+	"cloud.startupError.cloudVmsSlow": "Cloud sanal makineleri şu anda yavaş başlıyor.",
 	"cloud.startupError.restoreToRetry": "Bu oturum silinmiş. Yeniden denemek için geri yükleyin.",
 	"cloud.startupError.workspaceSetupNotReadyTitle": "Çalışma alanının kurulumu tamamlanmadı",
 	"cloud.startupError.projectSetupFailedTitle": "Projenin Kurulum betiği başarısız oldu",

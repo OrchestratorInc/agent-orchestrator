@@ -777,6 +777,7 @@
 	"cloud.startupError.retryTimedOut": "Orchestrator Cloud hat nicht rechtzeitig geantwortet. Versuche es erneut.",
 	"cloud.startupError.stillRetrying": "Orchestrator versucht es weiterhin.",
 	"cloud.startupError.providerWaiting": "Warten auf den Sandbox-Anbieter.",
+	"cloud.startupError.cloudVmsSlow": "Cloud-VMs starten derzeit langsam.",
 	"cloud.startupError.restoreToRetry": "Diese Sitzung wurde gelöscht. Stellen Sie sie wieder her, um es erneut zu versuchen.",
 	"cloud.startupError.workspaceSetupNotReadyTitle": "Die Einrichtung des Workspace wurde nicht abgeschlossen",
 	"cloud.startupError.projectSetupFailedTitle": "Das Setup-Skript des Projekts ist fehlgeschlagen",
