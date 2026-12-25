@@ -136,6 +136,7 @@ type timestampOpenOptions struct {
 	fenceBudget      time.Duration
 	repairDone       chan<- struct{}
 	allowNewerSchema bool
+	replayMigrations bool
 }
 
 // Open opens (creating if absent) the SQLite database under dataDir and returns
@@ -193,6 +194,17 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 	if err := copyBeforeArtifactVersionsMove(context.Background(), writeDB, dataDir); err != nil {
 		_ = writeDB.Close()
 		return nil, err
+	}
+	if !opts.replayMigrations {
+		started := time.Now()
+		created, err := createFromSnapshot(context.Background(), writeDB, schemaSnapshot)
+		if err != nil {
+			_ = writeDB.Close()
+			return nil, errors.Errorf("create database from schema snapshot: %w", err)
+		}
+		if created {
+			slog.Info("created the database from the schema snapshot", "duration", time.Since(started))
+		}
 	}
 	if err := migrate(writeDB); err != nil {
 		_ = writeDB.Close()

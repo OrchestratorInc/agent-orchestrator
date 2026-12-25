@@ -37,7 +37,7 @@ Run the narrowest check first, then the full one for each area you touched. `npm
 | --- | --- | --- |
 | Go code | `cd backend && go test ./internal/<package>/` | `npm run lint` from the root: all Go tests, then golangci-lint v2.14.0. CI also runs `go vet` and `-race` |
 | API request/response shapes | `npm run api`, then `cd backend && go test ./internal/httpd/...` | Commit the regenerated files |
-| SQL queries or migrations | `npm run sqlc`, then `cd backend && go test ./internal/storage/sqlite/...` | Commit `gen/` |
+| SQL queries or migrations | `npm run sqlc` and, for a migration, `npm run sqlite:snapshot`, then `cd backend && go test ./internal/storage/sqlite/...` | Commit `gen/` and `schema_snapshot.sql` |
 | Desktop UI | `cd frontend && npx vitest run <test file>` and `npm run typecheck` | `npm test` and `npm run lint:design` in `frontend/` |
 | `packages/product-ui/` | `npm run product-ui:check` from the root | Same |
 | `packages/cloud-client/`, `contracts/cloud/` | `npm run cloud:check` from the root | Same |
@@ -84,7 +84,7 @@ These hold everywhere. The area guides add their own.
 - **A failed or unknown runtime probe is not proof that a session is dead.**
 - **Never force-delete a dirty registered worktree.**
 - **Never edit a merged SQLite migration.** Add a new one.
-- **Never hand-edit generated files:** `backend/internal/storage/sqlite/gen/`, `backend/internal/httpd/apispec/openapi.yaml`, `frontend/src/api/schema.ts`, `frontend/src/renderer/routeTree.gen.ts`.
+- **Never hand-edit generated files:** `backend/internal/storage/sqlite/gen/`, `backend/internal/storage/sqlite/schema_snapshot.sql`, `backend/internal/httpd/apispec/openapi.yaml`, `frontend/src/api/schema.ts`, `frontend/src/renderer/routeTree.gen.ts`.
 - **All AO state lives under `~/.ao`.** The next section lists the only exceptions.
 - Do not commit local run state, daemon data, temporary worktrees, build outputs, or credentials.
 
