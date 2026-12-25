@@ -278,12 +278,16 @@ async function readPdfPageLinks(pdf: PDFDocumentProxy, pageNumber: number): Prom
 			continue;
 		}
 		if (annotation.dest == null) continue;
-		const resolved = typeof annotation.dest === "string"
-			? await pdf.getDestination(annotation.dest)
-			: annotation.dest;
-		if (!Array.isArray(resolved) || resolved.length === 0 || resolved[0] == null || typeof resolved[0] !== "object") continue;
 		try {
-			const targetIndex = await pdf.getPageIndex(resolved[0] as Parameters<PDFDocumentProxy["getPageIndex"]>[0]);
+			const resolved = typeof annotation.dest === "string"
+				? await pdf.getDestination(annotation.dest)
+				: annotation.dest;
+			if (!Array.isArray(resolved) || resolved.length === 0 || resolved[0] == null) continue;
+			const targetIndex = typeof resolved[0] === "number" && Number.isInteger(resolved[0])
+				? resolved[0]
+				: typeof resolved[0] === "object"
+					? await pdf.getPageIndex(resolved[0] as Parameters<PDFDocumentProxy["getPageIndex"]>[0])
+					: -1;
 			const targetPage = targetIndex + 1;
 			if (targetPage >= 1 && targetPage <= pdf.numPages) {
 				links.push({ id, kind: "page", rect, pageNumber: targetPage });
