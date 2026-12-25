@@ -36,6 +36,7 @@ type Server struct {
 
 	shutdownRequested chan struct{}
 	shutdownOnce      sync.Once
+	shutdownIntent    atomic.Bool
 	stopAgents        atomic.Bool
 }
 
@@ -76,9 +77,10 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 		shutdownRequested: make(chan struct{}),
 	}
 	srv.router = NewRouterWithControl(cfg, log, termMgr, deps, ControlDeps{
-		RequestShutdown:      srv.requestShutdown,
-		RequestAgentShutdown: srv.requestAgentShutdown,
-		IPv6Loopback:         srv.listen6 != nil,
+		RequestShutdown:       srv.requestShutdown,
+		MarkShutdownRequested: func() { srv.shutdownIntent.Store(true) },
+		RequestAgentShutdown:  srv.requestAgentShutdown,
+		IPv6Loopback:          srv.listen6 != nil,
 	})
 	srv.http = &http.Server{
 		Handler: loopbackHostGuard(srv.router),
@@ -212,16 +214,25 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 			select {
 			case ipv6Err := <-serve6Err:
 				if ipv6Err != nil {
+					if s.shutdownIntent.Load() {
+						return errors.Errorf("%w: listener stopped: %v", ErrRequestedShutdownTimeout, ipv6Err)
+					}
 					return ipv6Err
 				}
 			default:
 			}
+		}
+		if s.shutdownIntent.Load() {
+			return errors.Errorf("%w: listener stopped: %v", ErrRequestedShutdownTimeout, err)
 		}
 		return err
 	case err := <-serve6Err:
 		_ = s.http.Close()
 		_ = listen6.Close()
 		<-listen6Done
+		if s.shutdownIntent.Load() {
+			return errors.Errorf("%w: listener stopped: %v", ErrRequestedShutdownTimeout, err)
+		}
 		return err
 	case <-s.shutdownRequested:
 		requestedShutdown = true
@@ -258,6 +269,9 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		select {
 		case ipv6Err := <-serve6Err:
 			if ipv6Err != nil {
+				if s.shutdownIntent.Load() {
+					return errors.Errorf("%w: listener stopped: %v", ErrRequestedShutdownTimeout, ipv6Err)
+				}
 				return ipv6Err
 			}
 		default:

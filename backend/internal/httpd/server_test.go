@@ -757,6 +757,32 @@ func TestServerStopsWhenIPv6ListenerFails(t *testing.T) {
 	}
 }
 
+func TestServerPreservesRequestedStopWhenIPv6ListenerFails(t *testing.T) {
+	requireIPv6Loopback(t)
+	runPath := filepath.Join(t.TempDir(), "running.json")
+	srv, err := NewWithDeps(config.Config{Host: "127.0.0.1", Port: 0, ShutdownTimeout: time.Second, RunFilePath: runPath}, discardLogger(), nil, APIDeps{})
+	if err != nil {
+		t.Fatalf("NewWithDeps: %v", err)
+	}
+	if srv.listen6 == nil {
+		closeListeners(srv)
+		t.Skip("IPv6 loopback listener unavailable")
+	}
+	srv.listen6 = &scriptedAcceptListener{Listener: srv.listen6, permanent: errors.New("permanent ipv6 accept failure")}
+	srv.shutdownIntent.Store(true)
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.Run(context.Background()) }()
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, ErrRequestedShutdownTimeout) {
+			t.Fatalf("Run error = %v, want requested-shutdown outcome", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not stop after IPv6 listener failure")
+	}
+}
+
 func TestServerCleanShutdownDuringAcceptBackoff(t *testing.T) {
 	runPath := filepath.Join(t.TempDir(), "running.json")
 	cfg := config.Config{
