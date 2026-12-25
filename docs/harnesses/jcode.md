@@ -106,12 +106,14 @@ lists and reasoning effort are rejected rather than silently ignored.
   answer that, and the start fails with "native startup command was not
   confirmed" rather than typing the task into the login page. Sign in with
   **Log in** first.
-- **Restore after Kill continues the interrupted turn.** Kill stops the
-  session's daemon and the command it was running. When the session is
-  restored, jcode itself sees the unfinished turn in the saved history and
-  continues it ("Reload complete - continuing."), which can run the killed
-  command again. This happens however the daemon stopped (`server stop`,
-  SIGKILL, or after `jcode debug cancel`), so AO cannot prevent it.
+- **Restore after Kill starts a turn by itself.** Kill stops the session's
+  daemon and the command it was running, and jcode then saves the session as
+  crashed, even when its last turn had finished. On restore, jcode continues
+  every crashed session ("Reload complete - continuing."): it can run a killed
+  command again, and after a finished turn it starts a new one that nobody asked
+  for, with the session's own permissions and model cost. jcode saves the session
+  as closed, and restores it quietly, only when its TUI exits while the daemon is
+  still running, which AO's teardown does not do.
 - **Escape during a command.** Escape stops a streaming reply. While a shell
   command runs, jcode shows "Interrupted" but the command keeps running to
   completion, and jcode fires no `turn_end` hook, so AO keeps showing the
