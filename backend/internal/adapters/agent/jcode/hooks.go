@@ -279,6 +279,11 @@ func (p *Plugin) TerminateNativeSession(ctx context.Context, session ports.Sessi
 	return nil
 }
 
+// QuitKey is Ctrl+C, which jcode takes as quit on the second press. jcode saves
+// a session as closed only when its TUI exits while the daemon still runs;
+// otherwise it is saved as crashed, and restoring it starts an unasked turn.
+func (p *Plugin) QuitKey() string { return "\x03" }
+
 // DeriveActivityState maps AO's JCode hook callbacks onto activity states.
 // session_start fires when the TUI attaches (create, attach or resume), before
 // any turn, so it reports idle.

@@ -4911,6 +4911,55 @@ func TestKill_NativeTerminationFailurePreservesRuntimeAndWorkspace(t *testing.T)
 	}
 }
 
+type quitKeyAgent struct{ nativeTerminatingAgent }
+
+func (*quitKeyAgent) QuitKey() string { return "\x03" }
+
+type quittableRuntime struct {
+	*fakeRuntime
+	exitAfter int
+	order     *[]string
+}
+
+func (r *quittableRuntime) IsChildAlive(context.Context, ports.RuntimeHandle) (bool, error) {
+	if len(r.inputs) >= r.exitAfter {
+		*r.order = append(*r.order, "exited")
+		return false, nil
+	}
+	return true, nil
+}
+
+func TestKill_AgentQuitsBeforeNativeTermination(t *testing.T) {
+	interval, limit := agentQuitKeyInterval, agentQuitLimit
+	agentQuitKeyInterval, agentQuitLimit = time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { agentQuitKeyInterval, agentQuitLimit = interval, limit })
+	for _, tc := range []struct {
+		name      string
+		exitAfter int
+		want      []string
+	}{
+		{"quits", 2, []string{"exited", "TerminateNativeSession"}},
+		{"ignores the key", 1 << 30, []string{"TerminateNativeSession"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			var order []string
+			m.runtime = &quittableRuntime{fakeRuntime: rt, exitAfter: tc.exitAfter, order: &order}
+			m.agents = singleAgent{agent: &quitKeyAgent{nativeTerminatingAgent{wantID: "native-7", sharedLog: &order}}}
+			rec := mkLive("mer-1")
+			rec.Metadata.AgentSessionID = "native-7"
+			st.sessions[rec.ID] = rec
+
+			if _, err := m.Kill(ctx, rec.ID); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(order, tc.want) || rt.destroyed != 1 {
+				t.Fatalf("order = %v, runtime destroyed %d, want %v then one teardown", order, rt.destroyed, tc.want)
+			}
+		})
+	}
+}
+
 func TestKill_TerminatesNativeSessionBeforeRuntime(t *testing.T) {
 	m, st, rt, ws := newManager()
 	agent := &nativeTerminatingAgent{wantID: "native-7"}

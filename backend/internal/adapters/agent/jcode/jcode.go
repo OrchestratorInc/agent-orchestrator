@@ -61,6 +61,7 @@ var (
 	_ ports.AgentAfterStartPromptBuilder      = (*Plugin)(nil)
 	_ ports.AgentRuntimeLaunchEnv             = (*Plugin)(nil)
 	_ ports.AgentNativeSessionTerminator      = (*Plugin)(nil)
+	_ ports.AgentQuitKeyProvider              = (*Plugin)(nil)
 	_ ports.AgentInterfaceHandoffHistoryProbe = (*Plugin)(nil)
 	_ ports.AgentTerminalVersionRefresher     = (*Plugin)(nil)
 	_ ports.AgentAuthChecker                  = (*Plugin)(nil)

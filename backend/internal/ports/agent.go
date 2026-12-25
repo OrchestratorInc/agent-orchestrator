@@ -412,6 +412,13 @@ type AgentNativeSessionTerminator interface {
 	TerminateNativeSession(ctx context.Context, session SessionRef) error
 }
 
+// AgentQuitKeyProvider is an optional addition to AgentNativeSessionTerminator
+// for a TUI that records a crash unless it exits by itself: AO presses the key
+// until the TUI exits, for a bounded time, before TerminateNativeSession.
+type AgentQuitKeyProvider interface {
+	QuitKey() string
+}
+
 // AgentInterfaceHandoff is an OPTIONAL capability for a TUI adapter whose
 // native resume identity is also understood by its structured Chat driver.
 // Merely supporting GetRestoreCommand is not enough: some harnesses expose a

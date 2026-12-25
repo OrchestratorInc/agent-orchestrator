@@ -4462,6 +4462,7 @@ func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.Session
 		}
 		nativeID = resolved
 	}
+	m.quitAgentBestEffort(ctx, agent, rec)
 	return terminator.TerminateNativeSession(ctx, ports.SessionRef{
 		ID:            string(rec.ID),
 		WorkspacePath: rec.Metadata.WorkspacePath,
@@ -4470,6 +4471,44 @@ func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.Session
 			ports.MetadataKeyAgentSessionID: nativeID,
 		},
 	})
+}
+
+var (
+	agentQuitLimit       = 5 * time.Second
+	agentQuitKeyInterval = 500 * time.Millisecond
+)
+
+func (m *Manager) quitAgentBestEffort(ctx context.Context, agent ports.Agent, rec domain.SessionRecord) {
+	quitter, ok := agent.(ports.AgentQuitKeyProvider)
+	handle := runtimeHandle(rec.Metadata)
+	if !ok || handle.ID == "" {
+		return
+	}
+	inspector, canInspect := m.runtime.(ports.RuntimeChildInspector)
+	sender, canSend := m.runtime.(interface {
+		SendInput(context.Context, ports.RuntimeHandle, string) error
+	})
+	if !canInspect || !canSend {
+		return
+	}
+	deadline := time.Now().Add(agentQuitLimit)
+	for time.Now().Before(deadline) {
+		alive, err := inspector.IsChildAlive(ctx, handle)
+		if err == nil && !alive {
+			return
+		}
+		if err == nil {
+			err = sender.SendInput(ctx, handle, quitter.QuitKey())
+		}
+		if err != nil {
+			m.logger.Warn("agent quit before teardown failed", "sessionID", rec.ID, "error", err)
+			return
+		}
+		if sleepContext(ctx, agentQuitKeyInterval) != nil {
+			return
+		}
+	}
+	m.logger.Warn("agent did not quit before teardown", "sessionID", rec.ID)
 }
 
 func (m *Manager) destroyBrowserBestEffort(ctx context.Context, id domain.SessionID) {
