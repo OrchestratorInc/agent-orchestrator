@@ -1027,6 +1027,10 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if !ok || !row.ArchivedAt.IsZero() {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	configChanged := apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed since it was read; read it again and retry", nil)
+	if in.BaseRevision != "" && in.BaseRevision != row.ConfigRevision {
+		return Project{}, configChanged
+	}
 	if row.Kind.WithDefault() == domain.ProjectKindScratch {
 		if err := validateScratchProjectConfig(in.Config); err != nil {
 			return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
@@ -1046,7 +1050,7 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	}
 	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, cmp.Or(in.BaseRevision, row.ConfigRevision), in.Config)
 	if errors.Is(err, domain.ErrProjectConfigChanged) {
-		return Project{}, apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed since it was read; read it again and retry", nil)
+		return Project{}, configChanged
 	}
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_CONFIG_UPDATE_FAILED", "Failed to update project config")

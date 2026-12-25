@@ -395,7 +395,7 @@ func TestProjectDefaultAgentsAreShownAndPinned(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v1/projects/demo":
-			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","config":{"worker":{"agent":"codex","agentConfig":{"model":"gpt-6"}}}}}`)
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","config":{"agentConfig":{"model":"gpt-5"},"worker":{"agent":"codex","agentConfig":{"model":"gpt-6"}}}}}`)
 		case "GET /api/v1/projects/demo/default-agents":
 			if defaults == "" {
 				w.WriteHeader(http.StatusForbidden)
@@ -434,7 +434,7 @@ func TestProjectDefaultAgentsAreShownAndPinned(t *testing.T) {
 	if _, errOut, err := executeCLI(t, deps, "orchestrator", "set-config", "demo", "--worker-agent", "claude-code", "--reviewer-effort", "high"); err != nil {
 		t.Fatalf("%v\n%s", err, errOut)
 	}
-	if got := putConfig(t, &projectConfigCapture{putBody: put}); len(got.Reviewers) != 1 || got.Reviewers[0].Harness != "claude-code" {
+	if got := putConfig(t, &projectConfigCapture{putBody: put}); len(got.Reviewers) != 1 || got.Reviewers[0].Harness != "claude-code" || got.Reviewers[0].AgentConfig.Model != "" {
 		t.Fatalf("reviewers after the worker's agent changed too = %+v", got.Reviewers)
 	}
 	put = nil

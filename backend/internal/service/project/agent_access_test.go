@@ -171,6 +171,18 @@ func TestManager_OnlyTheProjectsOwnOrchestratorChangesItsDefaultAgents(t *testin
 			t.Fatalf("a worker's rules change through %s: %v", route, err)
 		}
 	}
+	read, _, err := store.GetProject(user, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := read.Config
+	stale.AgentRules = "be exact"
+	if _, err := m.SetConfig(caller.With(user, "orchestrator"), "web", project.SetConfigInput{Config: edited(func(c *domain.ProjectConfig) { c.Worker.AgentConfig.Model = "gpt-5" })}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.SetConfig(caller.With(user, "worker"), "web", project.SetConfigInput{Config: stale, BaseRevision: read.ConfigRevision})
+	wantCode(t, err, "PROJECT_CONFIG_CHANGED")
+	reset()
 	duringCheck = func() {
 		if _, err := store.SetProjectOrchestratorAgent(user, "web", domain.HarnessCodex); err != nil {
 			t.Error(err)
