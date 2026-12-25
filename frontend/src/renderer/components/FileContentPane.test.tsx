@@ -659,7 +659,7 @@ describe("FileContentPane", () => {
 		expect(breadcrumb).toHaveAttribute("title", deepPath);
 		expect(breadcrumb).toHaveClass("overflow-hidden");
 		expect(directory).toHaveClass("min-w-0", "truncate");
-		expect(directory.parentElement).toHaveClass("flex", "min-w-0", "shrink-[999]", "items-center", "overflow-hidden");
+		expect(directory.parentElement).toHaveClass("flex", "min-w-0", "shrink-999", "items-center", "overflow-hidden");
 		expect(label).toHaveClass("min-w-0", "shrink", "truncate");
 		expect(label).not.toHaveClass("shrink-0");
 		expect(breadcrumb.textContent).toBe(`…/d12/${fileName}`);

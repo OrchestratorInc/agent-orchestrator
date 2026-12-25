@@ -644,7 +644,7 @@ export function FileContentPane({
 				<WorkspaceEntryIcon className="size-icon-md shrink-0" kind="file" name={fileName} />
 				<span className="flex min-w-0 items-center overflow-hidden text-xs">
 					{hasDirectory ? (
-						<span className="flex min-w-0 shrink-[999] items-center overflow-hidden text-muted-foreground">
+						<span className="flex min-w-0 shrink-999 items-center overflow-hidden text-muted-foreground">
 							{directoryLabel ? <span className="min-w-0 truncate">{directoryLabel}</span> : null}
 							<span aria-hidden="true" className="shrink-0 px-1 text-passive">/</span>
 						</span>
