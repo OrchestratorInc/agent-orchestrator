@@ -2673,11 +2673,15 @@ func (c *Controller) dispatch(
 	if hasDeferredStart {
 		reportedStop := func() bool {
 			c.mu.Lock()
-			report := c.state == ports.ChatControllerStopped && !c.suppressStoppedActivity
-			explicitClose := c.explicitClose
+			report := c.state == ports.ChatControllerStopped && !c.suppressStoppedActivity &&
+				c.handoff != controllerHandoffHibernate
+			event := stoppedEvent(c.explicitClose)
+			if c.preserveProviderOnStop {
+				event = "chat.controller.disconnected"
+			}
 			c.mu.Unlock()
 			if report {
-				c.reportActivity(context.WithoutCancel(ctx), domain.ActivityExited, stoppedEvent(explicitClose), c.now())
+				c.reportActivity(context.WithoutCancel(ctx), domain.ActivityExited, event, c.now())
 			}
 			return report
 		}
