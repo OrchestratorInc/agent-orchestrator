@@ -1,8 +1,9 @@
-import { type CSSProperties, type DragEvent, type ReactNode, memo } from "react";
+import { type CSSProperties, type DragEvent, type ReactNode, memo, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { botChatItems } from "../../lib/bot-chat";
 import { botBubbleColorVar } from "../../lib/bot-palette";
+import { botFaceKey, useShareBotFace } from "../../stores/bot-face-store";
 import { useMarkBotChatRead } from "../../stores/session-read-store";
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { SideChatsState } from "../../lib/side-chats";
@@ -15,6 +16,7 @@ import { BotLookPopover } from "./BotLookPopover";
 import { BotMascot } from "./BotMascot";
 import { BotRepoTray } from "./BotRepoTray";
 import { type BotView, useBotOps } from "./bot-ops";
+import { WorkingMascot } from "./useMascotPose";
 
 export type BotChatReaderProps = {
 	bot: BotView;
@@ -77,7 +79,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 	};
 	return (
 		// The bot's face stands in for the chat's loader ("Setting up session", "Thinking").
-		<LiveWorkingMarkOverride.Provider value={<BotMascot color={bot.color} className="size-6" />}>
+		<LiveWorkingMarkOverride.Provider value={<WorkingRowFace color={bot.color} shareKey={botFaceKey(hostId, home.id)} />}>
 			{/* Named on the line where its orchestrator became a bot. */}
 			<ChatBotIdentity.Provider value={{ name: bot.name, face: <BotMascot color={bot.color} className="size-icon-md" /> }}>
 			{/* The bot's replies offer Copy only: no Roll back or Fork. */}
@@ -122,4 +124,10 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 function keepInPlace(event: DragEvent<HTMLDivElement>) {
 	const from = event.target instanceof Element ? event.target : (event.target as Node).parentElement;
 	if (!from?.closest('[draggable="true"]')) event.preventDefault();
+}
+
+/** The face in the bot's working row. Its other faces (the sidebar's) think and rest with it. */
+function WorkingRowFace({ color, shareKey }: { color: string; shareKey: string }) {
+	useShareBotFace(shareKey, useContext(WorkingMascot));
+	return <BotMascot color={color} className="size-6" />;
 }

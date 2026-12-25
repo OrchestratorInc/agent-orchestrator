@@ -334,6 +334,8 @@ export type WorkspaceSession = {
 		agentUsageLimit?: CloudCpSessionAgentUsageLimit;
 		/** Maximum permission mode for Cloud turns in this session. */
 		permissionMode?: "read-only" | "standard" | "trusted";
+		/** The approval mode a turn sent without one runs with, from its project's settings; absent when permissionMode decides it. */
+		currentApprovalMode?: string;
 		sandboxProvider?: string;
 		desiredState?: string;
 		observedState?: string;
@@ -705,6 +707,8 @@ export type WorkspaceSummary = {
 	identity?: import("../../api/schema").components["schemas"]["OrchestratorIdentityView"];
 	/** A Cloud project's own mode, the same for everyone in it; absent from control planes without one. */
 	cloudOrchestratorMode?: "v1" | "v2";
+	/** Who made a Cloud project (a control-plane user id); absent from control planes that do not say. */
+	cloudCreatedByUserId?: string;
 	/** The project's folder is one Orchestrator owns (a V2-made orchestrator's): it holds only Orchestrator's own files, never a repo. */
 	rootManaged?: boolean;
 	workspaceRepos?: WorkspaceRepoSummary[];
@@ -734,7 +738,7 @@ export function isScratchpadWorkspace(workspace: Pick<WorkspaceSummary, "kind" |
  * UI, a standalone agent and a project shared from another organization stay
  * as they are.
  */
-export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
+export function isProjectBotWorkspace(workspace: Pick<WorkspaceSummary, "identity" | "kind" | "standaloneAgent" | "shared" | "cloudOrchestratorMode">): boolean {
 	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent
 		&& (!workspace.shared || isGuestOrchestrator(workspace));
 }

@@ -34,7 +34,6 @@ import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
 import { buildChangedOnlyTree, buildWorkspaceFileTree, sessionWorkspaceTreeQueryOptions, type TreeNode } from "../hooks/useSessionWorkspaceTree";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { setDiffViewOption, useDiffViewOptions } from "../lib/diff-view-options";
-import { usePRViewEnabled } from "../lib/pr-view";
 import type { WorkspaceSession } from "../types/workspace";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSwitchItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { useUiStore } from "../stores/ui-store";
@@ -46,7 +45,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 
 import { useFilesActionsHost, useFilesTopbarHost } from "./files-topbar-host";
-import { DiffLayoutIcon } from "./icons/DiffLayoutIcon";
 import { FileTree, FileTreeSkeleton } from "./FileTree";
 import { FileContentPane, type FileOpenOptions, type FileViewMode } from "./FileContentPane";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -357,46 +355,10 @@ function SessionFileExplorerContent({
 		</Tooltip>
 	);
 
-	const prView = usePRViewEnabled();
 	const viewOptions = useDiffViewOptions();
 	// Everything about how the diff reads, in one menu. The preview beside the
 	// tree has no review under it, so there it is only the layout and wrapping.
-	const layoutToggle = showLayout ? (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<Button
-					aria-label={split ? t("files.unifiedDiff") : t("files.splitDiff")}
-					aria-pressed={split}
-					onClick={() => setLayout(!split)}
-					size="icon-sm"
-					type="button"
-					variant="ghost"
-				>
-					<DiffLayoutIcon aria-hidden="true" className="size-icon-md" split={split} />
-				</Button>
-			</TooltipTrigger>
-			<TooltipContent side="bottom">{split ? t("files.unifiedDiff") : t("files.splitDiff")}</TooltipContent>
-		</Tooltip>
-	) : null;
-	// A button only where there is no View options menu to hold it.
-	const collapseButton = showCollapse ? (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<Button
-					aria-label={t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}
-					onClick={() => setCollapseRequest((current) => ({ expand: reviewAllCollapsed, key: (current?.key ?? 0) + 1 }))}
-					size="icon-sm"
-					type="button"
-					variant="ghost"
-				>
-					{reviewAllCollapsed ? <ListChevronsUpDown aria-hidden="true" className="size-icon-md" /> : <ListChevronsDownUp aria-hidden="true" className="size-icon-md" />}
-				</Button>
-			</TooltipTrigger>
-			<TooltipContent side="bottom">{t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}</TooltipContent>
-		</Tooltip>
-	) : null;
-	const viewMenu = prView ? (showLayout ? (
-		<>
+	const viewMenu = showLayout ? (
 		<DropdownMenu>
 			<Tooltip>
 				{/* A closing menu hands focus back here, and a tooltip that opens on
@@ -431,13 +393,7 @@ function SessionFileExplorerContent({
 				) : null}
 			</DropdownMenuContent>
 		</DropdownMenu>
-		</>
-	) : null) : (
-		<>
-			{layoutToggle}
-			{collapseButton}
-		</>
-	);
+	) : null;
 
 	const maximizeButton = onToggleMaximized ? (
 		<Tooltip>

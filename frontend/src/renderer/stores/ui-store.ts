@@ -356,8 +356,6 @@ export type UiState = {
 	splitPanes: boolean;
 	pointerCursor: boolean;
 	legacySidebar: boolean;
-	/** The PR view: a PR's own tab, its comments, stacks and actions. Only takes effect in Developer mode. Default off. */
-	prView: boolean;
 	/** Developer Mode preview of the reworked notifications. Off by default; see lib/notifications-revamp. */
 	notificationsRevamp: boolean;
 	/** Local Project Settings → Instructions page for editing worker and orchestrator rules. Only takes effect in Developer mode. Default off. */
@@ -489,7 +487,6 @@ export type UiState = {
 	setSplitPanes: (enabled: boolean) => void;
 	setPointerCursor: (enabled: boolean) => void;
 	setLegacySidebar: (enabled: boolean) => boolean;
-	setPRView: (enabled: boolean) => void;
 	setNotificationsRevamp: (enabled: boolean) => void;
 	setProjectInstructions: (enabled: boolean) => void;
 	setWindowTranslucency: (enabled: boolean) => void;
@@ -633,7 +630,6 @@ const diagnosticsStorageKey = "ao.diagnostics";
 const dictationStorageKey = "ao.dictation";
 const splitPanesStorageKey = "ao.splitPanes";
 const legacySidebarStorageKey = "ao.legacySidebar";
-const prViewStorageKey = "ao.prView";
 export const notificationsRevampStorageKey = "ao.notificationsRevamp";
 const projectInstructionsStorageKey = "ao.projectInstructions";
 const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
@@ -872,7 +868,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
 	pointerCursor: readStoredPointerCursor(),
 	legacySidebar: getLocalStorage()?.getItem(legacySidebarStorageKey) === "true",
-	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
 	notificationsRevamp: getLocalStorage()?.getItem(notificationsRevampStorageKey) === "true",
 	projectInstructions: getLocalStorage()?.getItem(projectInstructionsStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
@@ -1066,10 +1061,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 		} catch {
 			return false;
 		}
-	},
-	setPRView: (prView) => {
-		getLocalStorage()?.setItem(prViewStorageKey, String(prView));
-		set({ prView });
 	},
 	setNotificationsRevamp: (notificationsRevamp) => {
 		try {
