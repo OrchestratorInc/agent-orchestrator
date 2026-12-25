@@ -283,6 +283,9 @@ func TestImportOpenCode1(t *testing.T) {
 	if calls, _ := os.ReadFile(log); len(calls) != 0 {
 		t.Fatalf("calls for a missing chat = %q", calls)
 	}
+	if err := os.MkdirAll(filepath.Join(data, "opencode-v2-home", ".session-source-"+id, "opencode", "opencode.db"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := New().ImportOpenCode1(context.Background(), store, id, t.TempDir(), nil); err != nil {
 		t.Fatal(err)
 	}

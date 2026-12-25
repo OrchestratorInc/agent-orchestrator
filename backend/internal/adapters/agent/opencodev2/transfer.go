@@ -89,6 +89,9 @@ func sessionDataHome(ctx context.Context, binary, id string, env map[string]stri
 // ImportOpenCode1 replaces the session id here with its current version in
 // store, an OpenCode 1 data directory.
 func (p *Plugin) ImportOpenCode1(ctx context.Context, store, id, cwd string, env map[string]string) error {
+	if !sessionIDPattern.MatchString(id) {
+		return errors.Errorf("opencode-v2: invalid session id %q", id)
+	}
 	binary, err := p.ResolveBinary(ctx)
 	if err != nil {
 		return err

@@ -439,7 +439,7 @@ func V2SessionSnapshot(ctx context.Context, home, database, id string) (string, 
 	if exists, err := storeHasSession(ctx, source, "session_v2", id); !exists || err != nil {
 		return "", err
 	}
-	return stageSnapshot(home, func(destination string) error { return snapshotSQLiteDatabase(ctx, source, destination) })
+	return stageSnapshot(home, id, func(destination string) error { return snapshotSQLiteDatabase(ctx, source, destination) })
 }
 
 // V1SessionSnapshot stages an OpenCode 1 store that holds only session id:
@@ -454,7 +454,7 @@ func V1SessionSnapshot(ctx context.Context, home, store, database, id string) (s
 	} else if !exists {
 		return "", errors.Errorf("opencode: session %s is not in %s", id, source)
 	}
-	return stageSnapshot(home, func(destination string) error { return copyV1Session(ctx, source, destination, id) })
+	return stageSnapshot(home, id, func(destination string) error { return copyV1Session(ctx, source, destination, id) })
 }
 
 func copyV1Session(ctx context.Context, source, destination, id string) (err error) {
@@ -506,16 +506,16 @@ func V1SessionConverted(ctx context.Context, snapshot, id string) (bool, error) 
 	return storeHasSession(ctx, filepath.Join(snapshot, "opencode", V2DatabaseName), "session_v2", id)
 }
 
-func stageSnapshot(home string, copyTo func(destination string) error) (string, error) {
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		return "", err
-	}
-	snapshot, err := os.MkdirTemp(home, ".session-source-")
-	if err != nil {
+// stageSnapshot names the copy after its session, so opening the session again
+// replaces a copy that a killed daemon left behind.
+func stageSnapshot(home, id string, copyTo func(destination string) error) (string, error) {
+	snapshot := filepath.Join(home, ".session-source-"+id)
+	if err := os.RemoveAll(snapshot); err != nil {
 		return "", err
 	}
 	dir := filepath.Join(snapshot, "opencode")
-	if err = os.Mkdir(dir, 0o700); err == nil {
+	err := os.MkdirAll(dir, 0o700)
+	if err == nil {
 		err = copyTo(filepath.Join(dir, V2DatabaseName))
 	}
 	if err != nil {
