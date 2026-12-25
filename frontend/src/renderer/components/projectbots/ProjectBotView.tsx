@@ -187,7 +187,8 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 				target={target}
 				hostLabel={host?.label}
 				homeId={homeId}
-				noHome={noHome}
+				// Shown only without a home chat: passed with one, every ensure-chat refetch would redraw the whole chat.
+				noHome={homeId ? undefined : noHome}
 				noHomeFailed={noHomeFailed}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}

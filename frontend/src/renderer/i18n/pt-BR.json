@@ -2816,6 +2816,8 @@
 	"artifacts.unavailable": "Este arquivo não está mais disponível.",
 	"artifacts.accessError": "Não foi possível carregar os artefatos desta sessão. Tente novamente.",
 	"artifacts.back": "Voltar aos artefatos",
+	"artifacts.previous": "Artefato anterior",
+	"artifacts.next": "Próximo artefato",
 	"artifacts.showIn": "Mostrar no {{name}}",
 	"artifacts.zoom": "Zoom",
 	"artifacts.zoomIn": "Aumentar zoom",
