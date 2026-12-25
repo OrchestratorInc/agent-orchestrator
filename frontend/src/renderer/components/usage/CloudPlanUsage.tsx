@@ -31,10 +31,12 @@ import {
 	plansApply,
 	planUsageBanner,
 	runningSlots,
+	windowApplies,
 	type MeterTone,
 	type PlanUsageBanner,
 } from "../../lib/plan-usage";
 import { cn } from "../../lib/utils";
+import { isUnlimitedSessionTotal } from "../../../../../packages/shared/cloud/plan-limits";
 import { useUiStore } from "../../stores/ui-store";
 import { CreditsSection } from "../settings/CreditsSection";
 import { Button } from "../ui/button";
@@ -191,16 +193,18 @@ function PlanUsage({ summary, orgId, canManage, canChangeOverflow, onCheckoutOpe
 			{!metered ? <p className="text-pretty text-xs text-muted-foreground">{t("usage.plan.freeNote")}</p> : null}
 			{metered && usage && limits ? (
 				<>
-					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-						<RingCard
-							label={t("settings.billing.windowUsage", { hours: usage.windowHours })}
-							used={usage.windowUsedMinutes}
-							limit={usage.windowLimitMinutes}
-							footer={usage.windowResetsAt
-								? t("usage.plan.windowFooter", { resets: formatRelative(usage.windowResetsAt, t, now.getTime()), left: formatHours(Math.max(0, usage.windowLimitMinutes - usage.windowUsedMinutes)) })
-								: t("usage.plan.windowIdle", { left: formatHours(usage.windowLimitMinutes) })}
-							t={t}
-						/>
+					<div className={cn("grid grid-cols-1 gap-3", windowApplies(usage) && "sm:grid-cols-2")}>
+						{windowApplies(usage) ? (
+							<RingCard
+								label={t("settings.billing.windowUsage", { hours: usage.windowHours })}
+								used={usage.windowUsedMinutes}
+								limit={usage.windowLimitMinutes}
+								footer={usage.windowResetsAt
+									? t("usage.plan.windowFooter", { resets: formatRelative(usage.windowResetsAt, t, now.getTime()), left: formatHours(Math.max(0, usage.windowLimitMinutes - usage.windowUsedMinutes)) })
+									: t("usage.plan.windowIdle", { left: formatHours(usage.windowLimitMinutes) })}
+								t={t}
+							/>
+						) : null}
 						<RingCard
 							label={t("settings.billing.weeklyUsage")}
 							used={usage.weeklyUsedMinutes}
@@ -419,6 +423,7 @@ function CapacityCard({ usage, limits, paused, t }: { usage: CloudCpBillingUsage
 	const workerSlots = Math.max(0, slots - limits.orchestratorSlots);
 	const running = usage.runningOrchestrators + usage.runningWorkers;
 	const total = usage.activeOrchestrators + usage.activeWorkers;
+	const totalUnlimited = isUnlimitedSessionTotal(limits.maxActiveSandboxes);
 	const share = (count: number, of: number) => `${of > 0 ? Math.min(100, (count / of) * 100) : 0}%`;
 	return (
 		<div className="flex flex-col gap-5 rounded-lg border border-border bg-card p-4">
@@ -435,25 +440,29 @@ function CapacityCard({ usage, limits, paused, t }: { usage: CloudCpBillingUsage
 				<p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
 					<span className="size-2 rounded-full bg-[var(--chart-1)]" aria-hidden="true" />
 					<span className="size-2 rounded-full bg-[var(--chart-2)]" aria-hidden="true" />
-					{t("settings.billing.runningDetail", {
-						orchestrators: usage.runningOrchestrators, orchestratorSlots: limits.orchestratorSlots,
-						workers: usage.runningWorkers, workerSlots,
-					})}
+					{limits.orchestratorSlots === 0
+						? t("settings.billing.runningDetailShared", { orchestrators: usage.runningOrchestrators, workers: usage.runningWorkers })
+						: t("settings.billing.runningDetail", {
+							orchestrators: usage.runningOrchestrators, orchestratorSlots: limits.orchestratorSlots,
+							workers: usage.runningWorkers, workerSlots,
+						})}
 				</p>
 			</div>
 			<div>
 				<div className="mb-2 flex items-baseline justify-between gap-2">
 					<p className="text-control font-medium text-foreground">{t("settings.billing.totalSessions")}</p>
-					<p className="text-control tabular-nums text-foreground">{t("usage.plan.count", { used: total, limit: limits.maxActiveSandboxes })}</p>
+					<p className="text-control tabular-nums text-foreground">{t("usage.plan.count", { used: total, limit: totalUnlimited ? t("usage.plan.unlimited") : limits.maxActiveSandboxes })}</p>
 				</div>
-				<div role="meter" aria-label={t("settings.billing.totalSessions")} aria-valuemin={0} aria-valuemax={limits.maxActiveSandboxes} aria-valuenow={Math.min(total, limits.maxActiveSandboxes)}
-					className="h-2 overflow-hidden rounded-full bg-[var(--color-bg-tertiary)]">
-					<div className={cn("h-full", paused ? "bg-muted-foreground/40" : "bg-[var(--chart-1)]")} style={{ width: share(total, limits.maxActiveSandboxes) }} />
-				</div>
-				<p className="mt-2 text-xs text-muted-foreground">
+				{totalUnlimited ? null : (
+					<div role="meter" aria-label={t("settings.billing.totalSessions")} aria-valuemin={0} aria-valuemax={limits.maxActiveSandboxes} aria-valuenow={Math.min(total, limits.maxActiveSandboxes)}
+						className="mb-2 h-2 overflow-hidden rounded-full bg-[var(--color-bg-tertiary)]">
+						<div className={cn("h-full", paused ? "bg-muted-foreground/40" : "bg-[var(--chart-1)]")} style={{ width: share(total, limits.maxActiveSandboxes) }} />
+					</div>
+				)}
+				<p className="text-xs text-muted-foreground">
 					{paused
 						? t("usage.plan.totalPaused", { paused: Math.max(0, total - running) })
-						: t("usage.plan.totalDetail", { free: Math.max(0, limits.maxActiveSandboxes - total) })}
+						: totalUnlimited ? t("usage.plan.totalDetailUnlimited") : t("usage.plan.totalDetail", { free: Math.max(0, limits.maxActiveSandboxes - total) })}
 				</p>
 			</div>
 		</div>

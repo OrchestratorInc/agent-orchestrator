@@ -715,6 +715,36 @@ func TestConnectOrStartRejectsChangedProviderOwner(t *testing.T) {
 	}
 }
 
+func TestConnectOrStartReplacesDeadHostOfChangedProviderOwner(t *testing.T) {
+	dataDir := t.TempDir()
+	cfg := Config{SessionID: "dead-owner", DataDir: dataDir, Workdir: t.TempDir(),
+		Env:  append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"),
+		Argv: []string{os.Args[0], "-test.run=TestProviderHelper"}, OwnershipFingerprint: "owner"}
+	if _, err := ConnectOrStart(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	d, err := readDescriptor(dataDir, cfg.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := os.FindProcess(d.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); processalive.Alive(d.PID) && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cfg.OwnershipFingerprint = "different-owner"
+	if _, err := ConnectOrStart(context.Background(), cfg); err != nil {
+		t.Fatalf("dead host blocked its replacement: %v", err)
+	}
+	t.Cleanup(func() { _ = Shutdown(context.Background(), dataDir, cfg.SessionID) })
+}
+
 func TestConnectOrStartPreparesOnlyWhenLaunchingProvider(t *testing.T) {
 	t.Run("live host", func(t *testing.T) {
 		dataDir := t.TempDir()
