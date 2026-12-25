@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
@@ -354,5 +355,24 @@ func TestSaveProjectDefaultColorsKeepsTheColorsShownBeforeUpgrade(t *testing.T) 
 	}
 	if got := defaultColors(ctx, t, s, "web", "api", "docs", "ops"); !maps.Equal(got, want) {
 		t.Fatalf("default colors after a recolor and a second backfill = %v, want %v", got, want)
+	}
+}
+
+func TestReadOnlySourceFromBeforeDefaultColorsListsItsProjects(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	seedProject(t, s, "web")
+	if _, err := openRawDB(t, dir).ExecContext(ctx, `ALTER TABLE projects DROP COLUMN default_color`); err != nil {
+		t.Fatal(err)
+	}
+	source, err := sqlite.OpenReadOnly(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	projects, err := source.ListProjects(ctx)
+	if err != nil || len(projects) != 1 || projects[0].ID != "web" || projects[0].DefaultColor != "" {
+		t.Fatalf("projects from an older source = %+v, %v; want web with no default color", projects, err)
 	}
 }

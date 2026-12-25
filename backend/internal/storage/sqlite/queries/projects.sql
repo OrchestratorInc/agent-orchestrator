@@ -35,6 +35,11 @@ FROM projects WHERE id = ?;
 SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision, default_color
 FROM projects WHERE archived_at IS NULL ORDER BY id;
 
+-- A data dir an older AO migrated, read without migrating it, has no default_color yet.
+-- name: ListProjectsBeforeDefaultColor :many
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision, CAST('' AS TEXT) AS default_color
+FROM projects WHERE archived_at IS NULL ORDER BY id;
+
 -- Archived projects keep their session prefix: their old branches and
 -- worktrees were named after it, so a new project must not reuse it.
 -- name: ListArchivedProjects :many

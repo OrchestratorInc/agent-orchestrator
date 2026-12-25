@@ -187,6 +187,63 @@ func (q *Queries) ListProjects(ctx context.Context) ([]Project, error) {
 	return items, nil
 }
 
+const listProjectsBeforeDefaultColor = `-- name: ListProjectsBeforeDefaultColor :many
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision, CAST('' AS TEXT) AS default_color
+FROM projects WHERE archived_at IS NULL ORDER BY id
+`
+
+type ListProjectsBeforeDefaultColorRow struct {
+	ID               domain.ProjectID
+	Path             string
+	RepoOriginURL    string
+	DisplayName      string
+	RegisteredAt     time.Time
+	ArchivedAt       sql.NullTime
+	Config           sql.NullString
+	Kind             string
+	RootManaged      int64
+	OrchestratorID   string
+	IdentityRevision int64
+	DefaultColor     string
+}
+
+// A data dir an older AO migrated, read without migrating it, has no default_color yet.
+func (q *Queries) ListProjectsBeforeDefaultColor(ctx context.Context) ([]ListProjectsBeforeDefaultColorRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProjectsBeforeDefaultColor)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectsBeforeDefaultColorRow{}
+	for rows.Next() {
+		var i ListProjectsBeforeDefaultColorRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Path,
+			&i.RepoOriginURL,
+			&i.DisplayName,
+			&i.RegisteredAt,
+			&i.ArchivedAt,
+			&i.Config,
+			&i.Kind,
+			&i.RootManaged,
+			&i.OrchestratorID,
+			&i.IdentityRevision,
+			&i.DefaultColor,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pinProjectSessionPermissions = `-- name: PinProjectSessionPermissions :exec
 UPDATE sessions SET session_permissions = ?1
 WHERE project_id = ?2 AND kind = ?3

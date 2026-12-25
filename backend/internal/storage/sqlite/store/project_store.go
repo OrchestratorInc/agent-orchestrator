@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -271,12 +272,28 @@ func (s *Store) FindProjectByPath(ctx context.Context, path string) (domain.Proj
 // ListProjects returns active projects ordered by id.
 func (s *Store) ListProjects(ctx context.Context) ([]domain.ProjectRecord, error) {
 	rows, err := s.qr.ListProjects(ctx)
+	if err != nil && strings.Contains(err.Error(), "no such column: default_color") {
+		rows, err = s.listProjectsBeforeDefaultColor(ctx)
+	}
 	if err != nil {
 		return nil, errors.Errorf("list projects: %w", err)
 	}
 	out := make([]domain.ProjectRecord, 0, len(rows))
 	for _, p := range rows {
 		out = append(out, projectRowFromGen(p))
+	}
+	return out, nil
+}
+
+// listProjectsBeforeDefaultColor reads a source data dir an older AO migrated, as a developer import does.
+func (s *Store) listProjectsBeforeDefaultColor(ctx context.Context) ([]gen.Project, error) {
+	rows, err := s.qr.ListProjectsBeforeDefaultColor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]gen.Project, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, gen.Project(row))
 	}
 	return out, nil
 }
