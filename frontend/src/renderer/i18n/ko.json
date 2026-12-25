@@ -7340,6 +7340,7 @@
 	"quickDetails.filesChanged_other": "파일 {{count}}개",
 	"quickDetails.viewAll": "모두 보기",
 	"quickDetails.viewUsage": "사용량 보기",
+	"quickDetails.accountUnavailable": "계정을 사용할 수 없음",
 	"quickDetails.design": "디자인",
 	"quickDetails.frames_one": "프레임 {{count}}개",
 	"quickDetails.frames_other": "프레임 {{count}}개",

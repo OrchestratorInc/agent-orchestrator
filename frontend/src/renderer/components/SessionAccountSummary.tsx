@@ -106,9 +106,9 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 			options: options.map((option) => agentAccountChoiceOption(option, options, t, letters)),
 			value: currentId,
 			onPick: (id) => void moveRef.current(id),
-			disabled: moving || options.length < 2,
+			disabled: moving || options.length < (currentId && !account ? 1 : 2),
 		};
-	}, [currentId, letters, moving, options, provider, shown, t]);
+	}, [account, currentId, letters, moving, options, provider, shown, t]);
 
 	const dialog = confirming ? <ConfirmDialog open
 		title={t("settings.agentAccounts.stopAndMoveTitle")}
@@ -279,7 +279,7 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 		options,
 		value: currentId,
 		onPick: (id) => void moveRef.current(id),
-		disabled: moving || options.length < 2,
+		disabled: moving || options.length < (currentId && !options.some((option) => option.id === currentId) ? 1 : 2),
 	} : undefined, [currentId, moving, options, shown]);
 
 	const dialog = confirming ? <ConfirmDialog open
