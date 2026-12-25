@@ -784,11 +784,12 @@ it("shows a normal inspector and reads its changed files from the remote host on
 	expect(inspector.style.getPropertyValue("--ao-inspector-w")).toBe(`${initialWidth + 100}px`);
 	await screen.findByRole("combobox", { name: "Message the agent" });
 	expect(screen.getByText("Box A")).toBeInTheDocument();
-	expect(screen.getByRole("link", { name: "Open PR #42" })).toHaveAttribute("href", "https://github.com/acme/app/pull/42");
+	expect(screen.getByRole("button", { name: /^PR #42.*Fix login/ })).toBeInTheDocument();
 	await userEvent.click(await screen.findByTestId("inspector-add-tab"));
 	await userEvent.click(await screen.findByTestId("inspector-launcher-item-files"));
 	expect(await screen.findByRole("region", { name: "Session files" })).toBeInTheDocument();
-	await userEvent.click(await screen.findByRole("button", { name: "Open full file" }));
+	await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+	await userEvent.click(await screen.findByRole("menuitem", { name: "Open full file" }));
 	expect(screen.getByRole("tab", { name: "page.tsx" })).toBeInTheDocument();
 	expect(screen.getByTestId("session-file-workspace")).toBeInTheDocument();
 	await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
@@ -1007,7 +1008,8 @@ it("opens a TUI host file in a shared center tab and renames on that host", asyn
 	await userEvent.click(screen.getByRole("button", { name: "Open inspector panel" }));
 	await userEvent.click(await screen.findByTestId("inspector-add-tab"));
 	await userEvent.click(await screen.findByTestId("inspector-launcher-item-files"));
-	await userEvent.click(await screen.findByRole("button", { name: "Open full file" }));
+	await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+	await userEvent.click(await screen.findByRole("menuitem", { name: "Open full file" }));
 	expect(screen.getByRole("tab", { name: "page.tsx" })).toHaveAttribute("aria-selected", "true");
 	expect(screen.getByTestId("session-file-workspace")).toBeInTheDocument();
 	await userEvent.click(screen.getByRole("tab", { name: /Worker · Codex/ }));
