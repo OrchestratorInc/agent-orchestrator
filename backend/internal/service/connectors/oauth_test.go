@@ -810,7 +810,7 @@ func TestASignOutEndsASignInThatIsStillOpen(t *testing.T) {
 	}
 }
 
-func TestASignInReachesNoOtherAddressOnThisComputer(t *testing.T) {
+func TestASignInReachesItsOwnServerAndPublicAddressesOnly(t *testing.T) {
 	var localCalls atomic.Int32
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		localCalls.Add(1)
@@ -893,6 +893,21 @@ func TestASignInReachesNoOtherAddressOnThisComputer(t *testing.T) {
 	}
 }
 
+func TestSignInMetadataIsNotReadFromALocalAddress(t *testing.T) {
+	var localCalls atomic.Int32
+	local := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { localCalls.Add(1) }))
+	t.Cleanup(local.Close)
+	svc := New(t.TempDir(), testBaseURL)
+	header := http.Header{"Www-Authenticate": {`Bearer resource_metadata="` + local.URL + `/metadata"`}}
+	address := mustParse(t, "https://example.com")
+	if got, _ := svc.advertisedAddress(context.Background(), &record{URL: address.String()}, address, header); got != address {
+		t.Errorf("address = %s, want it unchanged", got)
+	}
+	if got := localCalls.Load(); got != 0 {
+		t.Errorf("the local address got %d requests", got)
+	}
+}
+
 func TestOnlyAConnectorOnThisComputerSignsInAtALocalAddress(t *testing.T) {
 	daemon := mustParse(t, testBaseURL)
 	for _, tc := range []struct {
@@ -902,9 +917,9 @@ func TestOnlyAConnectorOnThisComputerSignsInAtALocalAddress(t *testing.T) {
 	}{
 		{"93.184.216.34:443", false, true},
 		{"[2606:4700:4700::1111]:443", false, true},
-		{"10.0.0.1:443", false, true},
-		{"100.64.0.1:443", false, true},
-		{"[fc00::1]:443", false, true},
+		{"10.0.0.1:443", false, false},
+		{"100.64.0.1:443", false, false},
+		{"[fc00::1]:443", false, false},
 		{"127.0.0.1:8080", false, false},
 		{"[::1]:8080", false, false},
 		{"[::ffff:127.0.0.1]:8080", false, false},
@@ -919,6 +934,7 @@ func TestOnlyAConnectorOnThisComputerSignsInAtALocalAddress(t *testing.T) {
 		{"[::1]:8080", true, true},
 		{"93.184.216.34:443", true, true},
 		{"169.254.169.254:80", true, false},
+		{"192.168.1.1:443", true, false},
 		{"0.0.0.0:8080", true, false},
 		{"127.0.0.1:3001", true, false},
 		{"[::1]:3001", true, false},

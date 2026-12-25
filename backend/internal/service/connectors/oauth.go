@@ -572,18 +572,20 @@ func sameHostRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// signInClient reaches the connector's own server as s.http does; the other addresses a sign-in names must not be on this computer.
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
+// signInClient reaches the connector's own server as s.http does; the other addresses a sign-in names must be public.
 func (s *Service) signInClient(rec *record) *http.Client {
 	base := s.http.Transport
 	if base == nil {
 		base = http.DefaultTransport
 	}
 	own, _ := url.Parse(rec.URL)
-	daemon, _ := url.Parse(s.base())
 	direct := &http.Transport{
 		DisableKeepAlives:   true,
 		TLSHandshakeTimeout: 10 * time.Second,
 		DialContext: (&net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+			daemon, _ := url.Parse(s.base())
 			return signInAddressAllowed(address, own != nil && loopbackHost(own.Hostname()), daemon)
 		}}).DialContext,
 	}
@@ -607,13 +609,13 @@ func signInAddressAllowed(address string, onThisComputer bool, daemon *url.URL) 
 		return err
 	}
 	ip := target.Addr().Unmap().WithZone("")
-	if !ip.IsLoopback() && !ip.IsUnspecified() && !ip.IsLinkLocalUnicast() && !ip.IsMulticast() {
+	if ip.IsGlobalUnicast() && !ip.IsPrivate() && !sharedAddressSpace.Contains(ip) {
 		return nil
 	}
 	if onThisComputer && ip.IsLoopback() && (daemon == nil || daemon.Port() != strconv.Itoa(int(target.Port()))) {
 		return nil
 	}
-	return errors.Errorf("the sign-in names %s, which is a local address", ip)
+	return errors.Errorf("the sign-in names %s, which is not a public address", ip)
 }
 
 func signInFailed(err error) error {
