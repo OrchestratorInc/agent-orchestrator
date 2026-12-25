@@ -218,7 +218,8 @@ export function ReadOnlyFileView({
 		return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(detail.size) })}</PanelMessage>;
 	}
 	const cacheKey = detail.fileFingerprint ?? detail.workspaceVersion ?? `${detail.path}:${detail.size}`;
-	const file: FileContents = { name: detail.path, contents, cacheKey: drawn ? cacheKey : `${cacheKey}:opening` };
+	// A file cut short has an empty fingerprint: without a key the viewer compares the text.
+	const file: FileContents = { name: detail.path, contents, cacheKey: firstPart ? undefined : drawn ? cacheKey : `${cacheKey}:opening` };
 	function beginRangeAnnotation(start: number, end: number, copyText?: string): boolean {
 		const first = Math.min(start, end);
 		const last = Math.max(start, end);
