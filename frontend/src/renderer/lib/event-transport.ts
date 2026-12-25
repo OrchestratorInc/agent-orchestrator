@@ -6,6 +6,7 @@ import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { BOT_LAST_MESSAGE_REFETCH_MS, botLastMessageQueryKey } from "../hooks/useBotLastMessage";
 import { samePRUrl } from "./pr-display";
 import type { WorkspaceSummary } from "../types/workspace";
 import { applyLiveChatDelta, clearLiveChatDeltas, conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, isLocalConversationRefreshing, keepsConversationCached, type LiveChatDelta, readConversationConfigOptionsNow, refreshLocalConversationOnce, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
@@ -195,6 +196,26 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// Do not repeatedly cancel a slow fetch under continuous CDC traffic. A
 			// key receives at most one in-flight refresh and one queued catch-up.
 			const refreshes = new Map<string, { dirty: boolean }>();
+			// A bot's sidebar preview rereads its chat's tail when that chat changes,
+			// at most once per BOT_LAST_MESSAGE_REFETCH_MS, instead of on a timer.
+			const botPreviewRefreshes = new Map<string, { at: number; timer?: ReturnType<typeof setTimeout> }>();
+			const refreshBotPreview = (sessionId: string) => {
+				let entry = botPreviewRefreshes.get(sessionId);
+				if (!entry) {
+					entry = { at: Number.NEGATIVE_INFINITY };
+					botPreviewRefreshes.set(sessionId, entry);
+				}
+				if (entry.timer !== undefined) return;
+				const current = entry;
+				const run = () => {
+					current.timer = undefined;
+					current.at = Date.now();
+					if (!disposed) void queryClient.invalidateQueries({ queryKey: botLastMessageQueryKey(sessionId) });
+				};
+				const wait = current.at + BOT_LAST_MESSAGE_REFETCH_MS - Date.now();
+				if (wait <= 0) run();
+				else current.timer = setTimeout(run, wait);
+			};
 			const invalidate = (queryKey: QueryKey) => {
 				if (disposed) return;
 				const key = JSON.stringify(queryKey);
@@ -438,6 +459,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				notifyManager.batch(() => {
 					for (const sessionId of pendingConversationSessions) {
 						refreshLocalChat(sessionId);
+						refreshBotPreview(sessionId);
 					}
 					pendingConversationSessions.clear();
 				});
@@ -577,6 +599,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				let modelCatalogOnly = false;
 				let reviewSurfaceOnly = false;
 				let idOnlySessionUpdate = false;
+				let checkResult = false;
 				// The sessions whose PR summaries this event can change; none means all.
 				const prSummarySessions: string[] = [];
 				if (event === undefined || event.type === "session_created" || event.type === "session_deleted") backgroundMembershipInvalidationPending = true;
@@ -594,6 +617,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							payload?: unknown;
 						};
 						if (decoded.type === "session_created" || decoded.type === "session_deleted") backgroundMembershipInvalidationPending = true;
+						// Check results come in bursts of dozens per push.
+						checkResult = decoded.type === "pr_check_recorded";
 						if (decoded.type === "session_deleted" && typeof decoded.sessionId === "string" && decoded.sessionId) {
 							clearLiveChatDeltas(queryClient, decoded.sessionId);
 						}
@@ -727,7 +752,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				}
 				if (!conversationOnly && !modelCatalogOnly && !reviewSurfaceOnly) {
 					// Older daemons send only the session ID for both PR reports and usage updates.
-					if (idOnlySessionUpdate) queueIdOnlyWorkspaceRefresh();
+					if (idOnlySessionUpdate || checkResult) queueIdOnlyWorkspaceRefresh();
 					else workspaceInvalidationPending = true;
 					if (prSummarySessions.length === 0) allPRSummariesInvalidationPending = true;
 					for (const sessionId of prSummarySessions) pendingPRSummarySessions.add(sessionId);
@@ -865,6 +890,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						setEventsConnectionState("connected");
 						// Events emitted during the gap were lost; refetch once on (re)open.
 						refreshWorkspaces();
+						void queryClient.invalidateQueries({ queryKey: ["bots", "last-message", "local"] });
 					};
 					source.onerror = () => {
 						if (disposed || source !== connectedSource) return;
@@ -978,6 +1004,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				pendingInterfaceTransitionSessions.clear();
 				pendingModelCatalogScopes.clear();
 				refreshes.clear();
+				for (const entry of botPreviewRefreshes.values()) if (entry.timer !== undefined) clearTimeout(entry.timer);
+				botPreviewRefreshes.clear();
 				if (retryTimer) clearTimeout(retryTimer);
 				clearInterval(stallWatch);
 				removeDaemonListener();

@@ -2,12 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { assistantMessageTimes, latestBotMessagePreview, shownChatMessages, type BotMessagePreview } from "../lib/bot-message-preview";
 import { CLOUD_CHAT_NEWEST } from "../lib/cloud-chat-history";
 import { CLOUD_PREVIEW_EVENT_TYPES, CLOUD_PROMPT_EVENT_TYPES, cloudPreviewMessages, missesPrompts } from "../lib/cloud-message-preview";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
 import { toSnapshot } from "./useConversation";
 import { useOrchestratorMode } from "./useOrchestratorMode";
 
-const BOT_LAST_MESSAGE_REFETCH_MS = 10_000;
+export const BOT_LAST_MESSAGE_REFETCH_MS = 10_000;
 /** Enough of the chat's tail that hidden reports rarely push every shown message out. */
 const BOT_LAST_MESSAGE_TAIL = 20;
 /** How far back, in messages, a tail of only hidden wakes looks for the last reply the chat shows. */
@@ -97,6 +98,7 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 			return daemonLastMessage(homeSessionId as string, hostId, localV2, signal);
 		},
 		enabled: Boolean(homeSessionId),
-		refetchInterval: homeSessionId ? BOT_LAST_MESSAGE_REFETCH_MS : false,
+		// This daemon's events refresh it when its chat changes (event-transport).
+		refetchInterval: () => !homeSessionId || (!cloudOrgId && !hostId && getEventsConnectionState() === "connected") ? false : BOT_LAST_MESSAGE_REFETCH_MS,
 	});
 }
