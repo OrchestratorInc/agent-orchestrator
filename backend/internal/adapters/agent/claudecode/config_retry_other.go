@@ -2,6 +2,8 @@
 
 package claudecode
 
-func retryClaudeConfigIO(op func() error) error {
-	return op()
-}
+type claudeConfigRetry struct{}
+
+func newClaudeConfigRetry() *claudeConfigRetry { return &claudeConfigRetry{} }
+
+func (*claudeConfigRetry) again(error) bool { return false }
