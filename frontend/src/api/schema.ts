@@ -10375,6 +10375,7 @@ export interface components {
             branch?: string;
             branchNaming?: boolean;
             branchState?: components["schemas"]["SessionBranchState"];
+            browserTemporary?: boolean;
             chatProviderPreserved: boolean;
             cloudOrigin?: components["schemas"]["DomainCloudOrigin"];
             /** Format: date-time */
@@ -13145,6 +13146,7 @@ export interface components {
             autoReviewEnabled: boolean;
             branchNaming?: boolean;
             branchState?: components["schemas"]["SessionBranchState"];
+            browserTemporary?: boolean;
             chatProviderPreserved: boolean;
             cloudOrigin?: components["schemas"]["DomainCloudOrigin"];
             /** Format: date-time */
@@ -13674,6 +13676,7 @@ export interface components {
             archive?: components["schemas"]["DomainSessionTransferArchive"];
             artifacts?: components["schemas"]["ArtifactTotals"];
             branch: string;
+            browserTemporary?: boolean;
             bundle?: boolean;
             currentRepoKey?: string;
             displayName?: string;
@@ -14244,6 +14247,7 @@ export interface components {
             awaitResult?: boolean;
             baseBranch?: string;
             branch?: string;
+            browserTemporary?: boolean;
             clientRequestId?: string;
             displayName?: string;
             displayNameExplicit?: boolean;

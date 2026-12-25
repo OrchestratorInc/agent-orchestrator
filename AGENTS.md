@@ -47,7 +47,7 @@ Run the narrowest check first, then the full one for each area you touched. `npm
 | CI scripts | `node --test scripts/<name>.test.mjs` | Same |
 
 - The desktop typecheck and tests need `npm ci` in **both** `frontend/` and `packages/product-ui/`; the first compiles the second from source.
-- CI starts only the lanes your changed paths need (`scripts/ci-lanes.mjs`). Watch the `ci-ok` check. Draft PRs and PRs stacked on another branch run no lanes.
+- CI starts only the lanes your changed paths need (`scripts/ci-lanes.mjs`). Watch the `ci-ok` check. Draft PRs and PRs stacked on another branch run no lanes, so a green `ci-ok` there does not mean the code was tested.
 
 For desktop frontend screenshots, GIFs, and renderer visual verification, use the headless web path by default (`npm run web:capture` or `npm run web:preview` in `frontend/` — picks a free port, uses the Rosé Pine dark theme at a fixed viewport, strips `AO_*` env vars, and never touches `~/.ao`). `web:preview` reuses the server already running for this worktree. Stop previews only with `npm run web:preview -- --stop` (or `npm run web:capture -- --stop`), which stops only what this worktree recorded in `frontend/.web-preview/`; never `pkill` or `kill` them by name, since other worktrees run the same command. On Windows, where `--stop` cannot verify ownership, stop it with Ctrl+C in its terminal. Fall back to the full Electron app (`.agents/skills/ao-desktop-dev/SKILL.md`) only when a change needs real Electron, native OS behavior, or a live daemon/PTY (main/preload/IPC, macOS vibrancy or native chrome, `WebContentsView` browser composition, live terminals, mutating daemon/SQLite flows, OS pickers/editor handoff, auto-updater, Cloud OAuth, or native dictation). Never use the user's real `~/.ao` data.
 
@@ -134,6 +134,7 @@ The CLI's hand-mirrored DTOs are a deliberate manual boundary and are not genera
 ## PR hygiene
 
 - Follow `.agents/skills/pr-description/SKILL.md` for every PR description: verified change counts first, then the impact, then before-and-after evidence, with screenshots or recordings for UI changes.
+- Open PRs as drafts while you are still working on them. CI and AI review feedback on unfinished work mostly tells you things you already know, which clutters your context and spends shared runner time and review budget. Moving a PR to ready is your own call, with no need to ask: do it once you are satisfied the work is complete and outside feedback would tell you something new. If that feedback leads to major rework, the PR can go back to draft.
 - Before handing over a PR, run the CI jobs for the areas you touched locally, with the workflow's commands, pinned runtimes and complete suites, not only focused tests. Fix failures and rerun the affected suites, then check the remote results too. If a job cannot run locally (another OS, Docker, credentials), say exactly which one and verify it in CI; never label it locally passed. Never run publishing or a production deployment as a validation step.
 - Branch from `main` unless explicitly continuing an existing PR.
 - Keep one issue per PR. If asked for separate work, create a separate branch and PR.
