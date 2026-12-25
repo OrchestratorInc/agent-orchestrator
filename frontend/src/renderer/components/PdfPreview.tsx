@@ -7,6 +7,7 @@ import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy"
 import { registerPdfDocumentText } from "../lib/pdf-document-text";
 import { formatBytes } from "./ReadOnlyFileView";
 import { PanelMessage } from "./WorkspaceDiffView";
+import { Pressable } from "./ui/pressable";
 import { usePdfArtifactFind } from "../hooks/usePdfArtifactFind";
 
 type Pdfjs = typeof import("pdfjs-dist");
@@ -467,13 +468,12 @@ function PdfPage({ onNavigateToPage, pageNumber, pdf, pdfjs, root, scale, size }
 								target="_blank"
 							/>
 						) : (
-							<button
+							<Pressable
 								aria-label={t("files.pdf.page", { page: link.pageNumber })}
 								className="pointer-events-auto absolute block rounded-xs focus-visible:outline-2 focus-visible:outline-ring"
 								key={link.id}
 								onClick={() => onNavigateToPage(link.pageNumber)}
 								style={style}
-								type="button"
 							/>
 						);
 					})}
