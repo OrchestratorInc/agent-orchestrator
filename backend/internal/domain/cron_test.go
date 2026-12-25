@@ -51,4 +51,7 @@ func TestCronNextAcrossDSTChanges(t *testing.T) {
 	if got, want := schedule.Next(time.Date(2026, 10, 25, 0, 45, 0, 0, berlin)), time.Date(2026, 10, 25, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
 		t.Errorf("Europe/Berlin %q on the fall-back night = %s, want the first 02:00 (%s)", "0,30 2 * * *", got, want.In(berlin))
 	}
+	if got, want := schedule.Next(time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC).In(berlin)), time.Date(2026, 10, 26, 1, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("Europe/Berlin %q after the first 02:30 = %s, want the next day (%s), not the repeated hour", "0,30 2 * * *", got, want.In(berlin))
+	}
 }
