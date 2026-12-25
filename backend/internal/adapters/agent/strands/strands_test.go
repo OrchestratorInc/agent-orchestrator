@@ -377,7 +377,8 @@ func TestRuntimeLaunchEnvPreloadsNodeHookWorkaround(t *testing.T) {
 	}
 	env := map[string]string{"NODE_OPTIONS": "--max-old-space-size=4096"}
 	p.AugmentRuntimeLaunchEnv(env, cfg.DataDir, "ao-1", "launch-1")
-	want := `--import "` + (&url.URL{Scheme: "file", Path: filepath.ToSlash(nodePreloadPath(cfg.DataDir))}).String() + `"`
+	preloadURLPath := "/" + strings.TrimPrefix(filepath.ToSlash(nodePreloadPath(cfg.DataDir)), "/")
+	want := `--import "` + (&url.URL{Scheme: "file", Path: preloadURLPath}).String() + `"`
 	if !strings.HasPrefix(env["NODE_OPTIONS"], want) || !strings.HasSuffix(env["NODE_OPTIONS"], "--max-old-space-size=4096") {
 		t.Fatalf("NODE_OPTIONS = %q", env["NODE_OPTIONS"])
 	}
