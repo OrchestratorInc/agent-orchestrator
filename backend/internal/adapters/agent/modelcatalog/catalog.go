@@ -1078,7 +1078,7 @@ func modelDiscoveryError(runCtx context.Context, agentID string, commandErr erro
 		return modelDiscoveryPipeError{agentID: agentID, cause: diagnostic}
 	}
 	if agentID == "cursor" && cursorRejectedCredential(output) {
-		return errors.Errorf("%w: %w", diagnostic, ports.ErrAgentModelDiscoveryCredentialRejected)
+		return errors.Errorf("%s model discovery: %w: %s", agentID, ports.ErrAgentModelDiscoveryCredentialRejected, discoveryErrorDetail(output))
 	}
 	return diagnostic
 }
