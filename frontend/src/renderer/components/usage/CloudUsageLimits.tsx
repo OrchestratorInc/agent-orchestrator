@@ -9,6 +9,7 @@ import { formatResetTime, limitWindowPace, usedPercent } from "../../lib/usage-l
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
+import { EmptyState } from "../EmptyState";
 import { formatPlanName } from "../settings/AgentAccountsSection";
 import { LimitWindowBar, LimitWindowPace } from "./UsageLimits";
 
@@ -55,10 +56,7 @@ export function CloudUsageLimits({ accounts, limits, now, className }: {
 	// Only subscription logins have plan limits: API keys don't.
 	if (groups.length === 0) {
 		return (
-			<div className={cn("flex flex-col items-center gap-1 py-16 text-center", className)} data-usage-cloud-limits="">
-				<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.empty.title")}</p>
-				<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.empty.body")}</p>
-			</div>
+			<EmptyState className={cn("py-16", className)} data-usage-cloud-limits="" description={t("usage.cloudLimits.empty.body")} title={t("usage.cloudLimits.empty.title")} />
 		);
 	}
 
