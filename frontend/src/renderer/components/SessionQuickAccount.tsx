@@ -24,7 +24,7 @@ import { Pressable } from "./ui/pressable";
 import { cloudLimitWindows } from "./usage/CloudUsageLimits";
 
 type AccountOption = AccountChoice["options"][number];
-type LimitWindow = { id: string; label: string; usedPercent: number; resetsAt?: string | null };
+type LimitWindow = { id: string; label: string; usedPercent: number; resetsAt?: string | null; hasReset?: boolean };
 
 function mostUsed(windows: readonly LimitWindow[]) {
 	return windows.reduce<LimitWindow | undefined>((top, window) => (!top || window.usedPercent > top.usedPercent ? window : top), undefined);
@@ -74,7 +74,8 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 	const usageTitle = (limits: readonly LimitWindow[]) => limits.map((window) => {
 		const reset = resetText(window.resetsAt, i18n.language);
 		const used = t("settings.codexAccounts.percentUsed", { value: `${Math.round(window.usedPercent)}%` });
-		return reset ? `${window.label}: ${used} · ${t("settings.codexAccounts.capacityResets", { value: reset })}` : `${window.label}: ${used}`;
+		const note = reset ? t("settings.codexAccounts.capacityResets", { value: reset }) : window.hasReset ? t("usage.cloudLimits.resetSince") : null;
+		return note ? `${window.label}: ${used} · ${note}` : `${window.label}: ${used}`;
 	}).join("\n");
 	const windows = current ? windowsFor(current.id) : [];
 	const rowLabel = current ? current.name || current.label : t("quickDetails.accountUnavailable");
