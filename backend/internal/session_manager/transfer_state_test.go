@@ -117,9 +117,9 @@ func newMoveManager(t *testing.T) (*Manager, *moveStore, *moveWorkspace, *fakeRu
 	st.sessions["mer-1"] = pastStartupGate(domain.SessionRecord{
 		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
 		Activity: domain.Activity{State: domain.ActivityIdle},
-		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "ao/mer-1", RuntimeHandleID: "tmux-mer-1", RuntimeLaunchID: "launch-1"},
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "ao/mer-1", RuntimeHandleID: "pane-mer-1", RuntimeLaunchID: "launch-1"},
 	})
-	rt.aliveByHandle = map[string]bool{"tmux-mer-1": true}
+	rt.aliveByHandle = map[string]bool{"pane-mer-1": true}
 	return m, store, workspace, rt
 }
 
@@ -381,7 +381,7 @@ func TestReceivedSessionAcknowledgesOnlyAFinishedReceive(t *testing.T) {
 	add := func(id domain.SessionID, requestID string, committed bool) {
 		rec := store.sessions["mer-1"]
 		rec.ID, rec.ClientRequestID, rec.ClientRequestHash, rec.ClientRequestCommitted = id, requestID, transferRequestHash(transfer), committed
-		rec.Metadata.RuntimeHandleID = "tmux-" + string(id)
+		rec.Metadata.RuntimeHandleID = "pane-" + string(id)
 		store.sessions[id] = rec
 	}
 
@@ -395,7 +395,7 @@ func TestReceivedSessionAcknowledgesOnlyAFinishedReceive(t *testing.T) {
 	if err != nil || rec.ID != "" || requestID != "transfer-trfirst00-2" {
 		t.Fatalf("after a cut off receive = %q %q %v; want a new attempt", rec.ID, requestID, err)
 	}
-	if !store.sessions["mer-2"].IsTerminated || !slices.Contains(rt.destroyedIDs, "tmux-mer-2") {
+	if !store.sessions["mer-2"].IsTerminated || !slices.Contains(rt.destroyedIDs, "pane-mer-2") {
 		t.Fatalf("the unfinished session still runs: %+v", store.sessions["mer-2"])
 	}
 

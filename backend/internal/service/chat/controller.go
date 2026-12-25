@@ -2516,6 +2516,8 @@ func (c *Controller) dispatch(
 		} else if settleErr := c.store.SettleTurnByID(context.WithoutCancel(ctx), turnID,
 			domain.TurnStateFailed, "provider input could not be recorded: "+err.Error(), c.now()); settleErr != nil {
 			c.log.Error("failed to settle unrecorded provider input", "error", settleErr)
+		} else if strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) {
+			return domain.ConversationTurn{}, errors.Errorf("%w: record provider input: %w", ports.ErrChatReplyUndelivered, err)
 		}
 		return domain.ConversationTurn{}, errors.Errorf("record provider input: %w", err)
 	}
@@ -3629,19 +3631,51 @@ func (c *Controller) ResolveInput(
 		// keep it out of history.
 		persistCtx = context.WithoutCancel(ctx)
 	}
+	if err := c.recordInputResponse(persistCtx, requestID, response); err != nil {
+		return err
+	}
+	if deliveryErr != nil {
+		return errors.Errorf("resolve input %s: %w", requestID, deliveryErr)
+	}
+	return nil
+}
+
+func (c *Controller) recordInputResponse(ctx context.Context, requestID string, response ports.ChatInputResponse) error {
 	detail, _ := json.Marshal(map[string]any{
 		"action":  response.Action,
 		"content": response.Content,
 	})
 	if err := c.store.ResolveApproval(
-		persistCtx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+		ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
 		return errors.Errorf("record input %s: %w", requestID, err)
 	}
-	c.reportInteractionResolved(persistCtx, "chat.input.resolved", c.now())
-	if deliveryErr != nil {
-		return errors.Errorf("resolve input %s: %w", requestID, deliveryErr)
-	}
+	c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
 	return nil
+}
+
+func (c *Controller) finishInputSend(
+	ctx context.Context, requestID string, response ports.ChatInputResponse,
+	msg *ports.ChatInputAnswerMessage, turn domain.ConversationTurn, err error,
+) error {
+	if msg.FinishSend == nil {
+		return err
+	}
+	if err == nil && turn.ID == "" {
+		turn, _, err = sentMessageReceipt(ctx, c.store, c.conversation.ID, msg.UserMessage(requestID), true)
+	}
+	if err == nil {
+		switch {
+		case turn.State == domain.TurnStateCancelled:
+			err = ports.ErrChatReplyUndelivered
+		case turn.ID == "" || turn.State == domain.TurnStateFailed:
+			err = ports.ErrChatReplyUnconfirmed
+		}
+	}
+	if err == nil {
+		err = c.recordInputResponse(context.WithoutCancel(ctx), requestID, response)
+	}
+	msg.FinishSend(err)
+	return err
 }
 
 // ErrCompactionUnsupported reports a driver whose provider cannot summarize

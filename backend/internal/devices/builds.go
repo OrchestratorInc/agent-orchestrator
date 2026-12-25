@@ -196,7 +196,8 @@ func (s *Service) shareBuild(ctx context.Context, l Lease, req InstallRequest) (
 		return false, "the native code or Xcode changed since `ao device install` last looked for a saved build"
 	case !ours:
 		return false, "it was not built from this session's folder"
-	case !writtenSince(app, seen.at):
+	// Cut short, the walk would report an old app as just written.
+	case !writtenSince(context.WithoutCancel(ctx), app, seen.at):
 		return false, "it was built before `ao device install` first looked for a saved build"
 	}
 	abis, why := inspectBuild(l.Device.Platform, app)

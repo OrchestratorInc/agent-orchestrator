@@ -3,6 +3,7 @@ import { attentionZone as presentationAttentionZone } from "../lib/session-prese
 import {
 	AGENT_OPTIONS,
 	agentLabel,
+	otherOpenCode,
 	toKanbanColumn,
 	toSessionActivity,
 	toSessionStatus,
@@ -738,7 +739,7 @@ export function isScratchpadWorkspace(workspace: Pick<WorkspaceSummary, "kind" |
  * UI, a standalone agent and a project shared from another organization stay
  * as they are.
  */
-export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
+export function isProjectBotWorkspace(workspace: Pick<WorkspaceSummary, "identity" | "kind" | "standaloneAgent" | "shared" | "cloudOrchestratorMode">): boolean {
 	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent
 		&& (!workspace.shared || isGuestOrchestrator(workspace));
 }
@@ -794,7 +795,7 @@ export function orchestratorAgentSettingChanged(
 ): boolean {
 	const configured = workspace.orchestratorAgent;
 	if (!orchestrator?.roleAgent || !configured) return false;
-	return orchestrator.roleAgent !== configured && orchestrator.provider !== configured;
+	return orchestrator.roleAgent !== configured && orchestrator.provider !== configured && otherOpenCode(orchestrator.provider) !== configured;
 }
 
 export type OrchestratorHealth =

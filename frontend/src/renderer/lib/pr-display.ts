@@ -301,7 +301,7 @@ export function prStatusRows(pr: SessionPRSummary): PRStatusRow[] {
  * The detailed three-row presentation remains available for dense reports,
  * but cards should not repeat the same blocker under Merge and Review.
  * `noChecks` (see prHasNoChecks) stops a PR that nothing checks from
- * waiting on checks; the classic card leaves it unset.
+ * waiting on checks.
  */
 /**
  * The card's status: its rows, what decides the merge, and, beside the

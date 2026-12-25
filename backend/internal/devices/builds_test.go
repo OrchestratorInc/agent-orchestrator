@@ -285,6 +285,20 @@ func TestABuildThatIsNotSafeToShareStillInstalls(t *testing.T) {
 	}
 }
 
+func TestAnOldBuildIsNotSavedWhenTheInstallIsCancelled(t *testing.T) {
+	lab := newBuildLab(t, ports.DevicePlatformIOS)
+	lab.session("s-1", "app", ports.DevicePlatformIOS)
+	path := lab.app("s-1", "App.app", "old")
+	lab.now = lab.now.Add(time.Minute)
+	lab.wantNone("s-1", printA)
+	ctx, cancel := context.WithCancel(context.Background())
+	lab.p.onInstall = func(string) { cancel() }
+	out, err := lab.svc.Install(ctx, "s-1", "", InstallRequest{Path: path, Fingerprint: printA, Toolchain: "27C47"})
+	if out.Shared || len(lab.saved()) != 0 {
+		t.Fatalf("install = %+v, %v, want the old app not saved", out, err)
+	}
+}
+
 func TestARefusedBuildIsNotSavedLater(t *testing.T) {
 	for name, refused := range map[string]InstallRequest{
 		"native code changed": {Fingerprint: printB, Toolchain: "27C47"},

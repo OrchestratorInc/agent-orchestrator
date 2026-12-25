@@ -53,13 +53,7 @@ export type SpawnComposerProps = {
 	onSpawn: (prompt: string) => void;
 	busy: boolean;
 	disabled: boolean;
-	/** The send button's name: "Start task", or "Send" where the text goes to an orchestrator. */
-	sendLabel?: string;
-	/** Leaves out the controls row, for text that starts no agent of its own. */
-	hideSettings?: boolean;
 };
-
-const START_TASK = "Start task";
 
 /** The `/` list, and how tall the composer it stands over is. */
 export type SpawnSuggestionOverlay = { panel: ReactNode; composerHeight: number };
@@ -80,7 +74,7 @@ export const SpawnSuggestionHost = createContext<((overlay: SpawnSuggestionOverl
  */
 const NO_PICKERS: readonly EffortSliderSwitch[] = [];
 
-export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments, settings, onChoosePhoto, onChooseFile, onPasteImages, attachDisabled, voice, onLoadSkills, onSpawn, busy, disabled, pickers = NO_PICKERS, sendLabel = START_TASK, hideSettings = false }: SpawnComposerProps) {
+export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments, settings, onChoosePhoto, onChooseFile, onPasteImages, attachDisabled, voice, onLoadSkills, onSpawn, busy, disabled, pickers = NO_PICKERS }: SpawnComposerProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
@@ -151,15 +145,11 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 	const roundButton = primary === "send"
 		? <Pressable
 			accessibilityRole="button"
-			accessibilityLabel={busy ? (sendLabel === START_TASK ? "Starting task" : "Sending") : sendLabel}
+			accessibilityLabel={busy ? "Starting task" : "Start task"}
 			accessibilityState={{ disabled, busy }}
 			disabled={disabled}
 			android_ripple={sendFeedback.android_ripple}
-			onPress={() => {
-				// Where it goes is what the page showed at the press; the text, what the field settles on.
-				const { onSpawn: pressed } = latest.current;
-				settle(() => pressed(latest.current.prompt));
-			}}
+			onPress={() => settle(start)}
 			testID="spawn-submit"
 			style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, disabled && !busy && styles.inactive]}
 		>
@@ -227,7 +217,7 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 							initialText: latest.current.prompt,
 							placeholder,
 							fieldLabel: "Task prompt",
-							sendLabel,
+							sendLabel: "Start task",
 							onChange: changePrompt,
 							onSend: start,
 						});
@@ -236,7 +226,7 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 			</View>
 			{dictating ? null : <>
 				<View pointerEvents="box-none" style={styles.controlsRow}>
-					<View style={styles.settingsSlot}>{hideSettings ? null : settings}</View>
+					<View style={styles.settingsSlot}>{settings}</View>
 				</View>
 				<View style={[styles.corner, styles.cornerLeading]}>
 					<ChatAttachmentMenu disabled={busy || Boolean(attachDisabled)} canAttachFile onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />
@@ -296,7 +286,7 @@ function useSkillSuggestions({ prompt, onChangePrompt, onLoadSkills, enabled }: 
 	// stores (SpawnSuggestionHost) and so renders again, without end.
 	const changePrompt = useRef(onChangePrompt);
 	changePrompt.current = onChangePrompt;
-	const select = useCallback((value: string) => {
+	const select = useCallback(({ value }: { value: string }) => {
 		const { prompt: text, cursor: caret } = latest.current;
 		const trigger = findComposerSuggestion(text, caret);
 		if (trigger?.kind !== "skills") return;
