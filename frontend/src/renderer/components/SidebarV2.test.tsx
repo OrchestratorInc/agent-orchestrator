@@ -906,6 +906,32 @@ describe("Sessions and orchestrators", () => {
 		expect(rows()).toEqual(["proj-2", "proj-1", "proj-0"]);
 	});
 
+	it("drags an orchestrator with its workers and reorders pins among themselves", () => {
+		const orch = (id: string): WorkspaceSession => ({ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", status: "idle" });
+		const bot = (id: string, name: string, workers: WorkspaceSession[] = []): WorkspaceSummary => ({ ...botProject(name), id, path: `/tmp/${id}`, sessions: [orch(id), ...workers] });
+		const worker: WorkspaceSession = { ...session, id: "proj-b-1", workspaceId: "proj-b", title: "Build release", parentSessionId: "proj-b-orchestrator" };
+		useSidebarViewStore.setState({ orchestratorProjectIds: null, orchestratorSort: "recent", pinnedOrchestratorIds: ["proj-a", "proj-b"], expandedBots: new Map([["proj-b", true]]) });
+		renderSidebar({ workspaces: [bot("proj-a", "Alpha"), bot("proj-b", "Bravo", [worker]), bot("proj-c", "Charlie"), adhoc] });
+		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
+		const bravoWorkers = () => document.querySelector('[data-orchestrator-row="proj-b"]')?.closest("[data-orchestrator-group]")?.querySelector("[data-orchestrator-workers]");
+		expect(rows()).toEqual(["proj-a", "proj-b", "proj-c"]);
+
+		// The workers stay laid out in their orchestrator's group, which moves as one, instead of leaving blank space.
+		act(() => dragStarts.get("sidebar-orchestrators")?.({ active: { id: "proj-a" } }));
+		expect(bravoWorkers()).toBeInTheDocument();
+		expect(bravoWorkers()).not.toHaveClass("invisible");
+
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-a" }, over: { id: "proj-b" } }));
+		expect(rows()).toEqual(["proj-b", "proj-a", "proj-c"]);
+		expect(useSidebarViewStore.getState()).toMatchObject({ pinnedOrchestratorIds: ["proj-b", "proj-a"], orchestratorSort: "recent" });
+
+		// A drop across the pin boundary keeps both orders.
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-c" }, over: { id: "proj-b" } }));
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-a" }, over: { id: "proj-c" } }));
+		expect(rows()).toEqual(["proj-b", "proj-a", "proj-c"]);
+		expect(useSidebarViewStore.getState()).toMatchObject({ pinnedOrchestratorIds: ["proj-b", "proj-a"], orchestratorSort: "recent" });
+	});
+
 	it("pins orchestrators above the activity-ordered rest, newest pin first, from the row's ⋯ and context menus", async () => {
 		const user = userEvent.setup();
 		const orch = (id: string, at: string): WorkspaceSession => ({ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", status: "idle", updatedAt: at, lastInteractionAt: at, lastUserMessageAt: at });
@@ -929,10 +955,10 @@ describe("Sessions and orchestrators", () => {
 		await user.click(await screen.findByRole("menuitem", { name: "Pin to top" }));
 		expect(rows()).toEqual(["proj-b", "proj-c", "proj-a"]);
 
-		// Newer activity does not lift a row past the pins, and drags keep the pin order.
+		// Newer activity does not lift a row past the pins, and a drag across the pins changes nothing.
 		act(() => useSidebarViewStore.getState().touchOrchestrator("proj-a", Date.parse("2026-06-09T00:00:00Z")));
 		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-a" }, over: { id: "proj-b" } }));
-		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-c" }, over: { id: "proj-b" } }));
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-b" }, over: { id: "proj-a" } }));
 		expect(rows()).toEqual(["proj-b", "proj-c", "proj-a"]);
 		act(() => useSidebarViewStore.setState({ orchestratorSort: "name" }));
 		expect(rows()).toEqual(["proj-b", "proj-c", "proj-a"]);
