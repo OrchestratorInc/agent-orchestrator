@@ -252,9 +252,10 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       }
       const origin = originOf(input.url);
       const entry = entries.get(input.viewId);
-      if (!origin || !entry) return undefined;
+      const active = entry?.tabs.get(entry.activeTabId);
+      if (!origin || !entry || !active) return undefined;
       const tabSession = (
-        activeEntry(entry).view.webContents as unknown as WebContents
+        active.view.webContents as unknown as WebContents
       ).session;
       let cache = historyFaviconCache.get(tabSession);
       if (!cache) {

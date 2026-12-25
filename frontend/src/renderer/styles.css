@@ -5581,10 +5581,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-radius: var(--radius-full);
 	background: color-mix(in srgb, var(--color-text-muted) 40%, transparent);
 	opacity: 0.28;
-	transition:
-		width var(--duration-moderate) var(--ease-out),
-		background-color var(--duration-fast) var(--ease-out),
-		opacity var(--duration-fast) var(--ease-out);
 }
 
 .chat-scroll-marker-hit {
@@ -5639,10 +5635,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.chat-scroll-marker {
-		transition: none;
-	}
-
 	.chat-human-message-enter {
 		animation: none;
 	}

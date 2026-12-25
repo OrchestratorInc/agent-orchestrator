@@ -56,6 +56,7 @@ type spawnRequest struct {
 	ProjectID           string `json:"projectId,omitempty"`
 	IssueID             string `json:"issueId,omitempty"`
 	ParentSessionID     string `json:"parentSessionId,omitempty"`
+	SenderSessionID     string `json:"senderSessionId,omitempty"`
 	TrackerProvider     string `json:"trackerProvider,omitempty"`
 	Kind                string `json:"kind,omitempty"`
 	Mode                string `json:"mode,omitempty"`
@@ -112,6 +113,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			if opts.review && opts.claimPR == "" {
 				return usageError{fmt.Errorf("--review requires --claim-pr")}
+			}
+			if opts.review && ctx.host != "" {
+				return usageError{fmt.Errorf("--host doesn't take --review")}
 			}
 			name := strings.TrimSpace(opts.name)
 			if name == "" {
@@ -185,7 +189,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				}
 			}
 
-			if !opts.skipAgentCheck && opts.harness != "" {
+			if !opts.skipAgentCheck && !ctx.dryRun && opts.harness != "" {
 				if err := ctx.preflightSpawnAgentAuth(cmd.Context(), cmd, opts.harness); err != nil {
 					return err
 				}
@@ -204,6 +208,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				ProjectID:           opts.project,
 				IssueID:             opts.issue,
 				ParentSessionID:     strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
+				SenderSessionID:     ctx.fromSession,
 				TrackerProvider:     opts.trackerProvider,
 				Kind:                opts.kind,
 				Harness:             opts.harness,
@@ -220,6 +225,10 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				DisplayNameExplicit: true,
 				BrowserTemporary:    opts.temporaryBrowser,
 				Async:               !opts.standalone,
+			}
+			// A session id names a session on this machine only.
+			if ctx.host != "" {
+				req.SenderSessionID = ""
 			}
 			var res spawnResult
 			if err := ctx.postSetupJSON(cmd.Context(), "sessions", req, &res); err != nil {
@@ -386,6 +395,9 @@ func (c *commandContext) resolveSpawnProject(ctx context.Context, explicit strin
 			return projectDetails{}, err
 		}
 		return project, nil
+	}
+	if c.host != "" {
+		return projectDetails{}, usageError{fmt.Errorf("--host needs --project: this folder names no project on that machine")}
 	}
 	project, ok, err := c.resolveProjectFromCWD(ctx)
 	if err != nil {
