@@ -1507,9 +1507,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					requestNewTask(routeParams.projectId ?? STANDALONE_WORKSPACE_ID, routeParams.hostId);
 					return;
 				}
-				const targetProject = isNewChatRoute
-					? newChatProject
-					: scopedProjectId ?? (routeParams.sessionId ? undefined : lastProjectId(workspaces));
+				let targetProject = isNewChatRoute ? newChatProject : scopedProjectId;
+				if (!isNewChatRoute && !targetProject) {
+					targetProject = routeParams.sessionId
+						? queryClient.getQueryData<WorkspaceSession>(["session", routeParams.sessionId])?.workspaceId
+						: lastProjectId(workspaces);
+				}
 				openNewTask({
 					projectId: targetProject ?? STANDALONE_WORKSPACE_ID,
 					isNewChatRoute,

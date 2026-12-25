@@ -1417,17 +1417,23 @@ describe("shell new-session shortcut subscription", () => {
 		});
 	});
 
-	it("keeps Cmd+N in Scratchpad before the standalone session appears in the workspace list", async () => {
+	it.each([
+		{ sessionId: "standalone-1", project: undefined },
+		{ sessionId: "automation-worker", project: "proj-2" },
+	])("uses the session's own scope for Cmd+N before $sessionId appears in the workspace list", async ({ sessionId, project }) => {
 		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
-		shellMocks.state.routeParams = { sessionId: "standalone-1" };
-		shellMocks.state.matchRouteTarget = "/sessions/standalone-1";
+		shellMocks.state.routeParams = { sessionId };
+		shellMocks.state.matchRouteTarget = `/sessions/${sessionId}`;
 		await renderShell();
+		shellMocks.queryClient.getQueryData.mockImplementation((key: readonly unknown[]) =>
+			key[0] === "session" && key[1] === sessionId ? (project ? { id: sessionId, workspaceId: project } : undefined) : workspaces,
+		);
 
 		emitShortcut();
 
 		expect(shellMocks.navigate).toHaveBeenCalledWith({
 			to: "/new",
-			search: { project: undefined, host: undefined, report: undefined },
+			search: { project, host: undefined, report: undefined },
 			replace: false,
 		});
 	});
