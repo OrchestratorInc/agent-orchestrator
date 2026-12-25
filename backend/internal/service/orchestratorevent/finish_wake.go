@@ -258,7 +258,7 @@ func (o *Outcomes) decide(ctx context.Context, w *openWake, answered bool, reply
 			return "", "", false, err
 		}
 	}
-	if wait, err = o.remind(ctx, w, owed, sessions, turnEnd, now); wait || err != nil {
+	if wait, err = o.remind(ctx, w, sessions, turnEnd, now); wait || err != nil {
 		return "", "", wait, err
 	}
 	if line != "" {
@@ -278,7 +278,7 @@ func notice(w *openWake, owed bool) string {
 
 // remind asks the orchestrator once to finish a wake it left undecided. It reports whether the wake stays open, for the
 // reminder's turn or until the orchestrator is free to take it.
-func (o *Outcomes) remind(ctx context.Context, w *openWake, owed bool, sessions map[domain.SessionID]domain.SessionRecord, turnEnd bool, now time.Time) (bool, error) {
+func (o *Outcomes) remind(ctx context.Context, w *openWake, sessions map[domain.SessionID]domain.SessionRecord, turnEnd bool, now time.Time) (bool, error) {
 	rec, ok := sessions[w.SessionID]
 	if o.d.Remind == nil || w.Reminded || !ok || rec.IsTerminated || rec.Activity.State == domain.ActivityExited || now.Sub(w.StartedAt) >= WakeAbandonAfter {
 		return false, nil
