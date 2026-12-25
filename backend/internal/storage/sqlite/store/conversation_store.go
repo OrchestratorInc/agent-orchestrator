@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"time"
 
@@ -3434,6 +3435,58 @@ func (s *Store) CompleteQueuedTurnPromotion(
 	})
 }
 
+// SteerHold reports whether the user's message still waits for a turn to take it, and the tools the turn is
+// waiting on.
+func (s *Store) SteerHold(ctx context.Context, conversationID, turnID string) (waiting bool, tools []string, err error) {
+	steers, err := s.qr.SelectTurnUntakenUserSteers(ctx, gen.SelectTurnUntakenUserSteersParams{
+		ConversationID: conversationID, TurnID: nullableString(turnID),
+	})
+	if err != nil {
+		return false, nil, errors.Errorf("read untaken steers of turn %s: %w", turnID, err)
+	}
+	if len(steers) == 0 {
+		return false, nil, nil
+	}
+	tools, err = s.qr.SelectTurnRunningTools(ctx, nullableString(turnID))
+	if err != nil {
+		return false, nil, errors.Errorf("read running tools of turn %s: %w", turnID, err)
+	}
+	return true, tools, nil
+}
+
+// ReturnUntakenSteers queues again the user's messages that a stopped turn never took. The message and its
+// steer row change together, so a snapshot never shows both or neither.
+func (s *Store) ReturnUntakenSteers(ctx context.Context, conversationID, turnID string, now time.Time) (int, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	returned := 0
+	err := s.inTx(ctx, "return untaken steers", func(q *gen.Queries) error {
+		steers, err := q.SelectTurnUntakenUserSteers(ctx, gen.SelectTurnUntakenUserSteersParams{
+			ConversationID: conversationID, TurnID: nullableString(turnID),
+		})
+		if err != nil {
+			return errors.Errorf("read untaken steers of turn %s: %w", turnID, err)
+		}
+		for _, steer := range steers {
+			rows, err := q.RequeuePromotedConversationTurn(ctx, gen.RequeuePromotedConversationTurnParams{
+				ID: steer.SourceTurnID, ConversationID: conversationID, TurnID: nullableString(turnID),
+			})
+			if err != nil {
+				return errors.Errorf("queue turn %s again: %w", steer.SourceTurnID, err)
+			}
+			if rows == 0 {
+				continue
+			}
+			if err := q.MarkConversationSteerReturned(ctx, gen.MarkConversationSteerReturnedParams{ID: steer.ID, UpdatedAt: now}); err != nil {
+				return errors.Errorf("mark steer %s returned: %w", steer.ID, err)
+			}
+			returned++
+		}
+		return nil
+	})
+	return returned, err
+}
+
 // CancelQueuedTurns stops work through the cutoff, preserving a switch away from a named harness.
 //
 // They settle as interrupted rather than failed: nothing went wrong, the user
@@ -5737,7 +5790,7 @@ func (s *Store) RetryPrompt(ctx context.Context, conversationID, turnID string) 
 	return s.turnPrompt(ctx, conversationID, turnID, domain.TurnStateFailed)
 }
 
-// RunningTurnPrompt is RetryPrompt for a turn still running.
+// RunningTurnPrompt is RetryPrompt for a turn still running, without the user's messages it has not taken.
 func (s *Store) RunningTurnPrompt(ctx context.Context, conversationID, turnID string) (domain.RetryPrompt, error) {
 	return s.turnPrompt(ctx, conversationID, turnID, domain.TurnStateRunning)
 }
@@ -5781,6 +5834,18 @@ func (s *Store) turnPrompt(ctx context.Context, conversationID, turnID string, s
 	}
 	steers := make([]steerRetryInput, 0, len(activityDetails))
 	steeredSourceIDs := make(map[string]bool)
+	returning := make(map[string]bool)
+	if state == domain.TurnStateRunning {
+		untaken, err := s.qr.SelectTurnUntakenUserSteers(ctx, gen.SelectTurnUntakenUserSteersParams{
+			ConversationID: conversationID, TurnID: nullableString(turnID),
+		})
+		if err != nil {
+			return domain.RetryPrompt{}, errors.Errorf("read untaken steers of turn %s: %w", turnID, err)
+		}
+		for _, steer := range untaken {
+			returning[steer.SourceTurnID] = true
+		}
+	}
 	initialText := prompt.Text
 	initialWasRendered := prompt.ProviderInputText != ""
 	if initialWasRendered {
@@ -5800,6 +5865,9 @@ func (s *Store) turnPrompt(ctx context.Context, conversationID, turnID string, s
 		if steer.ProviderInputCaptured {
 			for _, id := range steer.ProviderInputSourceTurnIDs {
 				steeredSourceIDs[id] = true
+			}
+			if slices.ContainsFunc(steer.ProviderInputSourceTurnIDs, func(id string) bool { return returning[id] }) {
+				continue
 			}
 		}
 		steers = append(steers, steer)

@@ -2800,6 +2800,48 @@ WHERE turn_id = sqlc.arg(turn_id)
        OR (json_extract(detail_json, '$.origin') = 'human'
            AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''));
 
+-- The tools a turn is waiting on now, leaving out work it put in the background.
+-- Claude Code keeps a call pending for its first 30 seconds.
+-- name: SelectTurnRunningTools :many
+SELECT id FROM conversation_activities
+WHERE turn_id = sqlc.arg(turn_id)
+  AND status IN ('pending', 'running')
+  AND kind IN ('command', 'file_change', 'mcp_tool')
+  AND CASE WHEN json_valid(detail_json) THEN COALESCE(json_extract(detail_json, '$.background'), 0) ELSE 0 END = 0;
+
+-- The user's messages that joined a turn the agent has said nothing in since.
+-- name: SelectTurnUntakenUserSteers :many
+SELECT steer.id, CAST(json_extract(steer.detail_json, '$.sourceTurnId') AS TEXT) AS source_turn_id
+FROM conversation_activities AS steer
+WHERE steer.conversation_id = sqlc.arg(conversation_id)
+  AND steer.turn_id = sqlc.arg(turn_id)
+  AND steer.kind = 'system'
+  AND json_extract(steer.detail_json, '$.event') = 'steer'
+  AND COALESCE(json_extract(steer.detail_json, '$.sourceTurnId'), '') <> ''
+  AND (json_extract(steer.detail_json, '$.authoredByUser') = 1
+       OR (json_extract(steer.detail_json, '$.origin') = 'human'
+           AND COALESCE(json_extract(steer.detail_json, '$.senderSessionId'), '') = ''))
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_messages AS said
+      WHERE said.turn_id = steer.turn_id AND said.role = 'assistant' AND said.text <> ''
+        AND said.sequence > steer.sequence)
+ORDER BY steer.sequence;
+
+-- name: RequeuePromotedConversationTurn :execrows
+UPDATE conversation_turns
+SET state = 'queued', completed_at = NULL, promoted_to_turn_id = NULL
+WHERE id = sqlc.arg(id)
+  AND conversation_id = sqlc.arg(conversation_id)
+  AND state = 'completed'
+  AND promoted_to_turn_id = sqlc.arg(turn_id);
+
+-- name: MarkConversationSteerReturned :exec
+UPDATE conversation_activities
+SET detail_json = json_set(detail_json, '$.event', 'steer_returned'),
+    revision = revision + 1,
+    updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id);
+
 -- name: SelectTurnAssistantTextsAfter :many
 SELECT text FROM conversation_messages
 WHERE turn_id = sqlc.arg(turn_id) AND role = 'assistant' AND text != '' AND sequence > sqlc.arg(after_sequence)

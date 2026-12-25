@@ -147,6 +147,8 @@ type Store interface {
 	RunningTurnPrompt(ctx context.Context, conversationID, turnID string) (domain.RetryPrompt, error)
 	// UserSteeredTurn reports whether the user's own message joined the turn while it ran.
 	UserSteeredTurn(ctx context.Context, turnID string) (bool, error)
+	SteerHold(ctx context.Context, conversationID, turnID string) (waiting bool, tools []string, err error)
+	ReturnUntakenSteers(ctx context.Context, conversationID, turnID string, now time.Time) (int, error)
 	RetryTurnIDForSource(ctx context.Context, conversationID, sourceTurnID string) (string, bool, error)
 
 	TurnByID(ctx context.Context, turnID string) (domain.ConversationTurn, error)
@@ -300,6 +302,8 @@ type Controller struct {
 	bgWG             sync.WaitGroup
 	// userFirst reports a V2 orchestrator, whose user's messages never wait behind background turns.
 	userFirst func(context.Context) bool
+	// userHold is how long one tool call may keep the user's message from the agent before its turn is stopped.
+	userHold time.Duration
 
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
@@ -5309,7 +5313,8 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			(stoppedByDaemon && settledTurnState(event) == domain.TurnStateInterrupted) ||
 			errors.Is(event.Err, ports.ErrChatPromptStalled)
 		if !releaseQueue && !reauthRequired && c.userWaits(ctx) {
-			if _, background := c.backgroundTurn(ctx, event.ProviderTurnID); background {
+			_, background := c.backgroundTurn(ctx, event.ProviderTurnID)
+			if background || stoppedByDaemon {
 				releaseQueue = releaseHeldQueue(ctx, c.store, c.conversation.ID) == nil
 			}
 		}

@@ -347,8 +347,12 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 		// may already have accepted the steer. The durable safety transition must
 		// survive that cancellation or the source remains visibly queued forever.
 		settleCtx := context.WithoutCancel(ctx)
+		reason := ErrPromotionUncertain.Error()
+		if c.putsUserFirst(settleCtx) {
+			reason = undeliveredReason
+		}
 		if settleErr := c.store.SettleTurnByID(
-			settleCtx, turnID, domain.TurnStateFailed, ErrPromotionUncertain.Error(), c.now()); settleErr != nil {
+			settleCtx, turnID, domain.TurnStateFailed, reason, c.now()); settleErr != nil {
 			c.log.Error("failed to settle uncertain queued turn promotion",
 				"turn", turnID, "cause", cause, "error", settleErr)
 		}

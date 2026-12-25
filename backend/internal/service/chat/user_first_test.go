@@ -193,6 +193,93 @@ func TestUserMessageTooLateForTheWakeRunsNextOnItsOwn(t *testing.T) {
 	}
 }
 
+func (r *userFirstRig) tool(status domain.ActivityStatus) {
+	kind := ports.ChatEventActivityStarted
+	if status == domain.ActivityStatusCompleted {
+		kind = ports.ChatEventActivityCompleted
+	}
+	r.provider.emit(ports.ChatEvent{
+		Kind: kind, ProviderTurnID: providerTurn(1), ProviderItemID: "tool-1",
+		ActivityKind: domain.ActivityKindCommand, ActivityStatus: status, Summary: "go test ./...",
+	})
+}
+
+func (r *userFirstRig) awaitTool(t *testing.T, status domain.ActivityStatus) {
+	t.Helper()
+	r.tool(status)
+	r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return slices.ContainsFunc(s.Activities, func(a domain.ConversationActivity) bool {
+			return a.Kind == domain.ActivityKindCommand && a.Status == status
+		})
+	})
+}
+
+func (r *userFirstRig) hold(t *testing.T, limit time.Duration) {
+	t.Helper()
+	controller, err := r.svc.Controller(testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller.SetUserHold(limit)
+}
+
+func TestALongToolCallDoesNotKeepTheUsersMessageFromTheAgent(t *testing.T) {
+	for endsAs, tool := range map[domain.TurnState]domain.ActivityStatus{
+		domain.TurnStateInterrupted: domain.ActivityStatusPending,
+		domain.TurnStateFailed:      domain.ActivityStatusRunning,
+	} {
+		t.Run(string(endsAs), func(t *testing.T) {
+			r := newUserFirstRig(t, true)
+			r.endsAs = endsAs
+			r.hold(t, 50*time.Millisecond)
+			r.awaitTool(t, tool)
+
+			r.send(t, questionText, domain.MessageOriginHuman)
+
+			if sent := r.awaitSent(t, 2); sent[1] != questionText || !slices.Equal(r.interrupts(), []string{providerTurn(1)}) {
+				t.Fatalf("provider got %q with interrupts %v, want the wake stopped and the user's message next", sent, r.interrupts())
+			}
+			snapshot := r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Turns) > 0 })
+			if slices.ContainsFunc(snapshot.Activities, func(a domain.ConversationActivity) bool { return strings.Contains(string(a.Detail), `"event":"steer"`) }) {
+				t.Fatal("the message still shows as joined to the stopped wake, so the user would see it twice")
+			}
+			r.started(t, 2)
+			r.end(t, 2, domain.TurnStateCompleted)
+			sent := r.awaitSent(t, 3)
+			if !strings.Contains(sent[2], wakeText) || !strings.Contains(sent[2], reportText) || strings.Contains(sent[2], questionText) {
+				t.Fatalf("last turn = %q, want the stopped wake and the report without the user's message", sent[2])
+			}
+		})
+	}
+}
+
+func TestAnAgentThatCanTakeTheUsersMessageIsNotStopped(t *testing.T) {
+	for name, takes := range map[string]func(*testing.T, *userFirstRig){
+		"the tool call ends": func(t *testing.T, r *userFirstRig) { r.awaitTool(t, domain.ActivityStatusCompleted) },
+		"the agent answers": func(t *testing.T, r *userFirstRig) {
+			r.provider.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: providerTurn(1), ProviderItemID: "answer", Delta: "All green."})
+			r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return slices.ContainsFunc(s.Messages, func(m domain.ConversationMessage) bool { return m.Text == "All green." })
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newUserFirstRig(t, true)
+			r.hold(t, time.Second)
+			r.awaitTool(t, domain.ActivityStatusRunning)
+			r.send(t, questionText, domain.MessageOriginHuman)
+
+			takes(t, r)
+			time.Sleep(1200 * time.Millisecond)
+			r.end(t, 1, domain.TurnStateCompleted)
+
+			if sent := r.awaitSent(t, 2); len(r.interrupts()) != 0 || sent[1] != reportText {
+				t.Fatalf("provider got %q with interrupts %v, want the wake to finish and only the report after it", sent, r.interrupts())
+			}
+		})
+	}
+}
+
 func TestUserMessageRunsAfterAWakeFails(t *testing.T) {
 	r := newUserFirstRig(t, true)
 	r.provider.failWith(ports.ErrChatNoSteerableTurn)

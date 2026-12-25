@@ -6032,7 +6032,9 @@ export function Timeline({
 	layoutKey.current = `${snapshot.latestSequence}:${groups.length}`;
 	const laidOutKey = useRef("");
 	const navigableGroups = useMemo(() => groups.filter(groupHasHumanPrompt), [groups]);
-	const lastHumanPromptIndex = useMemo(() => groups.findLastIndex(groupHasHumanPrompt), [groups]);
+	const lastHumanPromptIndex = useMemo(() => groups.findLastIndex((group) => groupHasHumanPrompt(group) || (hideWakeTurns && group.items.some(isHumanSteer))), [groups, hideWakeTurns]);
+	const lastPromptIndexRef = useRef(lastHumanPromptIndex);
+	lastPromptIndexRef.current = lastHumanPromptIndex;
 	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
 	const preview = useMemo(() => hoveredGroup && groupPreview(hoveredGroup), [hoveredGroup]);
 	const virtualized = groups.length > CHAT_VIRTUALIZE_THRESHOLD;
@@ -6622,7 +6624,7 @@ export function Timeline({
 			"[data-chat-scroll-anchor]",
 		);
 		const anchor = anchors && anchors.length > 0 ? anchors[anchors.length - 1] : null;
-		const lastPromptIndex = groupsRef.current.findLastIndex(groupHasHumanPrompt);
+		const lastPromptIndex = lastPromptIndexRef.current;
 		const virtualAnchor = virtualized && lastPromptIndex >= 0 ? virtualizer.measurementsCache[lastPromptIndex] : undefined;
 		// A just-appended turn is measured in steps: the virtualizer learns its real height
 		// before the DOM does, so for a moment the rendered content still carries the
@@ -6630,15 +6632,17 @@ export function Timeline({
 		// scrollTop to the shorter content, and the view jumps up and never comes back.
 		// Wait for the DOM to catch up; the resize that follows re-runs this.
 		if (virtualized && renderedVirtualHeight.current !== virtualizer.getTotalSize()) return;
-		// A bubbles chat adds a message under the last one, as a messaging app does; it
-		// does not lift the newest prompt to the top of the view with room under it.
+		// A bubbles chat adds a message under the last one, as a messaging app does; only a V2
+		// orchestrator's lifts the newest prompt to the top of the view with room under it.
 		const padHeight = pad.offsetHeight;
-		const nextHeight = !followsBubbles && (virtualAnchor || anchor)
+		const joinedId = hideWakeTurns ? groupsRef.current[lastPromptIndex]?.items.findLast(isHumanSteer)?.id : undefined;
+		const joined = joinedId ? scrollContent.current?.querySelector<HTMLElement>(`[data-chat-focus-id="${CSS.escape(joinedId)}"]`) : undefined;
+		const nextHeight = (!followsBubbles || hideWakeTurns) && (joined || virtualAnchor || anchor)
 			? promptSpacerHeight({
 					viewportHeight: node.clientHeight,
 					contentHeightWithoutSpacer: node.scrollHeight - padHeight,
 					anchorOffset:
-						virtualAnchor?.start ?? (anchor!.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop),
+						(joined ? undefined : virtualAnchor?.start) ?? ((joined ?? anchor)!.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop),
 					topInset: promptTopInset(node.clientHeight),
 				})
 			: 0;
@@ -6646,7 +6650,7 @@ export function Timeline({
 		if (Math.abs(padHeight - nextHeight) > 0.5 && pad.style.height !== nextStyle) {
 			pad.style.height = nextStyle;
 		}
-	}, [virtualized, virtualizer, followsBubbles]);
+	}, [virtualized, virtualizer, followsBubbles, hideWakeTurns]);
 
 	// Opening a chat lands at the end instantly. Long histories measure their rows
 	// over the first frames (and may arrive in more than one snapshot), so keep

@@ -5,12 +5,20 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
+
+const redelivered = "\n\n" + orchestratorv2.RedeliveredNote
+
+const undeliveredReason = "The agent may not have received this message. If it does not answer, send it again."
+
+// userHoldLimit is long enough for most commands to end, and short enough that the user is not left waiting.
+const userHoldLimit = 10 * time.Second
 
 // userFirstCheck reads the session once, since its kind never changes and the check runs whenever a turn settles.
 func (s *Service) userFirstCheck(ctx context.Context, cfg StartConfig) func(context.Context) bool {
@@ -77,6 +85,10 @@ func (c *Controller) sendUserFirstLocked(ctx context.Context, msg ports.ChatUser
 		switch {
 		case err == nil:
 			turn.State, turn.ProviderTurnID = domain.TurnStateRunning, promoted.ProviderTurnID
+			if background {
+				limit := c.userHold
+				c.bgWG.Go(func() { c.releaseHeldUser(c.bgCtx, lead, limit) })
+			}
 			return turn, promoted, nil
 		case errors.Is(err, ErrPromotionUncertain):
 			turn.State = domain.TurnStateFailed
@@ -114,7 +126,11 @@ func (c *Controller) nextTypedTurn(ctx context.Context) string {
 }
 
 func (c *Controller) userWaits(ctx context.Context) bool {
-	return c.putsUserFirst(ctx) && c.nextTypedTurn(ctx) != ""
+	if !c.putsUserFirst(ctx) {
+		return false
+	}
+	c.settleRedeliveries(ctx)
+	return c.nextTypedTurn(ctx) != ""
 }
 
 // preemptLocked queues the background turn's input again before stopping it, so a crash in between loses nothing.
@@ -127,7 +143,7 @@ func (c *Controller) preemptLocked(ctx context.Context, lead domain.TurnStart) {
 	turnID := c.newID()
 	if _, err := c.store.AppendRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.generation, domain.ConversationMessage{
 		ID:                  c.newID(),
-		Text:                cmp.Or(prompt.ProviderInputText, prompt.Text) + "\n\n" + orchestratorv2.RedeliveredNote,
+		Text:                strings.TrimSuffix(cmp.Or(prompt.ProviderInputText, prompt.Text), redelivered) + redelivered,
 		Origin:              lead.Origin,
 		SenderSessionID:     lead.SenderSessionID,
 		ClientMessageID:     retryClientMessagePrefix + turnID,
@@ -145,10 +161,62 @@ func (c *Controller) preemptLocked(ctx context.Context, lead domain.TurnStart) {
 	})
 }
 
-// dropFinishedRedeliveries cancels a queued redelivery whose turn completed before it could be stopped.
-func (c *Controller) dropFinishedRedeliveries(ctx context.Context, queue []domain.QueuedTurn) {
+// releaseHeldUser stops a background turn when the tool call it is on keeps the user's message from the agent
+// past limit. It gives up once that call ends, since the agent takes the message then.
+func (c *Controller) releaseHeldUser(ctx context.Context, lead domain.TurnStart, limit time.Duration) {
+	started := time.Now()
+	ticker := time.NewTicker(max(limit/20, time.Millisecond))
+	defer ticker.Stop()
+	var blocking []string
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		tools, held := c.heldBy(ctx, lead.TurnID, blocking)
+		if !held {
+			return
+		}
+		blocking = tools
+		if len(blocking) > 0 && time.Since(started) >= limit {
+			c.sendMu.Lock()
+			if _, held := c.heldBy(ctx, lead.TurnID, blocking); held {
+				c.log.Info("chat: stopping background work that holds the user's message", "session", c.sessionID, "turn", lead.TurnID)
+				c.preemptLocked(ctx, lead)
+			}
+			c.sendMu.Unlock()
+			return
+		}
+	}
+}
+
+// heldBy reports whether the turn still has not taken the user's message, given the tools seen blocking it.
+func (c *Controller) heldBy(ctx context.Context, turnID string, blocking []string) ([]string, bool) {
+	turn, err := c.store.TurnByID(ctx, turnID)
+	if err != nil || turn.State != domain.TurnStateRunning {
+		return nil, false
+	}
+	waiting, tools, err := c.store.SteerHold(ctx, c.conversation.ID, turnID)
+	if err != nil {
+		c.log.Warn("chat: read what holds the user's message", "session", c.sessionID, "turn", turnID, "error", err)
+	}
+	if err != nil || !waiting {
+		return nil, false
+	}
+	same := slices.ContainsFunc(tools, func(id string) bool { return slices.Contains(blocking, id) })
+	return tools, len(blocking) == 0 || same
+}
+
+// settleRedeliveries cancels a queued redelivery whose turn completed before it could be stopped, and queues the
+// user's messages a stopped turn never took.
+func (c *Controller) settleRedeliveries(ctx context.Context) {
+	queue, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
+	if err != nil {
+		return
+	}
 	for _, q := range queue {
-		if typedByUser(q) || !strings.HasPrefix(q.ClientMessageID, retryClientMessagePrefix) {
+		if typedByUser(q) || !strings.HasSuffix(q.Text, orchestratorv2.RedeliveredNote) {
 			continue
 		}
 		turn, err := c.store.TurnByID(ctx, q.TurnID)
@@ -156,7 +224,13 @@ func (c *Controller) dropFinishedRedeliveries(ctx context.Context, queue []domai
 			continue
 		}
 		source, err := c.store.TurnByID(ctx, turn.RetryOfTurnID)
-		if err != nil || source.State != domain.TurnStateCompleted {
+		if err != nil || !source.State.Terminal() {
+			continue
+		}
+		if source.State != domain.TurnStateCompleted {
+			if _, err := c.store.ReturnUntakenSteers(ctx, c.conversation.ID, source.ID, c.now()); err != nil {
+				c.log.Error("chat: queue the user's message again", "session", c.sessionID, "turn", source.ID, "error", err)
+			}
 			continue
 		}
 		if err := c.store.CancelQueuedTurnByID(ctx, c.conversation.ID, q.TurnID, c.now()); err != nil {
@@ -166,12 +240,9 @@ func (c *Controller) dropFinishedRedeliveries(ctx context.Context, queue []domai
 }
 
 func (c *Controller) orderUserFirst(ctx context.Context) {
+	c.settleRedeliveries(ctx)
 	queue, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
 	if err != nil {
-		return
-	}
-	c.dropFinishedRedeliveries(ctx, queue)
-	if queue, err = c.store.ListQueuedBatch(ctx, c.conversation.ID, 0); err != nil {
 		return
 	}
 	before := queuedBatchIDs(queue)

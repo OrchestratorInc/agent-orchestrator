@@ -1534,6 +1534,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	controller.onTurnFinished = s.notifyTurnFinished
 	if owner.Kind != domain.ConversationOwnerReview {
 		controller.userFirst = s.userFirstCheck(ctx, cfg)
+		controller.userHold = userHoldLimit
 	}
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
