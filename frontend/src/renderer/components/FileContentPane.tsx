@@ -384,7 +384,7 @@ export function FileContentPane({
 			if (isConflict) {
 				const refreshed = await query.refetch({ cancelRefetch: false }).catch(() => undefined);
 				const newer = refreshed?.isError ? undefined : refreshed?.data?.fileFingerprint;
-				if (newer && cloudConflict) {
+				if (newer && newer !== expectedFileFingerprint && cloudConflict) {
 					setConflict({ draftFingerprint: expectedFileFingerprint, newer });
 					const summary = t("files.overwriteChanged");
 					setSaveError(summary);
