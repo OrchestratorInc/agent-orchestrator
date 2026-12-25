@@ -216,12 +216,18 @@ describe("side delivery draft ownership", () => {
 		expect(JSON.parse(put.mock.calls.at(-1)![1].body.contentJson).text).toBe("again");
 	});
 
-	it("retains a rejected question separately from the next draft", async () => {
+	it.each([false, true])("retains a rejected question separately from the next draft (retry %s)", async (retry) => {
 		const hook = await beginSend("original");
 		act(() => hook.result.current.setQuestionDraft("side", "next"));
+		let sending = hook.sending;
+		if (retry) {
+			await act(async () => { reject(new Error("response lost")); await sending; });
+			act(() => { sending = hook.result.current.send("side", ""); });
+			await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+		}
 		await act(async () => {
 			accept({ error: {}, response: { status: 400 } });
-			await hook.sending;
+			await sending;
 		});
 		expect(JSON.parse(put.mock.calls.at(-1)![1].body.contentJson)).toMatchObject({ text: "next", failedQuestions: ["original"] });
 	});

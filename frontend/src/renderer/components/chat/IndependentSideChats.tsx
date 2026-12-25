@@ -328,9 +328,11 @@ export function SideComposer({
 						menuId="side-chat-completions"
 						activeIndex={Math.min(highlighted, suggestions.length - 1)}
 						onChange={(next) => {
-							if (submitted) setSubmitted(undefined);
-							typed.current.texts.push(next.text);
-							onChange(next.text);
+							if (next.text !== editorText) {
+								if (submitted) setSubmitted(undefined);
+								typed.current.texts.push(next.text);
+								onChange(next.text);
+							}
 							previousTriggerRef.current = next.trigger;
 							setTrigger(next.trigger);
 							onFileQuery?.(next.trigger?.kind === "file" ? next.trigger.query : undefined);
@@ -1838,11 +1840,12 @@ export function useIndependentSideChats(
 					if (retainedEcho && !retainedEcho.turnId) updateEcho({ delivery: failureKind === "rejected" ? "failed" : "uncertain" });
 					setSideError({ id: sideId, message, kind: "delivery" });
 					const current = draftsRef.current[sideId];
+					const failedText = receipt?.submitted.text ?? text;
 					if (current?.pendingDelivery?.clientMessageId === deliveryId) {
 						const next = { ...current, pendingDelivery: { ...current.pendingDelivery, failure: { kind: failureKind, message } } };
 						setDrafts(drafts => ({ ...drafts, [sideId]: next }));
-					} else if (failureKind === "rejected" && current?.followUp && text && !opening) {
-						const next = { ...current, followUp: undefined, failedQuestions: [...(current.failedQuestions ?? []), text] };
+					} else if (failureKind === "rejected" && current?.followUp && !opening) {
+						const next = { ...current, followUp: undefined, failedQuestions: failedText ? [...(current.failedQuestions ?? []), failedText] : current.failedQuestions };
 						setDrafts(drafts => ({ ...drafts, [sideId]: next }));
 					}
 					const settled = draftsRef.current[sideId];
