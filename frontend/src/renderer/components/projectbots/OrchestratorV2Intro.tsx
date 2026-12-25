@@ -137,7 +137,7 @@ function BotPagePreview() {
 						</div>
 					))}
 					<div className={cn(head, "mt-2.5")}>
-						<span className="flex-1">{t("shell.sessions")}</span>
+						<span className="flex-1">{t("inspector.workers")}</span>
 						<Plus className="size-icon-md text-muted-foreground" />
 						<Ellipsis className="size-icon-md text-muted-foreground" />
 					</div>
@@ -197,12 +197,20 @@ function BotPagePreview() {
 					</div>
 				</div>
 
-				{/* The bot's panel, as BotPanel draws it: its face and name, then routines, sessions and repos */}
+				{/* The bot's panel, as BotPanel draws it: its face and name, then sessions, routines and repos */}
 				<div className="absolute top-[50px] right-2 bottom-0 flex w-[325px] flex-col gap-6 rounded-t-lg bg-background px-3 pt-5">
 					<div className="flex flex-col items-center gap-2">
 						<BotMascot color={SAMPLE.look} size="lg" />
 						<span className="text-lg font-semibold text-foreground">{SAMPLE.name}</span>
 					</div>
+					<PanelSection title={t("bots.sessions.title")}>
+						<div className={cn(card, "flex h-10 items-center gap-2.5 px-3 text-sm text-foreground")}>
+							<span className="size-2 shrink-0 rounded-full bg-status-working" />
+							<span className="min-w-0 flex-1 truncate">{t("projectBots.intro.demo.session")}</span>
+							<span className="text-xs text-muted-foreground">{t("status.working")}</span>
+							<span className="text-xs text-muted-foreground">{t("inspector.workersTime.now")}</span>
+						</div>
+					</PanelSection>
 					<PanelSection title={t("projectBots.routines.title")}>
 						<div className={cn(card, "flex flex-col divide-y divide-border")}>
 							{ROUTINES.map((routine) => (
@@ -220,14 +228,6 @@ function BotPagePreview() {
 									</span>
 								</div>
 							))}
-						</div>
-					</PanelSection>
-					<PanelSection title={t("bots.sessions.title")}>
-						<div className={cn(card, "flex h-10 items-center gap-2.5 px-3 text-sm text-foreground")}>
-							<span className="size-2 shrink-0 rounded-full bg-status-working" />
-							<span className="min-w-0 flex-1 truncate">{t("projectBots.intro.demo.session")}</span>
-							<span className="text-xs text-muted-foreground">{t("status.working")}</span>
-							<span className="text-xs text-muted-foreground">{t("inspector.workersTime.now")}</span>
 						</div>
 					</PanelSection>
 					<PanelSection title={t("bots.repos.title")}>

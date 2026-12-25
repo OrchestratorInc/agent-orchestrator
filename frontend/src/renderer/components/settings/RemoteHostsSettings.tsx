@@ -29,6 +29,8 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const setEnabled = useUiStore((state) => state.setRemoteHosts);
 	const autoUpdate = useUiStore((state) => state.autoUpdateRemoteHosts);
 	const setAutoUpdate = useUiStore((state) => state.setAutoUpdateRemoteHosts);
+	const syncHarnessUpdates = useUiStore((state) => state.syncHarnessUpdates);
+	const setSyncHarnessUpdates = useUiStore((state) => state.setSyncHarnessUpdates);
 	const { status, signIn } = useCloudSession();
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
@@ -103,6 +105,13 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		setBusy(true);
 		setFormError("");
 		try {
+			const onlyRenamed = editing?.hostId && cloudBaseUrl && !password && nextUrl === editing.url && nextLabel !== editing.label;
+			if (onlyRenamed && await aoBridge.remotes.rename(editing.url, nextLabel)) {
+				await load();
+				resetForm();
+				requestRemoteHostsRefresh();
+				return;
+			}
 			// Old saved records have no identity, so re-pair them through add.
 			const health = editing?.hostId
 				? await aoBridge.remotes.update(editing.url, {
@@ -170,6 +179,11 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			{saved.length > 0 ? (
 				<SettingsRow label={t("remote.autoUpdateHosts")} description={t("remote.autoUpdateHostsDescription")}>
 					<Switch aria-label={t("remote.autoUpdateHosts")} checked={autoUpdate} onCheckedChange={setAutoUpdate} />
+				</SettingsRow>
+			) : null}
+			{saved.length > 0 ? (
+				<SettingsRow label={t("remote.syncHarnessUpdates")} description={t("remote.syncHarnessUpdatesDescription")}>
+					<Switch aria-label={t("remote.syncHarnessUpdates")} checked={syncHarnessUpdates} onCheckedChange={setSyncHarnessUpdates} />
 				</SettingsRow>
 			) : null}
 			{saved.map((host) => {

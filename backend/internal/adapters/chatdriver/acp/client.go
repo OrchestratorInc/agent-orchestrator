@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"net/url"
@@ -20,12 +21,11 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // AO deliberately advertises neither client-side filesystem nor terminal
@@ -68,7 +68,7 @@ func (c *conversation) RequestPermission(
 		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
 	}
 	c.mu.Lock()
-	policy, mode, noFileEdits, writableDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir
+	policy, mode, noFileEdits, writableDir, workDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir, c.workDir
 	params.ToolCall = mergePermissionToolCall(c.tools[string(params.ToolCall.ToolCallId)], params.ToolCall)
 	c.mu.Unlock()
 	if isQwenUserQuestion(params.ToolCall) {
@@ -76,47 +76,34 @@ func (c *conversation) RequestPermission(
 	}
 	skipAutoAllow := false
 	if noFileEdits {
-		switch {
-		case changesFiles(params.ToolCall.Kind):
-			if !editsOnlyInside(params.ToolCall, writableDir) {
-				return refuseFileEdit(params), nil
-			}
-			// An edit of the orchestrator's own artifacts follows the user's mode:
-			// any mode that accepts edits accepts it; otherwise the user is asked.
-			if acceptsEdits(mode) {
-				if allow, ok := allowOnceOption(params); ok {
-					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+		// AO decides for a V2 orchestrator and does not ask the user: what it leaves
+		// to workers is refused with the reason, and the rest runs.
+		if reason := c.blockedForOrchestrator(params.ToolCall, localshell.Policy{WorkDir: workDir, Artifacts: writableDir}); reason != "" {
+			if c.log != nil {
+				// Only the call's shape is logged: its input and a free-text title can carry credentials.
+				title := pointerValue(params.ToolCall.Title)
+				titleAttr := slog.Int("titleLength", len(title))
+				if toolTitle.MatchString(title) {
+					titleAttr = slog.String("title", title)
 				}
+				c.log.Info("orchestrator tool call blocked", "tool", pointerValue(params.ToolCall.Kind), "reason", reason,
+					titleAttr, "inputKeys", inputKeys(params.ToolCall.RawInput))
 			}
-		case pointerValue(params.ToolCall.Kind) == acpsdk.ToolKindExecute:
-			// A shell could write anywhere, so only commands that run ao, read, or
-			// write into the artifacts or a temp folder run; the rest are refused
-			// rather than put to the user.
-			command, ok := executeCommand(params.ToolCall.RawInput)
-			if !ok {
-				return refuseFileEdit(params), nil
-			}
-			if allowed, _ := orchestratorshell.Allowed(command, writableDir); !allowed {
-				return refuseFileEdit(params), nil
-			}
-			// The provider runs ask-first here, so an allowed command in auto
-			// mode (an agent without bypass) runs without asking the user.
-			if ports.NormalizePermissionMode(mode) == ports.PermissionModeAuto {
-				if allow, ok := allowOnceOption(params); ok {
-					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
-				}
-			}
-		case pointerValue(params.ToolCall.Kind) == "":
-			if editsOutside(params.ToolCall, writableDir) {
-				return refuseFileEdit(params), nil
-			}
-			if command, ok := executeCommand(params.ToolCall.RawInput); ok {
-				if allowed, _ := orchestratorshell.Allowed(command, writableDir); !allowed {
-					return refuseFileEdit(params), nil
-				}
-			}
-			skipAutoAllow = true
+			c.noteBlocked(params.ToolCall.ToolCallId, reason)
+			return refuseWithReason(params, reason), nil
 		}
+		kind := pointerValue(params.ToolCall.Kind)
+		// The provider runs ask-first here, so an allowed edit or command in a mode
+		// that accepts it runs without asking the user.
+		if (changesFiles(params.ToolCall.Kind) && acceptsEdits(mode)) ||
+			(kind == acpsdk.ToolKindExecute && ports.NormalizePermissionMode(mode) == ports.PermissionModeAuto) {
+			if allow, ok := allowOnceOption(params); ok {
+				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+			}
+		}
+		// A call that says nothing about itself could be an edit.
+		input, _ := params.ToolCall.RawInput.(map[string]any)
+		skipAutoAllow = kind == "" && len(input) == 0
 	}
 	if !skipAutoAllow && policy != nil {
 		if selected, handled := policy(mode, params); handled {
@@ -173,7 +160,13 @@ func executeCommand(raw any) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	switch command := input["command"].(type) {
+	var value any
+	for _, key := range []string{"command", "cmd", "CommandLine"} {
+		if value = input[key]; value != nil {
+			break
+		}
+	}
+	switch command := value.(type) {
 	case string:
 		return command, strings.TrimSpace(command) != ""
 	case []any:
@@ -228,15 +221,84 @@ func mergePermissionToolCall(stored *toolState, call acpsdk.ToolCallUpdate) acps
 	return call
 }
 
-// refuseFileEdit rejects an edit for a session that may not edit files: once
-// when the agent offers that, otherwise by cancelling the request.
-func refuseFileEdit(params acpsdk.RequestPermissionRequest) acpsdk.RequestPermissionResponse {
-	for _, option := range params.Options {
-		if option.Kind == acpsdk.PermissionOptionKindRejectOnce {
-			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(option.OptionId)}
+// aoMCPToolCall reports a call to one of AO's own ao MCP tools, which the ao
+// server gates itself. The agent sets the title, so it only excuses a call that
+// carries no command. Agents name them mcp(ao/<tool>), ao/<tool> or mcp__ao__<tool>;
+// agy calls them through call_mcp_tool with ServerName and ToolName.
+func aoMCPToolCall(call acpsdk.ToolCallUpdate) bool {
+	if input, ok := call.RawInput.(map[string]any); ok {
+		if server, named := input["ServerName"]; named {
+			tool, _ := input["ToolName"].(string)
+			return server == "ao" && aoMCPToolName.MatchString(tool)
 		}
 	}
-	return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}
+	if call.Title == nil {
+		return false
+	}
+	title := strings.TrimSpace(*call.Title)
+	if inner, ok := strings.CutPrefix(title, "mcp("); ok {
+		title, ok = strings.CutSuffix(inner, ")")
+		if !ok {
+			return false
+		}
+	}
+	tool, ok := strings.CutPrefix(title, "ao/")
+	if !ok {
+		tool, ok = strings.CutPrefix(title, "mcp__ao__")
+	}
+	return ok && aoMCPToolName.MatchString(tool)
+}
+
+var aoMCPToolName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+var toolTitle = regexp.MustCompile(`^(mcp\()?[A-Za-z0-9_-]{1,64}(/|__)[A-Za-z0-9_-]{1,64}\)?$`)
+
+func inputKeys(raw any) []string {
+	input, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	keys := make([]string, 0, len(input))
+	for key := range input {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	if len(keys) > 20 {
+		keys = keys[:20]
+	}
+	return keys
+}
+
+// denyReasonMeta carries why AO refused a call. The Claude adapter gives it to
+// the agent (patchClaudeDenyReason); others say the user refused.
+const denyReasonMeta = "orchestrator.inc/denyReason"
+
+// refuseWithReason rejects a call on AO's own behalf: once when the agent
+// offers that, otherwise by cancelling the request.
+func refuseWithReason(params acpsdk.RequestPermissionRequest, reason string) acpsdk.RequestPermissionResponse {
+	meta := map[string]any{denyReasonMeta: "Blocked by Orchestrator, not by the user: " + reason + "."}
+	for _, option := range params.Options {
+		if option.Kind == acpsdk.PermissionOptionKindRejectOnce {
+			return acpsdk.RequestPermissionResponse{Meta: meta, Outcome: acpsdk.NewRequestPermissionOutcomeSelected(option.OptionId)}
+		}
+	}
+	return acpsdk.RequestPermissionResponse{Meta: meta, Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}
+}
+
+// noteBlocked tells the user in the chat, since agents such as agy report AO's
+// refusal to the model as the user's own denial.
+func (c *conversation) noteBlocked(callID acpsdk.ToolCallId, reason string) {
+	c.mu.Lock()
+	turnID := c.activeTurn
+	c.mu.Unlock()
+	summary := "Blocked by Orchestrator, not by you: " + reason + "."
+	detail, _ := json.Marshal(map[string]string{"text": summary})
+	c.emit(ports.ChatEvent{
+		Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
+		ProviderItemID: c.providerItemID("blocked:" + string(callID)),
+		ActivityKind:   domain.ActivityKindSystem, ActivityStatus: domain.ActivityStatusCompleted,
+		Summary: summary, Detail: detail,
+	})
 }
 
 func acceptsEdits(mode ports.PermissionMode) bool {
@@ -258,6 +320,7 @@ func editTargetPaths(call acpsdk.ToolCallUpdate) []string {
 			"old_path", "oldPath", "new_path", "newPath",
 			"source_path", "sourcePath", "destination_path", "destinationPath",
 			"target_path", "targetPath", "source", "destination",
+			"TargetFile", "AbsolutePath", "FilePath", "Path", "SourcePath", "DestinationPath", "TargetPath",
 		}
 		switch pointerValue(call.Kind) {
 		case acpsdk.ToolKindMove:
@@ -278,29 +341,31 @@ func editTargetPaths(call acpsdk.ToolCallUpdate) []string {
 	return paths
 }
 
-// editsOnlyInside reports an edit whose every target is inside dir. The targets
-// are the call's locations and the paths in its input; an edit naming none is
-// not inside.
-func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
-	paths := editTargetPaths(call)
-	if len(paths) == 0 {
-		return false
-	}
-	for _, path := range paths {
-		if !sessionartifacts.Contains(dir, path) || orchestratorshell.GitConfigPath(path) {
-			return false
+// blockedForOrchestrator says why a V2 orchestrator may not make call, or "".
+// An edit or a command whose target cannot be read is blocked too.
+func (c *conversation) blockedForOrchestrator(call acpsdk.ToolCallUpdate, policy localshell.Policy) string {
+	edits, kind := changesFiles(call.Kind), pointerValue(call.Kind)
+	if edits || kind == "" {
+		paths := editTargetPaths(call)
+		if edits && len(paths) == 0 {
+			return "the edit doesn't say which file it changes"
+		}
+		for _, path := range paths {
+			if reason := policy.Edit(path); reason != "" {
+				return reason
+			}
 		}
 	}
-	return true
-}
-
-func editsOutside(call acpsdk.ToolCallUpdate, dir string) bool {
-	for _, path := range editTargetPaths(call) {
-		if !sessionartifacts.Contains(dir, path) || orchestratorshell.GitConfigPath(path) {
-			return true
+	if kind == acpsdk.ToolKindExecute || kind == "" {
+		command, ok := executeCommand(call.RawInput)
+		if ok {
+			return policy.Command(command, "")
+		}
+		if kind == acpsdk.ToolKindExecute && !aoMCPToolCall(call) {
+			return "the command could not be read"
 		}
 	}
-	return false
+	return ""
 }
 
 func allowOnceOption(params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
@@ -836,6 +901,9 @@ func (c *conversation) discardPermission(requestID string) {
 }
 
 func (c *conversation) SessionUpdate(_ context.Context, params acpsdk.SessionNotification) error {
+	if c.observeProbeConfigUpdate(params) {
+		return nil
+	}
 	// A subagent's own session is filed under its launch, never as the parent's.
 	if c.routeChildUpdate(params) {
 		return nil

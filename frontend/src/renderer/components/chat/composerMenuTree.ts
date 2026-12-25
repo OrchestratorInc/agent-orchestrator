@@ -200,6 +200,8 @@ export type MentionTreeSource = {
 	artifacts: readonly ComposerArtifactCandidate[];
 	/** People and teams, in a Cloud session; empty elsewhere. */
 	people: readonly Suggestion[];
+	/** The other orchestrators an orchestrator chat can mention, listed at the top level. */
+	bots?: readonly Suggestion[];
 };
 
 /**
@@ -233,6 +235,7 @@ export function mentionTree(source: MentionTreeSource, level: MenuLevel, labels:
 	const rows: Suggestion[] = [];
 	const top = (id: string, label: string, groupIcon: Extract<SuggestionIcon, { kind: "group" }>["group"], detail?: string) =>
 		rows.push({ value: openValue([id]), label, detail, opens: [id], icon: { kind: "group", group: groupIcon } });
+	rows.push(...(source.bots ?? []));
 	if (source.people.length > 0) top(PEOPLE_GROUP, labels.people, "people");
 	if (source.filePaths.length > 0) top(FILES_GROUP, labels.files, "files", labels.filesDetail);
 	if (source.sessions.length > 0) top(SESSIONS_GROUP, labels.sessions, "sessions", labels.sessionCount(source.sessions.length));

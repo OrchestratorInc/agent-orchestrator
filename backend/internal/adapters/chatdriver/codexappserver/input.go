@@ -2,6 +2,7 @@ package codexappserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -202,6 +203,9 @@ func (c *conversation) ResolveInput(ctx context.Context, requestID string, respo
 		return err
 	}
 	requestID = c.nativeID(requestID)
+	if asked, err := c.resolveAsyncQuestion(requestID, response); asked {
+		return err
+	}
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -311,4 +315,173 @@ func (p *parkedInput) reply(response ports.ChatInputResponse) (userInputReply, e
 		}
 	}
 	return reply, nil
+}
+
+type asyncQuestion struct {
+	parked  *parkedInput
+	sending bool
+	attempt int
+}
+
+// parkAsyncQuestion turns a question Codex asked without waiting (an agent
+// message carrying questions) into the same form a request_user_input asks. The
+// question belongs to the session and can outlive its turn.
+func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports.ChatEvent, bool) {
+	if n.Method != codexproto.MethodItemCompleted || (threadID != "" && threadID != c.threadID) {
+		return ports.ChatEvent{}, false
+	}
+	var p struct {
+		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
+		Item     struct {
+			Type      string `json:"type"`
+			ID        string `json:"id"`
+			Questions []struct {
+				Title   string   `json:"title"`
+				Options []string `json:"options"`
+			} `json:"questions"`
+		} `json:"item"`
+	}
+	if err := json.Unmarshal(n.Params, &p); err != nil || p.Item.Type != string(itemAgentMessage) || p.Item.ID == "" || len(p.Item.Questions) == 0 {
+		return ports.ChatEvent{}, false
+	}
+	params := codexproto.ToolRequestUserInputParams{ThreadID: cmp.Or(p.ThreadID, c.threadID), TurnID: cmp.Or(p.TurnID, p.Item.ID), ItemID: p.Item.ID}
+	parked := &parkedInput{params: params, custom: make(map[string]string)}
+	properties := make(map[string]any)
+	required := make([]string, 0, len(p.Item.Questions))
+	for index, question := range p.Item.Questions {
+		title := strings.TrimSpace(question.Title)
+		if title == "" {
+			return ports.ChatEvent{}, false
+		}
+		id := fmt.Sprintf("question_%d", index)
+		asked := codexproto.ToolRequestUserInputQuestion{ID: id, Question: title}
+		property := map[string]any{"type": "string", "title": title, "description": title}
+		if len(question.Options) > 0 {
+			options := make([]any, 0, len(question.Options))
+			for _, option := range question.Options {
+				asked.Options = append(asked.Options, codexproto.ToolRequestUserInputOption{Label: option})
+				options = append(options, map[string]any{"const": option, "title": option})
+			}
+			property["oneOf"] = options
+			custom := id + "_custom"
+			parked.custom[id] = custom
+			properties[custom] = map[string]any{
+				"type": "string", "title": "Other",
+				"_meta": map[string]any{"_askUserQuestionCustomAnswer": map[string]any{"questionId": id, "isCustomAnswer": true}},
+			}
+		} else {
+			property["title"] = "Answer"
+		}
+		required = append(required, id)
+		properties[id] = property
+		parked.params.Questions = append(parked.params.Questions, asked)
+	}
+	input := ports.ChatInputRequest{
+		Mode: ports.ChatInputModeForm, Message: parked.params.Questions[0].Question,
+		Schema: map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false},
+	}
+	c.mu.Lock()
+	if c.asyncQuestions == nil {
+		c.asyncQuestions = make(map[string]*asyncQuestion)
+	}
+	c.asyncQuestions[p.Item.ID] = &asyncQuestion{parked: parked}
+	c.mu.Unlock()
+	return ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, RequestID: p.Item.ID, ProviderItemID: p.Item.ID,
+		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
+		Summary: input.Message, Input: &input,
+	}, true
+}
+
+// resolveAsyncQuestion sends an accepted answer through the user message queue.
+func (c *conversation) resolveAsyncQuestion(requestID string, response ports.ChatInputResponse) (bool, error) {
+	c.mu.Lock()
+	question := c.asyncQuestions[requestID]
+	if question == nil {
+		c.mu.Unlock()
+		return false, nil
+	}
+	if question.sending {
+		c.mu.Unlock()
+		return true, ports.ErrChatRequestNotPending
+	}
+	reply, err := question.parked.reply(response)
+	if err != nil {
+		c.mu.Unlock()
+		return true, errors.Errorf("%w: %w", ports.ErrChatDecisionNotOffered, err)
+	}
+	if response.Action != ports.ChatInputActionAccept {
+		delete(c.asyncQuestions, requestID)
+		c.mu.Unlock()
+		detail, _ := json.Marshal(map[string]any{"action": response.Action})
+		c.emitAsyncResolution(requestID, detail)
+		return true, nil
+	}
+	question.sending = true
+	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
+	c.mu.Unlock()
+	return true, &ports.ChatInputAnswerMessage{
+		Text:    asyncAnswerText(question.parked.params.Questions, reply),
+		Attempt: question.attempt,
+		FinishSend: func(err error) {
+			c.mu.Lock()
+			if c.asyncQuestions[requestID] != question {
+				c.mu.Unlock()
+				return
+			}
+			if err != nil {
+				question.sending = false
+				var rejection *rpcError
+				var unwritten *unwrittenFrameError
+				if errors.Is(err, ports.ErrChatReplyUndelivered) || errors.As(err, &rejection) || errors.As(err, &unwritten) {
+					question.attempt++
+				}
+				c.mu.Unlock()
+				return
+			}
+			delete(c.asyncQuestions, requestID)
+			c.mu.Unlock()
+			c.emitAsyncResolution(requestID, detail)
+		},
+	}
+}
+
+func asyncAnswerText(questions []codexproto.ToolRequestUserInputQuestion, reply userInputReply) string {
+	lines := make([]string, 0, len(questions))
+	for _, question := range questions {
+		answers := reply.Answers[question.ID].Answers
+		for index, answer := range answers {
+			answers[index] = strings.TrimPrefix(answer, "user_note: ")
+		}
+		answer := strings.Join(answers, "; ")
+		if len(questions) == 1 {
+			return answer
+		}
+		lines = append(lines, question.Question+" "+answer)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// closeAsyncQuestions cancels unanswered questions when a human starts a turn.
+func (c *conversation) closeAsyncQuestions() {
+	c.mu.Lock()
+	var unanswered []string
+	for id, question := range c.asyncQuestions {
+		if !question.sending {
+			unanswered = append(unanswered, id)
+			delete(c.asyncQuestions, id)
+		}
+	}
+	c.mu.Unlock()
+	for _, id := range unanswered {
+		c.emitAsyncResolution(id, []byte(`{"action":"cancel"}`))
+	}
+}
+
+func (c *conversation) emitAsyncResolution(id string, detail []byte) {
+	c.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputResolved, RequestID: id, ProviderItemID: id,
+		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusResolved, Detail: detail,
+	})
 }

@@ -12,10 +12,10 @@ import { lazy, memo, Suspense, type ComponentProps, type CSSProperties, type Rea
 import { FolderPlus } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
+import { beginTerminalTypeAhead, cancelUnboundTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import { CommandPalette } from "../components/CommandPalette";
 import { useLatestCallback } from "../hooks/useStable";
-import { isRemoveTarget, useRemoveProject } from "../hooks/useRemoveProject";
-import { clearOptimisticProjectRemoval } from "../hooks/optimistic-project-removals";
+import { isRemoveTarget, resetRemovalForAddedProject, useRemoveProject } from "../hooks/useRemoveProject";
 import { CenterPanelShell } from "../components/CenterPanelShell";
 import { DaemonFailureBanner } from "../components/DaemonFailureBanner";
 import { DaemonStartupLoader } from "../components/DaemonStartupLoader";
@@ -55,7 +55,7 @@ import { Sidebar } from "../components/Sidebar";
 import { projectBotTarget, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { SidebarV2 } from "../components/SidebarV2";
-import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
+import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
 import { useHostUpdatePolling } from "../hooks/useHostUpdates";
@@ -73,9 +73,11 @@ import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
 import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
+import { useIsMobile } from "../hooks/use-mobile";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
 import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
@@ -427,14 +429,9 @@ function ShellLayout() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
-	const orchestratorV2 = useOrchestratorMode() === "v2";
+	const sidebarV2 = useLeftSidebarV2Enabled();
 	const settingsPage = useSettingsPage();
-	const onBrandHome = orchestratorV2 ? () => {
-		const goHome = () => void navigate({ to: "/" });
-		if (settingsPage) settingsPage.closeForHome(goHome);
-		else goHome();
-	} : undefined;
-	const LeftSidebar = orchestratorV2 ? SidebarV2 : Sidebar;
+	const LeftSidebar = sidebarV2 ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
@@ -448,6 +445,7 @@ function ShellLayout() {
 	});
 	const queryClient = useQueryClient();
 	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
+	const cloudMeUserId = useCloudMeUserId();
 	const { org: cloudOrg, isLoading: cloudOrgLoading } = useCloudOrg();
 	const cloudScopeKey = `${cloudReady ? "1" : "0"}\0${cloudBaseUrl}\0${cloudUserId}\0${cloudOrg?.id ?? ""}`;
 	const prevCloudScopeKey = useRef(cloudScopeKey);
@@ -541,10 +539,9 @@ function ShellLayout() {
 	const onboardingCoversShell = useUiStore((state) => state.firstRunOnboardingOpen && state.settingsModal?.scope !== "global");
 	// One chain per daemon setting Developer Mode drives: each request waits for
 	// its own previous one, so an older enable cannot finish after a disable.
-	const developerModeSyncRef = useRef<Record<"chatHibernation" | "limitHistory" | "devices", Promise<void>>>({
+	const developerModeSyncRef = useRef<Record<"chatHibernation" | "limitHistory", Promise<void>>>({
 		chatHibernation: Promise.resolve(),
 		limitHistory: Promise.resolve(),
-		devices: Promise.resolve(),
 	});
 	const toggleSidebar = useUiStore((state) => state.toggleSidebar);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
@@ -555,6 +552,8 @@ function ShellLayout() {
 	const setActiveShellTerminal = useUiStore((state) => state.setActiveShellTerminal);
 	// Single subscription for sidebar clearance + drag strip (macOS no-ops inside the hook).
 	const isFullScreen = useWindowFullScreen();
+	const isMobile = useIsMobile();
+	const inlineSidebarToggle = sidebarV2 && isFullScreen && !isMobile;
 	// Body-level popout portals sit outside #root; they read the platform here.
 	useDocumentFlag("data-shell-windows", isWindows);
 	useDocumentFlag("data-shell-linux", isLinux);
@@ -831,9 +830,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// Session shortcuts walk the sidebar's own order (pinned, projects in the
 	// user's drag order, scratchpad), not the daemon's raw list, so "next" always
 	// means the row below the current one on screen.
-	const sidebarSessionOrder = useCallback(() => {
+	const sidebarSessionOrder = useCallback((includeCollapsed = false) => {
 		const { projectOrder, pinnedProjectIds, sessionOrders } = useSidebarOrderStore.getState();
 		return buildSidebarSessionOrder({
+			includeCollapsed,
 			workspaces: workspacesRef.current,
 			remoteWorkspaces: remoteWorkspacesRef.current,
 			projectOrder,
@@ -853,7 +853,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// The settings page owns these chords while it is open (they step its sections).
 			if (useUiStore.getState().settingsModal?.scope === "global") return;
 			const target = stepSessionNav(
-				sidebarSessionOrder(),
+				sidebarSessionOrder(onlyNeedingAttention),
 				{ sessionId: routeParams.sessionId, hostId: routeParams.hostId },
 				direction,
 				onlyNeedingAttention ? (entry) => sessionWantsAttention(entry.session) : undefined,
@@ -982,7 +982,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// A pre-create list request must not erase the newly registered project.
 			await queryClient.cancelQueries({ queryKey: workspaceQueryKey });
 			// Ids come from the folder name: a folder removed and added again is the same id.
-			clearOptimisticProjectRemoval(workspace.id);
+			resetRemovalForAddedProject(workspace.id);
 			useSidebarOrderStore.getState().moveProjectToTop(workspace.id);
 			updateWorkspaces((current) => [workspace, ...current.filter((item) => item.id !== workspace.id)]);
 			setOrchestratorStartupError(workspace.id, null);
@@ -1183,7 +1183,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			}
 		}
 		if (!projectId) throw Object.assign(apiErrorException(error, "Could not add project on this host."), { code: apiErrorCode(error) });
-		clearOptimisticProjectRemoval(projectId, hostId);
+		resetRemovalForAddedProject(projectId, hostId);
 		const showProject = (sessionId?: string) => {
 			void queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey(hostId) });
 			void navigate(sessionId ? sessionNavigateTarget(projectId, sessionId, hostId) : projectNavigateTarget(projectId, hostId));
@@ -1322,10 +1322,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	}, [themeStyle]);
 
 	// The renderer owns Developer Mode; the daemon must know its value before
-	// either the view-close path or the idle sweep can hibernate a provider,
-	// and devices (a Developer mode preview) stay off in the daemon until it does.
+	// either the view-close path or the idle sweep can hibernate a provider.
 	// Each setting syncs and retries on its own: one failing request must not
-	// leave another, such as devices, stuck at its old value.
+	// leave another stuck at its old value.
 	useEffect(() => {
 		if (usesPreviewWorkspaceData || daemonStatus.state !== "ready" || !daemonStatus.port) return;
 		let cancelled = false;
@@ -1347,7 +1346,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		};
 		sync("chatHibernation", () => apiClient.PATCH("/api/v1/settings/chat-hibernation", { body: { enabled: developerMode } }));
 		sync("limitHistory", () => apiClient.PUT("/api/v1/usage/limit-history", { body: { enabled: developerMode } }));
-		sync("devices", () => apiClient.PUT("/api/v1/devices/availability", { body: { enabled: developerMode } }));
 		return () => {
 			cancelled = true;
 			for (const retry of retries) clearTimeout(retry);
@@ -1468,10 +1466,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (useUiStore.getState().isCommandPaletteOpen) return;
 		if (useUiStore.getState().settingsModal?.scope === "global") return;
 		if (index === undefined) return;
-		if (orchestratorV2) {
+		if (sidebarV2) {
 			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
 			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
-			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], useSidebarViewStore.getState())[index];
+			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...useSidebarViewStore.getState(), cloudUserId: cloudMeUserId })[index];
 			if (bot) void navigate(projectBotTarget(bot));
 			return;
 		}
@@ -1510,18 +1508,21 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					requestNewTask(routeParams.projectId ?? STANDALONE_WORKSPACE_ID, routeParams.hostId);
 					return;
 				}
-				const targetProject = isNewChatRoute
-					? (newChatProject ?? STANDALONE_WORKSPACE_ID)
-					: (scopedProjectId ?? lastProjectId(workspaces) ?? STANDALONE_WORKSPACE_ID);
+				let targetProject = isNewChatRoute ? newChatProject : scopedProjectId;
+				if (!isNewChatRoute && !targetProject) {
+					targetProject = routeParams.sessionId
+						? queryClient.getQueryData<WorkspaceSession>(["session", routeParams.sessionId])?.workspaceId
+						: lastProjectId(workspaces);
+				}
 				openNewTask({
-					projectId: targetProject,
+					projectId: targetProject ?? STANDALONE_WORKSPACE_ID,
 					isNewChatRoute,
 					localWorkspaces: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey),
 					navigate,
 					requestNewTask,
 				});
 			}),
-		[isNewChatRoute, navigate, newChatHost, newChatProject, queryClient, routeParams.hostId, routeParams.projectId, scopedProjectId, requestNewTask, workspaces],
+		[isNewChatRoute, navigate, newChatHost, newChatProject, queryClient, routeParams.hostId, routeParams.projectId, routeParams.sessionId, scopedProjectId, requestNewTask, workspaces],
 	);
 
 	// ⌘/ toggles: a second press closes the sheet.
@@ -1584,7 +1585,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(
 		() =>
 			onDedicatedShortcut("new-shell-terminal", (handler) => aoBridge.app.onNewShellTerminalShortcut(handler), () => {
-				if (routeParams.sessionId) requestNewShellTerminal();
+				if (!routeParams.sessionId) return;
+				beginTerminalTypeAhead();
+				requestNewShellTerminal();
 			}),
 		[requestNewShellTerminal, routeParams.sessionId],
 	);
@@ -1602,6 +1605,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			sessionId: routeParams.sessionId,
 			cloud: scopedSession?.cloud,
 		});
+		cancelUnboundTerminalTypeAhead();
 		if (!shell) return;
 		setActiveShellTerminal(shell.handleId);
 	}, [
@@ -1826,6 +1830,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			openRemoteProjectSettings: stableOpenRemoteProjectSettings,
 			openProject,
 			remoteHosts,
+			remoteHostsSettled,
 			removeProject: stableRemoveProject,
 			retryRemoteHosts: stableRetryRemoteHosts,
 			validateImport: stableValidateImport,
@@ -1834,6 +1839,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			daemonStatus,
 			openProject,
 			remoteHosts,
+			remoteHostsSettled,
 			stableCloneProject,
 			stableCreateProject,
 			stableInitializeProjectRepository,
@@ -1927,7 +1933,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<UnfinishedMoves />
 				{quitConfirmDialog}
 				<KeyboardShortcutsDialog
-					orchestratorV2={orchestratorV2}
+					orchestratorV2={sidebarV2}
 					open={isKeyboardShortcutsOpen}
 					onOpenChange={setIsKeyboardShortcutsOpen}
 					onCustomize={customizeKeyboardShortcuts}
@@ -1957,7 +1963,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				{/* Windows-only custom title bar (sidebar toggle + File/Edit/View/…
             menu); paints the chrome the frameless window drops. Renders null on
             macOS/Linux. */}
-				<WindowTitlebar onBack={settingsPage?.close} onHome={onBrandHome} />
+				<WindowTitlebar onBack={settingsPage?.close} sidebarV2={sidebarV2} />
 				{/* Controlled by the ui-store inside ShellSidebarFrame so toggling the
 			    sidebar does not re-render AppShell, Outlet, or dialogs. */}
 				<ShellSidebarFrame
@@ -1969,6 +1975,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					onOpenChange={handleSidebarOpenChange}
 					sidebar={
 						<LeftSidebar
+							inlineSidebarToggle={inlineSidebarToggle}
 							underTopbar={isMac || isWindows || isLinux}
 							topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
 							onCloneProject={cloneProject}
@@ -2018,7 +2025,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					}
 					titlebarNav={
 						<TitlebarNav
-							onHome={onBrandHome}
+							inlineSidebarToggle={inlineSidebarToggle}
+							sidebarV2={sidebarV2}
 							onBack={settingsPage?.close}
 							historyLocked={isHomeRoute}
 							isFullScreen={isFullScreen}

@@ -159,7 +159,7 @@ describe.each([["Sidebar", Sidebar], ["SidebarV2", SidebarV2]] as const)("%s's c
 		renderSidebar([project, noChat], { open: false, remote: [hosted], Component });
 		const faces = within(rail()!).getAllByRole("button");
 		const labels = faces.map((face) => face.getAttribute("aria-label") ?? face.textContent);
-		expect(labels).toEqual(Component === SidebarV2 ? ["Builder · Build box", "Shipper"] : ["Shipper", "Builder · Build box"]);
+		expect(labels).toEqual(["Shipper", "Builder · Build box"]);
 		expect(rail()!.closest("[inert]")).toBeNull();
 		expect(rail()!.querySelector('svg[data-bot-color="amber"]')).not.toBeNull();
 

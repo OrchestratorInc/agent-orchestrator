@@ -21,7 +21,7 @@ export const PAGE_MANIFEST = "page.json";
  * file the agent rewrote is copied again even when the page itself is not.
  */
 export type PageManifest = {
-	v: 1;
+	v: 2;
 	html: string;
 	/**
 	 * Each file the page was built from, by its path in the artifact folder: its
@@ -78,9 +78,9 @@ export function manifestStamps(manifest: PageManifest): Array<{ path: string; st
 export function parsePageManifest(text: string): PageManifest | undefined {
 	try {
 		const value = JSON.parse(text) as Partial<PageManifest> | null;
-		if (!value || value.v !== 1 || typeof value.html !== "string" || !value.files || typeof value.files !== "object") return undefined;
+		if (!value || value.v !== 2 || typeof value.html !== "string" || !value.files || typeof value.files !== "object") return undefined;
 		const files = Object.entries(value.files).every(([, version]) => typeof version === "string");
-		return files ? { v: 1, html: value.html, files: value.files } : undefined;
+		return files ? { v: 2, html: value.html, files: value.files } : undefined;
 	} catch {
 		return undefined;
 	}

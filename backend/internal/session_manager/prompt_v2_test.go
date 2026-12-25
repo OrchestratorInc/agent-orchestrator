@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 func TestOrchestratorV2PromptUsesOrchestratorCommands(t *testing.T) {
@@ -53,6 +54,10 @@ func TestV2PromptsNeverSayProject(t *testing.T) {
 			routine, err := mgr.buildSystemPrompt(context.Background(), domain.KindWorker, chatTestProject, "mer-1", domain.RequestedOutputRoutine, true)
 			if err != nil {
 				t.Fatal(err)
+			}
+			const routineGate = "requires CI to pass on the latest push before reporting done"
+			if !strings.Contains(routine, routineGate) || strings.Contains(prompts["worker"], routineGate) {
+				t.Error("only scheduled workers should require CI before reporting their PR done")
 			}
 			prompts["routine worker"] = routine
 			subagent, err := mgr.subagentSystemPrompt(context.Background(), project, chatTestProject, "mer-1", false)
@@ -148,6 +153,17 @@ func TestV2WorkerPromptTeachesDoneBlockedAndWaitingOnly(t *testing.T) {
 			}
 		}
 		v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, OrchestratorSessionID: "ao-1", Chat: chat, Project: promptProject{ID: "ao", Repo: "o/r"}})
+		for version, prompt := range []string{v1, v2} {
+			if !strings.Contains(prompt, "wait and recheck in the foreground at intervals") {
+				t.Errorf("chat=%v: V%d worker cannot confirm required results while CI is pending", chat, version+1)
+			}
+			if !strings.Contains(prompt, "unless the user explicitly requests a watcher") {
+				t.Errorf("chat=%v: V%d worker should leave monitoring to Orchestrator by default", chat, version+1)
+			}
+			if !strings.Contains(prompt, "Pending or unknown CI and reviews do not block completion") || strings.Contains(prompt, "When CI passes and your task is complete") {
+				t.Errorf("chat=%v: V%d worker should finish with checks pending", chat, version+1)
+			}
+		}
 		if !strings.Contains(v1, "ao report --checkpoint") || strings.Contains(v1, "ao report --blocked") {
 			t.Errorf("chat=%v: V1 worker prompt changed", chat)
 		}
@@ -167,16 +183,19 @@ func TestV2OrchestratorReusesAnExistingRoutineBeforeAddingOne(t *testing.T) {
 	}
 }
 
-// A V2 orchestrator writes only its artifacts folder, so it is never told the
+// A V2 orchestrator may not change a repo, so it is never told the
 // user can confirm direct code edits; V1 keeps that escape hatch.
-func TestV2OrchestratorWritesOnlyItsArtifacts(t *testing.T) {
+func TestV2OrchestratorNeverChangesARepo(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
 	v2, v1 := orchestratorV2SystemPrompt(project), orchestratorSystemPrompt(project)
-	const only = "You can write only in your artifacts folder"
+	const only = "Orchestrator, not the user, blocks only publishing and changing files in a repo or your workspace"
 	const merge = "Merge only when they ask and your rules allow it"
 	const insists = "If the human explicitly insists that the orchestrator itself make code changes"
 	if !strings.Contains(v2, "Never change code yourself") || !strings.Contains(v2, only) || !strings.Contains(v2, merge) || strings.Contains(v2, insists) {
-		t.Fatalf("V2 prompt must limit writes to the artifacts folder:\n%s", v2)
+		t.Fatalf("V2 prompt must keep the orchestrator from changing a repo:\n%s", v2)
+	}
+	if !strings.Contains(v2, "If the task needs a repo change, `ao spawn` a new worker right away without asking") {
+		t.Fatal("V2 prompt must send repo changes to a new worker")
 	}
 	if strings.Contains(v1, only) || !strings.Contains(v1, insists) {
 		t.Fatal("V1 prompt keeps its code-change confirmation rule")
@@ -188,12 +207,25 @@ func TestV2OrchestratorRunsLongWorkInBackgroundSubagents(t *testing.T) {
 	for _, want := range []string{
 		"Start subagents freely",
 		"`ao subagent start \"<brief>\"`",
-		"it reads and reports, and never changes code",
+		"A subagent is not held to your limits",
+		"Code changes, tests, builds and PRs still go to a worker",
 		"The default, `--run-as worker`, starts a hidden worker for each run",
 		"never to start a visible worker",
 	} {
 		if !strings.Contains(v2, want) {
 			t.Errorf("V2 prompt missing %q", want)
+		}
+	}
+}
+
+func TestEveryOrchestratorKeepsItsSetupToItself(t *testing.T) {
+	project := promptProject{ID: "mer", Name: "Mercury"}
+	for _, v2 := range []bool{false, true} {
+		for role, want := range map[sessionPromptRole]bool{sessionPromptRoleOrchestrator: true, sessionPromptRoleWorker: false} {
+			prompt := buildSystemPromptText(systemPromptConfig{Role: role, V2: v2, Project: project})
+			if strings.Contains(prompt, orchestratorv2.SetupGuard) != want {
+				t.Errorf("v2=%v %s: setup guard present = %v, want %v", v2, role, !want, want)
+			}
 		}
 	}
 }

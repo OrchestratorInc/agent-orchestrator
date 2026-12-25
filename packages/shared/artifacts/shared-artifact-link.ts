@@ -20,11 +20,16 @@ export function artifactViewerOrigins(configured?: string | null): readonly stri
 	return origins;
 }
 
-/** An artifact page's URL on any https host: the shape alone, no origin check. */
-function artifactPageURL(raw: string): URL | null {
+/** A local control plane's own viewer, over http on this computer. */
+function isLoopbackHttp(url: URL): boolean {
+	return url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]");
+}
+
+/** An artifact page's URL on any https host (or, with `loopback`, http on this computer): the shape alone, no origin check. */
+function artifactPageURL(raw: string, loopback = false): URL | null {
 	try {
 		const url = new URL(raw);
-		if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash
+		if ((url.protocol !== "https:" && !(loopback && isLoopbackHttp(url))) || url.username || url.password || url.search || url.hash
 			|| !/^\/artifact\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(url.pathname)) return null;
 		return url;
 	} catch {
@@ -60,9 +65,10 @@ export function sharedArtifactAppURL(raw: string, origins: readonly string[] = a
 
 /**
  * A published artifact's link ID, from its page URL; null for anything else.
- * It names the link only: opening one checks the origin again.
+ * It names the link only: opening one checks the origin again. A local control
+ * plane's viewer is http on this computer, and names its links too.
  */
 export function sharedArtifactLinkId(raw: string): string | null {
-	const url = artifactPageURL(raw);
+	const url = artifactPageURL(raw, true);
 	return url ? url.pathname.slice("/artifact/".length) : null;
 }

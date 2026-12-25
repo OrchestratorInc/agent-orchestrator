@@ -4,33 +4,16 @@ import { type ReactNode, useSyncExternalStore } from "react";
 import { type OrchestratorMode, useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sessionUiKey } from "../../lib/hosts";
+import { isArchivedSession } from "../../lib/standalone-archive";
 import { applyOrder } from "../../lib/sidebar-order";
-import { orchestratorActivityTime, recentOrchestratorProjectIds, type useSidebarViewStore } from "../../stores/sidebar-view-store";
+import { botFaceKey, botFaceOf, useBotFaceStore } from "../../stores/bot-face-store";
+import { orchestratorActivityTime, type useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { isSessionRowWorking } from "../../lib/session-presentation";
 import { useUiStore } from "../../stores/ui-store";
-import { isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
+import { CLOUD_PROJECT_KIND, isOrchestratorSession, isProjectBotWorkspace, isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
 
-/**
- * A project V2 shows as a bot: a local or self-hosted one whose daemon knows
- * bots, or a cloud one whose control plane offers orchestrators, as long as
- * its orchestrator agent can run in Chat. A project on an agent with no Chat
- * UI, a standalone agent and a project shared from another organization stay
- * as they are.
- */
-export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
-	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent
-		&& (!workspace.shared || isGuestOrchestrator(workspace));
-}
-
-/**
- * A whole Cloud project shared from another organization that its creator
- * switched to V2: the guest sees that orchestrator and talks to it, but can't
- * start or change it. Single shared sessions stay in their project's list.
- */
-export function isGuestOrchestrator(workspace: Pick<WorkspaceSummary, "shared" | "cloudOrchestratorMode">): boolean {
-	return Boolean(workspace.shared?.wholeProject) && workspace.cloudOrchestratorMode === "v2";
-}
+export { isGuestOrchestrator, isProjectBotWorkspace } from "../../types/workspace";
 
 /**
  * Whether a project shows as Orchestrator V2. A Cloud project its creator
@@ -44,6 +27,32 @@ export function showsInV2(workspace: Pick<WorkspaceSummary, "cloudOrchestratorMo
 export function useProjectOrchestratorBot(workspace: WorkspaceSummary): WorkspaceSummary["identity"] | undefined {
 	const mode = useOrchestratorMode();
 	return showsInV2(workspace, mode) && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
+}
+
+export function sidebarWorkerOwners(projects: readonly WorkspaceSummary[]) {
+	const parents = new Map<string, WorkspaceSummary>();
+	const cloudParents = new Map<string, WorkspaceSummary>();
+	const parentsFor = (project: WorkspaceSummary) => project.kind === CLOUD_PROJECT_KIND ? cloudParents : parents;
+	for (const project of projects) {
+		if (!isProjectBotWorkspace(project)) continue;
+		for (const session of project.sessions) {
+			if (isOrchestratorSession(session)) {
+				parentsFor(project).set(sessionUiKey(session.id, session.hostId ?? project.hostId), project);
+			}
+		}
+	}
+	const owners = new Map<string, WorkspaceSummary>();
+	for (const project of projects) {
+		if (isScratchpadWorkspace(project)) continue;
+		for (const session of project.sessions) {
+			if (isOrchestratorSession(session) || isArchivedSession(session)) continue;
+			const hostId = session.hostId ?? project.hostId;
+			const parent = session.parentSessionId ? parentsFor(project).get(sessionUiKey(session.parentSessionId, hostId)) : undefined;
+			const owner = parent ?? (isProjectBotWorkspace(project) ? project : undefined);
+			if (owner) owners.set(sessionUiKey(session.id, hostId), owner);
+		}
+	}
+	return owners;
 }
 
 /** Whether the orchestrator view of this project is the page showing. */
@@ -61,23 +70,31 @@ export function useProjectBotViewActive(workspace: Pick<WorkspaceSummary, "id" |
 
 export type BotWorkspace = WorkspaceSummary & { identity: NonNullable<WorkspaceSummary["identity"]> };
 
+export function isOwnOrchestrator(project: BotWorkspace, cloudUserId?: string): boolean {
+	return !project.shared && (project.kind !== CLOUD_PROJECT_KIND || !project.cloudCreatedByUserId || project.cloudCreatedByUserId === cloudUserId);
+}
+
 export function sidebarOrchestrators(
 	projects: readonly WorkspaceSummary[],
 	remoteProjects: readonly WorkspaceSummary[],
-	{ orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt }: Pick<
+	{ orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId = "" }: Pick<
 		ReturnType<typeof useSidebarViewStore.getState>,
-		"orchestratorProjectIds" | "orchestratorOrder" | "orchestratorSort" | "orchestratorActivityAt"
-	>,
+		"orchestratorProjectIds" | "orchestratorOrder" | "orchestratorSort" | "orchestratorActivityAt" | "pinnedOrchestratorIds"
+	> & { cloudUserId?: string },
+	workerOwners = sidebarWorkerOwners([...projects, ...remoteProjects]),
 ) {
 	const bots = [...projects, ...remoteProjects].filter((project): project is BotWorkspace => isProjectBotWorkspace(project));
-	const key = (project: BotWorkspace) => sessionUiKey(project.id, project.hostId);
+	const key = (project: WorkspaceSummary) => sessionUiKey(project.id, project.hostId);
 	const byId = new Map(bots.map((project) => [key(project), project]));
-	const projectIds = orchestratorProjectIds ?? recentOrchestratorProjectIds(bots, orchestratorActivityAt);
-	const listed = projectIds.flatMap((id) => byId.get(id) ?? []);
-	if (orchestratorSort === "manual") return applyOrder(listed, key, orchestratorOrder, "end");
-	if (orchestratorSort === "name") return listed.sort((a, b) => a.identity.name.localeCompare(b.identity.name));
+	const pinned = new Set(pinnedOrchestratorIds);
+	const projectIds = new Set([...(orchestratorProjectIds ?? []), ...bots.filter((project) => isOwnOrchestrator(project, cloudUserId) && (project.identity.setUp || project.sessions.some(isOrchestratorSession))).map(key)]);
+	for (const owner of workerOwners.values()) projectIds.add(key(owner));
+	const listed = [...projectIds].flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
+	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);
+	if (orchestratorSort === "manual") return [...pins, ...applyOrder(listed, key, orchestratorOrder, "end")];
+	if (orchestratorSort === "name") return [...pins, ...listed.sort((a, b) => a.identity.name.localeCompare(b.identity.name))];
 	const activity = (project: BotWorkspace) => orchestratorActivityTime(project, orchestratorActivityAt[key(project)]);
-	return listed.sort((a, b) => activity(b) - activity(a));
+	return [...pins, ...listed.sort((a, b) => activity(b) - activity(a))];
 }
 
 export function projectBotTarget(workspace: Pick<WorkspaceSummary, "id" | "hostId">) {
@@ -112,6 +129,7 @@ type OrchestratorsRailProps = {
 function OrchestratorFaces({ renderOrchestrator, workspaces, remoteWorkspaces = [] }: OrchestratorsRailProps) {
 	const navigate = useNavigate();
 	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
+	const faces = useBotFaceStore((store) => store.faces);
 	// The orchestrator whose view is showing, keyed "host:id" (the host empty on this machine).
 	const showing = useRouterState({
 		select: (state) => {
@@ -127,8 +145,9 @@ function OrchestratorFaces({ renderOrchestrator, workspaces, remoteWorkspaces = 
 				const key = `${workspace.hostId ?? ""}:${workspace.id}`;
 				const session = newestActiveOrchestrator(workspace.sessions);
 				const hostLabel = hosts.find((host) => host.hostId === workspace.hostId)?.label;
+				const shared = session ? botFaceOf(faces, botFaceKey(workspace.hostId, session.id)) : undefined;
 				return renderOrchestrator({
-					working: !!session && isSessionRowWorking(session),
+					working: shared ? shared === "working" : !!session && isSessionRowWorking(session),
 					orchestrator: { id: key, name: [workspace.identity?.name ?? workspace.name, hostLabel].filter(Boolean).join(" · "), color: workspace.identity?.color ?? "" },
 					active: key === showing,
 					open: () => void navigate(projectBotTarget(workspace)),

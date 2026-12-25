@@ -1,3 +1,4 @@
+import type { BotReply } from "./botMentions";
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
 import type { PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import type { SessionMode } from "../api";
@@ -76,6 +77,8 @@ export type ConversationTurn = {
 	plan?: ConversationPlan;
 	/** Set when the provider refused the turn for a usage limit. */
 	usageLimit?: ConversationUsageLimit;
+	/** Why a failed turn failed, when the daemon names it (`auth_required`). */
+	failureCode?: string;
 	/** The failed turn this one sends again. */
 	retryOfTurnId?: string;
 	/** A retry of this turn has been asked for, even if it has no turn yet. */
@@ -136,6 +139,10 @@ export type ConversationMessage = {
 	editAvailable?: boolean;
 	/** The idempotency key the sender gave a human message. */
 	clientMessageId?: string;
+	/** The user's own words AO delivered as automation (a Browser-panel note, say): still the user's message. */
+	authoredByUser?: boolean;
+	/** The user's one-click "continue" after stopping a turn. */
+	continuation?: boolean;
 	createdAt: string;
 };
 
@@ -157,7 +164,11 @@ export type InputProperty = {
 	maximum?: number;
 	minLength?: number;
 	maxLength?: number;
+	_meta?: Record<string, unknown>;
 };
+
+/** How a request for input was answered. */
+export type InputResponse = { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> };
 
 /**
  * Provider-neutral activity payload. Every field is optional because providers
@@ -215,6 +226,8 @@ export type ActivityDetail = {
 	userAuthorization?: string;
 	host?: string;
 	commandSource?: string;
+	/** bot_reply: how an orchestrator mentioned in this chat answered. */
+	botReply?: BotReply;
 	event?: "compaction" | "model.rerouted" | "auth.reauth_required" | "steer" | "plan" | string;
 	/** provider.failure: the kind of failure ("limit", "connection") and how serious. */
 	category?: string;
@@ -235,6 +248,9 @@ export type ActivityDetail = {
 	senderDisplayName?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
+	providerInputSourceTurnIds?: string[];
+	/** steer: files it brought to an AO Cloud agent. */
+	attachedFiles?: MessageFile[];
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	fromModel?: string;
@@ -279,6 +295,7 @@ export type ConversationActivity = {
 	requestId?: string;
 	providerItemId?: string;
 	decisions?: DecisionOption[];
+	inputResponse?: InputResponse;
 	createdAt: string;
 };
 
@@ -314,6 +331,8 @@ export type ConversationThreadState = {
 };
 export type McpServer = { name: string; status: string; error?: string; failureReason?: string };
 
+export type BatchedDelivery = { turnId: string; deliveredWithTurnId: string; steerActivityId?: string };
+
 export type ConversationSnapshot = {
 	/** Daemon-owned source verification; absent on older hosts. */
 	supportsExcerpts?: boolean;
@@ -327,6 +346,8 @@ export type ConversationSnapshot = {
 	hasMoreBefore: boolean;
 	turns: ConversationTurn[];
 	items: ConversationItem[];
+	/** Absent on older hosts. */
+	batchedDeliveries?: BatchedDelivery[];
 	settings: TurnSettings;
 	title?: string;
 	usage?: ConversationUsage;
@@ -436,8 +457,4 @@ export function pendingInput(snapshot: ConversationSnapshot): ConversationActivi
 
 export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
 	return (snapshot.mcpServers ?? []).filter((server) => server.status === "failed" || server.status === "cancelled");
-}
-
-export function turnForItem(snapshot: ConversationSnapshot, item: ConversationItem): ConversationTurn | undefined {
-	return item.turnId ? snapshot.turns.find((turn) => turn.id === item.turnId) : undefined;
 }
