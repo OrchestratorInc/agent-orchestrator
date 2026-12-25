@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfork"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
@@ -508,6 +509,15 @@ func refuseUnsupportedStartSettings(cfg ports.SpawnConfig, project domain.Projec
 	return nil
 }
 
+func (s *Service) standsInFor(ctx context.Context, harness, saved domain.AgentHarness) bool {
+	if s.agentReadiness == nil || harness == saved || !domain.SameAgent(harness, saved) {
+		return false
+	}
+	saved = ports.SavedOpenCode(ctx, s.agentReadiness, saved)
+	readiness, err := s.agentReadiness.EnsureAgentReadiness(ctx, string(saved), domain.AgentReadinessPurposeLaunch)
+	return err == nil && readiness.ID == string(harness)
+}
+
 // roleHarness is the agent the project names for sessions of kind.
 func roleHarness(project domain.ProjectRecord, kind domain.SessionKind) domain.AgentHarness {
 	if kind == domain.KindOrchestrator {
@@ -684,6 +694,7 @@ type harnessDefaultedKey struct{}
 func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
 	var project domain.ProjectRecord
 	var err error
+	savedAgent := cfg.Harness == "" || cfg.AutomationRunID != nil
 	if cfg.Harness == "" {
 		ctx = context.WithValue(ctx, harnessDefaultedKey{}, true)
 	}
@@ -715,6 +726,12 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	if err := refuseUnsupportedStartSettings(cfg, project); err != nil {
 		return domain.Session{}, 0, 0, err
 	}
+	if role := roleHarness(project, cfg.Kind); cfg.Harness == "" && domain.OtherOpenCode(role) != "" {
+		cfg.Harness = role
+	}
+	if savedAgent {
+		cfg.Harness = ports.SavedOpenCode(ctx, s.agentReadiness, cfg.Harness)
+	}
 	if s.agentReadiness != nil && cfg.Harness != "" {
 		readiness, err := s.agentReadiness.EnsureAgentReadiness(ctx, string(cfg.Harness), domain.AgentReadinessPurposeLaunch)
 		if err != nil {
@@ -723,6 +740,13 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		if readiness.Installation.State == domain.AgentInstallationNotInstalled {
 			return domain.Session{}, 0, 0, apierr.Invalid("AGENT_BINARY_NOT_FOUND", "The selected agent harness is not installed", map[string]any{"agentId": cfg.Harness})
 		}
+		if installed := domain.AgentHarness(readiness.ID); domain.SameAgent(cfg.Harness, installed) {
+			if cfg.Fork != nil && cfg.Fork.Handoff == nil && cfg.Harness != installed {
+				return domain.Session{}, 0, 0, &sessionfork.Refusal{Code: "FORK_NEEDS_RESUME", Message: "Resume this session to fork it."}
+			}
+			cfg.Harness = installed
+		}
+		cfg.StandsInForRole = s.standsInFor(ctx, cfg.Harness, roleHarness(project, cfg.Kind))
 		if cfg.Harness == domain.HarnessCodex &&
 			readiness.Authentication.State == domain.AgentAuthenticationUnauthorized &&
 			readiness.Authentication.Freshness == domain.AgentReadinessFresh &&
@@ -1316,7 +1340,7 @@ func (s *Service) verifyOrchestratorReplacement(project domain.ProjectRecord, se
 	if sess.Kind != domain.KindOrchestrator {
 		return orchestratorReplacementUnverified("new session %s has kind %q", sess.ID, sess.Kind)
 	}
-	if expected := project.Config.Orchestrator.Harness; expected != "" && sess.Harness != expected {
+	if expected := project.Config.Orchestrator.Harness; expected != "" && !domain.SameAgent(sess.Harness, expected) {
 		return orchestratorReplacementUnverified("new session %s uses harness %q, want %q", sess.ID, sess.Harness, expected)
 	}
 	expectedBranch := sessionmanager.DefaultOrchestratorBranch(serviceSessionPrefix(project), s.dataDir)
@@ -2488,6 +2512,7 @@ func mapSessionError(err error) error {
 	var importRefusedErr *ports.ImportRefusedError
 	var cleanupRefused *sessionmanager.CleanupRefusedError
 	var tooOldErr *ports.ChatAgentVersionError
+	var openCodeHistoryErr ports.OpenCodeHistoryError
 	switch {
 	case err == nil:
 		return nil
@@ -2677,6 +2702,8 @@ func mapSessionError(err error) error {
 			"Orchestrator could not safely reconnect to the session's still-running chat process: "+err.Error(), nil)
 	case errors.As(err, &tooOldErr):
 		return apierr.Conflict(ChatAgentUpdateRequiredCode, tooOldErr.Error(), ChatAgentUpdateRequiredDetails(tooOldErr))
+	case errors.As(err, &openCodeHistoryErr):
+		return apierr.Conflict("OPENCODE_HISTORY_NOT_MOVED", openCodeHistoryErr.Error(), nil)
 	case errors.Is(err, ports.ErrChatDriverUnavailable):
 		return apierr.Conflict("CHAT_DRIVER_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, ports.ErrChatDriverIncompatible):
