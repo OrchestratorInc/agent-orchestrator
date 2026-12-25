@@ -211,23 +211,23 @@ func (c *AgentAuthController) startUILogin(w http.ResponseWriter, r *http.Reques
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_JSON", "Expected one login request.", nil))
 		return
 	}
-	ctx := signInContext(r)
+	r = r.WithContext(signInContext(r))
 	var result agentauth.LoginSnapshot
 	var err error
 	if req.Model != "" || req.Device != nil || req.Provider != "" {
 		if withOptions, ok := c.Svc.(interface {
 			StartLoginWithOptions(context.Context, string, string, string, agentauth.LoginOptions) (agentauth.LoginSnapshot, error)
 		}); ok {
-			result, err = withOptions.StartLoginWithOptions(ctx, chi.URLParam(r, "agent"), req.Method, req.Secret, agentauth.LoginOptions{Model: req.Model, Device: req.Device, Provider: req.Provider})
+			result, err = withOptions.StartLoginWithOptions(r.Context(), chi.URLParam(r, "agent"), req.Method, req.Secret, agentauth.LoginOptions{Model: req.Model, Device: req.Device, Provider: req.Provider})
 		} else if withModel, ok := c.Svc.(interface {
 			StartLoginWithModel(context.Context, string, string, string, string) (agentauth.LoginSnapshot, error)
 		}); ok && (req.Device == nil || !*req.Device) && req.Provider == "" {
-			result, err = withModel.StartLoginWithModel(ctx, chi.URLParam(r, "agent"), req.Method, req.Secret, req.Model)
+			result, err = withModel.StartLoginWithModel(r.Context(), chi.URLParam(r, "agent"), req.Method, req.Secret, req.Model)
 		} else {
 			err = apierr.Invalid("AGENT_AUTH_MODEL_INVALID", "This login method does not accept these options.", nil)
 		}
 	} else {
-		result, err = svc.StartLogin(ctx, chi.URLParam(r, "agent"), req.Method, req.Secret)
+		result, err = svc.StartLogin(r.Context(), chi.URLParam(r, "agent"), req.Method, req.Secret)
 	}
 	if err != nil {
 		envelope.WriteError(w, r, err)

@@ -1,8 +1,8 @@
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { apiErrorException } from "../lib/api-error-exception";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, ChevronRight, Folder, FolderGit2, FolderPlus } from "@/components/app-icons";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clientForHost } from "../lib/host-clients";
 import { Button } from "./ui/button";
@@ -44,6 +44,7 @@ export function RemoteDirectoryPicker({ hostId, hostLabel, connected, initialPat
 			return data;
 		},
 	});
+	const queryClient = useQueryClient();
 	const [folderName, setFolderName] = useState<string>();
 	const createFolder = useMutation({
 		mutationFn: async (input: { parent: string; name: string }) => {
@@ -51,16 +52,15 @@ export function RemoteDirectoryPicker({ hostId, hostLabel, connected, initialPat
 			if (error || !data) throw apiErrorException(error, t("remote.directoryPicker.createFailed"));
 			return data.path;
 		},
-		onSuccess: (created) => {
-			setFolderName(undefined);
-			navigate(created);
-		},
+		onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ["remote-fs-dirs", hostId] }); },
 	});
 	const browse = (next: string) => {
 		setFolderName(undefined);
 		createFolder.reset();
 		navigate(next);
 	};
+	const browseRef = useRef(browse);
+	browseRef.current = browse;
 	return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
 		<DialogContent showCloseButton={false} className="flex max-h-[min(640px,calc(100dvh-24px))] w-[min(560px,calc(100vw-24px))] flex-col overflow-hidden p-0 gap-0 max-w-none">
 			<div className="flex items-center gap-3 border-b border-border px-4 py-3">
@@ -78,7 +78,7 @@ export function RemoteDirectoryPicker({ hostId, hostLabel, connected, initialPat
 				<Button type="button" variant="ghost" size="sm" disabled={!connected || !directory.data || folderName !== undefined} onClick={() => setFolderName("")}><FolderPlus aria-hidden="true" />{t("remote.directoryPicker.newFolder")}</Button>
 				<Button type="button" variant="primary" size="sm" disabled={!connected || (!picked.length && !directory.data)} onClick={() => (onChooseMany && picked.length ? onChooseMany(picked) : directory.data && onChoose(directory.data.path))}>{picked.length ? t("remote.directoryPicker.addSelected", { count: picked.length }) : t("remote.directoryPicker.use")}</Button>
 			</div>
-			{folderName !== undefined && directory.data ? <form className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2" onSubmit={(event) => { event.preventDefault(); if (directory.data && folderName.trim()) createFolder.mutate({ parent: directory.data.path, name: folderName.trim() }); }}>
+			{folderName !== undefined && directory.data ? <form className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2" onSubmit={(event) => { event.preventDefault(); if (directory.data && folderName.trim()) createFolder.mutate({ parent: directory.data.path, name: folderName.trim() }, { onSuccess: (created) => browseRef.current(created) }); }}>
 				<Input autoFocus className="min-w-0 flex-1" aria-label={t("remote.directoryPicker.folderName")} placeholder={t("remote.directoryPicker.folderName")} value={folderName} disabled={!connected || createFolder.isPending} onChange={(event) => { setFolderName(event.target.value); createFolder.reset(); }} />
 				<Button type="button" variant="secondary" size="sm" disabled={createFolder.isPending} onClick={() => { setFolderName(undefined); createFolder.reset(); }}>{t("confirm.cancel")}</Button>
 				<Button type="submit" variant="primary" size="sm" loading={createFolder.isPending} loadingLabel={t("remote.directoryPicker.creatingFolder")} disabled={!connected || !folderName.trim()}>{t("remote.directoryPicker.createFolder")}</Button>

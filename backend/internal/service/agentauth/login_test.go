@@ -1107,7 +1107,7 @@ func TestRemoteSignInCapturesTheBrowserLink(t *testing.T) {
 	if err != nil || cancelled.CallbackURL != "" {
 		t.Fatalf("cancelled=%+v err=%v", cancelled, err)
 	}
-	left, err := filepath.Glob(filepath.Join(svc.dataDir, authWorkspaceRootName, "ui-claude-code", "browser-*"))
+	left, err := filepath.Glob(filepath.Join(svc.dataDir, authWorkspaceRootName, "browser-*"))
 	if err != nil || len(left) != 0 {
 		t.Fatalf("left behind %v, err=%v", left, err)
 	}
