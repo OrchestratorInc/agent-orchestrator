@@ -39,6 +39,15 @@ describe("parseOpenFolderPathArg", () => {
 		expect(parseOpenFolderPathArg(["electron.exe", "ao-app://callback?token=abc"])).toBeUndefined();
 	});
 
+	it("never takes a link for a folder, even one whose text resolves to a real directory", async () => {
+		const dir = await tempDir();
+		const resolvesToDir = `x/../${path.relative(process.cwd(), dir)}`;
+		expect(path.resolve(`ao:${resolvesToDir}`)).toBe(path.resolve(dir));
+		for (const scheme of ["ao", "ao-app", "AO", "https", "file"]) {
+			expect(parseOpenFolderPathArg(["electron.exe", `${scheme}:${resolvesToDir}`])).toBeUndefined();
+		}
+	});
+
 	it("skips a file path (not a directory) before finding the real directory", async () => {
 		const dir = await tempDir();
 		expect(parseOpenFolderPathArg(["electron.exe", __filename, dir])).toBe(path.resolve(dir));
