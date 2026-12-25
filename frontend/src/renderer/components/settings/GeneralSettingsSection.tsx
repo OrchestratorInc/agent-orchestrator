@@ -35,7 +35,8 @@ import { agentReadinessQueryKey, useAgentReadinessQuery } from "../../hooks/useA
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { OrchestratorModeRow } from "./OrchestratorModeRow";
 import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateLimitAgentFallback, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
-import { agentLabel } from "../../lib/agent-options";
+import { agentLabel, otherOpenCode } from "../../lib/agent-options";
+import { unknownAgentReadiness, withOneOpenCode } from "../../lib/agent-select-options";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -251,7 +252,8 @@ function LimitAgentFallbackRow() {
 	const current = settings?.limitAgentFallbacks;
 	if (current === undefined) return null;
 	const disabled = isLoading || saving;
-	const remaining = (settings?.chatHarnesses ?? []).filter((agent) => !current.includes(agent));
+	const agents = withOneOpenCode((settings?.chatHarnesses ?? []).map((id) => readiness?.find((agent) => agent.id === id) ?? unknownAgentReadiness(id, agentLabel(id))));
+	const remaining = agents.map((agent) => agent.id).filter((id) => !current.includes(id) && !current.includes(otherOpenCode(id) ?? ""));
 	const move = (index: number, by: number) => {
 		const next = [...current];
 		const [agent] = next.splice(index, 1);

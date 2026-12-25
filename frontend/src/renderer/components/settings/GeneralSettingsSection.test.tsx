@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../../hooks/useSettings";
@@ -223,6 +223,23 @@ describe("Switch agent at a usage limit", () => {
 		expect(screen.queryByRole("menuitem", { name: "Codex" })).not.toBeInTheDocument();
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Cursor" }));
 		expect(updateFallbacksMock).toHaveBeenCalledWith(["codex", "cursor"]);
+	});
+
+	it("offers OpenCode once, and not again when a version of it is listed", async () => {
+		readinessMock.mockReturnValue({ agents: [agent("opencode"), agent("opencode-v2"), agent("codex")] });
+		const chatHarnesses = ["codex", "opencode-v2", "opencode"];
+		settingsMock.mockReturnValue(settings({ chatHarnesses, limitAgentFallbacks: [] }));
+		renderSection();
+		await userEvent.click(screen.getByRole("button", { name: "Add agent" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "OpenCode" }));
+		expect(updateFallbacksMock).toHaveBeenCalledWith(["opencode-v2"]);
+		cleanup();
+
+		settingsMock.mockReturnValue(settings({ chatHarnesses, limitAgentFallbacks: ["opencode"] }));
+		renderSection();
+		await userEvent.click(screen.getByRole("button", { name: "Add agent" }));
+		expect(await screen.findByRole("menuitem", { name: "Codex" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "OpenCode" })).not.toBeInTheDocument();
 	});
 
 	it("lists the agents in order and reorders and removes them", async () => {
