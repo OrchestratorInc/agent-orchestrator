@@ -27,7 +27,7 @@ import type { components } from "../../api/schema";
 import type { AppShortcutId } from "../../shared/shortcuts";
 import type { GlobalSettingsSection } from "../stores/ui-store";
 import { renderedSnippetText } from "./chat-annotation-navigation";
-import { getSessionRowMarker, getSessionStatusDotView } from "./session-presentation";
+import { formatQuietActivityLabel, getSessionRowMarker, getSessionStatusDotView } from "./session-presentation";
 import { importableProject } from "./session-import";
 import type { ReactNode } from "react";
 import type { ArtifactRow } from "./artifacts";
@@ -290,7 +290,7 @@ export function buildFileSessionCommands(
 		id: `file-session:${workspace.hostId ?? "local"}:${session.id}`,
 		group: "sessions",
 		title: session.title,
-		subtitle: `${sessionBranchPresentation(session).branch || workspace.name} · ${session.displayStatus || session.status}`,
+		subtitle: `${sessionBranchPresentation(session).branch || workspace.name} · ${formatQuietActivityLabel(session.activity) || session.displayStatus || session.status}`,
 		...sessionTimestampFields(session),
 		keywords: [sessionBranchPresentation(session).branch ?? "", workspace.name, session.displayStatus ?? "", session.status],
 		action: {

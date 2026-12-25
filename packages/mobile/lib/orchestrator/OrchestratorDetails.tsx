@@ -195,7 +195,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 			<Text style={styles.section}>{workers.length ? `Workers · ${workers.length}` : "Workers"}</Text>
 			{workers.length === 0 ? <Text style={styles.empty}>None yet</Text> : null}
 			{workers.map((worker) => {
-				const visual = statusVisual(t, worker.status);
+				const visual = statusVisual(t, worker.turnStalled ? "quiet" : worker.status);
 				return (
 					<Pressable key={worker.id} testID={`details-worker-${worker.id}`} accessibilityRole="button" accessibilityLabel={`${worker.displayName || worker.id}. ${visual.label}`} onPress={() => onOpenWorker(worker)} style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
 						<View style={[styles.dot, { backgroundColor: visual.color }]} />

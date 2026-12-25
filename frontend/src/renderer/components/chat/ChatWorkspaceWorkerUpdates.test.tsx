@@ -155,6 +155,13 @@ describe("orchestrator worker updates", () => {
 		expect(card.querySelector('[data-worker-state="working"]')).not.toBeNull();
 	});
 
+	it("marks a bot chat's worker card as quiet when its turn shows no sign of life", () => {
+		renderOrchestrator([automation("t1", 1, "Check current usage."), spawnRecord(), startedReply], vi.fn(), worker({ status: "working", activity: { state: "active", turnStalled: true, turnSilentForMs: 600_000 } }), "worker", "completed", undefined, undefined, true);
+		const card = screen.getByTestId("spawned-agent");
+		expect(card).toHaveTextContent(/^Audit usage, Quiet for 10m$/);
+		expect(card.querySelector('[data-worker-state="quiet"]')).not.toBeNull();
+	});
+
 	it("draws a mentioned bot's later answer below the reply the turn already gave", () => {
 		const answer: ConversationActivity = {
 			kind: "activity", id: "bot", turnId: "t1", sequence: 13, revision: 0, activityKind: "system", status: "completed", createdAt: at(2),

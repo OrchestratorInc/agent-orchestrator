@@ -33,6 +33,8 @@ export type SessionActivityState = (typeof SESSION_ACTIVITY_STATES)[number];
 export type SessionActivity = {
 	state: SessionActivityState;
 	lastActivityAt: string;
+	turnStalled?: boolean;
+	turnSilentForMs?: number;
 };
 
 export const KANBAN_COLUMNS = [
@@ -107,7 +109,7 @@ export function toSessionStatus(status?: string, isTerminated = false): SessionS
 }
 
 export function toSessionActivity(
-	activity?: { state?: string; lastActivityAt?: string } | null,
+	activity?: { state?: string; lastActivityAt?: string; turnStalled?: boolean; turnSilentForMs?: number } | null,
 ): SessionActivity | undefined {
 	if (!activity) {
 		return undefined;
@@ -115,6 +117,10 @@ export function toSessionActivity(
 	return {
 		state: activity.state && isSessionActivityState(activity.state) ? activity.state : "unknown",
 		lastActivityAt: activity.lastActivityAt ?? "",
+		...(activity.turnStalled ? { turnStalled: true } : {}),
+		...(typeof activity.turnSilentForMs === "number" && activity.turnSilentForMs > 0
+			? { turnSilentForMs: activity.turnSilentForMs }
+			: {}),
 	};
 }
 

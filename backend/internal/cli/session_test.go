@@ -1666,7 +1666,9 @@ func TestSessionClaimPRReview_RestoresSwitchesWhenTheClaimIsRefused(t *testing.T
 func TestSessionActivityLabelShowsTurnFailedOnlyInPlaceOfIdle(t *testing.T) {
 	for _, tc := range []struct {
 		state, lastTurnError, provision, want string
+		stalled                               bool
 	}{
+		{state: "active", stalled: true, want: "quiet"},
 		{state: "idle", lastTurnError: "boom", want: "turn failed"},
 		{state: "", lastTurnError: "boom", want: "-"},
 		{state: "working", lastTurnError: "boom", want: "working"},
@@ -1674,7 +1676,7 @@ func TestSessionActivityLabelShowsTurnFailedOnlyInPlaceOfIdle(t *testing.T) {
 		{state: "idle", want: "idle"},
 		{state: "idle", lastTurnError: "boom", provision: "failed", want: "start failed"},
 	} {
-		sess := sessionDTO{LastTurnError: tc.lastTurnError, ProvisionState: tc.provision}
+		sess := sessionDTO{LastTurnError: tc.lastTurnError, ProvisionState: tc.provision, TurnStalled: tc.stalled}
 		sess.Activity.State = tc.state
 		if got := sessionActivityLabel(sess); got != tc.want {
 			t.Errorf("state=%q error=%q provision=%q: label %q, want %q", tc.state, tc.lastTurnError, tc.provision, got, tc.want)

@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
-import { type getSessionRowIndicator, isSessionRowWorkingIndicator } from "../lib/session-presentation";
+import { formatQuietActivityLabel, type getSessionRowIndicator, isSessionRowWorkingIndicator } from "../lib/session-presentation";
 import { cn } from "../lib/utils";
 import { useSessionUnread } from "../stores/session-read-store";
 import type { WorkspaceSession } from "../types/workspace";
@@ -14,11 +14,13 @@ export function SessionStatusDot({ session, indicator }: {
 	session: WorkspaceSession;
 	indicator: ReturnType<typeof getSessionRowIndicator>;
 }) {
+	const { t } = useTranslation();
 	// A working agent shows the spinner even when its PR has a state to flag:
 	// the agent may be on another PR, and the hover card has the PR detail.
 	// The marker returns once the agent stops.
 	const working = isSessionRowWorkingIndicator(indicator);
 	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
+	const quietTitle = marker === "quiet" ? formatQuietActivityLabel(session.activity, t) : undefined;
 	// Filled until the user has opened the session since it last changed.
 	const unread = useSessionUnread(session);
 	const previous = useRef(marker);
@@ -35,6 +37,8 @@ export function SessionStatusDot({ session, indicator }: {
 		<span
 			aria-hidden="true"
 			className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5"
+			data-session-quiet={quietTitle ? "" : undefined}
+			title={quietTitle}
 		>
 			{marker ? (
 				<SessionMarkerIcon

@@ -37,7 +37,7 @@ import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../li
 import { useKeptArtifacts } from "../hooks/useKeptArtifacts";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type WorkspaceSummary, sessionLastMessageTimestamp, sortedWorkerSessions, workerSessions, sessionIsActive, CLOUD_PROJECT_KIND, ownScratchpadWorkspaces, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
-import { getSessionRowIndicator, isSessionRowWorkingIndicator } from "../lib/session-presentation";
+import { formatQuietActivityLabel, getSessionRowIndicator, isSessionRowWorkingIndicator } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
@@ -2125,13 +2125,17 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		Number.isFinite(previewAt) ? previewAt : 0,
 	);
 	const displayTimeIso = activityAtMs > 0 ? new Date(activityAtMs).toISOString() : undefined;
+	const indicatorLabel =
+		indicator === "quiet"
+			? (formatQuietActivityLabel(orchestrator?.activity, t) ?? t("activity.active"))
+			: indicator
+				? t(indicator === "attention" ? attentionLabelKey(orchestrator?.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
+				: null;
 	const activity = busy
 		? t("shell.activityWorking")
 		: !orchestrator
 			? t("shell.orchestratorNotStarted")
-			: indicator
-				? t(indicator === "attention" ? attentionLabelKey(orchestrator.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
-				: t("activity.idle");
+			: (indicatorLabel ?? t("activity.idle"));
 	const detailText = busy || !orchestrator
 		? activity
 		: lastMessage?.text?.trim() || (lastMessage?.attachmentsOnly
@@ -2431,12 +2435,13 @@ function OrchestratorPreviewCard({
 					shown.map((worker) => {
 						const indicator = getSessionRowIndicator(worker);
 						// The dot is decorative (aria-hidden), so screen readers get its status as words.
-						const statusKey = indicator ? (indicator === "attention" ? attentionLabelKey(worker.displayStatus) : ACTIVITY_LABEL_KEYS[indicator]) : null;
+						const quietLabel = indicator === "quiet" ? formatQuietActivityLabel(worker.activity, t) : undefined;
+						const statusLabel = quietLabel ?? (indicator ? t(indicator === "attention" ? attentionLabelKey(worker.displayStatus) : ACTIVITY_LABEL_KEYS[indicator]) : null);
 						return (
 							<span className="flex h-7 min-w-0 items-center text-sm text-foreground" data-orchestrator-preview-worker={worker.id} key={worker.id}>
 								<SessionStatusDot indicator={indicator} session={worker} />
 								<span className="truncate">{worker.title}</span>
-								{statusKey ? <span className="sr-only" data-orchestrator-preview-worker-status="">{`, ${t(statusKey)}`}</span> : null}
+								{statusLabel ? <span className="sr-only" data-orchestrator-preview-worker-status="">{`, ${statusLabel}`}</span> : null}
 							</span>
 						);
 					})
@@ -2862,6 +2867,7 @@ const ACTIVITY_LABEL_KEYS = {
 	working: "shell.activityWorking",
 	fixing_ci: "shell.activityFixingCi",
 	input: "shell.activityInput",
+	quiet: "activity.quietFor",
 	review: "shell.activityReview",
 	ready: "shell.activityReady",
 	merged: "shell.activityMerged",
@@ -2874,6 +2880,7 @@ const ACTIVITY_LABEL_TONE = {
 	working: "text-status-working",
 	fixing_ci: "text-status-validating",
 	input: "text-status-in-review",
+	quiet: "text-warning",
 	attention: "text-destructive",
 	ready: "text-status-ready",
 	review: "text-muted-foreground",
@@ -2918,6 +2925,7 @@ const SessionActivityLabel = memo(function SessionActivityLabel({ session, pinne
 			</span>
 		);
 	}
+	const quietLabel = indicator === "quiet" ? formatQuietActivityLabel(session.activity, t) : undefined;
 	const key = indicator === "attention" ? attentionLabelKey(session.displayStatus) : ACTIVITY_LABEL_KEYS[indicator];
 	return (
 		<span
@@ -2928,9 +2936,10 @@ const SessionActivityLabel = memo(function SessionActivityLabel({ session, pinne
 				ACTIVITY_LABEL_TONE[indicator],
 			)}
 			data-session-activity={indicator}
+			title={quietLabel}
 		>
 			<SessionStatusDot indicator={indicator} session={session} />
-			<span className="min-w-0 truncate">{t(key)}</span>
+			<span className="min-w-0 truncate">{quietLabel ?? t(key)}</span>
 			{/* A pinned row that has something to say keeps its pin after the words. */}
 			{pinned ? <Pin aria-hidden="true" className="ml-1.5 size-icon-xs shrink-0 text-muted-foreground" data-session-pin-inline="" /> : null}
 		</span>

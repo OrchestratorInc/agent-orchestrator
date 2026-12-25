@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	attentionZone,
+	formatQuietActivityLabel,
 	getAgentActivityView,
 	getAttentionZoneView,
 	getSessionRowIndicator,
@@ -411,5 +412,16 @@ describe("session presentation", () => {
 		["changes_requested", "Changes Requested", "var(--color-status-needs-you)"],
 	] as const)("centralizes the %s timeline pill", (status, label, tone) => {
 		expect(getSessionTimelinePillView(status)).toMatchObject({ label, tone, breathe: false });
+	});
+
+	it("stops pulsing and flags active turns quiet past threshold", () => {
+		const quiet = sessionWith({
+			status: "working",
+			activity: { state: "active", lastActivityAt: "", turnStalled: true, turnSilentForMs: 14 * 60_000 },
+		});
+		expect(isAgentActivityWorking(quiet.activity)).toBe(false);
+		expect(getSessionRowIndicator(quiet)).toBe("quiet");
+		expect(getSessionStatusDotView(quiet)).toMatchObject({ className: "bg-warning", breathe: false });
+		expect(formatQuietActivityLabel(quiet.activity)).toBe("Quiet for 14m");
 	});
 });

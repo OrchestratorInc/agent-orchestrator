@@ -110,6 +110,19 @@ describe("SessionLinkPreviewCard", () => {
 		expect(screen.queryByText(/sidebar/i)).not.toBeInTheDocument();
 	});
 
+	it("says how long a quiet worker has been silent instead of Working", () => {
+		const quiet = session({
+			displayStatus: "Working",
+			activity: { state: "active", lastActivityAt: "2026-10-08T10:00:00Z", turnStalled: true, turnSilentForMs: 14 * 60_000 },
+		});
+		mocks.source.mockReturnValue(source({ workspaces: [workspace(quiet)] }));
+
+		render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" />);
+
+		expect(screen.getByRole("status", { name: "Implement worker link previews, Quiet for 14m" })).toHaveTextContent("Quiet for 14m");
+		expect(screen.queryByText("Working")).not.toBeInTheDocument();
+	});
+
 	it("shows open for pending readiness and blocked only for real blockers", () => {
 		const worker = session({
 			prs: [

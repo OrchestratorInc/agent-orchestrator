@@ -3,11 +3,14 @@ import {
 	attentionZoneOrder,
 	boardAttentionZoneOrder,
 	boardKanbanColumnOrder,
+	formatElapsedCompact,
+	formatQuietActivityLabel as formatPortableQuietActivityLabel,
 	getAgentActivityView as getPortableAgentActivityView,
 	getAttentionZoneView as getPortableAttentionZoneView,
 	getKanbanColumnView as getPortableKanbanColumnView,
 	getSessionStatusView as getPortableSessionStatusView,
 	getSessionTimelinePillView as getPortableSessionTimelinePillView,
+	isAgentActivityQuiet,
 	isAgentActivityWorking,
 	isSessionIdle,
 	type AgentActivityView,
@@ -32,7 +35,7 @@ export function getAgentActivityView(
 	activity?: SessionActivity | null,
 	t: TFunction = appI18n.t,
 ): AgentActivityView {
-	return getPortableAgentActivityView(activity, translator(t));
+	return getPortableAgentActivityView(activity, translator(t), appI18n.resolvedLanguage ?? appI18n.language);
 }
 
 export function getSessionStatusView(
@@ -86,6 +89,7 @@ export function getSessionStatusDotView(
 	}
 	if (sectionStatus === "exited") return dot("bg-passive");
 	if (sessionNeedsInput(session)) return { ...dot("bg-status-needs-you"), needsInput: true };
+	if (isAgentActivityQuiet(session.activity)) return { className: "bg-warning", breathe: false };
 	if (sessionNeedsYou(session)) return dot("bg-status-needs-you");
 
 	const column = toKanbanColumn(session.kanbanColumn, sectionStatus);
@@ -110,7 +114,7 @@ export function getSessionStatusDotView(
  *    the shape tells them apart)
  *  - "merged", purple and dimmed: a PR that has landed, nothing left to do
  */
-export type SessionRowMarker = "input" | "attention" | "ready" | "review" | "merged";
+export type SessionRowMarker = "input" | "quiet" | "attention" | "ready" | "review" | "merged";
 
 /**
  * What a sidebar row says about its session, if anything, from the daemon's
@@ -130,6 +134,7 @@ export function getSessionRowMarker(session: {
 	if (display === "Terminated" || sectionStatus === "terminated" || display === "Closed without merge") return null;
 
 	if (sessionNeedsInput(session)) return "input";
+	if (isAgentActivityQuiet(session.activity)) return "quiet";
 	if (display === "CI failing" || display === "Merge conflicts" || display === "Changes requested") return "attention";
 	if (!display && (session.status === "ci_failed" || session.status === "changes_requested")) {
 		return "attention";
@@ -237,11 +242,20 @@ export function getSessionTimelinePillView(
 	return getPortableSessionTimelinePillView(status, translator(t));
 }
 
+export function formatQuietActivityLabel(
+	activity?: SessionActivity | null,
+	t: TFunction = appI18n.t,
+): string | undefined {
+	return formatPortableQuietActivityLabel(activity, translator(t), appI18n.resolvedLanguage ?? appI18n.language);
+}
+
 export {
 	attentionZone,
 	attentionZoneOrder,
 	boardAttentionZoneOrder,
 	boardKanbanColumnOrder,
+	formatElapsedCompact,
+	isAgentActivityQuiet,
 	isAgentActivityWorking,
 	isSessionIdle,
 };

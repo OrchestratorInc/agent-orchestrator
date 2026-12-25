@@ -77,6 +77,33 @@ function formatUnit(value: number): string {
 	return value.toFixed(1).replace(/\.0$/, "");
 }
 
+function formatCompactUnit(value: number, unit: "minute" | "hour" | "day", locale?: string): string {
+	if (locale && !locale.toLowerCase().startsWith("en")) {
+		try {
+			return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "narrow" }).format(value);
+		} catch {
+			// Fall through to compact English units for unrecognized locale tags.
+		}
+	}
+	return `${value}${unit[0]}`;
+}
+
+export function formatElapsedCompact(ms: number, locale?: string): string {
+	const totalMinutes = Math.max(0, Math.floor(ms / 60_000));
+	if (totalMinutes < 1) return `<${formatCompactUnit(1, "minute", locale)}`;
+	if (totalMinutes < 60) return formatCompactUnit(totalMinutes, "minute", locale);
+	const totalHours = Math.floor(totalMinutes / 60);
+	const remMinutes = totalMinutes % 60;
+	if (totalHours < 24) {
+		const hours = formatCompactUnit(totalHours, "hour", locale);
+		return remMinutes > 0 ? `${hours} ${formatCompactUnit(remMinutes, "minute", locale)}` : hours;
+	}
+	const days = Math.floor(totalHours / 24);
+	const remHours = totalHours % 24;
+	const dayPart = formatCompactUnit(days, "day", locale);
+	return remHours > 0 ? `${dayPart} ${formatCompactUnit(remHours, "hour", locale)}` : dayPart;
+}
+
 /**
  * A session branch as people read it: the topic after the `ao/<session>/`
  * namespace, which only ties the PR to its session. A bare `root` branch has

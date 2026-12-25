@@ -2253,7 +2253,9 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
 	turnErrors := s.failedLatestTurns(ctx, filtered)
-	subagents := s.subagentActivity(ctx)
+	subagents, subagentsOK := s.subagentActivity(ctx)
+	liveness, livenessOK := s.conversationLiveness(ctx, filtered)
+	now := s.now()
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
 		facts, found := cleanupBySession[rec.ID]
@@ -2263,6 +2265,10 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 		}
 		sess.TerminalTitle = presentedTerminalTitle(rec, titles[rec.ID])
 		sess.LastTurnError = turnErrors[rec.ID]
+		if subagentsOK && (livenessOK || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat) {
+			hasRunning := s.hasRunningTools(rec.ID) || subagents[rec.ID] == domain.ActivityActive
+			sess.TurnStalled, sess.TurnSilentForMs = deriveTurnStall(sess.SessionRecord, liveness[rec.ID], hasRunning, now)
+		}
 		out = append(out, sess)
 	}
 	if s.statusRecoveryRevision() != recoveryRevision {
@@ -2910,12 +2916,18 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if err != nil {
 		return domain.Session{}, errors.Errorf("list session artifacts %s: %w", rec.ID, err)
 	}
-	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup, s.subagentActivity(ctx))
+	subagents, subagentsOK := s.subagentActivity(ctx)
+	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup, subagents)
 	if err != nil {
 		return domain.Session{}, err
 	}
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
 	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
+	liveness, livenessOK := s.conversationLiveness(ctx, []domain.SessionRecord{rec})
+	if subagentsOK && (livenessOK || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat) {
+		hasRunning := s.hasRunningTools(rec.ID) || subagents[rec.ID] == domain.ActivityActive
+		sess.TurnStalled, sess.TurnSilentForMs = deriveTurnStall(sess.SessionRecord, liveness[rec.ID], hasRunning, s.now())
+	}
 	return sess, nil
 }
 
@@ -2925,17 +2937,17 @@ type liveSubagentLister interface {
 
 // subagentActivity maps each session with working subagents to active, or to
 // the state of one that needs the user.
-func (s *Service) subagentActivity(ctx context.Context) map[domain.SessionID]domain.ActivityState {
+func (s *Service) subagentActivity(ctx context.Context) (map[domain.SessionID]domain.ActivityState, bool) {
 	lister, ok := s.store.(liveSubagentLister)
 	if !ok {
-		return nil
+		return nil, true
 	}
 	rows, err := lister.ListLiveSubagents(ctx)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Warn("list live subagents", "err", err)
 		}
-		return nil
+		return nil, false
 	}
 	parents := make(map[domain.SessionID]domain.SessionID, len(rows))
 	for _, row := range rows {
@@ -2956,7 +2968,7 @@ func (s *Service) subagentActivity(ctx context.Context) map[domain.SessionID]dom
 			}
 		}
 	}
-	return out
+	return out, true
 }
 
 // withSubagentActivity shows a chat as working, or as needing the user, while
@@ -2973,6 +2985,40 @@ func withSubagentActivity(rec domain.SessionRecord, subagents map[domain.Session
 // failedLatestTurnLister is the optional store read behind LastTurnError.
 type failedLatestTurnLister interface {
 	ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error)
+}
+
+type conversationLivenessReader interface {
+	SelectConversationLivenessForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ConversationLiveness, error)
+}
+
+type runningToolsChecker interface {
+	HasRunningTools(id domain.SessionID) bool
+}
+
+func (s *Service) hasRunningTools(id domain.SessionID) bool {
+	checker, ok := s.outputTypeReconciler.(runningToolsChecker)
+	return ok && checker.HasRunningTools(id)
+}
+
+func (s *Service) conversationLiveness(ctx context.Context, records []domain.SessionRecord) (map[domain.SessionID]domain.ConversationLiveness, bool) {
+	ids := make([]domain.SessionID, 0, len(records))
+	for _, rec := range records {
+		if !rec.IsTerminated && rec.Activity.State == domain.ActivityActive && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+			ids = append(ids, rec.ID)
+		}
+	}
+	reader, ok := s.store.(conversationLivenessReader)
+	if !ok || len(ids) == 0 {
+		return nil, true
+	}
+	rows, err := reader.SelectConversationLivenessForSessions(ctx, ids)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("select conversation liveness", "err", err)
+		}
+		return nil, false
+	}
+	return rows, true
 }
 
 // failedLatestTurns maps each session whose latest Chat turn failed to that

@@ -140,7 +140,7 @@ func writeSessionTop(cmd *cobra.Command, entries []sessionTopEntry, total uint64
 		if e.Activity.State != string(domain.ActivityActive) {
 			idle = sessionAge(now, e.Activity.LastActivityAt)
 		}
-		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", e.ID, emptyDash(e.Activity.State), rss, procs, idle); err != nil {
+		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", e.ID, sessionActivityState(e.sessionDTO), rss, procs, idle); err != nil {
 			return err
 		}
 	}

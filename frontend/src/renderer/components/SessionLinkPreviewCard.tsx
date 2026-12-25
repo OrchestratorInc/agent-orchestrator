@@ -16,7 +16,7 @@ import { IMAGE_CHECKERBOARD, isRasterImagePath, isSvgPath } from "../lib/image-f
 import { cn } from "../lib/utils";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { parseArtifactLink, parseSessionLink } from "../lib/session-links";
-import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
+import { formatQuietActivityLabel, getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
 import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
 import { useSessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
@@ -125,7 +125,7 @@ function SessionCardBody({ session, detail }: { session: WorkspaceSession; detai
 		? t("session.statusUnavailable")
 		: session.needsResume && !session.isTerminated
 			? t("session.importedNotOpened")
-			: session.displayStatus || getSessionStatusView(session.status, t).label;
+			: formatQuietActivityLabel(session.activity, t) || session.displayStatus || getSessionStatusView(session.status, t).label;
 	return (
 		<div className="space-y-1.5" role="status" aria-label={`${session.title}, ${status}`}>
 			<div className="flex min-w-0 items-start gap-2">

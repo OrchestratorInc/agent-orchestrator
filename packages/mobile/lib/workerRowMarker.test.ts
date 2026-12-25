@@ -15,6 +15,7 @@ function session(overrides: Partial<DashboardSession>): DashboardSession {
 describe("workerRowIndicator", () => {
 	it.each<[Partial<DashboardSession>, ReturnType<typeof workerRowIndicator>]>([
 		[{ status: "working", activity: "active" }, "working"],
+		[{ status: "working", activity: "active", turnStalled: true }, "quiet"],
 		[{ status: "spawning" }, "working"],
 		[{ provisionState: "provisioning", status: "idle", activity: "idle" }, "working"],
 		// Working wins over a PR that needs attention.
