@@ -844,10 +844,13 @@ describe("Sessions and orchestrators", () => {
 		const names = () => Array.from(section.querySelectorAll("[data-orchestrator-open]"), (row) => row.textContent);
 		expect(names()[0]).toContain("Nova");
 		expect(names()[1]).toContain("Release");
-		// Dragging tells the two apart too: the remote row moves above this computer's.
+		// Each machine's orchestrators sit under its name, this computer's first, with no host pill on the row.
+		expect(Array.from(section.querySelectorAll("[data-orchestrator-place-label]"), (label) => label.textContent)).toEqual(["This computer", "Box B"]);
+		expect(within(release).queryByText("Box B")).toBeNull();
+		// A drop on another machine's orchestrator leaves each under its own machine.
 		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: sessionUiKey("proj-1", "box-b") }, over: { id: "proj-1" } }));
-		expect(names()[0]).toContain("Release");
-		expect(names()[1]).toContain("Nova");
+		expect(names()[0]).toContain("Nova");
+		expect(names()[1]).toContain("Release");
 	});
 
 	it("changes orchestrator density and order independently from the Orchestrators ⋯ menu", async () => {
@@ -985,9 +988,44 @@ describe("Sessions and orchestrators", () => {
 			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected" }],
 			remoteWorkspaces: [messaged("proj-mac", undefined, "box-b")],
 		});
-		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["cloud-mine", "cloud-old", "proj-a", "proj-mac", "proj-old"]);
+		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-a", "proj-old", "cloud-mine", "cloud-old", "proj-mac"]);
 		act(() => useSidebarViewStore.getState().touchOrchestrator("cloud-mate", Date.now(), { ensureListed: true }));
-		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["cloud-mate", "cloud-mine", "cloud-old", "proj-a", "proj-mac", "proj-old"]);
+		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-a", "proj-old", "cloud-mate", "cloud-mine", "cloud-old", "proj-mac"]);
+	});
+
+	it("labels where orchestrators run only once they run in more than one place, with Retry for an offline or unreachable machine", () => {
+		const mac: WorkspaceSummary = { ...botProject("Release"), id: "proj-mac", path: "/tmp/proj-mac", hostId: "box-b", sessions: [] };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", sessionUiKey("proj-mac", "box-b")] });
+		renderSidebar({ workspaces: [botProject("Project One"), adhoc] });
+		expect(document.querySelector("[data-orchestrator-place-label]")).toBeNull();
+		cleanup();
+		renderSidebar({
+			workspaces: [botProject("Project One"), adhoc],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "offline" }],
+			remoteWorkspaces: [mac],
+		});
+		const box = screen.getByRole("group", { name: "Box B" });
+		expect(box.querySelector('[data-orchestrator-row="proj-mac"]')).not.toBeNull();
+		expect(within(box).getByText("Offline")).toBeInTheDocument();
+		expect(within(box).getByRole("button", { name: "Retry Box B" })).toBeInTheDocument();
+		cleanup();
+		renderSidebar({
+			workspaces: [botProject("Project One"), adhoc],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "offline", unreachable: true }],
+			remoteWorkspaces: [mac],
+		});
+		const unreachable = screen.getByRole("group", { name: "Box B" });
+		expect(within(unreachable).getByText("Reconnecting…")).toBeInTheDocument();
+		expect(within(unreachable).getByRole("button", { name: "Retry Box B" })).toBeInTheDocument();
+		cleanup();
+		renderSidebar({
+			workspaces: [botProject("Project One"), adhoc],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected", missedCheck: true }],
+			remoteWorkspaces: [mac],
+		});
+		const missed = screen.getByRole("group", { name: "Box B" });
+		expect(within(missed).getByText("Reconnecting…")).toBeInTheDocument();
+		expect(within(missed).queryByRole("button", { name: "Retry Box B" })).toBeNull();
 	});
 
 
