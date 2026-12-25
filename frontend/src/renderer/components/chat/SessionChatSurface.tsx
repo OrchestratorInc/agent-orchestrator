@@ -680,7 +680,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		if (session.kind !== "worker" || !snapshot?.harness || !skillsSettled) return;
 		rememberChatSkills(snapshot.harness, hostId, skills, session.workspaceId);
 	}, [hostId, session.kind, session.workspaceId, skills, skillsSettled, snapshot?.harness]);
-	const { paths, truncated, isLoading: filePathsLoading } = useWorkspaceFilePaths(session.id, Boolean(snapshot) && !session.needsResume, hostId);
+	const { paths, truncated, isLoading: filePathsLoading } = useWorkspaceFilePaths(session.id, Boolean(snapshot) && !session.needsResume && session.provisionState !== "provisioning", hostId);
 	const composerReferences = useComposerReferences(session, hostId, Boolean(snapshot) && !session.needsResume && !session.cloud);
 	const composerBots = useComposerBots(session.workspaceId, Boolean(snapshot) && !hostId && !session.cloud && !session.needsResume && isOrchestratorSession(session) && orchestratorMode === "v2");
 	// Files picked into a draft are leased to it, so a removed chip or a
