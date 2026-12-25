@@ -37,6 +37,8 @@ export type ArtifactRow = {
 	hostId?: string;
 	/** Undefined for a Scratchpad session. */
 	projectId?: string;
+	/** Set on a file its agent registered as an artifact: only those take new comments. */
+	registered?: boolean;
 	/** Set on a row that stands for a bundle directory; `path` is a file inside it. */
 	bundle?: ArtifactBundle;
 	/** A cloud file's committed version (SHA-256), from its session's artifact list. */
@@ -51,7 +53,8 @@ export type ArtifactRow = {
 	shareAccess?: CloudShareAccess;
 	/**
 	 * Set on a row from an archived session. Its files are view only: they can
-	 * be previewed, shared, downloaded or deleted, not edited or sent feedback.
+	 * be previewed, commented on, shared, downloaded or deleted, not edited,
+	 * and their comments are not sent to the agent.
 	 */
 	archived?: boolean;
 	/**
@@ -205,6 +208,7 @@ export function groupArtifactsByProject(workspaces: readonly WorkspaceSummary[],
 					cloud: session.cloud,
 					...(hostId ? { hostId } : {}),
 					projectId: isScratchpad ? undefined : workspace.id,
+					...(artifact.registered ? { registered: true } : {}),
 					bundle: artifact.bundle,
 					...(artifact.shareUrl ? { shareUrl: artifact.shareUrl } : {}),
 					...(artifact.shareUrl && artifact.shareAccess ? { shareAccess: artifact.shareAccess } : {}),
@@ -273,6 +277,7 @@ function keptArtifactRows(set: KeptArtifactSet, projectId: string | undefined): 
 		sessionId: set.sessionId,
 		sessionTitle: set.title,
 		...(projectId ? { projectId } : {}),
+		...(artifact.registered ? { registered: true } : {}),
 		bundle: artifact.bundle,
 		...(artifact.shareUrl ? { shareUrl: artifact.shareUrl } : {}),
 		...(artifact.shareUrl && artifact.shareAccess ? { shareAccess: artifact.shareAccess } : {}),

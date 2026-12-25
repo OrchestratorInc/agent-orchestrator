@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
+import { noteRemoteHostAnswered } from "../lib/remote-chat-cache";
 import { ArchiveModalHost } from "./ArchiveModalHost";
 import { SessionsBoard } from "./SessionsBoard";
 import { TooltipProvider } from "./ui/tooltip";
@@ -39,7 +40,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	}),
 	useRemoteProjectQuery: (hostId: string) => ({
 		data: mocks.workspaces[hostId], isError: false, isSuccess: Boolean(mocks.workspaces[hostId]),
-		dataUpdatedAt: mocks.workspaces[hostId] ? Date.now() - 12 * 60_000 : 0,
+		dataUpdatedAt: Date.now(),
 	}),
 	useRemoteHostWorkspacesQuery: (hostId: string) => ({
 		data: mocks.workspaces[hostId] ? [mocks.workspaces[hostId]] : undefined, isError: false,
@@ -194,7 +195,7 @@ it("archives and restores through the selected host with host-scoped navigation"
 it("keeps actions unavailable while the host is offline", () => {
 	mocks.connected = [];
 	renderBoard("box-a");
-	expect(screen.getByTestId("host-offline")).toHaveTextContent("Offline");
+	expect(screen.getByTestId("host-offline")).toHaveTextContent("Reconnecting…");
 	expect(screen.queryByRole("button", { name: "Archive Fix login" })).toBeNull();
 	expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
 	expect(mocks.remotePost).not.toHaveBeenCalled();
@@ -203,6 +204,7 @@ it("keeps actions unavailable while the host is offline", () => {
 it("names the offline host and retries it from the board", () => {
 	mocks.connected = [];
 	mocks.remoteHosts = [{ hostId: "box-a", label: "Azure box", url: "http://box-a", status: "offline" }];
+	noteRemoteHostAnswered("box-a", Date.now() - 12 * 60_000);
 	renderBoard("box-a");
 	expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Azure box");
 	expect(screen.getByTestId("host-offline")).toHaveTextContent("Updated 12m ago");

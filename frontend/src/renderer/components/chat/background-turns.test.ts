@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ConversationMessage } from "../../types/conversation";
-import { daemonTurnIds } from "./background-turns";
+import type { ConversationActivity, ConversationMessage, ConversationTurn } from "../../types/conversation";
+import { daemonTurnIds, opensWithDigestMarker, shownWakeItems } from "./background-turns";
 
 const lead = (turnId: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({
 	kind: "message", id: `${turnId}-lead`, turnId, sequence: 1, revision: 0, role: "user", origin: "automation",
@@ -9,8 +9,58 @@ const lead = (turnId: string, extra: Partial<ConversationMessage> = {}): Convers
 
 describe("daemonTurnIds", () => {
 	it("counts a turn the app opened, but not a new orchestrator's kickoff, whose replies are its hello", () => {
-		const turns = daemonTurnIds([lead("wake"), lead("hello", { clientMessageId: "orchestrator-greeting:qa-engineer-2" })]);
+		const turns = daemonTurnIds({ items: [lead("wake"), lead("hello", { clientMessageId: "orchestrator-greeting:qa-engineer-2" })], turns: [] });
 		expect(turns.has("wake")).toBe(true);
 		expect(turns.has("hello")).toBe(false);
+	});
+
+	it("shows a subagent result's final answer once, and keeps a silent, narrated, digest-marked or running one hidden", () => {
+		const results = (turnId: string) => lead(turnId, { text: "Reports since your previous turn:\n\n[done] [Research](ao://sessions/p/s-1)\n\nThe user doesn't see this message or your subagents. If other parts of this work are still running, end with no text." });
+		const step = (turnId: string, sequence: number): ConversationActivity => ({ kind: "activity", id: `${turnId}-step`, turnId, sequence, revision: 0, activityKind: "mcp_tool", status: "completed", summary: "ao: session_read", createdAt: "2026-12-20T00:00:01Z" });
+		const said = (id: string, turnId: string, text: string, sequence = 3): ConversationMessage => ({ ...lead(turnId), id, sequence, role: "assistant", origin: "provider", text });
+		const answer = said("answer", "answered", "Usage is up and frames got smoother.");
+		const items = [
+			results("answered"), step("answered", 2), answer,
+			results("silent"), said("blank", "silent", " "),
+			results("narrated"), said("narration", "narrated", "Let me read the report.", 2), step("narrated", 3),
+			results("digest"), said("marked", "digest", "[digest] Filed."),
+			results("running"), said("streaming", "running", "Usage is up"),
+			lead("wake"), said("wake-reply", "wake", "Merged."),
+		];
+		const turns: ConversationTurn[] = [...["answered", "silent", "narrated", "digest", "wake"].map((id) => ({ id, state: "completed" as const, requestedAt: "" })), { id: "running", state: "running", requestedAt: "" }];
+		const daemon = daemonTurnIds({ items, turns });
+		expect([...daemon].sort()).toEqual(["digest", "narrated", "running", "silent", "wake"]);
+		const answered = [step("answered", 2), answer];
+		expect(shownWakeItems(answered, { state: "completed" }, daemon)).toBe(answered);
+		expect(shownWakeItems(items.slice(5, 8), { state: "completed" }, daemon)).toEqual([]);
+	});
+});
+
+describe("replies marked for the digest", () => {
+	const reply = (id: string, text: string, streaming = false): ConversationMessage => ({
+		kind: "message", id, turnId: "review", sequence: 2, revision: 0, role: "assistant", origin: "provider", streaming, createdAt: "2026-12-20T00:00:01Z", text,
+	});
+
+	it("reads the marker at the start, in any case and inside Markdown, and a streaming start that may become it", () => {
+		for (const text of ["[digest] Passed.", "  [Digest]", "**[digest]** Passed.", "> [DIGEST] Passed.", "\n- `[digest]` Passed."]) expect(opensWithDigestMarker(text)).toBe(true);
+		for (const text of ["See [digest] below.", "Digest: passed.", "[PR #12](https://github.com/o/r/pull/12) passed.", ""]) expect(opensWithDigestMarker(text)).toBe(false);
+		expect(opensWithDigestMarker("[dig", true)).toBe(true);
+		expect(opensWithDigestMarker("[dig")).toBe(false);
+		expect(opensWithDigestMarker("[PR", true)).toBe(false);
+		expect(opensWithDigestMarker("", true)).toBe(false);
+	});
+
+	it("never shows one, even in a turn the chat otherwise shows whole", () => {
+		const items = [
+			lead("review", { text: "AO review done: approved\nPR: https://github.com/o/r/pull/12688\nReviewed commit: 6e51cc1\nRun: run-1" }),
+			reply("r1", "[digest] #12688 (density and collapse) passed review."),
+			reply("r2", "[digest]"),
+			reply("r3", "#12688 is ready to merge."),
+		];
+		const daemon = daemonTurnIds({ items, turns: [] });
+		expect(daemon.has("review")).toBe(false);
+		expect(shownWakeItems(items, undefined, daemon).map((item) => item.id)).toEqual(["review-lead", "r3"]);
+		const plain = [items[0]!, items[3]!];
+		expect(shownWakeItems(plain, undefined, daemon)).toBe(plain);
 	});
 });

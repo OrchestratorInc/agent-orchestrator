@@ -41,7 +41,7 @@ import { warmChatMedia } from "../lib/chat-media-warm";
 import { toWireAttachments, type OutgoingAttachment } from "../lib/attachment-uploads";
 import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, workspaceRecoveryEpoch } from "./useSessionWorkspaceFiles";
 import { markSessionArchived, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
-import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
+import { resumeAgentError, resumeInFlight, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { useLatestCallback } from "./useStable";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
@@ -97,6 +97,8 @@ export interface ConversationSendInput {
 	clientMessageId?: string;
 	/** The user's one-click "continue" after stopping a turn. */
 	continuation?: boolean;
+	/** Other orchestrators picked with @; the daemon sends them the message too. */
+	botMentions?: components["schemas"]["ConversationBotMentionRequest"][];
 	/** Switches the agent first; the new agent answers this message as its first turn. */
 	providerSwitch?: Omit<components["schemas"]["ProviderSwitchRequest"], "idempotencyKey" | "message">;
 	/** What the transcript's "Switched" line shows while the switch runs. Never sent. */
@@ -220,6 +222,7 @@ type ConversationDispatchTrackingBySession = Record<string, ConversationDispatch
  * item, so treating it as a partial server update would make ordering unsafe.
  */
 export type ConversationLocalEcho = {
+	switchTo?: string;
 	resetContext?: boolean;
 	clientMessageId: string;
 	text: string;
@@ -266,6 +269,7 @@ function sendLocalEcho(clientMessageId: string, input: ConversationSendInput): C
 	return {
 		clientMessageId,
 		...(input.resetContext ? { resetContext: true } : {}),
+		switchTo: input.providerSwitch?.targetHarness,
 		text: input.text,
 		continuation: input.continuation,
 		fileReferences: input.fileReferences,
@@ -2834,6 +2838,7 @@ async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: s
 export function useProviderSwitchCommand(sessionId: string, hostId?: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
+		scope: { id: JSON.stringify(["provider-switch", hostId, sessionId]) },
 		mutationFn: async (request: Omit<components["schemas"]["ProviderSwitchRequest"], "idempotencyKey">) => {
 			const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/provider-switch", {
 				params: { path: { sessionId } },
@@ -2845,7 +2850,10 @@ export function useProviderSwitchCommand(sessionId: string, hostId?: string) {
 			}
 			return data;
 		},
-		onSuccess: () => {
+		onSuccess: (_, request) => {
+			if (request.queueWhenBusy && !request.message) {
+				return queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
+			}
 			markAgentSwitched(sessionId);
 			return refreshAfterProviderSwitch(queryClient, sessionId, hostId);
 		},
@@ -3186,8 +3194,14 @@ export function useConversationCommands(
 					params: { path: { sessionId: sessionId as string } },
 				},
 			);
-			if (error)
-				throw resumeAgentError(error, response.status);
+			if (error) {
+				const refused = resumeAgentError(error, response.status);
+				const inFlight = apiErrorCode(refused) === "AGENT_RESUME_IN_PROGRESS" ? resumeInFlight(sessionUiKey(sessionId as string, hostId)) : undefined;
+				if (!inFlight) throw refused;
+				await inFlight.catch((joined: unknown) => {
+					throw apiErrorCode(joined) ? joined : refused;
+				});
+			}
 			return data;
 		},
 		onSuccess: () => {
@@ -3252,6 +3266,35 @@ export function useConversationCommands(
 			} : current,
 		);
 	};
+	const switchAndContinue = useMutation({
+		mutationFn: async (request: components["schemas"]["ControllersSwitchAndContinueConversationRequest"] & { targetSessionId: string }) => {
+			const { targetSessionId, ...body } = request;
+			const { data, error, response } = await clientForSessionHost(hostId).POST(
+				"/api/v1/sessions/{sessionId}/conversation/switch-and-continue",
+				{
+					params: { path: { sessionId: targetSessionId } },
+					body,
+				},
+			);
+			if (error) throw switchOutcomeUnknown(response.status, error) ? error : new ProviderSwitchFailed(error);
+			return data;
+		},
+		onSuccess: (_data, { targetSessionId, targetHarness }) => {
+			if (targetHarness) {
+				void refreshAfterProviderSwitch(queryClient, targetSessionId, hostId);
+				return;
+			}
+			refreshOrchestratorDefaults(queryClient, hostId);
+			refreshSessionInBackground(targetSessionId);
+			invalidateConversationProviderCatalogs(queryClient, targetSessionId, hostId);
+		},
+		onError: (error, { targetSessionId, targetHarness }) => {
+			if (!(error instanceof ProviderSwitchFailed)) {
+				if (targetHarness) void refreshAfterProviderSwitch(queryClient, targetSessionId, hostId).catch(() => {});
+				else refreshSessionInBackground(targetSessionId);
+			}
+		},
+	});
 	const chooseSettings = useMutation({
 		// A tail refresh keeps a pick on screen while its write is pending (refreshLocalConversationTail).
 		mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY,
@@ -3334,7 +3377,7 @@ export function useConversationCommands(
 			return { sentOn: currentTurnIdRef.current };
 		},
 		onError: (_error, _input, sent) => setSteerRefusedOn({ sentOn: sent?.sentOn, arrivedOn: currentTurnIdRef.current }),
-		mutationFn: async (input: { text: string; attachments?: WireImageContent[]; clientMessageId?: string; recoverOnly?: boolean }) => {
+		mutationFn: async (input: { text: string; attachments?: WireImageContent[]; clientMessageId?: string; recoverOnly?: boolean; excerpts?: WireExcerptReference[] }) => {
 			const { data, error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/steer",
 				{
@@ -3644,17 +3687,22 @@ export function useConversationCommands(
 		}
 		recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
 		const variables = { targetSessionId: sessionId, clientMessageId, input: normalizedInput };
-		if (!terminated && !whenReady) return send.mutateAsync(variables);
-		// An archived chat is restored by sending to it. The message shows at once,
-		// as any send's does, and goes out only after the restore succeeded, so it
-		// lands after it. A failed restore sent nothing: the composer gets the draft
-		// back with the reason, and the session stays archived.
+		const agentStopped = !terminated && !whenReady && !resumingAgent && conversationControllerState(queryClient, sessionId, hostId) === "stopped";
+		if (!terminated && !whenReady && !agentStopped) return send.mutateAsync(variables);
+		// An archived chat is restored by sending to it, and a stopped agent resumed. The
+		// message shows at once, as any send's does, and goes out only after the restore
+		// or resume succeeded, so it lands after it. A failed one sent nothing: the
+		// composer gets the draft back with the reason, and the session stays as it was.
 		const echo = {
 			...sendLocalEcho(clientMessageId, normalizedInput),
 			providerSwitch: switchEcho(normalizedInput.switchDisplay, normalizedInput.providerSwitch?.targetHarness, newestCachedSequence(queryClient, sessionId, hostId)),
 		};
 		addConversationLocalEcho(queryClient, stateKey(sessionId), whenReady ? { ...echo, delivery: "held" } : echo);
-		return (whenReady ?? resume.mutateAsync()).then(
+		const ready = whenReady ?? resume.mutateAsync().then(() => undefined, (error: unknown) => {
+			if (agentStopped && apiErrorCode(error) === "AGENT_NOT_EXITED") return;
+			throw error;
+		});
+		return ready.then(
 			() => send.mutateAsync(variables),
 			(error: unknown) => {
 				releaseConversationDispatch(queryClient, stateKey(sessionId), clientMessageId);
@@ -3796,10 +3844,10 @@ export function useConversationCommands(
 		}
 	});
 	const activateBranchCommand = useLatestCallback((branchId: string) => activateBranch.mutateAsync(branchId));
-	const steerCommand = useLatestCallback(async (text: string, attachments?: WireImageContent[], clientMessageId?: string, recoverOnly?: boolean): Promise<ChatSteerOutcome> => {
+	const steerCommand = useLatestCallback(async (text: string, attachments?: WireImageContent[], clientMessageId?: string, recoverOnly?: boolean, excerpts?: WireExcerptReference[]): Promise<ChatSteerOutcome> => {
 		try {
 			if (sessionId) recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
-			await steer.mutateAsync({ text, attachments, clientMessageId, recoverOnly });
+			await steer.mutateAsync(excerpts?.length ? { text, attachments, clientMessageId, recoverOnly, excerpts } : { text, attachments, clientMessageId, recoverOnly });
 			return { status: "accepted" };
 		} catch (error) {
 			const outcome = steerNonAcceptance(error);
@@ -3866,6 +3914,27 @@ export function useConversationCommands(
 		 *  the confirmation opens because the worktree keeps changing. */
 		previewRollback: previewRollbackCommand,
 		rollbackPending: rollback.isPending,
+		switchingTurnId: switchAndContinue.isPending && switchAndContinue.variables?.targetSessionId === sessionId
+			? switchAndContinue.variables.expectedTurnId
+			: undefined,
+		switchAndContinuePending: switchAndContinue.isPending && switchAndContinue.variables?.targetSessionId === sessionId,
+		switchAndContinueError:
+			switchAndContinue.variables?.targetSessionId === sessionId && switchAndContinue.error
+				? apiErrorMessage(switchAndContinue.error)
+				: undefined,
+		resetSwitchAndContinueError: () => switchAndContinue.reset(),
+		switchAndContinue: (
+			request: Omit<components["schemas"]["ControllersSwitchAndContinueConversationRequest"], "idempotencyKey"> & {
+				idempotencyKey?: string;
+			},
+		) => {
+			if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
+			return switchAndContinue.mutateAsync({
+				...request,
+				idempotencyKey: request.idempotencyKey ?? crypto.randomUUID(),
+				targetSessionId: sessionId,
+			});
+		},
 		rollbackError:
 			apiErrorCode(rollback.error) === "CHAT_ROLLBACK_FILES_CHANGED"
 				? "Files changed while this was open. Check the updated list, then roll back again."
@@ -3983,6 +4052,8 @@ const DEFINITIVE_STEER_NON_ACCEPTANCE_CODES = new Set([
 	"CHAT_CONTROLLER_NOT_READY",
 	"CHAT_AUTH_REQUIRED",
 	"CHAT_OPEN_ELSEWHERE",
+	"CHAT_EXCERPT_INVALID",
+	"CHAT_EXCERPT_STALE",
 ]);
 
 function steerNonAcceptance(error: unknown): ChatSteerOutcome | undefined {
@@ -4481,6 +4552,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		continueTurnId: wire.continueTurnId,
 		conversationId: wire.conversationId,
 		supportsFileReferences: wire.supportsFileReferences,
+		supportsSteerExcerpts: wire.supportsSteerExcerpts,
 		sessionId: wire.sessionId,
 		harness: wire.harness ?? "",
 		mode: wire.mode as SessionMode,
@@ -4574,7 +4646,11 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		turns: (wire.turns ?? []).map((turn) => ({
 			id: turn.id,
 			state: turn.state as TurnState,
+			switchTo: turn.switchTo,
+			resetContext: turn.resetContext,
 			providerTurnId: turn.providerTurnId,
+			model: turn.model || undefined,
+			reasoningEffort: turn.reasoningEffort || undefined,
 			retryOfTurnId: turn.retryOfTurnId,
 			// A message released from a held queue by a provider switch sorts after its "Switched" row.
 			anchorSequence: turn.anchorSequence ?? undefined,

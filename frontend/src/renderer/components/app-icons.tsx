@@ -73,6 +73,7 @@ import {
 	Sun as MynaSun,
 	Table as MynaTable,
 	Tablet as MynaTablet,
+	Target as MynaTarget,
 	Terminal as MynaTerminal,
 	TypeBold as MynaTypeBold,
 	TypeItalic as MynaTypeItalic,
@@ -134,7 +135,9 @@ import {
 	QrCode as LucideQrCode,
 	Quote as LucideQuote,
 	Regex as LucideRegex,
+	Smile as LucideSmile,
 	RotateCcw as LucideRotateCcw,
+	ScanSearch as LucideScanSearch,
 	Sheet as LucideSheet,
 	Cpu as LucideCpu,
 	Split as LucideSplit,
@@ -421,11 +424,13 @@ export const QrCode = fromLucide(LucideQrCode, "qr-code");
 export const Quote = fromLucide(LucideQuote, "quote");
 export const RefreshCw = fromEditorial(editorialIcons.RefreshCw, "refresh-cw");
 export const Regex = fromLucide(LucideRegex, "regex");
+export const Smile = fromLucide(LucideSmile, "smile");
 export const Repeat = fromMyna(MynaRepeat, "repeat");
 export const RotateCcw = fromLucide(LucideRotateCcw, "rotate-ccw");
 export const RotateCw = fromEditorial(editorialIcons.RotateCw, "rotate-cw");
 export const Rows3 = fromMyna(MynaRows, "rows-3");
 export const Save = fromMyna(MynaSave, "save");
+export const ScanSearch = fromLucide(LucideScanSearch, "scan-search");
 export const ScrollText = fromEditorial(editorialIcons.ScrollText, "scroll-text");
 export const Search = fromEditorial(editorialIcons.Search, "search");
 export const SelectMultiple = fromMyna(MynaSelectMultiple, "select-multiple");
@@ -456,6 +461,7 @@ export const Sun = fromMyna(MynaSun, "sun");
 export const Table2 = fromMyna(MynaTable, "table-2");
 export const Tablet = fromMyna(MynaTablet, "tablet");
 export const Tag = fromEditorial(editorialIcons.Tag, "tag");
+export const Target = fromMyna(MynaTarget, "target");
 export const TerminalSquare = fromMyna(MynaTerminal, "square-terminal");
 export const Trash2 = fromEditorial(editorialIcons.Trash2, "trash-2");
 export const TriangleAlert = fromMyna(MynaDangerTriangle, "triangle-alert");

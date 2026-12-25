@@ -64,13 +64,14 @@ func (h *HealthLoop) dueRoutines(ctx context.Context, project domain.ProjectReco
 		if since.IsZero() {
 			since = t.now.Add(-HealthInterval)
 		}
-		dueAt, slots := schedule.Slots(since.In(h.loc), t.now.In(h.loc))
+		loc := r.Location(h.loc)
+		dueAt, slots := schedule.Slots(since.In(loc), t.now.In(loc))
 		if slots == 0 {
 			continue
 		}
 		d := dueRoutine{
 			routine: r, run: run, missed: int64(slots - 1),
-			due: domain.RoutineDue{RoutineID: r.ID, Name: r.Name, Instruction: r.Instruction, DueAt: dueAt.UTC(), ScheduledFor: h.scheduledText(dueAt, t.now)},
+			due: domain.RoutineDue{RoutineID: r.ID, Name: r.Name, Instruction: r.Instruction, DueAt: dueAt.UTC(), ScheduledFor: scheduledText(dueAt, t.now, loc)},
 		}
 		if t.now.Sub(dueAt) > domain.RoutineLateAfter {
 			d.due.LateBecause = domain.RoutineLateNotRunning
@@ -113,13 +114,14 @@ func (h *HealthLoop) stillDue(r domain.OrchestratorRoutine, run domain.Orchestra
 	if since.IsZero() {
 		since = now.Add(-HealthInterval)
 	}
-	_, slots := schedule.Slots(since.In(h.loc), now.In(h.loc))
+	loc := r.Location(h.loc)
+	_, slots := schedule.Slots(since.In(loc), now.In(loc))
 	return slots > 0
 }
 
 // scheduledText writes a run's time as the user reads it, with the day when it is not today.
-func (h *HealthLoop) scheduledText(at, now time.Time) string {
-	local, today := at.In(h.loc), now.In(h.loc)
+func scheduledText(at, now time.Time, loc *time.Location) string {
+	local, today := at.In(loc), now.In(loc)
 	if local.YearDay() == today.YearDay() && local.Year() == today.Year() {
 		return domain.ClockText(local)
 	}
@@ -213,7 +215,12 @@ func (h *HealthLoop) runRoutines(ctx context.Context, t *tickState) error {
 				wake = append(wake, d)
 			}
 		}
-		errs = append(errs, h.deliverBriefDigest(ctx, projectID, workers, wake))
+		if err := h.deliverBriefDigest(ctx, projectID, workers, wake); err != nil {
+			// A brief runs only after its digest, so it waits for a later tick to deliver it.
+			errs = append(errs, err)
+			brief := func(d dueRoutine) bool { return d.routine.DeliversDigest }
+			workers, wake = slices.DeleteFunc(workers, brief), slices.DeleteFunc(wake, brief)
+		}
 		if len(workers) > 0 {
 			errs = append(errs, h.startRoutineWorkers(ctx, projectID, workers, t))
 		}

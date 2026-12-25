@@ -5,8 +5,7 @@ parallel AI coding-agent sessions. Project sessions own isolated Git
 worktrees. Projectless standalone workers own AO-managed plain-directory
 workspaces. Every session uses one interface mode at a time.
 
-A TUI session runs its agent inside a native PTY/ConPTY runtime, with tmux as a
-legacy or fallback runtime. A Chat session runs a native protocol controller
+A TUI session runs its agent inside a native PTY/ConPTY runtime. A Chat session runs a native protocol controller
 without an agent terminal runtime. Detached hosts keep turns running when
 the daemon or desktop app restarts. Compatible Codex chats share an app-server
 and keep separate thread subscriptions, approval requests and replay buffers.
@@ -194,7 +193,7 @@ graph TB
 
     subgraph Adapters["Adapters"]
         AgentAdapter[Agent Adapters]
-        RuntimeAdapter[Runtime native PTY / ConPTY / tmux]
+        RuntimeAdapter[Runtime native PTY / ConPTY]
         ChatDriver[Native Chat / ACP Drivers]
         WorkspaceAdapter[Git worktree / standalone directory]
         SCMAdapter[SCM GitHub/GitLab]
@@ -299,8 +298,8 @@ agent that cannot react to hangup is not left running; the stop counts as
 confirmed only when none of those processes remains. A process is identified
 by pid and start time (which survives exec and changes on pid reuse), read
 together with its parent from one consistent observation, and the tree is
-walked only from roots the runtime vouches for (a live tmux pane, or a
-ConPTY host that started no later than it was spawned); a process whose
+walked only from roots the runtime vouches for (a
+PTY host that started no later than it was spawned); a process whose
 identity cannot be read is never killed and never counted as gone, and the
 runtime is not torn down until the tree has been captured. Survivors of an
 unconfirmed attempt are carried into the retry, and still killed if a new
@@ -351,7 +350,7 @@ backend/internal/
 ├── adapters/            # Concrete adapter implementations
 │   ├── agent/           # One package per TUI agent harness, plus shared helpers
 │   ├── chatdriver/      # Native provider protocols and reusable ACP transport
-│   ├── runtime/         # native PTY/ConPTY (legacy/fallback tmux) runtimes
+│   ├── runtime/         # native PTY/ConPTY runtimes
 │   ├── workspace/       # git worktree and standalone-directory adapters
 │   ├── scm/             # GitHub/GitLab
 │   └── tracker/         # GitHub/GitLab trackers
@@ -384,8 +383,6 @@ sequenceDiagram
     alt initial mode = chat
         Mgr->>ChatSvc: Preflight binary/auth/protocol
         ChatSvc->>ChatDriver: Probe installed provider
-    else initial mode = tui
-        Mgr->>Runtime: Validate runtime prerequisites
     end
 
     Note over Mgr: 1. Create session row
@@ -404,7 +401,7 @@ sequenceDiagram
     alt persisted mode = tui
         Note over Mgr: 3a. Launch terminal controller
         Mgr->>Runtime: Create(session)
-        Runtime->>Runtime: Start native PTY/ConPTY (legacy/fallback tmux)
+        Runtime->>Runtime: Start native PTY/ConPTY
         Mgr->>Agent: GetLaunchCommand()
         Agent-->>Mgr: launch command
         Mgr->>Runtime: Execute(agent command)
@@ -440,13 +437,12 @@ flowchart TD
     Validate --> InitialMode{Resolved initial mode}
     ValidateStandalone --> InitialMode
     InitialMode -->|chat| Preflight[Probe native Chat driver]
-    InitialMode -->|tui| RuntimePreflight[Validate runtime prerequisites]
+    InitialMode -->|tui| CreateRow
     Preflight --> CreateRow[Create session row in SQLite]
-    RuntimePreflight --> CreateRow
     CreateRow --> Trigger1[CDC: session_created]
     CreateRow --> CreateWS[Create git worktree or standalone directory]
     CreateWS --> LaunchMode{Persisted mode}
-    LaunchMode -->|tui| CreateRT[Launch native PTY / ConPTY / tmux]
+    LaunchMode -->|tui| CreateRT[Launch native PTY / ConPTY]
     CreateRT --> GetCmd[Get agent launch command]
     GetCmd --> ExecAgent[Execute agent in runtime]
     LaunchMode -->|chat| ChatController[Start or resume provider controller]
@@ -661,8 +657,7 @@ into structured Chat history.
 For TUI drains, AO gates new terminal input before checking quiescence. Agent
 adapters that can interpret their rendered TUI report work state and composer
 occupancy as separate ephemeral facts. The runtime side of that contract must
-provide the current rendered viewport with ANSI cell styles: tmux uses styled
-`capture-pane`, while macOS and Windows detached PTY hosts maintain a VT cell
+provide the current rendered viewport with ANSI cell styles: detached PTY hosts maintain a VT cell
 model beside their historical replay ring. AO accepts only repeated observations
 of an idle surface with an empty composer, held across the settle window; a
 visible draft fails with the source untouched and requires the user to submit,
@@ -1019,7 +1014,7 @@ flowchart TD
 flowchart LR
     subgraph External["External State"]
         GitHub[GitHub API]
-        Runtimes[native PTY / ConPTY / tmux]
+        Runtimes[native PTY / ConPTY]
     end
 
     subgraph Observers["Observation Layer"]
@@ -1099,7 +1094,8 @@ The daemon runs two independent HTTP listeners sharing the same chi router:
 
 1. **Primary (Loopback) Listener:** Binds `127.0.0.1:3001` with no
    authentication. All existing daemon operations, including the CLI and desktop
-   app, use this listener.
+   app, use this listener. It answers `403 HOST_FORBIDDEN` unless the request's
+   Host is a loopback address, `localhost` or a `*.localhost` name.
 2. **LAN Listener (Connect Mobile):** An opt-in second listener that binds
    `0.0.0.0:3011` (or an ephemeral fallback) **only when explicitly enabled**
    through desktop settings. Bearer-password middleware protects the app API.
@@ -1185,7 +1181,7 @@ sequenceDiagram
 
 The mux is the primary agent controller only for TUI-mode sessions. Chat-mode
 sessions have no agent runtime handle and never attach their provider through
-tmux. They may still open session-scoped shell terminals as a worktree escape
+a terminal. They may still open session-scoped shell terminals as a worktree escape
 hatch; those shells are separate resources and do not become the agent
 controller.
 
@@ -1202,7 +1198,7 @@ answering, and starts again when the session gets a new launch. Session titles u
 every `sessions` update bumps the revision that fences observer writes. A label
 is resolved at read time: an explicit name wins, then a meaningful program title
 (`terminalTitle`), then the existing fallback. A title never changes session
-identity. Chat transports and legacy tmux handles have no titles.
+identity. Chat transports have no titles.
 
 ### Agents in shell tabs
 
@@ -1211,8 +1207,19 @@ tab and whether it is working, idle or waiting. The PTY host reports the
 terminal's foreground process group and its argv (`tcgetpgrp` with
 `kern.procargs2` on macOS, `/proc` on Linux) when the program changes or starts
 or stops drawing; nothing polls, and watches run only while a client subscribes
-to the `shell-agents` mux channel. Windows ConPTY, tmux and remote or cloud
+to the `shell-agents` mux channel. Windows ConPTY and remote or cloud
 shells keep plain tabs.
+
+The centre tab strip's plus lists New terminal, the five most used installed
+agents that have a command line (the rest under More agents), the five most
+recent sessions and More sessions. Picking an agent sends `agent` with
+`POST /api/v1/shell-terminals`: the daemon resolves the agent's binary through
+its adapter and types its full path at the shell's first prompt (the same
+readiness cue that reopening with an agent uses), so quitting the agent leaves
+an ordinary shell. It refuses a chat-only or missing agent, and a shell other
+than bash, zsh, sh or fish (PowerShell, Command Prompt, bash or sh on Windows,
+but not WSL's System32 `bash.exe`); the menu hides agents for such a local
+shell and for Cloud sessions.
 
 ### Terminal architecture
 
@@ -1232,7 +1239,6 @@ flowchart TD
     end
 
     subgraph Runtime
-        TMux[tmux Runtime]
         MacPTY[macOS/Linux native PTY Host]
         ConPTY[conpty Runtime]
     end
@@ -1240,11 +1246,9 @@ flowchart TD
     Browser -->|WebSocket| WS
     WS -->|attach| Mux
     Mux --> Sessions
-    Sessions -->|legacy or startup fallback| TMux
-    Sessions -->|create new macOS/Linux| MacPTY
+    Sessions -->|create macOS/Linux| MacPTY
     Sessions -->|create| ConPTY
 
-    TMux -->|PTY attach| Mux
     MacPTY -->|loopback dial| Mux
     ConPTY -->|loopback dial| Mux
 
@@ -1260,13 +1264,13 @@ sequenceDiagram
     participant Client as Browser
     participant WS as WebSocket Handler
     participant Mux as Terminal Mux
-    participant Runtime as native PTY/ConPTY (legacy/fallback tmux)
+    participant Runtime as native PTY/ConPTY
 
     Client->>WS: WebSocket upgrade
     WS->>Mux: Attach(session, rows, cols)
     Mux->>Runtime: Attach(handle, rows, cols)
 
-    Runtime->>Runtime: Connect to detached host or create tmux attach PTY
+    Runtime->>Runtime: Connect to detached host
 
     loop Data Loop
         Runtime->>Mux: PTY output

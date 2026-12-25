@@ -8,6 +8,8 @@ import {
 	ApprovalCard,
 	AssistantMessage,
 	ChatHostId,
+	formatMessageTimestamp,
+	formatTime,
 	HumanMessage,
 	BubbleReplies,
 	LiveResponseStatus,
@@ -24,7 +26,7 @@ import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { groupScriptRuns } from "../../lib/cloud-script-runs";
-import type { ConversationMessage } from "../../types/conversation";
+import { orchestratorTellText, type ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { formatArtifactBatchesWithMessage } from "../../../shared/artifact-comment-batch";
 
@@ -878,10 +880,24 @@ describe("AssistantMessage streaming", () => {
 			<AssistantMessage message={message({ createdAt: yesterday, streaming: false })} showCopy />,
 		);
 
-		expect(screen.getByLabelText(/^Sent Yesterday · \d{2}:\d{2}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(`Sent Yesterday · ${formatTime(yesterday)}`)).toBeInTheDocument();
 		view.rerender(<AssistantMessage message={message({ createdAt: older, streaming: false })} showCopy />);
 		expect(screen.queryByLabelText(/^Sent Yesterday ·/)).toBeNull();
-		expect(screen.getByLabelText(/^Sent .+\d{4}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(`Sent ${formatMessageTimestamp(older)}`)).toBeInTheDocument();
+	});
+
+	it("formats message times with the date on any day but today", () => {
+		const now = new Date(2026, 11, 2, 15, 0);
+		const at = (year: number, month: number, day: number) => new Date(year, month, day, 9, 30);
+		// The runtime locale picks the order and separators, so build each expected label with it.
+		const expected = (date: Date, parts: Intl.DateTimeFormatOptions) =>
+			new Intl.DateTimeFormat(undefined, { ...parts, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+		const shown = (date: Date) => formatMessageTimestamp(date.toISOString(), now);
+
+		expect(shown(at(2026, 11, 2))).toBe(expected(at(2026, 11, 2), {}));
+		expect(formatMessageTimestamp(at(2026, 11, 1).toISOString(), now, "de")).toMatch(/^Gestern · /);
+		expect(shown(at(2026, 10, 28))).toBe(expected(at(2026, 10, 28), { month: "short", day: "numeric" }));
+		expect(shown(at(2025, 10, 28))).toBe(expected(at(2025, 10, 28), { year: "numeric", month: "short", day: "numeric" }));
 	});
 
 	it("survives StrictMode effect cleanup and keeps draining", () => {
@@ -1335,6 +1351,27 @@ describe("TurnActions", () => {
 			</TooltipProvider>,
 		);
 		expect(container.querySelector("[data-turn-actions]")).toBeNull();
+	});
+});
+
+describe("orchestratorTellText", () => {
+	const target = "ao://sessions/orchestrators-issue-triage/orchestrators-issue-triage-13/artifacts/pr-12322-before-after.png";
+	it("rejoins a tell that was cut inside a link's text", () => {
+		expect(orchestratorTellText("Nothing merged: [before and…", `after](${target}).\n\nThe V2 pickers changed.`))
+			.toBe(`Nothing merged: [before and after](${target}).\n\nThe V2 pickers changed.`);
+	});
+	it("rejoins a tell that ended on a line break inside a link's text", () => {
+		expect(orchestratorTellText("Nothing merged: [before and", `after](${target}).`)).toBe(`Nothing merged: [before and\nafter](${target}).`);
+	});
+	it("rejoins a tell that was cut inside a link's target", () => {
+		const head = `${"a".repeat(204)} [shot](ao://sessions/orchestrators-`;
+		expect([...head]).toHaveLength(240);
+		expect(orchestratorTellText(`${head}…`, "issue-triage/s/artifacts/a.png) is up.")).toBe(`${head}issue-triage/s/artifacts/a.png) is up.`);
+	});
+	it("keeps a whole tell and its detail as two paragraphs", () => {
+		expect(orchestratorTellText(`See [the shot](${target}).`, "More [here](https://example.com).")).toBe(`See [the shot](${target}).\n\nMore [here](https://example.com).`);
+		expect(orchestratorTellText("A long sentence that was cut…", "short] (not a link)")).toBe("A long sentence that was cut…\n\nshort] (not a link)");
+		expect(orchestratorTellText("Only a tell.")).toBe("Only a tell.");
 	});
 });
 

@@ -1,4 +1,5 @@
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
+import { readInputResponse } from "./inputResponse";
 import type {
 	ActivityDetail,
 	ActivityKind,
@@ -36,6 +37,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			status: activity.status as ActivityStatus,
 			detail,
 			decisions: readDecisions(detail),
+			inputResponse: activity.activityKind === "user_input" ? readInputResponse(detail) : undefined,
 		};
 	});
 	return {

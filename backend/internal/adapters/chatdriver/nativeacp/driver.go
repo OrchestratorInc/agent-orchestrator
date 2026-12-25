@@ -88,6 +88,8 @@ type Config struct {
 	LoadLosesContext bool
 	// ImplicitWorkspaceDirectories: see acpdriver.Config.
 	ImplicitWorkspaceDirectories bool
+	// SessionCloseWait: see acpdriver.Config.SessionCloseWait.
+	SessionCloseWait time.Duration
 	// PromptErrorFailure restates a session/prompt error. See
 	// acpdriver.Config.PromptErrorFailure.
 	PromptErrorFailure func(error, bool) error
@@ -122,6 +124,9 @@ type Config struct {
 
 	// VersionProbe optionally gates admission on a minimum binary version.
 	VersionProbe VersionProbe
+	// ResolveVersionError optionally reads a binary resolution failure as an
+	// agent too old for Chat, returning nil when it is not one.
+	ResolveVersionError func(error) *ports.ChatAgentVersionError
 	// Preflight checks provider prerequisites that do not depend on session environment.
 	Preflight func(context.Context) error
 	// ValidateEnvironment checks required native configuration using launch overrides.
@@ -169,12 +174,20 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 			}
 			bin, err := plugin.ResolveBinary(ctx)
 			if err != nil {
+				if cfg.ResolveVersionError != nil {
+					if tooOld := cfg.ResolveVersionError(err); tooOld != nil {
+						return errors.WithStack(tooOld)
+					}
+				}
 				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			if cfg.VersionProbe != nil {
 				versionCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				versionErr := cfg.VersionProbe(versionCtx, bin)
 				cancel()
+				if errors.Is(versionErr, ports.ErrChatAgentUpdateRequired) {
+					return versionErr
+				}
 				if versionErr != nil {
 					return errors.Errorf("%w: %w", ports.ErrChatDriverIncompatible, versionErr)
 				}
@@ -232,6 +245,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		AfterInitialize:              cfg.AfterInitialize,
 		SessionMeta:                  cfg.SessionMeta,
 		SessionPreamble:              cfg.SessionPreamble,
+		SessionCloseWait:             cfg.SessionCloseWait,
 		ResetsConversation:           cfg.ResetsConversation,
 		SuppressSessionModes:         cfg.SuppressSessionModes,
 		LoadLosesContext:             cfg.LoadLosesContext,

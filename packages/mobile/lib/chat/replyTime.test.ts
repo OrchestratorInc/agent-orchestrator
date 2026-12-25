@@ -15,9 +15,9 @@ it("names yesterday before the time", () => {
 	expect(formatReplyTime(iso, now, "en-US")).toBe(`Yesterday · ${clock(iso)}`);
 });
 
-it("shows the date for anything older, with the year only when it is not this one", () => {
-	expect(formatReplyTime(at(2026, 9, 11, 9, 5), now, "en-US")).toBe("Oct 11");
-	expect(formatReplyTime(at(2025, 9, 11, 9, 5), now, "en-US")).toBe("Oct 11, 2025");
+it("shows the date and time for anything older, with the year only when it is not this one", () => {
+	expect(formatReplyTime(at(2026, 9, 11, 9, 5), now, "en-US")).toBe(`Oct 11, ${clock(at(2026, 9, 11, 9, 5))}`);
+	expect(formatReplyTime(at(2025, 9, 11, 9, 5), now, "en-US")).toBe(`Oct 11, 2025, ${clock(at(2025, 9, 11, 9, 5))}`);
 });
 
 it("draws nothing for a missing or unreadable time", () => {

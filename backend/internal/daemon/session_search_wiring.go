@@ -24,6 +24,11 @@ const sessionSearchSweepInterval = 30 * time.Second
 // own startup reads.
 const sessionSearchStartupDelay = 5 * time.Second
 
+// sessionSearchChangingChatInterval is how often a sweep rebuilds a chat that
+// is still streaming. Rebuilding one on every sweep re-read its whole timeline
+// every 30 seconds; it is rebuilt within a sweep of going quiet either way.
+const sessionSearchChangingChatInterval = 3 * time.Minute
+
 // startSessionSearch wires the session search service over the store and the
 // provider transcript roots, then starts its background passes.
 //
@@ -47,6 +52,8 @@ func startSessionSearch(ctx context.Context, store *sqlite.Store, stateDir strin
 		Namer:  store,
 		PRs:    store,
 		Logger: logger,
+
+		ChangingChatInterval: sessionSearchChangingChatInterval,
 	})
 	go runSessionSearch(ctx, service, logger)
 	return service
