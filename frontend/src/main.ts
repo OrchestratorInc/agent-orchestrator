@@ -84,7 +84,7 @@ import { createLaunchTiming } from "./main/launch-timing";
 import { createResourceSampler } from "./main/resource-sampler";
 import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
 import { readNativeAppIcon } from "./main/native-app-icon";
-import { blocksRenderFrameNavigation, cloudArtifactPrefix, createCloudArtifactFrameRegistry } from "./main/render-frame-guard";
+import { cloudArtifactPrefix, createCloudArtifactFrameRegistry, guardFrameNavigation } from "./main/render-frame-guard";
 import { agentPageRequestAllowed, nearestAgentPage } from "./main/render-frame-network";
 import { isAgentPageUrl } from "./shared/agent-page-url";
 import {
@@ -1547,17 +1547,7 @@ async function createWindowInternal(): Promise<void> {
 	shellWebContents.on("did-navigate", () => cloudArtifactFrames.clear());
 	shellWebContents.once("destroyed", () => cloudArtifactFrames.clear());
 
-	shellWebContents.on("will-frame-navigate", (event) => {
-		if (event.isMainFrame || !event.frame) return;
-		// The app moving its own frame (to the daemon's new port, or to an
-		// artifact's inline origin) is not the page navigating away.
-		const app = shellWebContents.mainFrame;
-		if (event.initiator?.processId === app.processId && event.initiator.routingId === app.routingId) {
-			cloudArtifactFrames.pin(event.frame.frameTreeNodeId, event.frame.name);
-			return;
-		}
-		if (blocksRenderFrameNavigation(event.frame.url, event.url, (url) => remoteRegistry.isRenderUrl(url), (url) => remoteRegistry.isArtifactUrl(url))) event.preventDefault();
-	});
+	guardFrameNavigation(shellWebContents, remoteRegistry, (frame) => cloudArtifactFrames.pin(frame.frameTreeNodeId, frame.name));
 
 	// A cloud artifact frame's page can open another file of its session; the
 	// renderer follows it (the file's name, a refused link) by its URL.
@@ -4811,6 +4801,7 @@ const artifactSnapshotRenderer = createArtifactSnapshotRenderer({
 	BrowserWindow,
 	preload: preloadPath(),
 	pageUrl: () => new URL("artifact-snapshot.html", rendererUrl()).href,
+	remotePages: remoteRegistry,
 	// Never open the hidden window without the shell: the app stays alive on macOS after the shell closes.
 	shellOpen: () => {
 		const contents = getShellWebContents();

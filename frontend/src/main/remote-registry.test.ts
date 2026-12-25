@@ -109,4 +109,21 @@ describe("connected remote hosts", () => {
 		expect(startCount).toBe(1);
 		expect(closeCount).toBe(1);
 	});
+
+	it("still recognises a host's open pages after it disconnects", async () => {
+		const page = "http://ao-preview-0123.localhost:4000/q3/report.html";
+		const registry = new RemoteRegistry(async () => ({
+			base: "http://127.0.0.1:4000/token",
+			previewUrl: (_sessionId, sourceUrl) => sourceUrl,
+			resolvePreviewUrl: (_sessionId, viewedUrl) => viewedUrl,
+			agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, isArtifactUrl: (url) => url.startsWith("http://ao-preview-0123."), externalUrl: (url) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false,
+			close: async () => undefined,
+		}));
+		await registry.connect(workbox);
+		expect(registry.isArtifactUrl(page)).toBe(true);
+		await registry.disconnect(workbox.url);
+		expect(registry.isArtifactUrl(page)).toBe(true);
+		expect(registry.isRenderUrl(page)).toBe(false);
+		expect(registry.isArtifactUrl("http://ao-preview-4567.localhost:4000/q3/report.html")).toBe(false);
+	});
 });
