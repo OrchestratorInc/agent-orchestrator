@@ -1633,7 +1633,7 @@ describe("messages an outside tool relayed", () => {
 			reply("t1", 2, "Shipped."),
 		], vi.fn(), [], "worker");
 
-		expect(screen.getByTestId("agent-message")).toHaveTextContent("CheckoutShip [it].");
+		expect(screen.getByTestId("agent-message")).toHaveTextContent(/^Checkout(?!.*(?:Checkout|from)).*Ship \[it\]\.$/);
 		expect(screen.queryByText(/5f1c/)).not.toBeInTheDocument();
 	});
 

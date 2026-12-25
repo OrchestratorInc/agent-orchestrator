@@ -72,7 +72,7 @@ describe("moving an orchestrator to Cloud", () => {
 		const start = async (reply: Reply, note = "note") => {
 			const cp = cloud();
 			const moved = await moveSession(input, { source: daemon({ ...replies, [EXPORT]: ok({ ...exported, handoffNote: note }), [transcript]: reply }, []) as unknown as MoveDeps["source"], cloud: cp, wait, uploadTranscript: async () => undefined });
-			return { ...cp.createSession.mock.calls[0][1], warnings: moved.warnings };
+			return { ...cp.createSession.mock.calls[0][1], warnings: moved.warnings ?? [] };
 		};
 		const withIt = await start(ok({ agentSessionId: "aid-1", transcriptGzip: btoa("gz") }));
 		expect(withIt).toMatchObject({ transcriptImportId: "m-1" });

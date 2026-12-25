@@ -312,7 +312,7 @@ describe("NewChatPage", () => {
 			places: SEPARATE_PLACES, home: here, setting: "", auto: { place: "computer" }, full: undefined, stillFull: async () => undefined,
 			options: [{ id: "computer", kind: "computer", project: here }, { id: "cloud", kind: "cloud", project: cloud }],
 		} as unknown as RunsOnChoices;
-		useRunsOnPick.setState({ key: ":proj-0", picked: "cloud" }, true);
+		useRunsOnPick.setState({ key: "proj-0", picked: "cloud" }, true);
 		h.launch.mockRejectedValue(Object.assign(new Error("Every Cloud session of your plan is in use."), { code: "SESSION_LIMIT_REACHED" }));
 		renderPage();
 		expect(screen.getByRole("button", { name: "Runs on: Cloud" })).toBeTruthy();
