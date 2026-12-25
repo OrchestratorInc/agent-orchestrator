@@ -222,18 +222,23 @@ describe("StagedAttachmentItems opening a text file", () => {
 		click.mockRestore();
 	});
 
-	it("previews XML plists as text and keeps binary plists on the generic card", async () => {
+	it("previews XML plists and plain text starting with bplist, and keeps binary plists on the generic card", async () => {
 		const xmlPlist = ".ao/attachments/info.plist";
 		const binPlist = ".ao/attachments/binary.plist";
+		const plainText = ".ao/attachments/notes.txt";
 		vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
 			String(input).includes("binary.plist")
 				? new Response(new Uint8Array([0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30]), { status: 200 })
-				: new Response("<plist><dict/></plist>", { status: 200 })));
+				: String(input).includes("notes.txt")
+					? new Response("bplist = {}", { status: 200 })
+					: new Response("<plist><dict/></plist>", { status: 200 })));
 
-		render(<StagedAttachmentItems paths={[xmlPlist, binPlist]} sessionId="s1" apiBaseUrl={API} ariaLabel="Attachments" />);
+		render(<StagedAttachmentItems paths={[xmlPlist, binPlist, plainText]} sessionId="s1" apiBaseUrl={API} ariaLabel="Attachments" />);
 
 		expect(await screen.findByText("<plist><dict/></plist>")).toBeInTheDocument();
+		expect(await screen.findByText("bplist = {}")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "info.plist" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "notes.txt" })).toBeInTheDocument();
 		await waitFor(() => expect(screen.queryByRole("button", { name: "binary.plist" })).not.toBeInTheDocument());
 		expect(screen.queryByText(/bplist00/)).not.toBeInTheDocument();
 	});
