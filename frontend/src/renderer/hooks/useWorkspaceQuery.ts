@@ -534,11 +534,12 @@ async function fetchRemoteWorkspaces(hostId: string): Promise<WorkspaceSummary[]
 	return applyOptimisticSessionTitles(toRemoteWorkspaces(hostId, projects, sessions), readStartedAt);
 }
 
-// Lists restored from disk or seeded by setQueryData have no queryFn of their own.
 queryClient.setQueryDefaults(["remote-workspaces"], {
-	queryFn: ({ queryKey: [, hostId, list] }) => {
+	queryFn: ({ queryKey: [, hostId, list] }): Promise<unknown> => {
 		if (typeof hostId !== "string" || !hostId) throw new Error("Unable to load this computer's projects");
-		return list === "projects" ? fetchRemoteProjects(hostId) : list === "sessions" ? fetchRemoteSessions(hostId) : fetchRemoteWorkspaces(hostId);
+		if (list === "projects") return fetchRemoteProjects(hostId);
+		if (list === "sessions") return fetchRemoteSessions(hostId);
+		return fetchRemoteWorkspaces(hostId);
 	},
 });
 
