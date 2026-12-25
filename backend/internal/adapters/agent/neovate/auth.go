@@ -85,8 +85,13 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	if len(configured) == 0 {
 		return ports.AgentAuthStatusUnknown, nil
 	}
-	if selected, _, ok := strings.Cut(config.Model, "/"); ok && configured[selected] {
-		configured = map[string]bool{selected: true}
+	if selected, _, ok := strings.Cut(config.Model, "/"); ok {
+		switch {
+		case configured[selected]:
+			configured = map[string]bool{selected: true}
+		case slices.ContainsFunc(verifiableProviders, func(provider verifiableProvider) bool { return provider.id == selected }):
+			return ports.AgentAuthStatusUnknown, nil
+		}
 	}
 	rejected := 0
 	for _, provider := range verifiableProviders {

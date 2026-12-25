@@ -183,6 +183,7 @@ func TestAuthStatusVerifiesKeysWithTheirProvider(t *testing.T) {
 		"rejected beside other": {env: map[string]string{"OPENAI_API_KEY": "k", "MINIMAX_API_KEY": "m"}, result: providerkeys.CheckInvalid, want: ports.AgentAuthStatusConfigured, sent: []string{"OPENAI_API_KEY=k"}},
 		"unreachable":           {env: map[string]string{"OPENAI_API_KEY": "k"}, result: providerkeys.CheckUnreachable, want: ports.AgentAuthStatusConfigured, sent: []string{"OPENAI_API_KEY=k"}},
 		"selected provider":     {env: map[string]string{"OPENAI_API_KEY": "k"}, config: `{"model":"anthropic/claude","provider":{"anthropic":{"options":{"apiKey":"a"}}}}`, result: providerkeys.CheckValid, want: ports.AgentAuthStatusAuthorized, sent: []string{"ANTHROPIC_API_KEY=a"}},
+		"selected has no key":   {env: map[string]string{"OPENAI_API_KEY": "k"}, config: `{"model":"anthropic/claude"}`, result: providerkeys.CheckValid, want: ports.AgentAuthStatusUnknown},
 		"env proxy":             {env: map[string]string{"OPENAI_API_KEY": "k", "OPENAI_API_BASE": "https://proxy.example"}, result: providerkeys.CheckValid, want: ports.AgentAuthStatusConfigured},
 		"config proxy":          {config: `{"provider":{"openai":{"options":{"apiKey":"k","baseURL":"https://proxy.example"}}}}`, result: providerkeys.CheckValid, want: ports.AgentAuthStatusConfigured},
 	} {
