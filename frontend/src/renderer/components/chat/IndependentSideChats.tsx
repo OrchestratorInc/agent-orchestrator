@@ -1,3 +1,4 @@
+import { useLatestCallback } from "../../hooks/useStable";
 import type { SideChatTabs } from "../../lib/side-chats";
 import { excerptSizeError, fitExcerptContext, LOCAL_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
@@ -6,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { flushSync } from "react-dom";
 import { SIDE_CLOSE_OPERATION_TIMEOUT_MS, SIDE_CLOSE_QUERY_TIMEOUT_MS, type SideCloseState } from "../../../shared/side-close";
 import { applyCloseSummary, beginClose, canMutateSide, closeStatus, emptyCloseProjection, selectedSideAfterUpdate, uncertainClose, unavailableCloseProjection, withWatchdog, type SideCloseProjection } from "./sideCloseProjection";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowUp, Loader2, MessageSquare, Mic, Pencil, Plus, Square, X } from "@/components/app-icons";
 import type { components } from "../../../api/schema";
 import type { ChatDraftAttachment, ChatDraftExcerptReference } from "../../lib/chat-drafts";
@@ -2252,7 +2253,7 @@ export function useIndependentSideChats(
 		return { id: side.id, label, select, close: closeDisabled ? undefined : requestClose, render };
 	});
 	const closeStates = items.map(item => closeStatus(closeProjection.current, item.id) + ":" + isClosing(item.id)).join(",");
-	const currentTabItems = useEffectEvent(() => items);
+	const currentTabItems = useLatestCallback(() => items);
 	useLayoutEffect(() => () => onTabsChange?.({ items: [] }), [onTabsChange]);
 	useLayoutEffect(() => {
 		if (!onTabsChange) return;
@@ -2261,7 +2262,7 @@ export function useIndependentSideChats(
 			activeId: currentActiveId,
 			create: canCreate && !pending ? () => void create(undefined, true).catch(() => undefined) : undefined,
 		} : { items: [] });
-	}, [onTabsChange, enabled, sessionId, sides, currentActiveId, canCreate, pending, create, closeStates, renameId, renameText, inlineTabs, t]);
+	}, [onTabsChange, currentTabItems, enabled, sessionId, sides, currentActiveId, canCreate, pending, create, closeStates, renameId, renameText, inlineTabs, t]);
 
 	const tabBar = enabled && inlineTabs ? (
 		<header ref={tabRowRef} tabIndex={-1} className="browser-panel__tab-row">
