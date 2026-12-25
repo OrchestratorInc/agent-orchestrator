@@ -142,6 +142,7 @@ import {
 	Split as LucideSplit,
 	StickyNote as LucideStickyNote,
 	Strikethrough as LucideStrikethrough,
+	Target as LucideTarget,
 	WifiOff as LucideWifiOff,
 	Network as LucideNetwork,
 	Workflow as LucideWorkflow,
@@ -460,6 +461,7 @@ export const Sun = fromMyna(MynaSun, "sun");
 export const Table2 = fromMyna(MynaTable, "table-2");
 export const Tablet = fromMyna(MynaTablet, "tablet");
 export const Tag = fromEditorial(editorialIcons.Tag, "tag");
+export const Target = fromLucide(LucideTarget, "target");
 export const TerminalSquare = fromMyna(MynaTerminal, "square-terminal");
 export const Trash2 = fromEditorial(editorialIcons.Trash2, "trash-2");
 export const TriangleAlert = fromMyna(MynaDangerTriangle, "triangle-alert");

@@ -203,10 +203,11 @@ jobs:
       # colours and unknown classes allow none; off-scale values, restyled
       # primitives, inline styles and dynamic classes are ratcheted per file
       # against design-lint-baseline.json, which can only go down.
-      # --warn-only while PRs opened before the lint catch up: findings show as
-      # warnings on the PR and do not fail. Drop the flag to make it blocking.
+      # --warn-ratchet: the rules that allow none fail the build; the ratcheted
+      # ones show as warnings on the PR and do not fail, while PRs opened before
+      # the lint catch up. Drop the flag to make the ratchet blocking too.
       - name: Design lint
-        run: npm run lint:design -- --warn-only
+        run: npm run lint:design -- --warn-ratchet
 
       - name: Undeclared packages
         run: npm run lint:deps

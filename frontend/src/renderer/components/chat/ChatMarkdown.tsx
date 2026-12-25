@@ -1424,8 +1424,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 					<li key={href} className="w-40 min-w-0">
 						<HoverCard>
 							<HoverCardTrigger asChild>
-								<button
-									type="button"
+								<Pressable
 									onClick={() => openSession?.(href)}
 									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface text-left transition-colors hover:bg-interactive-hover"
 								>
@@ -1437,7 +1436,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifact.name}</span>
 										<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 									</span>
-								</button>
+								</Pressable>
 							</HoverCardTrigger>
 							<ArtifactLinkPreviewCard href={href} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 						</HoverCard>

@@ -10,8 +10,8 @@ import { pickLanes } from './ci-lanes.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const readScripts = dir => JSON.parse(readFileSync(join(root, dir, 'package.json'), 'utf8')).scripts;
 
-// CI reports design lint without failing on it, so verify does the same.
-const LINT_FLAGS = { 'lint:design': ['--warn-only'] };
+// CI fails design lint on the rules that allow none and only reports the ratchet, so verify does the same.
+const LINT_FLAGS = { 'lint:design': ['--warn-ratchet'] };
 
 function changedFiles(git, base) {
   const tracked = git('diff', '--name-status', '--no-renames', base).split('\n').filter(Boolean).map(line => {

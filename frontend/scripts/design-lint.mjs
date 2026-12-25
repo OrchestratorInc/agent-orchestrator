@@ -8,11 +8,14 @@
 //
 //   npm run lint:design             check
 //   npm run lint:design -- --update lower the baseline after fixing findings
-//                                   (it refuses to raise any count)
+//                                   (it never raises a count: a file with more
+//                                   keeps its old one and still fails the check)
 //   npm run lint:design -- --rebaseline take the counts as they are, raises included:
 //                                   only for code that reached main before the
 //                                   lint was blocking (merging main into the
 //                                   lint's own PRs), never to admit a new finding
+//   npm run lint:design -- --warn-ratchet fail on the rules at "error" only; report
+//                                   the ratcheted findings without failing (CI)
 //   npm run lint:design -- --warn-only report the same findings but exit 0; in
 //                                   GitHub Actions each one is a warning on its line
 import { spawnSync } from "node:child_process";
@@ -25,6 +28,7 @@ const baselinePath = path.join(frontend, "design-lint-baseline.json");
 const rebaseline = process.argv.includes("--rebaseline");
 const update = rebaseline || process.argv.includes("--update");
 const warnOnly = process.argv.includes("--warn-only");
+const warnRatchet = warnOnly || process.argv.includes("--warn-ratchet");
 
 // Oxlint's JS entrypoint through Node: Windows will not spawn the .cmd shim without a shell.
 const oxlint = path.join(frontend, "node_modules", "oxlint", "bin", "oxlint");
@@ -53,10 +57,11 @@ const annotate = (d) => {
 	const at = span ? `,line=${span.line},col=${span.column}` : "";
 	console.log(`::warning file=frontend/${escape(d.filename)}${at},title=Design lint ${escape(ruleOf(d.code))}::${escape(d.message)}`);
 };
-/** Exit with `code`, or with 0 and a note when only warning. */
-const finish = (code) => {
-	if (code !== 0 && warnOnly) console.error("Design lint: warn-only, so this does not fail the build yet.");
-	process.exit(warnOnly ? 0 : code);
+/** Exit with 1 for an error or, unless the ratchet only warns, for a ratchet finding. */
+const finish = (hasErrors, ratchetMoved) => {
+	if (warnOnly && (hasErrors || ratchetMoved)) console.error("Design lint: warn-only, so this does not fail the build yet.");
+	else if (warnRatchet && ratchetMoved) console.error("Design lint: the ratcheted findings above only warn for now; they do not fail the build.");
+	process.exit(!warnOnly && (hasErrors || (ratchetMoved && !warnRatchet)) ? 1 : 0);
 };
 
 const errors = diagnostics.filter((d) => d.severity === "error");
@@ -77,7 +82,7 @@ if (errors.length > 0) {
 		console.error(show(d));
 		annotate(d);
 	}
-	if (!warnOnly) process.exit(1);
+	if (!warnRatchet) process.exit(1);
 	console.error("");
 }
 
@@ -98,13 +103,19 @@ if (update) {
 		console.error("Design lint: --rebaseline raised these counts:");
 		for (const { rule, file, was, now } of grew) console.error(`  ${file}  ${rule}: ${now} (baseline ${was})`);
 	} else if (grew.length > 0) {
-		console.error("Design lint: --update only lowers the baseline. Fix these, or give a real exception a reasoned disable comment:\n");
-		for (const { rule, file, was, now } of grew) console.error(`  ${file}  ${rule}: ${now} (baseline ${was})`);
-		process.exit(1);
+		for (const { rule, file, was } of grew) {
+			if (was === 0) delete counts[rule][file];
+			else counts[rule][file] = was;
+		}
 	}
+	for (const rule of Object.keys(counts)) if (Object.keys(counts[rule]).length === 0) delete counts[rule];
+	const kept = Object.values(counts).reduce((sum, files) => sum + Object.values(files).reduce((a, b) => a + b, 0), 0);
 	writeFileSync(baselinePath, `${JSON.stringify(sorted(counts), null, "\t")}\n`);
-	console.log(`Design lint: baseline written (${ratcheted.length} ratcheted finding(s) in ${Object.keys(counts).length} rule(s)).`);
-	process.exit(0);
+	console.log(`Design lint: baseline written (${kept} ratcheted finding(s) in ${Object.keys(counts).length} rule(s)).`);
+	if (grew.length === 0 || rebaseline) process.exit(0);
+	console.error("\nDesign lint: --update only lowers the baseline, so these keep their old count. Fix them, or give a real exception a reasoned disable comment:\n");
+	for (const { rule, file, was, now } of grew) console.error(`  ${file}  ${rule}: ${now} (baseline ${was})`);
+	process.exit(1);
 }
 
 if (grew.length > 0) {
@@ -123,7 +134,7 @@ if (shrank.length > 0) {
 	for (const { rule, file, was, now } of shrank) console.error(`  ${file}  ${rule}: ${now} (baseline ${was})`);
 	console.error("");
 }
-if (errors.length > 0 || grew.length > 0 || shrank.length > 0) finish(1);
+if (errors.length > 0 || grew.length > 0 || shrank.length > 0) finish(errors.length > 0, grew.length > 0 || shrank.length > 0);
 
 const byRule = Object.entries(counts).map(([rule, files]) => `${rule} ${Object.values(files).reduce((a, b) => a + b, 0)}`);
 console.log(`Design lint: clean. 0 errors; ratcheted findings at baseline (${byRule.join(", ") || "none"}).`);
