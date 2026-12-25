@@ -925,23 +925,35 @@ func TestCodewhaleInstallPlanIsManualOnly(t *testing.T) {
 }
 
 func TestStrandsKeepsPinnedInstallSeparateFromReleasePackage(t *testing.T) {
-	planner, err := newTestService("linux", "npm").newRequestPlanner(context.Background())
+	s := newTestService("linux", "npm")
+	planner, err := s.newRequestPlanner(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, operation := range []AgentOperation{AgentOperationInstall, AgentOperationReinstall} {
-		plans := planner.agentMethodPlans(TargetStrands, operation)
-		if len(plans) != 1 {
-			t.Fatalf("%s plans = %+v", operation, plans)
-		}
-		plan := plans[0]
-		if plan.Unsupported || plan.Package != "@strands-agents/cli" || !slices.Contains(plan.Command, "@strands-agents/cli@0.2.0") {
-			t.Fatalf("%s plan lost package identity or release pin: %+v", operation, plan)
-		}
-		if (operation == AgentOperationReinstall) != slices.Contains(plan.Command, "--force") {
-			t.Fatalf("%s reinstall flag = %v", operation, plan.Command)
+	checkPin := func(stage string) {
+		t.Helper()
+		for _, operation := range []AgentOperation{AgentOperationInstall, AgentOperationReinstall} {
+			plans := planner.agentMethodPlans(TargetStrands, operation)
+			if len(plans) != 1 {
+				t.Fatalf("%s: %s plans = %+v", stage, operation, plans)
+			}
+			plan := plans[0]
+			if plan.Unsupported || plan.Package != "@strands-agents/cli" || !slices.Contains(plan.Command, "@strands-agents/cli@0.2.0") {
+				t.Fatalf("%s: %s plan lost package identity or release pin: %+v", stage, operation, plan)
+			}
+			if (operation == AgentOperationReinstall) != slices.Contains(plan.Command, "--force") {
+				t.Fatalf("%s: %s reinstall flag = %v", stage, operation, plan.Command)
+			}
 		}
 	}
+	checkPin("before an advisory")
+	binary := writeFileAt(t, filepath.Join(t.TempDir(), "lib", "node_modules", "@strands-agents", "cli", "bin", "strands.js"), "")
+	source := planner.agentMethodPlans(TargetStrands, AgentOperationInstall)[0]
+	s.refreshDerivedOwner(context.Background(), planner, TargetStrands, binary, &source)
+	if _, ok := s.derivedOwnerFor(TargetStrands); !ok {
+		t.Fatal("the advisory did not record npm as the owner")
+	}
+	checkPin("after an advisory")
 	plans := planner.agentMethodPlans(TargetStrands, AgentOperationUpdate)
 	if len(plans) != 1 || !plans[0].Unsupported || len(plans[0].Command) != 0 || plans[0].Script != nil {
 		t.Fatalf("unqualified Strands update was offered: %+v", plans)
