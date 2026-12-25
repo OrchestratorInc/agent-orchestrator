@@ -56,7 +56,7 @@ describe("HomeRecents", () => {
 		expect(screen.getByTestId("row-icon")).toHaveAttribute("data-color", "violet");
 	});
 
-	it("V1: no mascots; the project's avatar and name, and only projects with an orchestrator session", () => {
+	it("V1: local projects show their avatar and name only with an orchestrator session", () => {
 		h.workspaces = [
 			{ ...orchestratorProjects(1)[0], identity: { name: "Bot Ada", color: "violet" } } as WorkspaceSummary,
 			bot("bot-only", "Bot Bee", "blue"),
@@ -66,6 +66,18 @@ describe("HomeRecents", () => {
 		expect(screen.getByText("proj-0")).toBeInTheDocument();
 		expect(screen.queryByText("Bot Ada")).not.toBeInTheDocument();
 		expect(screen.queryByText("bot-only")).not.toBeInTheDocument();
+	});
+
+	it("V1: a Cloud V2 project shows its bot and opens the orchestrator view", () => {
+		h.workspaces = [project("atlas", [session("atlas-orchestrator", "orchestrator", "2026-12-20T00:00:00Z")], {
+			kind: "cloud",
+			cloudOrchestratorMode: "v2",
+			identity: { name: "Lyra", color: "violet", nameSet: true, setUp: true },
+		})];
+		render(<HomeRecents />);
+		expect(kinds()).toEqual(["mascot"]);
+		fireEvent.click(screen.getByText("Lyra"));
+		expect(h.navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "atlas" }, search: {} });
 	});
 
 	it("orders and times rows by orchestrator activity: a newer worker never moves a row", () => {

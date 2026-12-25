@@ -11,7 +11,7 @@ import { isOrchestratorSession, isScratchpadWorkspace, type WorkspaceSummary } f
 import { BotMascot } from "./bots/BotMascot";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { ProjectIcon } from "./ProjectIcon";
-import { isProjectBotWorkspace } from "./projectbots/ProjectBotsSidebar";
+import { isProjectBotWorkspace, projectBotTarget, showsInV2 } from "./projectbots/ProjectBotsSidebar";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 
@@ -29,9 +29,8 @@ function latestActivity(project: WorkspaceSummary): string {
 		.at(-1) ?? "";
 }
 
-/** The project shows as a V2 bot (mascot, name, own view); in V1 it is a plain project, as in the sidebar. */
 function isBot(project: WorkspaceSummary, mode: OrchestratorMode): boolean {
-	return mode === "v2" && isProjectBotWorkspace(project);
+	return showsInV2(project, mode) && isProjectBotWorkspace(project);
 }
 
 /**
@@ -74,7 +73,7 @@ export function HomeRecents() {
 		}
 		// The shell records a visit only for project routes, so the orchestrator view records its own.
 		if (!project.hostId) recordProjectOpened(project.id);
-		void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: project.id }, search: project.hostId ? { host: project.hostId } : {} });
+		void navigate(projectBotTarget(project));
 	};
 
 	return (

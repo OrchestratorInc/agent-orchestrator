@@ -133,7 +133,7 @@ The layout is desktop-first. On constrained widths, preserve task content first,
 ### Route rules
 
 - **Home:** the New session page the app opens on. It is the same page the sidebar's Sessions "+" opens, plus the recent orchestrators under the composer; that "+" page itself never shows recents.
-  - Recents are orchestrators only, one row per project (no worker or standalone sessions), most recent first: with Orchestrator V2 on, the bot's coloured mascot and name; in V1, the project's avatar and name (as in the sidebar), listing only projects with an orchestrator session; then the time of its last activity. Three show; a quiet Show more opens the list in place to ten.
+  - Recents are orchestrators only, one row per project (no worker or standalone sessions), most recent first. As in the sidebar, V2 bots show their coloured mascot and name and open their chat, including Cloud projects whose creator enabled V2 even on a V1 desktop. Other projects show their avatar and name only if they have an orchestrator session. Each row ends with the time of its last activity. Three show; a quiet Show more opens the list in place to ten.
   - Recent rows use shared `NavRowHighlight` (same growing pill as sidebar), not a flat `hover:bg-interactive-hover` wash, with the pill on `bg-card`.
 - **Board:** the operational overview. Each lane has a semantic reason to exist and derived status determines placement.
 - **Session:** the working room. The conversation or terminal is primary; tabs, files, PRs, and inspector are supporting context.
