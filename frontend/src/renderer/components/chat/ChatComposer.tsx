@@ -176,7 +176,7 @@ import {
 	type DraftClearResult,
 } from "../../lib/chat-drafts";
 import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
-import { CanvasCommentTile, ComposerArtifactTile, ComposerAttachmentTile, ComposerPendingTile, ComposerTileRemove } from "./ComposerAttachmentTile";
+import { CanvasCommentTile, ComposerArtifactTile, ComposerAttachmentTile, ComposerPendingTile, ComposerTextReader, type ComposerTextSource, ComposerTileRemove } from "./ComposerAttachmentTile";
 import { MediaGalleryProvider } from "../MediaViewer";
 import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
 import { confirmCanvasCommentsSent, holdCanvasComments as holdComments, resolveCanvasComments, sessionCanvasQueryKey, storeCanvas, useComposerCanvas, useHeldCanvasComments, type SessionCanvas } from "../../hooks/useSessionCanvas";
@@ -1816,6 +1816,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// or, from another session, by its link, as an artifact link in a message does.
 	const chipSources = useContext(ComposerChipSourcesContext);
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
+	const [openedText, setOpenedText] = useState<ComposerTextSource>();
 	const artifactOpener = (row: ArtifactRow): (() => void) | undefined => {
 		if (row.sessionId === artifactSessionId) return () => requestWorkspaceFileOpen(row.sessionId, row.path, row.hostId, "artifact");
 		const open = chipSources.openSession;
@@ -4267,6 +4268,7 @@ export const ChatComposer = memo(function ChatComposer({
 					{notice}
 				</div>
 				{form}
+				{openedText ? <ComposerTextReader source={openedText} onClose={() => setOpenedText(undefined)} /> : null}
 			</div>
 		);
 
@@ -4463,6 +4465,7 @@ export const ChatComposer = memo(function ChatComposer({
 											removeDisabled={removeDisabled}
 											removeBusy={removeBusy}
 											onRemove={onRemove}
+											onOpenText={setOpenedText}
 										/>
 									);
 								})}
@@ -4490,9 +4493,11 @@ export const ChatComposer = memo(function ChatComposer({
 											key={file.id}
 											name={file.name}
 											mimeType={file.mimeType}
+											file={file.file}
 											statusLabel={statusLabel}
 											cancelLabel={cancelLabel}
 											onCancel={onCancel}
+											onOpenText={setOpenedText}
 										/>
 									);
 								})}

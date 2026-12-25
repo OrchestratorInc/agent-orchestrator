@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
+import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -89,7 +90,7 @@ async function saveFile(src: string, name: string) {
 	if (!local) setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-function TextViewer({ src, name, start, onOpenChange }: {
+export function TextViewer({ src, name, start, onOpenChange }: {
 	src: string;
 	name: string;
 	start?: string;
@@ -100,6 +101,7 @@ function TextViewer({ src, name, start, onOpenChange }: {
 	const [failed, setFailed] = useState(false);
 	const [attempt, setAttempt] = useState(0);
 	const [saving, setSaving] = useState(false);
+	const restoreFocusOnClose = useRestoreFocusOnClose(true);
 	useEffect(() => {
 		const controller = new AbortController();
 		void fetch(rawTextUrl(src), {
@@ -118,7 +120,7 @@ function TextViewer({ src, name, start, onOpenChange }: {
 	}, [src, attempt]);
 	return (
 		<Dialog open onOpenChange={onOpenChange}>
-			<DialogContent aria-describedby={undefined} className="flex h-[85vh] max-w-4xl flex-col gap-2 p-3">
+			<DialogContent aria-describedby={undefined} onCloseAutoFocus={restoreFocusOnClose} className="flex h-[85vh] max-w-4xl flex-col gap-2 p-3">
 				<div className="flex min-w-0 items-center gap-2 pr-8">
 					<DialogTitle className="min-w-0 flex-1 truncate text-sm">{name}</DialogTitle>
 					{full?.more ? (
