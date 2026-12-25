@@ -1212,8 +1212,9 @@ function Timeline({
 								// is offered, on this path and in `settle`.
 								const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);
 								// The event can predate a row just opened, so the end is checked as laid out now.
-								if (!dragging.current && resting && !followsTail.current && !settling() && committedEnd() - scrollOffset.current < RESUME_SLOP) setFollowsTail(true);
-								setShowJump(!followsTail.current && !resting);
+								const atEnd = resting && !followsTail.current && committedEnd() - scrollOffset.current < RESUME_SLOP;
+								if (atEnd && !dragging.current && !settling()) setFollowsTail(true);
+								setShowJump(!followsTail.current && !atEnd);
 								notifyRenderViewport();
 								if (readsLandedRows(event.nativeEvent)) loadOlderNear(scrollOffset.current);
 							}}

@@ -354,8 +354,8 @@ describe("jump to latest", () => {
 	// scroll event.
 	it("offers the jump to the newest message whenever the list is not following", () => {
 		expect(source).toContain("const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);");
-		expect(source).toContain("if (!dragging.current && resting && !followsTail.current && !settling() && committedEnd() - scrollOffset.current < RESUME_SLOP) setFollowsTail(true);");
-		expect(source).toContain("setShowJump(!followsTail.current && !resting);");
+		expect(source).toContain("if (atEnd && !dragging.current && !settling()) setFollowsTail(true);");
+		expect(source).toContain("setShowJump(!followsTail.current && !atEnd);");
 		expect(source).toContain("releasedAt.current = released ? { offset, atEnd: resting } : undefined;\n\t\tsetShowJump(!followsTail.current);");
 	});
 	// Under a floating composer the list keeps its size and moves its content with the keyboard.
@@ -661,7 +661,8 @@ describe("following the newest message", () => {
 		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		expect(source).toContain("onMomentumScrollEnd={settle}");
-		expect(source).toContain("if (!dragging.current && resting && !followsTail.current && !settling() && committedEnd() - scrollOffset.current < RESUME_SLOP) setFollowsTail(true);");
+		expect(source).toContain("const atEnd = resting && !followsTail.current && committedEnd() - scrollOffset.current < RESUME_SLOP;");
+		expect(source).toContain("if (atEnd && !dragging.current && !settling()) setFollowsTail(true);");
 		// A scroll event alone never turns the follow off: rows drawn above change
 		// the content's size mid-drag without the person having left the end.
 		expect(source).not.toMatch(/followsTail\.current = contentSize\.height/);
