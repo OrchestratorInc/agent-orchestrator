@@ -715,7 +715,7 @@ export function sampleV2Conversation(sessionId, now = new Date()) {
 	};
 }
 
-function answerApiFixture(req, apiFixtures, { isDaemonSnapshot = false, sample = "v1" } = {}) {
+function answerApiFixture(req, apiFixtures, { isDaemonSnapshot = false, sample = "v1", now = new Date() } = {}) {
 	const parsed = new URL(req.url, "http://127.0.0.1");
 	const pathname = parsed.pathname;
 	const method = (req.method || "GET").toUpperCase();
@@ -731,7 +731,7 @@ function answerApiFixture(req, apiFixtures, { isDaemonSnapshot = false, sample =
 
 	const ensureChatMatch = /^\/api\/v1\/projects\/([^/]+)\/orchestrator\/ensure-chat$/.exec(pathname);
 	if (sample === "v2" && method === "POST" && ensureChatMatch) {
-		return { status: 200, body: sampleV2EnsureChat(decodeURIComponent(ensureChatMatch[1])) };
+		return { status: 200, body: sampleV2EnsureChat(decodeURIComponent(ensureChatMatch[1]), now) };
 	}
 
 	if (method !== "GET" && method !== "HEAD") {
@@ -783,7 +783,7 @@ function answerApiFixture(req, apiFixtures, { isDaemonSnapshot = false, sample =
 	if (sample === "v2") {
 		const conversationMatch = /^\/api\/v1\/sessions\/([^/]+)\/conversation$/.exec(pathname);
 		if (conversationMatch) {
-			return { status: 200, body: sampleV2Conversation(decodeURIComponent(conversationMatch[1])) };
+			return { status: 200, body: sampleV2Conversation(decodeURIComponent(conversationMatch[1]), now) };
 		}
 		const reposMatch = /^\/api\/v1\/projects\/([^/]+)\/repos$/.exec(pathname);
 		if (reposMatch) {
@@ -846,7 +846,7 @@ export function buildPreviewInitScript({
 			if (!cfg.preserveStorage || !localStorage.getItem("ao.sidebar.session-read")) {
 				localStorage.setItem("ao.sidebar.session-read", JSON.stringify({ baseline: Date.now() - 15 * 60_000, readAt: {} }));
 			}
-			if (!cfg.preserveStorage) localStorage.removeItem("ao.legacySidebar");
+			localStorage.removeItem("ao.legacySidebar");
 		} catch {}
 	}
 
@@ -918,10 +918,13 @@ export function createPreviewVitePlugin({
 		sample,
 	});
 
+	let pageLoadedAt = new Date();
+
 	return {
 		name: "ao-web-preview-bridge",
 		enforce: "pre",
 		transformIndexHtml() {
+			pageLoadedAt = new Date();
 			return [
 				{
 					tag: "script",
@@ -938,6 +941,7 @@ export function createPreviewVitePlugin({
 				const reply = answerApiFixture(req, apiFixtures, {
 					isDaemonSnapshot: Array.isArray(workspaces),
 					sample,
+					now: pageLoadedAt,
 				});
 				res.writeHead(reply.status, { "Content-Type": "application/json; charset=utf-8" });
 				res.end(JSON.stringify(reply.body));

@@ -224,7 +224,9 @@ daemon flows, launch the desktop app (see `.agents/skills/ao-desktop-dev/SKILL.m
 `--sample v2` (for `web:capture` or `web:preview`) switches the sample data to
 Orchestrator V2: two bots, Atlas (`/orchestrators/web-app`) and Nova
 (`/orchestrators/docs-site`), with one Atlas worker in each worker-card state,
-unread and time rows, and a bot chat with a live working turn. The workspaces
+unread and time rows, and a bot chat with a live working turn. It clears a
+stored legacy-sidebar setting, even in `web:preview`, so the V2 sidebar always
+shows. The workspaces
 live in `frontend/src/renderer/lib/mock-data.ts` (`mockV2Workspaces`) and the
 chats in `frontend/scripts/web-preview-bridge.mjs`. It cannot be combined with
 `--daemon` or `--url`; to capture against a running V2 preview, start

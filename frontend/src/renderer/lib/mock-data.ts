@@ -341,6 +341,7 @@ export const mockV2Workspaces: WorkspaceSummary[] = [
 				branch: "atlas/sessions-pagination",
 				status: "review_pending",
 				displayStatus: "Awaiting review",
+				kanbanColumn: "needs_review",
 				activity: { state: "idle", lastActivityAt: minutesAgo(48) },
 				createdAt: hoursAgo(6),
 				updatedAt: minutesAgo(48),

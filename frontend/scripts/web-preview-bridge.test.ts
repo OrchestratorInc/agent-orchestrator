@@ -21,10 +21,13 @@ const normalizePath = (p: string) => p.replace(/\\/g, "/");
 const virtualFile = normalizePath(resolve(scriptDir, "../src/api/__web_preview_fixtures__.ts"));
 
 function typecheckFixtures(entries: Array<[string, unknown]>): string[] {
-	const lines = [
+	const preamble = [
 		'import type { paths } from "./schema";',
 		'type GetJson<P extends keyof paths> = paths[P] extends { get: { responses: { 200: { content: { "application/json": infer T } } } } } ? T : never;',
 		'type PostJson<P extends keyof paths> = paths[P] extends { post: { responses: { 200: { content: { "application/json": infer T } } } } } ? T : never;',
+	];
+	const lines = [
+		...preamble,
 		...entries.map(([path, payload], index) => {
 			const [method, route] = path.startsWith("POST ") ? ["PostJson", path.slice(5)] : ["GetJson", path];
 			return `export const fixture_${index}: ${method}<${JSON.stringify(route)}> = ${JSON.stringify(payload)};`;
@@ -65,7 +68,7 @@ function typecheckFixtures(entries: Array<[string, unknown]>): string[] {
 			return message;
 		}
 		const { line } = diag.file.getLineAndCharacterOfPosition(diag.start);
-		const entry = entries[line - 2];
+		const entry = entries[line - preamble.length];
 		return entry ? `${entry[0]}: ${message}` : `line ${line + 1}: ${message}`;
 	});
 }
