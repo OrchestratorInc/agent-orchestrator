@@ -10,6 +10,8 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { projectBotTarget } from "./projectbots/ProjectBotsSidebar";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 
+const noticeKey = (pair: CombinePair) => `combine:${pair.key}`;
+
 /**
  * Says once, on an orchestrator's page, that the same project also has one in
  * its other place, and offers to make them one. Never done on its own.
@@ -25,7 +27,7 @@ export function CombineOffer({ project }: { project: WorkspaceSummary | undefine
 		if (!pair || asked) return;
 		note(pair.key);
 		showGlobalToast(t("combine.offerTitle", { name: pair.computer.name }), t("combine.offerBody"), {
-			tone: "info", dismissible: true, durationMs: 0, dedupeKey: `combine:${pair.key}`,
+			tone: "info", dismissible: true, durationMs: 0, dedupeKey: noticeKey(pair),
 			action: {
 				label: t("combine.open"),
 				run: () => {
@@ -40,6 +42,12 @@ export function CombineOffer({ project }: { project: WorkspaceSummary | undefine
 
 export function CombineDialog({ pair, onClose }: { pair: CombinePair; onClose: () => void }) {
 	const { t } = useTranslation();
+	const notice = noticeKey(pair);
+	useEffect(() => {
+		// The orchestrator's panel opens this too, and the notice has then been answered.
+		const { globalToasts, dismissGlobalToast } = useUiStore.getState();
+		for (const toast of globalToasts) if (toast.dedupeKey === notice) dismissGlobalToast(toast.nonce);
+	}, [notice]);
 	const navigate = useNavigate();
 	const combine = useCombineOrchestrators();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);

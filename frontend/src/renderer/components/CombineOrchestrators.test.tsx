@@ -40,6 +40,15 @@ describe("combining two orchestrators", () => {
 		expect(await screen.findByRole("heading", { name: "Combine into one orchestrator" })).toBeVisible();
 	});
 
+	it("takes the notice down when the dialog opens from elsewhere", async () => {
+		pair.value = both;
+		renderWithApp(<CombineOffer project={both.computer} />);
+		expect(useUiStore.getState().globalToasts).toHaveLength(1);
+		act(() => useCombineOffered.getState().show(both.key));
+		expect(await screen.findByRole("heading", { name: "Combine into one orchestrator" })).toBeVisible();
+		expect(useUiStore.getState().globalToasts).toHaveLength(0);
+	});
+
 	it("says nothing without a pair", () => {
 		renderWithApp(<CombineOffer project={both.computer} />);
 		expect(useUiStore.getState().globalToasts).toHaveLength(0);

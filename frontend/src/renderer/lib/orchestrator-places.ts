@@ -45,23 +45,26 @@ export type SessionMoves = { moving: ReadonlySet<string>; moved: ReadonlySet<str
 
 /**
  * The other orchestrator of the same project that this one could be made one
- * with: the person's own, running on this computer and in Cloud, of the same
- * repository or already known to belong together.
+ * with: the person's own, running on this computer and in Cloud. Either the two
+ * are already known to belong together, or each is the only one of their
+ * repository on its side and lives in that one place.
  */
 export function combinableWith(project: WorkspaceSummary, projects: readonly WorkspaceSummary[], places: OrchestratorPlaces, cloudUserId: string): WorkspaceSummary | undefined {
-	const runs = (candidate: WorkspaceSummary) => candidate.sessions.some((session) =>
-		isOrchestratorSession(session) && sessionIsActive(session) && !session.moveStarted);
-	if (project.hostId || !isProjectBotWorkspace(project) || !ownProject(project, cloudUserId) || !runs(project)) return undefined;
-	const cloud = project.kind === CLOUD_PROJECT_KIND;
-	const other = (candidate: WorkspaceSummary) => !candidate.hostId && (candidate.kind === CLOUD_PROJECT_KIND) !== cloud;
-	const double = places.doubles.find((pair) => pair.some((place) => place.id === project.id) && pair.some(other));
-	if (double) return double.find(other);
+	const inCloud = (candidate: WorkspaceSummary) => candidate.kind === CLOUD_PROJECT_KIND;
+	const mine = (candidate: WorkspaceSummary) => !candidate.hostId && isProjectBotWorkspace(candidate) && ownProject(candidate, cloudUserId)
+		&& candidate.sessions.some((session) => isOrchestratorSession(session) && sessionIsActive(session) && !session.moveStarted);
+	const across = (candidate: WorkspaceSummary) => !candidate.hostId && inCloud(candidate) !== inCloud(project);
+	if (!mine(project)) return undefined;
+	const double = places.doubles.find((pair) => pair.some((place) => place.id === project.id) && pair.some(across));
+	if (double) return double.find(across);
 	const repository = repositoryOf(project);
 	if (!repository) return undefined;
+	// One that already has a place on the other side has its partner.
+	const alone = (candidate: WorkspaceSummary) => mine(candidate) && repositoryOf(candidate) === repository
+		&& !places.placesOf(candidate).some((place) => !place.hostId && inCloud(place) !== inCloud(candidate));
 	// Several of the same repository: which one is meant is not ours to guess.
-	const same = projects.filter((candidate) => other(candidate) && isProjectBotWorkspace(candidate) && ownProject(candidate, cloudUserId) && runs(candidate)
-		&& repositoryOf(candidate) === repository && places.homeOf(candidate) !== places.homeOf(project));
-	return same.length === 1 ? same[0] : undefined;
+	const others = projects.filter((candidate) => candidate.id !== project.id && alone(candidate));
+	return alone(project) && others.length === 1 && across(others[0]) ? others[0] : undefined;
 }
 
 function repositoryOf(project: WorkspaceSummary): string {

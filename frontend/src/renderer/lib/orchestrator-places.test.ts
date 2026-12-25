@@ -143,6 +143,19 @@ describe("combinableWith", () => {
 		expect(find(here, [here, ended], { links: [{ projectId: "here", cloudProjectId: "there", places: [] }] })).toBeUndefined();
 		expect(find(here, [here, there, cloud("again", { ...there, id: "again", identity: identity("orc_3") })])).toBeUndefined();
 	});
+	it("offers nothing to one that already has its place on the other side", () => {
+		const places = { links: [{ projectId: "here", cloudProjectId: "side", places: [] }] };
+		const side = cloud("side", { repo: "https://github.com/o/ao", identity: identity("orc_1") });
+		expect(find(here, [here, side, there], places)).toBeUndefined();
+		expect(find(there, [here, side, there], places)).toBeUndefined();
+		const nearby = project("nearby", { ...repo, identity: identity("orc_2") });
+		expect(find(there, [here, there, nearby])).toBeUndefined();
+		expect(find(here, [here, there, nearby])).toBeUndefined();
+	});
+	it("offers nothing when two of the same side could be meant", () => {
+		const second = project("second", { ...repo, identity: identity("orc_3"), sessions: [orchestrator("l2")] });
+		for (const one of [here, second, there]) expect(find(one, [here, second, there])).toBeUndefined();
+	});
 	it("leaves other people's, other repositories' and remote hosts' orchestrators alone", () => {
 		expect(find(here, [here, { ...there, cloudCreatedByUserId: "them" }])).toBeUndefined();
 		expect(find(here, [here, { ...there, shared: {} }])).toBeUndefined();

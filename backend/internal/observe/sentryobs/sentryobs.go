@@ -246,6 +246,8 @@ var safeErrorCodes = map[string]struct{}{
 	"ROUTINE_UPDATE_FAILED":                     {},
 	"REVIEW_OPERATION_FAILED":                   {},
 	"CHAT_DELIVERY_FAILED":                      {},
+	"CLOUD_UNREACHABLE":                         {},
+	"CLOUD_WORKER_UNCONFIRMED":                  {},
 	"CONVERSATION_READ_FAILED":                  {},
 	"ORCHESTRATOR_SPAWN_FAILED":                 {},
 	"RUNTIME_CREATE_FAILED":                     {},
