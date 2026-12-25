@@ -183,7 +183,7 @@ describe("a sent message", () => {
 		expect(source).toContain("if (held) send.awaiting = undefined;\n\t\t\tif (send.pending === sentAt) send.pending = undefined;\n\t\t\tif (held) requestAnimationFrame(() => latestFollowTail.current());");
 		expect(source).toContain("send.pending = send.awaiting;\n\t\tsend.awaiting = undefined;");
 		expect(source).toContain("scrollToLatest(true, true);");
-		expect(source).toContain("if (viewportHeight.current && !native) glide.place(endOffset());");
+		expect(source).toContain("if (viewportHeight.current && !native) glide.place(contentHeight.current, viewportHeight.current - scrollInset.current, restingTop);");
 		expect(source).toContain("if (sendScroll.current.awaiting !== undefined) return;\n\t\t// A send that waited for the keyboard to close makes its move now.\n\t\tif (sendScroll.current.pending !== undefined) followToLatest();\n\t\telse scrollToLatest(false);");
 		expect(source).toContain("if (Date.now() < send.until) {\n\t\t\tsend.owed = true;");
 	});

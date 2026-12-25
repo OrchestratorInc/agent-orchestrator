@@ -185,11 +185,12 @@ export const SHRINK_SETTLE_MS = 50;
 /**
  * Where the list belongs after content above shrank near its end. iOS pulls a
  * list left past its end back `pulled` points, then also moves it by all that
- * shrank to hold the first row in view, so the text dropped by `pulled`.
+ * shrank to hold the first row in view, so the text dropped by `pulled`. The
+ * height is rounded, so a list within a point of its end is at it.
  */
 export function heldAtEnd(offset: number, pulled: number, end: number): number {
 	"worklet";
-	return offset < end ? Math.min(offset + pulled, end) : offset;
+	return offset < end - 1 ? Math.min(offset + pulled, end) : offset;
 }
 
 /** Where a send's new message will be found: after the newest item the conversation had. */

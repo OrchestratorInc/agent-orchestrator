@@ -71,8 +71,8 @@ export type FollowGlide = {
 	touching: SharedValue<boolean>;
 	/** Glides to the end of content `height` tall (see `contentEnd`); one already under way takes the new end without starting over. */
 	glideTo(height: number, shown: number, top: number, reach: number): void;
-	/** The list was put at `offset` by an instant scroll of ours. */
-	place(offset: number): void;
+	/** The list was put at the end of content `height` tall by an instant scroll of ours. */
+	place(height: number, shown: number, top: number): void;
 	stop(): void;
 	/** Whether a glide is moving the list. */
 	active(): boolean;
@@ -209,9 +209,11 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 			gliding.value = true;
 			frames.setActive(true);
 		},
-		place(offset: number) {
+		place(height: number, fits: number, rest: number) {
 			gliding.value = false;
-			position.value = offset;
+			shown.value = fits;
+			top.value = rest;
+			position.value = contentEnd(height, fits, rest);
 		},
 		stop() {
 			gliding.value = false;

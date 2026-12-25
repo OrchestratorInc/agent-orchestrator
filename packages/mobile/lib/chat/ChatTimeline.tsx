@@ -775,7 +775,7 @@ function Timeline({
 		else listRef.current?.scrollToEnd({ animated });
 		// A scroll of ours may report no event (iOS throttles them): the next glide starts here.
 		// A native animated one reports where it ended (`settle`).
-		if (viewportHeight.current && !native) glide.place(endOffset());
+		if (viewportHeight.current && !native) glide.place(contentHeight.current, viewportHeight.current - scrollInset.current, restingTop);
 		scrolledToEnd.current = endOffset();
 	};
 	// A send's move to its message is one native animated scroll. The send

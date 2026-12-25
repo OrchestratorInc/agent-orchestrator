@@ -91,6 +91,11 @@ describe("heldAtEnd", () => {
 		expect(heldAtEnd(250, 100, 300)).toBe(300);
 		expect(heldAtEnd(300, 100, 300)).toBe(300);
 	});
+	// Recorded on a simulator: the height comes as a 32-bit float, so a list at its end reads just short of it.
+	it("leaves a list at its end alone when the height is rounded", () => {
+		const offset = 14242.666666666666;
+		expect(heldAtEnd(offset, 300, contentEnd(Math.fround(15000.666666666666), 758, 0))).toBe(offset);
+	});
 });
 
 describe("sentTurnRoom", () => {
