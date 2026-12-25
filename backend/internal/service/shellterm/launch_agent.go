@@ -12,10 +12,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// AgentBinaryResolver finds the installed binary of a coding agent.
 type AgentBinaryResolver interface {
 	ResolveAgentBinary(ctx context.Context, agentID string) (string, error)
 }
 
+// SetAgentResolver lets new shell terminals start a coding agent.
 func (s *Service) SetAgentResolver(r AgentBinaryResolver) {
 	s.agents = r
 }
@@ -55,7 +57,7 @@ func startsAgents(argv []string) bool {
 		return true
 	}
 	path := strings.ToLower(filepath.Clean(argv[0]))
-	return !(filepath.Base(path) == "bash.exe" && strings.Contains(path, `\system32\`))
+	return filepath.Base(path) != "bash.exe" || !strings.Contains(path, `\system32\`)
 }
 
 func agentLaunchCommand(binary string, shellArgv []string) string {

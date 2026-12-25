@@ -151,6 +151,7 @@ vi.mock("../lib/platform", () => ({
 	hidesShellTopbar: () => true,
 	isMacPlatform: () => false,
 	isLinuxPlatform: () => false,
+	isWindowsPlatform: () => false,
 }));
 // Each test sets the session's computer-use steps; undefined is a timeline not yet read.
 const computerUseTimelineState = vi.hoisted(() => ({
