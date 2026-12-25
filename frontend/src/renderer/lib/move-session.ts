@@ -14,6 +14,7 @@ type DaemonClient = ReturnType<typeof clientForSessionHost>;
 export const CLOUD_BRANCH_FEATURE = "session.branch";
 
 export const CLOUD_REPOSITORIES_FEATURE = "session.repositories";
+export const MOVE_LOOSE_FILES = "MOVE_LOOSE_FILES";
 
 /** The AO Cloud project a session moves to; an empty projectId has the move create one. */
 export interface MoveTarget {
@@ -846,6 +847,8 @@ export async function moveSessionHere(
 		 * in Cloud keep running and report here.
 		 */
 		orchestrator?: { cloudProjectId: string };
+		/** The preview's looseFiles.id: the files the person agreed to leave behind. */
+		looseFilesId?: string;
 	},
 	deps: MoveHereDeps,
 ): Promise<MoveHereResult> {
@@ -885,7 +888,7 @@ export async function moveSessionHere(
 	const several = input.repositories ? { repositories: true } : {};
 	let exported: CloudCpMoveExportResponse;
 	try {
-		let answer = await deps.cloud.exportSessionMove(orgId, cloudSessionId, exportMoveId || input.repositories ? { ...(exportMoveId ? { moveId: exportMoveId } : {}), ...several } : undefined);
+		let answer = await deps.cloud.exportSessionMove(orgId, cloudSessionId, exportMoveId || input.repositories || input.looseFilesId ? { ...(exportMoveId ? { moveId: exportMoveId } : {}), ...several, ...(input.looseFilesId ? { looseFilesId: input.looseFilesId } : {}) } : undefined);
 		while (exportRunning(answer)) {
 			exportMoveId = answer.moveId;
 			deps.onExportMove?.(exportMoveId);

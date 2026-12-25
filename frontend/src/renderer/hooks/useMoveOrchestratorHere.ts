@@ -10,7 +10,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { artifactDownloader } from "../lib/move-artifacts";
 import { unsettledMoveHereKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore } from "../lib/move-finish";
-import { localHarness, MoveError, type MoveHereResult, moveSessionHere, type MoveStep, stepsReaching } from "../lib/move-session";
+import { localHarness, MOVE_LOOSE_FILES, MoveError, type MoveHereResult, moveSessionHere, type MoveStep, stepsReaching } from "../lib/move-session";
 import { useWantedLinks } from "../lib/project-links";
 import { repoKey } from "../lib/repo-key";
 import { LAST_CLONE_DESTINATION_KEY } from "../components/CloneRepositoryDialog";
@@ -54,9 +54,10 @@ export function useMoveOrchestratorHere(session: WorkspaceSession, orgId: string
 	const cloudWorkspace = workspaces.find((candidate) => candidate.id === session.workspaceId && candidate.kind === "cloud");
 	const cloudProject = cloudProjects.data?.find((candidate) => candidate.id === session.workspaceId);
 	const name = cloudWorkspace?.identity?.name || cloudProject?.displayName || session.workspaceName;
+	const previewKey = ["move-here-preview", orgId, session.id, "orchestrator"];
 	const preview = useQuery({
-		queryKey: ["move-here-preview", orgId, session.id, "orchestrator"],
-		queryFn: () => cloud.previewSessionMove(orgId, session.id).catch((failure: unknown) => {
+		queryKey: previewKey,
+		queryFn: () => cloud.previewSessionMove(orgId, session.id, { looseFiles: true }).catch((failure: unknown) => {
 			throw withMoveStateText(failure);
 		}),
 		// One that is not ready yet is asked again until it can answer.
@@ -64,6 +65,9 @@ export function useMoveOrchestratorHere(session: WorkspaceSession, orgId: string
 		retryDelay: (_failures, failure) => cloudWorkerStartingDelay(1, failure),
 		gcTime: 0,
 	});
+	const looseFiles = preview.data?.looseFiles;
+	// The files shown when the person confirmed: the preview can be read again behind a running move.
+	const agreedFiles = useRef<string | undefined>(undefined);
 	const repositoryUrl = cloudProject?.repositoryUrl ?? "";
 	const several = projectAdditionalRepos(cloudProject?.config).length > 0;
 	const cloneParent = useRef(window.localStorage.getItem(LAST_CLONE_DESTINATION_KEY) || "~/ao/projects").current;
@@ -85,7 +89,10 @@ export function useMoveOrchestratorHere(session: WorkspaceSession, orgId: string
 	const start = async (): Promise<MoveHereResult | undefined> => {
 		if (!ready) return undefined;
 		const projectId = cloned.current ?? localPlace;
-		if (step === undefined) setSteps([...(projectId ? [] : ["clone" as const]), ...MOVE_STEPS.flatMap((item) => (item === "import" && preview.data?.artifacts?.files ? ["artifacts" as const, item] : [item]))]);
+		if (step === undefined) {
+			agreedFiles.current = looseFiles?.id;
+			setSteps([...(projectId ? [] : ["clone" as const]), ...MOVE_STEPS.flatMap((item) => (item === "import" && preview.data?.artifacts?.files ? ["artifacts" as const, item] : [item]))]);
+		}
 		setArtifactsProgress(undefined);
 		setError(undefined);
 		setResult(undefined);
@@ -101,6 +108,7 @@ export function useMoveOrchestratorHere(session: WorkspaceSession, orgId: string
 					cloudSessionId: session.id,
 					orchestrator: { cloudProjectId: session.workspaceId },
 					...(projectId ? { projectId } : { clone: { remoteUrl: repositoryUrl, destinationParent: cloneParent, repoKey: repoKey(repositoryUrl) } }),
+					...(agreedFiles.current ? { looseFilesId: agreedFiles.current } : {}),
 					moveId,
 					expectTranscript: Boolean(preview.data?.transcript),
 					cloudKeepsArtifacts: offering.artifacts || Boolean(preview.data?.artifacts),
@@ -148,6 +156,11 @@ export function useMoveOrchestratorHere(session: WorkspaceSession, orgId: string
 				unsettled.current = false;
 				useUnsettledMoveHereStore.getState().set(key, undefined);
 			}
+			// The list changed since it was shown: back to the start, with the new one.
+			if (failure instanceof MoveError && failure.code === MOVE_LOOSE_FILES) {
+				void queryClient.resetQueries({ queryKey: previewKey });
+				setStep(undefined);
+			}
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
 			return undefined;
 		} finally {
@@ -158,7 +171,7 @@ export function useMoveOrchestratorHere(session: WorkspaceSession, orgId: string
 	};
 
 	return {
-		step, steps, result, error, moving, loading, starting: isCloudWorkerNotReady(preview.failureReason), unavailable, ready, artifactsProgress, name, start,
+		step, steps, result, error, moving, loading, starting: isCloudWorkerNotReady(preview.failureReason), unavailable, ready, artifactsProgress, looseFiles, name, start,
 		/** Its workers that keep running in Cloud. */
 		workers: cloudWorkspace?.sessions.filter((other) => !isOrchestratorSession(other) && sessionIsActive(other)).length ?? 0,
 	};

@@ -16,6 +16,7 @@ import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, type WorkspaceSession } from "../types/workspace";
 import { BatchMoveRow, type RowState } from "./cloud-suggestions/MoveSessionsDialog";
 import { MoveCloudAccess, useMoveSignIn } from "./MoveCloudAccess";
+import { LooseFileList } from "./LooseFileList";
 import { keptInCloudNotes, moveFailureNote, MoveStepList } from "./MoveSteps";
 import { MoveWarnings } from "./MoveWarnings";
 import { Button } from "./ui/button";
@@ -248,7 +249,7 @@ export function MoveOrchestratorHere({ session, orgId, onClose }: { session: Wor
 					artifactsProgress={move.artifactsProgress}
 					label={(candidate) => t(`orchestratorMove.toHere.${candidate as Exclude<MoveStep, "project">}`)}
 				/>
-			) : loading ? <Checking starting={move.starting} /> : unavailable ? <p className="text-settings-muted">{unavailable}</p> : null}
+			) : loading ? <Checking starting={move.starting} /> : unavailable ? <p className="text-settings-muted">{unavailable}</p> : <LooseFileList files={move.looseFiles} />}
 			{workers > 0 && !result ? <p className="text-settings-muted">{t("orchestratorMove.cloudWorkersStay", { count: workers })}</p> : null}
 			<MoveProblem error={error} notes={{ unknown: t("move.failedUnknown"), notRolledBack: t("moveHere.failedNotRestarted"), resumed: t("orchestratorMove.unchangedCloud"), rolledBack: t("orchestratorMove.unchangedCloud") }} />
 			{result?.deleteError ? <p role="alert" className="text-settings-label">{t("orchestratorMove.cloudCopyLeft")}</p> : null}

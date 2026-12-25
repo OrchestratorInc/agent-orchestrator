@@ -194,7 +194,7 @@ it("archives and restores through the selected host with host-scoped navigation"
 it("keeps actions unavailable while the host is offline", () => {
 	mocks.connected = [];
 	renderBoard("box-a");
-	expect(screen.getByTestId("host-offline")).toHaveTextContent("Offline");
+	expect(screen.getByTestId("host-offline")).toHaveTextContent("Reconnecting…");
 	expect(screen.queryByRole("button", { name: "Archive Fix login" })).toBeNull();
 	expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
 	expect(mocks.remotePost).not.toHaveBeenCalled();

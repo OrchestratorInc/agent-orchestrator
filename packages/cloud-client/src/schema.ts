@@ -17634,6 +17634,8 @@ export interface operations {
             query?: {
                 /** @description true when the caller carries every repository of the session (repositories in the answer). Without it a session of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them never moves only one. A session of one repository answers the same either way. Send it only when /me offering.features lists session.repositories. */
                 repositories?: boolean;
+                /** @description true when the caller shows looseFiles to the person before they confirm the move. Without it a session that has any is refused with 409 MOVE_LOOSE_FILES, so they are never deleted unseen. */
+                looseFiles?: boolean;
             };
             header?: never;
             path: {
@@ -17674,6 +17676,14 @@ export interface operations {
                             /** @description The move pushes its branch. One with nothing its origin lacks goes by its commit alone. */
                             changed?: boolean;
                         }[];
+                        /** @description Files and folders of the session that are in none of its repositories. The move leaves them behind, and they are deleted with the session. Absent when there are none. */
+                        looseFiles?: {
+                            /** @description Stands for exactly these files; pass it to move/export as looseFilesId. */
+                            id: string;
+                            total: number;
+                            /** @description The first 100. A folder ends in a slash. */
+                            paths: string[];
+                        };
                         /** @description The agent's conversation the move would carry: a Claude Code, Codex, OpenCode or Cursor conversation. Absent for another agent or when there is none. */
                         transcript?: {
                             /**
@@ -17692,7 +17702,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. */
+            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_LOCAL_ONLY_WORK: the move would lose work only the session's machine has, such as a stash, commits on another branch, a linked worktree or a changed submodule; the message names the repository and the work. MOVE_LOOSE_FILES: the session has files outside its repositories that the caller did not say it shows; details.looseFiles lists them, as move/preview does. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17713,6 +17723,8 @@ export interface operations {
                 copyArtifacts?: boolean;
                 /** @description true when the caller carries every repository of the session (SessionMoveExport.manifest.repositories). Without it a session of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them never moves only one. A session of one repository answers the same either way. Send it only when /me offering.features lists session.repositories. */
                 repositories?: boolean;
+                /** @description looseFiles.id of the move/preview whose files the person agreed to leave behind. Without it, or once those files are not the same, a session that has any is refused with 409 MOVE_LOOSE_FILES. Ignored with a moveId, or while a move holds the session. */
+                looseFilesId?: string;
             };
             header?: never;
             path: {
@@ -17745,7 +17757,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionMoveExportRunning"];
                 };
             };
-            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not be confirmed stopped, so nothing was committed or pushed; trying again is safe (it ends them first). MOVE_TURNS_QUEUED: messages are still queued for the session in AO Cloud; let them run or remove them, then move. INTERFACE_TRANSITION_IN_PROGRESS: an interface or agent switch is in progress for the session; try again once it finishes. These two are refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_MULTI_REPOSITORY: the session has several repositories and the request did not say it carries them. MOVE_REPOSITORY_NOT_PUSHABLE: one of several repositories has work that cannot be pushed to its origin; the message names it. Every repository is checked before any is committed or pushed. Other refusals of the move (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too, with their code. */
+            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_LOCAL_ONLY_WORK: the move would lose work only the session's machine has, such as a stash, commits on another branch, a linked worktree or a changed submodule; the message names the repository and the work. MOVE_LOOSE_FILES: the session has files outside its repositories that the caller did not say the person saw; details.looseFiles lists them, as move/preview does. Both are refused before anything is committed or pushed. MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not be confirmed stopped, so nothing was committed or pushed; trying again is safe (it ends them first). MOVE_TURNS_QUEUED: messages are still queued for the session in AO Cloud; let them run or remove them, then move. INTERFACE_TRANSITION_IN_PROGRESS: an interface or agent switch is in progress for the session; try again once it finishes. These two are refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_MULTI_REPOSITORY: the session has several repositories and the request did not say it carries them. MOVE_REPOSITORY_NOT_PUSHABLE: one of several repositories has work that cannot be pushed to its origin; the message names it. Every repository is checked before any is committed or pushed. Other refusals of the move (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too, with their code. */
             409: {
                 headers: {
                     [name: string]: unknown;

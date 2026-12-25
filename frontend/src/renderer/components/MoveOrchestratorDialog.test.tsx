@@ -172,6 +172,13 @@ describe("moving an orchestrator to this computer", () => {
 		expect(onClose).toHaveBeenCalled();
 	});
 
+	it("lists the files that would be deleted with the Cloud session", () => {
+		move({ looseFiles: { id: "files-1", total: 2, paths: ["notes/", "todo.md"] } });
+		renderWithApp(<MoveOrchestratorHere session={cloudOrchestrator} orgId="org" onClose={onClose} />);
+		expect(screen.getByRole("list", { name: /2 files or folders are in no repository/ })).toHaveTextContent("notes/todo.md");
+		expect(screen.getByRole("button", { name: "Move here" })).toBeEnabled();
+	});
+
 	it("waits for one that is not ready in Cloud yet, and says so", () => {
 		move({ loading: true, ready: false, starting: true });
 		renderWithApp(<MoveOrchestratorHere session={cloudOrchestrator} orgId="org" onClose={onClose} />);

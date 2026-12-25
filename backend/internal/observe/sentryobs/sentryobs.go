@@ -251,6 +251,7 @@ var safeErrorCodes = map[string]struct{}{
 	"CONVERSATION_READ_FAILED":                  {},
 	"ORCHESTRATOR_SPAWN_FAILED":                 {},
 	"RUNTIME_CREATE_FAILED":                     {},
+	"SHELL_TERMINAL_NO_AGENT_LOOKUP":            {},
 	"SHELL_TERMINAL_NO_PROJECT_LOOKUP":          {},
 	"SHELL_TERMINAL_NO_SESSION_LOOKUP":          {},
 	"SHELL_TERMINAL_NO_SHELL":                   {},

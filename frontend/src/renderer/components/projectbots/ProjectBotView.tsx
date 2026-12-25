@@ -7,13 +7,15 @@ import { useOrchestratorHome } from "../../hooks/useOrchestratorPlaces";
 import { useRunsOn } from "../../hooks/useRunsOn";
 import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useForgetEnsuredChats, useProjectRepos, useSetOrchestratorIdentity, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
 import { useProviderConnections } from "../../hooks/useProviderConnections";
-import { useRemoteHosts } from "../../hooks/useRemoteHosts";
+import { useConnectedHosts } from "../../hooks/useHostConnection";
 import { useCloudWorkspacesLoading, useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
 import { CloudCpError } from "../../lib/cloud-cp";
 import { PLAN_LIMIT_CODES } from "../../lib/cloud-error-copy";
+import { labelForHost } from "../../lib/host-clients";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
+import { useShellMaybe } from "../../lib/shell-context";
 import { useUiStore } from "../../stores/ui-store";
 import { newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
@@ -23,6 +25,7 @@ import { useMoveSignIn } from "../MoveCloudAccess";
 import { BotMascot } from "../bots/BotMascot";
 import { BotOpsProvider, type BotView, projectBotView, useProjectBotOps } from "../bots/bot-ops";
 import { CloudMark } from "../CloudMark";
+import { HostReconnectingEmpty } from "../HostOfflineStatus";
 import { Button } from "../ui/button";
 import { projectBotTarget } from "./ProjectBotsSidebar";
 
@@ -37,14 +40,15 @@ export function orchestratorTargetOf(workspace: Pick<WorkspaceSummary, "kind" | 
  */
 export function useProjectWorkspace(projectId: string, hostId?: string): { workspace?: WorkspaceSummary; loading: boolean } {
 	const local = useWorkspaceQuery({ enabled: !hostId });
-	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId) });
+	const connected = useConnectedHosts().includes(hostId ?? "");
+	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId) && connected });
 	const cloudLoading = useCloudWorkspacesLoading(!hostId);
 	const list = hostId ? remote.data : local.data;
 	const workspace = list?.find((item) => item.id === projectId);
 	return {
 		workspace,
 		// The Cloud projects arrive after this machine's: one not found yet may be among them.
-		loading: hostId ? remote.isLoading : local.isLoading || (!workspace && cloudLoading),
+		loading: hostId ? remote.isLoading || (!workspace && (remote.isFetching || (connected && remote.isPending))) : local.isLoading || (!workspace && cloudLoading),
 	};
 }
 
@@ -82,9 +86,13 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { workspace, loading } = useProjectWorkspace(projectId, hostId);
-	const { hosts } = useRemoteHosts();
-	const host = hostId ? hosts.find((item) => item.hostId === hostId) : undefined;
-	const offline = Boolean(hostId) && host?.status !== "connected";
+	// The shell's host list: a second one here would start its own connects, retries and disconnects of the same hosts.
+	const shell = useShellMaybe();
+	const savedHost = shell?.remoteHosts?.find((item) => item.hostId === hostId);
+	const connectedHosts = useConnectedHosts();
+	const offline = Boolean(hostId) && !connectedHosts.includes(hostId ?? "");
+	const hostUnsaved = Boolean(hostId) && shell?.remoteHostsSettled === true && !savedHost;
+	const hostLabel = hostId ? labelForHost(hostId) ?? savedHost?.label : undefined;
 	const bot = workspace?.identity;
 	const mode = useOrchestratorMode();
 	const target = orchestratorTargetOf(workspace, hostId);
@@ -148,25 +156,26 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 			void refetchEnsure();
 		} else if (homeStillLive) homeWasLive.current = { id: homeId, live: true };
 	}, [elsewhere, guest, homeId, homeStillLive, refetchEnsure]);
-	const gone = !loading && !workspace;
+	const gone = hostUnsaved || (!loading && !workspace && !offline);
 	useEffect(() => {
 		if (gone) void navigate({ to: "/" });
 	}, [gone, navigate]);
 
-	if (!workspace) return loading ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
+	const reconnecting = hostId ? <HostReconnectingEmpty hostId={hostId} description={t("projectBots.hostOffline")} /> : null;
+	if (hostUnsaved) return null;
+	if (!workspace) return offline ? reconnecting : loading ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
 	if (!bot) {
 		// A control plane without orchestrators, or a host whose daemon predates
 		// V2, lists its projects without a bot.
 		if (target.cloudOrgId) return <BotNotice alert>{t("projectBots.cloudTooOld")}</BotNotice>;
-		return <BotNotice alert>{t("projectBots.hostTooOld", { host: host?.label ?? hostId ?? "" })}</BotNotice>;
+		return <BotNotice alert>{t("projectBots.hostTooOld", { host: hostLabel ?? hostId ?? "" })}</BotNotice>;
 	}
-	if (offline) return <BotNotice alert>{t("projectBots.hostOffline", { host: host?.label ?? hostId ?? "" })}</BotNotice>;
 
 	const planLimit = ensure.data?.state === "failed" && PLAN_LIMIT_CODES.includes(ensure.data.reasonCode ?? "")
 		? { reason: ensure.data.reason }
 		: ensure.error instanceof CloudCpError && PLAN_LIMIT_CODES.includes(ensure.error.code ?? "") ? { reason: ensure.error.message } : undefined;
 	const retry = <Button size="sm" variant="outline" onClick={() => void ensure.refetch()}>{t("projectBots.chat.retry")}</Button>;
-	const noHome = guest ? (
+	const noHome = offline ? reconnecting : guest ? (
 		<BotNotice>{t("projectBots.chat.ownerStarts")}</BotNotice>
 	) : agentMissing ? (
 		<BotNotice action={<Button size="sm" variant="primary" onClick={() => openGlobalSettings("harness", { harnessView: "cloud" })}>{t("createProject.openHarnessSettings")}</Button>}>
@@ -187,7 +196,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	) : (
 		<BotSettingUp bot={bot} />
 	);
-	const noHomeFailed = guest || Boolean(ensure.error) || ensure.data?.state === "failed";
+	const noHomeFailed = offline || guest || Boolean(ensure.error) || ensure.data?.state === "failed";
 	return (
 		<>
 			<CombineOffer project={workspace} />
@@ -196,7 +205,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 				sessions={sessions}
 				bot={bot}
 				target={target}
-				hostLabel={host?.label}
+				hostLabel={hostLabel}
 				homeId={homeId}
 				// Shown only without a home chat: passed with one, every ensure-chat refetch would redraw the whole chat.
 				noHome={homeId ? undefined : noHome}

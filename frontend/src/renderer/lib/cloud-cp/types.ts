@@ -2375,6 +2375,8 @@ export interface CloudCpMovePreviewResponse {
 	repositories?: { repoKey: string; url: string; directory: string; main?: boolean; changed?: boolean }[];
 	/** The Claude Code conversation the move would carry; bytes count its sidecar folder too. */
 	transcript?: { bytes: number; subagents?: number };
+	/** Files in none of the session's repositories, deleted with it; paths names the first ones and id stands for exactly these. */
+	looseFiles?: { id: string; total: number; paths: string[] };
 	/** The session's artifact files, as the control plane last synced them; absent from an older one. */
 	artifacts?: { files: number; bytes: number };
 }

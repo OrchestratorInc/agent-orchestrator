@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference } from "../../../shared/chat-file-reference";
 import { FileAnnotationPreview } from "./FileAnnotationPreview";
 import { ChatComposer } from "./ChatComposer";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { heldArtifactNoteIds } from "./ArtifactNotesCards";
 import userEvent from "@testing-library/user-event";
 import { Activity, Component, Profiler, StrictMode, useState, type ComponentProps, type ReactNode } from "react";
@@ -3850,6 +3850,28 @@ describe("ChatWorkspace timeline", () => {
 		expect(onInterrupt).toHaveBeenCalledOnce();
 	});
 
+	it("does not stop the turn on the Escape that ends an input-method composition", () => {
+		const onInterrupt = vi.fn();
+		const snapshot = structuredClone(chatFixture);
+		snapshot.items = snapshot.items.filter((item) => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"));
+		render(<ChatWorkspace snapshot={snapshot} onInterrupt={onInterrupt} />);
+		const field = screen.getByLabelText("Message the agent");
+		const sendAt = (timeStamp: number, event: Event) => fireEvent(field, Object.defineProperty(event, "timeStamp", { value: timeStamp }));
+		const escape = (init: KeyboardEventInit = {}) => createEvent.keyDown(field, { key: "Escape", ...init });
+
+		sendAt(100, createEvent.compositionStart(field));
+		const composing = [escape({ isComposing: true }), escape({ keyCode: 229 }), escape()];
+		sendAt(110, composing[0]!);
+		sendAt(120, composing[1]!);
+		sendAt(140, createEvent.compositionEnd(field));
+		sendAt(130, composing[2]!);
+		expect(onInterrupt).not.toHaveBeenCalled();
+		for (const event of composing) expect(event.defaultPrevented).toBe(false);
+
+		sendAt(150, escape());
+		expect(onInterrupt).toHaveBeenCalledOnce();
+	});
+
 	it("offers Add to chat for a reply but not for a sent annotation's comment", () => {
 		const snapshot = structuredClone(chatFixtureSettled);
 		const createdAt = "2026-12-03T06:30:00Z";
@@ -4694,6 +4716,8 @@ describe("ChatWorkspace timeline", () => {
 		expect(onDecide).not.toHaveBeenCalled();
 
 		approval.focus();
+		expect(fireEvent.keyDown(approval, { key: "Enter", repeat: true })).toBe(false);
+		expect(onDecide).not.toHaveBeenCalled();
 		fireEvent.keyDown(approval, { key: "Enter" });
 		expect(onDecide).toHaveBeenCalledWith("approval-1", "allow_once");
 		fireEvent.keyDown(approval, { key: "Escape" });
@@ -4702,9 +4726,9 @@ describe("ChatWorkspace timeline", () => {
 
 		const deny = within(approval).getByRole("button", { name: /Deny/ });
 		deny.focus();
-		fireEvent.keyDown(deny, { key: "Enter" });
+		expect(fireEvent.keyDown(deny, { key: "Enter", repeat: true })).toBe(false);
 		expect(onDecide).not.toHaveBeenCalled();
-		fireEvent.click(deny);
+		await user.keyboard("{Enter}");
 		expect(onDecide).toHaveBeenCalledWith("approval-1", "deny");
 		onDecide.mockClear();
 

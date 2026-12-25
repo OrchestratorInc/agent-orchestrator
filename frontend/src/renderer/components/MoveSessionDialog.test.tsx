@@ -1098,8 +1098,85 @@ describe("moving a Cloud session to this computer", () => {
 		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
 		expect(await screen.findByText("other/api could not be cloned.")).toBeTruthy();
 		expect(daemon.postCalls[0].body).toMatchObject({ remoteUrl: "https://github.com/acme/app", workspaceRemoteUrls: ["https://github.com/other/api"], name: "app" });
-		expect(cloud.previewSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", { repositories: true });
+		expect(cloud.previewSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", { looseFiles: true, repositories: true });
 		expect(cloud.exportSessionMove).not.toHaveBeenCalled();
+	});
+
+	it("names the files a move would delete, and shows them again when they change before it moves", async () => {
+		const preview = { branch: "feat/login", changes: [] };
+		cloud.previewSessionMove.mockResolvedValueOnce({ ...preview, looseFiles: { id: "set-1", total: 1, paths: ["PLAN.md"] } });
+		cloud.previewSessionMove.mockResolvedValue({ ...preview, looseFiles: { id: "set-2", total: 102, paths: ["PLAN.md", "notes/"] } });
+		cloud.exportSessionMove.mockRejectedValueOnce(new CloudCpError("refused (CP text)", { status: 409, code: "MOVE_LOOSE_FILES" }));
+		renderHere();
+		const user = userEvent.setup();
+		expect(await screen.findByText("1 file or folder is in no repository, so it doesn't move. It is deleted with the Cloud session.")).toBeTruthy();
+		expect(screen.getByText("PLAN.md")).toBeTruthy();
+		expect(cloud.previewSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", { looseFiles: true });
+		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
+		expect(await screen.findByText("The files that would be deleted with the Cloud session changed. Check the list, then try again.")).toBeTruthy();
+		expect(screen.getByText("notes/")).toBeTruthy();
+		expect(screen.getByText("and 100 more")).toBeTruthy();
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-1" });
+		expect(cloud.deleteSession).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-2" });
+	});
+
+	it("agrees only to the files it showed, when the preview was read again behind a failed attempt", async () => {
+		const preview = { branch: "feat/login", changes: [] };
+		cloud.previewSessionMove.mockImplementation(async (_org: string, _session: string, options: { repositories?: boolean }) =>
+			({ ...preview, looseFiles: options.repositories ? { id: "unseen", total: 2, paths: ["PLAN.md", "unseen.md"] } : { id: "seen", total: 1, paths: ["PLAN.md"] } }));
+		cloud.exportSessionMove.mockImplementationOnce(async () => {
+			cloud.features = ["session.branch", "session.repositories"];
+			throw new CloudCpError("The worker did not answer in time.", { status: 504, code: "WORKER_TIMEOUT" });
+		});
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		await waitFor(() => expect(cloud.previewSessionMove).toHaveBeenCalledTimes(2));
+		await user.click(await screen.findByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(cloud.exportSessionMove).toHaveBeenCalledTimes(2));
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "seen" });
+	});
+
+	it("stays closable while it reads the changed files again, and reads them again when that fails", async () => {
+		const preview = { branch: "feat/login", changes: [] };
+		let fail: (error: Error) => void = () => undefined;
+		cloud.previewSessionMove.mockResolvedValueOnce({ ...preview, looseFiles: { id: "set-1", total: 1, paths: ["PLAN.md"] } });
+		cloud.previewSessionMove.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+		cloud.previewSessionMove.mockResolvedValue({ ...preview, looseFiles: { id: "set-2", total: 1, paths: ["LATER.md"] } });
+		cloud.exportSessionMove.mockRejectedValueOnce(new CloudCpError("refused (CP text)", { status: 409, code: "MOVE_LOOSE_FILES" }));
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		await waitFor(() => expect(cloud.previewSessionMove).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(false));
+		expect(screen.queryByText("PLAN.md")).toBeNull();
+		fail(new CloudCpError("worker offline", { status: 503 }));
+		expect(await screen.findByText("Orchestrator Cloud can't reach this session's sandbox. Try again in a moment.")).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(await screen.findByText("LATER.md")).toBeTruthy();
+		expect(cloud.exportSessionMove).toHaveBeenCalledTimes(1);
+	});
+
+	it("moves into the project the picker shows when the files changed after a clone", async () => {
+		const clone = { projectId: "app-new", name: "app-new", path: "/Users/me/ao/projects/app" };
+		daemon.targets = { data: { targets: [] } };
+		daemon.posts["/api/v1/projects/clone"] = () => {
+			daemon.targets = { data: { targets: [local, clone] } };
+			daemon.localProjects = [{ id: "app-new" }];
+			return { data: { project: { id: "app-new" } } };
+		};
+		cloud.exportSessionMove.mockRejectedValueOnce(new CloudCpError("refused (CP text)", { status: 409, code: "MOVE_LOOSE_FILES" }));
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		expect((await screen.findByRole("combobox", { name: "Project" })).textContent).toContain("app-new");
+		await user.click(screen.getByRole("combobox", { name: "Project" }));
+		await user.click(await screen.findByRole("option", { name: /~\/code\/app/ }));
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
 	});
 
 	it("moves into the cloned project on Try again after a later step fails", async () => {
@@ -1260,6 +1337,26 @@ describe("moving a Cloud session to this computer", () => {
 		expect(cloud.restartSessionAgent).not.toHaveBeenCalled();
 		expect(cloud.deleteSession).not.toHaveBeenCalled();
 		expect(Object.values(useUnsettledMoveHereStore.getState().moves)).toEqual([expect.objectContaining({ importUnsettled: true })]);
+	});
+
+	it("tries an unanswered import again in the same project when the projects here changed since", async () => {
+		const imports: PostReply[] = [
+			() => {
+				daemon.localProjects = [{ id: "another" }];
+				return { error: { code: "INTERNAL", message: "lost" }, response: { status: 500 } } as Reply;
+			},
+			{ data: { session: { id: "local-9" } } },
+		];
+		daemon.posts["/api/v1/sessions/move/import"] = () => {
+			const reply = imports.shift()!;
+			return typeof reply === "function" ? reply() : reply;
+		};
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		await user.click(await screen.findByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
+		expect(daemon.postCalls.map((call) => call.path)).toEqual(["/api/v1/sessions/move/import", "/api/v1/sessions/move/import"]);
 	});
 
 	it("saves the import as unsettled before it sends it", async () => {

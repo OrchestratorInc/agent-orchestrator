@@ -10,6 +10,7 @@ const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
 		ensure: { data: undefined as object | undefined, error: null as object | null, isFetching: false },
 		agents: [] as string[],
 		hosts: [] as object[],
+		hostsSettled: false,
 		cloudLoading: false,
 		// The place the orchestrator runs on, when that is another project than the page's.
 		home: undefined as object | undefined,
@@ -24,7 +25,13 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v2" }));
 vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ isSuccess: true, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }) }));
 vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ selfServeBilling: true, canManageBilling: true }) }));
-vi.mock("../../hooks/useRemoteHosts", () => ({ useRemoteHosts: () => ({ hosts: state.hosts }) }));
+vi.mock("../../hooks/useHostConnection", () => ({
+	useConnectedHosts: () => (state.hosts as Array<{ hostId: string; status: string }>).filter((host) => host.status === "connected").map((host) => host.hostId),
+}));
+vi.mock("../../lib/shell-context", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../lib/shell-context")>()),
+	useShellMaybe: () => ({ remoteHosts: state.hosts, remoteHostsSettled: state.hostsSettled }),
+}));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useCloudWorkspacesLoading: () => state.cloudLoading,
 	useWorkspaceQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
@@ -77,6 +84,7 @@ describe("ProjectBotView", () => {
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: bot };
 		state.ensure = { data: undefined, error: null, isFetching: false };
 		state.hosts = [];
+		state.hostsSettled = false;
 		state.cloudLoading = false;
 		state.home = undefined;
 		state.settling = false;
@@ -205,6 +213,26 @@ describe("ProjectBotView", () => {
 		state.hosts = [{ hostId: "h1", label: "Studio", status: "connected" }];
 		show("h1");
 		expect(screen.getByRole("alert")).toHaveTextContent("Update Studio to use Orchestrator V2");
+	});
+
+	it("shows the kept chat while its host reconnects, and a reconnecting page with nothing kept", () => {
+		state.hosts = [{ hostId: "h1", label: "Studio", status: "offline", unreachable: true }];
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ id: "ao-1", kind: "orchestrator", mode: "chat", isTerminated: false }], identity: bot };
+		const { unmount } = show("h1");
+		expect(screen.getByText("chat ao-1")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(ensureEnabled).not.toHaveBeenCalledWith(true);
+		unmount();
+		state.workspace = undefined;
+		const second = show("h1");
+		expect(screen.getByRole("heading", { name: "Reconnecting to Studio…" })).toBeVisible();
+		expect(screen.getByRole("button", { name: "Retry Studio" })).toBeVisible();
+		expect(navigate).not.toHaveBeenCalled();
+		second.unmount();
+		state.hosts = [];
+		state.hostsSettled = true;
+		show("h1");
+		expect(navigate).toHaveBeenCalledWith({ to: "/" });
 	});
 });
 

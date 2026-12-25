@@ -2324,8 +2324,8 @@ func (s *Service) ResolveInput(
 	if !errors.As(err, &asMessage) {
 		return err
 	}
-	_, err = s.Send(ctx, id, asMessage.UserMessage(requestID))
-	return err
+	turn, err := s.Send(ctx, id, asMessage.UserMessage(requestID))
+	return controller.finishInputSend(ctx, requestID, response, asMessage, turn, err)
 }
 
 // ResolveInputForOwner answers structured input for an owner-specific controller.
@@ -2339,8 +2339,8 @@ func (s *Service) ResolveInputForOwner(ctx context.Context, owner domain.Convers
 	if !errors.As(err, &asMessage) {
 		return err
 	}
-	_, err = s.SendForOwner(ctx, owner, asMessage.UserMessage(requestID))
-	return err
+	turn, err := s.SendForOwner(ctx, owner, asMessage.UserMessage(requestID))
+	return controller.finishInputSend(ctx, requestID, response, asMessage, turn, err)
 }
 
 // Interrupt cancels a session's in-flight turn.

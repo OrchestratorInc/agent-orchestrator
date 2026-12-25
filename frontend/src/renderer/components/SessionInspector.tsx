@@ -30,7 +30,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
 import { createPortal } from "react-dom";
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Activity, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
 	InspectorActivityTimelineView,
 	InspectorPullRequestCardView,
@@ -133,7 +133,13 @@ import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcu
 import { isMacPlatform } from "../lib/platform";
 import { beginPaneTabDrag } from "../lib/pane-drag";
 import { sidebarDragKey } from "../lib/tab-dock";
-import { DOCKABLE_PANELS, panelTabId, panelTabView, registerSidebarTabCloser, useDockPanelHosts } from "../lib/dock-panels";
+import { isDockableView, panelTabId, panelTabView, registerSidebarTabCloser, useDockPanelHosts } from "../lib/dock-panels";
+import { useNavigateToSession } from "../lib/navigate-to-session";
+import { sessionTabId, sessionTabView } from "../lib/session-panel";
+import { useSessionTabSessions } from "../hooks/useSessionTabSessions";
+import { SessionTabChat } from "./SessionTabChat";
+import { InspectorPanelVisibleContext } from "./InspectorPanelVisibleContext";
+import { prefetchSessionsMenu, SessionsSubmenu } from "./SessionsSubmenu";
 import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { Button } from "./ui/button";
@@ -225,12 +231,7 @@ const prStateLabelKeys: Record<SessionPRSummary["state"], MessageKey> = {
 	closed: "pr.state.closed",
 };
 
-/**
- * Whether the inspector's rail is on screen: open, or still sliding closed.
- * The rail's host provides it, so opening or closing the rail re-renders only
- * what reads it, not the session view that built the inspector.
- */
-export const InspectorPanelVisibleContext = createContext(true);
+export { InspectorPanelVisibleContext };
 
 /**
  * Tabbed inspector rail beside the terminal (Summary · Files · Reviews · Browser · Computer use · Side chat · Artifacts).
@@ -387,6 +388,16 @@ export const SessionInspector = memo(function SessionInspector({
 	const dockedKey = dockedViews.join("\n");
 	const dockedSet = new Set(dockedViews);
 	const dockHosts = useDockPanelHosts(uiSessionId ?? "");
+	const tabSessionIds = [...new Set([...(storedOpenTabs ?? internalOpenTabs), requestedView, ...dockedViews].flatMap((id) => sessionTabId(id) ?? []))]
+		.filter((id) => id !== session?.id && !sessionTabs?.sessions.some((candidate) => candidate.id === id));
+	const otherTabSessions = useSessionTabSessions(tabSessionIds);
+	const navigateToSession = useNavigateToSession();
+	const sessionTabOwn = (tabSession: WorkspaceSession) => sessionTabs?.sessions.includes(tabSession) === true;
+	const renderSessionTab = (tabSession: WorkspaceSession) => sessionTabOwn(tabSession) ? sessionTabs!.render(tabSession) : <SessionTabChat key={tabSession.id} session={tabSession} />;
+	const openSessionTabPage = (tabSession: WorkspaceSession) => {
+		if (sessionTabOwn(tabSession)) sessionTabs!.onOpenPage(tabSession);
+		else navigateToSession(tabSession.workspaceId, tabSession.id);
+	};
 	const revealSignalKey = `${artifactRequest?.key ?? ""}:${prTabState.sidebar?.key ?? ""}`;
 	const lastRevealRef = useRef({ view: viewProp, signal: revealSignalKey });
 	// Uncontrolled, the inspector owns its selection: a PR asked for selects its tab.
@@ -412,6 +423,7 @@ export const SessionInspector = memo(function SessionInspector({
 		setTabMenuOpen(false);
 	}, [revealSignalKey, setTabMenuOpen, viewProp]);
 	const inspectorQueryClient = useQueryClient();
+	const prefetchMenuSessions = () => prefetchSessionsMenu(inspectorQueryClient);
 	// Computer use runs on this machine only, so only a local session has a
 	// timeline. The tab appears once the session has made a call.
 	const computerUseSessionId = localComputerUseSessionId(session, hostId);
@@ -571,7 +583,8 @@ export const SessionInspector = memo(function SessionInspector({
 	const sidebarPRFor = (target: InspectorView | undefined) => sidebarPROwnerFor(target)?.pr;
 	const sessionTabFor = (target: InspectorView | undefined) => {
 		const id = sessionTabId(target);
-		return id === undefined ? undefined : sessionTabs?.sessions.find((candidate) => candidate.id === id);
+		if (id === undefined) return undefined;
+		return sessionTabs?.sessions.find((candidate) => candidate.id === id) ?? otherTabSessions.sessions.find((candidate) => candidate.id === id);
 	};
 	const storedTabIds = uiSessionId ? (storedOpenTabs ?? internalOpenTabs) : internalOpenTabs;
 	// The launcher's Pull request opens the next listed PR without a tab, or the first.
@@ -675,7 +688,7 @@ export const SessionInspector = memo(function SessionInspector({
 		.filter((entry) => summaryShown || entry.id !== "summary");
 	const viewAvailable = (target: InspectorView) => {
 		if (prSidebarUrl(target) !== undefined) return sidebarPRFor(target) !== undefined;
-		if (sessionTabId(target) !== undefined) return sessionTabFor(target) !== undefined;
+		if (sessionTabId(target) !== undefined) return sessionTabFor(target) !== undefined && !dockedSet.has(target);
 		const browserTabId = browserTabIdFromView(target);
 		if (browserTabId !== undefined) {
 			return modularBrowserTabs && liveBrowserTabById.has(browserTabId) && availableViewDefs.some((entry) => entry.id === "browser");
@@ -707,7 +720,7 @@ export const SessionInspector = memo(function SessionInspector({
 	// session the Subagents tab is briefly missing. Show Summary through that gap but
 	// keep the reader's choice, so the tab comes back selected.
 	const awaitingSubagents = (requestedView === "subagents" && subagentsView === undefined) || awaitingPR
-		|| (sessionTabId(requestedView) !== undefined && sessionTabs?.pending === true);
+		|| (sessionTabId(requestedView) !== undefined && (sessionTabs?.pending === true || otherTabSessions.pending));
 	// A panel docked in the center pane and asked for from outside the sidebar
 	// (a subagent's row, an artifact's link) comes forward where it is, before
 	// the sidebar falls back to another tab below.
@@ -741,7 +754,7 @@ export const SessionInspector = memo(function SessionInspector({
 				prSidebarUrl(id) !== undefined
 					? sidebarPRFor(id) !== undefined
 					: sessionTabId(id) !== undefined
-						? sessionTabFor(id) !== undefined
+						? sessionTabFor(id) !== undefined && !dockedSet.has(id)
 						: browserTabIdFromView(id) !== undefined
 							? false
 							: id !== "pr" && !dockedSet.has(id) && availableById.has(id as ListedPanel)
@@ -775,7 +788,7 @@ export const SessionInspector = memo(function SessionInspector({
 				continue;
 			}
 			if (sessionTabId(id) !== undefined) {
-				if (sessionTabFor(id) !== undefined) pushUnique(id);
+				if (sessionTabFor(id) !== undefined && !dockedSet.has(id)) pushUnique(id);
 				continue;
 			}
 			if (id !== "pr" && !dockedSet.has(id) && availableById.has(id as ListedPanel)) {
@@ -961,7 +974,7 @@ export const SessionInspector = memo(function SessionInspector({
 					className={terminalTabActionClassName}
 					onClick={(event) => {
 						event.stopPropagation();
-						sessionTabs?.onOpenPage(tabSession);
+						openSessionTabPage(tabSession);
 					}}
 					onDoubleClick={(event) => event.stopPropagation()}
 					title={openLabel}
@@ -1194,11 +1207,15 @@ export const SessionInspector = memo(function SessionInspector({
 						/>
 					) : undefined,
 	};
+	for (const docked of dockedViews) {
+		const dockedSession = sessionTabId(docked) !== undefined ? sessionTabFor(docked as InspectorView) : undefined;
+		if (dockedSession) panelNodes[docked] = <Activity mode={prTabState.active === panelTabId(docked) ? "visible" : "hidden"}>{renderSessionTab(dockedSession)}</Activity>;
+	}
 	// A docked panel in front with nothing to show (its chat closed, so no
 	// Subagents) would cover the chat or terminal with an empty pane. The
 	// tab stays, for when its content returns; what it covered comes forward.
 	const emptyDocked = session
-		? dockedViews.find((docked) => DOCKABLE_PANELS.has(docked) && prTabState.active === panelTabId(docked) && panelNodes[docked] == null)
+		? dockedViews.find((docked) => isDockableView(docked) && prTabState.active === panelTabId(docked) && panelNodes[docked] == null)
 		: undefined;
 	useEffect(() => {
 		// Only that tab: another one brought forward in the same commit stays in front.
@@ -1270,7 +1287,7 @@ export const SessionInspector = memo(function SessionInspector({
 				onCloseTab={handleCloseTab}
 				renderAddTab={(button) => (
 					<DropdownMenu onOpenChange={setTabMenuOpen} open={tabMenuOpen}>
-						<DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
+						<DropdownMenuTrigger asChild onFocus={prefetchMenuSessions} onPointerDown={prefetchMenuSessions} onPointerEnter={prefetchMenuSessions}>{button}</DropdownMenuTrigger>
 						{/* Marked so the shell is raised above a live Browser page while the menu is open. */}
 						<DropdownMenuContent align="start" aria-label={t("inspector.launcherAria")} className="min-w-52" data-browser-native-overlay="true" data-testid="inspector-tab-menu">
 							{launcherTabs.map((item) => (
@@ -1287,6 +1304,7 @@ export const SessionInspector = memo(function SessionInspector({
 									) : null}
 								</DropdownMenuItem>
 							))}
+							{session ? <SessionsSubmenu exclude={[session.id]} icon onOpen={(picked) => setView(sessionTabView(picked.id))} testId="inspector-sessions-menu" /> : null}
 						</DropdownMenuContent>
 					</DropdownMenu>
 				)}
@@ -1309,7 +1327,7 @@ export const SessionInspector = memo(function SessionInspector({
 					) : undefined
 				}
 				reviewsView={dockedSet.has("reviews") ? undefined : panelNodes.reviews}
-				sessionView={activeSessionTab ? sessionTabs?.render(activeSessionTab) : undefined}
+				sessionView={activeSessionTab ? <Activity mode={isInspectorVisible ? "visible" : "hidden"}>{renderSessionTab(activeSessionTab)}</Activity> : undefined}
 				summaryView={dockedSet.has("summary") ? undefined : panelNodes.summary}
 				tabStripRef={modularTabScrollRef}
 				tabs={tabs}
@@ -1321,7 +1339,7 @@ export const SessionInspector = memo(function SessionInspector({
 			</InspectorPanelVisibleContext.Provider>
 			{dockedViews.map((docked) => {
 				const host = dockHosts.get(docked);
-				if (!host || !DOCKABLE_PANELS.has(docked)) return null;
+				if (!host || !isDockableView(docked)) return null;
 				return createPortal(
 					<InspectorPanelVisibleContext.Provider value={prTabState.active === panelTabId(docked)}>
 						<div
@@ -1329,7 +1347,7 @@ export const SessionInspector = memo(function SessionInspector({
 								"min-h-0 flex-1",
 								docked === "reviews"
 									? "board-scrollbar overflow-x-hidden overflow-y-auto select-text"
-									: "overflow-hidden",
+									: sessionTabId(docked) !== undefined ? "flex flex-col overflow-hidden" : "overflow-hidden",
 							)}
 							data-testid={`docked-panel-${docked}`}
 						>
@@ -1351,11 +1369,6 @@ const NO_BROWSER_TABS: BrowserViewModel["tabs"] = [];
 const BROWSER_TAB_PREFIX = "browser:";
 const PENDING_BROWSER_TAB_ID = "__pending__";
 const browserTabView = (tabId: string): InspectorView => `${BROWSER_TAB_PREFIX}${tabId}`;
-/** The right sidebar's tab id for a worker session's chat: each opens in a tab of its own. */
-export const sessionTabView = (sessionId: string): InspectorView => `session:${sessionId}`;
-
-const sessionTabId = (view: InspectorView | undefined): string | undefined =>
-	view?.startsWith("session:") ? view.slice("session:".length) : undefined;
 
 const browserTabIdFromView = (view: InspectorView | undefined | null): string | undefined =>
 	view?.startsWith(BROWSER_TAB_PREFIX) ? view.slice(BROWSER_TAB_PREFIX.length) : undefined;
