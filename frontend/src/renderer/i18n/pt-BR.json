@@ -5127,6 +5127,7 @@
 	"remote.cloudAgents.fullWarning": "Age como você: um agente da nuvem enganado poderia ler seus arquivos e senhas.",
 	"remote.cloudAgentsFailed": "Não foi possível mudar o que agentes da nuvem podem fazer neste computador.",
 	"cloudAccess.title": "{{name}} quer usar este computador",
+	"cloudAccess.requestFrom": "Pedido de {{name}}",
 	"cloudAccess.outsideFeedback": "Outra pessoa comentou no pull request. Confira se este pedido é o que você quer.",
 	"cloudAccess.scope": "Se você permitir, ela poderá trabalhar aqui como suas próprias sessões: ler arquivos, usar o navegador e usar a tela, se estiver ativado. Permitir sempre deixa de perguntar para todas as sessões da nuvem.",
 	"cloudAccess.deny": "Não permitir",

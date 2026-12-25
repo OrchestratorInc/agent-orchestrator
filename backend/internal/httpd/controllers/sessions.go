@@ -462,7 +462,7 @@ func (c *SessionsController) cloudSpawn(w http.ResponseWriter, r *http.Request) 
 		apispec.NotImplemented(w, r, "POST", "/api/v1/cloud-spawns")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxSpawnBodyBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, maxCloudBodyBytes)
 	var in CloudSpawnRequest
 	if err := decodeJSON(r, &in); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)

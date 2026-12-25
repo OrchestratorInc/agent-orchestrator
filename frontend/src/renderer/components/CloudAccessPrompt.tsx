@@ -56,7 +56,7 @@ export function CloudAccessPrompt() {
 			void aoBridge.notifications.show({
 				id: `cloud-access:${askKey(ask)}`,
 				title: t("cloudAccess.title", { name: ask.name || ask.projectName }),
-				body: ask.request.slice(0, NOTIFICATION_CHARS),
+				body: ask.request && `“${ask.request.slice(0, NOTIFICATION_CHARS)}”`,
 				type: "needs_input",
 			});
 		}
@@ -107,8 +107,13 @@ export function CloudAccessPrompt() {
 				</div>
 			</div>
 			{current.request ? (
-				<div key={askKey(current)} ref={fadeRequest} className="edge-fade harness-list-scrollbar max-h-80 overflow-y-auto overscroll-contain pr-2">
-					<Folded watch={current.request}><p className="whitespace-pre-wrap break-words text-foreground">{current.request}</p></Folded>
+				<div className="flex flex-col gap-1">
+					<p className="truncate text-xs text-muted-foreground">{t("cloudAccess.requestFrom", { name: current.name || current.projectName })}</p>
+					<blockquote className="border-l-2 border-border-strong pl-2.5">
+						<div key={askKey(current)} ref={fadeRequest} className="edge-fade harness-list-scrollbar max-h-80 overflow-y-auto overscroll-contain pr-2">
+							<Folded watch={current.request}><p className="whitespace-pre-wrap break-words text-foreground">{current.request}</p></Folded>
+						</div>
+					</blockquote>
 				</div>
 			) : null}
 			{current.outsideFeedback ? <p className="text-xs leading-snug text-warning">{t("cloudAccess.outsideFeedback")}</p> : null}

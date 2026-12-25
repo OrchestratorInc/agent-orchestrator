@@ -2196,6 +2196,16 @@ func TestSessionsAPI_CloudSpawnAsksTheOwnerOncePerCloudSession(t *testing.T) {
 	if last := waiting.Requests[len(waiting.Requests)-1]; last.Request != long || last.OrgID != "org-3" {
 		t.Fatalf("the owner is shown %d of %d characters, for organization %q", len(last.Request), len(long), last.OrgID)
 	}
+	doRequest(t, srv, "POST", "/api/v1/cloud-access", `{"origin":{"sessionId":"c5","name":"Fix\u202e\nlogin","projectName":"st\u001bore"},"request":"Test\u2066 it\u0007.\nThen stop."}`)
+	body, _, _ = doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if last := waiting.Requests[len(waiting.Requests)-1]; last.Name != "Fix login" || last.ProjectName != "store" || last.Request != "Test it.\nThen stop." {
+		t.Fatalf("the owner is shown control characters: %+q", last)
+	}
+	for _, path := range []string{"/api/v1/cloud-access", "/api/v1/cloud-spawns"} {
+		body, status, _ := doRequest(t, srv, "POST", path, fmt.Sprintf(`{"projectId":"ao","walled":true,"origin":{"sessionId":"c6","orgId":%q}}`, strings.Repeat("o", 1<<20)))
+		assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_JSON")
+	}
 	if body, status, started := spawn("c4", false); status != http.StatusCreated || !started {
 		t.Fatalf("Always allow start = %d: %s", status, body)
 	}

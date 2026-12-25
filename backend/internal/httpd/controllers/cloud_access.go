@@ -14,6 +14,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 )
 
+// maxCloudBodyBytes fits a 100 KiB request with every character escaped.
+const maxCloudBodyBytes = 1 << 20
+
 // CloudAccessStore keeps which Cloud sessions the owner let use this computer.
 type CloudAccessStore interface {
 	AskCloudAccess(ctx context.Context, ask domain.CloudAccessRequest) (domain.CloudAccessState, error)
@@ -36,6 +39,7 @@ func (c *CloudAccessController) check(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/cloud-access")
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxCloudBodyBytes)
 	var in CheckCloudAccessRequest
 	if err := decodeJSON(r, &in); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
@@ -93,6 +97,8 @@ func cloudOrigin(w http.ResponseWriter, r *http.Request, in CloudSpawnOrigin) (d
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CLOUD_ORIGIN_INVALID", "origin.sessionId is required, 128 characters or fewer; origin.name and origin.projectName are 200 or fewer", nil)
 		return domain.CloudOrigin{}, false
 	}
+	origin.Name = domain.CapSingleLine(domain.SanitizeShownText(origin.Name), 200)
+	origin.ProjectName = domain.CapSingleLine(domain.SanitizeShownText(origin.ProjectName), 200)
 	return origin, true
 }
 
@@ -104,7 +110,7 @@ func cloudAccessAllowed(w http.ResponseWriter, r *http.Request, store CloudAcces
 		return false
 	}
 	state, err := store.AskCloudAccess(r.Context(), domain.CloudAccessRequest{
-		SessionID: origin.SessionID, OrgID: strings.TrimSpace(in.OrgID), Name: origin.Name, ProjectName: origin.ProjectName, Request: request,
+		SessionID: origin.SessionID, OrgID: strings.TrimSpace(in.OrgID), Name: origin.Name, ProjectName: origin.ProjectName, Request: domain.SanitizeShownText(request),
 		OutsideFeedback: in.OutsideFeedback, AskedAt: time.Now().UTC(),
 	})
 	switch {
