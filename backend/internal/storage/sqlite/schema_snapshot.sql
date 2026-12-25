@@ -1055,7 +1055,7 @@ CREATE TABLE "orchestrator_follow_ups" (
     attempts INTEGER NOT NULL DEFAULT 0,
     max_attempts INTEGER NOT NULL DEFAULT 1 CHECK (max_attempts BETWEEN 1 AND 10),
     pr_seen TEXT NOT NULL DEFAULT '',
-    outcome TEXT NOT NULL DEFAULT '',
+    outcome TEXT NOT NULL DEFAULT '', created_turn_id TEXT NOT NULL DEFAULT '', fired_turn_id TEXT NOT NULL DEFAULT '',
     CHECK (kind <> 'timer' OR due_at IS NOT NULL),
     CHECK (kind <> 'event_watch' OR target_kind IN ('user', 'pr') OR (match_state <> '' AND target_session_id <> '')),
     CHECK (target_kind <> 'user' OR (match_state = '' AND target_session_id = '' AND (kind = 'timer' OR match_event <> ''))),
@@ -1466,8 +1466,9 @@ INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALU
 INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (356, 20261224060000000, 1, CURRENT_TIMESTAMP);
 INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (357, 20261224100449762, 1, CURRENT_TIMESTAMP);
 INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (358, 20261224165821249, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (359, 20261224200401603, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (360, 20261225053208824, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (359, 20261224171214639, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (360, 20261224200401603, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (361, 20261225053208824, 1, CURRENT_TIMESTAMP);
 INSERT INTO "app_settings" ("id", "default_session_mode", "updated_at", "cloud_offering", "harness_defaults", "version_refresh", "computer_use", "session_retention_days", "account_handoff", "limit_history", "commit_attribution", "skill_sharing", "canvas", "claude_in_chrome", "archive_on_merge", "orchestrator_mode", "notifications_revamp", "orchestrator_needs_you_notifications", "orchestrator_routine_notifications", "standalone_default") VALUES (1, 'chat', CURRENT_TIMESTAMP, 0, '{}', 1, 0, 0, 0, 0, 0, 0, 0, '', 1, 'v1', 0, 1, 0, '{}');
 INSERT INTO "agent_switch_failure_policy" ("singleton", "enabled", "consent_generation", "destination_fingerprint", "updated_at") VALUES (1, 0, '', '', CURRENT_TIMESTAMP);
 INSERT INTO "awake_state" ("id", "document") VALUES (1, '{}');
@@ -1475,7 +1476,7 @@ INSERT INTO "telemetry_lifetime_sessions" ("singleton", "count") VALUES (1, 0);
 INSERT INTO "timestamp_repair_control" ("id", "paused") VALUES (1, 0);
 INSERT INTO "telemetry_lifetime_work_sessions" ("singleton", "count") VALUES (1, 0);
 DELETE FROM sqlite_sequence;
-INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (1, 'goose_db_version', 360);
+INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (1, 'goose_db_version', 361);
 INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (2, 'change_log', 0);
 INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (3, 'model_usage_events', 0);
 INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (6, 'usage_bindings', 0);

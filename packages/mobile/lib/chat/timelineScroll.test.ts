@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createSentRoomLift } from "./sentRoomLift";
-import { atTail, beforeOlderRowsMounted, followsAfterRest, nearsOlderHistory, OLDER_LANDING_STALE_MS, openingRow, personSettles, releaseAfterLanding, RESUME_SLOP, TAIL_SLOP, visibleContentAnchor } from "./timelineScroll";
+import { atTail, awaitsTurn, beforeOlderRowsMounted, followsAfterRest, nearsOlderHistory, OLDER_LANDING_STALE_MS, openingRow, optimisticSentItem, personSettles, releaseAfterLanding, RESUME_SLOP, TAIL_SLOP, visibleContentAnchor, wakingTurnId } from "./timelineScroll";
 
 const metrics = (offset: number) => ({ contentOffset: { x: 0, y: offset }, contentSize: { width: 390, height: 3000 }, layoutMeasurement: { width: 390, height: 800 } });
 
@@ -256,5 +256,34 @@ describe("the room the keyboard covers", () => {
 		stop();
 		room.setBlank(300);
 		expect(heard).toEqual([380]);
+	});
+});
+
+describe("a message just sent to an orchestrator", () => {
+	const early = optimisticSentItem({ conversationId: "c", after: 3, at: 1, text: "Hi" }, 3)!;
+	const landed = { ...early, id: "m-4", turnId: "t-2" };
+	const chat = (state: string, ...turns: string[]) => ({ controller: { state }, turns: turns.map((turn, index) => ({ id: `t-${index + 1}`, state: turn })) }) as never;
+
+	it("waits for its answer from the tap until its turn starts", () => {
+		expect(awaitsTurn(chat("ready", "completed"), early)).toBe(true);
+		expect(awaitsTurn(chat("stopped", "completed"), early)).toBe(true);
+		expect(awaitsTurn(chat("ready", "completed", "queued"), landed)).toBe(true);
+		expect(awaitsTurn(chat("busy", "completed", "running"), landed)).toBe(false);
+		expect(awaitsTurn(chat("ready", "completed", "completed"), landed)).toBe(false);
+	});
+
+	it("waits through the greeting of the agent it woke, as sent rather than queued", () => {
+		const woke = (state: string, ...turns: string[]) => ({ ...(chat(state, ...turns) as object), items: [{ ...landed, clientMessageId: "k" }] }) as never;
+		expect(wakingTurnId(woke("busy", "running", "queued"), "k")).toBe("t-2");
+		expect(awaitsTurn(chat("busy", "running", "queued"), landed, "t-2")).toBe(true);
+		expect(awaitsTurn(chat("busy", "running", "queued"), landed)).toBe(false);
+		expect(wakingTurnId(woke("busy", "completed", "running"), "k")).toBeUndefined();
+		expect(wakingTurnId(woke("stopped", "completed", "queued"), "k")).toBeUndefined();
+		expect(wakingTurnId(woke("busy", "running", "queued"), undefined)).toBeUndefined();
+	});
+
+	it("does not claim an answer is coming when the queue is held or the agent is stopped", () => {
+		expect(awaitsTurn(chat("ready", "failed", "queued"), landed)).toBe(false);
+		expect(awaitsTurn(chat("stopped", "completed", "queued"), landed)).toBe(false);
 	});
 });

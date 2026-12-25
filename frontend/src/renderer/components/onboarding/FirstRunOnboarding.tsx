@@ -39,7 +39,7 @@ import {
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { useCloudProjectsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { agentLabel, type AgentId } from "../../lib/agent-options";
-import { DEFAULT_AGENT_PRIORITY_RANK, defaultProjectAgents, isBuiltInAgent, isUnusedBuiltInAgent, preferredAgentList } from "../../lib/agent-select-options";
+import { DEFAULT_AGENT_PRIORITY_RANK, defaultProjectAgents, isBuiltInAgent, isUnusedBuiltInAgent, preferredAgentList, withOneOpenCode } from "../../lib/agent-select-options";
 import { toReviewerHarnessId } from "../../lib/reviewer-harnesses";
 import { readProjectDefaults, saveProjectDefaults } from "../../lib/project-defaults";
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
@@ -1142,7 +1142,7 @@ const AGENT_STATE_ORDER: Record<AgentRowState, number> = { ready: 0, signin: 1, 
 function useToolAgents() {
 	const readiness = useAgentReadinessQuery();
 	return useMemo(() => {
-		const rows = (readiness.data?.agents ?? [])
+		const rows = withOneOpenCode(readiness.data?.agents ?? [])
 			.map((agent) => ({ agent, state: agentRowState(agent) }))
 			.sort((a, b) =>
 				AGENT_STATE_ORDER[a.state] - AGENT_STATE_ORDER[b.state] ||
@@ -1527,7 +1527,7 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 /** Ready agents, ranked as a new project would pick them (best first). */
 function useReadyAgents() {
 	const readiness = useAgentReadinessQuery();
-	const agents = readiness.data?.agents ?? [];
+	const agents = withOneOpenCode(readiness.data?.agents ?? []);
 	const ready = agents.filter((agent) => agent.effectiveReadiness === "ready");
 	const ranked = preferredAgentList(ready);
 	return { ranked, ranking: defaultProjectAgents(ready), labelFor: (id: string) => agents.find((agent) => agent.id === id)?.label ?? id };
@@ -1611,7 +1611,7 @@ export function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	// "72 chats · Claude Code and Codex"; past two agents they are counted.
 	const who = agents.length > MAX_NAMED_IMPORT_AGENTS
 		? t("firstRun.importAgentCount", { count: agents.length })
-		: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map(agentLabel));
+		: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map((id) => agentLabel(id)));
 	const summary = found ? `${t("sessionImport.chats", { count: chats.length })} · ${who}` : t("firstRun.importAnyAgent");
 	const marks = found ? agents.slice(0, MAX_IMPORT_MARKS) : ["claude-code", "codex"];
 	return (
