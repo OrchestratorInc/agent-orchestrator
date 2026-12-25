@@ -27,9 +27,31 @@ vi.mock("pdfjs-dist", () => ({
 	},
 }));
 
+function fakePdf(numPages: number) {
+	const page = {
+		getViewport: ({ scale }: { scale: number }) => ({ width: 600 * scale, height: 800 * scale }),
+		render: () => ({ promise: Promise.resolve(), cancel: () => {} }),
+		streamTextContent: () => null,
+		cleanup: () => true,
+	};
+	return { promise: Promise.resolve({ numPages, getPage: async () => page }), destroy: async () => {} } as unknown as ReturnType<typeof getDocument>;
+}
+
+function trackScroll(element: HTMLElement, scrollHeight: number, clientHeight: number) {
+	let scrollTop = 0;
+	const box = { scrollHeight, clientHeight };
+	Object.defineProperties(element, {
+		scrollHeight: { configurable: true, get: () => box.scrollHeight },
+		clientHeight: { configurable: true, get: () => box.clientHeight },
+		scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
+	});
+	return box;
+}
+
 describe("FileMediaPreview", () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
+		vi.mocked(getDocument).mockReset();
 		textLayer.render.mockClear();
 		textLayer.cancel.mockClear();
 		useArtifactCommentsStore.setState({ pending: {}, sending: [], pickingFor: null, shown: null });
@@ -148,6 +170,48 @@ describe("FileMediaPreview", () => {
 		view.unmount();
 		expect(textLayer.cancel).toHaveBeenCalledTimes(2);
 		fetchFile.mockRestore();
+	});
+
+	it("preserves a PDF's reading position across reloads, clamps a shorter file, and resets for another file or revision", async () => {
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([37, 80, 68, 70]))));
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(private readonly callback: ResizeObserverCallback) {}
+			observe() {
+				this.callback([{ contentRect: { width: 600, height: 500 } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+			}
+			disconnect() {}
+		});
+		vi.mocked(getDocument).mockReturnValueOnce(fakePdf(2)).mockReturnValueOnce(fakePdf(3)).mockReturnValueOnce(fakePdf(1)).mockReturnValueOnce(fakePdf(2)).mockReturnValueOnce(fakePdf(2));
+		const props = { kind: "pdf" as const, path: "report.pdf", sessionId: "session-1", source: { kind: "artifact" as const, rawUrl: "http://ao-preview-artifact.abc.localhost/report.pdf?raw=true" } };
+		const view = render(<FileMediaPreview {...props} version={1} />);
+		await waitFor(() => expect(document.querySelectorAll("[data-page-number]")).toHaveLength(2));
+		const scroller = document.querySelector<HTMLDivElement>("[data-pdf-document]")!;
+		const box = trackScroll(scroller, 3_000, 500);
+		scroller.scrollTop = 720;
+
+		view.rerender(<FileMediaPreview {...props} version={2} />);
+		await waitFor(() => expect(document.querySelectorAll("[data-page-number]")).toHaveLength(3));
+		expect(scroller.scrollTop).toBe(720);
+
+		box.scrollHeight = 800;
+		view.rerender(<FileMediaPreview {...props} version={3} />);
+		await waitFor(() => expect(document.querySelectorAll("[data-page-number]")).toHaveLength(1));
+		expect(scroller.scrollTop).toBe(300);
+
+		view.rerender(<FileMediaPreview {...props} path="second.pdf" version={1} />);
+		await waitFor(() => expect(document.querySelectorAll("[data-page-number]")).toHaveLength(2));
+		const second = document.querySelector<HTMLDivElement>("[data-pdf-document]")!;
+		expect(second).not.toBe(scroller);
+		expect(second.scrollTop).toBe(0);
+		trackScroll(second, 3_000, 500);
+		second.scrollTop = 720;
+
+		view.rerender(<FileMediaPreview {...props} path="second.pdf" source={{ ...props.source, savedVersion: 1 }} version={1} />);
+		await waitFor(() => expect(getDocument).toHaveBeenCalledTimes(5));
+		await waitFor(() => expect(document.querySelectorAll("[data-page-number]")).toHaveLength(2));
+		const historical = document.querySelector<HTMLDivElement>("[data-pdf-document]")!;
+		expect(historical).not.toBe(second);
+		expect(historical.scrollTop).toBe(0);
 	});
 
 	it("reads a cloud PDF through the main process and asks for a fresh link when it fails", async () => {
