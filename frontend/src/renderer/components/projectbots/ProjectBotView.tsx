@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
@@ -95,14 +95,20 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest, mode === "v2" && workspace?.cloudOrchestratorMode === "v1");
 	useMarkOrchestratorSetUp(offline || guest ? undefined : bot, projectId, target);
 	const guestHomeId = guest ? newestActiveOrchestrator(workspace?.sessions.filter((session) => session.mode === "chat") ?? [])?.id ?? "" : "";
-	// Until ensure-chat answers, the orchestrator it would answer with: the newest live one, already in Chat.
+	// Until ensure-chat answers, or while the host is away, the orchestrator it would answer with: the newest live one, already in Chat.
 	const listedHome = target.cloudOrgId ? undefined : newestActiveOrchestrator(workspace?.sessions ?? []);
 	const listedHomeId = listedHome?.mode === "chat" ? listedHome.id : "";
+	// An ensure-chat error from before the host dropped says nothing once it is back, until ensure-chat answers again.
+	const ensureKey = `${orchestratorTargetKey(target)}:${projectId}`;
+	const [errorsAtDrop, setErrorsAtDrop] = useState<{ key: string; count: number }>();
+	const heldSinceDrop = errorsAtDrop?.key === ensureKey;
+	if (offline && !heldSinceDrop) setErrorsAtDrop({ key: ensureKey, count: ensure.errorUpdateCount });
+	else if (!offline && errorsAtDrop && heldSinceDrop && (ensure.data !== undefined || ensure.errorUpdateCount > errorsAtDrop.count)) setErrorsAtDrop(undefined);
 	const homeId = guest
 		? guestHomeId
 		: ensure.data?.state === "ready"
 			? ensure.data.session?.id ?? ""
-			: ensure.data === undefined && !ensure.error ? listedHomeId : "";
+			: offline || (ensure.data === undefined && (!ensure.error || heldSinceDrop)) ? listedHomeId : "";
 	// Another window can restart or switch the orchestrator after ready; ask
 	// again once the one this view is bound to stops being a live Chat session.
 	const homeStillLive = workspace?.sessions.some((session) =>
