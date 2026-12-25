@@ -2272,6 +2272,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							<ListSessionRow
 								active={entry === activeWorker}
 								entry={entry}
+								hideHost={grouped && entry.hostId === project.hostId}
 								key={entry.key}
 								onKilled={(session) => { if (session.id === activeSessionId) openBotView(); }}
 								onOpenEntry={onOpenEntry}
@@ -2696,19 +2697,21 @@ const ListSessionRow = memo(function ListSessionRow({
 	onOpenEntry,
 	onKilled,
 	tree = false,
+	hideHost = false,
 }: {
 	entry: SidebarListEntry;
 	active: boolean;
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onKilled: (session: WorkspaceSession) => void;
 	tree?: boolean;
+	hideHost?: boolean;
 }) {
 	const open = useCallback(() => onOpenEntry(entry), [entry, onOpenEntry]);
 	return (
 		<SessionRow
 			active={active}
 			cloud={entry.cloud}
-			hostLabel={entry.hostLabel}
+			hostLabel={hideHost ? undefined : entry.hostLabel}
 			indented={false}
 			onKilled={onKilled}
 			onOpen={open}
