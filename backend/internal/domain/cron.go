@@ -129,11 +129,17 @@ func (c CronSchedule) Next(after time.Time) time.Time {
 			t = t.Add(time.Duration(60-t.Minute()) * time.Minute)
 		case c.minute&(1<<uint(t.Minute())) == 0:
 			t = t.Add(time.Minute)
+		case c.hour != 1<<24-1 && sameClock(t.Add(-time.Hour), t):
+			t = t.Add(time.Minute)
 		default:
 			return t
 		}
 	}
 	return time.Time{}
+}
+
+func sameClock(a, b time.Time) bool {
+	return a.Hour() == b.Hour() && a.Minute() == b.Minute()
 }
 
 // forward moves t on to next, or a minute of real time when next is a skipped local time that normalized back to t,
