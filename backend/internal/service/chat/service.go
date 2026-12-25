@@ -2681,10 +2681,11 @@ func (s *Service) StopAll(ctx context.Context) {
 		s.mu.RLock()
 		current, ok := s.ownerControllers[target.owner]
 		s.mu.RUnlock()
-		if !ok || current != target.controller {
+		if !ok {
 			gate.unlock()
 			continue
 		}
+		target.controller = current
 		if err := target.controller.Close(ctx); err != nil {
 			s.log.Error("failed to close chat controller", "session", target.id, "error", err)
 		}
