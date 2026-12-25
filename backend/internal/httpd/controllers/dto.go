@@ -6376,6 +6376,23 @@ type SessionDeviceResponse struct {
 	// Leases is every device the session holds, at most one per platform,
 	// oldest first. Set by GET; actions answer with the lease they acted on.
 	Leases []DeviceLease `json:"leases,omitempty" description:"Every device the session holds (at most one per platform), oldest first. Set when reading the session's device."`
+	// Build and DevServer are what an install or launch did with them.
+	Build     *DeviceBuild     `json:"build,omitempty" description:"The build an install used. Set when installing."`
+	DevServer *DeviceDevServer `json:"devServer,omitempty" description:"The dev server a launch pointed the app at. Set when launching with devServerPort."`
+}
+
+// DeviceBuild is what an install did with a build saved for other sessions.
+type DeviceBuild struct {
+	Reused    bool       `json:"reused" description:"The app was one saved from an earlier install."`
+	SavedAt   *time.Time `json:"savedAt,omitempty" description:"When the reused app was saved."`
+	Shared    bool       `json:"shared" description:"The app was saved for the project's other sessions."`
+	NotShared string     `json:"notShared,omitempty" description:"Why an app that could have been saved was not."`
+}
+
+// DeviceDevServer is the dev server an app was pointed at.
+type DeviceDevServer struct {
+	Port      int  `json:"port"`
+	Answering bool `json:"answering" description:"Something listens on the port."`
 }
 
 // DevicePlatformQuery names which of a session's devices a read means. Omitted,
@@ -6395,16 +6412,23 @@ type OpenSessionDeviceRequest struct {
 	Model    string `json:"model,omitempty" description:"Like own, for one of this model, such as iPhone 17 Pro or Pixel 9."`
 }
 
-// InstallSessionDeviceRequest installs a built app on the session's device.
+// InstallSessionDeviceRequest installs a built app on the session's device, or
+// with no path one the project saved from an earlier install.
 type InstallSessionDeviceRequest struct {
 	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices; required when it holds one of each."`
-	Path     string `json:"path" minLength:"1" description:"Absolute path to a .app bundle (iOS) or .apk (Android)."`
+	Path     string `json:"path,omitempty" description:"Absolute path to a .app bundle (iOS) or .apk (Android). Without it, the build saved for this fingerprint is installed."`
+	// Fingerprint and Toolchain say which saved build fits.
+	Fingerprint string `json:"fingerprint,omitempty" description:"Expo fingerprint of the app's native code for the device's platform. Required without a path."`
+	Toolchain   string `json:"toolchain,omitempty" description:"Xcode build version that makes the session's iOS apps, such as 27C47."`
+	Private     bool   `json:"private,omitempty" description:"Do not save this build for the project's other sessions."`
 }
 
 // LaunchSessionDeviceRequest starts an installed app.
 type LaunchSessionDeviceRequest struct {
 	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices; required when it holds one of each."`
 	AppID    string `json:"appId" minLength:"1" description:"Bundle identifier (iOS) or package name (Android)."`
+	// DevServerPort is on this machine; the address is cleared when the device is released.
+	DevServerPort int `json:"devServerPort,omitempty" minimum:"1" maximum:"65535" description:"Port of the app's dev server on this machine, for a debug app."`
 }
 
 // SetSessionDeviceQualityRequest sets how much the session's device stream costs the link.
