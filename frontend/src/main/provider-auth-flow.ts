@@ -14,6 +14,7 @@ import {
 	buildAgyAuthorizeUrl,
 } from "../../../packages/shared/cloud/agy-sign-in";
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
+import { claudeLoginAccount, type ClaudeLoginAccount } from "../../../packages/shared/cloud/claude-account";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { createLoginShellRunner, type LoginShellRunnerOptions } from "./login-shell-runner";
 
@@ -179,6 +180,7 @@ export interface ProviderAuthCredential {
 	refreshToken?: string;
 	expiresIn?: number;
 	refreshTokenExpiresIn?: number;
+	account?: ClaudeLoginAccount;
 }
 
 // The control plane a flow may call, for a login it completes (agy's).
@@ -483,7 +485,7 @@ const claudeAuthFlow: ProviderAuthFlow = {
 			if (typeof accessToken !== "string" || extractClaudeOAuthToken(accessToken) !== accessToken) {
 				throw new Error("Claude did not return a valid setup token.");
 			}
-			return { provider: "claude-code", credentialType: "oauth_token", secret: accessToken };
+			return { provider: "claude-code", credentialType: "oauth_token", secret: accessToken, account: claudeLoginAccount(tokenBody) };
 		});
 	},
 };

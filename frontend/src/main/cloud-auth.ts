@@ -1292,14 +1292,21 @@ export function installCloudIPC(
           ? { method: "PUT", path: `/me/agent-accounts/${account}/credential`, body: { credentialType: credential.credentialType, secret: credential.secret } }
           : { method: "PUT", path: `/me/providers/${encodeURIComponent(credential.provider)}`, body: { credentialType: credential.credentialType, secret: credential.secret } };
       const target = new URL(`${base.origin}${basePath}/api/cloud/v1${save.path}`);
-      const response = await fetch(target, {
+      const send = (body: object) => fetch(target, {
         method: save.method,
         redirect: "error",
         signal,
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify(save.body),
+        body: JSON.stringify(body),
       });
+      let response = await send(credential.account ? { ...save.body, account: credential.account } : save.body);
       checkOwner();
+      // A control plane older than the account field refuses the whole body.
+      if (response.status === 400 && credential.account) {
+        signal.throwIfAborted();
+        response = await send(save.body);
+        checkOwner();
+      }
       if (!response.ok) {
         signal.throwIfAborted();
         throw new Error(await controlPlaneRefusal(response) ?? "Orchestrator Cloud could not save the provider credential.");
