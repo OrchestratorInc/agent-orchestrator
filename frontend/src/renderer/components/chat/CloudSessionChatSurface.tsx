@@ -81,7 +81,7 @@ import { createPortal } from "react-dom";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { useAttachSelectionToSide } from "./sideChatSelection";
 import type { SideChatSendRequest } from "./sideChatBackend";
-import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
+import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 import { cloudAttachmentIdOf, cloudSideChatBackend, cloudSideChatsHeld, cloudSideChatsKey } from "../../lib/cloud-side-chats";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
 import { formatCapturedFileReferences } from "../../../shared/chat-file-reference";
@@ -2381,6 +2381,7 @@ export function CloudSessionChatSurface({
 	hideComposer,
 	sideChatContainer,
 	sideChatsHosted = true,
+	onSideChatTabsChange,
 	onSideChatsChange,
 	subagentContainer,
 	onRevealSubagents,
@@ -2405,6 +2406,7 @@ export function CloudSessionChatSurface({
 	/** Where the inspector's Side chat tab shows this session's side chats. */
 	sideChatContainer?: HTMLDivElement | null;
 	sideChatsHosted?: boolean;
+	onSideChatTabsChange?: (tabs: SideChatTabs) => void;
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
 	subagentContainer?: HTMLDivElement | null;
@@ -3883,6 +3885,8 @@ export function CloudSessionChatSurface({
 		sideComposerOptions,
 		shownSettings,
 		sideChatShown,
+		onSideChatTabsChange,
+		Boolean(sideChatContainer && !sideChatContainer.closest('[data-tab-dock-body="sidebar"]')),
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
 	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
@@ -4136,7 +4140,7 @@ export function CloudSessionChatSurface({
 		<AdaptiveStreamPacingContext.Provider value>
 		<PendingSteerDelete.Provider value={pendingSteerDelete}>
 		{accountSwitch.dialog}
-		{sideChatContainer && sideEnabled ? createPortal(sideChats.panel, sideChatContainer) : null}
+		{sideChatContainer && sideEnabled ? createPortal(sideChats.panel, sideChatContainer) : onSideChatTabsChange ? sideChats.closeDialog : null}
 		<ForkSessionContext.Provider value={session}>
 		<SubagentSourceContext.Provider value={subagentSource}>
 		<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
