@@ -165,11 +165,15 @@ func (c *commandContext) shareScope(ctx context.Context, args []string, withPath
 	if own != "" && session != own {
 		return shareScope{}, "", exitError{code: exitRefused, err: fmt.Errorf("an agent shares only its own session's artifacts; this is %s", own)}
 	}
-	file = path.Clean(strings.Trim(strings.TrimSpace(file), "/"))
+	given := strings.TrimSpace(file)
+	file = path.Clean(strings.Trim(given, "/"))
 	if withPath && (file == "." || file == ".." || strings.HasPrefix(file, "../")) {
 		return shareScope{}, "", usageError{errors.New("usage: a path in the session's artifacts is required")}
 	}
 	if c.daemonHosted() {
+		if path.IsAbs(given) {
+			file = path.Clean(given)
+		}
 		return shareScope{session: session, hosted: true}, file, nil
 	}
 	account, err := c.cloudLogin(ctx, false)
