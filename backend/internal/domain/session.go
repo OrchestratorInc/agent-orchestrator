@@ -267,9 +267,11 @@ type SessionArtifactFileUpdate struct {
 }
 
 // SessionArtifactVersion is one immutable snapshot of a session artifact file.
+// It belongs to the artifact, whose path when it was read is Path.
 // Its content is the blob named by SHA256 in the session's version store;
 // ModTime is the file's observed modification time when it was captured.
 type SessionArtifactVersion struct {
+	ArtifactID  string
 	SessionID   SessionID
 	Path        string
 	Version     int64
