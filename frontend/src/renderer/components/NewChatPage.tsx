@@ -46,7 +46,7 @@ import { fetchDevices, isPhone, mobileDevicesQueryKey } from "./settings/MobileD
 import { useUiStore } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
 import { CloudMark } from "./CloudMark";
-import { HomeRecents } from "./HomeRecents";
+import { HomeRecents, useOpenOrchestratorShortcut } from "./HomeRecents";
 import { ProjectIcon } from "./ProjectIcon";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
@@ -101,6 +101,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	// The session's own composer shortcuts, before the session exists.
 	useSessionShortcut("model-picker", () => { openComposerModelPicker(); });
 	useSessionShortcut("dictate", toggleComposerDictation);
+	useOpenOrchestratorShortcut(projectId, hostId);
 	const mounted = useRef(true);
 	useEffect(() => {
 		mounted.current = true;

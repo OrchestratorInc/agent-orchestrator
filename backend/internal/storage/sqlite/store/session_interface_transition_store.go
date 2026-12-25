@@ -467,7 +467,7 @@ func (s *Store) EnqueueSessionInterfaceTransitionMessage(
 	defer s.writeMu.Unlock()
 	return s.inTxDB(ctx, "queue interface transition message", func(q *gen.Queries, db gen.DBTX) error {
 		if err := q.EnqueueSessionInterfaceTransitionMessage(ctx, gen.EnqueueSessionInterfaceTransitionMessageParams{
-			SenderSessionID: opts.SenderSessionID, AuthoredByUser: opts.AuthoredByUser,
+			SenderSessionID: opts.SenderSessionID, SenderName: opts.SenderName, AuthoredByUser: opts.AuthoredByUser,
 			TransitionID: transitionID, ClientMessageID: clientMessageID, Message: message, CreatedAt: now,
 		}); err != nil {
 			return err
@@ -496,7 +496,7 @@ func (s *Store) ListPendingSessionInterfaceTransitionMessages(
 	for _, row := range rows {
 		out = append(out, domain.SessionInterfaceTransitionMessage{
 			ID: row.ID, TransitionID: row.TransitionID,
-			SenderSessionID: row.SenderSessionID, AuthoredByUser: row.AuthoredByUser,
+			SenderSessionID: row.SenderSessionID, SenderName: row.SenderName, AuthoredByUser: row.AuthoredByUser,
 			ClientMessageID: row.ClientMessageID, Message: row.Message,
 			CreatedAt: row.CreatedAt, DeliveredAt: nullTimeToTime(row.DeliveredAt),
 		})

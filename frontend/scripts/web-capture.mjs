@@ -44,6 +44,8 @@ Server & data:
   --url <url>             Reuse an already-running web:preview server
   --port <n>              Bind a specific loopback port (default: free port)
   --daemon <url>          Read-only snapshot from an isolated daemon (refuses 3001)
+  --sample <v1|v2>        Sample data (default: v1). v2 shows Orchestrator V2 bots,
+                          their workers and a live bot chat at /orchestrators/web-app
 
 Theme & viewport:
   --route <path>          Initial hash route (default: /projects/ao-demo)
@@ -153,6 +155,7 @@ export function parseCliArgs(argv) {
 		url: null,
 		port: null,
 		daemon: null,
+		sample: "v1",
 		route: "/projects/ao-demo",
 		theme: "dark",
 		style: "rose-pine",
@@ -182,6 +185,7 @@ export function parseCliArgs(argv) {
 		return value;
 	};
 
+	let routeGiven = false;
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
 		if (arg === "-h" || arg === "--help") options.help = true;
@@ -200,8 +204,14 @@ export function parseCliArgs(argv) {
 		} else if (arg === "--daemon") {
 			options.daemon = nextValue(i, arg);
 			i += 1;
+		} else if (arg === "--sample") {
+			const sample = nextValue(i, arg);
+			if (sample !== "v1" && sample !== "v2") throw new Error(`--sample must be "v1" or "v2"`);
+			options.sample = sample;
+			i += 1;
 		} else if (arg === "--route") {
 			options.route = normalizeRoute(nextValue(i, arg));
+			routeGiven = true;
 			i += 1;
 		} else if (arg === "--theme") {
 			const theme = nextValue(i, arg);
@@ -297,6 +307,12 @@ export function parseCliArgs(argv) {
 
 	if (options.dpr === null) {
 		options.dpr = options.gif && !options.screenshot ? 1 : 2;
+	}
+	if (options.sample === "v2") {
+		if (options.daemon || options.url) {
+			throw new Error("--sample v2 cannot be combined with --daemon or --url; pass it when starting web:preview instead.");
+		}
+		if (!routeGiven) options.route = "/orchestrators/web-app";
 	}
 
 	return options;
@@ -526,9 +542,9 @@ function encodeGifFromFrames(frames, outputPath, { fps, gifWidth, viewportWidth,
 async function startVitePreviewServer(options) {
 	const port = options.port ?? (await allocateFreePort());
 	let workspaces = null;
-	let apiFixtures = buildSampleApiFixtures();
-	let expandedProjectIds = ["ao-demo", "docs-site"];
-	let mode = "sample";
+	let apiFixtures = buildSampleApiFixtures(new Date(), { sample: options.sample });
+	let expandedProjectIds = options.sample === "v2" ? ["web-app", "docs-site"] : ["ao-demo", "docs-site"];
+	let mode = options.sample === "v2" ? "sample-v2" : "sample";
 
 	if (options.daemon) {
 		const snapshot = await fetchReadOnlyDaemonSnapshot(options.daemon);
@@ -551,6 +567,7 @@ async function startVitePreviewServer(options) {
 		workspaces,
 		expandedProjectIds,
 		apiFixtures,
+		sample: options.sample,
 		preserveStorage: options.serve,
 	});
 
@@ -762,6 +779,7 @@ function assertReusablePreview(existing, options) {
 	}
 	if (options.theme !== existing.theme) differences.push(`--theme ${existing.theme}`);
 	if (options.style !== existing.style) differences.push(`--style ${existing.style}`);
+	if (options.sample !== (existing.sample ?? "v1")) differences.push(`--sample ${existing.sample ?? "v1"}`);
 	if (differences.length > 0) {
 		throw new Error(
 			`This worktree already has a web preview at ${existing.url} with ${differences.join(", ")}. ` +
@@ -805,6 +823,7 @@ async function main() {
 		daemon: options.daemon,
 		theme: options.theme,
 		style: options.style,
+		sample: options.sample,
 		port: options.port,
 	};
 	let stateFile = null;
