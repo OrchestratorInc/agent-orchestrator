@@ -919,7 +919,7 @@ function Timeline({
 		else scrollToLatest(false);
 	};
 	// On Android the native follow is handed the list here and makes the rest of the move once it has it (`onTaken`).
-	const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };
+	const jumpToLatest = () => { endSeek(); releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };
 
 	// The send's message is in the list: bring it up once, unless the person has
 	// their finger on the list. The move waits for the room below the message
@@ -930,6 +930,7 @@ function Timeline({
 		if (sentAt === undefined || broughtUp.current === sentAt) return;
 		broughtUp.current = sentAt;
 		if (dragging.current || (!followsTail.current && Date.now() - sentAt > SEND_INTENT_MS)) return;
+		endSeek();
 		setFollowsTail(true);
 		setShowJump(false);
 		sendScroll.current.awaiting = sentAt;
@@ -1160,6 +1161,16 @@ function Timeline({
 			listRef.current?.scrollToOffset({ offset, animated });
 		});
 	};
+	const endSeek = useCallback(() => {
+		sought.current = undefined;
+		clearTimeout(seekTimer.current);
+		leavesEndUntil.current = 0;
+	}, []);
+	useEffect(() => {
+		const now = sought.current;
+		endSeek();
+		if (now?.followed) setFollowsTail(true);
+	}, [conversationId, endSeek, setFollowsTail]);
 	const latestSeek = useRef(seek);
 	latestSeek.current = seek;
 	useEffect(() => { latestSeek.current(); }, [groups, loadingOlder, olderFailed]);
@@ -1309,7 +1320,7 @@ function Timeline({
 							// loading in); what is on screen stays put on both platforms. Not on
 							// iOS while following the newest message (see `visibleContentAnchor`).
 							maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, following)}
-							onScrollBeginDrag={() => { sought.current = undefined; leavesEndUntil.current = 0; olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
+							onScrollBeginDrag={() => { endSeek(); olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
 							onScrollEndDrag={(event) => settle(event, true)}
 							// Momentum after the person's own drag is still theirs. Android also
 							// reports momentum for the list's own animated scrolls (a send's

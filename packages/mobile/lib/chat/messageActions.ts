@@ -81,18 +81,19 @@ export function useMessageActions({ on, items = NO_ITEMS, storageKey, newId, onR
 		setSending((now) => new Map([...now].filter(([target, reaction]) => recorded?.get(target)?.id !== reaction.id)));
 	}, [recorded, sending]);
 
-	const latest = useRef({ onReact, onReply, newId });
-	latest.current = { onReact, onReply, newId };
+	const latest = useRef({ onReact, onReply, newId, storageKey });
+	latest.current = { onReact, onReply, newId, storageKey };
 	const queue = useRef<Promise<void>>(Promise.resolve());
 	const react = useCallback((target: MessageTarget, emoji: string) => {
 		if (!fitsReference(target.text)) return;
+		const madeIn = latest.current.storageKey;
 		const excerpt = targetExcerpt(target, "reaction", latest.current.newId());
 		const at = reactionKey(target);
 		const reaction = { id: excerpt.id!, emoji };
 		setSending((now) => new Map(now).set(at, reaction));
-		// One at a time: the chat sends one message at a time.
+		// One at a time: the chat sends one message at a time. The screen may show another chat by then.
 		queue.current = queue.current.then(() => {
-			if (!latest.current.onReact) throw new AoError("REACTION_UNAVAILABLE", "This chat can't take a reaction now.");
+			if (!latest.current.onReact || latest.current.storageKey !== madeIn) throw new AoError("REACTION_UNAVAILABLE", "This chat can't take a reaction now.");
 			return latest.current.onReact(emoji, excerpt);
 		}).catch(() => {
 			haptics.error();
