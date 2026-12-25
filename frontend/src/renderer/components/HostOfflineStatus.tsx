@@ -15,8 +15,9 @@ import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { offlineReason, retryWithFeedback } from "../lib/remote-host-offline";
 
 /** Still being tried on its own: not listed yet, connecting, or not answering (retried with backoff). */
-export function hostReconnecting(host: RemoteHost | undefined): boolean {
-	return !host || host.status === "connecting" || (host.status === "offline" && host.unreachable === true);
+function hostReconnecting(host: RemoteHost | undefined, listSettled: boolean): boolean {
+	if (!host) return !listSettled;
+	return host.status === "connecting" || (host.status === "offline" && host.unreachable === true);
 }
 
 function reconnectingText(label: string, t: TFunction): string {
@@ -63,7 +64,7 @@ export function HostOfflineStatus({ host, label, updatedAt }: { host: RemoteHost
 	const { t } = useTranslation();
 	const retry = useHostRetry(host);
 	const reason = offlineReason(host, t);
-	const reconnecting = hostReconnecting(host);
+	const reconnecting = hostReconnecting(host, useShellMaybe()?.remoteHostsSettled === true);
 	return (
 		<div className="flex min-w-0 items-center gap-2 text-xs" data-testid="host-offline" role="status" style={noDragStyle}>
 			<Tooltip>
@@ -102,10 +103,11 @@ export function HostAwayBanner({ hostId }: { hostId: string }) {
 /** A host's page with nothing kept from its last visit, while the host is away. */
 export function HostReconnectingEmpty({ hostId, description }: { hostId: string; description: string }) {
 	const { t } = useTranslation();
-	const host = useShellMaybe()?.remoteHosts?.find((candidate) => candidate.hostId === hostId);
+	const shell = useShellMaybe();
+	const host = shell?.remoteHosts?.find((candidate) => candidate.hostId === hostId);
 	const label = host?.label ?? "";
 	const retry = useHostRetry(host);
-	const reconnecting = hostReconnecting(host);
+	const reconnecting = hostReconnecting(host, shell?.remoteHostsSettled === true);
 	return (
 		<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto p-6" data-testid="host-reconnecting">
 			<EmptyState
