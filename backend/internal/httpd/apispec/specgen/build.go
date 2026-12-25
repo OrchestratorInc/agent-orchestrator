@@ -458,10 +458,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersStorageItem":                              "StorageItem",
 	"ControllersStorageResponse":                          "StorageResponse",
 	"ControllersStorageDeleteRequest":                     "StorageDeleteRequest",
-	"ControllersDeviceAvailabilityRequest":                "DeviceAvailabilityRequest",
 	"ControllersWirelessPairingView":                      "WirelessPairing",
 	"ControllersWirelessPairingResponse":                  "WirelessPairingResponse",
-	"ControllersDeviceAvailabilityResponse":               "DeviceAvailabilityResponse",
 	"ControllersSessionDeviceResponse":                    "SessionDeviceResponse",
 	"ControllersOpenSessionDeviceRequest":                 "OpenSessionDeviceRequest",
 	"ControllersInstallSessionDeviceRequest":              "InstallSessionDeviceRequest",
@@ -966,6 +964,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersRegisterPushDeviceRequest":    "RegisterPushDeviceRequest",
 	"ControllersReportAttentionRequest":       "ReportAttentionRequest",
 	"ControllersAttentionNotifications":       "AttentionNotifications",
+	"ControllersPushDeviceNotifications":      "PushDeviceNotifications",
 	"ControllersPushDeviceEnvelope":           "PushDeviceEnvelope",
 	"ControllersPushDeviceResponse":           "PushDeviceResponse",
 	"ControllersUnregisterPushDeviceResponse": "UnregisterPushDeviceResponse",
@@ -1465,6 +1464,16 @@ func followUpOperations() []operation {
 		summary:    "Cancel an open follow-up (V2)",
 		pathParams: []any{controllers.SessionIDParam{}, controllers.FollowUpIDParam{}},
 		resps:      append([]respUnit{{http.StatusOK, controllers.FollowUpResponse{}}, {http.StatusConflict, envelope.APIError{}}}, errs...),
+	}, {
+		method: http.MethodGet, path: "/api/v1/projects/{id}/follow-ups", id: "listProjectFollowUps", tag: "projects",
+		summary:    "List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days (V2)",
+		pathParams: []any{controllers.ProjectIDParam{}},
+		resps:      append([]respUnit{{http.StatusOK, controllers.ListFollowUpsResponse{}}}, errs...),
+	}, {
+		method: http.MethodPost, path: "/api/v1/projects/{id}/follow-ups/{followUpId}/cancel", id: "cancelProjectFollowUp", tag: "projects",
+		summary:    "Cancel one of a project's open orchestrator follow-ups for the user (V2)",
+		pathParams: []any{controllers.ProjectIDParam{}, controllers.FollowUpIDParam{}},
+		resps:      append([]respUnit{{http.StatusOK, controllers.FollowUpResponse{}}, {http.StatusConflict, envelope.APIError{}}}, errs...),
 	}}
 }
 
@@ -1901,16 +1910,6 @@ func deviceOperations() []operation {
 			summary:    "Report device support: opt-in, platform availability, simulators and emulators, and leases",
 			pathParams: []any{controllers.DeviceStatusQuery{}},
 			resps:      []respUnit{{http.StatusOK, controllers.DeviceStatusResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
-		},
-		{
-			method: http.MethodPut, path: "/api/v1/devices/availability", id: "setDeviceAvailability", tag: "devices",
-			summary: "Turn devices on or off for every client; the desktop app sends its Developer mode, and devices start off on every daemon boot",
-			reqBody: controllers.DeviceAvailabilityRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.DeviceAvailabilityResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/devices/setup", id: "setupDevices", tag: "devices",
