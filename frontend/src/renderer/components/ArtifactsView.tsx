@@ -568,7 +568,7 @@ export function ArtifactsView() {
 
 	return (
 		<SessionFilesContext.Provider value={sessionFilesOf}>
-		<div className="flex min-h-0 flex-1 flex-col bg-background" ref={artifactsViewRef} tabIndex={-1}>
+		<div className="flex min-h-0 flex-1 flex-col bg-background" data-artifacts-view="" ref={artifactsViewRef} tabIndex={-1}>
 			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-icon-sm" aria-hidden="true" />}>{t("artifacts.title")}</PageTopbarTitle>} />
 			<div className="shrink-0 pt-3 pr-4 pl-(--space-4_5)">
 				<div className="flex min-h-control-md items-center gap-2">
