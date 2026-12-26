@@ -56,5 +56,6 @@ go test -race ./...              # CI runs with -race
 - Authenticated `GET /api/v1/telemetry/identity` is available to a paired phone. It returns the Cloud user ID and GitHub login when present, never an email.
 - Computer use reaches the LAN listener only through the authenticated `/api/v1/remote-computer-use` routes. They accept only a paired device's token and refuse every call until that device's row is on in Settings > Computer use agents > Other computers. The settings themselves stay loopback-only.
 - The authenticated `/api/v1/lend` WebSocket lets another computer's desktop serve this computer's browser and computer-use steps. It refuses agent tokens ([ADR 0009](../docs/adr/0009-lend-browser-and-screen.md)).
+- For Cloud sessions, the desktop app instead holds one outbound lend socket to AO Cloud (`/api/cloud/v1/me/lend`, with a per-computer lend device token). It adds no listener ([ADR 0010](../docs/adr/0010-lend-to-cloud-sessions.md)).
 - Managed cloudflared and Tailscale HTTPS endpoints wrap the authenticated mobile path. They do not authorize exposing the primary listener or adding an unauthenticated route.
 - Do not add any other network-facing bind. Background: [ADR 0001](../docs/adr/0001-lan-listener-for-mobile.md), [../CONTEXT.md](../CONTEXT.md).

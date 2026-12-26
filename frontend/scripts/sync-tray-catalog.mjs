@@ -25,6 +25,27 @@ const KEYS = [
 	"zone.action",
 	// Not tray text: the main process names the first-run browser profile.
 	"browser.profile.defaultName",
+	// Not tray text either: the cards and menu item for lending this
+	// computer's screen to Cloud sessions (cloud-lend-ui.ts).
+	"cloudLend.grantTitle",
+	"cloudLend.grantDetail",
+	"cloudLend.stepInApp",
+	"cloudLend.sensitive",
+	"cloudLend.once",
+	"cloudLend.minutes",
+	"cloudLend.task",
+	"cloudLend.deny",
+	"cloudLend.allow",
+	"cloudLend.addAppTitle",
+	"cloudLend.addAppDetail",
+	"cloudLend.budgetTitle",
+	"cloudLend.budgetDetail",
+	"cloudLend.confirmTitle",
+	"cloudLend.confirmSubmit",
+	"cloudLend.confirmButton",
+	"cloudLend.confirmBlob",
+	"cloudLend.inUse",
+	"cloudLend.stop",
 ];
 
 const catalogs = {};

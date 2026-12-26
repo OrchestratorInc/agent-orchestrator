@@ -539,6 +539,11 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					list: async () => [],
 					getActive: async () => null,
 				},
+				cloudLend: {
+					status: async () => ({ screen: false, signedIn: false, state: "off" }),
+					setScreen: async () => ({ screen: false, signedIn: false, state: "off" }),
+					onChanged: () => () => undefined,
+				},
 				remotes: {
 					list: async () => [],
 					syncAccountHosts: async () => undefined,
@@ -1653,6 +1658,11 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				featureBuilds: {
 					list: async () => [],
 					getActive: async () => null,
+				},
+				cloudLend: {
+					status: async () => ({ screen: false, signedIn: false, state: "off" }),
+					setScreen: async () => ({ screen: false, signedIn: false, state: "off" }),
+					onChanged: () => () => undefined,
 				},
 				remotes: {
 					list: async () => [],

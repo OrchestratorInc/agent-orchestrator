@@ -26,7 +26,11 @@ vi.mock("../../lib/api-client", () => ({
 }));
 
 vi.mock("../../lib/bridge", () => ({
-	aoBridge: { app: bridgeMocks, remotes: remotesMocks },
+	aoBridge: {
+		app: bridgeMocks,
+		remotes: remotesMocks,
+		cloudLend: { status: async () => ({ screen: false, signedIn: true, state: "off" }), setScreen: vi.fn(), onChanged: () => () => undefined },
+	},
 }));
 
 const settingsMocks = vi.hoisted(() => ({ computerUse: false, update: vi.fn(), error: undefined as string | undefined }));
