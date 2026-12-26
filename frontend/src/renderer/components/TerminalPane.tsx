@@ -69,6 +69,7 @@ import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
 import { MovedHereNote } from "./MovedHereNote";
 import { MovedToCloudNote } from "./MovedToCloudNote";
 import { rememberPaneTerminalGrid } from "../lib/terminal-grid-hint";
+import { claimTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import { Button } from "./ui/button";
 import { EndedShellTerminal } from "./EndedShellTerminal";
 import { FailedShellTerminal } from "./FailedShellTerminal";
@@ -1388,6 +1389,14 @@ function AttachedTerminal({
 	useLayoutEffect(() => {
 		if (terminal) onTerminalReady?.(terminal);
 	}, [onTerminalReady, terminal]);
+	const typeAheadTabId = terminalTarget?.kind === "shell" ? shellTabIdentity(terminalTarget.handleId) : undefined;
+	useLayoutEffect(() => {
+		if (!terminal || !typeAheadTabId || !isVisible) return;
+		captureInput(terminal);
+		return claimTerminalTypeAhead(typeAheadTabId, (data, source) => {
+			terminal.sendUserInput(data, source);
+		});
+	}, [captureInput, isVisible, terminal, typeAheadTabId]);
 	const handleInitError = useCallback((err: unknown) => {
 		console.error("xterm failed to initialize", err);
 		void captureRendererException(err, { source: "terminal-init", operation: "xterm_init" });

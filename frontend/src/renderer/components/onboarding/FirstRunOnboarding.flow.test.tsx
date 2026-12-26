@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { githubAuthRequirementQueryOptions } from "../../hooks/useSystemRequirementsGate";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import * as agentAuth from "../../hooks/useAgentAuth";
 import * as readiness from "../../hooks/useAgentReadinessQuery";
 import { agentReadiness } from "../../test/agent-readiness-fixtures";
 import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
+import { TooltipProvider } from "../ui/tooltip";
 import { FirstRunOnboarding } from "./FirstRunOnboarding";
 
 // The flow's branching: which page it opens on, Back, and closing when a
@@ -79,6 +80,7 @@ function renderOnboarding(client = queryClient()) {
 		<QueryClientProvider client={client}>
 			<FirstRunOnboarding />
 		</QueryClientProvider>,
+		{ wrapper: TooltipProvider },
 	);
 	return {
 		...view,
@@ -177,6 +179,7 @@ describe("FirstRunOnboarding flow", () => {
 			<QueryClientProvider client={client}>
 				<FirstRunOnboarding shellReady={false} />
 			</QueryClientProvider>,
+			{ wrapper: TooltipProvider },
 		);
 		act(() => useUiStore.setState({ settingsModal: { scope: "global" } as never }));
 		expect(screen.getByTestId("first-run-onboarding")).not.toHaveAttribute("data-aside");
@@ -226,6 +229,25 @@ describe("FirstRunOnboarding flow", () => {
 		expect(probe).toHaveBeenCalledWith("opencode-v2");
 	});
 
+	it.each([
+		["unauthorized", false],
+		["authorized", true],
+	] as const)("lists a built-in harness on Tools only once it is set up (%s)", async (authentication, listed) => {
+		const agents = [
+			agentReadiness("codex", "Codex", { authentication: "unauthorized" }),
+			{ ...agentReadiness("unreal-agent", "Unreal Agent", { authentication }), builtIn: true },
+		];
+		const query = vi.spyOn(readiness, "useAgentReadinessQuery").mockReturnValue({ data: { agents } } as never);
+		onTestFinished(() => query.mockRestore());
+		renderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+		const names = screen.getAllByRole("listitem").map((row) => row.textContent);
+		expect(names.some((name) => name?.startsWith("Codex"))).toBe(true);
+		expect(names.includes("Unreal AgentBuilt in")).toBe(listed);
+		expect(names.some((name) => name?.startsWith("Unreal Agent"))).toBe(listed);
+		expect(Boolean(screen.queryByText("1 more harness"))).toBe(!listed);
+	});
+
 	it("shows the default agent on Tools, refreshed on focus", async ({ onTestFinished }) => {
 		window.localStorage.setItem("ao.projectDefaults", JSON.stringify({ workerAgent: "opencode-v2" }));
 		const client = queryClient();
@@ -250,7 +272,7 @@ describe("FirstRunOnboarding flow", () => {
 		focus.mockReturnValue(true);
 		fireEvent.focus(window);
 		fireEvent.focus(window);
-		await waitFor(() => expect(picker()).toHaveTextContent("OpenCode 2"));
+		await waitFor(() => expect(picker()).toHaveTextContent(/^OpenCode$/));
 		expect(ensure).toHaveBeenCalledExactlyOnceWith("/api/v1/agents/readiness/ensure", {
 			body: { agentIds: ["opencode-v2"], purpose: "display" },
 		});

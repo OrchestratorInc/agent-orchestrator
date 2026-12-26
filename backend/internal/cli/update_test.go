@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -97,6 +98,33 @@ func TestUpdateRunsTheInstallerForAHostInstall(t *testing.T) {
 			}
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("args = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestUpdateScriptFailsWhenCurlDownloadsNothing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the CLI installer supports macOS and Linux")
+	}
+	for _, tc := range []struct {
+		name, curl string
+		want       int
+	}{
+		{"failed download with exit 0", "exit 0", 1},
+		{"failed download", "exit 22", 22},
+		{"installer runs", "echo 'exit 7'", 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "curl"), []byte("#!/bin/sh\n"+tc.curl+"\n"), 0o700); err != nil { //nolint:gosec // A test stub has to be executable.
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", updateScript, "ao-update", installScriptURL, "sh")
+			_ = cmd.Run()
+			if got := cmd.ProcessState.ExitCode(); got != tc.want {
+				t.Fatalf("exit code = %d, want %d", got, tc.want)
 			}
 		})
 	}

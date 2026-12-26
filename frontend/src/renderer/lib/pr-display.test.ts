@@ -1399,7 +1399,7 @@ describe("a PR nothing checks", () => {
 		expect(noChecksSettlesAt(summary({ detailsObservedAt: "2026-06-15T00:00:00Z" }))).toBeUndefined();
 	});
 
-	it("can merge from the PR view, while the classic card still waits for checks", () => {
+	it("allows merging an unchecked PR only with an explicit noChecks result", () => {
 		expect(prSummaryBlockReason(unchecked())).toBeUndefined();
 		expect(prCanMerge(unchecked(), { noChecks: true })).toBe(true);
 		expect(prCanMerge(unchecked())).toBe(false);

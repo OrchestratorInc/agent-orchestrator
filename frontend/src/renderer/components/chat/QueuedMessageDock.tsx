@@ -18,6 +18,7 @@ import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import type { ConversationContentSummary, ConversationMessage } from "../../types/conversation";
 import { useTranslation } from "react-i18next";
 import { attachmentName, attachmentURL, IMAGE_ATTACHMENT_PATH, labelInlineImages, stagedAttachmentParts } from "./messageAttachments";
@@ -291,99 +292,119 @@ function QueuedMessageRowContent({
 			</div>
 			<div className="queue-dock-actions flex shrink-0 items-center gap-0.5 whitespace-nowrap">
 				{showHoverSteerButton ? (
-					<Button
-						type="button"
-						variant="quiet"
-						size="sm"
-						disabled={busy}
-						onClick={() => {
-							void onRunAction(turnId, () => onPromoteQueuedTurn!(turnId));
-						}}
-						className={cn(
-							"transition-none focus-visible:pointer-events-auto focus-visible:opacity-100",
-							showHoverSteer
-								? "pointer-events-none opacity-100"
-								: busy
-									? "pointer-events-none opacity-0 disabled:opacity-0"
-									: "pointer-events-none opacity-0 group-hover/queued-row:pointer-events-auto group-hover/queued-row:opacity-100",
-						)}
-						aria-label="Steer this queued message into the running turn"
-						title="Steer into running turn"
-					>
-						Steer
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="quiet"
+								size="sm"
+								disabled={busy}
+								onClick={() => {
+									void onRunAction(turnId, () => onPromoteQueuedTurn!(turnId));
+								}}
+								className={cn(
+									"transition-none focus-visible:pointer-events-auto focus-visible:opacity-100",
+									showHoverSteer
+										? "pointer-events-none opacity-100"
+										: busy
+											? "pointer-events-none opacity-0 disabled:opacity-0"
+											: "pointer-events-none opacity-0 group-hover/queued-row:pointer-events-auto group-hover/queued-row:opacity-100",
+								)}
+								aria-label="Steer this queued message into the running turn"
+							>
+								Steer
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>Steer into running turn</TooltipContent>
+					</Tooltip>
 				) : null}
 				{showPersistentSteer && onPromoteQueuedTurn ? (
-					<Button
-						type="button"
-						variant="quiet"
-						size="sm"
-						disabled={busy}
-						className={steadyClass}
-						onClick={() => {
-							void onRunAction(turnId, () => onPromoteQueuedTurn(turnId));
-						}}
-						aria-label="Steer this queued message into the running turn"
-						title="Steer into running turn"
-					>
-						{/* The key hint hides in place on other rows, so every Steer button is the same width. */}
-						<span
-							className={cn(
-								"inline-flex shrink-0 items-center gap-1 text-muted-foreground",
-								!enterSteers && "opacity-0",
-							)}
-							data-enter-steers={enterSteers ? "true" : undefined}
-						>
-							<CornerDownLeft aria-hidden="true" className="size-icon-sm shrink-0" />
-						</span>
-						Steer
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="quiet"
+								size="sm"
+								disabled={busy}
+								className={steadyClass}
+								onClick={() => {
+									void onRunAction(turnId, () => onPromoteQueuedTurn(turnId));
+								}}
+								aria-label="Steer this queued message into the running turn"
+							>
+								{/* The key hint hides in place on other rows, so every Steer button is the same width. */}
+								<span
+									className={cn(
+										"inline-flex shrink-0 items-center gap-1 text-muted-foreground",
+										!enterSteers && "opacity-0",
+									)}
+									data-enter-steers={enterSteers ? "true" : undefined}
+								>
+									<CornerDownLeft aria-hidden="true" className="size-icon-sm shrink-0" />
+								</span>
+								Steer
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>Steer into running turn</TooltipContent>
+					</Tooltip>
 				) : null}
 				{sendNow && onPromoteQueuedTurn ? (
-					<Button
-						type="button"
-						variant="quiet"
-						size="sm"
-						disabled={busy}
-						className={steadyClass}
-						onClick={() => {
-							void onRunAction(turnId, () => onPromoteQueuedTurn(turnId));
-						}}
-						aria-label="Send this queued message now"
-						title="Nothing is running: send it now"
-					>
-						Send now
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="quiet"
+								size="sm"
+								disabled={busy}
+								className={steadyClass}
+								onClick={() => {
+									void onRunAction(turnId, () => onPromoteQueuedTurn(turnId));
+								}}
+								aria-label="Send this queued message now"
+							>
+								Send now
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>Nothing is running: send it now</TooltipContent>
+					</Tooltip>
 				) : null}
 				{onBeginQueuedEdit && editable ? (
-					<Button
-						type="button"
-						variant="quiet"
-						size="icon-sm"
-						disabled={busy}
-						className={steadyClass}
-						onClick={() => onBeginQueuedEdit(turnId, message.text)}
-						aria-label="Edit queued message"
-						title="Edit"
-					>
-						<Pencil aria-hidden="true" className="size-icon-sm shrink-0" />
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="quiet"
+								size="icon-sm"
+								disabled={busy}
+								className={steadyClass}
+								onClick={() => onBeginQueuedEdit(turnId, message.text)}
+								aria-label="Edit queued message"
+							>
+								<Pencil aria-hidden="true" className="size-icon-sm shrink-0" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>Edit</TooltipContent>
+					</Tooltip>
 				) : null}
 				{onCancelQueuedTurn && (canCancelMessage?.(message) ?? true) ? (
-					<Button
-						type="button"
-						variant="destructive-ghost"
-						size="icon-sm"
-						disabled={busy}
-						className={steadyClass}
-						onClick={() => {
-							void onRunAction(turnId, () => onCancelQueuedTurn(turnId));
-						}}
-						aria-label="Delete queued message"
-						title="Delete"
-					>
-						<Trash2 aria-hidden="true" className="size-icon-sm shrink-0" />
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="destructive-ghost"
+								size="icon-sm"
+								disabled={busy}
+								className={steadyClass}
+								onClick={() => {
+									void onRunAction(turnId, () => onCancelQueuedTurn(turnId));
+								}}
+								aria-label="Delete queued message"
+							>
+								<Trash2 aria-hidden="true" className="size-icon-sm shrink-0" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>Delete</TooltipContent>
+					</Tooltip>
 				) : null}
 				{showGrip ? (
 					<Pressable

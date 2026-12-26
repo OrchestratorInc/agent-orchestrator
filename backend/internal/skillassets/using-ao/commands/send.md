@@ -7,6 +7,9 @@ running turn, the message is queued and delivered as its own turn after the
 current turn ends; it does not reach the running turn. To correct or redirect
 an agent mid-turn, use `--steer`.
 
+A message the user sends to an orchestrator in Orchestrator V2 is the exception:
+it always reaches the running turn, or runs next.
+
 ## Syntax
 
 ```
@@ -97,6 +100,16 @@ session with `ao session wait` or `ao session get`.
 Every message starts with a note that tells the receiving agent who sent it:
 `[from <session>]` from an Orchestrator session, `[via <agent>]` from another
 agent, and `[via ao send]` otherwise.
+
+## On another machine
+
+`ao send --host <machine ID> --session <id> "<text>"` reaches a session on
+another of the user's machines (`ao hosts` lists them). It arrives there as
+`[via <your session> on <this machine>]` and shows in that chat as a message
+from you. Pass the machine's ID, not its name: two machines can share a name.
+To reach that machine's orchestrator, read its session from
+`ao orchestrator ls --host <machine ID>`; `ao session ls` leaves orchestrators
+out without `--all`. The `session_send` tool reaches only this machine.
 
 ## Steering and recovery
 

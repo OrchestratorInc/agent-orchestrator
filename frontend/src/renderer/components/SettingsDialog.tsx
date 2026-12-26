@@ -15,7 +15,7 @@ import { useCloudSession } from "../lib/cloud-session";
 import { useMyTeams } from "../hooks/useTeams";
 import { useNotificationPreferences } from "../hooks/useNotificationPreferences";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
-import { CODER_PROVIDER, SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, OWN_CODER_NEEDS_PLAN_FEATURE, SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useSectionHistory } from "../hooks/useSectionHistory";
 import { SwipeNavigation, type SwipeNavigationActions } from "./SwipeNavigation";
@@ -87,9 +87,11 @@ function useSettingsLayer(
 	// Reads the daemon settings the dialog tree already queries; no extra fetch.
 	const { cloudEnabled } = useCloudGate();
 	// The org's offering decides the cloud pages: the bring-your-own-Coder page
-	// only when it includes coder, Upgrade only for self-serve billing.
+	// only when the org may connect one or a plan would let it, Upgrade only for
+	// self-serve billing.
 	const offering = useCloudOffering();
-	const { customCoder, selfServeBilling } = offering;
+	const { selfServeBilling } = offering;
+	const customCoder = offering.customCoder || offering.features?.includes(OWN_CODER_NEEDS_PLAN_FEATURE) === true;
 	// Signed out, Upgrade still lists the plans, each with a sign-in.
 	const signedOut = useCloudSession().status === "unauthenticated";
 	const apiKeys = offering.features?.includes(SERVICE_KEYS_FEATURE) === true;
@@ -362,10 +364,11 @@ function useSettingsLayer(
 		// Warm Mobile as soon as global Settings opens: its pairing state and Keep
 		// awake are known before the page is first drawn, so nothing pops in or
 		// flips after it opens.
-		void queryClient.prefetchQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus });
+		void queryClient.prefetchQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus }).then(() => {
+			if (queryClient.getQueryData<{ enabled?: boolean }>(mobileStatusQueryKey)?.enabled !== true) return;
+			return queryClient.prefetchQuery({ queryKey: mobilePairingCodeQueryKey, queryFn: fetchPairingCode, staleTime: PAIRING_CODE_REFRESH_MS });
+		});
 		void queryClient.prefetchQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices });
-		// Fails quietly while Connect Mobile is off; the page fetches it once on.
-		void queryClient.prefetchQuery({ queryKey: mobilePairingCodeQueryKey, queryFn: fetchPairingCode, staleTime: PAIRING_CODE_REFRESH_MS });
 	}, [queryClient, settingsModal?.scope]);
 
 	const selectProjectSection = (id: ProjectSettingsSection, navigate = () => projectHistory.visit(id)) => {

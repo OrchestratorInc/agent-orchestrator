@@ -32,7 +32,7 @@ describe("usePullRequestLinkOpen", () => {
 	beforeEach(() => {
 		resetPRTabs();
 		navigateToSession.mockClear();
-		useUiStore.setState({ developerMode: false, prView: false, inspectorSessions: {} });
+		useUiStore.setState({ developerMode: false, inspectorSessions: {} });
 	});
 
 	it("opens the chat's own PR in a sidebar tab", () => {

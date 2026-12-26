@@ -15,7 +15,8 @@ import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../../hooks/use
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useSettings } from "../../hooks/useSettings";
 import { agentModelDisplayLabel, mergeSameNamedModels, offeredCatalogModels, recordedModelName, splitClaudeModels } from "../../lib/agent-model-choices";
-import { agentLabel } from "../../lib/agent-options";
+import { agentLabel, otherOpenCode } from "../../lib/agent-options";
+import { unknownAgentReadiness, withOneOpenCode, type AgentInfo } from "../../lib/agent-select-options";
 import { chatSwitchTargets, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS } from "../../lib/agent-switch-targets";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { rememberLastEffort, rememberLastModel, useLastEfforts, useLastModels } from "../../lib/last-models";
@@ -154,8 +155,7 @@ export interface AgentSwitchProps {
 }
 
 export interface AccountChoice {
-	/** `name`, `email`, `color` and `letters` feed the account's badge, shown when there are 2 or more
-	 * accounts. `letters` comes from accountLetters, so no two accounts show the same ones. */
+	/** `name`, `email`, `color` and `letters` feed the account's badge. `letters` comes from accountLetters, so no two accounts show the same ones. */
 	options: Array<{ id: string; label: string; disabled?: boolean; name?: string; email?: string; color?: AccountColor; letters?: string }>;
 	value?: string;
 	onPick: (id: string) => void;
@@ -352,23 +352,26 @@ export function AgentModelPicker({
 	// since the daemon checks the target first. The running agent is never marked, and leads the
 	// list only when the list does not name it.
 	const railAgents = useMemo<RailAgent[]>(() => {
+		const targets: readonly string[] = terminal ? TERMINAL_SWITCH_TARGETS : chatTargets;
+		const oneOpenCode = withOneOpenCode(targets.map((id): AgentInfo => readiness?.find((agent) => agent.id === id) ?? unknownAgentReadiness(id, agentLabel(id))));
+		const shown = targets.filter((id) => id === currentHarness || id === pending?.harness || (id !== otherOpenCode(currentHarness) && oneOpenCode.some((agent) => agent.id === id)));
 		const listed: RailAgent[] = choices
 			? choices.map((agent) => (agent.id === currentHarness ? { id: agent.id, label: agent.label } : agent))
-			: (terminal ? TERMINAL_SWITCH_TARGETS : chatTargets).map((id) => {
+			: shown.map((id) => {
 				const agent = readiness?.find((candidate) => candidate.id === id);
 				const label = agentLabel(id) !== id ? agentLabel(id) : agent?.label ?? id;
-				if (id === currentHarness) return { id: id as string, label };
+				if (id === currentHarness) return { id, label };
 				const unavailable = agent?.installation.state === "not_installed" ? t("agentSwitch.notInstalled")
 					: agent?.authentication.state === "unauthorized" ? t("agentSwitch.notSignedIn")
 					: !terminal && chatUnavailable?.has(id) ? t("agentSwitch.chatUnavailable")
 					: undefined;
-				return { id: id as string, label, unavailable };
+				return { id, label, unavailable };
 			});
 		const ordered = [...listed.filter((agent) => !agent.unavailable), ...listed.filter((agent) => agent.unavailable)];
 		return ordered.some((agent) => agent.id === currentHarness)
 			? ordered
 			: [{ id: currentHarness, label: agentLabel(currentHarness) }, ...ordered];
-	}, [chatTargets, chatUnavailable, choices, currentHarness, readiness, t, terminal]);
+	}, [chatTargets, chatUnavailable, choices, currentHarness, pending?.harness, readiness, t, terminal]);
 	// Only agents that can be used are on the rail: one that is not installed, not signed in or has
 	// no chat here is left out rather than dimmed. The running agent and a pending one stay, so the
 	// rail never loses its selection: a pending agent that stops being usable (its readiness arrives
@@ -543,7 +546,7 @@ export function AgentModelPicker({
 		const chosen = agent.id === currentHarness ? currentSource.modelId : pending?.harness === agent.id ? pending.model : undefined;
 		const models = agent.id === "claude-code" ? claudeOrder(mergeSameNamedModels(listed, chosen)) : listed;
 		return models.filter((model) => model.id).map((model) => ({
-			id: `${agent.id} ${model.id}`, label: `${model.label} ${agentLabel(agent.id)}`, harness: agent.id, model,
+			id: `${agent.id} ${model.id}`, label: `${model.label} ${agent.label}`, harness: agent.id, model,
 		}));
 	});
 	// An agent left off the rail is still found by name, after the models, and leads to its setup.
@@ -614,10 +617,10 @@ export function AgentModelPicker({
 	const waiting = loading && !pending && source.efforts.length === 0 && source.fast === undefined && source.thinking === undefined;
 	const modelsLoadingRow = open && settable && !waiting && !modelsProblem && !hasModels
 		&& ((!pending && loadingModels) || shownCatalogQuery.isPending || isRefreshingCatalog(shownCatalog));
-	// Two or more accounts for this agent: the bottom row gets the account switcher.
-	const showAccount = Boolean(agentSwitch.account && !pending && agentSwitch.account.options.length > 1);
+	// The bottom row names the account in use, even when it is the only one or is no longer listed.
+	const showAccount = Boolean(agentSwitch.account && !pending && (agentSwitch.account.value || agentSwitch.account.options.length > 1));
 	// With two or more accounts the chip's logo carries a dot in the color of the account in use.
-	const chipAccount = showAccount && !terminal ? agentSwitch.account?.options.find((option) => option.id === agentSwitch.account?.value) : undefined;
+	const chipAccount = showAccount && !terminal && (agentSwitch.account?.options.length ?? 0) > 1 ? agentSwitch.account?.options.find((option) => option.id === agentSwitch.account?.value) : undefined;
 	// A setting changed in the menu is a choice too, so closing after it is not an abandon.
 	// It is not a model change.
 	const withPick = (toggle: ((next: boolean) => void) | undefined) => toggle && ((next: boolean) => {
@@ -716,9 +719,9 @@ export function AgentModelPicker({
 	// Fast mode and auto-compact share one row. Fast mode shows only where the model offers it; auto-compact is always there, shown off and disabled where the agent lacks it.
 	const showToggles = settable && !waiting && (!modelsProblem || source.fast !== undefined || source.thinking !== undefined);
 	const notOffered = t("agentSwitch.notOffered");
-	// The account sits at the start of the bottom row, after fast mode; one account has nothing to switch to.
+	// The account sits at the start of the bottom row, after fast mode.
 	const accountSwitch = showAccount && !terminal && agentSwitch.account
-		? <AccountSwitcher provider={shownHarness} account={{ ...agentSwitch.account, onPick: pickAccount }} />
+		? <AccountSwitcher provider={shownHarness} account={{ ...agentSwitch.account, onPick: pickAccount }} onAdd={() => { management.requestAgentSetup(shownHarness); setOpen(false); }} />
 		: null;
 	const settingsGroups = [
 		// As much room under the effort row as over it, so its hover shade sits evenly between the lines.
@@ -886,7 +889,7 @@ export function AgentModelPicker({
 									index > 0 && "-mx-(--space-1) mt-1.5 border-t border-border/60 px-[calc(var(--space-1)+0.5rem)] pt-2.5",
 								)}>
 									<ProviderMark provider={row.harness} className="size-3" />
-									{agentLabel(row.harness)}
+									{agents.find((agent) => agent.id === row.harness)?.label}
 								</OptionMenuLabel>
 							) : null}
 							<SearchRow
@@ -1098,32 +1101,33 @@ function AgentRail({ agents, selected, blockedReason, onPick, onSetup, onManage 
 }
 
 /** The account the next message runs on, as its chip in the menu's bottom row; the others open beside it. */
-function AccountSwitcher({ account, provider }: { account: AccountChoice; provider: string }) {
+function AccountSwitcher({ account, provider, onAdd }: { account: AccountChoice; provider: string; onAdd: () => void }) {
 	const { t } = useTranslation();
 	const chosen = account.options.find((option) => option.id === account.value);
 	// The label already reads "Name · email" when the account has both, so the email is added only where it is missing.
 	const extraEmail = (option: AccountChoice["options"][number]) => (option.email && !option.label.includes(option.email) ? option.email : undefined);
 	const chosenEmail = chosen ? extraEmail(chosen) : undefined;
+	const chosenLabel = chosen?.label ?? (account.value ? t("quickDetails.accountUnavailable") : undefined);
 	return (
 		<OptionMenuSub closeOnSelect>
 			<OptionMenuSubTrigger
-				disabled={account.disabled}
-				aria-label={chosen ? `${t("settings.agentAccounts.sessionAccount")}: ${chosen.label}` : t("settings.agentAccounts.sessionAccount")}
-				title={chosenEmail ? `${chosen?.label} · ${chosenEmail}` : chosen?.label}
-				className={cn("h-7 w-auto shrink-0 justify-start gap-0.5 py-0 pr-1 pl-0.5", account.disabled && "opacity-50")}
+				aria-label={chosenLabel ? `${t("settings.agentAccounts.sessionAccount")}: ${chosenLabel}` : t("settings.agentAccounts.sessionAccount")}
+				title={chosenEmail ? `${chosenLabel} · ${chosenEmail}` : chosenLabel}
+				className="h-7 w-auto shrink-0 justify-start gap-0.5 py-0 pr-1 pl-0.5"
 			>
 				{/* Letters only: the row also holds fast mode and auto-compact. The name is in the tooltip and the side menu. */}
-				{chosen ? <AccountChip compact provider={provider} name={chosen.name} email={chosen.email} color={chosen.color} letters={chosen.letters} label={chosen.label} /> : null}
+				{chosen ? <AccountChip compact provider={provider} name={chosen.name} email={chosen.email} color={chosen.color} letters={chosen.letters} label={chosen.label} />
+					: <ProviderMark provider={provider} className="size-icon-sm" />}
 				<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 			</OptionMenuSubTrigger>
-			<OptionMenuSubContent scrollable className={SUB_CLASS}>
-				<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
+			<OptionMenuSubContent scrollable className={cn(SUB_CLASS, "flex flex-col")}>
+				<div className="model-menu-scroll min-h-0 overflow-y-auto overscroll-contain">
 					{account.options.map((option) => (
 						<OptionMenuItem
 							key={option.id}
 							active={option.id === account.value}
 							radio
-							disabled={option.disabled}
+							disabled={option.disabled || (account.disabled && option.id !== account.value)}
 							// Typeahead matches the account's name, not the badge letters before it.
 							textValue={option.label}
 							onSelect={() => { if (option.id !== account.value) account.onPick(option.id); }}
@@ -1134,6 +1138,8 @@ function AccountSwitcher({ account, provider }: { account: AccountChoice; provid
 						</OptionMenuItem>
 					))}
 				</div>
+				{account.options.length > 0 ? <div role="separator" className="-mx-(--space-1) my-1 shrink-0 border-t border-border" /> : null}
+				<OptionMenuItem onSelect={onAdd} className="shrink-0"><span className="text-xs">{t("settings.codexAccounts.add")}</span></OptionMenuItem>
 			</OptionMenuSubContent>
 		</OptionMenuSub>
 	);

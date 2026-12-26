@@ -31,6 +31,7 @@ import {
   type BrowserProfileViewState,
 } from "../shared/browser-profiles";
 import { attachAppShortcuts } from "./app-shortcuts";
+import { ExpectedIpcError } from "./main-error-capture";
 import {
   agentCommandStarted,
   navigationCommitted,
@@ -746,9 +747,21 @@ export function createBrowserViewHost(
       });
     });
     let loadedByAgent = false;
+    const canOpenSessionLink = () =>
+      isCurrentEntry() &&
+      !session.profileReplacing &&
+      session.visible &&
+      session.activeTabId === entry.tabId &&
+      !agentActiveHere();
     const openSessionLink = async (url: string): Promise<void> => {
-      if (!session.visible || session.activeTabId !== entry.tabId || agentActiveHere()) return;
-      if (loadedByAgent && !(await view.webContents.executeJavaScript("navigator.userActivation.hasBeenActive").catch(() => false))) return;
+      if (!canOpenSessionLink()) return;
+      if (loadedByAgent) {
+        const documentGeneration = entry.documentGeneration;
+        const activated = await view.webContents
+          .executeJavaScript("navigator.userActivation.hasBeenActive")
+          .catch(() => false);
+        if (!activated || !canOpenSessionLink() || entry.documentGeneration !== documentGeneration) return;
+      }
       options.openSessionLink?.(url);
     };
     let lastUserInputAt = -Infinity;
@@ -2930,6 +2943,7 @@ export function createBrowserViewHost(
     } catch (err) {
       clearPending();
       syncTabsIfCurrent();
+      if (!entry.view.webContents) throw new ExpectedIpcError("The browser tab closed while it was loading.", { cause: err });
       if ((err as { errorCode?: number })?.errorCode === -3)
         return announce(readNavState(entry));
       entry.view.setVisible?.(false);

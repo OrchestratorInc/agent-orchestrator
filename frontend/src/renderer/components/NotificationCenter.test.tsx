@@ -1648,7 +1648,7 @@ it.each([false, true])("shows a cloud on the row of a Cloud-started session only
 	useUiStore.setState({ developerMode: revamp, notificationsRevamp: revamp });
 	const message = (id: string, sessionId: string, title: string) => ({ ...allNotifications[0], id, sessionId, target: { kind: "session", sessionId }, title, type: "orchestrator_message" }) as NotificationDTO;
 	const page = notificationQueryResult("all");
-	page.data.pages[0]!.notifications = [message("cloud", "sess-1", "A Cloud agent started Checkout"), message("told", "sess-2", "Acme needs your input")];
+	page.data.pages[0]!.notifications = [message("cloud", "sess-1", "Nightly triage started Checkout from Cloud"), message("told", "sess-2", "Acme needs your input")];
 	notificationQueryMock.mockReturnValue(page);
 	workspaceQueryMock.mockReturnValue({ ...workspaceQueryMock(), data: [{ id: "proj-1", name: "acme/app", sessions: [
 		{ id: "sess-1", isTerminated: true, status: "terminated", title: "Checkout", cloudOrigin: { sessionId: "c1", name: "n", projectName: "acme", walled: true } },
@@ -1657,7 +1657,7 @@ it.each([false, true])("shows a cloud on the row of a Cloud-started session only
 	renderNotificationCenter();
 	await clickOpen();
 
-	const cloud = rowOf("A Cloud agent started Checkout").querySelector(".icon-cloud-filled");
+	const cloud = rowOf("Nightly triage started Checkout from Cloud").querySelector(".icon-cloud-filled");
 	expect(cloud).toHaveAttribute("aria-hidden", "true");
 	expect(cloud?.parentElement).toHaveClass("text-muted-foreground");
 	expect(rowOf("Acme needs your input").querySelector(".icon-cloud-filled")).toBeNull();

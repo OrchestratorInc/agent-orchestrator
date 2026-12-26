@@ -492,6 +492,22 @@ describe("Cloud project settings", () => {
 		expect(mocks.identity).toHaveBeenCalledTimes(1);
 	});
 
+	it("edits an orchestrator's objective rules by what its own organization offers, not the active one's", async () => {
+		const offering = (features: string[]) => ({ providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "contract", kind: "b2b", features });
+		mocks.me.mockResolvedValue({
+			activeOrganizationId: "active",
+			organizations: [
+				{ id: "active", name: "Active", role: "owner", offering: offering([]) },
+				{ id: "org", name: "Project's", role: "owner", offering: offering(["orchestrator.objectives"]) },
+			],
+		});
+		project.identity = { name: "Nova", color: "blue", objective: "Keep CI green.", objectiveRules: "- Fix flaky tests" } as CloudCpProject["identity"];
+		mocks.workspaces = [{ id: "project", cloudOrgId: "org" }];
+		mount("general", vi.fn(), true);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit objective" }));
+		expect(await screen.findByRole("textbox", { name: "How it works toward it" })).toHaveValue("- Fix flaky tests");
+	});
+
 	it("gives a V2 orchestrator's pull request settings their own page", async () => {
 		mount("pullRequests", vi.fn(), true);
 		await userEvent.click(await screen.findByRole("switch", { name: "Workers request a built-in review" }));

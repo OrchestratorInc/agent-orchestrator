@@ -35,6 +35,9 @@ type OrchestratorFollowUp struct {
 	// PRSeen is what a PR watch last saw of its PR, as the watcher stores it. Outcome is what happened when it matched.
 	PRSeen  string
 	Outcome string
+	// CreatedTurnID is the orchestrator chat turn that set it up; FiredTurnID the turn its last firing was delivered into.
+	CreatedTurnID string
+	FiredTurnID   string
 }
 
 // FollowUpTargetKind is who a follow-up is about.

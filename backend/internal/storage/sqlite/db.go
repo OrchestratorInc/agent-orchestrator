@@ -190,6 +190,10 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 			return nil, err
 		}
 	}
+	if err := copyBeforeArtifactVersionsMove(context.Background(), writeDB, dataDir); err != nil {
+		_ = writeDB.Close()
+		return nil, err
+	}
 	if err := migrate(writeDB); err != nil {
 		_ = writeDB.Close()
 		return nil, err
@@ -2795,9 +2799,6 @@ WHERE type = 'table' AND name = 'sessions'`,
 	}
 	if !strings.Contains(schema, "'freebuff'") {
 		return errors.Errorf("schema repair: sessions harness constraint is missing Freebuff")
-	}
-	if !strings.Contains(schema, "'jcode'") {
-		return errors.Errorf("schema repair: sessions harness constraint is missing jcode")
 	}
 	if !strings.Contains(schema, "'jcode'") {
 		return errors.Errorf("schema repair: sessions harness constraint is missing jcode")

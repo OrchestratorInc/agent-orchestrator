@@ -136,6 +136,7 @@ type APIDeps struct {
 	PaneTerminals controllers.PaneTerminalService
 	// Devices serves simulators and emulators to sessions; nil answers 501.
 	Devices                  controllers.DeviceService
+	Storage                  controllers.StorageService
 	PreviewServer            controllers.ManagedPreviewServer
 	SessionCapabilities      controllers.SessionCapabilityValidator
 	ShellPreviewCapabilities controllers.ShellPreviewCapabilityValidator
@@ -256,6 +257,7 @@ type API struct {
 	settings      *controllers.SettingsController
 	dev           *controllers.DevController
 	devices       *controllers.DevicesController
+	storage       *controllers.StorageController
 	browser       *controllers.BrowserController
 	panes         *controllers.PanesController
 	cloudSuggest  *controllers.CloudSuggestionsController
@@ -344,6 +346,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		dev:           &controllers.DevController{Import: deps.DevImport},
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},
 		devices:       &controllers.DevicesController{Svc: deps.Devices, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
+		storage:       &controllers.StorageController{Svc: deps.Storage},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		cloudSuggest:  &controllers.CloudSuggestionsController{Svc: deps.CloudSuggestions, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
@@ -471,6 +474,7 @@ func (a *API) Register(root chi.Router) {
 				connectorTest := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				browserCommand := middleware.Timeout(max(timeout, browserCommandBudget))(next)
 				deviceCommand := middleware.Timeout(max(timeout, deviceCommandBudget))(next)
+				storageDelete := middleware.Timeout(max(timeout, controllers.StorageDeleteBudget))(next)
 				codexPlugin := middleware.Timeout(max(timeout, codexplugins.RequestBudget))(next)
 				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 					// A clone downloads the whole repository inside the request,
@@ -546,6 +550,10 @@ func (a *API) Register(root chi.Router) {
 						upload.ServeHTTP(w, req)
 						return
 					}
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/storage/delete" {
+						storageDelete.ServeHTTP(w, req)
+						return
+					}
 					// Installing a large build, launching through a cold driver, or
 					// shutting a device down outlasts one REST request; cutting the
 					// request off would kill an install halfway.
@@ -611,6 +619,7 @@ func (a *API) Register(root chi.Router) {
 			a.dev.Register(r)
 			a.browser.Register(r)
 			a.devices.Register(r)
+			a.storage.Register(r)
 			a.panes.Register(r)
 			a.cloudSuggest.Register(r)
 			a.system.Register(r)

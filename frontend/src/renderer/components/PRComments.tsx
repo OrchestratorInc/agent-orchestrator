@@ -10,7 +10,6 @@ import { formatTimeCompact } from "../lib/format-time";
 import { getGitHubStatus } from "../lib/github-daemon";
 import { clientForSessionHost } from "../lib/host-clients";
 import { prCheckedOut, prDetailsStatus, prDetailsStatusMessage, prThreadDiffUrl } from "../lib/pr-display";
-import { usePRViewEnabled } from "../lib/pr-view";
 import { cn } from "../lib/utils";
 import { sanitizeWorkerMessagePart } from "../lib/worker-message";
 import type { WorkspaceSession } from "../types/workspace";
@@ -357,7 +356,6 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const { t } = useTranslation();
 	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported });
 	// Only the PR view's review draws threads on their lines; without it View in diff opens the file at the line.
-	const prView = usePRViewEnabled();
 	const [replying, setReplying] = useState<string | null>(null);
 	// Threads resolved from here, shown as resolved at once rather than after the next summary.
 	const [resolvedHere, setResolvedHere] = useState<ReadonlySet<string>>(() => new Set());
@@ -472,7 +470,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const viewInDiff = (thread: Thread, url?: string) => {
 		if (url && !prCheckedOut(pr, session.branchState)) window.open(prThreadDiffUrl(url), "_blank", "noopener,noreferrer");
 		// Only at the PR's own head can the session's diff draw the thread on its line.
-		else onViewInDiff?.({ path: thread.path ?? "", line: thread.line ?? undefined, threadId: prView && pr.provider === "github" && pr.headSha === session.branchState?.head && thread.line ? thread.id : undefined });
+		else onViewInDiff?.({ path: thread.path ?? "", line: thread.line ?? undefined, threadId: pr.provider === "github" && pr.headSha === session.branchState?.head && thread.line ? thread.id : undefined });
 	};
 	const linkActions = (url?: string): MenuAction[] => url ? [
 		"separator",

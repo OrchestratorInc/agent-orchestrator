@@ -25,7 +25,8 @@ export const REFERENCE_DRAG_TYPE = "application/x-ao-reference";
 export type DraggedReference =
 	| { kind: "session"; href: string; title: string; provider: string }
 	| { kind: "link"; href: string }
-	| { kind: "artifact"; row: ArtifactRow };
+	| { kind: "artifact"; row: ArtifactRow }
+	| { kind: "bot"; projectId: string; hostId?: string };
 
 /** How far past the sidebar's edge a row has to go before it leaves the list. */
 const LIFT_DISTANCE_PX = 14;
@@ -48,6 +49,7 @@ function highlight(target: ComposerDropTarget | undefined, reference?: DraggedRe
 
 /** The link a reference is, for a drop outside a chat (a text field, another app). */
 function referenceHref(reference: DraggedReference): string | undefined {
+	if (reference.kind === "bot") return undefined;
 	if (reference.kind !== "artifact") return reference.href;
 	const { projectId, sessionId, path } = reference.row;
 	return projectId ? artifactLink(projectId, sessionId, path) : undefined;
@@ -220,6 +222,18 @@ export function liftSidebarSession(event: ReactPointerEvent<HTMLElement>, sessio
 	liftReferenceFromColumn(event, sessionReference(session.workspaceId, session), {
 		column: event.currentTarget.closest('[data-sidebar="sidebar"]'),
 		// The list's reorder stops, and the row's preview card stays away until the row is let go.
+		onLift: () => {
+			cancelPointerReorder();
+			setSessionPreviewDragSuppressed(true);
+		},
+		onEnd: () => setSessionPreviewDragSuppressed(false),
+	});
+}
+
+/** A sidebar orchestrator row, pulled out past the sidebar's side onto a chat as its `@` chip. */
+export function liftSidebarBot(event: ReactPointerEvent<HTMLElement>, bot: { projectId: string; hostId?: string }): void {
+	liftReferenceFromColumn(event, { kind: "bot", ...bot }, {
+		column: event.currentTarget.closest('[data-sidebar="sidebar"]'),
 		onLift: () => {
 			cancelPointerReorder();
 			setSessionPreviewDragSuppressed(true);

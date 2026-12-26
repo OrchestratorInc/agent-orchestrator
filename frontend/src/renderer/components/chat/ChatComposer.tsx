@@ -176,7 +176,7 @@ import {
 	type DraftClearResult,
 } from "../../lib/chat-drafts";
 import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
-import { CanvasCommentTile, ComposerArtifactTile, ComposerAttachmentTile, ComposerPendingTile, ComposerTileRemove } from "./ComposerAttachmentTile";
+import { CanvasCommentTile, ComposerArtifactTile, ComposerAttachmentTile, ComposerPendingTile, ComposerFileReader, type ComposerFileSource, ComposerTileRemove } from "./ComposerAttachmentTile";
 import { MediaGalleryProvider } from "../MediaViewer";
 import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
 import { confirmCanvasCommentsSent, holdCanvasComments as holdComments, resolveCanvasComments, sessionCanvasQueryKey, storeCanvas, useComposerCanvas, useHeldCanvasComments, type SessionCanvas } from "../../hooks/useSessionCanvas";
@@ -536,9 +536,11 @@ export const ChatComposer = memo(function ChatComposer({
 	cloudAttachments,
 	nativeImages,
 	onSteer,
+	steerTakesExcerpts = false,
 	showSteerButton,
 	onInterrupt,
 	stopping,
+	quietWork = false,
 	onContinue,
 	canSteer,
 	sendPending,
@@ -727,13 +729,17 @@ export const ChatComposer = memo(function ChatComposer({
 	 * Deliver this text into the turn already running. Absent means the harness
 	 * cannot steer and the choice is never offered.
 	 */
-	onSteer?: (text: string, attachments?: FileAttachmentPayload[], clientMessageId?: string, recoverOnly?: boolean, mentions?: ComposerMention[]) => Promise<ChatSteerOutcome | void>;
+	onSteer?: (text: string, attachments?: FileAttachmentPayload[], clientMessageId?: string, recoverOnly?: boolean, mentions?: ComposerMention[], excerpts?: ChatDraftExcerptReference[]) => Promise<ChatSteerOutcome | void>;
+	/** onSteer delivers chat excerpts (a reply or quote), so a draft holding them steers instead of queueing. */
+	steerTakesExcerpts?: boolean;
 	/** Expose steering as a separate action while a Cloud turn is running. */
 	showSteerButton?: boolean;
 	/** Stop the turn already running when there is no draft to send. */
 	onInterrupt?: () => void;
 	/** Stop already landed; the turn is winding down, so Stop shows progress instead of firing again. */
 	stopping?: boolean;
+	/** The agent works out of sight and takes every message at once: no loader and no queue wording. */
+	quietWork?: boolean;
 	/**
 	 * Pick a stopped turn back up when there is no draft to send: the same button
 	 * that stopped it continues it, like play after pause. Present only while the
@@ -892,7 +898,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const [resetContext, setResetContext] = useState(() => Boolean(draftScope && readChatSessionDraft(draftScope).composer.resetContext));
 	const [trigger, setTrigger] = useState<ComposerTrigger>();
 	/**
-	 * The trigger position the user dismissed with Escape. Held so the menu stays
+	 * The trigger position the user dismissed with Escape or an outside press. Held so the menu stays
 	 * shut for the completion they rejected, while a new `/` or `@` still opens one.
 	 */
 	const [dismissedKey, setDismissedKey] = useState<string | null>(null);
@@ -953,10 +959,6 @@ export const ChatComposer = memo(function ChatComposer({
 	const [draftMentionsBot, setDraftMentionsBot] = useState(() => readSavedMentions().some((mention) => mention.kind === "bot"));
 	const formRef = useRef<HTMLFormElement>(null);
 	const dictationUpgrade = useDictationUpgrade(attachmentScopeKey);
-	// A run that ended with its words kept can be taken back as one step; the count
-	// restarts the window on every run. The words tell whether there is anything to undo.
-	const [dictationUndo, setDictationUndo] = useState(0);
-	const dictationWords = useRef("");
 	const dictation = useDictation({
 		ownerKey: attachmentScopeKey,
 		onSubmit: (event) => {
@@ -971,21 +973,12 @@ export const ChatComposer = memo(function ChatComposer({
 			return true;
 		},
 		onText: (text) => {
-			dictationWords.current = text;
 			editor.current?.dictate(text);
 		},
 		onEnd: (keep) => {
 			editor.current?.endDictation(keep);
-			// A kept run, finished or cut short, inserted its words: one step takes them back.
-			if (keep && dictationWords.current.trim()) setDictationUndo((value) => value + 1);
-			dictationWords.current = "";
 		},
 	});
-	useEffect(() => {
-		if (!dictationUndo) return;
-		const timer = window.setTimeout(() => setDictationUndo(0), 6000);
-		return () => window.clearTimeout(timer);
-	}, [dictationUndo]);
 	const dictating = dictation.phase !== "idle";
 	// Hold mode records only while the mic button is pressed.
 	const hold = useDictationHold(dictation);
@@ -1156,6 +1149,7 @@ export const ChatComposer = memo(function ChatComposer({
 		? readChatSessionDraft(draftScope).composer.excerpts ?? []
 		: [];
  const fileReferences = draftScope ? readChatSessionDraft(draftScope).composer.fileReferences ?? [] : [];
+	const steerableReferences = fileReferences.length === 0 && (chatReferences.length === 0 || steerTakesExcerpts);
  const contextReferences = chatDraftAnnotations({ revision: 0, text: "", attachments: [], excerpts: chatReferences, fileReferences }).map(annotation => annotation.kind === "chat"
   ? annotation.reference
   : { kind: "file" as const, id: annotation.reference.id, text: annotation.reference.path, order: annotation.reference.order, fileReference: annotation.reference });
@@ -1743,6 +1737,21 @@ export const ChatComposer = memo(function ChatComposer({
 	const skillsNote = (skillsLoading || skillsFailed) && trigger?.kind === "skill" && trigger.key !== dismissedKey;
 	const filesNote = filePathsLoading && trigger?.kind === "file" && trigger.key !== dismissedKey;
 	const menuShown = menuOpen || skillsNote || filesNote;
+	const dismissTrigger = useCallback((key: string | null) => {
+		dismissedKeyRef.current = key;
+		setDismissedKey(key);
+	}, []);
+	const shownTriggerKey = menuShown ? trigger?.key : undefined;
+	useEffect(() => {
+		if (shownTriggerKey === undefined) return;
+		const onPointerDown = (event: PointerEvent) => {
+			if (event.target instanceof Node && formRef.current?.contains(event.target)) return;
+			editor.current?.flushPendingSnapshot();
+			dismissTrigger(triggerRef.current?.key ?? shownTriggerKey);
+		};
+		document.addEventListener("pointerdown", onPointerDown, true);
+		return () => document.removeEventListener("pointerdown", onPointerDown, true);
+	}, [dismissTrigger, shownTriggerKey]);
 	const markSlashPick = useTelemetrySurface("slash_menu", Boolean(menuShown && trigger?.kind === "skill"), { choice: true });
 	const markMentionPick = useTelemetrySurface("mention_menu", Boolean(menuShown && trigger?.kind === "file"), { choice: true });
 	useTelemetrySurface("composer");
@@ -1799,8 +1808,8 @@ export const ChatComposer = memo(function ChatComposer({
 			// while they are in memory, else as a file.
 			const preview = file.dataUrl ?? (path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && IMAGE_ATTACHMENT_PATH.test(path)
 				? attachmentURL(assetOrigin, previewSessionId, path) : undefined);
-			// Videos, PDFs and text files preview from the staged copy once the picked file is gone.
-			const mediaUrl = path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && attachmentPreviewKind(path)
+			// A file the app can show previews from the staged copy once the picked file is gone.
+			const mediaUrl = path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && (attachmentPreviewKind(file.name) ?? attachmentPreviewKind(path))
 				? attachmentURL(assetOrigin, previewSessionId, path) : undefined;
 			return { file, path, preview, mediaUrl };
 		}),
@@ -1810,6 +1819,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// or, from another session, by its link, as an artifact link in a message does.
 	const chipSources = useContext(ComposerChipSourcesContext);
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
+	const [openedFile, setOpenedFile] = useState<ComposerFileSource>();
 	const artifactOpener = (row: ArtifactRow): (() => void) | undefined => {
 		if (row.sessionId === artifactSessionId) return () => requestWorkspaceFileOpen(row.sessionId, row.path, row.hostId, "artifact");
 		const open = chipSources.openSession;
@@ -1878,10 +1888,10 @@ export const ChatComposer = memo(function ChatComposer({
 			!durableDelivery &&
 			!fileAttachments.preparing;
 	const sendActionEnabled = canSend || canRecoverDelivery;
-	const sendActionLoading = !sendActionEnabled && !starting && (submitting || steerPending || savingQueuedEditPending || sendPending);
+	const sendActionLoading = !quietWork && !sendActionEnabled && !starting && (submitting || steerPending || savingQueuedEditPending || sendPending);
 	// A plain send while a turn runs is queued, so the button says so instead of
 	// looking identical to an immediate send.
-	const queuesDraft = Boolean(willQueue && !savingQueuedEdit && !queuedEditRecovery);
+	const queuesDraft = Boolean(willQueue && !quietWork && !savingQueuedEdit && !queuedEditRecovery);
 	// A send of this box is still on its way. The box clears before the surface
 	// hears of the send (its echo and pending state arrive a task later), and the
 	// turn it starts reaches the snapshot later still, so this is what says a next
@@ -1893,10 +1903,10 @@ export const ChatComposer = memo(function ChatComposer({
 	// turn; the send button only shows it while the modifier is held. When Enter
 	// inserts newlines, Cmd/Ctrl+Enter is the send key, so the modifier delivers
 	// through the ordinary send/queue path instead of steering.
-	// Steering has no excerpt payload, so attached excerpts would be cleared with
-	// the accepted draft without reaching the agent. Queue those drafts instead.
+	// A steer carries chat excerpts only where onSteer delivers them, and file
+	// annotations never; a draft with what it cannot carry queues instead.
 	const canSteerDraft =
-		Boolean(canSteer && onSteer) && !resetContext && !savingQueuedEdit && contextReferences.length === 0 && !draftMentionsBot;
+		Boolean(canSteer && onSteer) && !resetContext && !savingQueuedEdit && steerableReferences && !draftMentionsBot;
 	const sendsDirectly = useContext(SendsDirectly);
 	const defaultSteers = (sendsDirectly || chatFollowUpMode === "steer") && canSteerDraft;
 	// A chat that sends directly has no other way to send: the modifier does not turn a steer into a queue.
@@ -1940,7 +1950,7 @@ export const ChatComposer = memo(function ChatComposer({
 			? "save edit"
 			: showsSteer
 				? "steer"
-				: willQueue
+				: willQueue && !quietWork
 					? "queue"
 					: "send";
 	const alternateHint = !sendsDirectly && !menuOpen && !savingQueuedEdit && canSteerDraft && enterSends
@@ -2793,8 +2803,6 @@ export const ChatComposer = memo(function ChatComposer({
 		// Changing Lexical's editability can publish the optimistic visual clear.
 		setDraftMentionsBot(mentionsBot);
 		if (optimisticSend && !snapshot.text && !textRef.current) return;
-		// The undo notice belongs to the completed run only while it is the latest change.
-		setDictationUndo(0);
 		// Editing a recalled message makes it the draft; until then the saved draft stands.
 		if (historyBrowse.current && snapshot.text !== historyBrowse.current.shown) historyBrowse.current = null;
 		const previousText = textRef.current;
@@ -2836,7 +2844,7 @@ export const ChatComposer = memo(function ChatComposer({
 			previousTrigger.current = next;
 			setTrigger(next);
 		}
-		if (dismissedKeyRef.current && next?.key !== dismissedKeyRef.current) {
+		if (dismissedKeyRef.current && next?.key !== dismissedKeyRef.current && (next || snapshot.text !== previousText)) {
 			dismissedKeyRef.current = null;
 			setDismissedKey(null);
 		}
@@ -3341,7 +3349,7 @@ export const ChatComposer = memo(function ChatComposer({
 			const all = [...native, ...heldPayloads];
 			return all.length > 0 ? all : undefined;
 		};
-		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && contextReferences.length === 0 && !handledCommand &&
+		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && steerableReferences && !handledCommand &&
 			!sendMentions?.some((mention) => mention.kind === "bot"));
 		// The bytes are still here: leave them for the sent message's tiles, which would
 		// otherwise draw empty until they read each file back from the daemon.
@@ -3580,7 +3588,9 @@ export const ChatComposer = memo(function ChatComposer({
 				const steerAttachments = prepared.recovered || nativePayloads.length === 0 ? undefined : nativePayloads;
 				// The chips go as tokens, each person or team once.
 				const sentMentions = delivery.mentions?.length ? uniqueMentions(delivery.mentions) : undefined;
-				const outcome = sentMentions
+				const outcome = delivery.excerpts?.length
+					? await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered, sentMentions, delivery.excerpts)
+					: sentMentions
 					? await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered, sentMentions)
 					: await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered);
 				if (outcome?.status === "accepted" && outcome.pending) {
@@ -3829,8 +3839,7 @@ export const ChatComposer = memo(function ChatComposer({
 			if (event.key === "Escape") {
 				event.preventDefault();
 				event.stopPropagation();
-				dismissedKeyRef.current = liveTrigger?.key ?? null;
-				setDismissedKey(dismissedKeyRef.current);
+				dismissTrigger(liveTrigger?.key ?? null);
 				return;
 			}
 		}
@@ -3838,8 +3847,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (event.key === "Escape" && liveTrigger && (((skillsLoading || skillsFailed) && liveTrigger.kind === "skill") || (filePathsLoading && liveTrigger.kind === "file")) && liveTrigger.key !== dismissedKeyRef.current) {
 			event.preventDefault();
 			event.stopPropagation();
-			dismissedKeyRef.current = liveTrigger.key;
-			setDismissedKey(dismissedKeyRef.current);
+			dismissTrigger(liveTrigger.key);
 			return;
 		}
 
@@ -4072,7 +4080,13 @@ export const ChatComposer = memo(function ChatComposer({
 		if (editorDisabled || approval) return false;
 		if (reference.kind === "artifact") return Boolean(artifactPicker) && acceptsFiles();
 		if (reference.kind === "session") return !artifactSessionId || parseSessionLink(reference.href)?.sessionId !== artifactSessionId;
+		if (reference.kind === "bot") return droppedBot(reference) !== undefined;
 		return true;
+	}
+
+	// Only a bot the `@` menu offers here, so a bot's own row is not dropped into its chat.
+	function droppedBot(reference: Extract<DraggedReference, { kind: "bot" }>): ComposerBot | undefined {
+		return offeredBots?.find((bot) => bot.id === reference.projectId && bot.hostId === reference.hostId);
 	}
 
 	function addReference(reference: DraggedReference): void {
@@ -4090,7 +4104,12 @@ export const ChatComposer = memo(function ChatComposer({
 			setDroppedArtifacts((rows) => [...rows, reference.row]);
 			return;
 		}
-		editor.current?.insertChip(reference.kind === "session" ? withListedSession(reference) : reference);
+		if (reference.kind === "bot") {
+			const bot = droppedBot(reference);
+			if (bot) editor.current?.insertChip({ kind: "bot", ...bot });
+		} else {
+			editor.current?.insertChip(reference.kind === "session" ? withListedSession(reference) : reference);
+		}
 		editor.current?.focus();
 	}
 
@@ -4263,6 +4282,7 @@ export const ChatComposer = memo(function ChatComposer({
 					{notice}
 				</div>
 				{form}
+				{openedFile ? <ComposerFileReader source={openedFile} onClose={() => setOpenedFile(undefined)} /> : null}
 			</div>
 		);
 
@@ -4459,6 +4479,7 @@ export const ChatComposer = memo(function ChatComposer({
 											removeDisabled={removeDisabled}
 											removeBusy={removeBusy}
 											onRemove={onRemove}
+											onOpenFile={setOpenedFile}
 										/>
 									);
 								})}
@@ -4486,9 +4507,11 @@ export const ChatComposer = memo(function ChatComposer({
 											key={file.id}
 											name={file.name}
 											mimeType={file.mimeType}
+											file={file.file}
 											statusLabel={statusLabel}
 											cancelLabel={cancelLabel}
 											onCancel={onCancel}
+											onOpenFile={setOpenedFile}
 										/>
 									);
 								})}
@@ -4575,7 +4598,7 @@ export const ChatComposer = memo(function ChatComposer({
 					placeholder={
 						disabledPlaceholder ?? (disabled
 							? "The controller is not connected"
-							: nextMessageQueues && !(sendsDirectly && canSteerDraft)
+							: nextMessageQueues && !(quietWork && !queuePlaceholder) && !(sendsDirectly && canSteerDraft)
 								? runningPlaceholder
 								: emptyPlaceholder ?? DEFAULT_CHAT_PLACEHOLDER)
 					}
@@ -4620,22 +4643,6 @@ export const ChatComposer = memo(function ChatComposer({
 					<p role="status" className="px-1.5 text-xs leading-snug text-warning">
 						{dictation.error}
 					</p>
-				) : null}
-				{dictationUndo ? (
-					<div role="status" className="flex items-center gap-2 px-1.5 text-xs leading-snug text-muted-foreground">
-						<span>{t("chat.dictation.added")}</span>
-						<Button
-							type="button"
-							variant="secondary"
-							size="sm"
-							onClick={() => {
-								setDictationUndo(0);
-								editor.current?.undo();
-							}}
-						>
-							{t("chat.dictation.undo")}
-						</Button>
-					</div>
 				) : null}
 				{steerRefusal ?? steerOutcomeNotice ? (
 					<p role="status" className="px-1.5 text-xs leading-snug text-warning">
@@ -4818,7 +4825,6 @@ export const ChatComposer = memo(function ChatComposer({
 															event.currentTarget.setPointerCapture(event.pointerId);
 															holdStartedHere.current = hold.press();
 															if (!holdStartedHere.current) return;
-															setDictationUndo(0);
 															editor.current?.focus();
 															void dictationUpgrade.requestStart(dictation.toggle);
 														}
@@ -4837,7 +4843,6 @@ export const ChatComposer = memo(function ChatComposer({
 													return;
 												}
 												hold.reset();
-												setDictationUndo(0);
 												editor.current?.focus();
 												if (dictating) dictation.toggle();
 												else void dictationUpgrade.requestStart(dictation.toggle);
@@ -4891,7 +4896,7 @@ export const ChatComposer = memo(function ChatComposer({
 										variant="primary"
 										size="icon-sm"
 										shape="pill"
-										loading={canStopTurn ? stopping : canContinueTurn ? continuing : sendActionLoading}
+										loading={canStopTurn ? stopping && !quietWork : canContinueTurn ? continuing : sendActionLoading}
 										disabled={!canStopTurn && !canContinueTurn && !sendActionEnabled}
 										onClick={canStopTurn ? onInterrupt : canContinueTurn ? continueTurn : undefined}
 										aria-label={canStopTurn ? (stopping ? "Stopping turn" : "Stop turn") : canContinueTurn ? "Continue turn" : sendActionLabel}

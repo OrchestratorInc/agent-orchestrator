@@ -223,7 +223,7 @@ export function CloudSkillsPage({ onBack }: { onBack: () => void }) {
 						{add.kind === "adding" ? (
 							<p role="status" className="-mt-1 pb-3 text-control text-settings-muted">{add.folder ? t("settings.cloudSkills.adding", { folder: add.folder }) : t("settings.cloudSkills.packing")}</p>
 						) : add.kind === "error" ? (
-							<p role="alert" className="-mt-1 pb-3 text-control text-error" data-cloud-skills-add-error="">{add.message}</p>
+							<p role="alert" className="-mt-1 pb-3 text-control text-error wrap-anywhere" data-cloud-skills-add-error="">{add.message}</p>
 						) : null}
 					</>
 				}
@@ -263,7 +263,7 @@ export function CloudSkillsPage({ onBack }: { onBack: () => void }) {
 			{skipped.length > 0 ? (
 				<SettingsSection title={t("settings.cloudSkills.skipped")} description={t("settings.cloudSkills.skippedDescription")} sectionId="cloudSkillsSkipped" grouped>
 					{skipped.map((skip) => (
-						<SettingsRow key={skip.folder} label={skip.folder} description={skipReason(t, skip)} data-cloud-skill-skipped={skip.folder} />
+						<SettingsRow key={skip.folder} className="wrap-anywhere" label={skip.folder} description={skipReason(t, skip)} data-cloud-skill-skipped={skip.folder} />
 					))}
 				</SettingsSection>
 			) : null}

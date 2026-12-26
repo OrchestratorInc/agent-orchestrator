@@ -14,7 +14,7 @@ import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { sideMainSettings } from "./sideConversation";
 import { useAttachSelectionToSide } from "./sideChatSelection";
-import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
+import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 /**
  * The central surface for a chat-mode session.
  *
@@ -25,14 +25,15 @@ import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats
  */
 
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
-import { daemonTurnIds } from "./background-turns";
+import { daemonTurnIds, isHumanSteer } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
-import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { relayToRemoteBots, remoteRelay, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
@@ -63,6 +64,7 @@ import { subscribeSessionSearchReveal, takeSessionSearchReveal, type SessionSear
 import { sessionUiKey } from "../../lib/hosts";
 import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { readChatLastModel, rememberChatLastModel } from "../../lib/chat-last-model";
+import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { clientForSessionHost } from "../../lib/host-clients";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
@@ -80,12 +82,14 @@ import { ComposerErrorNotice, PendingModelSwitchNotice, hasPendingEffortDiff, sw
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
+import { HostReconnectingEmpty } from "../HostOfflineStatus";
 import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
 import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
 import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
 import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
+import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
 import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest } from "./ChatWorkspace";
@@ -97,12 +101,24 @@ import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
 import { useComposerReferences } from "./useComposerReferences";
 import { useComposerBots } from "./useComposerBots";
+import type { SubagentTabsHost } from "./SubagentPanel";
 import { withoutRemoteControlNotices } from "../../lib/remote-control-notice";
 
 export interface ConversationWorkState {
 	controllerBusy: boolean;
 	hasRunningTurn: boolean;
 	queuedTurnCount: number;
+}
+
+function wireExcerpts(excerpts: readonly ChatDraftExcerptReference[] | undefined) {
+	return excerpts?.map((excerpt) => ({
+		id: excerpt.id, order: excerpt.order, snapshot: excerpt.snapshot,
+		conversationId: excerpt.conversationId,
+		messageId: excerpt.messageId,
+		revision: excerpt.revision,
+		text: excerpt.text,
+		comment: excerpt.comment,
+	}));
 }
 
 /**
@@ -115,10 +131,12 @@ const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit be
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
 	sideChatsHosted = true,
+	onSideChatTabsChange,
 	onSideChatsChange,
 	connectorsContainer,
 	subagentContainer,
 	onRevealSubagents,
+	subagentTabs,
 	session,
 	hostId,
 	assetBaseUrl,
@@ -204,11 +222,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	/** False where the chat is drawn with no Side chat tab to open, so /btw asks for the session's own page. */
 	sideChatsHosted?: boolean;
 	/** Whether this session has any side chat, and whether one is being created, once its list has loaded. */
+	onSideChatTabsChange?: (tabs: SideChatTabs) => void;
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
 	subagentContainer?: HTMLDivElement | null;
 	/** Brings the Subagents tab up the way the host switches any inspector tab, resizing it on the way. */
 	onRevealSubagents?: () => void;
+	/** Set where each subagent opens in a tab of its own (an orchestrator's page). */
+	subagentTabs?: SubagentTabsHost;
 	session: WorkspaceSession;
 	/** Owning daemon for a remote session; omitted for the local daemon. */
 	hostId?: string;
@@ -278,6 +299,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const uiSessionId = sessionUiKey(session.id, hostId);
 	// The host is connecting or unreachable: the chat is its last saved copy, to read only.
 	const hostUnreachable = Boolean(hostId) && !daemonReady;
+	// Still connected but not answering its checks: a failed read waits out the grace calmly.
+	const hostMissedCheck = useSyncExternalStore(subscribeSavedRemoteHosts, () => Boolean(hostId) && savedRemoteHosts().some((host) => host.hostId === hostId && host.missedCheck === true));
 	const restoreRunning = useSessionRestoreInFlight(session, hostId);
 	const restoreInFlight = restoreRunning && !sessionIsActive(session);
 	const {
@@ -336,12 +359,15 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		acknowledgeAcceptedTurn,
 		acknowledgeLocalEcho,
 		localEchos = [],
+		pendingAcceptedRequestId,
 		pendingAcceptedTurnId,
 	} = commands;
 	const conversationWorkKnown = Boolean(snapshot);
 	const [sideWork, setSideWork] = useState(false);
 	const acceptedLocalTurnObserved = Boolean(
-		pendingAcceptedTurnId && snapshot?.turns.some((turn) => turn.id === pendingAcceptedTurnId),
+		pendingAcceptedTurnId && (snapshot?.turns.some((turn) => turn.id === pendingAcceptedTurnId) ||
+			// A message that joined the running turn has no turn of its own.
+			(pendingAcceptedRequestId && snapshot?.items.some((item) => isHumanSteer(item) && item.detail?.clientMessageId === pendingAcceptedRequestId))),
 	);
 	const acceptedLocalWorkPending = Boolean(pendingAcceptedTurnId && !acceptedLocalTurnObserved);
 	const controllerBusy =
@@ -568,7 +594,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// Why the picked agent has no modes, once its Chat check has failed.
 	const pendingUnavailable = displayedSwitch ? permissionModes?.unavailable.get(displayedSwitch.harness) : undefined;
 	const accountSwitch = useSessionAccountSwitch(session, hostId ?? session.hostId);
-	const account = accountSwitch.choice;
+	const account = accountSwitch.loading ? undefined : accountSwitch.choice;
 	const agentSwitch = useMemo(
 		() => currentHarness && !session.cloud && !newWorkDisabled
 			? { projectId: session.workspaceId, hostId, pending: displayedSwitch, pendingPermissionModes, chatPermissionMode, onPendingChange: choosePendingSwitch, disabled: switchBlocked, ultracode, autoCompact, account }
@@ -590,12 +616,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			),
 		);
 		const queuedTurnIds = new Set(snapshot.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id));
+		const steeredIds = new Set(snapshot.items.flatMap((item) => isHumanSteer(item) ? item.detail?.clientMessageId ?? [] : []));
 		for (const echo of localEchos) {
 			if (echo.opening && !isSeededConversationSnapshot(snapshot) && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
 			else if (
 				echo.turnId && durableHumanTurnIds.has(echo.turnId) &&
 				!(echo.backgroundWake && queuedTurnIds.has(echo.turnId))
 			) acknowledgeLocalEcho?.(echo.turnId);
+			else if (echo.turnId && steeredIds.has(echo.clientMessageId)) acknowledgeLocalEcho?.(echo.turnId);
 		}
 	}, [acknowledgeLocalEcho, localEchos, snapshot]);
 	useEffect(() => {
@@ -674,7 +702,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		if (session.kind !== "worker" || !snapshot?.harness || !skillsSettled) return;
 		rememberChatSkills(snapshot.harness, hostId, skills, session.workspaceId);
 	}, [hostId, session.kind, session.workspaceId, skills, skillsSettled, snapshot?.harness]);
-	const { paths, truncated, isLoading: filePathsLoading } = useWorkspaceFilePaths(session.id, Boolean(snapshot) && !session.needsResume, hostId);
+	const { paths, truncated, isLoading: filePathsLoading } = useWorkspaceFilePaths(session.id, Boolean(snapshot) && !session.needsResume && session.provisionState !== "provisioning", hostId);
 	const composerReferences = useComposerReferences(session, hostId, Boolean(snapshot) && !session.needsResume && !session.cloud);
 	const composerBots = useComposerBots(session.workspaceId, Boolean(snapshot) && !hostId && !session.cloud && !session.needsResume && isOrchestratorSession(session) && orchestratorMode === "v2");
 	// Files picked into a draft are leased to it, so a removed chip or a
@@ -783,6 +811,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		undefined,
 		sideComposerOptions,
 		sideMainSettings(snapshot?.settings, providerOptions),
+		true,
+		onSideChatTabsChange,
+		Boolean(sideChatContainer && !sideChatContainer.closest('[data-tab-dock-body="sidebar"]')),
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
 	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
@@ -798,8 +829,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const subagentPanel = useMemo(
 		() => subagentContainer === undefined || !onRevealSubagents
 			? undefined
-			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: reportSubagents, models },
-		[models, onRevealSubagents, reportSubagents, subagentContainer],
+			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: reportSubagents, tabs: subagentTabs, models },
+		[models, onRevealSubagents, reportSubagents, subagentContainer, subagentTabs],
 	);
 	const attachToSide = useAttachSelectionToSide(uiSessionId, snapshot?.conversationId, sideChats, openSideInspector);
 
@@ -843,7 +874,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		return items === renderSnapshot.items && !switchingTurnId ? renderSnapshot : { ...renderSnapshot, items, switchingTurnId };
 	}, [commands.switchingTurnId, itemFilter, renderSnapshot]);
 	// A filtered view can drop the messages that open AO's turns, so they are read before it.
-	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot.items) : undefined), [itemFilter, renderSnapshot]);
+	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot) : undefined), [itemFilter, renderSnapshot]);
 	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? renderSnapshot?.items : undefined);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
 	const sendWhenReady = async (input: Parameters<typeof commands.send>[0]) => {
@@ -1016,13 +1047,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			setRunningBaseline(undefined);
 			return;
 		}
-		const fallbackModelId = runningTurn.model || liveModel || snapshot?.settings?.model;
+		const fallbackModelId = runningTurn.model || liveModel || (!settingsLoading ? snapshot?.settings?.model : undefined);
 		const fallbackEffort = runningTurn.reasoningEffort !== undefined
 			? runningTurn.reasoningEffort
 			: !settingsLoading ? (currentEffortOption?.currentValue ?? snapshot?.settings?.reasoningEffort) : undefined;
 		setRunningBaseline((current) => {
 			if (current?.turnId === runningTurn.id) {
-				const nextModel = runningTurn.model || current.modelId;
+				const nextModel = runningTurn.model || current.modelId || fallbackModelId;
 				const nextEffort = runningTurn.reasoningEffort !== undefined
 					? runningTurn.reasoningEffort
 					: (current.effort !== undefined ? current.effort : fallbackEffort);
@@ -1060,16 +1091,17 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		runningTurn &&
 		!pendingSwitch &&
 		currentHarness &&
+		!settingsLoading &&
 		(
 			(activeModelId && pendingCurrentModelId && activeModelId !== pendingCurrentModelId) ||
-			(!settingsLoading && hasPendingEffortDiff(activeEffort, pendingCurrentEffort))
+			hasPendingEffortDiff(activeEffort, pendingCurrentEffort)
 		),
 	);
 	const activeTurnInfo = useMemo(
-		() => runningTurn && currentHarness
+		() => runningTurn && currentHarness && !settingsLoading
 			? { harness: currentHarness, modelId: activeModelId, modelLabel: activeModelLabel, effort: activeEffort }
 			: undefined,
-		[activeEffort, activeModelId, activeModelLabel, currentHarness, runningTurn],
+		[activeEffort, activeModelId, activeModelLabel, currentHarness, runningTurn, settingsLoading],
 	);
 	const agentSwitchWithActive = useMemo(
 		() => agentSwitch ? { ...agentSwitch, activeTurn: activeTurnInfo } : undefined,
@@ -1327,11 +1359,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}
 
 	if ((error && !optimisticArrival) || !renderSnapshot) {
+		if ((hostUnreachable || hostMissedCheck) && hostId) return <HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} />;
 		return (
 			<Centered>
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
-					{hostUnreachable && error ? t("remote.hostOffline") : error ?? "Could not load this conversation."}
+					{error ?? "Could not load this conversation."}
 				</p>
 				{/* The terminal can still carry on from here. */}
 				{interfaceSwitch?.control}
@@ -1343,8 +1376,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		<>
 		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
 		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
-			{refreshError && !hostUnreachable ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
-			{sideChatContainer ? createPortal(sideChats.panel, sideChatContainer) : null}
+			{refreshError && !hostUnreachable && !hostMissedCheck ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
+			{sideChatContainer ? createPortal(sideChats.panel, sideChatContainer) : onSideChatTabsChange ? sideChats.closeDialog : null}
 			{accountSwitch.dialog}
 			<ForkSessionContext.Provider value={session}>
 			<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
@@ -1369,6 +1402,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : restoreInFlight ? t("shell.restoringSession") : undefined}
 				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
 				savedCopy={savedCopy}
+				hostAway={Boolean(refreshError) && hostMissedCheck}
 				importBlock={importBlock}
 				onLinkOpen={openLinkInBrowser}
 				hostLocalLinks={loopbackReach && sessionIsActive(session)}
@@ -1426,7 +1460,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
 				freshSessionEnabled
 				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, mentions, resetContext) => {
-					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name }));
+					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name, ...(mention.hostId ? { host: mention.host || mention.hostId } : {}) }));
+					const remoteBots = (mentions ?? []).flatMap((mention): RemoteBotTarget[] => {
+						if (mention.kind !== "bot" || !mention.hostId) return [];
+						const host = mention.host || mention.hostId;
+						const sessionId = cachedRemoteOrchestrator(queryClient, mention.hostId, mention.id)?.id;
+						if (!sessionId) throw new AoError("BOT_UNAVAILABLE", t("mention.bot.remoteUnavailable", { name: mention.name, host }));
+						return [{ hostId: mention.hostId, sessionId, name: mention.name, host }];
+					});
 					// Only claim /btw where side chats can open. Elsewhere the
 					// text goes to the agent as typed (it may be the harness's own skill),
 					// so a failed side launch can never strand the main draft.
@@ -1468,19 +1509,21 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						...(botMentions.length ? { botMentions } : {}),
 						clientMessageId,
 						fileReferences,
-						excerpts: excerpts?.map((excerpt) => ({
-							id: excerpt.id, order: excerpt.order, snapshot: excerpt.snapshot,
-							conversationId: excerpt.conversationId,
-							messageId: excerpt.messageId,
-							revision: excerpt.revision,
-							text: excerpt.text,
-							comment: excerpt.comment,
-						})),
+						excerpts: wireExcerpts(excerpts),
 					};
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
 					if (botMentions.length && (resetContext || displayedSwitch)) throw new AoError("BOT_MENTION_UNSUPPORTED", t("mention.bot.notHere"));
-					return sendThroughPick(message);
+					const remoteBot = remoteBots[0];
+					const relay = remoteBot ? await remoteRelay(text, { name: orchestratorProject?.identity?.name || session.workspaceId, sessionId: session.id }) : undefined;
+					if (remoteBot && !relay) throw new AoError("BOT_MESSAGE_TOO_LONG", t("mention.bot.remoteTooLong", { name: remoteBot.name, host: remoteBot.host }));
+					const sent = await sendThroughPick(message);
+					if (relay) {
+						void relayToRemoteBots(remoteBots, relay, clientMessageId).then((missed) => {
+							for (const bot of missed) useUiStore.getState().showGlobalToast(t("mention.bot.remoteNotDelivered", { name: bot.name, host: bot.host }), undefined, "error");
+						});
+					}
+					return sent;
 				}}
 				commandError={commands.error}
 				agentSwitch={agentSwitchWithActive}
@@ -1569,7 +1612,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// covers the window before the controller reports, and it is the last word
 				// afterwards, since the capability is a property of the driver.
 				// A message for another agent is not guidance for the running turn, so it queues.
-				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold && !pendingSwitch ? commands.steer : undefined}
+				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold && !pendingSwitch
+					? (text, attachments, clientMessageId, recoverOnly, _mentions, excerpts) => excerpts?.length
+						? commands.steer(text, attachments, clientMessageId, recoverOnly, wireExcerpts(excerpts))
+						: commands.steer(text, attachments, clientMessageId, recoverOnly)
+					: undefined}
 				sendPending={commands.sendPending}
 				steerPending={commands.steerPending}
 				steerRefusal={commands.steerRefusal}

@@ -705,6 +705,7 @@ export interface SystemEventDetail {
 		| "auth.reauth_required"
 		| "provider.failure"
 		| "steer"
+		| "steer_returned"
 		| "plan"
 		| "context.reset"
 		| "orchestrator.v2"
@@ -1152,6 +1153,8 @@ export interface McpServer {
 export interface ConversationSnapshot {
 	switchingTurnId?: string;
 	supportsFileReferences?: boolean;
+	/** The daemon takes a steer's chat excerpts; an older one drops them, so a reply waits in the queue. */
+	supportsSteerExcerpts?: boolean;
 	/** Backend-selected dispatched turn; an empty value means Continue is unavailable. */
 	continueTurnId?: string;
 	conversationId: string;
@@ -1275,6 +1278,11 @@ export function providerLive(snapshot: ConversationSnapshot): boolean {
 	return snapshot.controller.state !== "stopped" && snapshot.controller.state !== "hibernated";
 }
 
+/** An ask_user question: the daemon, not the turn that asked it, waits for the answer. */
+export function outlivesTurn(item: ConversationActivity): boolean {
+	return Boolean(item.requestId?.startsWith("ao-ask-"));
+}
+
 /**
  * The newest pending approval or question the live turn is waiting on.
  *
@@ -1284,6 +1292,9 @@ export function providerLive(snapshot: ConversationSnapshot): boolean {
  * alive: an agent woken by its own background work (a CI watch, a timer) asks
  * between AO turns. Once the process is gone the request cannot be answered, and
  * it stays pending only until the next start closes it.
+ *
+ * An ask_user question keeps the turn that asked it but outlives it: a late answer
+ * reaches the agent as the user's next message.
  */
 export function latestPendingInteraction(
 	items: ConversationItem[],
@@ -1291,17 +1302,17 @@ export function latestPendingInteraction(
 	turn: ConversationTurn | undefined,
 	live: boolean,
 ): ConversationActivity | undefined {
+	const inTurn = (item: ConversationActivity) => Boolean(item.turnId) && item.turnId === turn?.id;
 	return items.reduce<ConversationActivity | undefined>((latest, item) => {
 		if (
 			item.kind !== "activity" ||
 			item.activityKind !== activityKind ||
 			item.status !== "pending" ||
-			(item.turnId ? item.turnId !== turn?.id : !turn && !live)
+			(!inTurn(item) && ((item.turnId && !outlivesTurn(item)) || (!turn && !live)))
 		) {
 			return latest;
 		}
-		if (latest?.turnId && !item.turnId) return latest;
-		if (item.turnId && !latest?.turnId) return item;
+		if (latest && inTurn(latest) !== inTurn(item)) return inTurn(item) ? item : latest;
 		return !latest || item.sequence > latest.sequence ? item : latest;
 	}, undefined);
 }

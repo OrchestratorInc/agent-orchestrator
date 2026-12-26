@@ -1,6 +1,6 @@
 // The agents a Chat session switches to before its host reports its own: the ones with a structured Chat driver.
 export const CHAT_SWITCH_TARGETS = [
-	"claude-code", "codex", "cursor", "opencode", "opencode-v2", "droid", "kimi",
+	"claude-code", "codex", "cursor", "opencode-v2", "opencode", "droid", "kimi",
 	"kimchi", "pi", "omp", "qwen", "deepseek-harness", "unreal-agent", "agy",
 ] as const;
 // Agents a Terminal session can switch to: the Chat agents that also run in a terminal (Unreal

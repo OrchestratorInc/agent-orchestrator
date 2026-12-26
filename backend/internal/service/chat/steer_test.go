@@ -41,6 +41,30 @@ type steerRecorder struct {
 	calls  []steerCall
 	err    error
 	landed string
+	taken  bool
+	// onSteer runs while the agent takes the text, before the call returns.
+	onSteer func()
+	// onWithdraw runs when a stop aimed at a turn begins, before it reaches the provider.
+	onWithdraw   func()
+	interruptErr error
+}
+
+func (s *steerRecorder) WithdrawPendingSteersFor(string) func() {
+	if s.onWithdraw != nil {
+		s.onWithdraw()
+	}
+	return nil
+}
+
+func (s *steerRecorder) Interrupt(ctx context.Context, id string) error {
+	s.mu.Lock()
+	err := s.interruptErr
+	s.interruptErr = nil
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.fakeConversation.Interrupt(ctx, id)
 }
 
 type cancelAfterSteerRecorder struct {
@@ -71,6 +95,9 @@ func (s *steerRecorder) Steer(
 	providerTurnID string,
 	msg ports.ChatUserMessage,
 ) (ports.ChatTurnRef, error) {
+	if s.onSteer != nil {
+		s.onSteer()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, steerCall{turnID: providerTurnID, msg: msg})
@@ -81,7 +108,7 @@ func (s *steerRecorder) Steer(
 	if landed == "" {
 		landed = providerTurnID
 	}
-	return ports.ChatTurnRef{ProviderTurnID: landed}, nil
+	return ports.ChatTurnRef{ProviderTurnID: landed, Taken: s.taken}, nil
 }
 
 func (s *steerRecorder) steers() []steerCall {
@@ -1573,5 +1600,60 @@ func TestABotReplyStaysWithTheQueuedMessageThatMentionedIt(t *testing.T) {
 		if a.ProviderItemID == "bot-reply:mention-1:final" && a.TurnID != queued.ID {
 			t.Fatalf("bot reply is on turn %q, want the queued turn %q", a.TurnID, queued.ID)
 		}
+	}
+}
+
+func TestSteerCarriesAReplyExcerptToTheRunningTurn(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	ref := ports.ChatExcerptReference{
+		ID: "bot-reply:assistant:1", ConversationID: h.ctrl.ConversationID(), MessageID: "source-message", Revision: 3,
+		Text: "use the cache here", Snapshot: &domain.ChatExcerptSnapshot{Version: 1, RawText: "use the **cache** here", CaptureMode: "exact"},
+	}
+	msg := ports.ChatUserMessage{Text: "no, skip that", ClientMessageID: "steer-reply", Origin: domain.MessageOriginHuman, Excerpts: []ports.ChatExcerptReference{ref}}
+
+	first, err := h.svc.Steer(ctx, testSession, msg)
+	if err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	calls := provider.steers()
+	if len(calls) != 1 {
+		t.Fatalf("provider saw %d steers, want 1", len(calls))
+	}
+	if got := calls[0].msg.Text; !strings.HasPrefix(got, "no, skip that") || !strings.Contains(got, ref.Text) || !strings.Contains(got, ref.Snapshot.RawText) {
+		t.Fatalf("provider text = %q, want the typed text and the selection", got)
+	}
+	if slices.ContainsFunc(calls[0].msg.Content, func(c ports.ChatContent) bool { return c.Type == "excerpt" }) {
+		t.Fatalf("provider content kept a raw excerpt block: %+v", calls[0].msg.Content)
+	}
+
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(steerMarkers(s)) == 1 })
+	var detail struct {
+		Content []ports.ChatContent `json:"content"`
+	}
+	if err := json.Unmarshal(steerMarkers(snapshot)[0].activity.Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Content) != 1 || detail.Content[0].Excerpt == nil || detail.Content[0].Excerpt.Reference.ID != ref.ID {
+		t.Fatalf("timeline content = %+v, want the reply excerpt", detail.Content)
+	}
+
+	replayed, err := h.svc.Steer(ctx, testSession, msg)
+	if err != nil || !replayed.Replayed || replayed.ActivityID != first.ActivityID {
+		t.Fatalf("retry = %+v, %v, want a replay of %+v", replayed, err, first)
+	}
+	changed := msg
+	changed.Excerpts = []ports.ChatExcerptReference{{ID: ref.ID, ConversationID: ref.ConversationID, MessageID: ref.MessageID, Revision: ref.Revision, Text: "another selection", Snapshot: ref.Snapshot}}
+	if _, err := h.svc.Steer(ctx, testSession, changed); !errors.Is(err, chatsvc.ErrSteerIdempotencyConflict) {
+		t.Fatalf("changed excerpt retry = %v, want ErrSteerIdempotencyConflict", err)
+	}
+
+	foreign := ports.ChatUserMessage{Text: "and this", ClientMessageID: "steer-foreign", Origin: domain.MessageOriginHuman,
+		Excerpts: []ports.ChatExcerptReference{{ConversationID: "another-conversation", MessageID: "m", Text: "x"}}}
+	if _, err := h.svc.Steer(ctx, testSession, foreign); !errors.Is(err, chatsvc.ErrExcerptInvalid) {
+		t.Fatalf("foreign excerpt = %v, want ErrExcerptInvalid", err)
+	}
+	if got := len(provider.steers()); got != 1 {
+		t.Fatalf("provider saw %d steers, want 1", got)
 	}
 }

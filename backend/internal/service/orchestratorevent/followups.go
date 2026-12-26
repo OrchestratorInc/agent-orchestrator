@@ -40,8 +40,15 @@ type FollowUps struct {
 	tell    WorkerMessenger
 	now     func() time.Time
 	created func()
+	// serialize runs fn while no wake is being delivered, so a cancel cannot slip in after a wake took the follow-up.
+	serialize func(context.Context, func()) error
 	// prWatching is set while something looks at watched PRs; without it a PR watch would never fire, so none is set.
 	prWatching atomic.Pointer[func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error)]
+}
+
+// SetSerialize makes Cancel wait for a wake being delivered.
+func (s *FollowUps) SetSerialize(serialize func(context.Context, func()) error) {
+	s.serialize = serialize
 }
 
 // SetPRWatching says whether watched PRs are looked at.
@@ -321,15 +328,65 @@ func (s *FollowUps) Cancel(ctx context.Context, sessionID domain.SessionID, id s
 	if !ok || f.ProjectID != caller.ProjectID {
 		return domain.OrchestratorFollowUp{}, apierr.NotFound("FOLLOW_UP_NOT_FOUND", "Unknown follow-up")
 	}
-	closed, err := s.store.CloseOrchestratorFollowUp(ctx, id, domain.FollowUpCanceled, s.now().UTC())
+	return s.cancel(ctx, id)
+}
+
+func (s *FollowUps) cancel(ctx context.Context, id string) (domain.OrchestratorFollowUp, error) {
+	var closed bool
+	var err error
+	closeIt := func() {
+		closed, err = s.store.CloseOrchestratorFollowUp(ctx, id, domain.FollowUpCanceled, s.now().UTC())
+	}
+	if s.serialize == nil {
+		closeIt()
+	} else if serr := s.serialize(ctx, closeIt); serr != nil {
+		return domain.OrchestratorFollowUp{}, serr
+	}
 	if err != nil {
 		return domain.OrchestratorFollowUp{}, err
 	}
 	if !closed {
 		return domain.OrchestratorFollowUp{}, apierr.Conflict("FOLLOW_UP_NOT_OPEN", "The follow-up already fired or was canceled", nil)
 	}
-	f, _, err = s.store.GetOrchestratorFollowUp(ctx, id)
+	f, _, err := s.store.GetOrchestratorFollowUp(ctx, id)
 	return f, err
+}
+
+// FiredFollowUpShown is how long a follow-up that fired into the orchestrator's chat stays listed for the user.
+const FiredFollowUpShown = 30 * 24 * time.Hour
+
+// ListProject returns a project's open follow-ups and those that fired into its chat lately, oldest first, for the user to see.
+func (s *FollowUps) ListProject(ctx context.Context, projectID domain.ProjectID) ([]domain.OrchestratorFollowUp, error) {
+	if _, ok, err := s.store.GetProject(ctx, string(projectID)); err != nil || !ok {
+		if err == nil {
+			err = apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+		}
+		return nil, err
+	}
+	followUps, err := s.store.ListOrchestratorFollowUps(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	since := s.now().Add(-FiredFollowUpShown)
+	open := followUps[:0]
+	for _, f := range followUps {
+		if f.Status == domain.FollowUpOpen || (f.FiredTurnID != "" && f.ClosedAt.After(since)) {
+			open = append(open, f)
+		}
+	}
+	return open, nil
+}
+
+// CancelProject cancels one of a project's open follow-ups for the user.
+func (s *FollowUps) CancelProject(ctx context.Context, projectID domain.ProjectID, id string) (domain.OrchestratorFollowUp, error) {
+	f, ok, err := s.store.GetOrchestratorFollowUp(ctx, id)
+	if err != nil {
+		return domain.OrchestratorFollowUp{}, err
+	}
+	if !ok || f.ProjectID != projectID {
+		return domain.OrchestratorFollowUp{}, apierr.NotFound("FOLLOW_UP_NOT_FOUND", "Unknown follow-up")
+	}
+	return s.cancel(ctx, id)
 }
 
 func (s *FollowUps) orchestrator(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
