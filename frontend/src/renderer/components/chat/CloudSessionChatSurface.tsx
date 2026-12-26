@@ -2385,7 +2385,6 @@ export function CloudSessionChatSurface({
 	onSideChatsChange,
 	subagentContainer,
 	onRevealSubagents,
-	onSubagentsAvailableChange,
 }: {
 	session: WorkspaceSession;
 	/**
@@ -2412,7 +2411,6 @@ export function CloudSessionChatSurface({
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
 	subagentContainer?: HTMLDivElement | null;
 	onRevealSubagents?: () => void;
-	onSubagentsAvailableChange?: (available: boolean) => void;
 	/** Opens a web link in this session's Browser tab on this computer. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 	/** The session's reviewer, when it runs as a chat: a tab beside the chat, as in a local session. */
@@ -3304,7 +3302,7 @@ export function CloudSessionChatSurface({
 		[itemFilter, snapshot],
 	);
 	// Read before the filter drops the prompts that mark them.
-	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot.items) : undefined), [itemFilter, snapshot]);
+	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot) : undefined), [itemFilter, snapshot]);
 	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? snapshot.items : undefined);
 	// A turn that just failed may be the control plane refusing the agent's login,
 	// which it records on the connection: read the connections again to know.
@@ -3786,11 +3784,15 @@ export function CloudSessionChatSurface({
 		() => catalogDefaultUnknown ? choiceModels.map((model) => model.default ? { ...model, default: false } : model) : choiceModels,
 		[catalogDefaultUnknown, choiceModels],
 	);
+	const reportSubagents = useCallback(
+		(available: boolean) => useUiStore.getState().setSubagentsAvailable(sessionUiKey(session.id), available),
+		[session.id],
+	);
 	const subagentPanel = useMemo(
-		() => subagentContainer === undefined || !onRevealSubagents || !onSubagentsAvailableChange
+		() => subagentContainer === undefined || !onRevealSubagents
 			? undefined
-			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: onSubagentsAvailableChange, models },
-		[models, onRevealSubagents, onSubagentsAvailableChange, subagentContainer],
+			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: reportSubagents, models },
+		[models, onRevealSubagents, reportSubagents, subagentContainer],
 	);
 	const subagentSource = useCloudSubagents(client, session, Boolean(cloud && ready), readOnly, toSnapshot);
 	useCloudSubagentStarts(session, snapshot.items);

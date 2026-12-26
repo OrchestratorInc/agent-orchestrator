@@ -163,6 +163,7 @@ The sidebar is a compact directory, not a second dashboard.
 - Project icon/avatar and label are the primary scan anchors. Do not place status pills, branches, diffs, or PR counts in the row by default.
 - Expanded sessions are visibly children through indentation, reduced contrast and the muted tree rail (`.sidebar-tree` in `styles.css`), never through heavy nesting or decorative rails.
 - In Left sidebar v2, an expanded orchestrator's row stays at the top of the Orchestrators list, on the sidebar's own surface, while its workers scroll under it; the next orchestrator's row pushes it out. A collapsed orchestrator never sticks.
+- When V2's orchestrators run in more than one place (this computer and the cloud, or any remote machine), the list groups them under a passive caption label per place: This computer, Cloud, then each machine by name. Rows carry no host pill or Cloud mark then. A machine's label says Reconnecting… or Offline, with Retry, and an offline machine's rows dim to 75%. Sort and drag work within a place. With one place there are no labels.
 - The active project/session uses restrained surface contrast plus a clear selection cue; blue is acceptable for focus/active edge, not as a broad row fill.
 - Row actions appear on hover or focus without moving the label. Actions must not change the row's measured width or trigger navigation.
 - The collapsed rail is icon-first and keeps tooltips, keyboard focus, and fixed titlebar controls usable.
@@ -196,7 +197,7 @@ Use one fixed status slot where status belongs. Prefer an icon/glyph over a pros
 
 Sidebar session rows apply these rules with distinct shapes, so colour is never the only signal:
 
-- Working: blue radial spoke-fading spinner (`--color-status-working`). While actively fixing CI failures (`displayStatus === "Fixing CI failures"`), the same spinner takes the validating rose token (`--color-status-validating`) with a `Fixing CI` label in detailed rows. The title sweep is tinted toward the same status token at low strength (40% mixed into the foreground). The open row keeps the spinner without the sweep, and reduced motion stops both.
+- Working: blue radial spoke-fading spinner (`--color-status-working`). While actively fixing CI failures (`displayStatus === "Fixing CI failures"`), the same spinner takes the validating rose token (`--color-status-validating`) with a `Fixing CI` label in detailed rows. Working rows do not shimmer their title; the neutral stepped title sweep (`.sidebar-title-shimmer`) is reserved for rows whose title is still being generated, fading in once the generated title lands. Reduced motion stops both the spinner and the title sweep.
 - Waiting on the user (a question, a decision or a permission prompt): amber question mark with no circle (`--color-status-in-review`). A question is not an error, so it never takes the red.
 - CI failing, merge conflicts, changes requested: red alert icon. A person's review next: amber alert icon. The question mark and the review alert share the amber and differ only by shape: `?` is the agent asking you, `!` is a review that is yours.
 - Ready to merge: green pull-request icon. Merged: dimmed purple merge icon.
@@ -452,7 +453,7 @@ Motion is functional and modest.
 - Use ease-out (`--ease-out`, `cubic-bezier(0.23, 1, 0.32, 1)`) for both entry and exit, so motion starts at once; never ease-in, which starts slow and reads as lag. Use ease-in-out only for elements already on screen that move or morph.
 - The working spinner/pulse may animate to show liveness. Do not animate text, metrics, or layout merely to make the interface feel busy.
 - Animations that loop or run while the user types animate only `transform` or `opacity`. Chromium runs those on the compositor; any other property (`background-position`, `mask-position`, `width`, `top`, `box-shadow`, color) restyles and repaints the element on the main thread every frame and delays input. `will-change` does not change that.
-- For a light sweep across text, copy `.sidebar-working-shimmer` in `styles.css`: a masked copy of the text moved with `transform`. Do not add new uses of `.chat-working-shimmer`, which animates `background-position`.
+- For a light sweep across text, copy `.sidebar-title-shimmer` in `styles.css`: a masked copy of the text moved with `transform`. Do not add new uses of `.chat-working-shimmer`, which animates `background-position`.
 - Check a new looping animation in a DevTools performance trace: while the page is otherwise idle it should show no Recalculate Style or Paint on every frame.
 - Respect reduced-motion preferences: remove nonessential transforms and reduce transitions to immediate state changes.
 

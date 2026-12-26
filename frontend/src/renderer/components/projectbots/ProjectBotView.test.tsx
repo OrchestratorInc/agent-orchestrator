@@ -107,6 +107,27 @@ describe("ProjectBotView", () => {
 		expect(screen.queryByRole("status")).toBeNull();
 	});
 
+	it("opens a Cloud orchestrator the project lists in Chat straight away, running or paused", () => {
+		for (const desiredState of ["running", "paused"]) {
+			state.workspace = { id: "ao", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2", identity: bot,
+				sessions: [{ id: "cloud-orch-1", kind: "orchestrator", mode: "chat", isTerminated: false, cloud: { orgId: "org-1", orchestratorV2: true, desiredState } }] };
+			const { unmount } = show();
+			expect(screen.getByText("chat cloud-orch-1")).toBeInTheDocument();
+			expect(screen.queryByRole("status")).toBeNull();
+			unmount();
+		}
+	});
+
+	it("sets a Cloud orchestrator up until ensure-chat answers when it is stopped or its project switches to V2 first", () => {
+		const listed = (desiredState: string) => [{ id: "cloud-orch-1", kind: "orchestrator", mode: "chat", isTerminated: false, cloud: { orgId: "org-1", desiredState } }];
+		for (const [mode, desiredState] of [["v2", "stopped"], ["v1", "running"]]) {
+			state.workspace = { id: "ao", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: mode, identity: bot, sessions: listed(desiredState) };
+			const { unmount } = show();
+			expect(screen.getByRole("status")).toHaveTextContent("Setting up Ops");
+			unmount();
+		}
+	});
+
 	it("shows why the switch failed with a retry, never a terminal", async () => {
 		state.ensure.data = { state: "failed", reasonCode: "CHAT_AUTH_REQUIRED", reason: "Sign in to Claude Code on this computer." };
 		show();

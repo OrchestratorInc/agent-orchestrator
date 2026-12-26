@@ -308,6 +308,7 @@ describe("jump to latest", () => {
 	it("anchors what is on screen from the moment the chat has opened, following or not", () => {
 		expect(source).toContain("maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, opened)}");
 		expect(source).not.toContain("maintainVisibleContentPosition={{");
+		expect(source).toContain("removeClippedSubviews={false}");
 		expect(source.match(/followsTail\.current = /g)).toHaveLength(1);
 	});
 	// Closing a tool call shortened the spacer above the screen a frame later, and
