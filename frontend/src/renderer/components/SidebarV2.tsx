@@ -801,8 +801,9 @@ export const SidebarV2 = memo(function SidebarV2({
 	);
 	const orchestratorLayout = useMemo(() => orchestratorSidebarLayout(sortedBots, pinnedOrchestratorIds, remoteHosts), [sortedBots, pinnedOrchestratorIds, remoteHosts]);
 	const listedBots = useMemo(() => [...orchestratorLayout.pinned, ...orchestratorLayout.places.flatMap((place) => place.projects)], [orchestratorLayout]);
-	const avatarWorkspaces = useMemo(() => [...projectWorkspaces, ...remoteWorkspaces], [projectWorkspaces, remoteWorkspaces]);
-	const projectAvatars = useProjectAvatars(avatarWorkspaces);
+	const localAvatars = useProjectAvatars(projectWorkspaces);
+	const remoteAvatars = useProjectAvatars(remoteWorkspaces);
+	const projectAvatars = useMemo(() => new Map([...localAvatars, ...remoteAvatars]), [localAvatars, remoteAvatars]);
 	const { mutate: pinSessionMutate } = usePinSession();
 	const { mutate: unpinSessionMutate } = useUnpinSession();
 	const pendingOnKilledRef = useRef<((session: WorkspaceSession) => void) | undefined>(undefined);

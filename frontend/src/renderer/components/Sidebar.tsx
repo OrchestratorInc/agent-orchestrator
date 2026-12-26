@@ -914,6 +914,28 @@ export const Sidebar = memo(function Sidebar({
 	const noteOrchestratorButtonOpen = useLatestCallback((sessionId: string) => {
 		orchestratorButtonSessionId.current = sessionId;
 	});
+	// A remote project keeps its own collapse state. Open it for a worker row;
+	// an orchestrator has no row, so its project stays as the user left it.
+	const openActiveRemoteProject = useLatestCallback(() => {
+		const remoteHostId = selection.activeRemoteHostId;
+		const remoteProjectId = selection.activeRemoteProjectId;
+		if (!remoteHostId || !remoteProjectId) return true;
+		const remoteSession = remoteWorkspaces
+			.find((workspace) => workspace.hostId === remoteHostId && workspace.id === remoteProjectId)
+			?.sessions.find((session) => session.id === selection.activeRemoteSessionId);
+		if (!remoteSession) return false;
+		if (isOrchestratorSession(remoteSession)) return true;
+		const remoteKey = sessionUiKey(remoteProjectId, remoteHostId);
+		setCollapsedRemoteProjects((prev) => {
+			if (!prev.has(remoteKey)) return prev;
+			const next = new Set(prev);
+			next.delete(remoteKey);
+			writeCollapsedRemoteProjects(next);
+			return next;
+		});
+		return true;
+	});
+	const pendingRemoteReveal = useRef<string | null>(null);
 	useEffect(() => {
 		const openedFromOrchestratorButton = orchestratorButtonSessionId.current === activeSessionKey;
 		orchestratorButtonSessionId.current = null;
@@ -927,25 +949,7 @@ export const Sidebar = memo(function Sidebar({
 				return next;
 			});
 		}
-		// A remote project keeps its own collapse state. Open it for a worker row;
-		// an orchestrator has no row, so its project stays as the user left it.
-		const remoteHostId = selection.activeRemoteHostId;
-		const remoteProjectId = selection.activeRemoteProjectId;
-		const remoteSession = remoteHostId && remoteProjectId
-			? remoteWorkspaces
-				.find((workspace) => workspace.hostId === remoteHostId && workspace.id === remoteProjectId)
-				?.sessions.find((session) => session.id === selection.activeRemoteSessionId)
-			: undefined;
-		if (remoteHostId && remoteProjectId && remoteSession && !isOrchestratorSession(remoteSession)) {
-			const remoteKey = sessionUiKey(remoteProjectId, remoteHostId);
-			setCollapsedRemoteProjects((prev) => {
-				if (!prev.has(remoteKey)) return prev;
-				const next = new Set(prev);
-				next.delete(remoteKey);
-				writeCollapsedRemoteProjects(next);
-				return next;
-			});
-		}
+		pendingRemoteReveal.current = openActiveRemoteProject() ? null : activeSessionKey;
 		let frame = 0;
 		let attempts = 0;
 		const reveal = () => {
@@ -972,6 +976,10 @@ export const Sidebar = memo(function Sidebar({
 		return () => cancelAnimationFrame(frame);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [activeSessionKey]);
+	useEffect(() => {
+		if (!pendingRemoteReveal.current || pendingRemoteReveal.current !== activeSessionKey) return;
+		if (openActiveRemoteProject()) pendingRemoteReveal.current = null;
+	}, [activeSessionKey, openActiveRemoteProject, remoteWorkspaces]);
 
 	// agent-orchestrator's sidebar resize: drag the right edge (200-420px,
 	// persisted), double-click to reset to 240px. Drives --ao-sidebar-w on :root,
