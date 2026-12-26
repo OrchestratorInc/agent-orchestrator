@@ -6350,10 +6350,10 @@ type DeviceStatusQuery struct {
 
 // StorageItem is one thing on this computer's disk its user can delete.
 type StorageItem struct {
-	Kind         string     `json:"kind" enum:"simulator,emulator,session" description:"session is the installed packages and app builds in a session's folder."`
+	Kind         string     `json:"kind" enum:"simulator,emulator,session,build" description:"session is the installed packages and app builds in a session's folder. build is a debug app saved for a project's sessions, named by its platform."`
 	ID           string     `json:"id"`
 	Name         string     `json:"name"`
-	Detail       string     `json:"detail,omitempty" description:"A device's OS version, or the id of a session's project."`
+	Detail       string     `json:"detail,omitempty" description:"A device's OS version, or the id of a session's or build's project."`
 	Bytes        *int64     `json:"bytes,omitempty" description:"What deleting it frees. Absent until measured."`
 	UsedAt       *time.Time `json:"usedAt,omitempty"`
 	State        string     `json:"state" enum:"free,in_use,running" description:"Only a free item can be deleted."`
@@ -6374,7 +6374,7 @@ type StorageResponse struct {
 
 // StorageDeleteRequest names the item to delete.
 type StorageDeleteRequest struct {
-	Kind string `json:"kind" enum:"simulator,emulator,session"`
+	Kind string `json:"kind" enum:"simulator,emulator,session,build"`
 	ID   string `json:"id"`
 }
 
