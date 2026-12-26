@@ -156,8 +156,7 @@ export function attachmentPreviewKind(path: string): AttachmentPreviewKind | und
 
 export function stagedAttachmentPreviewKind(name: string, path?: string): AttachmentPreviewKind | undefined {
 	const staged = path ? attachmentPreviewKind(path) : undefined;
-	if (staged === "pdf" || staged === "video") return staged;
-	return attachmentPreviewKind(name) ?? staged;
+	return staged ?? attachmentPreviewKind(name);
 }
 
 const SECRET_FILE = /\.env$|(?:^|\/)(?:\.env|credentials|secrets?)\.[^/]+$/i;

@@ -33,10 +33,11 @@ describe("file chip details", () => {
 });
 
 describe("which files the app can show", () => {
-	it("keeps staged media viewers when the original name looks like source", () => {
+	it("prefers a recognized staged format to the original filename", () => {
 		expect(stagedAttachmentPreviewKind("configure.ac", "attachment-1.pdf")).toBe("pdf");
 		expect(stagedAttachmentPreviewKind("hello.pyw", "attachment-2.mp4")).toBe("video");
-		expect(stagedAttachmentPreviewKind("configure.ac", "attachment-3.bin")).toBe("text");
+		expect(stagedAttachmentPreviewKind("notes.docx", "attachment-3.txt")).toBe("text");
+		expect(stagedAttachmentPreviewKind("configure.ac", "attachment-4.bin")).toBe("text");
 	});
 
 	it.each([
