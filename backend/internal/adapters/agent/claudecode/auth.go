@@ -648,13 +648,18 @@ func catalogCredentialFingerprint(resolved claudeProviderContext, workingDir str
 	return credential.Fingerprint()
 }
 
-var claudeCatalogAccounts sync.Map
+var (
+	claudeCatalogAccountsMu sync.Mutex
+	claudeCatalogAccounts   = map[string]string{}
+)
 
 // claudeCatalogAccount returns the account configPath names, or the last one it named while Claude Code leaves the file unreadable.
 func claudeCatalogAccount(configPath string) string {
+	claudeCatalogAccountsMu.Lock()
+	defer claudeCatalogAccountsMu.Unlock()
 	data, err := os.ReadFile(configPath)
 	if os.IsNotExist(err) {
-		claudeCatalogAccounts.Delete(configPath)
+		delete(claudeCatalogAccounts, configPath)
 		return ""
 	}
 	var config struct {
@@ -664,15 +669,13 @@ func claudeCatalogAccount(configPath string) string {
 		} `json:"oauthAccount"`
 	}
 	if err != nil || json.Unmarshal(data, &config) != nil {
-		last, _ := claudeCatalogAccounts.Load(configPath)
-		account, _ := last.(string)
-		return account
+		return claudeCatalogAccounts[configPath]
 	}
 	account := ""
 	if strings.TrimSpace(config.OAuthAccount.AccountUUID) != "" {
 		account = config.OAuthAccount.AccountUUID + "\x00" + config.OAuthAccount.OrganizationUUID
 	}
-	claudeCatalogAccounts.Store(configPath, account)
+	claudeCatalogAccounts[configPath] = account
 	return account
 }
 
