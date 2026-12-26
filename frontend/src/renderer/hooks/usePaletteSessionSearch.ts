@@ -25,7 +25,7 @@ const noRecents: SessionSearchResponse = {
 		unsupportedSources: 0,
 	},
 	group: "session",
-	limit: 8,
+	limit: 20,
 	offset: 0,
 	query: "",
 	results: [],
@@ -46,7 +46,7 @@ const noRecents: SessionSearchResponse = {
  * Raycast and Atuin show recents before a query is typed.
  */
 /** Rows the palette asks each machine for: a launcher, not a results page. */
-export const PALETTE_SESSION_SEARCH_LIMIT = 8;
+export const PALETTE_SESSION_SEARCH_LIMIT = 20;
 
 export function usePaletteSessionSearch(
 	query: string,

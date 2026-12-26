@@ -41,7 +41,7 @@ describe("usePaletteSessionSearch", () => {
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 		expect(getMock).toHaveBeenCalledWith("/api/v1/search/sessions", {
 			signal: expect.any(AbortSignal),
-			params: { query: { q: "flaky", limit: 8 } },
+			params: { query: { q: "flaky", limit: 20 } },
 		});
 	});
 

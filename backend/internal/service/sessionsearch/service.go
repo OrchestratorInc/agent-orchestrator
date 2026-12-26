@@ -73,6 +73,7 @@ type Store interface {
 	SearchSessionSearchDocs(ctx context.Context, params domain.SessionSearchParams) ([]domain.SessionSearchHit, error)
 	BrowseSessionSearchDocs(ctx context.Context, params domain.SessionSearchParams) ([]domain.SessionSearchHit, error)
 	SessionSearchMatchCounts(ctx context.Context, matchQuery string, sessionIDs []string) (map[string]int, error)
+	SessionSearchGivenNames(ctx context.Context) ([]string, error)
 	CountSessionSearchDocsMatching(ctx context.Context, params domain.SessionSearchParams) (int64, error)
 	CountSessionSearchSessionsBrowsing(ctx context.Context, params domain.SessionSearchParams) (int64, error)
 	UpsertSessionSearchDocs(ctx context.Context, docs []domain.SessionSearchDoc) error
@@ -302,6 +303,13 @@ func (s *Service) Search(ctx context.Context, parsed domain.SessionSearchParsedQ
 		}
 	}
 
+	if len(parsed.RankTerms) > 0 {
+		names, err := s.store.SessionSearchGivenNames(ctx)
+		if err != nil {
+			return domain.SessionSearchResponse{}, err
+		}
+		parsed = parsed.CorrectTypos(names)
+	}
 	params.ExcludeQuery = parsed.ExcludeQuery
 	match := firstNonEmpty(parsed.MatchQuery, params.MatchQuery)
 	var hits []domain.SessionSearchHit
@@ -312,6 +320,7 @@ func (s *Service) Search(ctx context.Context, parsed domain.SessionSearchParsedQ
 		if match == parsed.MatchQuery {
 			params.ExactQuery = parsed.ExactQuery
 			params.HighlightTerms = parsed.HighlightTerms
+			params.RankTerms = parsed.RankTerms
 		}
 		hits, err = s.store.SearchSessionSearchDocs(ctx, params)
 	case hasSessionSearchFilter(params):
@@ -456,6 +465,7 @@ func (s *Service) toResults(ctx context.Context, hits []domain.SessionSearchHit)
 			Highlights:     highlights,
 			Rank:           hit.Rank,
 			CreatedAt:      hit.CreatedAt,
+			LastUsedAt:     hit.LastUsedAt,
 			SessionMatches: hit.SessionMatches,
 			ReviewID:       hit.ReviewID,
 			NamedForQuery:  hit.NamedForQuery,
