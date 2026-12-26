@@ -4527,10 +4527,9 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 }
 
 /* When an in-flow notice sits directly above the composer (UsageLimitNotice,
-   RolledBackNotice, connectorDock, McpServerBanner), keep the stack in flow
-   below that notice so floating controls never cover its actions, and skip the
-   transcript padding and jump-to-latest lift since the stack no longer overlaps
-   the transcript. */
+   RolledBackNotice, connectorDock), keep the stack in flow below that notice so
+   floating controls never cover its actions, and skip the transcript padding and
+   jump-to-latest lift since the stack no longer overlaps the transcript. */
 [data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box] .chat-composer-floating-stack,
 [data-composer-placement="dock"] [data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack] .chat-composer-floating-stack {
 	position: static;
