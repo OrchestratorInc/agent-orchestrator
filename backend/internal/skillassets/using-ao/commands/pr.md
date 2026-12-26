@@ -52,6 +52,17 @@ and resolve the threads you fixed. With several PRs, look at every failure and
 comment first, then order the work by blockers, stack order, failing scope, and
 user priority.
 
+After opening or updating your own PR, finish the claim and any requested work,
+report the link and what you know about checks, then end the turn. This also
+applies after a fix. Orchestrator already tracks GitHub PR checks and reviews.
+When enabled, CI failures, merge conflicts and actionable review feedback reach
+idle owners. Passing checks and approvals do not normally wake them. Do not
+poll after ordinary pushes. When the task requires a result, wait and recheck
+in the foreground at intervals until the result is known for the latest head.
+Scheduled PR owners must confirm passing CI on the latest push before reporting
+done. Start a separate watcher like `gh pr checks --watch` only if the user
+explicitly requests one.
+
 ## Admin merge
 
 Only when the human explicitly requests an admin merge and project rules allow
@@ -92,12 +103,13 @@ user explicitly asks to run the app from the PR, use the same session for the
 local checkout, setup and launch needed for that request. Preserve local work,
 leave the PR unchanged and keep automation off.
 
-Before checkout or setup, verify that untrusted PR code will run inside an
-isolated environment such as a disposable VM without host credentials, shared
-home directories, forwarded agents or access to privileged host services.
-Keep setup and launch inside that boundary. A worktree or an unset token alone
-cannot provide isolation. If isolation is unavailable, stop before execution
-and report the specific missing protection.
+A request to run the app is enough. Verify the PR head SHA with the provider.
+Before checkout, identify the revision and tell the user that setup and launch
+can access local files, credentials and services. Preserve local edits separately
+and check out the full SHA detached. Confirm HEAD and a clean worktree before
+setup. Use the project's normal local development workflow without asking again.
+On failure, cancellation or app exit, restore the original checkout and edits
+without overwriting new work.
 
 If the user asks you to take it over, run
 `ao session claim-pr <pr-ref> --review=false`, which turns fixing back on, and read

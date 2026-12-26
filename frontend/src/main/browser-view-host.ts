@@ -31,6 +31,7 @@ import {
   type BrowserProfileViewState,
 } from "../shared/browser-profiles";
 import { attachAppShortcuts } from "./app-shortcuts";
+import { ExpectedIpcError } from "./main-error-capture";
 import {
   agentCommandStarted,
   navigationCommitted,
@@ -68,6 +69,8 @@ import {
   DEFAULT_AGENT_IDLE_RELEASE_MS,
   DEFAULT_AGENT_TAB_PRIME_MS,
   DEFAULT_ENTRY_READY_TIMEOUT_MS,
+  isLinkInput,
+  LINK_INPUT_WINDOW_MS,
   DEFAULT_NATIVE_DEVTOOLS_PLACEMENT,
   MAX_BROWSER_SIGNAL_BYTES,
   MAX_BROWSER_SIGNALS,
@@ -744,12 +747,34 @@ export function createBrowserViewHost(
       });
     });
     let loadedByAgent = false;
+    const canOpenSessionLink = () =>
+      isCurrentEntry() &&
+      !session.profileReplacing &&
+      session.visible &&
+      session.activeTabId === entry.tabId &&
+      !agentActiveHere();
     const openSessionLink = async (url: string): Promise<void> => {
+      if (!canOpenSessionLink()) return;
+      if (loadedByAgent) {
+        const documentGeneration = entry.documentGeneration;
+        const activated = await view.webContents
+          .executeJavaScript("navigator.userActivation.hasBeenActive")
+          .catch(() => false);
+        if (!activated || !canOpenSessionLink() || entry.documentGeneration !== documentGeneration) return;
+      }
+      options.openSessionLink?.(url);
+    };
+    let lastUserInputAt = -Infinity;
+    const openArtifactLink = (url: string): void => {
       if (!session.visible || session.activeTabId !== entry.tabId || agentActiveHere()) return;
-      if (loadedByAgent && !(await view.webContents.executeJavaScript("navigator.userActivation.hasBeenActive").catch(() => false))) return;
+      if (performance.now() - lastUserInputAt > LINK_INPUT_WINDOW_MS) return;
+      lastUserInputAt = -Infinity;
+      // The page offers a download unless it loses focus soon after the click.
+      shellWebContents.focus();
       options.openSessionLink?.(url);
     };
     view.webContents.on("did-navigate", () => {
+      lastUserInputAt = -Infinity;
       if (entry.agentTab !== undefined) return;
       const { inFlight } = navigationUsage;
       loadedByAgent = inFlight === "agent" || (inFlight === "none" && session.previewTabId === entry.tabId);
@@ -804,6 +829,7 @@ export function createBrowserViewHost(
       entry,
       () => isCurrentEntry() && !session.profileReplacing,
       (url) => void openSessionLink(url),
+      openArtifactLink,
       webPreferences,
       (windowOptions, details) => {
         const popupPendingUrl =
@@ -975,6 +1001,7 @@ export function createBrowserViewHost(
       (id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
     );
     view.webContents.on("input-event", (_event, input) => {
+      if (isLinkInput(input) && !agentActiveHere()) lastUserInputAt = performance.now();
       if (
         !isCurrentEntry() ||
         !session.agentPreserveShellFocus ||
@@ -2916,6 +2943,7 @@ export function createBrowserViewHost(
     } catch (err) {
       clearPending();
       syncTabsIfCurrent();
+      if (!entry.view.webContents) throw new ExpectedIpcError("The browser tab closed while it was loading.", { cause: err });
       if ((err as { errorCode?: number })?.errorCode === -3)
         return announce(readNavState(entry));
       entry.view.setVisible?.(false);

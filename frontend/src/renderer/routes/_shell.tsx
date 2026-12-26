@@ -12,6 +12,7 @@ import { lazy, memo, Suspense, type ComponentProps, type CSSProperties, type Rea
 import { FolderPlus } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
+import { beginTerminalTypeAhead, cancelUnboundTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import { CommandPalette } from "../components/CommandPalette";
 import { useLatestCallback } from "../hooks/useStable";
 import { isRemoveTarget, resetRemovalForAddedProject, useRemoveProject } from "../hooks/useRemoveProject";
@@ -25,7 +26,6 @@ import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier
 import { CloudModelCatalogWarmer } from "../components/CloudModelCatalogWarmer";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
-import { ProjectClickOrchestratorNotice } from "../components/ProjectClickOrchestratorNotice";
 import { ArchiveOnMergeNotice } from "../components/ArchiveOnMergeNotice";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
@@ -51,7 +51,7 @@ import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSugge
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
-import { projectBotTarget, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
+import { orchestratorSidebarLayout, projectBotTarget, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { SidebarV2 } from "../components/SidebarV2";
 import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
@@ -538,10 +538,9 @@ function ShellLayout() {
 	const onboardingCoversShell = useUiStore((state) => state.firstRunOnboardingOpen && state.settingsModal?.scope !== "global");
 	// One chain per daemon setting Developer Mode drives: each request waits for
 	// its own previous one, so an older enable cannot finish after a disable.
-	const developerModeSyncRef = useRef<Record<"chatHibernation" | "limitHistory" | "devices", Promise<void>>>({
+	const developerModeSyncRef = useRef<Record<"chatHibernation" | "limitHistory", Promise<void>>>({
 		chatHibernation: Promise.resolve(),
 		limitHistory: Promise.resolve(),
-		devices: Promise.resolve(),
 	});
 	const toggleSidebar = useUiStore((state) => state.toggleSidebar);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
@@ -1322,10 +1321,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	}, [themeStyle]);
 
 	// The renderer owns Developer Mode; the daemon must know its value before
-	// either the view-close path or the idle sweep can hibernate a provider,
-	// and devices (a Developer mode preview) stay off in the daemon until it does.
+	// either the view-close path or the idle sweep can hibernate a provider.
 	// Each setting syncs and retries on its own: one failing request must not
-	// leave another, such as devices, stuck at its old value.
+	// leave another stuck at its old value.
 	useEffect(() => {
 		if (usesPreviewWorkspaceData || daemonStatus.state !== "ready" || !daemonStatus.port) return;
 		let cancelled = false;
@@ -1347,7 +1345,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		};
 		sync("chatHibernation", () => apiClient.PATCH("/api/v1/settings/chat-hibernation", { body: { enabled: developerMode } }));
 		sync("limitHistory", () => apiClient.PUT("/api/v1/usage/limit-history", { body: { enabled: developerMode } }));
-		sync("devices", () => apiClient.PUT("/api/v1/devices/availability", { body: { enabled: developerMode } }));
 		return () => {
 			cancelled = true;
 			for (const retry of retries) clearTimeout(retry);
@@ -1471,7 +1468,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (sidebarV2) {
 			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
 			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
-			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...useSidebarViewStore.getState(), cloudUserId: cloudMeUserId })[index];
+			const view = useSidebarViewStore.getState();
+			const { pinned, places } = orchestratorSidebarLayout(sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...view, cloudUserId: cloudMeUserId }), view.pinnedOrchestratorIds, remoteHosts);
+			const bot = [...pinned, ...places.flatMap((place) => place.projects)][index];
 			if (bot) void navigate(projectBotTarget(bot));
 			return;
 		}
@@ -1510,18 +1509,21 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					requestNewTask(routeParams.projectId ?? STANDALONE_WORKSPACE_ID, routeParams.hostId);
 					return;
 				}
-				const targetProject = isNewChatRoute
-					? (newChatProject ?? STANDALONE_WORKSPACE_ID)
-					: (scopedProjectId ?? lastProjectId(workspaces) ?? STANDALONE_WORKSPACE_ID);
+				let targetProject = isNewChatRoute ? newChatProject : scopedProjectId;
+				if (!isNewChatRoute && !targetProject) {
+					targetProject = routeParams.sessionId
+						? queryClient.getQueryData<WorkspaceSession>(["session", routeParams.sessionId])?.workspaceId
+						: lastProjectId(workspaces);
+				}
 				openNewTask({
-					projectId: targetProject,
+					projectId: targetProject ?? STANDALONE_WORKSPACE_ID,
 					isNewChatRoute,
 					localWorkspaces: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey),
 					navigate,
 					requestNewTask,
 				});
 			}),
-		[isNewChatRoute, navigate, newChatHost, newChatProject, queryClient, routeParams.hostId, routeParams.projectId, scopedProjectId, requestNewTask, workspaces],
+		[isNewChatRoute, navigate, newChatHost, newChatProject, queryClient, routeParams.hostId, routeParams.projectId, routeParams.sessionId, scopedProjectId, requestNewTask, workspaces],
 	);
 
 	// ⌘/ toggles: a second press closes the sheet.
@@ -1584,7 +1586,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(
 		() =>
 			onDedicatedShortcut("new-shell-terminal", (handler) => aoBridge.app.onNewShellTerminalShortcut(handler), () => {
-				if (routeParams.sessionId) requestNewShellTerminal();
+				if (!routeParams.sessionId) return;
+				beginTerminalTypeAhead();
+				requestNewShellTerminal();
 			}),
 		[requestNewShellTerminal, routeParams.sessionId],
 	);
@@ -1602,6 +1606,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			sessionId: routeParams.sessionId,
 			cloud: scopedSession?.cloud,
 		});
+		cancelUnboundTerminalTypeAhead();
 		if (!shell) return;
 		setActiveShellTerminal(shell.handleId);
 	}, [
@@ -1826,6 +1831,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			openRemoteProjectSettings: stableOpenRemoteProjectSettings,
 			openProject,
 			remoteHosts,
+			remoteHostsSettled,
 			removeProject: stableRemoveProject,
 			retryRemoteHosts: stableRetryRemoteHosts,
 			validateImport: stableValidateImport,
@@ -1834,6 +1840,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			daemonStatus,
 			openProject,
 			remoteHosts,
+			remoteHostsSettled,
 			stableCloneProject,
 			stableCreateProject,
 			stableInitializeProjectRepository,
@@ -1913,7 +1920,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				</>) : null}
 				<FirstRunOnboarding shellReady={shellReady} />
 				{shellReady ? (<>
-				<ProjectClickOrchestratorNotice />
 				<ArchiveOnMergeNotice />
 				<FirstTaskFunnel />
 				<ArchiveModalHost />

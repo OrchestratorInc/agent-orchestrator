@@ -173,8 +173,8 @@ func TestACPSteerPromptKeepsOneTurnAcrossTheHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Steer: %v", err)
 	}
-	if ref.ProviderTurnID != turn {
-		t.Fatalf("steered turn = %q, want %q", ref.ProviderTurnID, turn)
+	if ref.ProviderTurnID != turn || !ref.Taken {
+		t.Fatalf("steer = %+v, want it taken by %q", ref, turn)
 	}
 	if got := <-agent.steered; got != "edit staging.yaml instead" {
 		t.Fatalf("agent got steer %q", got)
@@ -458,8 +458,8 @@ func TestACPSteerPromptAcknowledgedFirstKeepsTheRunningPrompt(t *testing.T) {
 	t.Parallel()
 	agent := newAckAgent()
 	conv, turn := startAckConversation(t, agent)
-	if _, err := conv.Steer(context.Background(), turn, ports.ChatUserMessage{Text: "use staging"}); err != nil {
-		t.Fatalf("Steer: %v", err)
+	if ref, err := conv.Steer(context.Background(), turn, ports.ChatUserMessage{Text: "use staging"}); err != nil || ref.Taken {
+		t.Fatalf("Steer = %+v, %v, want it only queued until the agent's next step", ref, err)
 	}
 	agent.mu.Lock()
 	steers := append([]string(nil), agent.steers...)

@@ -19,6 +19,7 @@ export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrator
 
 const EXPANDED_BOTS_KEY = "ao.sidebar.expanded-orchestrators";
 const SESSIONS_OPEN_KEY = "ao.sidebar.sessions-open";
+const PINNED_OPEN_KEY = "ao.sidebar.pinned-open";
 
 const DENSITY_VALUES: readonly SidebarDensity[] = ["compact", "detailed"];
 const ORCHESTRATOR_SORT_VALUES: readonly SidebarOrchestratorSort[] = ["recent", "name", "manual"];
@@ -100,6 +101,9 @@ type SidebarViewState = {
 	/** Orchestrators pinned above the rest of the list, newest pin first. */
 	pinnedOrchestratorIds: string[];
 	setOrchestratorPinned: (projectId: string, pinned: boolean) => void;
+	setPinnedOrchestratorOrder: (order: readonly string[]) => void;
+	pinnedOpen: boolean;
+	setPinnedOpen: (open: boolean) => void;
 	setOrchestratorDensity: (density: SidebarDensity) => void;
 	setOrchestratorSort: (sort: SidebarOrchestratorSort) => void;
 	setOrchestratorOrder: (order: readonly string[]) => void;
@@ -159,6 +163,16 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 		const next = pinned ? [projectId, ...current] : current.filter((id) => id !== projectId);
 		write(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY, next);
 		set({ pinnedOrchestratorIds: next });
+	},
+	setPinnedOrchestratorOrder: (order) => {
+		const next = [...new Set(order)];
+		write(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY, next);
+		set({ pinnedOrchestratorIds: next });
+	},
+	pinnedOpen: read(PINNED_OPEN_KEY) !== false,
+	setPinnedOpen: (pinnedOpen) => {
+		write(PINNED_OPEN_KEY, pinnedOpen);
+		set({ pinnedOpen });
 	},
 	setOrchestratorDensity: (orchestratorDensity) => {
 		write(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, orchestratorDensity);
