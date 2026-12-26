@@ -944,7 +944,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
  * lists its tabs flat: each child of [data-tab-strip] holds one frame. The
  * same divider rules as the session strip's above: none beside the selected
  * pill, none after the last tab, which ends one gap before New tab. */
-:is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-tab-strip]:not(.session-inspector__tablist--modular) > :has(+ * [data-terminal-tab-frame][data-active]) [data-terminal-tab-frame]::after,
+:is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-tab-strip]:not(.session-inspector__tablist--modular) > :where(.browser-panel__tab):has(+ * [data-terminal-tab-frame][data-active]) [data-terminal-tab-frame]::after,
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-tab-strip]:not(.session-inspector__tablist--modular) > :last-child [data-terminal-tab-frame]::after {
 	content: none;
 }
@@ -962,7 +962,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > :last-child > [data-terminal-tab-key]:last-child [data-terminal-tab-frame]::after,
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > [data-terminal-tab-key]:last-child [data-terminal-tab-frame]::after,
-.center-panel-shell--tab-pills .session-inspector__tablist--modular > :has(+ [data-terminal-tab-key] [data-terminal-tab-frame][data-active]) > [data-terminal-tab-key]:last-child [data-terminal-tab-frame]::after {
+.center-panel-shell--tab-pills .session-inspector__tablist--modular > :where([data-tab-dock-items]):has(+ [data-terminal-tab-key] [data-terminal-tab-frame][data-active]) > [data-terminal-tab-key]:last-child [data-terminal-tab-frame]::after {
 	content: none;
 }
 
@@ -5057,11 +5057,11 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-bottom-left-radius: 4px;
 }
 
-[data-bubble-user] > :has(+ div .cursor-chat-human-message) > [data-bot-reply] {
+[data-bubble-user] > :where([data-bot-reply-quote]):has(+ div .cursor-chat-human-message) > [data-bot-reply] {
 	border-bottom-right-radius: 4px;
 }
 
-[data-bubble-user] > :has(> [data-bot-reply]) + div .cursor-chat-human-message {
+[data-bubble-user] > :where([data-bot-reply-quote]):has(> [data-bot-reply]) + div .cursor-chat-human-message {
 	border-top-right-radius: 4px;
 }
 
@@ -5192,8 +5192,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 [data-bubble-stack] > [data-bubble-user] + :not([data-bubble-user]) [data-new-messages],
-[data-bubble-stack] > :has(> .chat-question-card) + * [data-new-messages],
-[data-bubble-stack] > :has(> [data-bubble-row] > .chat-question-card) + * [data-new-messages] {
+[data-bubble-stack] > :where([data-bubble-row]):has(> .chat-question-card) + * [data-new-messages],
+[data-bubble-stack] > :where([data-bot-question], [data-answered-questions]):has(> [data-bubble-row] > .chat-question-card) + * [data-new-messages] {
 	margin-top: 0;
 }
 
@@ -5270,8 +5270,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
    12px apart, and 12px from the bubble above and below (the 4px row gap plus
    8px of their own). A card straight after the user's message keeps that
    message's own gap. */
-[data-bubble-stack] > :has(> .chat-question-card),
-[data-bubble-stack] > :has(> [data-bubble-row] > .chat-question-card) {
+[data-bubble-stack] > :where([data-bubble-row]):has(> .chat-question-card),
+[data-bubble-stack] > :where([data-bot-question], [data-answered-questions]):has(> [data-bubble-row] > .chat-question-card) {
 	row-gap: 12px;
 	margin-block: 8px;
 }
