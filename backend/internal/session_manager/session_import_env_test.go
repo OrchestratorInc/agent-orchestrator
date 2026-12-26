@@ -114,7 +114,7 @@ func TestNonImportTerminalLaunchEnvironmentRemainsIdentical(t *testing.T) {
 	expected[EnvBrowserCapability] = "synthetic-ordinary-token"
 	expected[EnvRuntimeLaunchID] = "launch-new"
 	pinRuntimePermissionEnv(expected, restoredAgentConfig(record, project.Config).Permissions)
-	manager.augmentRuntimePATHForLaunchBinary(ctx, expected, []string{"gemini"})
+	manager.augmentTerminalPATH(ctx, record, expected, []string{"gemini"})
 	issuer := &scriptedBrowserCapabilities{issues: []browserCapabilityIssue{{token: "synthetic-ordinary-token", verifier: "synthetic-ordinary-verifier"}}}
 	manager.browserCapabilities = issuer
 	if _, err := manager.ResumeAgentWithMode(ctx, record.ID); err != nil {

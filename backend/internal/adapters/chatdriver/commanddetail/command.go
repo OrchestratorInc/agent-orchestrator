@@ -22,6 +22,15 @@ func UnwrapShell(command string) string {
 	return command
 }
 
+// ShellScript returns the script passed to a shell, excluding positional
+// arguments. Unlike shell text, argv already has quoting removed.
+func ShellScript(argv []string) (string, bool) {
+	if len(argv) >= 3 && (argv[1] == "-c" || argv[1] == "-lc") && looksLikeShell(argv[0]) {
+		return argv[2], true
+	}
+	return "", false
+}
+
 func looksLikeShell(prefix string) bool {
 	base := prefix
 	if idx := strings.LastIndex(prefix, "/"); idx >= 0 {
