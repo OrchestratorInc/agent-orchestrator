@@ -1236,7 +1236,7 @@ export const ChatComposer = memo(function ChatComposer({
 		pendingDraftPersist.current = {
 			scope: draftScope,
 			scopeKey: draftScopeKey,
-			text,
+			text: secretHostId ? text.replace(/^(\s*\/secret\s)[\s\S]+$/, "$1") : text,
 			mentions: mentions.length > 0 ? [...mentions] : EMPTY_MENTIONS,
 		};
 		if (!mountedRef.current || draftScopeKey !== activeDraftScopeKeyRef.current) {
@@ -1249,7 +1249,7 @@ export const ChatComposer = memo(function ChatComposer({
 			pendingDraftPersistTimer.current = undefined;
 			flushPendingDraftPersist();
 		}, DRAFT_PERSIST_DEBOUNCE_MS);
-	}, [draftScope, draftScopeKey, flushPendingDraftPersist, registeredDraftFlush]);
+	}, [draftScope, draftScopeKey, flushPendingDraftPersist, registeredDraftFlush, secretHostId]);
 	const persistComposerText = useCallback((text: string) => {
 		if (!draftScope) return;
 		const pending = pendingDraftPersist.current;
@@ -2919,15 +2919,6 @@ export const ChatComposer = memo(function ChatComposer({
 		handle.insertText(before === "" || /\s$/.test(before) ? "@" : " @");
 	}, []);
 
-	const insertSecretMention = useCallback((mention: string) => {
-		const handle = editor.current;
-		if (!handle) return;
-		handle.focus();
-		const { text, caret } = handle.getSnapshot();
-		const at = caret ?? text.length;
-		handle.insertText(`${/(^|\s)$/.test(text.slice(0, at)) ? "" : " "}${mention}${/^\s/.test(text.slice(at)) ? "" : " "}`);
-	}, []);
-
 	const stageReset = useCallback(() => {
 		if (!draftScope) return;
 		flushPendingDraftPersist();
@@ -4316,7 +4307,10 @@ export const ChatComposer = memo(function ChatComposer({
 						hostId={secretHostId}
 						initialValue={secretDraft}
 						takenNames={mentionedSecretNames(textRef.current)}
-						onAdd={insertSecretMention}
+						onAdd={(name, wire) => {
+							editor.current?.focus();
+							editor.current?.insertChip({ kind: "secret", name, wire });
+						}}
 						onClose={() => setSecretDraft(undefined)}
 					/>
 				) : null}

@@ -8,7 +8,7 @@ import { ComposerChip, ComposerChipPreview } from "./ComposerChip";
  * only for a wire this records or a skill the session lists.
  */
 export type ComposerSentToken = {
-	kind: "skill" | "file";
+	kind: "skill" | "file" | "secret";
 	/** The skill name or the workspace path. */
 	value: string;
 	/** What the chip shows: `/review`, or a file's name. */
@@ -35,7 +35,7 @@ function validToken(value: unknown): value is ComposerSentToken {
 	if (!value || typeof value !== "object") return false;
 	const token = value as Record<string, unknown>;
 	return (
-		(token.kind === "skill" || token.kind === "file") &&
+		(token.kind === "skill" || token.kind === "file" || token.kind === "secret") &&
 		typeof token.value === "string" &&
 		typeof token.display === "string" &&
 		typeof token.wire === "string" &&

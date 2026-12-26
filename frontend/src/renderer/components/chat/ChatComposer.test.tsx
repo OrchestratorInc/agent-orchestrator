@@ -144,10 +144,18 @@ it("saves what follows /secret in a private file and never sends it", async () =
 	expect(within(dialog).getByLabelText("Value")).toHaveValue("sk-live-1");
 	await userEvent.type(within(dialog).getByLabelText("Name"), "API_KEY");
 	await userEvent.click(within(dialog).getByRole("button", { name: "Add to message" }));
-	await waitFor(() => expect(composerWireText(field)).toContain("API_KEY (saved in `/private/secret-1`"));
+	await waitFor(() => expect(composerWireText(field)).toContain('API_KEY (saved in "/private/secret-1"'));
 	expect(saveSecretFile).toHaveBeenCalledWith({ value: "sk-live-1" }, "local");
 	expect(composerWireText(field)).not.toContain("sk-live-1");
 	expect(onSend).not.toHaveBeenCalled();
+});
+
+it("never saves what follows /secret in the draft", async () => {
+	const { field } = renderComposer({ secretHostId: "local", draftSessionId: "secret-draft" });
+	await typeInLexicalEditor(field, "/secret sk-live-1");
+	fireEvent(window, new Event("blur"));
+	expect(readChatSessionDraft("secret-draft").composer.text).toBe("/secret ");
+	expect(composerWireText(field)).toBe("/secret sk-live-1");
 });
 
 describe("send key preference", () => {

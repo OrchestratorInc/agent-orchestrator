@@ -660,7 +660,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, secr
 						</>}
 						{!account && providerKeyLinkable(agentId, item.id) && (secretAccounts.length > 0 || source) ? <>
 							<span className={fieldLabelClass}>{t("secret.source")}</span>
-							<SecretSourceMenu value={source} sources={secretAccounts} disabled={locked} onChange={(next) => { setSource(next); if (!next || !source) setSecret(""); setModels([]); discardModelRequest(); setError(""); }} />
+							<div className="flex"><SecretSourceMenu value={source} sources={secretAccounts} disabled={locked} onChange={(next) => { setSource(next); if (!next || !source) setSecret(""); setModels([]); discardModelRequest(); setError(""); }} /></div>
 						</> : null}
 						<>
 							<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{secretLabel(item.id)}</label>

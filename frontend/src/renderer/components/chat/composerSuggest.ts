@@ -176,7 +176,8 @@ export type SuggestionIcon =
 /** What a picked session or pull request puts in the message. */
 export type ComposerReference =
 	| { kind: "link"; href: string }
-	| { kind: "session"; href: string; title: string; provider: string };
+	| { kind: "session"; href: string; title: string; provider: string }
+	| { kind: "secret"; name: string; wire: string };
 
 export interface ComposerSessionCandidate {
 	/** The session's `ao://sessions/...` link. */

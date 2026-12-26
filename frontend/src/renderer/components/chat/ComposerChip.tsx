@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, type ComponentProps, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { Box, Folder } from "@/components/app-icons";
+import { Box, Folder, KeyRound } from "@/components/app-icons";
 import { isMarkdownFilePath } from "../../lib/markdown-frontmatter";
 import type { MarkdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { parseSessionLink } from "../../lib/session-links";
@@ -19,7 +19,7 @@ import { ComposerFeatureIcon, featureChipId, featureDescription } from "./compos
  * chips this way and a sent message draws them again the same way, so a chip
  * reads the same before and after sending.
  */
-export type ComposerChipKind = "skill" | "file" | "session";
+export type ComposerChipKind = "skill" | "file" | "session" | "secret";
 
 /** The pill every composer chip sits on. */
 export const COMPOSER_CHIP_CLASS = "relative mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded bg-interactive-active px-1.5 text-control font-medium leading-5 whitespace-nowrap";
@@ -58,7 +58,7 @@ export const ComposerChipSourcesContext = createContext<ComposerChipSources>({})
  */
 export function ComposerChipFace({ kind, value, label, text, provider }: { kind: ComposerChipKind; value: string; label: string; text?: string; provider?: string }) {
 	const feature = kind === "skill" ? featureChipId(value) : undefined;
-	const Icon = kind === "skill" ? Box : value.endsWith("/") ? Folder : composerFileIcon(value);
+	const Icon = kind === "skill" ? Box : kind === "secret" ? KeyRound : value.endsWith("/") ? Folder : composerFileIcon(value);
 	return (
 		<>
 			{kind === "session"
@@ -142,6 +142,7 @@ function useChipPreview(kind: ComposerChipKind, value: string, label: string, hr
 			/>
 		);
 	}
+	if (kind === "secret") return () => <SkillPreviewCard name={label} description={t("secret.privacy")} />;
 	if (kind === "skill") {
 		const feature = featureChipId(value);
 		const description = feature

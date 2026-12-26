@@ -17,15 +17,15 @@ const NAME_PLACEHOLDER = "API_KEY";
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 /** What the agent reads in place of the secret. */
-const secretMention = (name: string, path: string) => `${name} (saved in \`${path}\`; read it inside commands and never print it)`;
+const secretMention = (name: string, path: string) => `${name} (saved in "${path.replaceAll("\\", "/")}"; read it inside commands and never print it)`;
 
-export const mentionedSecretNames = (text: string) => [...text.matchAll(/([A-Za-z_][A-Za-z0-9_]*) \(saved in `/g)].map((match) => match[1]);
+export const mentionedSecretNames = (text: string) => [...text.matchAll(/([A-Za-z_][A-Za-z0-9_]*) \(saved in "/g)].map((match) => match[1]);
 
 export function AddSecretDialog({ hostId, initialValue, takenNames, onAdd, onClose }: {
 	hostId: string;
 	initialValue: string;
 	takenNames: string[];
-	onAdd: (mention: string) => void;
+	onAdd: (name: string, mention: string) => void;
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
@@ -46,7 +46,7 @@ export function AddSecretDialog({ hostId, initialValue, takenNames, onAdd, onClo
 		setError("");
 		try {
 			const path = await saveSecretFile(accountId ? { reference: { accountId, reference: reference.trim() } } : { value: value.trim() }, hostId);
-			onAdd(secretMention(trimmed, path));
+			onAdd(trimmed, secretMention(trimmed, path));
 			onClose();
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : t("settings.secrets.saveFailed"));
