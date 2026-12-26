@@ -12,8 +12,7 @@ import (
 
 // savedDefaultsFake is the settings service as the manager sees it.
 type savedDefaultsFake struct {
-	harness    map[domain.AgentHarness]domain.HarnessDefault
-	standalone domain.StandaloneDefault
+	harness map[domain.AgentHarness]domain.HarnessDefault
 }
 
 func (savedDefaultsFake) DefaultSessionMode(context.Context) domain.SessionMode {
@@ -26,10 +25,6 @@ func (savedDefaultsFake) DefaultPermissions(context.Context, domain.AgentHarness
 
 func (f savedDefaultsFake) HarnessDefault(_ context.Context, agent domain.AgentHarness) domain.HarnessDefault {
 	return f.harness[agent]
-}
-
-func (f savedDefaultsFake) StandaloneDefault(context.Context) domain.StandaloneDefault {
-	return f.standalone
 }
 
 func savedDefaultsManager(defaults savedDefaultsFake, models ...ports.AgentModelInfo) *Manager {
@@ -47,9 +42,8 @@ func TestSavedModelDefaultPrecedence(t *testing.T) {
 		harness: map[domain.AgentHarness]domain.HarnessDefault{
 			domain.HarnessCodex: {DefaultModel: "gpt-agent", DefaultEffort: "high"},
 		},
-		standalone: domain.StandaloneDefault{Agent: domain.HarnessCodex, Model: "gpt-standalone", Effort: "low"},
 	}
-	m := savedDefaultsManager(defaults, ports.AgentModelInfo{ID: "gpt-agent"}, ports.AgentModelInfo{ID: "gpt-standalone"}, ports.AgentModelInfo{ID: "gpt-explicit"})
+	m := savedDefaultsManager(defaults, ports.AgentModelInfo{ID: "gpt-agent"}, ports.AgentModelInfo{ID: "gpt-explicit"})
 	worker := func(project domain.ProjectID, model string) ports.SpawnConfig {
 		return ports.SpawnConfig{ProjectID: project, Kind: domain.KindWorker, Harness: domain.HarnessCodex, AgentConfig: ports.AgentConfig{Model: model}}
 	}
@@ -69,7 +63,7 @@ func TestSavedModelDefaultPrecedence(t *testing.T) {
 			project:   domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Model: "opus"}}},
 			wantModel: "gpt-agent", wantEffort: "high", wantMarked: true},
 		{name: "agent default for a project session", cfg: worker("p", ""), wantModel: "gpt-agent", wantEffort: "high", wantMarked: true},
-		{name: "standalone default before agent default", cfg: worker("", ""), wantModel: "gpt-standalone", wantEffort: "low", wantMarked: true},
+		{name: "agent default for a session without a project", cfg: worker("", ""), wantModel: "gpt-agent", wantEffort: "high", wantMarked: true},
 		{name: "project effort keeps over default effort", cfg: worker("p", ""),
 			project:   domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "medium"}},
 			wantModel: "gpt-agent", wantMarked: true},
@@ -83,18 +77,6 @@ func TestSavedModelDefaultPrecedence(t *testing.T) {
 					got.AgentConfig.Model, got.AgentConfig.Effort, got.ModelFromSettings, tc.wantModel, tc.wantEffort, tc.wantMarked)
 			}
 		})
-	}
-}
-
-// A standalone default for another agent leaves the agent's own default.
-func TestSavedModelDefaultStandaloneOnlyForItsAgent(t *testing.T) {
-	m := savedDefaultsManager(savedDefaultsFake{
-		harness:    map[domain.AgentHarness]domain.HarnessDefault{domain.HarnessCodex: {DefaultModel: "gpt-agent"}},
-		standalone: domain.StandaloneDefault{Agent: domain.HarnessClaudeCode, Model: "opus"},
-	}, ports.AgentModelInfo{ID: "gpt-agent"})
-	got := m.withSavedModelDefault(context.Background(), ports.SpawnConfig{Kind: domain.KindWorker, Harness: domain.HarnessCodex}, domain.ProjectConfig{})
-	if got.AgentConfig.Model != "gpt-agent" {
-		t.Fatalf("model = %q, want the Codex default", got.AgentConfig.Model)
 	}
 }
 
@@ -164,26 +146,11 @@ func TestResolveAgentConfigDropsARefusedSettingsDefault(t *testing.T) {
 func TestSavedEffortAppliesWithoutASavedModel(t *testing.T) {
 	ctx := context.Background()
 	m := savedDefaultsManager(savedDefaultsFake{
-		harness:    map[domain.AgentHarness]domain.HarnessDefault{domain.HarnessCodex: {DefaultEffort: "high"}},
-		standalone: domain.StandaloneDefault{Agent: domain.HarnessClaudeCode, Effort: "max"},
+		harness: map[domain.AgentHarness]domain.HarnessDefault{domain.HarnessCodex: {DefaultEffort: "high"}},
 	})
 	got := m.withSavedModelDefault(ctx, ports.SpawnConfig{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex}, domain.ProjectConfig{})
 	if got.AgentConfig.Model != "" || got.AgentConfig.Effort != "high" || got.ModelFromSettings || !got.EffortFromSettings {
 		t.Fatalf("agent effort-only default: %+v", got)
-	}
-	got = m.withSavedModelDefault(ctx, ports.SpawnConfig{Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode}, domain.ProjectConfig{})
-	if got.AgentConfig.Effort != "max" || !got.EffortFromSettings {
-		t.Fatalf("standalone effort-only default: %+v", got.AgentConfig)
-	}
-
-	// A standalone default that names only an effort keeps the agent's saved model.
-	both := savedDefaultsManager(savedDefaultsFake{
-		harness:    map[domain.AgentHarness]domain.HarnessDefault{domain.HarnessCodex: {DefaultModel: "gpt-agent", DefaultEffort: "low"}},
-		standalone: domain.StandaloneDefault{Agent: domain.HarnessCodex, Effort: "high"},
-	}, ports.AgentModelInfo{ID: "gpt-agent"})
-	got = both.withSavedModelDefault(ctx, ports.SpawnConfig{Kind: domain.KindWorker, Harness: domain.HarnessCodex}, domain.ProjectConfig{})
-	if got.AgentConfig.Model != "gpt-agent" || got.AgentConfig.Effort != "high" {
-		t.Fatalf("standalone effort with the agent's model: %+v", got.AgentConfig)
 	}
 	explicit := m.withSavedModelDefault(ctx, ports.SpawnConfig{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
 		AgentConfig: ports.AgentConfig{Effort: "low"}}, domain.ProjectConfig{})

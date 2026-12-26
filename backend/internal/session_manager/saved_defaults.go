@@ -1,7 +1,6 @@
 package sessionmanager
 
 import (
-	"cmp"
 	"context"
 	"strings"
 
@@ -13,13 +12,11 @@ import (
 // service implements it; a SessionModeDefaults without it applies none.
 type SavedModelDefaults interface {
 	HarnessDefault(ctx context.Context, agent domain.AgentHarness) domain.HarnessDefault
-	StandaloneDefault(ctx context.Context) domain.StandaloneDefault
 }
 
 // withSavedModelDefault gives a new session the model and effort saved in
 // Settings when nothing closer names them. Precedence, highest first: the
-// request's own model or effort, the project's role or base config, the
-// standalone default (a session without a project on that agent), the agent's
+// request's own model or effort, the project's role or base config, the agent's
 // default. A project that names a model owns the effort that goes with it. A
 // restored, forked, or moved session keeps what it had. A saved model the
 // saved catalog shows as unavailable is skipped with its effort, so the
@@ -38,13 +35,8 @@ func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConf
 	if base.Model != "" || base.DefaultModel || base.Mode != "" {
 		return cfg
 	}
-	// Each field falls through on its own: a standalone default that names
-	// only an effort still starts on the agent's default model.
 	saved := reader.HarnessDefault(ctx, harness)
 	model, effort := saved.DefaultModel, saved.DefaultEffort
-	if standalone := reader.StandaloneDefault(ctx); cfg.ProjectID == "" && standalone.Agent == harness {
-		model, effort = cmp.Or(standalone.Model, model), cmp.Or(standalone.Effort, effort)
-	}
 	if model != "" {
 		probe := cfg
 		probe.Harness = harness

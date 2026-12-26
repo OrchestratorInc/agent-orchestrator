@@ -520,7 +520,7 @@ describe("NewOrchestratorOnboarding", () => {
 	const signedOutAgent = (id: string, label: string) => ({ ...readyAgent(id, label), authentication: { state: "unauthorized", freshness: "fresh" }, effectiveReadiness: "not_ready" });
 	const picker = () => screen.getByRole("group", { name: "Agent picker" });
 
-	it("offers this computer's ready agents beside the machine choice, starts on the Settings default, and makes it on the one picked", async () => {
+	it("offers this computer's ready agents beside the machine choice, starts on the first ready one, and makes it on the one picked", async () => {
 		state.readiness.local = [readyAgent("claude-code", "Claude Code"), readyAgent("codex", "Codex"), signedOutAgent("cursor", "Cursor"), readyAgent("pi", "Pi"), readyAgent("gemini", "Gemini")];
 		state.settings.local = { chatHarnesses: ["claude-code", "codex", "cursor", "pi", "gemini"], standaloneDefault: { agent: "codex", model: "gpt-5.5", effort: "medium" } };
 		state.permissionModes = { modes: new Map([["claude-code", ["default", "auto"]], ["codex", ["auto"]], ["pi", ["bypass-permissions"]]]), unavailable: new Map([["gemini", "no adapter"]]) };
@@ -530,8 +530,8 @@ describe("NewOrchestratorOnboarding", () => {
 		const modelRow = picker().closest("[data-new-orchestrator-model-row]");
 		expect(modelRow).toHaveTextContent(/^Model/);
 		expect(screen.getByRole("radiogroup", { name: "Where should its agents work?" }).compareDocumentPosition(modelRow as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(picker()).toHaveAttribute("data-agent", "codex");
-		expect(picker()).toHaveAttribute("data-model", "gpt-5.5");
+		expect(picker()).toHaveAttribute("data-agent", "claude-code");
+		expect(picker()).toHaveAttribute("data-model", "");
 		expect(picker()).toHaveAttribute("data-view", "local");
 		expect(within(picker()).getAllByRole("button").map((button) => button.textContent)).toEqual(["Claude Code", "Codex", "Gemini · Chat not set up", "Pi · Can't run an orchestrator", "Cursor · Not signed in", "Low effort", "Model B"]);
 		await userEvent.click(within(picker()).getByRole("button", { name: "Claude Code" }));
@@ -541,9 +541,9 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "", agent: { harness: "claude-code", model: "claude-code-model", mode: "", effort: "low" } });
 	});
 
-	it("holds Continue and Add later until it knows the agent, then makes it on the Settings default that arrived", async () => {
+	it("holds Continue and Add later until it knows the agent, then makes it on the first ready one that arrived", async () => {
 		state.readiness.local = "pending";
-		state.settings.local = { chatHarnesses: ["claude-code", "codex"], standaloneDefault: { agent: "codex", model: "gpt-5.5", effort: "high" } };
+		state.settings.local = { chatHarnesses: ["claude-code", "codex"] };
 		const view = renderOnboarding();
 		await next();
 		await next();
@@ -551,14 +551,14 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.queryByRole("group", { name: "Agent picker" })).toBeNull();
 		state.readiness.local = [readyAgent("claude-code", "Claude Code"), readyAgent("codex", "Codex")];
 		view.rerender(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
-		expect(picker()).toHaveAttribute("data-agent", "codex");
+		expect(picker()).toHaveAttribute("data-agent", "claude-code");
 		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
-		expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "codex", model: "gpt-5.5", mode: "", effort: "high" } }));
+		expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "claude-code", model: "", mode: "", effort: "" } }));
 	});
 
 	it("still makes it, on the machine's own default agent, when its agents can't be read", async () => {
 		state.readiness.local = "pending";
-		state.settings.local = { chatHarnesses: ["codex"], standaloneDefault: { agent: "codex" } };
+		state.settings.local = { chatHarnesses: ["codex"] };
 		const view = renderOnboarding();
 		await next();
 		await next();

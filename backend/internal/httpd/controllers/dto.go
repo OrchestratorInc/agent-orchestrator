@@ -5292,9 +5292,6 @@ type SettingsResponse struct {
 	// models pickers leave out, and the model and effort a session on that
 	// harness starts with when neither the spawn nor the project role names one.
 	HarnessDefaults map[string]domain.HarnessDefault `json:"harnessDefaults,omitempty"`
-	// StandaloneDefault is the agent, model, and effort a session without a
-	// project starts with when the spawn names none.
-	StandaloneDefault domain.StandaloneDefault `json:"standaloneDefault" description:"The agent, model and effort a session without a project starts with when the spawn names none (Settings, Agents). An empty agent leaves the client's last-used agent in place."`
 	// DefaultSessionMode applies to sessions created from now on. Changing it
 	// never alters an existing session; only an explicit interface transition can.
 	DefaultSessionMode string `json:"defaultSessionMode" enum:"chat,tui"`
@@ -5367,14 +5364,6 @@ type UpdateHarnessDefaultRequest struct {
 	// DefaultEffort goes with DefaultModel where the harness takes an effort.
 	// Empty clears it.
 	DefaultEffort *string `json:"defaultEffort,omitempty" maxLength:"64"`
-}
-
-// UpdateStandaloneDefaultRequest replaces the default for sessions without a
-// project. An empty agent clears it; a model or effort needs an agent.
-type UpdateStandaloneDefaultRequest struct {
-	Agent  string `json:"agent"`
-	Model  string `json:"model,omitempty" maxLength:"256"`
-	Effort string `json:"effort,omitempty" maxLength:"64"`
 }
 
 // UpdateVersionRefreshRequest flips whether open sessions move to new harness releases.

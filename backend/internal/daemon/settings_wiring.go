@@ -44,7 +44,6 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		SessionRetentionDays:      row.SessionRetentionDays,
 		AccountHandoff:            row.AccountHandoff,
 		ArchiveOnMerge:            row.ArchiveOnMerge,
-		StandaloneDefault:         row.StandaloneDefault,
 		UpdatedAt:                 row.UpdatedAt,
 	}, nil
 }
@@ -116,10 +115,6 @@ func (s settingsStore) SetAccountHandoff(ctx context.Context, enabled bool, now 
 
 func (s settingsStore) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault, now time.Time) error {
 	return s.store.SetHarnessDefault(ctx, agent, value, now)
-}
-
-func (s settingsStore) SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault, now time.Time) error {
-	return s.store.SetStandaloneDefault(ctx, value, now)
 }
 
 // The session manager reads default models through its SessionModeDefaults,

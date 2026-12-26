@@ -326,7 +326,6 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	contentClassName,
 	value: savedValue,
 	variant = "stacked",
-	noneLabel,
 }: {
 	agents?: AgentInfo[];
 	disabled?: boolean;
@@ -350,8 +349,6 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	contentClassName?: string;
 	value: string;
 	variant?: "stacked" | "settings-row" | "settings-control" | "chip";
-	/** Settings variants: a first choice with an empty value, for "no agent chosen". */
-	noneLabel?: string;
 }) {
 	const { t } = useTranslation();
 	const value = listedAgentId(savedValue, agents);
@@ -374,14 +371,11 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	const setupHint = needsSetup ? <span className="text-xs text-muted-foreground">{t("agentSelector.needsSetup")}</span> : null;
 
 	if (variant === "settings-row" || variant === "settings-control") {
-		const menuOptions = [
-			...(noneLabel ? [{ value: "", label: noneLabel }] : []),
-			...visibleOptions.map((agent) => ({
-				value: agent.id,
-				label: agent.label,
-				disabled: agent.disabled,
-			})),
-		];
+		const menuOptions = visibleOptions.map((agent) => ({
+			value: agent.id,
+			label: agent.label,
+			disabled: agent.disabled,
+		}));
 
 		const control = (
 				<SettingsOptionMenu

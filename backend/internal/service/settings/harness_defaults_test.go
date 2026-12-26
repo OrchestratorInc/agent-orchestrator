@@ -165,45 +165,6 @@ func TestHarnessDefaultModelPatchKeepsOtherFieldsAndValidates(t *testing.T) {
 	}
 }
 
-type standaloneSettingsStore struct {
-	hibernationSettingsStore
-	value domain.StandaloneDefault
-}
-
-func (s *standaloneSettingsStore) GetAppSettings(context.Context) (Snapshot, error) {
-	return Snapshot{StandaloneDefault: s.value}, nil
-}
-
-func (s *standaloneSettingsStore) SetStandaloneDefault(_ context.Context, value domain.StandaloneDefault, _ time.Time) error {
-	s.value = value
-	return nil
-}
-
-func TestStandaloneDefaultValidates(t *testing.T) {
-	ctx := context.Background()
-	store := &standaloneSettingsStore{}
-	svc := New(store, nil, Offering{}, nil)
-	if _, err := svc.SetStandaloneDefault(ctx, domain.StandaloneDefault{Agent: "not-an-agent"}); !errors.Is(err, ErrUnknownHarness) {
-		t.Fatalf("unknown agent: %v", err)
-	}
-	if _, err := svc.SetStandaloneDefault(ctx, domain.StandaloneDefault{Model: "gpt-5"}); !errors.Is(err, ErrInvalidStandaloneDefault) {
-		t.Fatalf("model without agent: %v", err)
-	}
-	if _, err := svc.SetStandaloneDefault(ctx, domain.StandaloneDefault{Agent: domain.HarnessCodex, Model: " gpt-5 ", Effort: "low"}); err != nil {
-		t.Fatal(err)
-	}
-	want := domain.StandaloneDefault{Agent: domain.HarnessCodex, Model: "gpt-5", Effort: "low"}
-	if got := svc.StandaloneDefault(ctx); got != want {
-		t.Fatalf("got %+v", got)
-	}
-	if _, err := svc.SetStandaloneDefault(ctx, domain.StandaloneDefault{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := svc.StandaloneDefault(ctx); got != (domain.StandaloneDefault{}) {
-		t.Fatalf("clear = %+v", got)
-	}
-}
-
 // Concurrent patches to different fields of one harness keep both changes.
 func TestHarnessDefaultConcurrentPatchesKeepEachOther(t *testing.T) {
 	ctx := context.Background()

@@ -275,11 +275,11 @@ export type ComposerAgentChoice = { id: string; label: string; unavailable?: str
  * The agents the composer's picker offers, ranked as in New Task. Chat agents and installed agents
  * that are signed out are still offered dimmed with the reason, so the picker opens their setup.
  */
-export function composerAgentChoices({ agents, cloud, hostId, launchableLocalDefault, chatAgents, fallbackAgents, reasons }: {
+export function composerAgentChoices({ agents, cloud, hostId, launchableLastAgent, chatAgents, fallbackAgents, reasons }: {
 	agents: readonly AgentInfo[] | undefined;
 	cloud: boolean;
 	hostId?: string;
-	launchableLocalDefault?: string;
+	launchableLastAgent?: string;
 	chatAgents: readonly string[];
 	fallbackAgents: readonly AgentInfo[];
 	reasons: { notInstalled: string; notSignedIn: string; needsSetup: string };
@@ -289,7 +289,7 @@ export function composerAgentChoices({ agents, cloud, hostId, launchableLocalDef
 	const runs = hostId ? isLaunchableAgent : startsLocally;
 	const offeredForSetup = (agent: AgentInfo) => !cloud && (chatAgents.includes(agent.id) || agent.authentication.state === "unauthorized");
 	return ranked.flatMap((agent) => {
-		if (agent.id === launchableLocalDefault || runs(agent)) return [{ id: agent.id, label: agent.label }];
+		if (agent.id === launchableLastAgent || runs(agent)) return [{ id: agent.id, label: agent.label }];
 		if (!offeredForSetup(agent)) return [];
 		const unavailable = agent.installation.state === "not_installed" ? reasons.notInstalled
 			: agent.authentication.state === "unauthorized" ? reasons.notSignedIn

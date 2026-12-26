@@ -1424,8 +1424,6 @@ export type AOSettings = {
 	orchestratorMode?: OrchestratorMode;
 	/** What an orchestrator notifies about, on this machine. Undefined before V2. */
 	orchestratorNotifications?: OrchestratorNotifications;
-	/** The agent, model and effort Settings names as the machine's default; undefined where none is set. */
-	standaloneDefault?: { agent: string; model?: string; effort?: string };
 	/** Each agent's default permission mode from Settings, where one is set. */
 	harnessPermissions?: Record<string, string>;
 };
@@ -1440,7 +1438,6 @@ export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
 		chatHarnesses: Array.isArray(data?.chatHarnesses) ? data.chatHarnesses.filter((value: unknown): value is string => typeof value === "string") : [],
 		orchestratorMode: parseOrchestratorMode(data?.orchestratorMode),
 		orchestratorNotifications: parseOrchestratorNotifications(data?.orchestratorNotifications),
-		standaloneDefault: parseStandaloneDefault(data?.standaloneDefault),
 		harnessPermissions: parseHarnessPermissions(data?.harnessDefaults),
 	};
 }
@@ -1449,12 +1446,6 @@ function parseHarnessPermissions(value: unknown): Record<string, string> | undef
 	if (!value || typeof value !== "object") return undefined;
 	const entries = Object.entries(value as Record<string, { permissions?: unknown } | null>).flatMap(([agent, entry]) => (typeof entry?.permissions === "string" && entry.permissions ? [[agent, entry.permissions] as const] : []));
 	return entries.length ? Object.fromEntries(entries) : undefined;
-}
-
-function parseStandaloneDefault(value: unknown): AOSettings["standaloneDefault"] {
-	const raw = value as { agent?: unknown; model?: unknown; effort?: unknown } | null | undefined;
-	if (typeof raw?.agent !== "string" || !raw.agent) return undefined;
-	return { agent: raw.agent, ...(typeof raw.model === "string" && raw.model ? { model: raw.model } : {}), ...(typeof raw.effort === "string" && raw.effort ? { effort: raw.effort } : {}) };
 }
 
 function parseOrchestratorNotifications(value: unknown): OrchestratorNotifications | undefined {

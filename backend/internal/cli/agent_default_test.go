@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestAgentDefaultShowSetAndStandalone(t *testing.T) {
+func TestAgentDefaultShowAndSet(t *testing.T) {
 	cfg := setConfigEnv(t)
 	var requests []string
 	var bodies []map[string]any
@@ -35,19 +35,16 @@ func TestAgentDefaultShowSetAndStandalone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("show: %v %s", err, errOut)
 	}
-	for _, want := range []string{"claude-code", "opus", "codex", "gpt-5", "high"} {
+	for _, want := range []string{"codex", "gpt-5", "high"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("show output missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "aider") {
-		t.Fatalf("an agent with no default model is listed:\n%s", out)
+	if strings.Contains(out, "aider") || strings.Contains(out, "opus") {
+		t.Fatalf("an agent with no default model, or an older daemon's standalone default, is listed:\n%s", out)
 	}
 	if _, errOut, err := executeCLI(t, deps, "agent", "default", "set", "codex", "--model", "gpt-5"); err != nil {
 		t.Fatalf("set: %v %s", err, errOut)
-	}
-	if _, errOut, err := executeCLI(t, deps, "agent", "default", "standalone", "--agent", "codex", "--model", "gpt-5"); err != nil {
-		t.Fatalf("standalone: %v %s", err, errOut)
 	}
 	for _, args := range [][]string{
 		{"agent", "default", "standalone"},
@@ -62,14 +59,12 @@ func TestAgentDefaultShowSetAndStandalone(t *testing.T) {
 	wantRequests := []string{
 		"GET /api/v1/settings",
 		"PATCH /api/v1/settings/harness-defaults/codex",
-		"PUT /api/v1/settings/standalone-default",
 	}
 	if !reflect.DeepEqual(requests, wantRequests) {
 		t.Fatalf("requests = %#v", requests)
 	}
 	wantBodies := []map[string]any{
 		{"defaultModel": "gpt-5"},
-		{"agent": "codex", "model": "gpt-5"},
 	}
 	if !reflect.DeepEqual(bodies, wantBodies) {
 		t.Fatalf("bodies = %#v", bodies)
