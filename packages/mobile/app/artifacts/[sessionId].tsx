@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { ArtifactPoster } from "../../lib/ArtifactPoster";
 import { useArtifactActions } from "../../lib/artifact-menu";
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
@@ -12,6 +12,7 @@ import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { relativeTime } from "../../lib/notificationView";
 import type { ArtifactsBackend } from "../../lib/artifactsBackend";
 import { useArtifactsBackend } from "../../lib/useArtifactsBackend";
+import { Spinner } from "../../lib/Spinner";
 import { HostScope, useAppSelector } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
@@ -129,7 +130,7 @@ function SessionArtifactsContent() {
 	// that refused this phone says so rather than spinning (see machineState).
 	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
 	if (machine === "offline") return <View style={styles.center}><MachineOfflineState message="Artifacts load once the app reconnects." /></View>;
-	if (!artifacts && (loading || !backend)) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (!artifacts && (loading || !backend)) return <View style={styles.center}><Spinner accessibilityLabel="Loading artifacts" color={t.accent} /></View>;
 	if (!artifacts) return <View style={styles.center}><EmptyState icon="alert-triangle" title="Couldn't load artifacts" message={error} action={<Button title="Try again" icon="refresh-cw" onPress={() => void onRefresh()} />} /></View>;
 
 	return (

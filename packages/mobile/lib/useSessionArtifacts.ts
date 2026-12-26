@@ -37,7 +37,8 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 	const current = useRef({ backend, sessionId });
 	current.current = { backend, sessionId };
 
-	const load = useCallback(async () => {
+	const load = useCallback(async (mode: "foreground" | "background") => {
+		if (mode === "foreground") setLoading(true);
 		if (!backend || !sessionId) return;
 		setError(undefined);
 		// Still the same machine; for Cloud, a renewed signed prefix reads the same list.
@@ -48,13 +49,12 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		} catch (cause) {
 			if (same()) setError(userFacingError(cause));
 		} finally {
-			if (same()) setLoading(false);
+			if (mode === "foreground" && same()) setLoading(false);
 		}
 	}, [backend, sessionId]);
 
 	useEffect(() => {
-		setLoading(true);
-		void load();
+		void load("foreground");
 	}, [load]);
 
 	const isListed = useRef(false);
@@ -64,16 +64,16 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		// The first focus is the mount, which already read the session; the
 		// board's poll keeps a listed session current.
 		if (focusedBefore.current) {
-			if (!isListed.current) void load();
+			if (!isListed.current) void load("background");
 			setVerifyTick((tick) => tick + 1);
 		}
 		focusedBefore.current = true;
-		const timer = setInterval(() => { if (!isListed.current && isAppActive()) void load(); }, UNLISTED_POLL_MS);
+		const timer = setInterval(() => { if (!isListed.current && isAppActive()) void load("background"); }, UNLISTED_POLL_MS);
 		return () => clearInterval(timer);
 	}, [load]));
 
 	const reload = useCallback(async () => {
-		await Promise.all([load(), refresh().catch(() => {})]);
+		await Promise.all([load("foreground"), refresh().catch(() => {})]);
 	}, [load, refresh]);
 
 	const base = listed ?? (fetched?.sessionId === sessionId ? fetched.artifacts : undefined);
