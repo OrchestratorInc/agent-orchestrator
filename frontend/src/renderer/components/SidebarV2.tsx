@@ -133,7 +133,7 @@ import { botFaceKey, useBotFace } from "../stores/bot-face-store";
 import { sessionReadKey, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { orchestratorActivityTime, STANDALONE_SESSIONS_GROUP, useSidebarViewStore, type SidebarDensity, type SidebarOrchestratorSort, type SidebarSessionSort } from "../stores/sidebar-view-store";
 import { isUrgentMarker } from "../hooks/useSidebarGroup";
-import { applyOrder, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, type GroupOrder } from "../lib/sidebar-order";
+import { applyOrder, EMPTY_GROUP_ORDER, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, type GroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useSettings } from "../hooks/useSettings";
@@ -932,6 +932,18 @@ export const SidebarV2 = memo(function SidebarV2({
 		}
 		view.setSessionSort(sort);
 	});
+	useEffect(() => {
+		const changed: Record<string, GroupOrder> = {};
+		const reconcile = (group: string, entries: readonly SidebarListEntry[], manual: boolean) => {
+			const saved = sessionOrders[group];
+			if (!saved && !manual) return;
+			const next = reconcileGroupOrder(saved ?? EMPTY_GROUP_ORDER, entries, manual);
+			if (next !== saved) changed[group] = next;
+		};
+		reconcile(STANDALONE_SESSIONS_GROUP, listEntries, sessionSort === "manual");
+		for (const [owner, workers] of workersByProject) reconcile(owner, workers, orchestratorSort === "manual");
+		if (Object.keys(changed).length > 0) useSidebarViewStore.getState().setSessionOrders(changed);
+	}, [listEntries, orchestratorSort, sessionOrders, sessionSort, workersByProject]);
 	const removeOrchestratorProject = useLatestCallback((project: BotWorkspace) => project.hostId
 		? onRemoveRemoteProject(project.hostId, project.id)
 		: onRemoveProject(project.id, project.kind === CLOUD_PROJECT_KIND));
@@ -1786,10 +1798,14 @@ function OrchestratorsSection({
 				const keys = next.map(placeKeyOf);
 				setPlaceOrder([...keys, ...useSidebarViewStore.getState().placeOrder.filter((key) => !keys.includes(key))]);
 			} else if (next && pinnedIds.includes(activeId)) setPinnedOrchestratorOrder(next);
-			else if (next) setOrchestratorOrder(next);
+			else if (next) {
+				const view = useSidebarViewStore.getState();
+				if (view.orchestratorSort !== "manual") view.setSessionOrders(shownWorkerOrders(false));
+				setOrchestratorOrder(next);
+			}
 			setListDragging(false);
 		});
-	}, [dragClickGuard, dropOrder, pinnedIds, setOrchestratorOrder, setPinnedOrchestratorOrder, setPlaceOrder]);
+	}, [dragClickGuard, dropOrder, pinnedIds, setOrchestratorOrder, setPinnedOrchestratorOrder, setPlaceOrder, shownWorkerOrders]);
 
 	const onDragCancel = useCallback(() => setListDragging(false), []);
 	const renderRow = (project: BotWorkspace, inPinned = false) => {
@@ -2730,6 +2746,22 @@ function orderListEntries(entries: SidebarListEntry[], sort: SidebarSessionSort,
 function entryGroupOrder(keys: readonly string[], entries: readonly SidebarListEntry[]): GroupOrder {
 	const pinned = new Set(entries.filter((entry) => isPinnedWorker(entry.session)).map((entry) => entry.key));
 	return { pinned: keys.filter((key) => pinned.has(key)), rest: keys.filter((key) => !pinned.has(key)) };
+}
+
+/** Forgets each listed session's slot in the pin part it left and, under Manual, saves new sessions on top of their part as they show. */
+function reconcileGroupOrder(order: GroupOrder, entries: readonly SidebarListEntry[], placeNew: boolean): GroupOrder {
+	const listed = new Set(entries.map((entry) => entry.key));
+	const pinnedNow = new Set(entries.filter((entry) => isPinnedWorker(entry.session)).map((entry) => entry.key));
+	let pinned = order.pinned.filter((key) => !listed.has(key) || pinnedNow.has(key));
+	let rest = order.rest.filter((key) => !listed.has(key) || !pinnedNow.has(key));
+	if (placeNew) {
+		const placed = new Set([...pinned, ...rest]);
+		const fresh = entries.filter((entry) => !placed.has(entry.key)).map((entry) => entry.key);
+		pinned = [...fresh.filter((key) => pinnedNow.has(key)), ...pinned];
+		rest = [...fresh.filter((key) => !pinnedNow.has(key)), ...rest];
+	}
+	const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((key, index) => key === b[index]);
+	return same(pinned, order.pinned) && same(rest, order.rest) ? order : { pinned, rest };
 }
 
 /** Whether a saved Manual order still places any of the list, so choosing Manual brings it back instead of seeding a new one. */
