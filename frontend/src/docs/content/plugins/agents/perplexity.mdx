@@ -35,7 +35,13 @@ If PowerShell can’t find `perplexity`, use the executable path printed by the 
 
 If that works, open **Edit environment variables for your account** and add the folder containing `perplexity.exe` to your user `Path`. Confirm `perplexity --version` works in a new PowerShell window.
 
-Once PowerShell finds the command, select **Quit Orchestrator Completely** from the system tray and reopen the app so it can pick up the new `Path`. On a remote host, restart the daemon there. Then select **Check again** in Perplexity’s **Health** tab. See [the Windows discovery issue](https://github.com/OrchestratorInc/agent-orchestrator/issues/12940).
+Once PowerShell finds the command, restart the daemon so it picks up the new `Path`.
+
+- For the default desktop setup, select **Quit Orchestrator Completely** from the system tray and reopen the app.
+- If you started `ao serve` yourself, the daemon keeps running when the app quits. Run `ao stop` and then `ao serve` from the new PowerShell window before reopening the app. Use the [full path to `ao.exe`](/installation#where-ao-is) if needed.
+- For a remote host, restart the daemon there with its updated `Path`.
+
+Then select **Check again** in Perplexity’s **Health** tab. See [the Windows discovery issue](https://github.com/OrchestratorInc/agent-orchestrator/issues/12940).
 
 ## Sign in and connect the computer
 
