@@ -328,7 +328,6 @@ func (c *conversation) pump() {
 		// as an absolute instant and has to become a remaining duration, and a
 		// normalizer that reads the clock itself cannot be tested deterministically.
 		refusedAt, refusal := turnCompletedAt(n)
-		c.acknowledgeAsyncAnswer(n, scope.ThreadID)
 		events := normalizeNotification(n, now)
 		if asked, ok := c.parkAsyncQuestion(n, scope.ThreadID); ok {
 			events = []ports.ChatEvent{asked}

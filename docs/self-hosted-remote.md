@@ -160,7 +160,7 @@ session.
 
 Then make the VM ready for work, as in [Use the VM](#use-the-vm). Over SSH,
 `~/.local/bin/ao agent ls --refresh` must show the user's coding agent installed
-and signed in (they do that in **Settings → Agents** with the VM selected), and
+(or `built in`, for an agent that ships with Orchestrator) and signed in (they do that in **Settings → Agents** with the VM selected), and
 `gh auth status` must show GitHub signed in (they run `gh auth login` and
 `gh auth setup-git` themselves). Then clone the project on the VM and add it
 with `~/.local/bin/ao project add`.

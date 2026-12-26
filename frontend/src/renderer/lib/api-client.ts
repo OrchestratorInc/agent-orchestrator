@@ -314,6 +314,27 @@ const EXPECTED_API_ERROR_CODES = new Set([
 	// daemon keeps these 502s out of its own Sentry too.
 	"LINK_PREVIEW_FETCH_FAILED",
 	"PR_PREVIEW_FETCH_FAILED",
+	"LINK_PREVIEW_NOT_FOUND",
+	// The move banner's poll while the agent has not asked to move.
+	"NO_MOVE_REQUEST",
+	// The suggestion hook retries or drops these on its own.
+	"CHAT_PROMPT_SUGGESTION_STALE",
+	"CHAT_PROMPT_SUGGESTION_BUSY",
+	// The Files view rereads a snapshot that moved under it.
+	"WORKSPACE_SNAPSHOT_STALE",
+	// The update dialog lists the sessions to end first.
+	"HARNESS_ACTIVE",
+	// A remote host paired with a device token; the reporter stops asking it.
+	"ATTENTION_REQUIRES_DESKTOP",
+	// The composer rereads background tasks every 5 s; the agent was busy or gone.
+	"BACKGROUND_TASKS_UNAVAILABLE",
+]);
+
+// Codes that are an expected state only on one route.
+const RESUME_STATE_CODES = new Set(["SESSION_OPEN_ELSEWHERE", "AGENT_NOT_EXITED", "AGENT_RESUME_IN_PROGRESS"]);
+const EXPECTED_OPERATION_CODES = new Map<string, ReadonlySet<string>>([
+	["POST /api/v1/sessions/:id/resume-agent", RESUME_STATE_CODES],
+	["POST /:id/api/v1/sessions/:id/resume-agent", RESUME_STATE_CODES],
 ]);
 
 // Conversation probes that 409 while the chat controller is not ready.
@@ -373,7 +394,7 @@ async function reportResponseError(operation: string, response: Response): Promi
 	} catch {
 		// Non-JSON or empty body: fall back to status-only classification.
 	}
-	if (!(code && EXPECTED_API_ERROR_CODES.has(code)) && !expectedProbeConflict(operation, response.status)) reportApiError(
+	if (!(code && (EXPECTED_API_ERROR_CODES.has(code) || EXPECTED_OPERATION_CODES.get(operation)?.has(code))) && !expectedProbeConflict(operation, response.status)) reportApiError(
 		operation,
 		response.status >= 500 ? "http_5xx" : "http_4xx",
 		response.status,

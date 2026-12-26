@@ -8,6 +8,7 @@ import { COMPOSER_CONTROL_RISE, ComposerOverlay } from "./composer-overlay";
 import { useWarmAfterIdle } from "./effort-slider-host";
 import { haptics } from "./haptics";
 import { ModelSearchSheet } from "./model-search";
+import { WheelAccountButton, WheelAccountList, type WheelAccounts } from "./model-wheel-accounts";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { iconSize, radius, space, type } from "./tokens";
@@ -45,6 +46,7 @@ export type ModelWheelProps = {
 	choose: (agentId: string, modelKey: string) => void;
 	toggleSetting: (id: string) => void;
 	onBrowse?: (agentId: string) => void;
+	accounts?: WheelAccounts;
 };
 
 export type WheelPosition = { agent: string; model: string };
@@ -156,7 +158,7 @@ function defaultModel(agent: WheelAgent): string | undefined {
 	return (agent.models.find((model) => model.starred && !model.unavailableReason) ?? agent.models.find((model) => !model.unavailableReason))?.key;
 }
 
-export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, runningModel, settings, toggleSetting, agentsLocked, visible = true, onMove, onEmptyTap, onSearch }: Omit<ModelWheelProps, "choose"> & {
+export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, runningModel, settings, toggleSetting, agentsLocked, accounts, visible = true, onMove, onEmptyTap, onSearch }: Omit<ModelWheelProps, "choose"> & {
 	visible?: boolean;
 	onSearch?: () => void;
 	onMove: (at: WheelPosition) => void;
@@ -192,20 +194,37 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 	const agent = agents[Math.min(agentIndex, agents.length - 1)];
 	const found = agent.models.findIndex((model) => model.key === at.model);
 	const modelIndex = found >= 0 ? found : Math.max(0, agent.models.findIndex((model) => model.key === defaultModel(agent)));
+	const [listing, setListing] = useState(false);
+	useEffect(() => { if (!visible) setListing(false); }, [visible]);
+	const ownAccounts = accounts?.agent === agent.id ? accounts : undefined;
+	const showsAccounts = listing && Boolean(ownAccounts);
 	const ownSettings = runningAgent === undefined || agent.id === runningAgent;
 
 	return (
 		<View style={styles.panel} testID="model-wheel">
-			<Pressable
-				onPress={() => { haptics.select(); onSearch?.(); }}
-				accessibilityRole="search"
-				accessibilityLabel="Search models"
-				testID="model-wheel-search"
-				style={({ pressed }) => [styles.search, pressed && styles.searchPressed]}
-			>
-				<AppSymbol name="search" size={iconSize.sm} color={t.textTertiary} />
-				<Text style={styles.searchLabel} numberOfLines={1}>Search models</Text>
-			</Pressable>
+			<View style={styles.top}>
+				<Pressable
+					onPress={() => { haptics.select(); onSearch?.(); }}
+					accessibilityRole="search"
+					accessibilityLabel="Search models"
+					testID="model-wheel-search"
+					style={({ pressed }) => [styles.search, pressed && styles.searchPressed]}
+				>
+					<AppSymbol name="search" size={iconSize.sm} color={t.textTertiary} />
+					<Text style={styles.searchLabel} numberOfLines={1}>Search models</Text>
+				</Pressable>
+				{ownAccounts ? (
+					<WheelAccountButton
+						accounts={ownAccounts}
+						size={SEARCH_ROW}
+						expanded={showsAccounts}
+						onPress={() => {
+							if (!showsAccounts) ownAccounts.onOpen?.();
+							setListing(!showsAccounts);
+						}}
+					/>
+				) : null}
+			</View>
 			{agents.length > 1 ? (
 				<AgentRail
 					agents={agents}
@@ -213,6 +232,7 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 					held={held}
 					visible={visible}
 					onPick={(next) => {
+						setListing(false);
 						if (next.id === agent.id) return;
 						const model = next.id === chosenAgent && chosenModel !== undefined
 							? chosenModel
@@ -223,7 +243,17 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 					}}
 				/>
 			) : null}
-			<ModelList
+			{showsAccounts && ownAccounts ? (
+				<WheelAccountList
+					accounts={ownAccounts}
+					height={LIST_ROW * LIST_ROWS}
+					onPick={(id) => {
+						if (!shown.current) return;
+						onEmptyTap?.();
+						if (id !== ownAccounts.current?.id) ownAccounts.onPick(id);
+					}}
+				/>
+			) : <ModelList
 				key={agent.id}
 				items={agent.models}
 				index={modelIndex}
@@ -236,7 +266,7 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 					move({ agent: agent.id, model: model.key });
 					onEmptyTap?.();
 				}}
-			/>
+			/>}
 			{settings.length ? (
 				<View
 					style={[styles.settings, !ownSettings && styles.settingsHidden]}
@@ -304,7 +334,7 @@ function AgentRail({ agents, chosen, held, visible, onPick }: { agents: readonly
 							placed.current[item.id] = event.nativeEvent.layout.x;
 							if (first && on) reveal();
 						}}
-						onPress={() => { if (!on) { haptics.select(); onPick(item); } }}
+						onPress={() => { if (!on) haptics.select(); onPick(item); }}
 						accessibilityRole="tab"
 						accessibilityState={{ selected: on, disabled: locked }}
 						accessibilityLabel={item.label}
@@ -329,12 +359,13 @@ const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		panel: { alignSelf: "stretch", gap: PANEL_GAP, paddingTop: PANEL_TOP, paddingBottom: PANEL_BOTTOM },
 		rail: { gap: space.xs, paddingHorizontal: space.xs },
+		top: { flexDirection: "row", alignItems: "center", gap: space.xs, marginHorizontal: space.xs },
 		search: {
+			flex: 1,
 			flexDirection: "row",
 			alignItems: "center",
 			gap: space.xs,
 			height: SEARCH_ROW,
-			marginHorizontal: space.xs,
 			paddingHorizontal: space.md,
 			borderRadius: radius.md,
 			borderCurve: "continuous",

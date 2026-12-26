@@ -626,8 +626,8 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput } from "../../../../../packages/cloud-client/src/types";
-export type { ProjectRoutineList as CloudCpProjectRoutineList };
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput } from "../../../../../packages/cloud-client/src/types";
+export type { ProjectRoutineList as CloudCpProjectRoutineList, ProjectFollowUpList as CloudCpProjectFollowUpList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
@@ -952,6 +952,8 @@ export interface CloudCpCreateSessionRequest {
 	 * offering.features lists session.transcriptImport.
 	 */
 	transcriptImportId?: string;
+	/** Artifact files uploaded to artifact-imports/{id}; only when offering.features lists session.artifactImport. */
+	artifactImportId?: string;
 	repositories?: { url: string; commit: string }[];
 }
 
@@ -1082,6 +1084,8 @@ export interface CloudCpOrgCoderConfig {
 	workingDirectory?: string;
 	/** Keep the agent from reading or editing secret env files (.env, .env.*); absent means true. */
 	protectSecretFiles?: boolean;
+	/** The request headers sent to this Coder. Their values are never returned. */
+	headerNames?: string[];
 	/** True when an API token is stored. The token itself is never returned. */
 	tokenSet: boolean;
 	/**
@@ -1138,6 +1142,12 @@ export interface CloudCpPutOrgCoderConfigRequest {
 	workingDirectory?: string;
 	/** Omit for the default true. */
 	protectSecretFiles?: boolean;
+	/**
+	 * Request headers by name, for a gateway in front of the Coder. They replace
+	 * the stored ones; an empty value keeps the stored value of that name. Only
+	 * with the offering feature coder-request-headers.
+	 */
+	headers?: Record<string, string>;
 }
 
 export interface CloudCpSession {
@@ -2360,6 +2370,10 @@ export interface CloudCpMovePreviewResponse {
 	repositories?: { repoKey: string; url: string; directory: string; main?: boolean; changed?: boolean }[];
 	/** The Claude Code conversation the move would carry; bytes count its sidecar folder too. */
 	transcript?: { bytes: number; subagents?: number };
+	/** Files in none of the session's repositories, deleted with it; paths names the first ones and id stands for exactly these. */
+	looseFiles?: { id: string; total: number; paths: string[] };
+	/** The session's artifact files, as the control plane last synced them; absent from an older one. */
+	artifacts?: { files: number; bytes: number };
 }
 
 /** POST /orgs/{orgId}/sessions/{sessionId}/move/export: the pushed branch, in the shape an AO daemon's move/import takes. */
@@ -2389,6 +2403,8 @@ export interface CloudCpMoveExportResponse {
 	handoffNote: string;
 	/** Base64 gzip, as move/import takes it. Absent for another agent or when none was captured. */
 	transcript?: { agentSessionId: string; projectDir: string; transcriptGzip: string; sidecarGzip?: string };
+	/** The session's artifact files, which are not on the branch. complete is false when the last changes may be missing. Listed because the client asks with copyArtifacts; absent from an older control plane or one that keeps no artifacts. */
+	artifacts?: { complete: boolean; files: { path: string; size: number; sha256: string; modifiedAt: string; registered: boolean }[] };
 }
 
 /** A move export AO Cloud's worker is still on (202): ask again with moveId after retryAfterMs. */

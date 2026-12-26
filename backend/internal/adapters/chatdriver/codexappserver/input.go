@@ -203,7 +203,7 @@ func (c *conversation) ResolveInput(ctx context.Context, requestID string, respo
 		return err
 	}
 	requestID = c.nativeID(requestID)
-	if asked, err := c.resolveAsyncQuestion(ctx, requestID, response); asked {
+	if asked, err := c.resolveAsyncQuestion(requestID, response); asked {
 		return err
 	}
 	c.mu.Lock()
@@ -318,14 +318,16 @@ func (p *parkedInput) reply(response ports.ChatInputResponse) (userInputReply, e
 }
 
 type asyncQuestion struct {
-	parked   *parkedInput
-	answer   []byte
-	steering bool
+	parked      *parkedInput
+	sending     bool
+	attempt     int
+	steerTurn   string
+	steerDetail []byte
 }
 
 // parkAsyncQuestion turns a question Codex asked without waiting (an agent
-// message carrying questions) into the same form a request_user_input asks. Its
-// question belongs to the session and can outlive the turn.
+// message carrying questions) into the same form a request_user_input asks. The
+// question belongs to the session and can outlive its turn.
 func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports.ChatEvent, bool) {
 	if n.Method != codexproto.MethodItemCompleted || (threadID != "" && threadID != c.threadID) {
 		return ports.ChatEvent{}, false
@@ -372,8 +374,8 @@ func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports
 			}
 		} else {
 			property["title"] = "Answer"
-			required = append(required, id)
 		}
+		required = append(required, id)
 		properties[id] = property
 		parked.params.Questions = append(parked.params.Questions, asked)
 	}
@@ -394,12 +396,17 @@ func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports
 	}, true
 }
 
-func (c *conversation) resolveAsyncQuestion(ctx context.Context, requestID string, response ports.ChatInputResponse) (bool, error) {
+// resolveAsyncQuestion sends an accepted answer through the user message queue.
+func (c *conversation) resolveAsyncQuestion(requestID string, response ports.ChatInputResponse) (bool, error) {
 	c.mu.Lock()
 	question := c.asyncQuestions[requestID]
 	if question == nil {
 		c.mu.Unlock()
 		return false, nil
+	}
+	if question.sending {
+		c.mu.Unlock()
+		return true, ports.ErrChatRequestNotPending
 	}
 	reply, err := question.parked.reply(response)
 	if err != nil {
@@ -407,47 +414,52 @@ func (c *conversation) resolveAsyncQuestion(ctx context.Context, requestID strin
 		return true, errors.Errorf("%w: %w", ports.ErrChatDecisionNotOffered, err)
 	}
 	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
-	if question.steering {
-		same := bytes.Equal(question.answer, detail)
+	if question.steerTurn != "" && !bytes.Equal(question.steerDetail, detail) {
 		c.mu.Unlock()
-		if same {
-			return true, ports.ErrChatInputAwaitingAcknowledgement
-		}
-		return true, errors.Errorf("%w: an answer is awaiting acknowledgement", ports.ErrChatDecisionNotOffered)
+		return true, errors.Errorf("%w: the previous answer's delivery is unconfirmed", ports.ErrChatDecisionNotOffered)
 	}
-	turn := c.activeTurn
-	question.answer = detail
-	question.steering = turn != ""
-	if turn == "" && response.Action != ports.ChatInputActionAccept {
+	if response.AllowSteer && question.steerTurn == "" && c.activeTurn != "" && c.activeTurn == question.parked.params.TurnID {
+		question.steerTurn = c.scopedID(c.activeTurn)
+		question.steerDetail = detail
+	}
+	steerTurn, attempt := question.steerTurn, question.attempt
+	if response.Action != ports.ChatInputActionAccept && steerTurn == "" {
 		delete(c.asyncQuestions, requestID)
 		c.mu.Unlock()
-		c.emitAsyncQuestionResolution(requestID, detail)
+		detail, _ := json.Marshal(map[string]any{"action": response.Action})
+		c.emitAsyncResolution(requestID, detail)
 		return true, nil
 	}
+	question.sending = true
 	c.mu.Unlock()
-
 	text := "I skipped the question."
 	if response.Action == ports.ChatInputActionAccept {
 		text = asyncAnswerText(question.parked.params.Questions, reply)
 	}
-	answer := &ports.ChatInputAnswerMessage{Text: text}
-	if turn == "" {
-		return true, answer
+	return true, &ports.ChatInputAnswerMessage{
+		Text: text, Attempt: attempt, SteerTurnID: steerTurn,
+		FinishSend: func(err error) {
+			c.mu.Lock()
+			if c.asyncQuestions[requestID] != question {
+				c.mu.Unlock()
+				return
+			}
+			if err != nil {
+				question.sending = false
+				var rejection *rpcError
+				var unwritten *unwrittenFrameError
+				if errors.Is(err, ports.ErrChatReplyUndelivered) || errors.As(err, &rejection) || errors.As(err, &unwritten) {
+					question.attempt++
+					question.steerTurn, question.steerDetail = "", nil
+				}
+				c.mu.Unlock()
+				return
+			}
+			delete(c.asyncQuestions, requestID)
+			c.mu.Unlock()
+			c.emitAsyncResolution(requestID, detail)
+		},
 	}
-	_, err = c.Steer(ctx, c.scopedID(turn), answer.UserMessage(c.scopedID(requestID)))
-	if err == nil {
-		return true, ports.ErrChatInputAwaitingAcknowledgement
-	}
-	var rpc *rpcError
-	if errors.As(err, &rpc) || errors.Is(err, ports.ErrChatNoSteerableTurn) || errors.Is(err, ports.ErrChatTurnNotSteerable) {
-		c.mu.Lock()
-		if c.asyncQuestions[requestID] == question {
-			question.answer = nil
-			question.steering = false
-		}
-		c.mu.Unlock()
-	}
-	return true, err
 }
 
 func asyncAnswerText(questions []codexproto.ToolRequestUserInputQuestion, reply userInputReply) string {
@@ -466,58 +478,23 @@ func asyncAnswerText(questions []codexproto.ToolRequestUserInputQuestion, reply 
 	return strings.Join(lines, "\n")
 }
 
-// closeAsyncQuestions settles the questions open when a new turn starts: the
-// one it answers with its answer, and any other as no longer answerable.
+// closeAsyncQuestions cancels unanswered questions when a human starts a turn.
 func (c *conversation) closeAsyncQuestions() {
 	c.mu.Lock()
-	questions := make(map[string]*asyncQuestion)
+	var unanswered []string
 	for id, question := range c.asyncQuestions {
-		if !question.steering {
-			questions[id] = question
+		if !question.sending {
+			unanswered = append(unanswered, id)
 			delete(c.asyncQuestions, id)
 		}
 	}
 	c.mu.Unlock()
-	for id, question := range questions {
-		c.emitAsyncQuestionResolution(id, question.answer)
+	for _, id := range unanswered {
+		c.emitAsyncResolution(id, []byte(`{"action":"cancel"}`))
 	}
 }
 
-func (c *conversation) acknowledgeAsyncAnswer(n notification, threadID string) {
-	if n.Method != codexproto.MethodItemCompleted || (threadID != "" && threadID != c.threadID) {
-		return
-	}
-	var event struct {
-		Item struct {
-			Type     string `json:"type"`
-			ClientID string `json:"clientId"`
-		} `json:"item"`
-	}
-	if json.Unmarshal(n.Params, &event) != nil || event.Item.Type != string(itemUserMessage) {
-		return
-	}
-	id, ok := strings.CutPrefix(event.Item.ClientID, ports.ChatInputAnswerPrefix)
-	if !ok {
-		return
-	}
-	id = c.nativeID(id)
-	c.mu.Lock()
-	question := c.asyncQuestions[id]
-	if question != nil && question.steering {
-		delete(c.asyncQuestions, id)
-	} else {
-		question = nil
-	}
-	c.mu.Unlock()
-	if question != nil {
-		c.emitAsyncQuestionResolution(id, question.answer)
-	}
-}
-
-func (c *conversation) emitAsyncQuestionResolution(id string, detail []byte) {
-	if detail == nil {
-		detail = []byte(`{"action":"cancel"}`)
-	}
+func (c *conversation) emitAsyncResolution(id string, detail []byte) {
 	c.emit(ports.ChatEvent{
 		Kind: ports.ChatEventInputResolved, RequestID: id, ProviderItemID: id,
 		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusResolved, Detail: detail,

@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useState } from "react";
 import { pageHidden } from "../../lib/page-hidden";
 import type { ConversationItem } from "../../types/conversation";
 
@@ -144,25 +144,4 @@ export function useChatEntrance(key: string, sequence?: number): boolean {
 		gate?.played.add(key);
 	}, [gate, key]);
 	return entering;
-}
-
-/**
- * An entrance the chat asks for after the row mounted: a prompt the reader just
- * sent, which ChatWorkspace flags in a layout effect once the row is in. It
- * plays once per key. The flag stays set until the next send, so a row
- * remounted by windowing or a fold, or the durable row that takes over from a
- * local echo, would otherwise play it again. Without a gate it plays whenever
- * asked, as before.
- */
-export function useRequestedEntrance(key: string, requested: boolean): boolean {
-	const gate = useContext(ChatEntrance);
-	const playedKey = `requested:${key}`;
-	// Set in render, so the row that starts the entrance keeps it through the
-	// re-renders that follow; the gate records it once committed.
-	const playing = useRef(false);
-	if (requested && !playing.current && !gate?.played.has(playedKey)) playing.current = true;
-	useLayoutEffect(() => {
-		if (playing.current) gate?.played.add(playedKey);
-	});
-	return requested && playing.current;
 }

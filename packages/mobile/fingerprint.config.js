@@ -26,10 +26,15 @@
 // app.config.js loads the telemetry check only on production EAS builds, and SDK 58
 // hashes every file the config loads, so EAS and the publishing machine disagreed.
 //
-// The react-native-worklets patch changes only JS, so builds with and without it can
-// share a runtime. It is left out only while that holds: a patch that touches native
+// The patches in `jsOnlyPatches` change only JS, so builds with and without them can
+// share a runtime. Each is left out only while that holds: a patch that touches native
 // code is hashed again and moves the runtime. Never throw here: Expo swallows a config
 // error and drops every rule in this file.
+//
+// `extra.importantUpdate` in app.json changes with every important update
+// (scripts/publish-important-update.cjs). It reaches phones in the update's manifest and
+// never touches native code, but left in the hash it would give that very update a
+// runtime no installed app has. It is taken out of the config before hashing.
 //
 // The rule behind all of these: never let a fingerprint input differ between machines
 // or between the build state and the publish state.
@@ -44,7 +49,10 @@
 const fs = require("fs");
 const path = require("path");
 
-const jsOnlyPatch = "patches/react-native-worklets+0.13.0.patch";
+const jsOnlyPatches = [
+	"patches/react-native-worklets+0.13.0.patch",
+	"patches/@react-native+virtualized-lists+0.88.2+002+android-drag.patch",
+];
 
 function changesOnlyJs(file) {
 	try {
@@ -56,6 +64,17 @@ function changesOnlyJs(file) {
 	}
 }
 
+function withoutImportantUpdate(contents) {
+	try {
+		const config = JSON.parse(contents.toString());
+		if (config.extra?.importantUpdate === undefined) return contents;
+		delete config.extra.importantUpdate;
+		return JSON.stringify(config);
+	} catch {
+		return contents;
+	}
+}
+
 /** @type {import('@expo/fingerprint').Config} */
 module.exports = {
 	ignorePaths: [
@@ -64,7 +83,9 @@ module.exports = {
 		"eas.json",
 		".gitignore",
 		"scripts/check-production-telemetry.cjs",
-		...(changesOnlyJs(jsOnlyPatch) ? [jsOnlyPatch] : []),
+		...jsOnlyPatches.filter(changesOnlyJs),
 	],
 	sourceSkips: ["PackageJsonScriptsAll"],
+	fileHookTransform: (source, chunk) =>
+		source.type === "contents" && source.id === "expoConfig" && chunk ? withoutImportantUpdate(chunk) : chunk,
 };

@@ -1,3 +1,5 @@
+import { reactionOf } from "./messageReactions";
+import { botReplyOf, replacedBotNotices } from "./botMentions";
 import type {
 	ActivityDetail,
 	ConversationActivity,
@@ -68,7 +70,8 @@ export function queuedConversationMessages(snapshot: ConversationSnapshot, openi
 		item.role === "user" &&
 		item.origin === "human" &&
 		item.turnId &&
-		queued.has(item.turnId)
+		queued.has(item.turnId) &&
+		!reactionOf(item)
 			? [{ turnId: item.turnId, message: item }]
 			: [],
 	);
@@ -79,16 +82,17 @@ export function queuedConversationMessages(snapshot: ConversationSnapshot, openi
  * turn's PR review comments and failing CI stay: they draw as the PR's line
  * that says it goes "after this turn", as on the desktop.
  */
-export function readableConversationItems(snapshot: ConversationSnapshot, openingTurnId?: string): ConversationItem[] {
+export function readableConversationItems(snapshot: ConversationSnapshot, openingTurnId?: string, botReplies = false): ConversationItem[] {
+	const replaced = botReplies ? replacedBotNotices(snapshot.items) : undefined;
 	const plannedTurns = new Set(snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id));
 	const queued = queuedTurnIds(snapshot, openingTurnId);
-	return snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined).filter((item) => item.kind === "message" || (
+	const readable = snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined || (botReplies && botReplyOf(item) !== undefined)).filter((item) => item.kind === "message" || (
 		item.activityKind !== "usage" &&
 		item.activityKind !== "reasoning" &&
 		// The model picker already names the model that answered.
 		item.detail?.event !== "model.rerouted" &&
-		// The phone has no bubble for a mentioned bot, so its progress would read as stuck.
-		!(item.detail?.event === "bot_reply" && (item.detail as { botReply?: { status?: string } }).botReply?.status === "working") &&
+		// Without its bubble, a mentioned bot's progress would read as stuck.
+		!(replaced ? replaced.has(item.id) : botReplyOf(item)?.status === "working") &&
 		!(item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) &&
 		// An older copy of a list that spans turns; a later turn or run carries it.
 		!(item.activityKind === "plan" && item.detail?.superseded) &&
@@ -96,6 +100,66 @@ export function readableConversationItems(snapshot: ConversationSnapshot, openin
 		// not work the reader asked for.
 		!isOrchestratorPlumbing(item)
 	));
+	return placeCarried(readable, carriedTurns(snapshot));
+}
+
+type Carrier = { turnId: string; steer?: ConversationActivity };
+const NO_CARRIED: ReadonlyMap<string, Carrier> = new Map();
+
+/** Turns another turn answered, except where that turn's row is missing or would fold the message away. */
+export function carriedTurns(snapshot: ConversationSnapshot): ReadonlyMap<string, Carrier> {
+	const deliveries = snapshot.batchedDeliveries;
+	if (!deliveries?.length) return NO_CARRIED;
+	const turns = new Set(snapshot.turns.map((turn) => turn.id));
+	const steers = new Map(deliveries.some((delivery) => delivery.steerActivityId)
+		? snapshot.items.flatMap((item) => item.kind === "activity" && isHumanSteer(item) ? [[item.id, item] as const] : [])
+		: []);
+	const carried = new Map<string, Carrier>();
+	for (const { turnId, deliveredWithTurnId, steerActivityId } of deliveries) {
+		if (!turns.has(deliveredWithTurnId)) continue;
+		const steer = steerActivityId ? steers.get(steerActivityId) : undefined;
+		if (steerActivityId && steer?.turnId !== deliveredWithTurnId) continue;
+		carried.set(turnId, { turnId: deliveredWithTurnId, steer });
+	}
+	return carried;
+}
+
+function placeCarried(items: ConversationItem[], carried: ReadonlyMap<string, Carrier>): ConversationItem[] {
+	if (!carried.size) return items;
+	const leads = new Map<string, ConversationItem>();
+	for (const item of items) {
+		if (item.kind === "message" && item.role === "user" && item.turnId && !leads.has(item.turnId)) leads.set(item.turnId, item);
+	}
+	const shown = new Set(items);
+	const after = new Map<ConversationItem, ConversationItem[]>();
+	const moved = new Set<ConversationItem>();
+	for (const item of items) {
+		const carrier = item.turnId ? carried.get(item.turnId) : undefined;
+		const lead = carrier && (carrier.steer ?? leads.get(carrier.turnId));
+		if (!lead || !shown.has(lead)) continue;
+		moved.add(item);
+		const block = after.get(lead);
+		if (block) block.push(item);
+		else after.set(lead, [item]);
+	}
+	for (const [lead, block] of after) {
+		const sent = lead.kind === "activity" ? lead.detail?.providerInputSourceTurnIds : undefined;
+		if (!sent) continue;
+		const place = (item: ConversationItem) => {
+			const index = sent.indexOf(item.turnId ?? "");
+			return index < 0 ? sent.length : index;
+		};
+		block.sort((left, right) => place(left) - place(right));
+	}
+	return items.flatMap((item) => moved.has(item) ? [] : [item, ...(after.get(item) ?? [])]);
+}
+
+function drawnTurnId(item: ConversationItem, carried: ReadonlyMap<string, Carrier>): string | undefined {
+	return item.turnId && (carried.get(item.turnId)?.turnId ?? item.turnId);
+}
+
+export function groupIndexOfTurn(groups: readonly ConversationGroup[], turnId: string): number {
+	return groups.findIndex((group) => group.items.some((item) => item.turnId === turnId));
 }
 
 /**
@@ -114,28 +178,33 @@ export function groupConversationByTurn(
 	seams: ReadonlySet<string> = NO_SEAMS,
 ): ConversationGroup[] {
 	const turns = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
+	const carried = carriedTurns(snapshot);
 	const byTurn = new Map<string, ConversationGroup>();
 	const groups: ConversationGroup[] = [];
+	// A turn keeps the place of its first item, one that is not drawn too (a wake's hidden prompt).
+	const firstSequence = new Map<string, number>();
+	for (const item of snapshot.items) if (item.turnId && !firstSequence.has(item.turnId)) firstSequence.set(item.turnId, item.sequence);
 	// A turn's rows above a seam, each with when the rows below it begin.
 	const cutAt = new Map<ConversationGroup, string>();
 	for (const item of items) {
 		const seam = seams.has(item.id);
-		if (!item.turnId) {
+		const turnId = drawnTurnId(item, carried);
+		if (!turnId) {
 			const previous = groups.at(-1);
 			if (previous && !previous.turnId && !seam) previous.items.push(item);
 			else groups.push({ key: `loose-${item.sequence}`, anchor: item.sequence, items: [item] });
 			continue;
 		}
-		const existing = byTurn.get(item.turnId);
+		const existing = byTurn.get(turnId);
 		if (existing && !seam) existing.items.push(item);
 		else {
 			// The first loaded item can move backward when an older page arrives. The
 			// durable turn identity cannot, so use it as the React/FlatList key and
 			// preserve expanded rows and scroll measurements across pagination.
-			const turn = turns.get(item.turnId);
-			const group = { key: `turn-${item.turnId}`, turnId: item.turnId, anchor: existing?.anchor ?? turn?.anchorSequence ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
+			const turn = turns.get(turnId);
+			const group = { key: `turn-${turnId}`, turnId, anchor: existing?.anchor ?? turn?.anchorSequence ?? firstSequence.get(turnId) ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
 			if (existing) cutAt.set(existing, item.createdAt);
-			byTurn.set(item.turnId, group);
+			byTurn.set(turnId, group);
 			groups.push(group);
 		}
 	}
@@ -169,9 +238,9 @@ export type PageSeams = { first?: string; heads?: ReadonlySet<string>; seams: Re
  * join the rows below. Seams whose item left the list (another branch, a
  * fresh first page) are dropped. The same object while nothing changed.
  */
-export function nextPageSeams(previous: PageSeams, items: readonly ConversationItem[]): PageSeams {
+export function nextPageSeams(previous: PageSeams, items: readonly ConversationItem[], carried: ReadonlyMap<string, Carrier> = NO_CARRIED): PageSeams {
 	const first = items[0]?.id;
-	const heads = turnHeads(items);
+	const heads = turnHeads(items, carried);
 	if (first === previous.first) return sameIds(heads, previous.heads) ? previous : { ...previous, heads };
 	const present = new Set(items.map((item) => item.id));
 	const seams = new Set([...previous.seams].filter((id) => present.has(id)));
@@ -181,12 +250,13 @@ export function nextPageSeams(previous: PageSeams, items: readonly ConversationI
 }
 
 /** The first item of each turn among the items. */
-function turnHeads(items: readonly ConversationItem[]): ReadonlySet<string> {
+function turnHeads(items: readonly ConversationItem[], carried: ReadonlyMap<string, Carrier>): ReadonlySet<string> {
 	const turns = new Set<string>();
 	const heads = new Set<string>();
 	for (const item of items) {
-		if (!item.turnId || turns.has(item.turnId)) continue;
-		turns.add(item.turnId);
+		const turnId = drawnTurnId(item, carried);
+		if (!turnId || turns.has(turnId)) continue;
+		turns.add(turnId);
 		heads.add(item.id);
 	}
 	return heads;
@@ -202,9 +272,10 @@ function sameIds(left: ReadonlySet<string>, right: ReadonlySet<string> | undefin
  * behind the running turn ("after this turn"), and they sort after it; the
  * turn a send started is still the newest row the person is reading.
  */
-export function newestLiveGroupIndex(groups: ReadonlyArray<Pick<ConversationGroup, "turn">>): number {
+export function newestLiveGroupIndex(groups: ReadonlyArray<Pick<ConversationGroup, "turn">>, nextTurnId?: string): number {
 	for (let index = groups.length - 1; index >= 0; index--) {
-		if (groups[index]!.turn?.state !== "queued") return index;
+		const turn = groups[index]!.turn;
+		if (turn?.state !== "queued" || turn.id === nextTurnId) return index;
 	}
 	return groups.length - 1;
 }

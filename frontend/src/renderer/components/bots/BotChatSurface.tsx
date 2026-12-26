@@ -14,9 +14,11 @@ import { inspectorMaxWidthCss } from "../../lib/inspector-width";
 import { noDragStyle, PageTopbar, PageTopbarTrailingAction } from "../PageTopbar";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { STALLED_SETUP_MS } from "../chat/ChatTimelineItems";
 import { TimelineStartTime } from "../chat/chatTimeStamps";
 import { BotChatReader } from "./BotChatReader";
+import { TurnFollowUpsProvider } from "./OrchestratorFollowUpLine";
 import { useBotInspector } from "./BotInspector";
 import { BotMascot } from "./BotMascot";
 import { BotPanel } from "./BotPanel";
@@ -98,7 +100,16 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	// A bot with no messages and no repos is new: it is set up on its page. One
 	// with a setup record follows that record until its setup is done.
 	// Someone else's orchestrator is theirs to set up.
-	const readOnly = useOptionalBotOps()?.readOnly === true;
+	const ops = useOptionalBotOps();
+	const readOnly = ops?.readOnly === true;
+	const followUps = ops?.followUps;
+	const sessions = ops?.prSessions;
+	const workerName = useCallback((id: string) => sessions?.find((session) => session.id === id)?.title, [sessions]);
+	const refetchFollowUps = followUps?.refetch;
+	const homeActivity = home?.activity?.state;
+	useEffect(() => {
+		if (homeActivity !== "active") refetchFollowUps?.();
+	}, [homeActivity, refetchFollowUps]);
 	// A chat someone wrote to is not new, whatever its last-message read finds.
 	const writtenTo = Boolean(home?.lastUserMessageAt);
 	const isNew = !readOnly && !writtenTo && bot.repos.length === 0 && lastMessage.isSuccess && !lastMessage.data;
@@ -186,6 +197,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 							) : home ? (
 								// Every setup stack opens on the greeting, stamped with when the bot was made.
 								<TimelineStartTime.Provider value={bot.createdAt || undefined}>
+									<TurnFollowUpsProvider ops={followUps} workerName={workerName} onManage={inspector.enabled ? inspector.revealFollowUps : undefined}>
 									<BotChatReader
 										style={chatStyle}
 										bot={bot}
@@ -198,6 +210,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 										{...(inspector.enabled ? inspector.chat : {})}
 										timelineStart={timelineStart}
 									/>
+									</TurnFollowUpsProvider>
 								</TimelineStartTime.Provider>
 							) : homeMissing && setupActive && setupRecord ? (
 								// Without its chat the setup still shows on its own, so a new bot can
@@ -240,16 +253,20 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 				{inspector.enabled ? inspector.trigger : null}
 				{/* Hidden, with the composer, while the setup questions are open. */}
 				{setupActive ? null : (
-					<Button
-						variant="quiet"
-						size="icon-sm"
-						aria-label={t("orchestratorView.details")}
-						title={t("orchestratorView.details")}
-						aria-pressed={panelOpen}
-						onClick={() => onPanelOpenChange(!panelOpen)}
-					>
-						<PanelRight aria-hidden="true" />
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								variant="quiet"
+								size="icon-sm"
+								aria-label={t("orchestratorView.details")}
+								aria-pressed={panelOpen}
+								onClick={() => onPanelOpenChange(!panelOpen)}
+							>
+								<PanelRight aria-hidden="true" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent side="bottom">{t("orchestratorView.details")}</TooltipContent>
+					</Tooltip>
 				)}
 			</PageTopbarTrailingAction>
 		</div>
