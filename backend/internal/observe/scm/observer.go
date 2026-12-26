@@ -329,6 +329,10 @@ type Observer struct {
 	onRetryWait              func()
 	sessionLocksMu           sync.Mutex
 	sessionLocks             map[domain.SessionID]*sessionLock
+	// reactions holds each session's background PR reactions.
+	reactionsMu sync.Mutex
+	reactions   map[domain.SessionID]*reactionQueue
+	reactionsWG sync.WaitGroup
 	// trigger wakes the poll loop for a forced refresh.
 	trigger chan struct{}
 	// lifecycleTimeout bounds a poll's open-PR lifecycle notifications.
@@ -367,6 +371,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 		sessionRefreshTimeout:    defaultSessionRefreshTimeout,
 		sessionRefreshRetryDelay: defaultSessionRefreshRetryDelay,
 		sessionLocks:             map[domain.SessionID]*sessionLock{},
+		reactions:                map[domain.SessionID]*reactionQueue{},
 		trigger:                  make(chan struct{}, 1),
 	}
 	if o.tick <= 0 {
@@ -422,6 +427,7 @@ func (o *Observer) Start(ctx context.Context) <-chan struct{} {
 		o.stopped = true
 		o.forceMu.Unlock()
 		o.refreshWG.Wait()
+		o.reactionsWG.Wait()
 	}()
 	return done
 }
@@ -770,6 +776,14 @@ func (o *Observer) refreshSessionOnce(parentCtx, ctx context.Context, sessionID 
 			}
 		}
 	}
+	// This runs on the session's own goroutine, so it can wait for a teardown
+	// and retry a failed one without holding the poll.
+	o.waitForReactions(sessionID)
+	for _, item := range fetched {
+		if (item.obs.PR.Merged || item.obs.PR.Closed) && o.hasPendingLifecycle(item.subj.known) {
+			failed, retry = true, true
+		}
+	}
 	return stateChanged, failed, retry
 }
 
@@ -913,6 +927,14 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 	// Nil out transient per-observation failure metadata before persistence.
 	obs.Error = nil
 	obs.Viewer = o.viewerLogin(obs.Provider, obs.Host)
+	if o.reactionQueuedFor(subj.session.ID, subj.known) {
+		// That reaction's acknowledgement writes the facts it was queued with,
+		// so newer ones wait for a later poll.
+		if obs.PR.Merged || obs.PR.Closed {
+			o.markPendingLifecycle(firstNonEmpty(subj.known.URL, obs.PR.URL))
+		}
+		return dispatchFailed
+	}
 	local, err := o.latestLocalPR(writeCtx, subj)
 	if err != nil {
 		o.logger.Warn("scm observer: reload local PR before apply failed", "session", subj.session.ID, "pr", subj.known.URL, "err", err)
@@ -940,6 +962,10 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 				return dispatchIncomplete
 			}
 			relay = relay || open
+		}
+		if relay && o.reactionsQueued(subj.session.ID) {
+			o.markPendingLifecycle(firstNonEmpty(local.URL, prepared.PR.URL))
+			return dispatchIncomplete
 		}
 		if relay && o.lifecycle != nil {
 			if err := o.lifecycle.ApplySCMObservation(lifecycleCtx, subj.session.ID, prepared); err != nil {
@@ -973,33 +999,126 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 		return dispatchFailed
 	}
 	if o.lifecycle != nil {
-		reactionCtx := parentCtx
-		ackCtx := writeCtx
 		terminal := prepared.PR.Merged || prepared.PR.Closed
-		if terminal {
-			ackCtx = parentCtx
-		} else {
-			reactionCtx = lifecycleCtx
-		}
-		if err := o.lifecycle.ApplySCMObservation(reactionCtx, subj.session.ID, prepared); err != nil {
-			if terminal {
-				o.markPendingLifecycle(firstNonEmpty(finalPR.URL, local.URL, prepared.PR.URL))
+		if terminal || o.reactionsQueued(subj.session.ID) {
+			// Teardown can outlast many polls, so it runs in the background.
+			// An open PR of the same session waits behind it.
+			o.clearPendingLifecycle(finalPR.URL, local.URL, local.HTMLURL, prepared.PR.URL, prepared.PR.HTMLURL)
+			o.queueReaction(queuedReaction{ctx: parentCtx, sessionID: subj.session.ID, obs: prepared, pr: finalPR, checks: finalChecks})
+			if !terminal {
+				// Refetched until acknowledged, which retries a failed delivery.
+				return dispatchFailed
 			}
+			return dispatchApplied
+		}
+		if err := o.lifecycle.ApplySCMObservation(lifecycleCtx, subj.session.ID, prepared); err != nil {
 			o.logger.Error("scm observer: lifecycle notification failed", "session", subj.session.ID, "pr", firstNonEmpty(prepared.PR.URL, prepared.PR.HTMLURL, local.URL), "err", err)
 			sentryobs.CaptureBackground(writeCtx, err, "scm", "scm_persist", map[string]string{"reason": "notify"})
 			return dispatchFailed
 		}
-		if err := o.store.WriteSCMObservation(ackCtx, finalPR, finalChecks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
-			if terminal {
-				o.markPendingLifecycle(firstNonEmpty(finalPR.URL, local.URL, prepared.PR.URL))
-			}
+		if err := o.store.WriteSCMObservation(writeCtx, finalPR, finalChecks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 			o.logger.Error("scm observer: DB lifecycle acknowledgement failed", "session", subj.session.ID, "pr", finalPR.URL, "err", err)
-			sentryobs.CaptureBackground(ackCtx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
+			sentryobs.CaptureBackground(writeCtx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
 			return dispatchFailed
 		}
 	}
 	o.clearPendingLifecycle(finalPR.URL, local.URL, local.HTMLURL, prepared.PR.URL, prepared.PR.HTMLURL)
 	return dispatchApplied
+}
+
+// queuedReaction is one persisted PR observation whose lifecycle reaction and
+// acknowledgement run after the poll that saw it.
+type queuedReaction struct {
+	ctx       context.Context
+	sessionID domain.SessionID
+	obs       ports.SCMObservation
+	pr        domain.PullRequest
+	checks    []domain.PullRequestCheck
+}
+
+// reactionQueue runs one session's reactions in order; the first is running.
+type reactionQueue struct {
+	pending []queuedReaction
+	drained chan struct{}
+}
+
+func (r queuedReaction) terminal() bool { return r.obs.PR.Merged || r.obs.PR.Closed }
+
+func (o *Observer) queueReaction(r queuedReaction) {
+	o.reactionsMu.Lock()
+	defer o.reactionsMu.Unlock()
+	if q := o.reactions[r.sessionID]; q != nil {
+		q.pending = append(q.pending, r)
+		return
+	}
+	q := &reactionQueue{pending: []queuedReaction{r}, drained: make(chan struct{})}
+	o.reactions[r.sessionID] = q
+	o.reactionsWG.Go(func() { o.runReactions(r.sessionID, q) })
+}
+
+func (o *Observer) reactionsQueued(id domain.SessionID) bool {
+	o.reactionsMu.Lock()
+	defer o.reactionsMu.Unlock()
+	return o.reactions[id] != nil
+}
+
+func (o *Observer) waitForReactions(id domain.SessionID) {
+	o.reactionsMu.Lock()
+	q := o.reactions[id]
+	o.reactionsMu.Unlock()
+	if q != nil {
+		<-q.drained
+	}
+}
+
+func (o *Observer) reactionQueuedFor(id domain.SessionID, pr domain.PullRequest) bool {
+	o.reactionsMu.Lock()
+	defer o.reactionsMu.Unlock()
+	q := o.reactions[id]
+	return q != nil && slices.ContainsFunc(q.pending, func(r queuedReaction) bool { return sameTrackedPR(r.pr, pr) })
+}
+
+func (o *Observer) runReactions(id domain.SessionID, q *reactionQueue) {
+	defer close(q.drained)
+	for {
+		o.reactionsMu.Lock()
+		if len(q.pending) == 0 {
+			delete(o.reactions, id)
+			o.reactionsMu.Unlock()
+			return
+		}
+		r := q.pending[0]
+		o.reactionsMu.Unlock()
+		if !o.deliverReaction(r) && r.terminal() {
+			// Marked while the reaction still owns the PR, so no poll can
+			// miss the retry.
+			o.markPendingLifecycle(r.pr.URL)
+		}
+		o.reactionsMu.Lock()
+		q.pending = q.pending[1:]
+		o.reactionsMu.Unlock()
+	}
+}
+
+func (o *Observer) deliverReaction(r queuedReaction) (delivered bool) {
+	defer sentryobs.RecoverBackground()
+	ctx := r.ctx
+	if !r.terminal() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, o.lifecycleTimeout)
+		defer cancel()
+	}
+	if err := o.lifecycle.ApplySCMObservation(ctx, r.sessionID, r.obs); err != nil {
+		o.logger.Error("scm observer: lifecycle notification failed", "session", r.sessionID, "pr", r.pr.URL, "err", err)
+		sentryobs.CaptureBackground(r.ctx, err, "scm", "scm_persist", map[string]string{"reason": "notify"})
+		return false
+	}
+	if err := o.store.WriteSCMObservation(r.ctx, r.pr, r.checks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		o.logger.Error("scm observer: DB lifecycle acknowledgement failed", "session", r.sessionID, "pr", r.pr.URL, "err", err)
+		sentryobs.CaptureBackground(r.ctx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
+		return false
+	}
+	return true
 }
 
 // rememberViewer records the login provider key ik's credentials act as.
@@ -1035,7 +1154,8 @@ func forcedFor(forced map[string]bool, pr domain.PullRequest) bool {
 	return forced[pr.URL] || (pr.HTMLURL != "" && forced[pr.HTMLURL])
 }
 
-// Poll runs one synchronous SCM observation cycle.
+// Poll runs one SCM observation cycle. A merged or closed PR's reaction
+// continues after it returns, so a long teardown cannot hold the next poll.
 func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	pollStarted := time.Now()
 	o.logger.Debug("scm observer: poll started", "started_at", pollStarted.UTC())
@@ -1357,7 +1477,7 @@ const (
 	// poll must fetch and deliver it again.
 	dispatchFailed
 	// dispatchApplied: persisted and, with a lifecycle, delivered and
-	// acknowledged.
+	// acknowledged, or queued to be for a merged or closed PR.
 	dispatchApplied
 	// dispatchIncomplete: unchanged, but owed PR details could not be stored,
 	// so the PR's refresh stays incomplete and is retried.
