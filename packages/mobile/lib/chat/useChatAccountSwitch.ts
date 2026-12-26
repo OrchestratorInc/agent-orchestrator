@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert } from "react-native";
 import { agentAccountLabel, moveSessionAgentAccount, oneRowPerLogin, useAgentAccounts } from "../agentAccounts";
 import type { ServerConfig } from "../config";
+import type { SessionInterfaceTransition } from "./api";
 import { haptics } from "../haptics";
 import { wheelAccounts } from "../model-wheel-accounts";
 import { userFacingError } from "../connectionError";
@@ -10,7 +11,7 @@ import { agentName } from "./useChatModelWheel";
 type AccountMove = { id: string; targetAccountId?: string };
 
 /** The account a chat's agent runs on, and the move to another one. */
-export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move, moving, turnActive, turnWaiting, refresh }: {
+export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move, moving, turnActive, turnWaiting, adopt, refresh }: {
 	cfg: ServerConfig | null;
 	sessionId: string;
 	harness: string;
@@ -20,6 +21,7 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 	moving: boolean;
 	turnActive: boolean;
 	turnWaiting: boolean;
+	adopt: (transition: SessionInterfaceTransition) => void;
 	refresh: () => Promise<unknown>;
 }) {
 	// Reread the binding once a move settles: it commits at the end of the move.
@@ -39,7 +41,8 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 		if (!cfg) return;
 		setAsked({ sessionId, accountId });
 		try {
-			await moveSessionAgentAccount(cfg, sessionId, accountId, stopTurn);
+			const started = await moveSessionAgentAccount(cfg, sessionId, accountId, stopTurn);
+			if (started) adopt(started);
 			await refresh();
 		} catch (cause) {
 			Alert.alert("Couldn't switch account", userFacingError(cause));

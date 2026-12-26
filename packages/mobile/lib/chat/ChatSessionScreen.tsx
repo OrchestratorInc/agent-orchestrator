@@ -1035,6 +1035,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		moving: accountMoving,
 		turnActive,
 		turnWaiting,
+		adopt: interfaceSwitch.adopt,
 		refresh: interfaceSwitch.refresh,
 	});
 	const stillHere = useStillHere(`${currentHostId ?? ""}|${session.id}|${config ? JSON.stringify(config) : ""}`, () => navigation.isFocused?.() !== false);

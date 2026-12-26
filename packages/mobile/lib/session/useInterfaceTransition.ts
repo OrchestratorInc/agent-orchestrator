@@ -3,7 +3,7 @@ import { AppState as RNAppState } from "react-native";
 import type { ServerConfig } from "../config";
 import { shouldPoll } from "../appStatePoll";
 import { shouldKeepPolling, RECONNECTING_ACTION_COPY } from "../connectionError";
-import type { SessionInterfaceTransitionStatus } from "../chat/api";
+import type { SessionInterfaceTransition, SessionInterfaceTransitionStatus } from "../chat/api";
 import { daemonInterfaceTransitionBackend, type InterfaceSwitchSettings, type InterfaceTransitionBackend } from "./interfaceTransitionBackend";
 import {
 	interfaceTransitionNextPoll,
@@ -247,6 +247,12 @@ export function useInterfaceTransitionWith(
 		status?.reasonCode,
 	]);
 
+	/** Shows a transition another request started, so it is followed even when the next status read fails. */
+	const adopt = useCallback((transition: SessionInterfaceTransition) => {
+		noteRequestLanded();
+		setStatus((current) => ({ supported: true, targetMode: transition.targetMode, ...current, transition }));
+	}, [noteRequestLanded]);
+
 	const start = useCallback(
 		async (targetMode: "chat" | "tui", policy: "drain" | "interrupt", settings?: InterfaceSwitchSettings) => {
 			if (!cfg) throw new Error(RECONNECTING_ACTION_COPY);
@@ -333,6 +339,7 @@ export function useInterfaceTransitionWith(
 		// wait for the tick.
 		fetchFailed,
 		start,
+		adopt,
 		cancel,
 		acknowledgeNotice,
 		refresh,

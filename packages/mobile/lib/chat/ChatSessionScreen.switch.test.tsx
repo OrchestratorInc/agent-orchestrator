@@ -13,9 +13,10 @@ const fixtures = vi.hoisted(() => {
 		acknowledgeNoticeError: undefined as string | undefined,
 		fetchFailed: false,
 		start: vi.fn(async () => {}),
+		adopt: vi.fn(),
 		cancel: vi.fn(async () => {}),
 		acknowledgeNotice: vi.fn(async (_id: string) => {}),
-		refresh: vi.fn(async () => undefined),
+		refresh: vi.fn(async (): Promise<unknown> => undefined),
 	});
 	const conversation = () => ({
 		snapshot: {
@@ -63,7 +64,7 @@ const fixtures = vi.hoisted(() => {
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
 		navigation: { setOptions: vi.fn(), addListener: vi.fn(() => () => {}) },
 		agentAccounts: { accounts: [] as unknown[], current: undefined as string | undefined, reload: vi.fn(async () => undefined) },
-		moveAccount: vi.fn(async (..._args: unknown[]) => {}),
+		moveAccount: vi.fn(async (): Promise<unknown> => undefined),
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
 	};
 });
@@ -951,6 +952,16 @@ describe("Chat while it switches account", () => {
 		await act(async () => settle());
 		expect(fixtures.interfaceSwitch.refresh).toHaveBeenCalledOnce();
 		expect(composer().props).toMatchObject({ switchingAccount: undefined, settingsLocked: false, disabled: false });
+	});
+
+	it("goes on naming the account when the status read after an accepted move fails", async () => {
+		fixtures.moveAccount.mockResolvedValue(move("source_stopping"));
+		fixtures.interfaceSwitch.adopt.mockImplementation((transition) => { fixtures.interfaceSwitch.transition = transition; });
+		fixtures.interfaceSwitch.refresh.mockResolvedValue({ ok: false, error: "Network request failed" });
+		await mount();
+		await pick("w");
+		await rerender();
+		expect(composer().props).toMatchObject({ switchingAccount: "work@example.com", settingsLocked: true, disabled: true });
 	});
 
 	it("asks a working chat whether to wait for the turn or stop it", async () => {

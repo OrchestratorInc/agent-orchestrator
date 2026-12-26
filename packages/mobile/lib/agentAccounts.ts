@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiRequest, SESSION_SWITCH_TIMEOUT_MS } from "./api";
+import type { SessionInterfaceTransition } from "./chat/api";
 import type { ServerConfig } from "./config";
 import { QUOTA_CRITICAL_PERCENT, QUOTA_WARN_PERCENT, resetLabel } from "./chat/conversationChrome";
 import type { PickerOption } from "./NativePickerList";
@@ -206,11 +207,12 @@ async function readHarnessAccounts(cfg: ServerConfig, harness: string, sessionId
 }
 
 /** Starts moving the session to another account; the interface transition reports its progress. */
-export async function moveSessionAgentAccount(cfg: ServerConfig, sessionId: string, accountId: string, stopTurn: boolean): Promise<void> {
-	await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}`, {
+export async function moveSessionAgentAccount(cfg: ServerConfig, sessionId: string, accountId: string, stopTurn: boolean): Promise<SessionInterfaceTransition | undefined> {
+	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}`, {
 		method: "PUT",
 		body: JSON.stringify(stopTurn ? { accountId, stopTurn: true } : { accountId }),
 	}, SESSION_SWITCH_TIMEOUT_MS);
+	return ((await res.json()) as { transition?: SessionInterfaceTransition }).transition;
 }
 
 /** `mark` draws each row's avatar, given the account. `keepId` is the account shown as chosen (see `oneRowPerLogin`). */
