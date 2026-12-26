@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { type OrchestratorMode, useOrchestratorMode } from "../../hooks/useOrchestratorMode";
+import type { RemoteHost } from "../../hooks/useRemoteHosts";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sessionUiKey } from "../../lib/hosts";
 import { isArchivedSession } from "../../lib/standalone-archive";
@@ -94,6 +95,41 @@ export function sidebarOrchestrators(
 	if (orchestratorSort === "name") return [...pins, ...listed.sort((a, b) => a.identity.name.localeCompare(b.identity.name))];
 	const activity = (project: BotWorkspace) => orchestratorActivityTime(project, orchestratorActivityAt[key(project)]);
 	return [...pins, ...listed.sort((a, b) => activity(b) - activity(a))];
+}
+
+export type OrchestratorPlace = { key: string; kind: "local" | "cloud" | "host"; hostId?: string; label?: string; projects: BotWorkspace[]; ids: string[] };
+
+/** The sidebar's orchestrators: the Pinned section's in pin order, then the rest under where they run. */
+export function orchestratorSidebarLayout(sorted: readonly BotWorkspace[], pinnedIds: readonly string[], remoteHosts: readonly Pick<RemoteHost, "hostId" | "label">[]) {
+	const pins = new Set(pinnedIds);
+	const isPinned = (project: BotWorkspace) => pins.has(sessionUiKey(project.id, project.hostId));
+	return { pinned: sorted.filter(isPinned), places: groupOrchestratorsByPlace(sorted.filter((project) => !isPinned(project)), remoteHosts) };
+}
+
+function groupOrchestratorsByPlace(listed: readonly BotWorkspace[], remoteHosts: readonly Pick<RemoteHost, "hostId" | "label">[]): OrchestratorPlace[] {
+	const local: BotWorkspace[] = [];
+	const cloud: BotWorkspace[] = [];
+	const hosts = new Map<string, BotWorkspace[]>();
+	for (const project of listed) {
+		if (project.hostId) hosts.set(project.hostId, [...(hosts.get(project.hostId) ?? []), project]);
+		else if (project.kind === CLOUD_PROJECT_KIND || newestActiveOrchestrator(project.sessions)?.cloud) cloud.push(project);
+		else local.push(project);
+	}
+	const hostOrder = new Map(remoteHosts.map((host, index) => [host.hostId, index]));
+	const remote = [...hosts].sort(([a], [b]) => (hostOrder.get(a) ?? hostOrder.size) - (hostOrder.get(b) ?? hostOrder.size));
+	const ids = (projects: readonly BotWorkspace[]) => projects.map((project) => sessionUiKey(project.id, project.hostId));
+	return [
+		...(local.length ? [{ key: "local", kind: "local" as const, projects: local, ids: ids(local) }] : []),
+		...(cloud.length ? [{ key: "cloud", kind: "cloud" as const, projects: cloud, ids: ids(cloud) }] : []),
+		...remote.map(([hostId, projects]) => ({
+			key: `host:${hostId}`,
+			kind: "host" as const,
+			hostId,
+			label: remoteHosts.find((host) => host.hostId === hostId)?.label || hostId,
+			projects,
+			ids: ids(projects),
+		})),
+	];
 }
 
 export function projectBotTarget(workspace: Pick<WorkspaceSummary, "id" | "hostId">) {
