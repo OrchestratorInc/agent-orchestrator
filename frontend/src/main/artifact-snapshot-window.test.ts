@@ -51,8 +51,8 @@ describe("the snapshot renderer without the app window", () => {
 					stopPainting: () => undefined,
 					executeJavaScript: () => Promise.reject(new Error("the window is gone")),
 				};
-				constructor() {
-					created();
+				constructor(options: object) {
+					created(options);
 				}
 				once() {}
 				isDestroyed() {
@@ -64,6 +64,7 @@ describe("the snapshot renderer without the app window", () => {
 			const store = createArtifactSnapshotStore({ directory, render: renderer.render, gapMs: 0 });
 			const first = store.request(job("first.html"));
 			await vi.waitFor(() => expect(created).toHaveBeenCalledTimes(1));
+			expect(created).toHaveBeenCalledWith(expect.objectContaining({ webPreferences: expect.objectContaining({ disableBlinkFeatures: "SharedWorker" }) }));
 			const queued = [1, 2, 3].map((n) => store.request(job(`queued-${n}.html`)));
 			// A request reads the disk cache before it joins the queue; let all three get there.
 			await new Promise((resolve) => setTimeout(resolve, 50));
