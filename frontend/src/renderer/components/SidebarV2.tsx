@@ -29,7 +29,6 @@ import {
 	type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Pencil, Plus, RotateCw, Search, Settings, Settings2, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, memo, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
@@ -160,6 +159,7 @@ import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { liftSidebarBot, liftSidebarSession } from "../lib/reference-drag";
 import { focusShownSessionPane } from "../lib/session-pane-target";
+import { SortableDropLine, type SortableDropOrder } from "./SortableDropLine";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
 // sidebar toggle + history arrows above this surface. Windows hangs the sidebar
@@ -338,16 +338,6 @@ function usePostDragClickGuard() {
 
 type SortableRow = ReturnType<typeof useSortable>;
 
-/** Session sorting stays vertical and never inherits dnd-kit's scale correction. */
-function sortableRowStyle({ transform, transition, isDragging, dropTransitionDisabled }: Pick<SortableRow, "transform" | "transition" | "isDragging"> & { dropTransitionDisabled?: boolean }): CSSProperties {
-	return {
-		transform: transform ? CSS.Transform.toString({ ...transform, x: 0, scaleX: 1, scaleY: 1 }) : undefined,
-		// The active row must clear its drag transform immediately on drop; its
-		// siblings retain dnd-kit's smooth displacement while the pointer moves.
-		transition: isDragging || dropTransitionDisabled ? "none" : (transition ?? "transform var(--duration-moderate) var(--ease-out)"),
-	};
-}
-
 // Session drags use their owning list as the visual boundary.
 const restrictToListBounds: Modifier = ({ activeNodeRect, containerNodeRect, transform }) => {
 	if (!activeNodeRect || !containerNodeRect) return transform;
@@ -440,14 +430,6 @@ function reorderById(ids: string[], activeId: string, overId: string): string[] 
 	const [moved] = next.splice(from, 1);
 	next.splice(to, 0, moved);
 	return next;
-}
-
-function useGrabbingCursor(active: boolean) {
-	useEffect(() => {
-		if (!active) return;
-		document.documentElement.classList.add("sidebar-reordering");
-		return () => document.documentElement.classList.remove("sidebar-reordering");
-	}, [active]);
 }
 
 /** How the sidebar collapses. It collapses to a "rail" of the nav buttons while
@@ -1666,7 +1648,6 @@ function OrchestratorsSection({
 	const sensors = useReorderSensors(ORCHESTRATOR_KEYBOARD_SENSOR_OPTIONS);
 	const dragClickGuard = usePostDragClickGuard();
 	const [listDragging, setListDragging] = useState(false);
-	useGrabbingCursor(listDragging);
 	const listRef = useRef<HTMLDivElement>(null);
 	const pinnedListRef = useRef<HTMLDivElement>(null);
 	// The list the dragged row is in: Pinned, or the rest.
@@ -1747,32 +1728,30 @@ function OrchestratorsSection({
 		setListDragging(true);
 	}, [listedIds, pinnedIds, placeOf]);
 
+	const dropOrder = useCallback<SortableDropOrder>((active, over) => {
+		const activeId = String(active.id);
+		const overId = String(over.id);
+		if (isPlaceDrag(active)) return isPlaceDrag(over) ? { ids: placeIds, next: reorderById(placeIds, activeId, overId) } : null;
+		const activePinned = pinnedIds.includes(activeId);
+		if (pinnedIds.includes(overId) !== activePinned || placeOf.get(overId) !== placeOf.get(activeId)) return null;
+		const ids = activePinned ? pinnedIds : [...pinnedKeys, ...listedIds];
+		return { ids, next: reorderById(ids, activeId, overId) };
+	}, [listedIds, pinnedIds, pinnedKeys, placeIds, placeOf]);
+
 	// The new order lands in the same commit that ends the drag, so the first frame after a drop shows it.
 	const onDragEnd = useCallback(({ active, over }: DragEndEvent) => {
 		const activeId = String(active.id);
-		const overId = over ? String(over.id) : null;
 		dragClickGuard.markDragEnded(activeId);
-		if (isPlaceDrag(active)) {
-			flushSync(() => {
-				const next = overId && isPlaceDrag(over) ? reorderById(placeIds, activeId, overId) : null;
-				if (next) {
-					const keys = next.map(placeKeyOf);
-					setPlaceOrder([...keys, ...useSidebarViewStore.getState().placeOrder.filter((key) => !keys.includes(key))]);
-				}
-				setListDragging(false);
-			});
-			return;
-		}
-		const activePinned = pinnedIds.includes(activeId);
+		const next = over ? dropOrder(active, over)?.next : null;
 		flushSync(() => {
-			if (overId && pinnedIds.includes(overId) === activePinned && placeOf.get(overId) === placeOf.get(activeId)) {
-				const next = reorderById(activePinned ? pinnedIds : [...pinnedKeys, ...listedIds], activeId, overId);
-				if (next && activePinned) setPinnedOrchestratorOrder(next);
-				else if (next) setOrchestratorOrder(next);
-			}
+			if (next && isPlaceDrag(active)) {
+				const keys = next.map(placeKeyOf);
+				setPlaceOrder([...keys, ...useSidebarViewStore.getState().placeOrder.filter((key) => !keys.includes(key))]);
+			} else if (next && pinnedIds.includes(activeId)) setPinnedOrchestratorOrder(next);
+			else if (next) setOrchestratorOrder(next);
 			setListDragging(false);
 		});
-	}, [dragClickGuard, listedIds, pinnedIds, pinnedKeys, placeIds, placeOf, setOrchestratorOrder, setPinnedOrchestratorOrder, setPlaceOrder]);
+	}, [dragClickGuard, dropOrder, pinnedIds, setOrchestratorOrder, setPinnedOrchestratorOrder, setPlaceOrder]);
 
 	const onDragCancel = useCallback(() => setListDragging(false), []);
 	const renderRow = (project: BotWorkspace, inPinned = false) => {
@@ -1819,6 +1798,7 @@ function OrchestratorsSection({
 				onDragStart={onDragStart}
 				sensors={sensors}
 			>
+				<SortableDropLine order={dropOrder} />
 				<SidebarSectionHeader label={t("shell.orchestrators")}>
 					<Tooltip>
 						<TooltipTrigger asChild>
@@ -1863,7 +1843,6 @@ function OrchestratorsSection({
 								detailed={detailed}
 								fold={{ label: t("shell.pinned"), open: pinnedOpen, toggle: () => setPinnedOpen(!pinnedOpen) }}
 								labelled
-								listIsDragging={listDragging}
 								place={PINNED_PLACE}
 							>
 								<SortableContext items={pinnedKeys} strategy={verticalListSortingStrategy}>
@@ -1882,7 +1861,6 @@ function OrchestratorsSection({
 										host={place.hostId ? remoteHosts.find((host) => host.hostId === place.hostId) : undefined}
 										key={place.key}
 										labelled={labelled}
-										listIsDragging={listDragging}
 										place={place}
 									>
 										<SortableContext items={place.ids} strategy={verticalListSortingStrategy}>
@@ -1907,12 +1885,11 @@ function clearStuckRows(list: HTMLElement | null, enabled: boolean) {
 const PLACE_SORTABLE_DATA = { kind: "place" } as const;
 const PINNED_PLACE: OrchestratorPlace = { key: "pinned", kind: "local", projects: [], ids: [] };
 
-function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDragging, consumeDragClick, fold, children }: {
+function OrchestratorPlaceGroup({ place, host, detailed, labelled, consumeDragClick, fold, children }: {
 	place: OrchestratorPlace;
 	host?: RemoteHost;
 	detailed: boolean;
 	labelled: boolean;
-	listIsDragging: boolean;
 	consumeDragClick: (id: string) => boolean;
 	/** A group that is not a place (Pinned): its own name and fold, with no menu and no drag. */
 	fold?: { label: string; open: boolean; toggle: () => void };
@@ -2109,12 +2086,10 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDraggin
 	return (
 		<div
 			aria-label={labelled ? label : undefined}
-			className={cn("flex flex-col", sortable.isDragging && "relative z-chrome opacity-60")}
+			className={cn("flex flex-col", sortable.isDragging && "opacity-60")}
 			data-orchestrator-place={fold ? "pinned" : place.kind}
 			ref={sortable.setNodeRef}
 			role={labelled ? "group" : undefined}
-			// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
-			style={sortableRowStyle({ ...sortable, dropTransitionDisabled: !listIsDragging })}
 		>
 			{heading}
 			{actions ? (
@@ -2230,17 +2205,16 @@ function SessionsSectionHeader({
 const noLayoutAnimation = () => false;
 
 const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({ place, ...row }: Omit<ComponentProps<typeof OrchestratorListRow>, "reorder"> & { place: string }) {
-	const { project, listIsDragging = false, pinned } = row;
+	const { project, pinned } = row;
 	const data = useMemo(() => ({ pinned, place }), [pinned, place]);
-	const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({
+	const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef } = useSortable({
 		animateLayoutChanges: noLayoutAnimation,
 		data,
 		id: sessionUiKey(project.id, project.hostId),
 	});
-	const dropTransitionDisabled = !listIsDragging;
 	const reorder = useMemo(
-		() => ({ attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition, dropTransitionDisabled }),
-		[attributes, dropTransitionDisabled, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition],
+		() => ({ attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef }),
+		[attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef],
 	);
 	return <OrchestratorListRow {...row} reorder={reorder} />;
 });
@@ -2386,13 +2360,11 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	);
 
 	return (
-		// Its own box, so the next orchestrator pushes a stuck row out; its workers move with it in a drag.
+		// Its own box, so the next orchestrator pushes a stuck row out.
 		<div
-			className={cn("flex flex-col [gap:inherit]", reorder?.isDragging && "relative z-chrome opacity-60")}
+			className={cn("flex flex-col [gap:inherit]", reorder?.isDragging && "opacity-60")}
 			data-orchestrator-group=""
 			ref={reorder?.setNodeRef}
-			// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
-			style={reorder ? sortableRowStyle(reorder) : undefined}
 		>
 		<ContextMenu
 			onOpenChange={(open) => {
@@ -3169,9 +3141,8 @@ const SessionActivityLabel = memo(function SessionActivityLabel({ session, pinne
 	);
 });
 
-type SessionReorder = Pick<SortableRow, "isDragging" | "listeners" | "setActivatorNodeRef" | "setNodeRef" | "transform" | "transition"> & {
+type SessionReorder = Pick<SortableRow, "isDragging" | "listeners" | "setActivatorNodeRef" | "setNodeRef"> & {
 	attributes?: SortableRow["attributes"];
-	dropTransitionDisabled: boolean;
 };
 
 // One worker-session row. Reads as a link by default; double-click/double-tap
@@ -3205,7 +3176,6 @@ const SessionRow = memo(function SessionRow({
 	reorder?: SessionReorder;
 }) {
 	const { t } = useTranslation();
-	useGrabbingCursor(Boolean(reorder?.isDragging));
 	const display = useContext(SessionRowDisplayContext);
 	const detailed = display.detailed;
 	const detailedRowClass = tree ? "h-12 p-1.5" : "h-12 py-0 pl-1.5 pr-2";
@@ -3447,10 +3417,9 @@ const SessionRow = memo(function SessionRow({
 			<ContextMenuTrigger asChild>
 				<HoverCardTrigger asChild>
 				<SidebarMenuSubItem
-					className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", detailed && "my-0.5", reorder?.isDragging && "z-chrome cursor-grabbing opacity-60")}
+					className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", detailed && "my-0.5", reorder?.isDragging && "opacity-60")}
 					data-dragging={reorder?.isDragging ? "true" : undefined}
 					ref={rowNodeRef}
-					style={reorder ? sortableRowStyle(reorder) : undefined}
 					{...preview.triggerProps}
 				>
 				{/* No layout animation: a new or resorted session takes its final slot in
