@@ -140,10 +140,6 @@ type WakeInput struct {
 	UserTurn  bool
 	// Target is the orchestrator the wake goes to; empty on a user's own turn.
 	Target domain.SessionID
-	// UserAskedAt is when the user's turn that started the subagents began; zero when they did not ask, or it is not known.
-	UserAskedAt time.Time
-	// UserAsked is set when the user asked for any of the work, follow-ups or routines behind the wake.
-	UserAsked bool
 	// DeliveryID is the delivery's idempotency key; a retry of the same delivery keeps its wake key.
 	DeliveryID string
 }

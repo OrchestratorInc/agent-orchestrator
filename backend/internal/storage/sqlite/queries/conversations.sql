@@ -1090,16 +1090,6 @@ WHERE conversation_id = ? AND provider_turn_id = ? AND provider_turn_id <> '';
 -- name: SelectConversationTurnByID :one
 SELECT * FROM conversation_turns WHERE id = ? LIMIT 1;
 
--- The turn a conversation was in at a time: the last one started by then, other
--- than those steered into a running turn.
--- name: SelectConversationTurnAt :one
-SELECT * FROM conversation_turns
-WHERE conversation_id = sqlc.arg(conversation_id)
-  AND started_at <= sqlc.arg(at)
-  AND promoted_to_turn_id IS NULL
-ORDER BY started_at DESC, rowid DESC
-LIMIT 1;
-
 -- Turns are read in full, rolled-back ones included. They carry rolled_back_at, so
 -- a client can report how much an undo discarded instead of watching the timeline
 -- silently shrink.

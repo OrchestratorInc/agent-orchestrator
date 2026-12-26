@@ -1191,8 +1191,7 @@ func TestAReportReroutedFromAnExitedParentIsATrackedWake(t *testing.T) {
 	}
 }
 
-// askedSubagent is a subagent started in a turn the user's own message led.
-func (r *outcomeRig) askedSubagent(state domain.ActivityState) domain.SessionRecord {
+func (r *outcomeRig) subagent(state domain.ActivityState) domain.SessionRecord {
 	r.t.Helper()
 	rec, err := r.store.CreateSession(r.ctx, domain.SessionRecord{
 		ProjectID: "proj", Kind: domain.KindSubagent, ParentSessionID: r.orchestratorID(), Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
@@ -1204,21 +1203,10 @@ func (r *outcomeRig) askedSubagent(state domain.ActivityState) domain.SessionRec
 	return rec
 }
 
-type askedStore struct {
-	OutcomeStore
-	at time.Time
-}
-
-// The user's turn covers what was created up to at.
-func (s askedStore) UserTurnStartedAt(_ context.Context, _ domain.SessionID, created time.Time) (time.Time, bool, error) {
-	return s.at, !created.After(s.at), nil
-}
-
-// askedWake wakes the orchestrator with a finished subagent the user asked for and returns the wake key.
-func (r *outcomeRig) askedWake() string {
+// subagentWake wakes the orchestrator with a finished subagent and returns the wake key.
+func (r *outcomeRig) subagentWake() string {
 	r.t.Helper()
-	r.o.d.Store = askedStore{r.o.d.Store, r.now}
-	sub := r.askedSubagent(domain.ActivityIdle)
+	sub := r.subagent(domain.ActivityIdle)
 	if err := r.reports.FileForSubagent(r.ctx, sub, reportsvc.SubagentReport{ID: "rpt_sub", State: domain.ReportDone, Note: "use Decimal"}); err != nil {
 		r.t.Fatal(err)
 	}
@@ -1258,10 +1246,10 @@ func (r *outcomeRig) noteTexts() string {
 	return strings.Join(out, "|")
 }
 
-func TestAskedSubagentResultReachesTheUser(t *testing.T) {
+func TestSubagentResultReachesTheUser(t *testing.T) {
 	r := newOutcomeRig(t)
-	key := r.askedWake()
-	if msg := r.delivery.sent[0].message; !strings.Contains(msg, "The user asked for this: yes") || !strings.Contains(msg, "finish_wake") {
+	key := r.subagentWake()
+	if msg := r.delivery.sent[0].message; !strings.Contains(msg, "finish_wake") {
 		t.Fatalf("wake:\n%s", msg)
 	}
 	if code := r.finish(key, domain.WakeShowNow, "Use Decimal for money."); code != "" {
@@ -1276,75 +1264,15 @@ func TestAskedSubagentResultReachesTheUser(t *testing.T) {
 	}
 }
 
-func TestSilentIsAcceptedForWorkTheUserAskedFor(t *testing.T) {
+func TestSilentShowsNothingEvenWithText(t *testing.T) {
 	r := newOutcomeRig(t)
-	key := r.askedWake()
+	key := r.subagentWake()
 	if code := r.finish(key, domain.WakeShowSilent, "Still waiting on the other half."); code != "" {
 		t.Fatalf("silent = %q, want allowed", code)
 	}
 	r.endWakeTurn("still going")
 	if got := r.noteTexts(); got != "" {
 		t.Fatalf("told = %q, want nothing", got)
-	}
-}
-
-func TestWakeSaysWhetherTheUserAskedForAnythingBehindIt(t *testing.T) {
-	worker := func(r *outcomeRig, createdAt time.Time) {
-		rec, err := r.store.CreateSession(r.ctx, domain.SessionRecord{
-			ProjectID: "proj", Kind: domain.KindWorker, ParentSessionID: r.orchestratorID(), Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
-			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: createdAt}, CreatedAt: createdAt, UpdatedAt: createdAt,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.report(rec.ID, domain.ReportDone, "export added")
-	}
-	timer := func(r *outcomeRig, createdAt time.Time) {
-		fu, err := r.store.CreateOrchestratorFollowUp(r.ctx, domain.OrchestratorFollowUp{
-			ID: "fu_t", ProjectID: "proj", Kind: domain.FollowUpTimer, Instruction: "check CI", CreatedBySessionID: r.orchestratorID(), CreatedAt: createdAt, DueAt: createdAt,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := r.filter.Handle(r.ctx, domain.FollowUpDueEvent(fu, r.now)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	routine := func(managed bool) func(*outcomeRig, time.Time, time.Time) {
-		return func(r *outcomeRig, _, _ time.Time) {
-			r.editConfig(func(c *domain.ProjectConfig) {
-				c.Routines = []domain.OrchestratorRoutine{{ID: "rt_t", Name: "Triage", Schedule: "0 9 * * *", Instruction: "triage", ObjectiveManaged: managed}}
-			})
-			event := domain.RoutineWorkerEvent("proj", domain.RoutineWorkerPayload{Name: domain.RoutineWorkerNamePrefix + "Triage"}, r.now)
-			if err := r.filter.Handle(r.ctx, event); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	for name, tc := range map[string]struct {
-		wake  func(r *outcomeRig, asked, later time.Time)
-		asked bool
-	}{
-		"asked worker":       {func(r *outcomeRig, asked, _ time.Time) { worker(r, asked) }, true},
-		"own worker":         {func(r *outcomeRig, _, later time.Time) { worker(r, later) }, false},
-		"asked timer":        {func(r *outcomeRig, asked, _ time.Time) { timer(r, asked) }, true},
-		"own timer":          {func(r *outcomeRig, _, later time.Time) { timer(r, later) }, false},
-		"user's routine":     {routine(false), true},
-		"objective routine":  {routine(true), false},
-		"one of two workers": {func(r *outcomeRig, asked, later time.Time) { worker(r, later); worker(r, asked) }, true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := newOutcomeRig(t)
-			asked := r.now
-			r.o.d.Store = askedStore{r.o.d.Store, asked}
-			r.now = r.now.Add(time.Minute)
-			tc.wake(r, asked, r.now)
-			r.afterGather()
-			r.runDue()
-			if got := strings.Contains(r.delivery.sent[0].message, "The user asked for this: yes"); got != tc.asked {
-				t.Fatalf("marked asked = %v, want %v:\n%s", got, tc.asked, r.delivery.sent[0].message)
-			}
-		})
 	}
 }
 
@@ -1414,7 +1342,7 @@ func TestFinishWakeChoices(t *testing.T) {
 
 func TestDigestChoiceShowsNowWhileTheDigestIsOff(t *testing.T) {
 	r := newOutcomeRig(t)
-	key := r.askedWake()
+	key := r.subagentWake()
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = false })
 	if got := r.finish(key, domain.WakeShowDigest, "CI is slow"); got != "" {
 		t.Fatalf("digest while off = %q, want accepted", got)
@@ -1427,12 +1355,12 @@ func TestDigestChoiceShowsNowWhileTheDigestIsOff(t *testing.T) {
 
 func TestUndecidedWakeIsRemindedOnceThenNoticed(t *testing.T) {
 	for name, tc := range map[string]struct{ reply, want string }{
-		"ignored":  {"", askedNotice},
+		"ignored":  {"", ""},
 		"answered": {"Use Decimal.", "Use Decimal."},
 	} {
 		r := newOutcomeRig(t)
 		r.o.d.Remind = r.delivery.Submit
-		r.askedWake()
+		r.subagentWake()
 		r.endWakeTurn("")
 		if len(r.delivery.sent) != 1 {
 			t.Fatalf("%s: reminded inside the ending turn", name)
@@ -1458,7 +1386,7 @@ func (absorbedStore) TurnAbsorbedBy(context.Context, string) (string, error) { r
 func TestWakeThatJoinedARunningTurnIsNotReminded(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.o.d.Remind = r.delivery.Submit
-	r.askedWake()
+	r.subagentWake()
 	r.o.d.Store = absorbedStore{r.o.d.Store}
 	r.endWakeTurn("")
 	_ = r.h.Tick(r.ctx)
@@ -1516,16 +1444,13 @@ func TestAChoiceInAWakeTheUserJoined(t *testing.T) {
 		"now, same answer":       {domain.WakeShowNow, "Use Decimal.", "", []string{"Use Decimal."}, ""},
 		"now, no answer":         {domain.WakeShowNow, "Use Decimal.", "", []string{}, "Use Decimal."},
 		"silent after answering": {domain.WakeShowSilent, "", "CI is green.", []string{"CI is green."}, ""},
-		"no choice, digest off":  {"", "", "[digest] Use Decimal.", []string{"CI is green.", "[digest] Use Decimal."}, "Use Decimal."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newOutcomeRig(t)
 			r.setDigest(false)
-			key := r.askedWake()
-			if tc.show != "" {
-				if code := r.finish(key, tc.show, tc.text); code != "" {
-					t.Fatalf("finish = %q", code)
-				}
+			key := r.subagentWake()
+			if code := r.finish(key, tc.show, tc.text); code != "" {
+				t.Fatalf("finish = %q", code)
 			}
 			r.users["turn-1"], r.resent["turn-1"], r.replies["turn-again"] = tc.said, "turn-again", tc.reply
 			r.endWakeTurn(tc.reply)
@@ -1536,33 +1461,16 @@ func TestAChoiceInAWakeTheUserJoined(t *testing.T) {
 	}
 }
 
-func TestAnUndecidedWakeTheUserJoinedIsRemindedOnlyWhenSomethingIsOwed(t *testing.T) {
-	for name, tc := range map[string]struct {
-		asked bool
-		said  []string
-		sent  int
-	}{
-		"answered":            {false, []string{"CI is green."}, 1},
-		"not answered":        {false, []string{}, 2},
-		"answered, work owed": {true, []string{"CI is green."}, 2},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := newOutcomeRig(t)
-			r.o.d.Remind = r.delivery.Submit
-			if tc.asked {
-				r.askedWake()
-			} else {
-				r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region?")
-				r.afterGather()
-			}
-			r.users["turn-1"] = tc.said
-			r.endWakeTurn("")
-			if err := r.h.Tick(r.ctx); err != nil {
-				t.Fatal(err)
-			}
-			if len(r.delivery.sent) != tc.sent {
-				t.Fatalf("sent = %d, want %d", len(r.delivery.sent), tc.sent)
-			}
-		})
+func TestAnUndecidedWakeTheUserJoinedIsReminded(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.o.d.Remind = r.delivery.Submit
+	r.subagentWake()
+	r.users["turn-1"] = []string{"CI is green."}
+	r.endWakeTurn("")
+	if err := r.h.Tick(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.delivery.sent) != 2 {
+		t.Fatalf("sent = %d, want the wake and its reminder", len(r.delivery.sent))
 	}
 }

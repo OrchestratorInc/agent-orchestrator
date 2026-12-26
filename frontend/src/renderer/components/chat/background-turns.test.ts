@@ -26,7 +26,7 @@ describe("daemonTurnIds", () => {
 			results("digest"), said("marked", "digest", "[digest] Filed."),
 			results("running"), said("streaming", "running", "Usage is up"),
 			lead("wake"), said("wake-reply", "wake", "Merged."),
-			lead("tracked", { text: "Why you woke: Research finished.\nWake key: wk_1\nThe user asked for this: yes\n\nThe user doesn't see this message or your subagents." }), step("tracked", 2), said("after-tool", "tracked", "Told you above."),
+			lead("tracked", { text: "Why you woke: Research finished.\nWake key: wk_1\n\nThe user doesn't see this message or your subagents." }), step("tracked", 2), said("after-tool", "tracked", "Told you above."),
 		];
 		const turns: ConversationTurn[] = [...["answered", "silent", "narrated", "digest", "wake", "tracked"].map((id) => ({ id, state: "completed" as const, requestedAt: "" })), { id: "running", state: "running", requestedAt: "" }];
 		const daemon = daemonTurnIds({ items, turns });

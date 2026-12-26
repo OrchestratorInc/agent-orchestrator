@@ -4864,62 +4864,6 @@ func (q *Queries) SelectConversationSteerRetryInputs(ctx context.Context, arg Se
 	return items, nil
 }
 
-const selectConversationTurnAt = `-- name: SelectConversationTurnAt :one
-SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, released_after_sequence, released_rank, provider_switch_json, model, reasoning_effort FROM conversation_turns
-WHERE conversation_id = ?1
-  AND started_at <= ?2
-  AND promoted_to_turn_id IS NULL
-ORDER BY started_at DESC, rowid DESC
-LIMIT 1
-`
-
-type SelectConversationTurnAtParams struct {
-	ConversationID string
-	At             sql.NullTime
-}
-
-// The turn a conversation was in at a time: the last one started by then, other
-// than those steered into a running turn.
-func (q *Queries) SelectConversationTurnAt(ctx context.Context, arg SelectConversationTurnAtParams) (ConversationTurn, error) {
-	row := q.db.QueryRowContext(ctx, selectConversationTurnAt, arg.ConversationID, arg.At)
-	var i ConversationTurn
-	err := row.Scan(
-		&i.ID,
-		&i.ConversationID,
-		&i.HandledBySessionID,
-		&i.ProviderTurnID,
-		&i.ControllerGeneration,
-		&i.State,
-		&i.ErrorMessage,
-		&i.RequestedAt,
-		&i.StartedAt,
-		&i.CompletedAt,
-		&i.DiffJson,
-		&i.RolledBackAt,
-		&i.PlanJson,
-		&i.BranchID,
-		&i.PromotionStartedAt,
-		&i.PromotedToTurnID,
-		&i.RetryOfTurnID,
-		&i.HandledByReviewID,
-		&i.UsageLimitResetsAt,
-		&i.UsageLimitAutoResume,
-		&i.UsageLimitResumeError,
-		&i.BatchedInput,
-		&i.ProviderInputText,
-		&i.FailureCode,
-		&i.BatchDeliveryKind,
-		&i.BatchDeliverySteerID,
-		&i.ArtifactsJson,
-		&i.ReleasedAfterSequence,
-		&i.ReleasedRank,
-		&i.ProviderSwitchJson,
-		&i.Model,
-		&i.ReasoningEffort,
-	)
-	return i, err
-}
-
 const selectConversationTurnByID = `-- name: SelectConversationTurnByID :one
 SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, released_after_sequence, released_rank, provider_switch_json, model, reasoning_effort FROM conversation_turns WHERE id = ? LIMIT 1
 `
