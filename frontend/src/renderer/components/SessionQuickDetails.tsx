@@ -24,12 +24,14 @@ import {
 	GitPullRequestDraft,
 	Laptop,
 	List,
+	Monitor,
 	MoreHorizontal,
 	Package,
 	Settings2,
 } from "@/components/app-icons";
 import { useOrchestratorV2Cached } from "../hooks/useOrchestratorMode";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
 	isChangedWorkspaceFile,
@@ -44,14 +46,19 @@ import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSession
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
+import { labelForHost } from "../lib/host-clients";
+import { useShellMaybe } from "../lib/shell-context";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
+import { moveKey, useMoveStore } from "../lib/move-runner";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
 import { artifactDragProps, pullRequestDragProps } from "../lib/reference-drag";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
 import {
+	isOrchestratorSession,
 	sessionDeliverables,
+	sessionIsActive,
 	sessionWorkspaceReady,
 	sortedPRs,
 	STANDALONE_WORKSPACE_ID,
@@ -539,8 +546,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			    a bot's card holds none, so its name sits right above its rows. */}
 			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} data-quick-details-connectors-slot="" /> : null}
 
-			{/* Where it runs, and the move to the other place */}
-			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
+			{/* Where it runs, and the moves to the other places */}
+			{!orchestrator ? <QuickMoveMenu session={!hostId || hostId === LOCAL_HOST || session.hostId === hostId ? session : { ...session, hostId }} /> : null}
 
 			{summaryGone ? <QuickAccountRow hostId={hostId} session={session} /> : null}
 
@@ -736,13 +743,15 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 });
 
 /**
- * Where the session runs, This computer or Cloud, as a menu of the two places
- * with the current one checked. Picking the other place opens the move dialog, which
- * says what moves and, signed out of Orchestrator Cloud, offers the sign-in
- * there: the menu itself never opens the browser. Shown only while that move
- * is offered. On a project where nobody has tried Cloud yet on this device, a
- * local session's icon wears a blue notification dot on its corner until the
- * menu or a move is opened.
+ * Where the session runs, as a menu of the places it can move to: This computer,
+ * Cloud, then each connected computer with a project for its repository, the
+ * current place checked. A Cloud move opens the move dialog, which says what moves
+ * and, signed out of Orchestrator Cloud, offers the sign-in there: the menu itself
+ * never opens the browser. A computer move is the session menu's Move to, its
+ * progress and failures in the session's banner. Shown only while a move is
+ * offered. On a project where nobody has tried Cloud yet on this device, a
+ * session offered Cloud wears a blue notification dot on its icon's corner until
+ * the menu or a move is opened.
  */
 function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 	const { t } = useTranslation();
@@ -750,15 +759,33 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 	const toHere = useContinueHere(session);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
 	const cloudTried = useCloudTried(session.workspaceId);
-	const available = session.cloud ? toHere.available : toCloud.available;
-	if (!available) return null;
-	const place = session.cloud ? "cloud" : "local";
-	const Icon = session.cloud ? Cloud : Laptop;
-	const invite = !session.cloud && !cloudTried;
+	const computerMovable = !session.cloud && !session.movedTo && !session.moveStarted && sessionIsActive(session) && !isOrchestratorSession(session) && session.workspaceId !== STANDALONE_WORKSPACE_ID;
+	const { targets } = useMoveTargets(computerMovable ? session : undefined, { cachedOnly: true });
+	const move = useMoveSession(computerMovable ? session : undefined);
+	const moving = useMoveStore((state) => {
+		const phase = state.moves[moveKey(session.hostId, session.id)]?.phase;
+		return phase === "waiting" || phase === "moving";
+	});
+	const computers = move ? targets.filter((target, index) => targets.findIndex((other) => other.hostId === target.hostId) === index) : [];
+	const placeOf = (hostId: string) => (hostId === LOCAL_HOST ? "local" : `host:${hostId}`);
+	const place = session.cloud ? "cloud" : placeOf(session.hostId ?? LOCAL_HOST);
+	const cloudShown = Boolean(session.cloud) || toCloud.available;
+	const localShown = place === "local" || (session.cloud ? toHere.available : computers.some((target) => target.hostId === LOCAL_HOST));
+	const remoteHosts = useShellMaybe()?.remoteHosts;
+	const labelOf = (hostId: string) => remoteHosts?.find((host) => host.hostId === hostId)?.label || labelForHost(hostId) || hostId;
+	const hostLabel = session.hostId ? labelOf(session.hostId) : "";
+	const machines = [
+		...(session.hostId && !session.cloud ? [{ hostId: session.hostId }] : []),
+		...computers.filter((target) => target.hostId !== LOCAL_HOST),
+	];
+	const offered = (cloudShown && place !== "cloud") || (localShown && place !== "local") || machines.some((machine) => placeOf(machine.hostId) !== place);
+	if (!offered) return null;
+	const Icon = session.cloud ? Cloud : session.hostId ? Monitor : Laptop;
+	const invite = cloudShown && !session.cloud && !cloudTried;
 	return (
 		<DropdownMenu
 			onOpenChange={(open) => {
-				if (open) markCloudTried(session.workspaceId);
+				if (open && cloudShown) markCloudTried(session.workspaceId);
 			}}
 		>
 			<DropdownMenuTrigger asChild>
@@ -779,7 +806,7 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 								/>
 							) : null}
 						</span>
-						<span className="truncate font-medium">{session.cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")}</span>
+						<span className="truncate font-medium">{session.cloud ? t("shell.cloudProjectBadge") : session.hostId ? hostLabel : t("shell.orchestratorPreview.thisComputer")}</span>
 					</span>
 					<ChevronsUpDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground group-hover:text-foreground" />
 				</Pressable>
@@ -788,17 +815,38 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 				<DropdownMenuRadioGroup
 					value={place}
 					onValueChange={(value) => {
-						if (value !== place) openMoveSession(session);
+						if (value === place) return;
+						if (value === "cloud" || session.cloud) {
+							openMoveSession(session);
+							return;
+						}
+						const target = computers.find((each) => placeOf(each.hostId) === value);
+						if (target) move?.choose(target);
 					}}
 				>
-					<DropdownMenuRadioItem data-testid="quick-details-move-local" value="local">
-						<Laptop aria-hidden="true" />
-						{t("shell.orchestratorPreview.thisComputer")}
-					</DropdownMenuRadioItem>
-					<DropdownMenuRadioItem data-testid="quick-details-move-cloud" value="cloud">
-						<Cloud aria-hidden="true" />
-						{t("shell.cloudProjectBadge")}
-					</DropdownMenuRadioItem>
+					{localShown ? (
+						<DropdownMenuRadioItem data-testid="quick-details-move-local" disabled={moving && place !== "local"} value="local">
+							<Laptop aria-hidden="true" />
+							{t("shell.orchestratorPreview.thisComputer")}
+						</DropdownMenuRadioItem>
+					) : null}
+					{cloudShown ? (
+						<DropdownMenuRadioItem data-testid="quick-details-move-cloud" disabled={moving && place !== "cloud"} value="cloud">
+							<Cloud aria-hidden="true" />
+							{t("shell.cloudProjectBadge")}
+						</DropdownMenuRadioItem>
+					) : null}
+					{machines.map((machine) => (
+						<DropdownMenuRadioItem
+							data-testid={`quick-details-move-host-${machine.hostId}`}
+							disabled={moving && placeOf(machine.hostId) !== place}
+							key={machine.hostId}
+							value={placeOf(machine.hostId)}
+						>
+							<Monitor aria-hidden="true" />
+							<span className="truncate">{labelOf(machine.hostId)}</span>
+						</DropdownMenuRadioItem>
+					))}
 				</DropdownMenuRadioGroup>
 			</DropdownMenuContent>
 		</DropdownMenu>

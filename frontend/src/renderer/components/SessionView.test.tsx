@@ -974,6 +974,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	cloudSessionsQueryKey: ["cloud-sessions"],
 	useRemoteSessionProject: () => undefined,
 	useRemoteHostWorkspacesQuery: () => ({ data: undefined }),
+	useRemoteWorkspaces: () => ({ data: [], failedHostIds: [] }),
 	workspaceQueryKey: ["workspaces"],
 	workspaceQueryOptions: { queryKey: ["workspaces"], queryFn: async () => workspaceQueryState.data ?? [] },
 	useWorkspaceQuery: () => ({
