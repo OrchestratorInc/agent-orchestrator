@@ -11,14 +11,19 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	scmgithub "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	scmmulti "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/multi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
@@ -717,4 +722,53 @@ func TestSCMObserverMultiPREndToEnd(t *testing.T) {
 			t.Fatalf("stacked child must not record a nudge signature: %q", childSig)
 		}
 	})
+}
+
+// Replays #6104 with GitHub's own answers through the real adapter.
+func TestMergeConflictRenotifiesAfterReviewBlockedRebase(t *testing.T) {
+	const prURL = "https://github.com/octocat/hello/pull/42"
+	var answer atomic.Value
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		a := answer.Load().([3]string)
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"pr0": map[string]any{"pullRequest": map[string]any{
+			"id": "PR_42", "number": 42, "url": prURL, "state": "OPEN", "reviewDecision": "REVIEW_REQUIRED",
+			"headRefName": "feat/x", "baseRefName": "main", "headRefOid": a[0], "mergeable": a[1], "mergeStateStatus": a[2],
+		}}}})
+	}))
+	t.Cleanup(gh.Close)
+	provider, err := scmgithub.NewProvider(scmgithub.ProviderOptions{
+		Token: scmgithub.StaticTokenSource("tkn-test"), HTTPClient: gh.Client(), RESTBase: gh.URL, GraphQLURL: gh.URL + "/graphql",
+	})
+	if err != nil {
+		t.Fatalf("NewProvider: %v", err)
+	}
+	f := newSCMFixture(t, "feat/x")
+	ctx := context.Background()
+	if err := f.store.WriteSCMObservation(ctx, domain.PullRequest{URL: prURL, SessionID: f.session.ID, Number: 42, UpdatedAt: f.now}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatalf("persist PR: %v", err)
+	}
+	lcm := f.lcm
+	githubSays := func(head, mergeable, mergeState string, wantPrompts int) {
+		t.Helper()
+		answer.Store([3]string{head, mergeable, mergeState})
+		obs, err := provider.FetchPullRequests(ctx, []ports.SCMPRRef{{Repo: scmTestRepo, Number: 42, URL: prURL}})
+		if err != nil || len(obs) != 1 || !obs[0].Fetched {
+			t.Fatalf("FetchPullRequests = %+v, %v", obs, err)
+		}
+		if err := lcm.ApplySCMObservation(ctx, f.session.ID, obs[0]); err != nil {
+			t.Fatalf("ApplySCMObservation: %v", err)
+		}
+		if got := f.spy.count(); got != wantPrompts {
+			t.Fatalf("%s %s on %s: %d conflict prompts, want %d: %+v", mergeable, mergeState, head, got, wantPrompts, f.spy.snapshot())
+		}
+	}
+	githubSays("a", "CONFLICTING", "DIRTY", 1)
+	githubSays("a", "CONFLICTING", "DIRTY", 1)
+	githubSays("b", "MERGEABLE", "BLOCKED", 1)
+	githubSays("b", "UNKNOWN", "UNKNOWN", 1)
+	githubSays("b", "CONFLICTING", "DIRTY", 2)
+	githubSays("b", "MERGEABLE", "BLOCKED", 2)
+	lcm = lifecycle.New(f.store, f.spy)
+	githubSays("b", "CONFLICTING", "DIRTY", 3)
+	githubSays("b", "CONFLICTING", "DIRTY", 3)
 }

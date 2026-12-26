@@ -192,7 +192,7 @@ func (m *Manager) QueuedNudgeStale(ctx context.Context, id domain.SessionID, cli
 			return true, "CI on the PR is no longer failing", nil
 		}
 	case "merge-conflict":
-		if mergeabilityClearsConflict(pr.Mergeability) {
+		if mergeabilityClearsConflict(pr.Mergeability) || blockedWithoutConflicts(pr.Mergeability, pr.ProviderMergeable, pr.ProviderMergeStateStatus) {
 			return true, "the PR no longer has merge conflicts", nil
 		}
 	case "review":

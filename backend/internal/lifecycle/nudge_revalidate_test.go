@@ -108,6 +108,12 @@ func TestQueuedNudgeStaleRevalidatesAgainstStoredPRFacts(t *testing.T) {
 		{name: "conflict still there", key: conflictKey, pr: open(nil)},
 		{name: "conflict mergeability unknown", key: conflictKey, pr: open(func(pr *domain.PullRequest) { pr.Mergeability = domain.MergeUnknown })},
 		{name: "conflict resolved", key: conflictKey, pr: open(func(pr *domain.PullRequest) { pr.Mergeability = domain.MergeMergeable }), wantStale: true, wantReason: "no longer has merge conflicts"},
+		{name: "conflict resolved, review still required", key: conflictKey, pr: open(func(pr *domain.PullRequest) {
+			pr.Mergeability, pr.ProviderMergeable, pr.ProviderMergeStateStatus = domain.MergeBlocked, "MERGEABLE", "BLOCKED"
+		}), wantStale: true, wantReason: "no longer has merge conflicts"},
+		{name: "blocked before the provider computed mergeability", key: conflictKey, pr: open(func(pr *domain.PullRequest) {
+			pr.Mergeability, pr.ProviderMergeable, pr.ProviderMergeStateStatus = domain.MergeBlocked, "UNKNOWN", "BLOCKED"
+		})},
 		{name: "changes still requested", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{ann}},
 		{name: "another reviewer's newer review does not replace it", key: reviewKey, pr: open(nil), reviews: []domain.PullRequestReview{ann, bob}},
 		// The stored list holds only the latest reviews, so a missing review may

@@ -3450,6 +3450,37 @@ func TestSCMConflictReturnsAfterRebaseBetweenPolls(t *testing.T) {
 	observeConflict("rebased", "base3", 2)
 }
 
+func TestSCMConflictReturnsOnTheSameHeadOnceTheProviderClearedIt(t *testing.T) {
+	for _, tc := range []struct {
+		name, mergeable, mergeState string
+		want                        int
+	}{
+		{"github clean, review required", "MERGEABLE", "BLOCKED", 2},
+		{"github not computed yet", "UNKNOWN", "BLOCKED", 1},
+		{"gitlab clean, not approved", "can_be_merged", "not_approved", 2},
+		{"gitlab draft hiding a conflict", "cannot_be_merged", "draft_status", 1},
+		{"gitlab not checked yet", "unchecked", "not_approved", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, msg := newManager()
+			st.sessions["mer-1"] = working("mer-1")
+			for _, o := range []ports.SCMObservation{
+				{Mergeability: ports.SCMMergeabilityObservation{State: string(domain.MergeConflicting)}},
+				{Mergeability: ports.SCMMergeabilityObservation{State: string(domain.MergeBlocked)}, PR: ports.SCMPRObservation{ProviderMergeable: tc.mergeable, ProviderMergeStateStatus: tc.mergeState}},
+				{Mergeability: ports.SCMMergeabilityObservation{State: string(domain.MergeConflicting)}},
+			} {
+				o.Fetched, o.PR.URL, o.PR.HeadSHA = true, "pr1", "head"
+				if err := m.ApplySCMObservation(ctx, "mer-1", o); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(msg.msgs) != tc.want {
+				t.Fatalf("got %d conflict prompts, want %d: %v", len(msg.msgs), tc.want, msg.msgs)
+			}
+		})
+	}
+}
+
 // TestPRObservation_ConsecutiveMergeConflictsStayDeduplicated pins the other
 // half of #4528: the re-arm must not weaken the dedup that stops an unchanged
 // conflict from re-nudging on every poll.
