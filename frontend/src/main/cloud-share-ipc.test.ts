@@ -815,6 +815,19 @@ describe("cloudShare IPC", () => {
 		expect(await snapshots()).toEqual([]);
 	});
 
+	it("keeps a link as it is when an update cannot learn which files the control plane serves", async () => {
+		const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+		await fs.mkdir(path.join(dataDir, "artifacts", "sess-1", "shared"));
+		await fs.writeFile(path.join(dataDir, "artifacts", "sess-1", "shared", "logo.png"), "logo");
+		await fs.writeFile(path.join(docs, "report.html"), `<img src="../shared/logo.png">`);
+		for (const [failure, result] of [[{ listStatus: 503 }, { status: "error" }], [{ listStatus: 401 }, { status: "signed_out" }]] as const) {
+			const { publish, file, requests } = setup({ files: true, pageEntries: true, ...failure });
+			await expect(publish({ ...file, shareId: SHARE_ID })).resolves.toMatchObject(result);
+			expect(requests).not.toContain("POST /api/cloud/v1/me/artifact-shares/finalize");
+		}
+		expect(await snapshots()).toEqual([]);
+	});
+
 	it("sends no entry path for a page whose files are all in its folder", async () => {
 		const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
 		await fs.writeFile(path.join(docs, "a.png"), "png");
