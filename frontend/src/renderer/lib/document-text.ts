@@ -277,6 +277,7 @@ async function readEpub(bytes: Uint8Array, sink: TextSink, signal?: AbortSignal)
 const RTF_SKIPPED = new Set(["fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header", "headerl", "headerr", "headerf", "footer", "footerl", "footerr", "footerf", "themedata", "datastore", "xmlnstbl", "listtable", "listoverridetable", "revtbl", "rsidtbl", "generator", "fldinst", "bkmkstart", "bkmkend", "annotation", "atnid", "atnauthor", "tc", "xe", "nonshppict", "sp"]);
 const RTF_SYMBOLS: Record<string, string> = { tab: "\t", emdash: "—", endash: "–", bullet: "•", lquote: "‘", rquote: "’", ldblquote: "“", rdblquote: "”", emspace: "\u2003", enspace: "\u2002", cell: "\t", nestcell: "\t" };
 const RTF_CHUNK_BYTES = 64 * 1024;
+const MAX_RTF_DEPTH = 10_000;
 const RTF_LINES = new Set(["par", "line", "row", "nestrow", "sect", "page"]);
 /** Windows character sets, by the number a font gives, as the code pages text is in. */
 const RTF_CHARSETS: Record<number, number> = { 128: 932, 129: 949, 134: 936, 136: 950, 161: 1253, 162: 1254, 163: 1258, 177: 1255, 178: 1256, 186: 1257, 204: 1251, 222: 874, 238: 1250 };
@@ -343,6 +344,7 @@ async function readRtf(bytes: Uint8Array, sink: TextSink, signal?: AbortSignal) 
 		if (code === 0x7b) {
 			flush();
 			toSkip = 0;
+			if (stack.length >= MAX_RTF_DEPTH) throw unreadable("Too many nested groups");
 			stack.push(group);
 			group = { ...group };
 			index += 1;

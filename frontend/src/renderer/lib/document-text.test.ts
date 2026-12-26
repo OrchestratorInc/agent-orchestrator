@@ -60,7 +60,8 @@ describe("RTF", () => {
 		await expect(reading).rejects.toThrow("aborted");
 	});
 
-	it("refuses a file that is not RTF or ends early", async () => {
+	it("refuses a file that is not RTF, ends early or nests without end", async () => {
+		await expect(rtf(`{\\rtf1 ${"{".repeat(20_000)}${"}".repeat(20_000)}}`)).rejects.toThrow(DocumentUnreadableError);
 		await expect(rtf("hello")).rejects.toThrow(DocumentUnreadableError);
 		await expect(rtf(String.raw`{\rtf1 cut`)).rejects.toThrow(DocumentUnreadableError);
 	});

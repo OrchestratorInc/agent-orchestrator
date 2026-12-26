@@ -124,7 +124,7 @@ export function OfficePreview({ fallback, kind, local, path, sessionId, size, so
 			// The bytes are read: a fault from here on is the file's, not the connection's.
 			let prepared;
 			try {
-				prepared = await prepareOffice(bytes, kind, await checkOfficeZip(bytes, OFFICE_ZIP_LIMITS[kind]));
+				prepared = await prepareOffice(bytes, kind, await checkOfficeZip(bytes, OFFICE_ZIP_LIMITS[kind], abort.signal));
 			} catch (error) {
 				if (error instanceof OfficeTooLargeError) throw error;
 				if (!abort.signal.aborted) onError(error);
