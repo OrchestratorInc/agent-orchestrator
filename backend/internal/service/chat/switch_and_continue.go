@@ -334,7 +334,7 @@ func (s *Service) switchAgentAndContinue(
 	}); err != nil {
 		recoveryCtx := context.WithoutCancel(ctx)
 		if source, sourceErr := s.Controller(id); sourceErr == nil && source.putsUserFirst(recoveryCtx) && source.nextTypedTurn(recoveryCtx) != "" {
-			_ = source.drain(recoveryCtx) // drain logs failures.
+			source.triggerDrain()
 		}
 		return SwitchAndContinueResult{}, err
 	}

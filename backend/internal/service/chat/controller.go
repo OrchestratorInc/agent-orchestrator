@@ -3501,7 +3501,7 @@ func (c *Controller) beginForcedBranchHandoff(ctx context.Context, expectedTurnI
 		}
 		c.AbortHandoff()
 		if expectedTurnID != "" && c.endSwitchContinuePause() {
-			_ = c.drain(ctx) // drain logs failures.
+			c.triggerDrain()
 		}
 		return domain.ProviderSwitchResult{}, err
 	}

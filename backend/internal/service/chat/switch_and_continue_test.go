@@ -642,6 +642,9 @@ func TestSwitchAndContinueCrossAgentKeepsMessagesTheAgentHasNotRead(t *testing.T
 				t.Fatalf("switch error = %v, want %v", err, startErr)
 			}
 			sent := next.sentTexts()
+			for deadline := time.Now().Add(5 * time.Second); len(sent) == 0 && time.Now().Before(deadline); sent = next.sentTexts() {
+				time.Sleep(5 * time.Millisecond)
+			}
 			if len(sent) != 1 || !strings.Contains(sent[0], questionText) {
 				t.Fatalf("agent after the switch got %q, want the user's message first", sent)
 			}
