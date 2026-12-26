@@ -55,6 +55,9 @@ func (m *Manager) startTaskNaming(cfg ports.SpawnConfig, rec domain.SessionRecor
 		m.setBranchNaming(rec.ID, true)
 	}
 	settled := func() { m.setBranchNaming(rec.ID, false) }
+	if _, ok := m.store.(conversationSettingsStore); ok && claudeChat(rec) {
+		return m.claudeChatTaskName(rec.ID, fallback, cfg.KeepDisplayName, settled)
+	}
 	runner, ok := m.chat.(chatBackgroundTaskRunner)
 	if !ok {
 		return func() generatedTaskName { return fallback }, settled
@@ -124,6 +127,53 @@ func (m *Manager) startTaskNaming(cfg ports.SpawnConfig, rec domain.SessionRecor
 			return fallback
 		}
 	}, cancel
+}
+
+// claudeChatTaskName names a Claude chat task from the title Claude Code generates for the
+// chat, so the task needs no naming call of its own.
+func (m *Manager) claudeChatTaskName(id domain.SessionID, fallback generatedTaskName, keepDisplayName bool, settled func()) (func() generatedTaskName, context.CancelFunc) {
+	ctx, cancelWait := context.WithTimeout(m.backgroundContext, taskNamingTimeout)
+	return func() generatedTaskName {
+		title, _ := m.ClaudeChatTitle(ctx, id)
+		if title == "" {
+			return fallback
+		}
+		name := generatedTaskName{Title: title, Slug: taskSlug(title)}
+		if name.Slug == "" {
+			name.Slug = fallback.Slug
+		}
+		if keepDisplayName {
+			name.Title = ""
+		}
+		return name
+	}, func() { cancelWait(); settled() }
+}
+
+func claudeChat(rec domain.SessionRecord) bool {
+	return rec.Harness == domain.HarnessClaudeCode && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
+}
+
+// ClaudeChatTitle waits until ctx ends for the title Claude Code generates for a Claude chat.
+// ok is false for any other session, which has to be named another way.
+func (m *Manager) ClaudeChatTitle(ctx context.Context, id domain.SessionID) (title string, ok bool) {
+	store, isConversationStore := m.store.(conversationSettingsStore)
+	rec, found, err := m.store.GetSession(ctx, id)
+	if !isConversationStore || err != nil || !found || !claudeChat(rec) {
+		return "", false
+	}
+	// ponytail: polls once a second; have the chat service push the title if this shows in profiles.
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		if conversation, err := store.ConversationForSession(ctx, id); err == nil && conversation.ProviderTitle != "" {
+			return conversation.ProviderTitle, true
+		}
+		select {
+		case <-ctx.Done():
+			return "", true
+		case <-tick.C:
+		}
+	}
 }
 
 func (m *Manager) taskNamingAttachments(ctx context.Context, id domain.SessionID, attachments []ports.SpawnAttachment) []ports.ChatContent {

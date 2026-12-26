@@ -322,6 +322,17 @@ func (s *Service) refineSessionTitleInBackground(workerID domain.SessionID, expe
 }
 
 func (s *Service) refineSessionTitle(ctx context.Context, workerID domain.SessionID, expectedDisplayName string, in DelegateTaskInput) error {
+	if waiter, ok := s.manager.(interface {
+		ClaudeChatTitle(context.Context, domain.SessionID) (string, bool)
+	}); ok {
+		if title, claudeChat := waiter.ClaudeChatTitle(ctx, workerID); claudeChat {
+			if title == "" {
+				return nil
+			}
+			_, err := s.store.RenameSessionIfDisplayName(ctx, workerID, expectedDisplayName, title, s.now())
+			return err
+		}
+	}
 	brief := domain.WithoutRelayHeader(in.Brief)
 	var (
 		raw string
