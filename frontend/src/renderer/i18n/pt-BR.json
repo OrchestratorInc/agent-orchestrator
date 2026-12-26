@@ -6138,6 +6138,7 @@
 	"usage.limits.paceRanOut": "Neste ritmo já acabou",
 	"usage.limits.paceRunsOut": "Neste ritmo acaba em {{value}}",
 	"usage.limits.remaining": "{{value}} restantes",
+	"usage.limits.unknownUsage": "Uso indisponível",
 	"usage.limits.unknownReset": "Horário de redefinição desconhecido",
 	"usage.limits.barLabel": "{{window}}: {{value}} usado",
 	"usage.limits.resetsIn": "Redefine em {{value}}",

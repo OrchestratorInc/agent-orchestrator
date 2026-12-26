@@ -3,7 +3,7 @@ import { useId, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountLabel, agentAccountProviderHarness, agentAccountProviderNames, describeAccountProblem, type AgentAccount, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
 import { agentTone } from "../../lib/agent-tone";
-import { formatCountdown, groupAccounts, limitWindowPace, usedPercent, type LimitPace } from "../../lib/usage-limits";
+import { formatCountdown, formatLimitWindow, groupAccounts, limitTone, limitWindowPace, type LimitPace } from "../../lib/usage-limits";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -13,10 +13,6 @@ import { formatPlanName } from "../settings/AgentAccountsSection";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Pressable } from "../ui/pressable";
-
-export function usedTone(used: number): string | null {
-	return used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : null;
-}
 
 export function UsageLimits({ accounts, now, refreshFailed, illustration = !refreshFailed }: { accounts: readonly AgentAccount[]; now: Date; refreshFailed?: boolean; illustration?: boolean }) {
 	const { t } = useTranslation();
@@ -167,7 +163,7 @@ export function LimitWindowBar({ label, percent, used, usedAtReset, harness, des
 	harness: string;
 }) {
 	const { t } = useTranslation();
-	const tone = usedTone(used);
+	const tone = limitTone(used)?.fill;
 	return (
 		<div
 			role="progressbar"
@@ -204,28 +200,19 @@ export function LimitWindowRow({ window, observedAt, harness, now, accountHeadin
 	const { t, i18n } = useTranslation();
 	const remainingId = useId();
 	const resetId = useId();
-	const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
-	if (reset <= now.getTime()) {
+	const reading = formatLimitWindow(window, now, i18n.language);
+	if (reading.used === null) {
 		return (
 			<div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
 				<span className="text-control text-foreground wrap-anywhere">{window.label}</span>
-				<span className="text-xs text-muted-foreground">{t("usage.cloudLimits.resetSince")}</span>
+				<span className="text-xs text-muted-foreground">{t(reading.status)}</span>
 			</div>
 		);
 	}
-	const used = usedPercent(window.usedPercent);
+	const { used, usedLabel, remainingLabel, resetAt } = reading;
 	const pace = observedAt && !readingStale(observedAt, now) ? limitWindowPace(window, observedAt) : null;
 	const usedAtReset = pace?.atReset ?? null;
 	const countdown = formatCountdown(window.resetsAt, now, i18n.language);
-	const format = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 1 });
-	const tenths = Math.round(used * 10);
-	const partial = used > 0 && used < 100;
-	const percent = (value: number) => {
-		if (partial && value === 0) return `<${format.format(0.001)}`;
-		if (partial && value === 1000) return `>${format.format(0.999)}`;
-		return format.format(value / 1000);
-	};
-	const usedLabel = percent(tenths);
 	return (
 		<div className="grid grid-cols-2 items-center gap-x-3 gap-y-1 tabular-nums @md:grid-cols-12">
 			<span className="col-span-full text-control text-foreground wrap-anywhere @md:col-span-5 @2xl:col-span-2">{window.label}</span>
@@ -234,13 +221,13 @@ export function LimitWindowRow({ window, observedAt, harness, now, accountHeadin
 			</span>
 			<LimitWindowBar label={window.label} percent={usedLabel} used={used} usedAtReset={usedAtReset} harness={harness} describedBy={[remainingId, resetId, accountHeading].filter(Boolean).join(" ")} />
 			<span id={remainingId} className="text-end text-sm font-medium text-foreground @md:col-span-4 @2xl:col-span-2">
-				{t("usage.limits.remaining", { value: percent(1000 - tenths) })}
+				{t("usage.limits.remaining", { value: remainingLabel })}
 			</span>
 			<div className="col-span-full flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
 				<span id={resetId}>
-					{countdown ? (
+					{countdown && resetAt !== null ? (
 						<time dateTime={window.resetsAt ?? undefined}>
-							{t("usage.limits.resetsIn", { value: countdown })} · {new Intl.DateTimeFormat(i18n.language, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(reset)}
+							{t("usage.limits.resetsIn", { value: countdown })} · {new Intl.DateTimeFormat(i18n.language, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(resetAt)}
 						</time>
 					) : t("usage.limits.unknownReset")}
 				</span>

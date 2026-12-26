@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentAccount } from "../hooks/useAgentAccounts";
-import { formatCountdown, formatResetTime, groupAccounts, limitWindowPace, usedPercent } from "./usage-limits";
+import { formatCountdown, formatLimitWindow, formatResetTime, groupAccounts, limitWindowPace, usedPercent } from "./usage-limits";
 
 function account(overrides: Partial<AgentAccount>): AgentAccount {
 	return { id: "a", provider: "codex", kind: "subscription", default: false, device: false, signedIn: true, loggedIn: true, ...overrides };
@@ -57,6 +57,18 @@ describe("usedPercent", () => {
 		expect(usedPercent(18)).toBe(18);
 		expect(usedPercent(130)).toBe(100);
 		expect(usedPercent(-5)).toBe(0);
+	});
+});
+
+describe("formatLimitWindow", () => {
+	it("keeps used and remaining complementary without rounding a partial reading to either endpoint", () => {
+		const now = new Date("2026-12-01T00:00:00Z");
+		const display = (usedPercent: number) => formatLimitWindow({ usedPercent }, now, "en");
+		expect(display(0.01)).toMatchObject({ usedLabel: "<0.1%", remainingLabel: ">99.9%" });
+		expect(display(99.99)).toMatchObject({ usedLabel: ">99.9%", remainingLabel: "<0.1%" });
+		expect(display(72.25)).toMatchObject({ usedLabel: "72.3%", remainingLabel: "27.7%" });
+		expect(display(100)).toMatchObject({ usedLabel: "100%", remainingLabel: "0%" });
+		expect(formatLimitWindow({ usedPercent: 99.9 }, now, "de")).toMatchObject({ usedLabel: "99,9\u00a0%", remainingLabel: "0,1\u00a0%" });
 	});
 });
 

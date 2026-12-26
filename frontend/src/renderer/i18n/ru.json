@@ -6439,6 +6439,7 @@
 	"usage.limits.paceRanOut": "В таком темпе лимит уже закончился",
 	"usage.limits.paceRunsOut": "В таком темпе лимит закончится через {{value}}",
 	"usage.limits.remaining": "Осталось {{value}}",
+	"usage.limits.unknownUsage": "Данные об использовании недоступны",
 	"usage.limits.unknownReset": "Время сброса неизвестно",
 	"usage.limits.barLabel": "{{window}}: использовано {{value}}",
 	"usage.limits.resetsIn": "Сброс через {{value}}",

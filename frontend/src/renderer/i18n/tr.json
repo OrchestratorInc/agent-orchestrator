@@ -5908,6 +5908,7 @@
 	"usage.limits.paceRanOut": "Bu hızla limit tükenmiş durumda",
 	"usage.limits.paceRunsOut": "Bu hızla {{value}} sonra tükenir",
 	"usage.limits.remaining": "Kalan {{value}}",
+	"usage.limits.unknownUsage": "Kullanım bilgisi yok",
 	"usage.limits.unknownReset": "Sıfırlama zamanı bilinmiyor",
 	"usage.limits.barLabel": "{{window}}: {{value}} kullanıldı",
 	"usage.limits.resetsIn": "{{value}} sonra sıfırlanır",

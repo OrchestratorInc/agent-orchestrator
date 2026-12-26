@@ -5950,6 +5950,7 @@
 	"usage.limits.paceRanOut": "按此速度已用完",
 	"usage.limits.paceRunsOut": "按此速度将在 {{value}}后用完",
 	"usage.limits.remaining": "剩余 {{value}}",
+	"usage.limits.unknownUsage": "用量不可用",
 	"usage.limits.unknownReset": "重置时间未知",
 	"usage.limits.barLabel": "{{window}}：已用 {{value}}",
 	"usage.limits.resetsIn": "{{value}}后重置",

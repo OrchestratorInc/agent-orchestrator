@@ -6029,6 +6029,7 @@
 	"usage.limits.paceRanOut": "At this pace it has run out",
 	"usage.limits.paceRunsOut": "At this pace it runs out in {{value}}",
 	"usage.limits.remaining": "{{value}} remaining",
+	"usage.limits.unknownUsage": "Usage unavailable",
 	"usage.limits.unknownReset": "Reset time unknown",
 	"usage.limits.barLabel": "{{window}}: {{value}} used",
 	"usage.limits.resetsIn": "Resets in {{value}}",

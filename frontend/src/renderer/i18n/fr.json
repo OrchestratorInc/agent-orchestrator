@@ -6138,6 +6138,7 @@
 	"usage.limits.paceRanOut": "À ce rythme, déjà épuisé",
 	"usage.limits.paceRunsOut": "À ce rythme, épuisé dans {{value}}",
 	"usage.limits.remaining": "{{value}} restants",
+	"usage.limits.unknownUsage": "Utilisation indisponible",
 	"usage.limits.unknownReset": "Heure de réinitialisation inconnue",
 	"usage.limits.barLabel": "{{window}} : {{value}} utilisé",
 	"usage.limits.resetsIn": "Réinitialisation dans {{value}}",

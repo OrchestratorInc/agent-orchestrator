@@ -5968,6 +5968,7 @@
 	"usage.limits.paceRanOut": "이 속도면 이미 소진됨",
 	"usage.limits.paceRunsOut": "이 속도면 {{value}} 후 소진",
 	"usage.limits.remaining": "{{value}} 남음",
+	"usage.limits.unknownUsage": "사용량을 확인할 수 없음",
 	"usage.limits.unknownReset": "초기화 시간 알 수 없음",
 	"usage.limits.barLabel": "{{window}}: {{value}} 사용됨",
 	"usage.limits.resetsIn": "{{value}} 후 초기화",

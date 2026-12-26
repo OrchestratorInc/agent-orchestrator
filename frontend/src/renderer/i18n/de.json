@@ -5968,6 +5968,7 @@
 	"usage.limits.paceRanOut": "Bei diesem Tempo bereits aufgebraucht",
 	"usage.limits.paceRunsOut": "Bei diesem Tempo aufgebraucht in {{value}}",
 	"usage.limits.remaining": "{{value}} verbleibend",
+	"usage.limits.unknownUsage": "Nutzung nicht verfügbar",
 	"usage.limits.unknownReset": "Zeitpunkt der Zurücksetzung unbekannt",
 	"usage.limits.barLabel": "{{window}}: {{value}} verbraucht",
 	"usage.limits.resetsIn": "Zurückgesetzt in {{value}}",

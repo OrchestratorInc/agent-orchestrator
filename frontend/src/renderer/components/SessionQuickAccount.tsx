@@ -22,27 +22,10 @@ import {
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
+import { useCompactLimitLabels } from "./usage/useCompactLimitLabels";
 import { cloudWindowLabel } from "./usage/CloudUsageLimits";
 
 type AccountOption = AccountChoice["options"][number];
-type LimitWindow = { id: string; label: string; usedPercent: number; resetsAt?: string | null };
-
-function mostUsed(windows: readonly LimitWindow[]) {
-	return windows.reduce<LimitWindow | undefined>((top, window) => (!top || window.usedPercent > top.usedPercent ? window : top), undefined);
-}
-
-function resetText(value: string | null | undefined, locale: string) {
-	if (!value) return undefined;
-	const date = new Date(value);
-	const sameDay = date.toDateString() === new Date().toDateString();
-	return new Intl.DateTimeFormat(locale, sameDay ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(date);
-}
-
-function usageClass(usedPercent: number) {
-	if (usedPercent >= 100) return "text-error";
-	if (usedPercent >= 75) return "text-warning";
-	return "text-passive group-hover:text-muted-foreground";
-}
 
 /**
  * The account a session runs on, in its card: one number, the limit closest to
@@ -50,7 +33,7 @@ function usageClass(usedPercent: number) {
  * opens the Usage page and the accounts in Settings.
  */
 export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
-	const { t, i18n } = useTranslation();
+	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const sessionHostId = hostId ?? session.hostId;
@@ -61,25 +44,21 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 	const accountSwitch = session.cloud ? cloud : local;
 	const choice = accountSwitch.choice;
 	const current = choice?.options.find((option) => option.id === choice.value);
+	const windowsFor = (accountId: string) => session.cloud
+		? (cloudLimits.data?.find((reading) => reading.accountId === accountId)?.windows ?? []).map((window) => ({ ...window, label: cloudWindowLabel(window, session.provider, t) }))
+		: localAccounts.data?.find((account) => account.id === accountId)?.limits?.windows ?? [];
+	const labels = useCompactLimitLabels(current ? windowsFor(current.id) : []);
 	// Holds the row's height while the binding and a Cloud session's limits load, so nothing under it moves
 	// and the menu opens on its final contents.
 	if (cloud.ownerLoading || (accountSwitch.shown && (accountSwitch.loading || (session.cloud && cloudLimits.isLoading)))) return <QuickRowSkeleton />;
 	// A bound account missing from the list keeps its row, so the menu can still move the session off it.
 	if (!accountSwitch.shown || !choice || (!current && !choice.value)) return null;
 
-	const resetSince = (window: LimitWindow) => window.resetsAt && Date.parse(window.resetsAt) <= Date.now() ? { ...window, usedPercent: 0 } : window;
-	const windowsFor = (accountId: string): LimitWindow[] => (session.cloud
-		? (cloudLimits.data?.find((reading) => reading.accountId === accountId)?.windows ?? []).map((window) => ({ ...window, label: cloudWindowLabel(window, session.provider, t) }))
-		: (localAccounts.data?.find((account) => account.id === accountId)?.limits?.windows ?? [])).map(resetSince);
 	const remoteHost = Boolean(sessionHostId && sessionHostId !== LOCAL_HOST);
-	const usageTitle = (limits: readonly LimitWindow[]) => limits.map((window) => {
-		const reset = resetText(window.resetsAt, i18n.language);
-		const used = t("settings.codexAccounts.percentUsed", { value: `${Math.round(window.usedPercent)}%` });
-		return reset ? `${window.label}: ${used} · ${t("settings.codexAccounts.capacityResets", { value: reset })}` : `${window.label}: ${used}`;
-	}).join("\n");
-	const windows = current ? windowsFor(current.id) : [];
+	const usageTitle = labels.map((row) => [`${row.label}: ${row.text}`, row.resetText].filter(Boolean).join(" · ")).join("\n");
 	const rowLabel = current ? current.name || current.label : t("quickDetails.accountUnavailable");
-	const top = mostUsed(windows);
+	const top = labels.reduce<typeof labels[number] | undefined>((top, row) =>
+		row.used !== null && row.used > (top?.used ?? -1) ? row : top, undefined);
 	// Only a name the user gave the account earns its letters; an unnamed one shows the agent's logo and its email.
 	const badge = (option: AccountOption) => option.name ? (
 		<AccountBadge
@@ -101,16 +80,21 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 						className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover data-[state=open]:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 						data-quick-details-row=""
 						data-testid="quick-details-account-row"
-						title={windows.length > 0 ? usageTitle(windows) : current?.label ?? rowLabel}
+						aria-description={usageTitle || undefined}
+						title={usageTitle || (current?.label ?? rowLabel)}
 						type="button"
 					>
 						<span className={`flex min-w-0 items-center gap-2 ${current ? "text-foreground" : "text-muted-foreground"}`}>
 							{current ? badge(current) : <ProviderMark className="size-icon-sm shrink-0" provider={session.provider ?? ""} />}
 							<span className="truncate font-medium">{rowLabel}</span>
 						</span>
-						<span className="flex shrink-0 items-center gap-1.5">
+						<span className="flex max-w-2/3 shrink-0 items-center gap-1.5">
 							{accountSwitch.moving ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin text-muted-foreground" /> : null}
-							{top ? <span className={`text-xs tabular-nums ${usageClass(top.usedPercent)}`}>{`${top.label} ${Math.round(top.usedPercent)}%`}</span> : null}
+							{top ? (
+								<span className={`flex min-w-0 gap-1 text-xs tabular-nums ${top.tone?.text ?? "text-muted-foreground"}`}>
+									<span className="truncate">{top.label}</span>{" "}<span className="whitespace-nowrap">{top.text}</span>
+								</span>
+							) : labels.length ? <span className="truncate text-xs text-muted-foreground">{labels[0]?.text}</span> : null}
 							<ChevronsUpDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground group-hover:text-foreground" />
 						</span>
 					</Pressable>

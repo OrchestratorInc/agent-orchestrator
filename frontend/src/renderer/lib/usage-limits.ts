@@ -24,6 +24,31 @@ export function usedPercent(value: number): number {
 	return Math.max(0, Math.min(100, value));
 }
 
+/** Meter and compact text use the same thresholds, before display rounding. */
+export function limitTone(used: number) {
+	if (used >= 100) return { fill: "bg-error", text: "text-error" };
+	if (used >= 75) return { fill: "bg-warning", text: "text-warning not-dark:text-caution" };
+	return null;
+}
+
+/** An elapsed window tells us nothing about usage after its reset. Only a
+ * measured zero is empty. Round once so the two displayed shares agree. */
+export function formatLimitWindow(window: Pick<AgentAccountLimitWindow, "usedPercent" | "resetsAt">, now: Date, locale: string) {
+	const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+	if (reset <= now.getTime()) return { used: null, status: "usage.cloudLimits.resetSince" } as const;
+	if (!Number.isFinite(window.usedPercent)) return { used: null, status: "usage.limits.unknownUsage" } as const;
+	const used = usedPercent(window.usedPercent);
+	const format = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
+	const tenths = Math.round(used * 10);
+	const partial = used > 0 && used < 100;
+	const percent = (value: number) => {
+		if (partial && value === 0) return `<${format.format(0.001)}`;
+		if (partial && value === 1000) return `>${format.format(0.999)}`;
+		return format.format(value / 1000);
+	};
+	return { used, usedLabel: percent(tenths), remainingLabel: percent(1000 - tenths), resetAt: Number.isFinite(reset) ? reset : null };
+}
+
 /**
  * When a limit window resets, as a person reads it at a glance: the clock time
  * within the next day ("3:10 PM"), the weekday within the week ("Mon"), else

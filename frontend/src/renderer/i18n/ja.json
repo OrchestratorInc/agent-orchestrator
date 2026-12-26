@@ -5968,6 +5968,7 @@
 	"usage.limits.paceRanOut": "このペースではすでに使い切っています",
 	"usage.limits.paceRunsOut": "このペースでは {{value}} 後に使い切ります",
 	"usage.limits.remaining": "残り {{value}}",
+	"usage.limits.unknownUsage": "使用量を取得できません",
 	"usage.limits.unknownReset": "リセット時刻は不明です",
 	"usage.limits.barLabel": "{{window}}: {{value}} 使用済み",
 	"usage.limits.resetsIn": "{{value}} 後にリセット",
