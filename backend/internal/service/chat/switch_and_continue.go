@@ -332,8 +332,9 @@ func (s *Service) switchAgentAndContinue(
 		pauseTargetDrain:         true,
 		target:                   &target,
 	}); err != nil {
-		if source, sourceErr := s.Controller(id); sourceErr == nil && source.putsUserFirst(ctx) && source.nextTypedTurn(ctx) != "" {
-			_ = source.drain(context.WithoutCancel(ctx)) // drain logs failures.
+		recoveryCtx := context.WithoutCancel(ctx)
+		if source, sourceErr := s.Controller(id); sourceErr == nil && source.putsUserFirst(recoveryCtx) && source.nextTypedTurn(recoveryCtx) != "" {
+			_ = source.drain(recoveryCtx) // drain logs failures.
 		}
 		return SwitchAndContinueResult{}, err
 	}
