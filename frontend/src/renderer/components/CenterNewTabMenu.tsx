@@ -17,6 +17,7 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuLabel,
 	DropdownMenuSeparator,
 	DropdownMenuShortcut,
 	DropdownMenuSub,
@@ -144,6 +145,7 @@ export function CenterNewTabMenu({ hostId, offerAgents, openerRef, sessionId, te
 	const queryClient = useQueryClient();
 	const [open, setOpen] = useState(false);
 	const sideRef = useRef<SplitSide | undefined>(undefined);
+	const [splitSide, setSplitSide] = useState<SplitSide | undefined>(undefined);
 	// Where the keyboard was before ⌘D, so Escape puts it back there rather than on the + button.
 	const returnFocusRef = useRef<HTMLElement | null>(null);
 	const pickedRef = useRef(false);
@@ -151,6 +153,7 @@ export function CenterNewTabMenu({ hostId, offerAgents, openerRef, sessionId, te
 		if (!openerRef) return;
 		openerRef.current = (side) => {
 			sideRef.current = side;
+			setSplitSide(side);
 			pickedRef.current = false;
 			returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 			prefetchSessionsMenu(queryClient);
@@ -163,6 +166,7 @@ export function CenterNewTabMenu({ hostId, offerAgents, openerRef, sessionId, te
 	const onOpenChange = (next: boolean) => {
 		setOpen(next);
 		if (next && !sideRef.current) returnFocusRef.current = null;
+		if (next && !sideRef.current) setSplitSide(undefined);
 	};
 	const openTerminal = () => {
 		pickedRef.current = true;
@@ -222,6 +226,12 @@ export function CenterNewTabMenu({ hostId, offerAgents, openerRef, sessionId, te
 					if (!pickedRef.current && opener?.isConnected) opener.focus({ preventScroll: true });
 				}}
 			>
+				{splitSide === "right" || splitSide === "bottom" ? (
+					<>
+						<DropdownMenuLabel>{t(splitSide === "right" ? "tabMenu.splitRight" : "tabMenu.splitDown")}</DropdownMenuLabel>
+						<DropdownMenuSeparator />
+					</>
+				) : null}
 				<DropdownMenuItem data-testid="center-tab-menu-terminal" onSelect={openTerminal}>
 					<span className="truncate">{t("terminal.new")}</span>
 					{terminalKeys && !terminalError ? <DropdownMenuShortcut aria-hidden="true">{terminalKeys.join(isMacPlatform() ? "" : "+")}</DropdownMenuShortcut> : null}
