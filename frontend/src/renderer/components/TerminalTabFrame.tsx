@@ -58,11 +58,11 @@ export const tabWideActionTitleClassName =
 /**
  * A tab's close button or menu, shared so they match. A ghost at full strength:
  * the glyph is never dimmed and there is no fill, except a wash behind the glyph
- * on keyboard focus (focus rings are off app-wide), strong enough to read on the
- * selected tab's fill. The wash is the enlarged hit area, kept behind the glyph.
+ * on keyboard focus, strong enough to read on the selected tab's fill. The wash is
+ * the enlarged hit area, kept behind the glyph, and wears the focus ring.
  */
 export const terminalTabActionClassName =
-	"relative isolate grid size-icon-md place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12";
+	"relative isolate grid size-icon-md place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12 data-keyboard-focus:outline-none! data-keyboard-focus:before:outline-2 data-keyboard-focus:before:-outline-offset-2 data-keyboard-focus:before:outline-ring";
 
 // Laid over the label's own box, growing outward by its padding so the text
 // stays exactly where the label drew it. The ring takes no layout space.
