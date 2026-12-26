@@ -168,16 +168,17 @@ func TestAFailedCopyKeepsAVersionWithTheFilesContent(t *testing.T) {
 func TestKeepingArtifactsStoresMissingContentAgain(t *testing.T) {
 	h := newHarness(t)
 	h.write("report.html", "one")
+	h.write("cut-off.html", "two")
 	if err := h.cap.SnapshotSession(h.ctx, h.sess); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(h.dir, blobPath(sum("one")))); err != nil {
+	if err := errors.Join(os.Remove(filepath.Join(h.dir, blobPath(sum("one")))), os.Truncate(filepath.Join(h.dir, blobPath(sum("two"))), 1)); err != nil {
 		t.Fatal(err)
 	}
 	h.archive()
 	h.deleteKeeping()
-	if got := h.bodies("report.html"); !slices.Equal(got, []string{"one"}) {
-		t.Fatalf("kept content = %q, want the file's", got)
+	if one, two := h.bodies("report.html"), h.bodies("cut-off.html"); !slices.Equal(one, []string{"one"}) || !slices.Equal(two, []string{"two"}) {
+		t.Fatalf("kept content = %q and %q, want each file's", one, two)
 	}
 }
 
@@ -215,6 +216,7 @@ func TestAFileRenamedBeforeItsFinalSaveKeepsItsIdentityAndVersion(t *testing.T) 
 		if err := os.Rename(filepath.Join(h.dir, "draft.html"), filepath.Join(h.dir, "report.html")); err != nil {
 			t.Error(err)
 		}
+		h.write("draft.html", "another file")
 	}}
 	h.deleteKeeping()
 	if got := h.row("report.html"); got.ID != draft.ID || got.RegisteredAt == nil || !slices.Equal(h.bodies("report.html"), []string{"one"}) {

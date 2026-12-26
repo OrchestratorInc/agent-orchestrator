@@ -91,8 +91,9 @@ func (b blobStore) createIncoming() (string, *os.File, error) {
 // content the staged copy is dropped instead.
 func (b blobStore) commit(s stagedBlob) error {
 	target := blobPath(s.sum)
-	if _, err := b.root.Stat(target); err == nil {
-		return b.root.Remove(s.tmp)
+	if info, err := b.root.Stat(target); err == nil && info.Size() == s.size {
+		b.discard(s)
+		return nil
 	}
 	if err := b.root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		_ = b.root.Remove(s.tmp)
@@ -109,12 +110,12 @@ func (b blobStore) discard(s stagedBlob) {
 	_ = b.root.Remove(s.tmp)
 }
 
-// stillHolds reports whether the blob named by sum exists and the file at
+// stillHolds reports whether the blob named by sum is whole and the file at
 // relPath, of the same size, has its content. It writes nothing. A file that
 // cannot be read counts as ifUnreadable.
 func (b blobStore) stillHolds(relPath, sum string, size int64, ifUnreadable bool) bool {
 	// b.root would open the blob on Windows, which is slow the first time.
-	if _, err := os.Lstat(filepath.Join(b.root.Name(), blobPath(sum))); errors.Is(err, fs.ErrNotExist) {
+	if info, err := os.Lstat(filepath.Join(b.root.Name(), blobPath(sum))); errors.Is(err, fs.ErrNotExist) || err == nil && info.Size() != size {
 		return false
 	}
 	f, err := b.root.Open(filepath.FromSlash(relPath))

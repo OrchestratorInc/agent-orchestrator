@@ -20,22 +20,22 @@ const maxFinalSaves = 3
 // SaveForKeeping saves every artifact file of sess as it is now, just before
 // the session is deleted with its artifacts kept.
 func (c *Capturer) SaveForKeeping(ctx context.Context, sess domain.SessionRecord) (domain.KeptArtifactFiles, error) {
-	saved := map[string]bool{}
-	// The second pass finds a file renamed before the first one reached it.
+	saved := map[string]string{}
+	// The second pass finds a file renamed before or while the first one saved it.
 	for range 2 {
 		files, err := c.scanAll(ctx, sess)
 		if err != nil {
 			return domain.KeptArtifactFiles{}, err
 		}
 		for _, f := range files {
-			if saved[f.ID] {
+			if saved[f.ID] == f.Path {
 				continue
 			}
 			id, err := c.saveFinal(ctx, sess, f.Path)
 			if err != nil {
 				return domain.KeptArtifactFiles{}, errors.Errorf("save artifact %s of %s: %w", f.Path, sess.ID, err)
 			}
-			saved[id] = id != ""
+			saved[id] = f.Path
 		}
 	}
 	rows, err := c.store.ListSessionArtifacts(ctx, sess.ID)
@@ -51,7 +51,7 @@ func (c *Capturer) SaveForKeeping(ctx context.Context, sess domain.SessionRecord
 	for _, row := range rows {
 		if _, err := root.Lstat(filepath.FromSlash(row.Path)); errors.Is(err, fs.ErrNotExist) {
 			out.Gone = append(out.Gone, row.ID)
-		} else if saved[row.ID] {
+		} else if saved[row.ID] != "" {
 			out.Saved = append(out.Saved, row.ID)
 		}
 	}
