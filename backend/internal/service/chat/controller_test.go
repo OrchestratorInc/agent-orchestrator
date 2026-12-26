@@ -8088,11 +8088,25 @@ func TestAnOpenAskUserQuestionIsAnsweredAfterADaemonRestart(t *testing.T) {
 			}
 			provider := &terminatingConversation{fakeConversation: newFakeConversation()}
 			first, controller := start(provider, "")
+			if _, err := first.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "ask-restart"}); err != nil {
+				t.Fatal(err)
+			}
 			open, err := controller.AskQuestions(ctx, []askuser.Question{{Question: "Which first?"}, {Question: "Which next?"}}, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			first.StopAll(ctx)
+			provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+			awaitStoreSnapshot(t, st, controller.ConversationID(), func(s store.ConversationSnapshot) bool {
+				return s.Turns[0].State == domain.TurnStateCompleted && len(s.Activities) == 1 && s.Activities[0].TurnID == s.Turns[0].ID
+			})
+			if restarted == ports.ChatConversation(agentStopped) {
+				err = first.TerminateAll(ctx)
+			} else {
+				first.StopAll(ctx)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
 			session, _, err := st.GetSession(ctx, testSession)
 			if err != nil {
 				t.Fatal(err)
@@ -8166,6 +8180,9 @@ func TestMoveWaitsForAQuestionAndTakesTheQueueWhenStopped(t *testing.T) {
 	}
 	if len(kept) != 2 || !strings.Contains(kept[0].Text, "Ask again") || kept[1].Text != "keep me" || !kept[1].AuthoredByUser {
 		t.Fatalf("kept %+v; want the closed question and the queued message", kept)
+	}
+	if open, err := h.st.HasPendingConversationInteractions(ctx, h.ctrl.ConversationID()); err != nil || open {
+		t.Fatalf("question open after the move took its note = %v, %v", open, err)
 	}
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "late", ClientMessageID: "c3"}); !errors.Is(err, chatsvc.ErrControllerHandoff) {
 		t.Fatalf("send while the move stops the chat = %v", err)
