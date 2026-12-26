@@ -571,7 +571,11 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					data-selection-target={isSelected ? "" : undefined}
 					data-testid="artifact-comments-timeline-point"
 					key={first.path}
-					onClick={() => onSelect(first.path, point.groups.map((group) => group.path))}
+					onClick={() => {
+						videoRef.current?.pause();
+						seekRef.current(point.time);
+						onSelect(first.path, point.groups.map((group) => group.path));
+					}}
 					style={{ left: percent(Math.min(1, point.time / duration)) }}
 					title={formatArtifactCommentTime(point.time)}
 					type="button"
