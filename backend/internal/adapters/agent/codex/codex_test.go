@@ -9,9 +9,11 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -1287,4 +1289,181 @@ func TestAuthStatusUsesCustomModelProviderKey(t *testing.T) {
 func TestErrorOriginStack(t *testing.T) {
 	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
 	errorstest.RequireOriginStack(t, err, "adapters/agent/codex")
+}
+
+func TestResolveCodexBinaryFindsCodexAddedToLoginShellPathAfterStartup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("login shell lookup is Unix-specific")
+	}
+	home := t.TempDir()
+	installDir := t.TempDir()
+	want := filepath.Join(installDir, "codex")
+	if err := os.WriteFile(want, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	answerFile := filepath.Join(t.TempDir(), "answer")
+	if err := os.WriteFile(answerFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	shell := filepath.Join(t.TempDir(), "fakeshell")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\n/bin/cat '"+answerFile+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
+	origFileExists := fileExists
+	fileExists = func(path string) bool {
+		return strings.HasPrefix(path, home+string(os.PathSeparator)) && origFileExists(path)
+	}
+	t.Cleanup(func() { fileExists = origFileExists })
+
+	if _, err := ResolveCodexBinary(context.Background()); !errors.Is(err, ports.ErrAgentBinaryNotFound) {
+		t.Fatalf("before the shell PATH changes: err = %v, want ErrAgentBinaryNotFound", err)
+	}
+
+	if err := os.WriteFile(answerFile, []byte("noise from profile\n"+codexLookupMarker+want+"\ntrailing hook output\n/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ResolveCodexBinary(context.Background())
+	if err != nil {
+		t.Fatalf("ResolveCodexBinary: %v", err)
+	}
+	if got != want {
+		t.Fatalf("ResolveCodexBinary = %q, want %q", got, want)
+	}
+	if strings.Contains(os.Getenv("PATH"), installDir) {
+		t.Fatal("daemon PATH was modified")
+	}
+
+	for _, answer := range []string{codexLookupMarker + "codex\n", codexLookupMarker + filepath.Join(installDir, "missing") + "\n", want + "\n", "/bin/sh\n"} {
+		if err := os.WriteFile(answerFile, []byte(answer), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ResolveCodexBinary(context.Background()); !errors.Is(err, ports.ErrAgentBinaryNotFound) {
+			t.Fatalf("answer %q: err = %v, want ErrAgentBinaryNotFound", answer, err)
+		}
+	}
+}
+
+func TestResolveCodexBinaryLoginShellLookupTimesOut(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("login shell lookup is Unix-specific")
+	}
+	shell := filepath.Join(t.TempDir(), "slowshell")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nexec /bin/sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("SHELL", shell)
+	origFileExists := fileExists
+	fileExists = func(path string) bool {
+		return strings.HasPrefix(path, home+string(os.PathSeparator)) && origFileExists(path)
+	}
+	origTimeout := loginShellLookupTimeout
+	loginShellLookupTimeout = 100 * time.Millisecond
+	t.Cleanup(func() {
+		fileExists = origFileExists
+		loginShellLookupTimeout = origTimeout
+	})
+
+	found := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(found, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\n/bin/echo '"+codexLookupMarker+found+"'\nexec /bin/sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	_, err := ResolveCodexBinary(context.Background())
+	if !errors.Is(err, ports.ErrAgentBinaryNotFound) {
+		t.Fatalf("err = %v, want ErrAgentBinaryNotFound", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("lookup took %s, want it bounded by the timeout", elapsed)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ResolveCodexBinary(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled context: err = %v, want context.Canceled", err)
+	}
+
+	probes := filepath.Join(t.TempDir(), "probes")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\necho probe >> '"+probes+"'\nexec /bin/sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	loginShellLookupTimeout = time.Second
+	plugin := New()
+	first := make(chan error, 1)
+	go func() {
+		_, err := plugin.ResolveBinary(context.Background())
+		first <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); !origFileExists(probes); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("first lookup never started")
+		}
+	}
+	_, second := plugin.ResolveBinary(context.Background())
+	if err := <-first; !errors.Is(err, ports.ErrAgentBinaryNotFound) || !errors.Is(second, ports.ErrAgentBinaryNotFound) {
+		t.Fatalf("overlapping lookups: %v and %v, want ErrAgentBinaryNotFound", err, second)
+	}
+	if ran, err := os.ReadFile(probes); err != nil || strings.Count(string(ran), "probe") != 1 {
+		t.Fatalf("overlapping lookups ran the login shell as %q, %v; want one shared probe", ran, err)
+	}
+}
+
+func TestResolveCodexBinaryRunsLookupInARealLoginShell(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("login shell lookup is Unix-specific")
+	}
+	installDir := t.TempDir()
+	want := filepath.Join(installDir, "codex")
+	if err := os.WriteFile(want, []byte("#!/usr/bin/env node\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nodeDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(nodeDir, "node"), []byte("#!/bin/sh\necho 'Logged in using ChatGPT'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shell := filepath.Join(t.TempDir(), "loginsh")
+	script := "#!/bin/sh\necho banner\n/bin/sh \"$@\"\necho trailing\n/bin/sleep 5 &\n"
+	if err := os.WriteFile(shell, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	profile := "PATH='" + installDir + ":" + nodeDir + ":'\"$PATH\"\nexport PATH\ntrap 'echo " + codexLookupMarker + "/bin/sh' EXIT\n"
+	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", t.TempDir())
+	daemonPath := t.TempDir()
+	t.Setenv("PATH", daemonPath)
+	t.Setenv("SHELL", shell)
+	origFileExists := fileExists
+	fileExists = func(path string) bool {
+		return strings.HasPrefix(path, home+string(os.PathSeparator)) && origFileExists(path)
+	}
+	t.Cleanup(func() { fileExists = origFileExists })
+
+	got, err := ResolveCodexBinary(context.Background())
+	if err != nil {
+		t.Fatalf("ResolveCodexBinary: %v", err)
+	}
+	if got != want {
+		t.Fatalf("ResolveCodexBinary = %q, want %q", got, want)
+	}
+
+	status, err := New().AuthStatus(context.Background())
+	if err != nil || status != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("AuthStatus = %q, %v; want the launcher to run with the login shell's Node", status, err)
+	}
+	if os.Getenv("PATH") != daemonPath {
+		t.Fatal("daemon PATH was modified")
+	}
 }

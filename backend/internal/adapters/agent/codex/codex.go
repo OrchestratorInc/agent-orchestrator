@@ -13,12 +13,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/pelletier/go-toml/v2"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
@@ -32,12 +34,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
 
-// Plugin is the Codex agent adapter. It is safe for concurrent use; the binary
-// path is resolved once and cached under binaryMu.
+// Plugin is the Codex agent adapter. It is safe for concurrent use; overlapping
+// binary lookups share one result, and a found path is cached under binaryMu.
 type Plugin struct {
 	agentbase.Base
-	binaryMu       sync.Mutex
-	resolvedBinary string
+	binaryMu         sync.Mutex
+	resolvedBinary   string
+	binaryGeneration int
+	binaryLookups    singleflight.Group
 }
 
 // New returns a ready-to-register Codex adapter.
@@ -544,7 +548,62 @@ func ResolveCodexBinary(ctx context.Context) (string, error) {
 		}
 	}
 
+	if path, err := lookupCodexInLoginShell(ctx); err != nil {
+		return "", err
+	} else if path != "" {
+		return path, nil
+	}
+
 	return "", errors.Errorf("codex: %w", ports.ErrAgentBinaryNotFound)
+}
+
+const (
+	codexLookupMarker = "AO_CODEX_PATH="
+	nodeLookupMarker  = "AO_NODE_PATH="
+	// exec skips the profile's exit hooks, so their output cannot follow the result.
+	codexLookupScript = `exec /bin/sh -c 'printf "\n` + codexLookupMarker + `%s\n` + nodeLookupMarker + `%s\n" "$1" "$2"' sh "$(command -v codex)" "$(command -v node)"`
+)
+
+var loginShellLookupTimeout = 1250 * time.Millisecond
+
+func lookupCodexInLoginShell(ctx context.Context) (string, error) {
+	shell := strings.TrimSpace(os.Getenv("SHELL"))
+	if !filepath.IsAbs(shell) {
+		return "", nil
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, loginShellLookupTimeout)
+	defer cancel()
+	cmd := aoprocess.CommandContext(probeCtx, shell, "-l", "-c", codexLookupScript)
+	aoprocess.ConfigureTreeCancellation(cmd)
+	cmd.WaitDelay = 250 * time.Millisecond
+	out, runErr := cmd.Output()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if runErr != nil && !errors.Is(runErr, exec.ErrWaitDelay) {
+		return "", nil
+	}
+	candidate, node := "", ""
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if answer, ok := strings.CutPrefix(line, codexLookupMarker); ok {
+			candidate = strings.TrimSpace(answer)
+		}
+		if answer, ok := strings.CutPrefix(line, nodeLookupMarker); ok {
+			node = strings.TrimSpace(answer)
+		}
+	}
+	if !filepath.IsAbs(candidate) {
+		return "", nil
+	}
+	info, err := os.Stat(candidate)
+	if err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+		return "", nil
+	}
+	if filepath.IsAbs(node) {
+		agentlaunch.RememberLauncherNode(candidate, node)
+	}
+	return candidate, nil
 }
 
 // resolveNativeWindowsCodex unwraps an npm command shim, including AO's managed
@@ -591,19 +650,35 @@ func isWindowsAppsCodexExecutable(path string) bool {
 }
 
 func (p *Plugin) codexBinary(ctx context.Context) (string, error) {
-	p.binaryMu.Lock()
-	defer p.binaryMu.Unlock()
-
-	if p.resolvedBinary != "" {
-		return p.resolvedBinary, nil
-	}
-
-	binary, err := ResolveCodexBinary(ctx)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	p.resolvedBinary = binary
-	return binary, nil
+	p.binaryMu.Lock()
+	resolved, generation := p.resolvedBinary, p.binaryGeneration
+	p.binaryMu.Unlock()
+	if resolved != "" {
+		return resolved, nil
+	}
+
+	lookup := p.binaryLookups.DoChan(strconv.Itoa(generation), func() (any, error) {
+		binary, err := ResolveCodexBinary(context.WithoutCancel(ctx))
+		if err != nil {
+			return "", err
+		}
+		p.binaryMu.Lock()
+		defer p.binaryMu.Unlock()
+		if p.binaryGeneration == generation {
+			p.resolvedBinary = binary
+		}
+		return binary, nil
+	})
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case result := <-lookup:
+		binary, _ := result.Val.(string)
+		return binary, result.Err
+	}
 }
 
 // InvalidateBinaryResolution makes the next operation resolve Codex again.
@@ -612,6 +687,7 @@ func (p *Plugin) codexBinary(ctx context.Context) (string, error) {
 func (p *Plugin) InvalidateBinaryResolution() {
 	p.binaryMu.Lock()
 	p.resolvedBinary = ""
+	p.binaryGeneration++
 	p.binaryMu.Unlock()
 }
 
