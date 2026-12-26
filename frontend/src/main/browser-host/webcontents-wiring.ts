@@ -1,5 +1,7 @@
 import type { WebContents } from "electron";
+import { parseSharedArtifactLink } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { isProjectDeepLink, isSessionDeepLink } from "../../shared/deep-links";
+import { classifySessionDeepLink } from "../session-deep-link";
 import {
   type BrowserEntry,
   type BrowserPopupOptions,
@@ -99,12 +101,19 @@ export async function emulateAgentFocus(entry: BrowserEntry): Promise<void> {
 }
 
 
+function resolveBrowserSessionDeepLink(url: string): string | null {
+  if (isSessionDeepLink(url) || isProjectDeepLink(url)) return url;
+  const verdict = classifySessionDeepLink(url);
+  return verdict.ok ? verdict.url : null;
+}
+
 export function hardenWebContents(
   contents: BrowserWebContents,
   options: BrowserViewHostOptions,
   entry: BrowserEntry,
   isCurrent: () => boolean,
   openSessionLink: (url: string) => void,
+  openArtifactLink: (url: string) => void,
   popupWebPreferences: Electron.WebPreferences,
   createPopup: (
     windowOptions: BrowserPopupOptions,
@@ -113,10 +122,15 @@ export function hardenWebContents(
 ): void {
   contents.setWindowOpenHandler((details) => {
     const { url } = details;
-    if (
-      !isCurrent() ||
-      (url !== "about:blank" && !isAllowedBrowserURL(url, options.rendererOrigin))
-    ) {
+    if (!isCurrent()) {
+      return { action: "deny" };
+    }
+    const sessionLink = resolveBrowserSessionDeepLink(url);
+    if (sessionLink) {
+      openSessionLink(sessionLink);
+      return { action: "deny" };
+    }
+    if (url !== "about:blank" && !isAllowedBrowserURL(url, options.rendererOrigin)) {
       return { action: "deny" };
     }
     return {
@@ -125,12 +139,17 @@ export function hardenWebContents(
       createWindow: (windowOptions) => createPopup(windowOptions, details),
     };
   });
-  const blockUnsafeNavigation = (event: Electron.Event, url: string) => {
+  const blockUnsafeNavigation = (event: Electron.Event, url: string, redirected: boolean) => {
     if (!isAllowedBrowserURL(url, options.rendererOrigin)) {
       event.preventDefault();
       if (!isCurrent()) return;
-      if (isSessionDeepLink(url) || isProjectDeepLink(url)) {
-        openSessionLink(url);
+      const sessionLink = resolveBrowserSessionDeepLink(url);
+      if (sessionLink) {
+        openSessionLink(sessionLink);
+        return;
+      }
+      if (!redirected && parseSharedArtifactLink(url, options.artifactViewerOrigins)) {
+        openArtifactLink(url);
         return;
       }
       entry.state = { ...entry.state, error: "Unsupported browser URL" };
@@ -141,8 +160,8 @@ export function hardenWebContents(
       cancelAnnotation(options, entry, "navigation");
     }
   };
-  contents.on("will-navigate", blockUnsafeNavigation);
-  contents.on("will-redirect", blockUnsafeNavigation);
+  contents.on("will-navigate", (event, url) => blockUnsafeNavigation(event, url, false));
+  contents.on("will-redirect", (event, url) => blockUnsafeNavigation(event, url, true));
 }
 
 export function wireNavEvents(

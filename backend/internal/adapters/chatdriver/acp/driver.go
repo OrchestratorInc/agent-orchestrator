@@ -1314,7 +1314,7 @@ func (d *Driver) resumeSession(
 		conv.discard()
 		return nil, errors.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))
 	}
-	if err := conv.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}); err != nil {
+	if err := conv.applyRestoredSettings(ctx, ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}); err != nil {
 		if !errors.Is(err, ErrACPSetterUnsupported) {
 			conv.discard()
 			return nil, errors.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))
@@ -2224,9 +2224,11 @@ func toleratedStartStageError(stage string, err error) bool {
 }
 
 // recordACPFailure counts an ACP failure for alerting. Signed-out agents,
-// usage limits and cancelled requests are expected and stay out.
+// usage limits, cancelled requests and a reconnect that finds no running host
+// are expected and stay out.
 func recordACPFailure(harness domain.AgentHarness, stage string, err error) {
 	if err == nil || isACPAuthRequired(err) || isACPRequestCancelled(err) ||
+		errors.Is(err, ports.ErrChatHostNotRunning) ||
 		errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, ports.ErrAgentAuthRequired) ||
 		errors.Is(err, ports.ErrChatUsageLimited) || isACPUsageLimit(err) ||
 		domain.ParseConversationUsageLimit(err.Error(), nil) != nil {

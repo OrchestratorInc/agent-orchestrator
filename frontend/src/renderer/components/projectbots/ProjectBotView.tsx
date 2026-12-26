@@ -1,19 +1,26 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
 import { useProviderConnections } from "../../hooks/useProviderConnections";
-import { useRemoteHosts } from "../../hooks/useRemoteHosts";
+import { useConnectedHosts } from "../../hooks/useHostConnection";
 import { useCloudWorkspacesLoading, useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
 import { CloudCpError } from "../../lib/cloud-cp";
+import { PLAN_LIMIT_CODES } from "../../lib/cloud-error-copy";
+import { labelForHost } from "../../lib/host-clients";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
+import { openCloudUpgrade } from "../../lib/cloud-upgrade";
+import { useShellMaybe } from "../../lib/shell-context";
 import { useUiStore } from "../../stores/ui-store";
-import { newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
+import { newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
+import { BotMascot } from "../bots/BotMascot";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
 import { CloudMark } from "../CloudMark";
+import { HostReconnectingEmpty } from "../HostOfflineStatus";
 import { Button } from "../ui/button";
 
 /** Where a project's orchestrator lives: its host's daemon, this machine's, or Orchestrator Cloud. */
@@ -27,15 +34,20 @@ export function orchestratorTargetOf(workspace: Pick<WorkspaceSummary, "kind" | 
  */
 export function useProjectWorkspace(projectId: string, hostId?: string): { workspace?: WorkspaceSummary; loading: boolean } {
 	const local = useWorkspaceQuery({ enabled: !hostId });
-	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId) });
+	const connected = useConnectedHosts().includes(hostId ?? "");
+	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId) && connected });
 	const cloudLoading = useCloudWorkspacesLoading(!hostId);
 	const list = hostId ? remote.data : local.data;
 	const workspace = list?.find((item) => item.id === projectId);
 	return {
 		workspace,
 		// The Cloud projects arrive after this machine's: one not found yet may be among them.
-		loading: hostId ? remote.isLoading : local.isLoading || (!workspace && cloudLoading),
+		loading: hostId ? remote.isLoading || (!workspace && (remote.isFetching || (connected && remote.isPending))) : local.isLoading || (!workspace && cloudLoading),
 	};
+}
+
+function listedCloudHomeKept(session: WorkspaceSession): boolean {
+	return !session.cloud || ["running", "paused"].includes(session.cloud.desiredState ?? "running");
 }
 
 /**
@@ -72,31 +84,44 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { workspace, loading } = useProjectWorkspace(projectId, hostId);
-	const { hosts } = useRemoteHosts();
-	const host = hostId ? hosts.find((item) => item.hostId === hostId) : undefined;
-	const offline = Boolean(hostId) && host?.status !== "connected";
+	// The shell's host list: a second one here would start its own connects, retries and disconnects of the same hosts.
+	const shell = useShellMaybe();
+	const savedHost = shell?.remoteHosts?.find((item) => item.hostId === hostId);
+	const connectedHosts = useConnectedHosts();
+	const offline = Boolean(hostId) && !connectedHosts.includes(hostId ?? "");
+	const hostUnsaved = Boolean(hostId) && shell?.remoteHostsSettled === true && !savedHost;
+	const hostLabel = hostId ? labelForHost(hostId) ?? savedHost?.label : undefined;
 	const bot = workspace?.identity;
 	const mode = useOrchestratorMode();
 	const target = orchestratorTargetOf(workspace, hostId);
 	// A guest can't start the orchestrator, only join the one that is running.
 	const guest = Boolean(workspace?.shared);
-	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest, mode === "v2" && workspace?.cloudOrchestratorMode === "v1");
+	const switchesToV2 = mode === "v2" && workspace?.cloudOrchestratorMode === "v1";
+	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest, switchesToV2);
 	useMarkOrchestratorSetUp(offline || guest ? undefined : bot, projectId, target);
 	const guestHomeId = guest ? newestActiveOrchestrator(workspace?.sessions.filter((session) => session.mode === "chat") ?? [])?.id ?? "" : "";
-	// Until ensure-chat answers, the orchestrator it would answer with: the newest live one, already in Chat.
-	const listedHome = target.cloudOrgId ? undefined : newestActiveOrchestrator(workspace?.sessions ?? []);
-	const listedHomeId = listedHome?.mode === "chat" ? listedHome.id : "";
+	// Until ensure-chat answers, or while the host is away, the orchestrator it would answer with: the newest live one, already in Chat.
+	// A Cloud project it first switches to V2 waits for its answer.
+	const listedHome = switchesToV2 ? undefined : newestActiveOrchestrator(workspace?.sessions ?? []);
+	const listedHomeId = listedHome?.mode === "chat" && listedCloudHomeKept(listedHome) ? listedHome.id : "";
+	// An ensure-chat error from before the host dropped says nothing once it is back, until ensure-chat answers again.
+	const ensureKey = `${orchestratorTargetKey(target)}:${projectId}`;
+	const [errorsAtDrop, setErrorsAtDrop] = useState<{ key: string; count: number }>();
+	const heldSinceDrop = errorsAtDrop?.key === ensureKey;
+	if (offline && !heldSinceDrop) setErrorsAtDrop({ key: ensureKey, count: ensure.errorUpdateCount });
+	else if (!offline && errorsAtDrop && heldSinceDrop && (ensure.data !== undefined || ensure.errorUpdateCount > errorsAtDrop.count)) setErrorsAtDrop(undefined);
 	const homeId = guest
 		? guestHomeId
 		: ensure.data?.state === "ready"
 			? ensure.data.session?.id ?? ""
-			: ensure.data === undefined && !ensure.error ? listedHomeId : "";
+			: offline || (ensure.data === undefined && (!ensure.error || heldSinceDrop)) ? listedHomeId : "";
 	// Another window can restart or switch the orchestrator after ready; ask
 	// again once the one this view is bound to stops being a live Chat session.
 	const homeStillLive = workspace?.sessions.some((session) =>
 		session.id === homeId && session.kind === "orchestrator" && session.isTerminated !== true && session.mode === "chat") ?? false;
 	const refetchEnsure = ensure.refetch;
 	const startFailed = Boolean(ensure.error) || ensure.data?.state === "failed";
+	const offering = useCloudOffering();
 	const connections = useProviderConnections(Boolean(target.cloudOrgId) && !guest && startFailed);
 	// Only a start the control plane refused can be for want of an agent; a server fault or a request that never arrived keeps its own error and Retry.
 	const startRefused = ensure.data?.state === "failed" || (ensure.error instanceof CloudCpError && ensure.error.status >= 400 && ensure.error.status < 500);
@@ -127,27 +152,33 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 			void refetchEnsure();
 		} else if (homeStillLive) homeWasLive.current = { id: homeId, live: true };
 	}, [guest, homeId, homeStillLive, refetchEnsure]);
-	const gone = !loading && !workspace;
+	const gone = hostUnsaved || (!loading && !workspace && !offline);
 	useEffect(() => {
 		if (gone) void navigate({ to: "/" });
 	}, [gone, navigate]);
 
-	if (!workspace) return loading ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
+	const reconnecting = hostId ? <HostReconnectingEmpty hostId={hostId} description={t("projectBots.hostOffline")} /> : null;
+	if (hostUnsaved) return null;
+	if (!workspace) return offline ? reconnecting : loading ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
 	if (!bot) {
 		// A control plane without orchestrators, or a host whose daemon predates
 		// V2, lists its projects without a bot.
 		if (target.cloudOrgId) return <BotNotice alert>{t("projectBots.cloudTooOld")}</BotNotice>;
-		return <BotNotice alert>{t("projectBots.hostTooOld", { host: host?.label ?? hostId ?? "" })}</BotNotice>;
+		return <BotNotice alert>{t("projectBots.hostTooOld", { host: hostLabel ?? hostId ?? "" })}</BotNotice>;
 	}
-	if (offline) return <BotNotice alert>{t("projectBots.hostOffline", { host: host?.label ?? hostId ?? "" })}</BotNotice>;
 
+	const planLimit = ensure.data?.state === "failed" && PLAN_LIMIT_CODES.includes(ensure.data.reasonCode ?? "")
+		? { reason: ensure.data.reason }
+		: ensure.error instanceof CloudCpError && PLAN_LIMIT_CODES.includes(ensure.error.code ?? "") ? { reason: ensure.error.message } : undefined;
 	const retry = <Button size="sm" variant="outline" onClick={() => void ensure.refetch()}>{t("projectBots.chat.retry")}</Button>;
-	const noHome = guest ? (
+	const noHome = offline ? reconnecting : guest ? (
 		<BotNotice>{t("projectBots.chat.ownerStarts")}</BotNotice>
 	) : agentMissing ? (
 		<BotNotice action={<Button size="sm" variant="primary" onClick={() => openGlobalSettings("harness", { harnessView: "cloud" })}>{t("createProject.openHarnessSettings")}</Button>}>
 			{t("projectBots.create.cloudAgentNeeded")}
 		</BotNotice>
+	) : planLimit ? (
+		<BotLimitNotice bot={bot} reason={planLimit.reason} canUpgrade={Boolean(target.cloudOrgId) && offering.selfServeBilling && offering.canManageBilling} retry={retry} />
 	) : ensure.error ? (
 		<BotNotice alert action={retry}>{apiErrorMessage(ensure.error, t("projectBots.chat.failed"))}</BotNotice>
 	) : ensure.data?.state === "failed" ? (
@@ -157,16 +188,17 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	) : (
 		<BotSettingUp bot={bot} />
 	);
-	const noHomeFailed = guest || Boolean(ensure.error) || ensure.data?.state === "failed";
+	const noHomeFailed = offline || guest || Boolean(ensure.error) || ensure.data?.state === "failed";
 	return (
 		<>
 			<ProjectOrchestrator
 				workspace={workspace}
 				bot={bot}
 				target={target}
-				hostLabel={host?.label}
+				hostLabel={hostLabel}
 				homeId={homeId}
-				noHome={noHome}
+				// Shown only without a home chat: passed with one, every ensure-chat refetch would redraw the whole chat.
+				noHome={homeId ? undefined : noHome}
 				noHomeFailed={noHomeFailed}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
@@ -208,5 +240,23 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 				onPanelOpenChange={onPanelOpenChange}
 			/>
 		</BotOpsProvider>
+	);
+}
+
+/** The bot itself says its plan's limit stopped it from starting, with what to do next. */
+function BotLimitNotice({ bot, reason, canUpgrade, retry }: { bot: OrchestratorIdentityView; reason?: string; canUpgrade: boolean; retry: React.ReactNode }) {
+	const { t } = useTranslation();
+	return (
+		<div role="alert" data-testid="bot-limit-notice" className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
+			<BotMascot color={bot.color} className="h-20 w-24" />
+			<div className="flex max-w-md flex-col gap-1.5">
+				<p className="text-subtitle font-semibold text-foreground">{t("projectBots.chat.limitReached")}</p>
+				<p className="text-sm text-muted-foreground">{reason?.trim() || t("cloud.planLimit.refused")}</p>
+			</div>
+			<div className="flex items-center gap-2">
+				{canUpgrade ? <Button size="sm" variant="primary" onClick={() => openCloudUpgrade("limit_notice")}>{t("cloud.planLimit.upgrade")}</Button> : null}
+				{retry}
+			</div>
+		</div>
 	);
 }

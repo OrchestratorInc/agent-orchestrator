@@ -5,6 +5,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
@@ -17,7 +19,11 @@ func (s *Store) ListLatestSessionArtifactVersions(ctx context.Context, id domain
 	if err != nil {
 		return nil, errors.Errorf("list latest artifact versions for %s: %w", id, err)
 	}
-	return sessionArtifactVersionsFromGen(rows), nil
+	out := make([]domain.SessionArtifactVersion, len(rows))
+	for i, row := range rows {
+		out[i] = sessionArtifactVersionFromGen(row.SessionArtifactVersion, id, row.Path)
+	}
+	return out, nil
 }
 
 // ListSessionArtifactVersions returns every version of one artifact path,
@@ -27,13 +33,18 @@ func (s *Store) ListSessionArtifactVersions(ctx context.Context, id domain.Sessi
 	if err != nil {
 		return nil, errors.Errorf("list artifact versions for %s %q: %w", id, path, err)
 	}
-	return sessionArtifactVersionsFromGen(rows), nil
+	out := make([]domain.SessionArtifactVersion, len(rows))
+	for i, row := range rows {
+		out[i] = sessionArtifactVersionFromGen(row, id, path)
+	}
+	return out, nil
 }
 
-// AppendSessionArtifactVersion inserts v as the next version of its path,
-// ignoring v.Version, and then removes the oldest versions of that path so at
-// most keep remain (keep <= 0 keeps all). It returns the inserted version and
-// the hashes of the removed rows.
+// AppendSessionArtifactVersion inserts v as the next version of the artifact at
+// its path, creating the artifact if there is none and ignoring v.Version and
+// v.ArtifactID, and then removes that artifact's oldest versions so at most keep
+// remain (keep <= 0 keeps all). It returns the inserted version and the hashes
+// of the removed rows.
 func (s *Store) AppendSessionArtifactVersion(ctx context.Context, v domain.SessionArtifactVersion, keep int) (domain.SessionArtifactVersion, []string, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -42,12 +53,21 @@ func (s *Store) AppendSessionArtifactVersion(ctx context.Context, v domain.Sessi
 		pruned []string
 	)
 	err := s.inTx(ctx, "append artifact version", func(q *gen.Queries) error {
-		next, err := q.NextSessionArtifactVersion(ctx, gen.NextSessionArtifactVersionParams{SessionID: v.SessionID, Path: v.Path})
+		if err := q.InsertSessionArtifact(ctx, gen.InsertSessionArtifactParams{
+			ID: uuid.NewString(), SessionID: v.SessionID, Path: v.Path, CreatedAt: v.CreatedAt,
+		}); err != nil {
+			return err
+		}
+		artifactID, err := q.GetSessionArtifactID(ctx, gen.GetSessionArtifactIDParams{SessionID: v.SessionID, Path: v.Path})
+		if err != nil {
+			return err
+		}
+		next, err := q.NextSessionArtifactVersion(ctx, artifactID)
 		if err != nil {
 			return err
 		}
 		row, err = q.InsertSessionArtifactVersion(ctx, gen.InsertSessionArtifactVersionParams{
-			SessionID: v.SessionID, Path: v.Path, Version: next, Sha256: v.SHA256, Size: v.Size,
+			ArtifactID: artifactID, Version: next, Sha256: v.SHA256, Size: v.Size,
 			ContentType: v.ContentType, Mtime: v.ModTime.UnixNano(), CreatedAt: v.CreatedAt,
 			Source: string(cmp.Or(v.Source, domain.ArtifactVersionSourceAgent)), Harness: string(v.Harness), RestoredFrom: v.RestoredFrom,
 		})
@@ -58,36 +78,32 @@ func (s *Store) AppendSessionArtifactVersion(ctx context.Context, v domain.Sessi
 			return nil
 		}
 		pruned, err = q.DeleteSessionArtifactVersionsBelow(ctx, gen.DeleteSessionArtifactVersionsBelowParams{
-			SessionID: v.SessionID, Path: v.Path, MinVersion: next - int64(keep) + 1,
+			ArtifactID: artifactID, MinVersion: next - int64(keep) + 1,
 		})
 		return err
 	})
 	if err != nil {
 		return domain.SessionArtifactVersion{}, nil, errors.Errorf("%s %q: %w", v.SessionID, v.Path, err)
 	}
-	return sessionArtifactVersionFromGen(row), pruned, nil
+	return sessionArtifactVersionFromGen(row, v.SessionID, v.Path), pruned, nil
 }
 
-// DeleteSessionArtifactVersions removes every version row of a session, for
-// when the user deletes the session's artifacts.
-func (s *Store) DeleteSessionArtifactVersions(ctx context.Context, id domain.SessionID) error {
+// DeleteSessionArtifactWithVersions removes the artifact at one path and its
+// version rows in one transaction, for when the user deletes that file, and
+// returns the removed versions' hashes.
+func (s *Store) DeleteSessionArtifactWithVersions(ctx context.Context, id domain.SessionID, path string) ([]string, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.DeleteSessionArtifactVersions(ctx, id); err != nil {
-		return errors.Errorf("delete artifact versions for %s: %w", id, err)
-	}
-	return nil
-}
-
-// DeleteSessionArtifactPathVersions removes every version row of one artifact
-// path, for when the user deletes that file, and returns the removed rows'
-// hashes.
-func (s *Store) DeleteSessionArtifactPathVersions(ctx context.Context, id domain.SessionID, path string) ([]string, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	sums, err := s.qw.DeleteSessionArtifactPathVersions(ctx, gen.DeleteSessionArtifactPathVersionsParams{SessionID: id, Path: path})
+	var sums []string
+	err := s.inTx(ctx, "delete session artifact", func(q *gen.Queries) error {
+		var err error
+		if sums, err = q.DeleteSessionArtifactPathVersions(ctx, gen.DeleteSessionArtifactPathVersionsParams{SessionID: id, Path: path}); err != nil {
+			return err
+		}
+		return q.DeleteSessionArtifact(ctx, gen.DeleteSessionArtifactParams{SessionID: id, Path: path})
+	})
 	if err != nil {
-		return nil, errors.Errorf("delete artifact versions for %s %q: %w", id, path, err)
+		return nil, errors.Errorf("delete artifact for %s %q: %w", id, path, err)
 	}
 	return sums, nil
 }
@@ -102,17 +118,9 @@ func (s *Store) CountSessionArtifactVersionsBySHA(ctx context.Context, id domain
 	return n, nil
 }
 
-func sessionArtifactVersionsFromGen(rows []gen.SessionArtifactVersion) []domain.SessionArtifactVersion {
-	out := make([]domain.SessionArtifactVersion, len(rows))
-	for i, row := range rows {
-		out[i] = sessionArtifactVersionFromGen(row)
-	}
-	return out
-}
-
-func sessionArtifactVersionFromGen(r gen.SessionArtifactVersion) domain.SessionArtifactVersion {
+func sessionArtifactVersionFromGen(r gen.SessionArtifactVersion, session domain.SessionID, path string) domain.SessionArtifactVersion {
 	return domain.SessionArtifactVersion{
-		SessionID: r.SessionID, Path: r.Path, Version: r.Version, SHA256: r.Sha256, Size: r.Size,
+		ArtifactID: r.ArtifactID, SessionID: session, Path: path, Version: r.Version, SHA256: r.Sha256, Size: r.Size,
 		ContentType: r.ContentType, ModTime: time.Unix(0, r.Mtime).UTC(), CreatedAt: r.CreatedAt,
 		Source: domain.ArtifactVersionSource(r.Source), Harness: domain.AgentHarness(r.Harness), RestoredFrom: r.RestoredFrom,
 	}

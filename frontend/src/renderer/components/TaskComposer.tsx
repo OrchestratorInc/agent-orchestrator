@@ -62,11 +62,12 @@ import { autoCompactKind, ToggleRow } from "./chat/AgentSwitchPicker";
 import { fallbackEffort } from "../lib/effort";
 import {
 	buildRankedAgentOptions,
+	listedAgentId,
+	composerAgentChoices,
 	DEFAULT_AGENT_PRIORITY_RANK,
 	isLaunchableAgent,
 	isReadyAgent,
 	unknownAgentReadiness,
-	type AgentInfo,
 } from "../lib/agent-select-options";
 import { cloudSessionsQueryKey, seedCreatedFreestyleSession, seedCreatedStandaloneAgent, useCachedProjectListed, useCloudProjectsQuery } from "../hooks/useWorkspaceQuery";
 import {
@@ -769,10 +770,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 				agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string };
 		  }
 		| undefined;
-	const projectWorkerAgent = projectConfig?.worker?.agent ?? "";
-	const globalDefaultAgent = projectQuery.data?.agent ?? "";
-	const configuredProjectAgent = projectWorkerAgent || globalDefaultAgent;
 	const agentCatalog = agentsQuery.data;
+	const listedAgent = (id = "") => isCloudProject ? id : listedAgentId(id, agentCatalog?.agents);
+	const projectWorkerAgent = listedAgent(projectConfig?.worker?.agent);
+	const globalDefaultAgent = listedAgent(projectQuery.data?.agent);
+	const configuredProjectAgent = projectWorkerAgent || globalDefaultAgent;
 	// Cloud projects support the control-plane agents listed in CLOUD_AGENT_PROVIDERS
 	// (the single source), with readiness derived from the user's provider connections.
 	const cloudConnectionsQuery = useProviderConnections();
@@ -808,14 +810,17 @@ export function useTaskLaunch({ projectId, hostId }: {
 	}).find(isReadyAgent)?.id ?? "" : "";
 	const configuredDefaultAgent = isStandalone ? readyFallbackAgent
 		: configuredProjectAgent || (isCloudProject ? readyCloudAgent : readyFallbackAgent);
-	const rememberedAgent = persistedPreferences?.lastAgent ?? "";
+	const rememberedAgent = listedAgent(persistedPreferences?.lastAgent);
 	const availableAgents = isCloudProject ? cloudAgents : agentCatalog?.agents;
-	const agentCanRun = (id: string) => Boolean(
-		availableAgents?.some((candidate) => candidate.id === id && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
-	);
 	// A task without a project starts on the Settings default agent when it can
 	// run, else the last agent picked here; a project's own agent is unaffected.
-	const settingsAgent = isStandalone && !isCloudProject ? settings?.standaloneDefault?.agent ?? "" : "";
+	const settingsAgent = isStandalone && !isCloudProject ? listedAgent(settings?.standaloneDefault?.agent) : "";
+	const launchableLocalDefault = !hostId ? availableAgents?.find((candidate) =>
+		candidate.id === settingsAgent && candidate.installation.state === "installed" && isLaunchableAgent(candidate),
+	)?.id : undefined;
+	const agentCanRun = (id: string) => id === launchableLocalDefault || Boolean(
+		availableAgents?.some((candidate) => candidate.id === id && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
+	);
 	const defaultWorkerAgent = pickStandaloneAgent({ settingsAgent, lastAgent: rememberedAgent, available: agentCanRun, fallback: configuredDefaultAgent });
 	const selectedAgent = agentTouched ? agent : defaultWorkerAgent;
 	const accountProvider = agentAccountProviderFor(selectedAgent);
@@ -1334,8 +1339,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	});
 	const permissionDiscovery = useChatPermissionModesQuery(hostId, usesChatPermissions ? selectedAgent : undefined);
 	const chatPermissionModes = permissionDiscovery.data?.modes.get(selectedAgent);
-	const projectPermissions = projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
-	const wantedApproval = approvalMode ?? (isCloudProject ? "bypass-permissions" : APPROVAL_MODES.includes(projectPermissions as ApprovalMode) ? projectPermissions as ApprovalMode : settings?.harnessDefaults?.[selectedAgent]?.permissions ?? "auto");
+	const projectPermissions = isCloudProject && projectWorkerAgent !== selectedAgent ? undefined
+		: projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
+	const wantedApproval = approvalMode ?? (APPROVAL_MODES.includes(projectPermissions as ApprovalMode) ? projectPermissions as ApprovalMode : isCloudProject ? "bypass-permissions" : settings?.harnessDefaults?.[selectedAgent]?.permissions ?? "auto");
 	// An inherited or stale choice cannot invent an ACP mode. Use the agent's
 	// normal approval behavior when it has no alternatives, never implicitly bypass.
 	// Keep the chosen policy intact so switching back restores it.
@@ -1834,33 +1840,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setAutoCompactWindow(undefined);
 	};
 
-	// The agents the new chat page's picker offers, ranked as in New Task. Locally only
-	// installed agents whose sign-in is known to be usable: an "Auth unknown" agent may
-	// not start, so it stays in Harness settings. A remote host's readiness can be
-	// unknown without anything being wrong, so there definite failures alone are left out.
-	// The chat agents, and any installed agent that is not signed in, are still offered
-	// dimmed with the reason, so the picker opens their setup instead of hiding them.
-	const agentChoices = useMemo((): Array<{ id: string; label: string; unavailable?: string }> => {
-		const agents = isCloudProject ? cloudAgents : agentCatalog?.agents;
-		const ranked = buildRankedAgentOptions({
-			agents,
-			priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
-			fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
-		});
-		if (!agents) return ranked.map(({ id, label }) => ({ id, label }));
-		const runs = hostId ? isLaunchableAgent : startsLocally;
-		const chatAgents = chatSwitchTargets(settings?.chatHarnesses);
-		const offeredForSetup = (agent: AgentInfo) => !isCloudProject
-			&& (chatAgents.includes(agent.id) || agent.authentication.state === "unauthorized");
-		return ranked.flatMap((agent) => {
-			if (runs(agent)) return [{ id: agent.id, label: agent.label }];
-			if (!offeredForSetup(agent)) return [];
-			const unavailable = agent.installation.state === "not_installed" ? t("agentSwitch.notInstalled")
-				: agent.authentication.state === "unauthorized" ? t("agentSwitch.notSignedIn")
-				: t("agentSelector.needsSetup");
-			return [{ id: agent.id, label: agent.label, unavailable }];
-		});
-	}, [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, settings?.chatHarnesses, t]);
+	// The agents the new chat page's picker offers, ranked as in New Task.
+	const agentChoices = useMemo(() => composerAgentChoices({
+		agents: isCloudProject ? cloudAgents : agentCatalog?.agents,
+		cloud: isCloudProject,
+		hostId,
+		launchableLocalDefault,
+		chatAgents: chatSwitchTargets(settings?.chatHarnesses),
+		fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
+		reasons: { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") },
+	}), [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, launchableLocalDefault, settings?.chatHarnesses, t]);
 	const catalogProjectId = isCloudProject || isStandalone ? "" : projectId ?? "";
 	// A pick from the picker's other agents: that agent, with the model and effort chosen
 	// alongside it, if any. Its catalog is cached, since the picker lists its models.
@@ -2189,10 +2178,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 }
 
-/** Installed, with a sign-in that works, is not needed, or has credentials not yet verified. */
-function startsLocally(agent: AgentInfo): boolean {
-	return agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
-}
 
 /** The picks a composer had for one project, parked while it shows a project of the other kind (local or Cloud). */
 type ParkedComposerPicks = {

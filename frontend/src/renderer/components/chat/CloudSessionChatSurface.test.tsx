@@ -25,6 +25,7 @@ import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationIte
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { workerUpdatesOf } from "./WorkerUpdates";
+import { SendsDirectly } from "./chatBubble";
 import { recordCloudTerminalSelection, cloudSteerOutcomes, QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
 import { isSubagentSpawn, launchedSession } from "./subagent-team";
 import { CLOUD_CHAT_NEWEST, clearCloudChatCaches, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
@@ -2095,6 +2096,21 @@ describe("CloudSessionChatSurface", () => {
 		expect(plan).toMatchObject({ summary: "Gemini 4 Neon isn't on your Google plan. Running Gemini 4 Hydrogen instead." });
 	});
 
+	it("says which effort, or which reviewer model, the account could not run", () => {
+		const summaries = [
+			{ type: "session.effort_unavailable", payload: { effort: "max", model: "opus", harness: "claude-code" } },
+			{ type: "session.effort_unavailable", payload: { effort: "xhigh", model: "opus", harness: "claude-code", role: "reviewer" } },
+			{ type: "session.reviewer_model_unavailable", payload: { model: "opus", harness: "claude-code" } },
+			{ type: "session.effort_unavailable", payload: { harness: "claude-code" } },
+		].map((event) => toSnapshot(session, [{ sessionId: session.id, sequence: 1, createdAt: "2026-10-01T00:00:00Z", ...event }]).items.map((item) => item.kind === "activity" ? item.summary : ""));
+		expect(summaries).toEqual([
+			["Max effort isn't available for this session's model on your Claude Code account in the cloud, so it uses the model's default effort."],
+			["Extra high effort isn't available for the reviewer's model on your Claude Code account in the cloud, so reviews use the model's default effort."],
+			["opus isn't available to your Claude Code account in the cloud, so reviews in this session use the default model."],
+			[],
+		]);
+	});
+
 	it("shows a project setup outcome as a system row outside any turn", () => {
 		const events: CloudCpClientEvent[] = [
 			{ sessionId: session.id, sequence: 1, type: "workspace.setup", payload: { status: "succeeded", exitCode: 0, durationMs: 12_400, output: "stack up" }, createdAt: "2026-10-01T00:00:00Z" },
@@ -3889,6 +3905,22 @@ describe("CloudSessionChatSurface", () => {
 		}, { idempotencyKey: "trusted-3" });
 	});
 
+	it("shows the approval mode the project chose, without sending it", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.sendSessionMessage.mockResolvedValue({ event: {} });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "claude-code", cloud: { orgId: "org-1", permissionMode: "trusted", currentApprovalMode: "default" } }} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].onSend).toBeTypeOf("function"));
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.settings?.approvalMode).toBe("default");
+		await cloudMocks.chatProps.mock.lastCall?.[0].onSend("go", [], "project-approval");
+		expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, { text: "go", mode: "trusted" }, { idempotencyKey: "project-approval" });
+	});
+
 	it("sends the shown default once the user picks it from the approval menu", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
@@ -4431,11 +4463,12 @@ describe("CloudSessionChatSurface", () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, hasOlder: false, nextAfter: 0 });
 		const container = document.createElement("div");
 		const reveal = vi.fn();
-		const report = vi.fn();
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }}
-			subagentContainer={container} onRevealSubagents={reveal} onSubagentsAvailableChange={report} /></QueryClientProvider>);
-		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].subagentPanel).toMatchObject({ container, reveal, onAvailableChange: report }));
+			subagentContainer={container} onRevealSubagents={reveal} /></QueryClientProvider>);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].subagentPanel).toMatchObject({ container, reveal }));
+		cloudMocks.chatProps.mock.lastCall?.[0].subagentPanel.onAvailableChange(true);
+		expect(useUiStore.getState().inspectorSessions[session.id]?.subagentsAvailable).toBe(true);
 	});
 
 	it("shows a plan-paused session's strip, with its reset and Stop auto-resume, over an earlier refusal's notice", async () => {
@@ -4464,6 +4497,34 @@ describe("CloudSessionChatSurface", () => {
 		expect(band).toHaveTextContent("Cloud agents are paused until");
 		expect(screen.getByRole("button", { name: "Stop auto-resume" })).toBeInTheDocument();
 		expect(screen.queryByText(/Some sessions didn't start/)).toBeNull();
+	});
+
+	it("takes no message for a bot the plan holds paused, so none is queued or steered", async () => {
+		cloudSetup.features = ["turn-continue"];
+		const at = (sequence: number, type: string, payload: Record<string, unknown>) =>
+			({ sessionId: session.id, sequence, type, payload, createdAt: `2026-12-09T09:0${sequence}:00Z` });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [
+			at(1, "chat.user_message", { text: "fix the test", turnId: "turn-run" }),
+			at(2, "chat.turn_started", { turnId: "turn-run", attempt: 1 }),
+			at(3, "chat.turn_interrupted", { turnId: "turn-run", attempt: 1 }),
+		], hasMore: false, nextAfter: 3, hasOlder: false, nextBefore: 0 });
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const paused = { orgId: "org-1", desiredState: "paused", pausedReason: "window_limit", pausedResetsAt: new Date(Date.now() + 3_600_000).toISOString(), pausedAutoResume: true } as WorkspaceSession["cloud"];
+		const view = (bot: boolean, cloud: WorkspaceSession["cloud"]) => (
+			<QueryClientProvider client={queryClient}>
+				<SendsDirectly.Provider value={bot}><CloudSessionChatSurface session={{ ...session, cloud }} /></SendsDirectly.Provider>
+			</QueryClientProvider>
+		);
+		const { rerender } = render(view(true, paused));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe("turn-run"));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].sendBlockedReason).toBe("Your plan's limit is reached. Free up a session or upgrade, then send."));
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].onContinueTurn).toBeUndefined();
+		rerender(view(false, paused));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].sendBlockedReason).toBeUndefined());
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].onContinueTurn).toBeTypeOf("function");
+		rerender(view(true, { orgId: "org-1" } as WorkspaceSession["cloud"]));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].sendBlockedReason).toBeUndefined());
 	});
 
 	it("explains a plan refusal in the chat only for a tool that fails with one while the chat is open", async () => {

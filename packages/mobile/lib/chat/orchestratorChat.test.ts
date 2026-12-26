@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBareOrchestratorTurn, isDaemonLead, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
+import { isBareOrchestratorTurn, isDaemonLead, onlyGreetingNote, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
 import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationTurn } from "./types";
 
 let sequence = 0;
@@ -15,6 +15,14 @@ const tell = (turnId: string, text: string, more?: string) =>
 	activity("system", { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text, ...(more ? { detail: more } : {}) } }, turnId, text);
 const turn = (id: string, extra: Partial<ConversationTurn> = {}): ConversationTurn => ({ id, state: "completed", requestedAt: "", ...extra });
 const ids = (items: ConversationItem[]) => items.map((item) => item.id);
+
+describe("onlyGreetingNote", () => {
+	it("ends once the greeting turn asks something, which only the chat can answer", () => {
+		const step = activity("command", {}, "t");
+		expect(onlyGreetingNote([step])).toBe(true);
+		expect(onlyGreetingNote([step, { ...activity("user_input", { inputMode: "form" }, "t"), status: "pending" }])).toBe(false);
+	});
+});
 
 describe("orchestratorMessageOf", () => {
 	it("reads a tell with its detail", () => {
@@ -59,6 +67,20 @@ describe("orchestratorEras", () => {
 	});
 });
 
+describe("orchestratorEraSeams", () => {
+	it("splits a turn that ran across a V1/V2 line, and nothing else", () => {
+		const ask = message("user", "human", "Ship it", "t1");
+		const before = activity("command", { command: "npm test" }, "t1");
+		const line = activity("system", { event: "orchestrator.v1" });
+		const after = activity("command", { command: "npm run build" }, "t1");
+		const reply = message("assistant", "provider", "Built.", "t1");
+		const next = message("user", "human", "Thanks", "t2");
+		const items = [ask, before, line, after, reply, next];
+		expect([...orchestratorEraSeams(items, orchestratorEras(items, false))]).toEqual([after.id]);
+		expect(orchestratorEraSeams([ask, before, reply], [true, true, true]).size).toBe(0);
+	});
+});
+
 describe("orchestratorV2Items", () => {
 	it("shows the user's turn whole and of a wake only its tell", () => {
 		const ask = message("user", "human", "Ship 2.6", "t1");
@@ -70,6 +92,37 @@ describe("orchestratorV2Items", () => {
 		const told = tell("t2", "2.6 is ready.");
 		const items = [ask, working, reply, wake, wakeWork, wakeReply, told];
 		expect(ids(orchestratorV2Items(items, [turn("t1"), turn("t2")]))).toEqual(ids([ask, working, reply, told]));
+	});
+	it("shows a subagent result's final answer, which nothing else tells, and keeps a silent, narrated or running one hidden", () => {
+		const note = "Reports since your previous turn:\n\n[done] Research\n\nThe user doesn't see this message or your subagents. If other parts of this work are still running, end with no text.";
+		const results = message("user", "automation", note, "t1");
+		const read = activity("mcp_tool", {}, "t1", "ao: session_read");
+		const answer = message("assistant", "provider", "Usage is up and frames got smoother.", "t1");
+		const quiet = message("user", "automation", note, "t2");
+		const nothing = message("assistant", "provider", "", "t2");
+		const narrated = message("user", "automation", note, "t3");
+		const narration = message("assistant", "provider", "Let me read the report.", "t3");
+		const reread = activity("mcp_tool", {}, "t3", "ao: session_read");
+		const running = message("user", "automation", note, "t4");
+		const partial = message("assistant", "provider", "Usage is up", "t4");
+		const plumbed = message("user", "automation", note, "t5");
+		const aside = message("assistant", "provider", "Checking the guide.", "t5");
+		const help = activity("command", { command: "ao report --help" }, "t5");
+		const items = [results, read, answer, quiet, nothing, narrated, narration, reread, running, partial, plumbed, aside];
+		const turns = [turn("t1"), turn("t2"), turn("t3"), turn("t4", { state: "running" }), turn("t5")];
+		expect(ids(orchestratorV2Items(items, turns, true, [...items, help]))).toEqual(ids([read, answer]));
+	});
+	it("never shows a reply marked for the digest, whoever opened its turn", () => {
+		const ask = message("user", "human", "Anything new?", "t1");
+		const marked = message("assistant", "provider", "**[Digest]** Nothing new.", "t1");
+		const review = message("user", "automation", "AO review done: approved\nPR: https://github.com/o/r/pull/12688", "t2");
+		const passed = message("assistant", "provider", "[digest] #12688 passed review.", "t2");
+		const bare = message("assistant", "provider", "[digest]", "t2");
+		const streaming = message("assistant", "provider", "[dig", "t3", { streaming: true });
+		const ask2 = message("user", "human", "Merge it", "t4");
+		const merged = message("assistant", "provider", "Merged #12688.", "t4");
+		const items = [ask, marked, review, passed, bare, streaming, ask2, merged];
+		expect(ids(orchestratorV2Items(items, [turn("t1"), turn("t2"), turn("t3", { state: "running" }), turn("t4")]))).toEqual(ids([ask, ask2, merged]));
 	});
 	it("hides a running wake entirely until it tells", () => {
 		const wake = message("user", "daemon", "Why you woke", "t1");
@@ -162,6 +215,14 @@ describe("saidInOrchestratorChat", () => {
 			compacted, { ...compacted, id: "running", status: "running" },
 		];
 		expect(ids(items.filter(saidInOrchestratorChat))).toEqual(ids([items[0]!, reply, steer, spawned, error, waiting, question, compacted]));
+	});
+});
+
+describe("startedWorkerOf", () => {
+	it("names the worker a spawn started, and none for a subagent, a routine's hidden worker or a failed spawn", () => {
+		const spawn = (extra: object, status: ConversationActivity["status"] = "completed") => ({ ...activity("ao_action", { action: "session.spawned", targetSessionId: "w-1", displayName: "Fix login", harness: "codex", ...extra }, "t"), status });
+		expect(startedWorkerOf(spawn({}))).toEqual({ sessionId: "w-1", name: "Fix login", harness: "codex" });
+		for (const item of [spawn({ subagent: true }), spawn({ routine: true }), spawn({ targetSessionId: "" }), spawn({ action: "session.renamed" }), spawn({}, "failed")]) expect(startedWorkerOf(item)).toBeUndefined();
 	});
 });
 

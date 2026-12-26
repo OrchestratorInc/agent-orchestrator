@@ -28,24 +28,29 @@ ON CONFLICT (id) DO UPDATE SET
         ELSE excluded.root_managed END;
 
 -- name: GetProject :one
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision, default_color
 FROM projects WHERE id = ?;
 
 -- name: ListProjects :many
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision, default_color
+FROM projects WHERE archived_at IS NULL ORDER BY id;
+
+-- A data dir an older AO migrated, read without migrating it, has no default_color yet.
+-- name: ListProjectsBeforeDefaultColor :many
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision, CAST('' AS TEXT) AS default_color
 FROM projects WHERE archived_at IS NULL ORDER BY id;
 
 -- Archived projects keep their session prefix: their old branches and
 -- worktrees were named after it, so a new project must not reuse it.
 -- name: ListArchivedProjects :many
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision, default_color
 FROM projects WHERE archived_at IS NOT NULL ORDER BY id;
 
 -- name: CountProjectsIncludingArchived :one
 SELECT COUNT(*) FROM projects;
 
 -- name: FindProjectByPath :one
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision, default_color
 FROM projects WHERE path = ? AND archived_at IS NULL;
 
 -- name: UpdateProjectSettings :execrows
@@ -74,3 +79,7 @@ WHERE id = sqlc.arg(id) AND orchestrator_id = '';
 
 -- name: BumpProjectIdentityRevision :execrows
 UPDATE projects SET identity_revision = identity_revision + 1 WHERE id = ?;
+
+-- name: SetProjectDefaultColorIfUnset :exec
+UPDATE projects SET default_color = sqlc.arg(default_color)
+WHERE id = sqlc.arg(id) AND default_color = '';
