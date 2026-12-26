@@ -536,6 +536,7 @@ export const ChatComposer = memo(function ChatComposer({
 	cloudAttachments,
 	nativeImages,
 	onSteer,
+	steerTakesExcerpts = false,
 	showSteerButton,
 	onInterrupt,
 	stopping,
@@ -727,7 +728,9 @@ export const ChatComposer = memo(function ChatComposer({
 	 * Deliver this text into the turn already running. Absent means the harness
 	 * cannot steer and the choice is never offered.
 	 */
-	onSteer?: (text: string, attachments?: FileAttachmentPayload[], clientMessageId?: string, recoverOnly?: boolean, mentions?: ComposerMention[]) => Promise<ChatSteerOutcome | void>;
+	onSteer?: (text: string, attachments?: FileAttachmentPayload[], clientMessageId?: string, recoverOnly?: boolean, mentions?: ComposerMention[], excerpts?: ChatDraftExcerptReference[]) => Promise<ChatSteerOutcome | void>;
+	/** onSteer delivers chat excerpts (a reply or quote), so a draft holding them steers instead of queueing. */
+	steerTakesExcerpts?: boolean;
 	/** Expose steering as a separate action while a Cloud turn is running. */
 	showSteerButton?: boolean;
 	/** Stop the turn already running when there is no draft to send. */
@@ -953,10 +956,6 @@ export const ChatComposer = memo(function ChatComposer({
 	const [draftMentionsBot, setDraftMentionsBot] = useState(() => readSavedMentions().some((mention) => mention.kind === "bot"));
 	const formRef = useRef<HTMLFormElement>(null);
 	const dictationUpgrade = useDictationUpgrade(attachmentScopeKey);
-	// A run that ended with its words kept can be taken back as one step; the count
-	// restarts the window on every run. The words tell whether there is anything to undo.
-	const [dictationUndo, setDictationUndo] = useState(0);
-	const dictationWords = useRef("");
 	const dictation = useDictation({
 		ownerKey: attachmentScopeKey,
 		onSubmit: (event) => {
@@ -971,21 +970,12 @@ export const ChatComposer = memo(function ChatComposer({
 			return true;
 		},
 		onText: (text) => {
-			dictationWords.current = text;
 			editor.current?.dictate(text);
 		},
 		onEnd: (keep) => {
 			editor.current?.endDictation(keep);
-			// A kept run, finished or cut short, inserted its words: one step takes them back.
-			if (keep && dictationWords.current.trim()) setDictationUndo((value) => value + 1);
-			dictationWords.current = "";
 		},
 	});
-	useEffect(() => {
-		if (!dictationUndo) return;
-		const timer = window.setTimeout(() => setDictationUndo(0), 6000);
-		return () => window.clearTimeout(timer);
-	}, [dictationUndo]);
 	const dictating = dictation.phase !== "idle";
 	// Hold mode records only while the mic button is pressed.
 	const hold = useDictationHold(dictation);
@@ -1156,6 +1146,7 @@ export const ChatComposer = memo(function ChatComposer({
 		? readChatSessionDraft(draftScope).composer.excerpts ?? []
 		: [];
  const fileReferences = draftScope ? readChatSessionDraft(draftScope).composer.fileReferences ?? [] : [];
+	const steerableReferences = fileReferences.length === 0 && (chatReferences.length === 0 || steerTakesExcerpts);
  const contextReferences = chatDraftAnnotations({ revision: 0, text: "", attachments: [], excerpts: chatReferences, fileReferences }).map(annotation => annotation.kind === "chat"
   ? annotation.reference
   : { kind: "file" as const, id: annotation.reference.id, text: annotation.reference.path, order: annotation.reference.order, fileReference: annotation.reference });
@@ -1908,10 +1899,10 @@ export const ChatComposer = memo(function ChatComposer({
 	// turn; the send button only shows it while the modifier is held. When Enter
 	// inserts newlines, Cmd/Ctrl+Enter is the send key, so the modifier delivers
 	// through the ordinary send/queue path instead of steering.
-	// Steering has no excerpt payload, so attached excerpts would be cleared with
-	// the accepted draft without reaching the agent. Queue those drafts instead.
+	// A steer carries chat excerpts only where onSteer delivers them, and file
+	// annotations never; a draft with what it cannot carry queues instead.
 	const canSteerDraft =
-		Boolean(canSteer && onSteer) && !resetContext && !savingQueuedEdit && contextReferences.length === 0 && !draftMentionsBot;
+		Boolean(canSteer && onSteer) && !resetContext && !savingQueuedEdit && steerableReferences && !draftMentionsBot;
 	const sendsDirectly = useContext(SendsDirectly);
 	const defaultSteers = (sendsDirectly || chatFollowUpMode === "steer") && canSteerDraft;
 	// A chat that sends directly has no other way to send: the modifier does not turn a steer into a queue.
@@ -2808,8 +2799,6 @@ export const ChatComposer = memo(function ChatComposer({
 		// Changing Lexical's editability can publish the optimistic visual clear.
 		setDraftMentionsBot(mentionsBot);
 		if (optimisticSend && !snapshot.text && !textRef.current) return;
-		// The undo notice belongs to the completed run only while it is the latest change.
-		setDictationUndo(0);
 		// Editing a recalled message makes it the draft; until then the saved draft stands.
 		if (historyBrowse.current && snapshot.text !== historyBrowse.current.shown) historyBrowse.current = null;
 		const previousText = textRef.current;
@@ -3356,7 +3345,7 @@ export const ChatComposer = memo(function ChatComposer({
 			const all = [...native, ...heldPayloads];
 			return all.length > 0 ? all : undefined;
 		};
-		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && contextReferences.length === 0 && !handledCommand &&
+		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && steerableReferences && !handledCommand &&
 			!sendMentions?.some((mention) => mention.kind === "bot"));
 		// The bytes are still here: leave them for the sent message's tiles, which would
 		// otherwise draw empty until they read each file back from the daemon.
@@ -3595,7 +3584,9 @@ export const ChatComposer = memo(function ChatComposer({
 				const steerAttachments = prepared.recovered || nativePayloads.length === 0 ? undefined : nativePayloads;
 				// The chips go as tokens, each person or team once.
 				const sentMentions = delivery.mentions?.length ? uniqueMentions(delivery.mentions) : undefined;
-				const outcome = sentMentions
+				const outcome = delivery.excerpts?.length
+					? await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered, sentMentions, delivery.excerpts)
+					: sentMentions
 					? await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered, sentMentions)
 					: await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered);
 				if (outcome?.status === "accepted" && outcome.pending) {
@@ -4634,22 +4625,6 @@ export const ChatComposer = memo(function ChatComposer({
 						{dictation.error}
 					</p>
 				) : null}
-				{dictationUndo ? (
-					<div role="status" className="flex items-center gap-2 px-1.5 text-xs leading-snug text-muted-foreground">
-						<span>{t("chat.dictation.added")}</span>
-						<Button
-							type="button"
-							variant="secondary"
-							size="sm"
-							onClick={() => {
-								setDictationUndo(0);
-								editor.current?.undo();
-							}}
-						>
-							{t("chat.dictation.undo")}
-						</Button>
-					</div>
-				) : null}
 				{steerRefusal ?? steerOutcomeNotice ? (
 					<p role="status" className="px-1.5 text-xs leading-snug text-warning">
 						{translateDraft(steerRefusal ?? steerOutcomeNotice)}
@@ -4831,7 +4806,6 @@ export const ChatComposer = memo(function ChatComposer({
 															event.currentTarget.setPointerCapture(event.pointerId);
 															holdStartedHere.current = hold.press();
 															if (!holdStartedHere.current) return;
-															setDictationUndo(0);
 															editor.current?.focus();
 															void dictationUpgrade.requestStart(dictation.toggle);
 														}
@@ -4850,7 +4824,6 @@ export const ChatComposer = memo(function ChatComposer({
 													return;
 												}
 												hold.reset();
-												setDictationUndo(0);
 												editor.current?.focus();
 												if (dictating) dictation.toggle();
 												else void dictationUpgrade.requestStart(dictation.toggle);

@@ -125,10 +125,15 @@ func (c *ConversationsController) steer(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	var excerpts []ports.ChatExcerptReference
+	if len(req.Excerpts) > 0 {
+		excerpts = chatExcerptReferences(req.Excerpts)
+	}
 	result, err := c.Svc.Steer(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")),
 		ports.ChatUserMessage{
 			Text:              req.Text,
 			Content:           content,
+			Excerpts:          excerpts,
 			ClientMessageID:   req.ClientMessageID,
 			SenderSessionID:   req.SenderSessionID,
 			Origin:            domain.MessageOriginHuman,

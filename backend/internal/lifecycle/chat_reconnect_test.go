@@ -267,3 +267,37 @@ func TestInitialResumeSignalsPreserveUpdatedAt(t *testing.T) {
 		}
 	})
 }
+
+func TestUnlessExitedSignalNeverReplacesAChatStop(t *testing.T) {
+	for _, state := range []domain.ActivityState{domain.ActivityActive, domain.ActivityIdle} {
+		t.Run(string(state), func(t *testing.T) {
+			m, st, _ := newManager()
+			rec := working("stopped-chat")
+			rec.Mode = domain.SessionModeChat
+			rec.Metadata.ControllerGeneration = "generation"
+			rec.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: time.Unix(100, 0)}
+			st.sessions[rec.ID] = rec
+			if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+				Valid: true, State: state, Timestamp: time.Unix(200, 0), Event: "chat.turn.dispatched",
+				ControllerGeneration: "generation", UnlessExited: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.sessions[rec.ID].Activity.State; got != domain.ActivityExited {
+				t.Fatalf("activity = %s, want the stop kept", got)
+			}
+
+			rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Unix(100, 0)}
+			st.sessions[rec.ID] = rec
+			if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+				Valid: true, State: domain.ActivityActive, Timestamp: time.Unix(200, 0), Event: "chat.turn.dispatched",
+				ControllerGeneration: "generation", UnlessExited: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.sessions[rec.ID].Activity.State; got != domain.ActivityActive {
+				t.Fatalf("activity = %s, want a live chat to take the signal", got)
+			}
+		})
+	}
+}

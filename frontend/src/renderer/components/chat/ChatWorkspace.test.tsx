@@ -2876,6 +2876,19 @@ describe("ChatWorkspace timeline", () => {
 		expect(await screen.findByText("The session is gone.")).toBeInTheDocument();
 	});
 
+	it("steers a reply with its excerpt, and sends the excerpt with it when the turn ended first", async () => {
+		const snapshot = { ...chatFixtureEmpty, sessionId: "steer-reply-fallback", supportsSteerExcerpts: true, latestSequence: 1, turns: [{ id: "t", state: "running" as const, requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:00Z" }], items: [] };
+		writeChatExcerptReferences(snapshot.sessionId, [{ id: "bot-reply:assistant:1", conversationId: snapshot.conversationId, messageId: "source", revision: 1, role: "assistant", text: "use the cache" }]);
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "The turn ended.", code: "CHAT_NO_ACTIVE_TURN" });
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		render(<ChatWorkspace snapshot={snapshot} onSend={onSend} onSteer={onSteer} />);
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "not that one");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		expect(onSteer.mock.calls[0]?.[5]).toEqual([expect.objectContaining({ id: "bot-reply:assistant:1", text: "use the cache" })]);
+		expect(onSend.mock.calls[0]?.[3]).toEqual(onSteer.mock.calls[0]?.[5]);
+	});
+
 	it("sends a Cloud steer refused TURN_FINISHED as a message", async () => {
 		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" });
 		const onSend = vi.fn().mockResolvedValue(undefined);
@@ -7075,6 +7088,39 @@ describe("ChatWorkspace timeline", () => {
 
 		fireEvent.pointerLeave(scrollbar);
 		expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+	});
+
+	it("keeps the pressed minimap tick previewed when the press focuses the track", () => {
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		render(<ChatWorkspace snapshot={chatFixtureLongHistory(4)} />);
+		const log = screen.getByRole("log");
+		const scrollbar = screen.getByRole("scrollbar", { name: "Conversation scrollbar" });
+		stubGeometry(log, { scrollHeight: 2400, clientHeight: 600, scrollTop: 0 });
+		stubGeometry(scrollbar, { scrollHeight: 600, clientHeight: 600, scrollTop: 0 });
+		fireEvent.scroll(log);
+		const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+		const active = () => markers.findIndex((marker) =>
+			marker.querySelector(".chat-scroll-marker")?.classList.contains("chat-scroll-marker-active"));
+		const thirdTop = Number.parseFloat(markers[2]!.style.top);
+
+		// The browser focuses the track after the press: the tick under the pointer keeps the preview.
+		fireEvent.pointerMove(scrollbar, { clientY: thirdTop });
+		fireEvent.pointerDown(scrollbar, { pointerId: 1, button: 0, clientY: thirdTop });
+		fireEvent.focus(scrollbar);
+		expect(active()).toBe(2);
+		expect(screen.getByRole("tooltip")).toHaveTextContent("Move the approval fan-out behind the port (round 3)");
+		fireEvent.pointerUp(scrollbar, { pointerId: 1, clientY: thirdTop });
+		expect(active()).toBe(2);
+		expect(screen.getByRole("tooltip")).toHaveTextContent("(round 3)");
+
+		// Keyboard focus with no press previews the tick being read.
+		fireEvent.blur(scrollbar);
+		fireEvent.pointerLeave(scrollbar);
+		const current = markers.findIndex((marker) =>
+			marker.querySelector(".chat-scroll-marker")?.classList.contains("chat-scroll-marker-current"));
+		expect(current).toBeGreaterThanOrEqual(0);
+		fireEvent.focus(scrollbar);
+		expect(active()).toBe(current);
 	});
 
 	it("limits conversation minimap navigation to human prompts", () => {
