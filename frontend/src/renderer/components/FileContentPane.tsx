@@ -780,12 +780,19 @@ function artifactOriginOf(source: FilesSource): string | undefined {
 
 function CompleteFileView({ active = true, annotationReady = true, annotationRange, annotation, commitSha, detail: fileDetail, draftKeys, editing, markdownEditing = false, mediaKind, onContentReady, onEditChange, onRevealLineConsumed, revealLine, scope, sessionId, hostId, source, version }: { active?: boolean; annotationReady?: boolean; annotationRange?: FileAnnotationRange; annotation: FileAnnotationModel; commitSha?: string; detail: WorkspaceFileDetail; draftKeys?: readonly string[]; editing: boolean; markdownEditing?: boolean; mediaKind?: FileMediaKind; onContentReady?: () => void; onEditChange: (content: string) => void; onRevealLineConsumed?: (requestKey: number) => void; revealLine?: { line: number; requestKey: number }; scope: WorkspaceDiffScope; sessionId: string; hostId?: string; source: FilesSource; version: number | string }) {
 	const { t } = useTranslation();
-	// The editors own their text once open, so a kept draft is read as they open and not on each keystroke.
-	const kept = useMemo(() => {
-		const draft = editing ? artifactDraft(draftKeys) : undefined;
-		return draft && { content: draft.content, fileFingerprint: `draft:${crypto.randomUUID()}` };
-	}, [draftKeys, editing]);
-	const detail = kept ? { ...fileDetail, ...kept } : fileDetail;
+	// An open editor owns its text: a newer version of the file read behind it must not replace what is typed.
+	const openedKey = editing ? JSON.stringify([hostId, sessionId, fileDetail.path, draftKeys]) : "";
+	const opened = useRef<{ key: string; text?: Pick<WorkspaceFileDetail, "content" | "fileFingerprint"> }>({ key: "" });
+	if (opened.current.key !== openedKey) {
+		const kept = artifactDraft(draftKeys);
+		opened.current = {
+			key: openedKey,
+			text: !editing ? undefined : kept
+				? { content: kept.content, fileFingerprint: `draft:${crypto.randomUUID()}` }
+				: { content: fileDetail.content, fileFingerprint: fileDetail.fileFingerprint },
+		};
+	}
+	const detail = { ...fileDetail, ...opened.current.text };
 	const needsRevision = !mediaKind && source.kind !== "artifact" && source.kind !== "snapshot" && source.kind !== "memory" && source.kind !== "local" && (detail.deleted || detail.contentTruncated) && !detail.imageMediaType;
 	const revision = useQuery({
 		...sessionSourceFileRevisionQueryOptions({ commitSha, path: detail.path, scope, sessionId, hostId, side: detail.deleted ? "before" : "after", source, workspaceVersion: detail.workspaceVersion }),

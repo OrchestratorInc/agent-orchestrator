@@ -1173,6 +1173,15 @@ describe("an unsaved edit", () => {
 		expect(disk.get(url)).toBe("my draft");
 	});
 
+	it("keeps the open editor's text when the file is rewritten behind it", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderWithQuery(view("sess-1"), client);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		disk.set(rawUrl("sess-1", "notes.md"), "agent version");
+		await act(() => client.refetchQueries());
+		expect(await editor()).toHaveValue("original");
+	});
+
 	it("follows the file when it is renamed", async () => {
 		const first = renderWithQuery(view("sess-1"));
 		await type("my draft");
