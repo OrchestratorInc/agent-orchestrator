@@ -72,6 +72,8 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Delete("/api/v1/share-links/{shareId}", ok)
 	r.Post("/api/v1/sessions/{sessionId}/send", ok)
 	r.Post("/api/v1/sessions/{sessionId}/conversation/fresh-session", ok)
+	r.Patch("/api/v1/sessions/{sessionId}/parent", ok)
+	r.Post("/api/v1/sessions/{sessionId}/kill", ok)
 	r.Get("/api/v1/projects", ok)
 	r.Delete("/api/v1/projects/{id}", ok)
 	r.Get("/api/v1/settings", ok)
@@ -195,6 +197,10 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 		"limited: another's share links":         {gateCall{method: http.MethodGet, path: "/api/v1/sessions/web-1/share-links", token: manageAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
 		"manage forgets no share link":           {gateCall{method: http.MethodDelete, path: "/api/v1/share-links/s-1", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
 		"every session's share links":            {gateCall{method: http.MethodGet, path: "/api/v1/share-links", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
+		"limited: set a parent in its project":   {gateCall{method: http.MethodPatch, path: "/api/v1/sessions/api-1/parent", body: `{"parentSessionId":"api-2"}`, token: operateAPI}, 200, "", ""},
+		"limited: set a parent elsewhere":        {gateCall{method: http.MethodPatch, path: "/api/v1/sessions/web-1/parent", body: `{"parentSessionId":"api-1"}`, token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
+		"read sets no parent":                    {gateCall{method: http.MethodPatch, path: "/api/v1/sessions/api-1/parent", body: `{"parentSessionId":""}`, token: read}, 403, "GRANT_REFUSED", access.ReasonLevel},
+		"limited: archive with its children":     {gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/kill", body: `{"children":"archive"}`, token: operateAPI}, 200, "", ""},
 		"token that names a session":             {gateCall{method: http.MethodDelete, path: "/api/v1/projects/api", token: read, session: "api-1"}, 403, "GRANT_REFUSED", access.ReasonLevel},
 	} {
 		status, code, reason := f.do(tc.call)

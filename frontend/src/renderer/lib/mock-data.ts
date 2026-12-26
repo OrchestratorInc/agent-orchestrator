@@ -70,6 +70,7 @@ export const mockWorkspaces: WorkspaceSummary[] = [
 			{
 				id: "demo-working",
 				terminalHandleId: "demo-working/terminal_0",
+				parentSessionId: "demo-needs-input",
 				workspaceId: "ao-demo",
 				workspaceName: "ao-demo",
 				title: "Build screenshot-ready dashboard data",
