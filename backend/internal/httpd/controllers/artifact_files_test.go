@@ -732,3 +732,18 @@ func TestUpdateArtifactFileLeavesTheOriginalIntactWhenTheWriteFails(t *testing.T
 		t.Fatalf("notes.md = %q, want the original", got)
 	}
 }
+
+func TestArtifactFileServesJFIFAsJPEGCaseInsensitively(t *testing.T) {
+	jpegBytes := "\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+	srv, _ := artifactFileServer(t, map[string]string{"image.JFIF": jpegBytes})
+	res, body := getArtifactFile(t, srv, "image.JFIF", "")
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.StatusCode)
+	}
+	if got := res.Header.Get("Content-Type"); got != "image/jpeg" {
+		t.Fatalf("Content-Type = %q, want image/jpeg", got)
+	}
+	if body != jpegBytes {
+		t.Fatalf("body len = %d, want %d", len(body), len(jpegBytes))
+	}
+}

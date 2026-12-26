@@ -144,3 +144,29 @@ func TestGetWorkspaceFileBlobPreviewsImageWithTrailingSpace(t *testing.T) {
 		t.Fatalf("blob = %q (%s), want the spaced file as image/png", blob.Data, blob.MediaType)
 	}
 }
+
+func TestWorkspaceImageRecognizesJFIFCaseInsensitively(t *testing.T) {
+	jpegBytes := "\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+	repo := newWorkspaceRepo(t)
+	writeWorkspaceFile(t, repo, "image.JFIF", jpegBytes)
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	svc := &Service{store: st}
+
+	blob, err := svc.GetWorkspaceFileBlob(context.Background(), "ao-1", "image.JFIF", WorkspaceBlobAfter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(blob.Data) != jpegBytes || blob.MediaType != "image/jpeg" {
+		t.Fatalf("blob media type = %q (len=%d), want image/jpeg (len=%d)", blob.MediaType, len(blob.Data), len(jpegBytes))
+	}
+	if got := workspaceImageDetailMediaType("image.JFIF", true, false); got != "image/jpeg" {
+		t.Fatalf("workspaceImageDetailMediaType(binary) = %q, want image/jpeg", got)
+	}
+	if got := workspaceImageDetailMediaType("image.jfif", false, true); got != "image/jpeg" {
+		t.Fatalf("workspaceImageDetailMediaType(deleted) = %q, want image/jpeg", got)
+	}
+	if got := workspaceImageDetailMediaType("image.JFIF", false, false); got != "" {
+		t.Fatalf("workspaceImageDetailMediaType(text) = %q, want empty", got)
+	}
+}
