@@ -494,12 +494,13 @@ func TestSavedBuildsAreListedAndDeleted(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" && os.Getuid() != 0 {
 		app := filepath.Join(lab.svc.buildsDir(), id, "App.app")
+		mkfile(t, filepath.Join(app, "left"), strings.Repeat("x", 20_000))
 		if err := os.Chmod(app, 0o500); err != nil {
 			t.Fatal(err)
 		}
 		for range 2 {
-			if err := lab.svc.DeleteStorage(ctx, StorageBuild, id); errorCode(err) != codeStorageFailed || len(builds()) != 1 {
-				t.Fatalf("a delete that failed: %v, listed %+v", err, builds())
+			if err := lab.svc.DeleteStorage(ctx, StorageBuild, id); errorCode(err) != codeStorageFailed || len(builds()) != 1 || builds()[0].Bytes != dirSize(app) {
+				t.Fatalf("a delete that failed: %v, listed %+v, left %d", err, builds(), dirSize(app))
 			}
 		}
 		lab.wantNone("s2", printA)

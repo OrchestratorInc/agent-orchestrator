@@ -415,8 +415,9 @@ func (s *Service) takeBuild(key buildKey, abis []string) (found savedBuild, done
 	}, true
 }
 
-// savedBuildsLocked reads every complete saved build. A half deleted one has no
-// fingerprint, so no session finds it. Callers hold s.buildsMu.
+// savedBuildsLocked reads every complete saved build. A half deleted one has the
+// size of what is left and no fingerprint, so no session finds it. Callers hold
+// s.buildsMu.
 func (s *Service) savedBuildsLocked() []savedBuild {
 	entries, _ := os.ReadDir(s.buildsDir())
 	var builds []savedBuild
@@ -437,6 +438,7 @@ func (s *Service) savedBuildsLocked() []savedBuild {
 		build.dir = dir
 		if deleting {
 			build.Fingerprint = ""
+			build.Bytes = dirSize(filepath.Join(dir, build.File))
 		}
 		builds = append(builds, build)
 	}
