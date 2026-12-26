@@ -240,8 +240,8 @@ ao session answer <id> --decline [--request <request-id>]
 
 With only a session id, it prints what the session waits on and the answers it
 takes. A question that asks several things takes one answer for each, in the
-order shown. An approval needs `--request`. Only the user gives one, so from
-inside a session it is refused with exit 3.
+order shown. An approval needs `--request`. Only the user gives one, or fills in
+a `request_secret` card, so from inside a session both are refused with exit 3.
 
 ```bash
 ao session answer mer-3
