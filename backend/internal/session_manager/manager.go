@@ -1765,6 +1765,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			cfg.AgentConfigResolved = true
 		}
 	}
+	NoteSpawnLaunch(ctx, mode, false)
 	if refuser, refuses := spawnAgent.(ports.AgentStartRefuser); refuses && mode == domain.SessionModeTUI {
 		if err := refuser.RefuseTerminalStart(); err != nil {
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
@@ -1790,7 +1791,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		agentConfig = resolved
 	}
 	cfg.RequestedMode = mode
-	NoteSpawnLaunch(ctx, mode, false)
 
 	// Adapters whose model picker is an agent-owned mode list (e.g. Amp) keep
 	// their selectable values in AgentConfig.Mode. Normalize a copy for the

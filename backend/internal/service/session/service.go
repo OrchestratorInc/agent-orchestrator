@@ -268,6 +268,7 @@ type Service struct {
 	firstSession        firstSessionClaims
 	asyncSpawns         asyncSpawnAttempts
 	autoSpawns          autoSpawnBreaker
+	autoReviewDisabled  func(domain.SessionID)
 	delivery            *deliverytelemetry.Recorder
 	logger              *slog.Logger
 	backgroundContext   context.Context
@@ -539,6 +540,11 @@ type PRMovedNotifier func(ctx context.Context, from, to domain.SessionID, pr dom
 // by another session.
 func (s *Service) SetPRMovedNotifier(notify PRMovedNotifier) { s.prMoved = notify }
 
+// SetAutoReviewDisabledObserver wires the auto-review-disabled callback.
+func (s *Service) SetAutoReviewDisabledObserver(observe func(domain.SessionID)) {
+	s.autoReviewDisabled = observe
+}
+
 // SetChatProviderPreserver wires the live Chat lifetime observation after both
 // services have been constructed. It performs no provider or filesystem probes.
 func (s *Service) SetChatProviderPreserver(preserves func(domain.SessionID) bool) {
@@ -684,7 +690,7 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			return newestSession(existing), 0, 0, nil
 		}
 	}
-	return s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
+	return s.spawnUnlessAutoPaused(ctx, cfg, s.spawn)
 }
 
 // harnessDefaultedKey marks a start whose request named no harness, so its
@@ -793,7 +799,10 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 	start := s.monoNow()
 	// The manager records step timings and the launch it chose here; the
 	// outcome event reads them, from the background for an async Chat start.
-	ctx, _ = sessionmanager.WithSpawnTrace(ctx)
+	ctx, trace := sessionmanager.WithSpawnTrace(ctx)
+	if attempt := autoSpawnAttemptFrom(ctx); attempt != nil {
+		attempt.trace = trace
+	}
 	// The first-run chat's own agent never takes the install's first-session
 	// claim: the person's first session of their own keeps it.
 	exempt := !claimsFirstSession(cfg.RequestedOutput)
@@ -828,7 +837,12 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 		}
 		s.finishFirstSession(exempt, firstSession, false)
 		elapsed := answeredMs
-		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: cfg.Harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy, false)}, err, elapsed, elapsed)
+		harness, facts := cfg.Harness, s.spawnFactsFromRequest(ctx, createdBy, false)
+		if harness == "" && !trace.Facts().HarnessResolved {
+			harness = autoSpawnHarness(cfg, project)
+			facts.harnessDefaulted = facts.harnessDefaulted || harness != ""
+		}
+		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: facts}, err, elapsed, elapsed)
 		return domain.SessionRecord{}, 0, 0, err
 	}
 	s.recordCreatedBy(ctx, rec.ID, createdBy)
@@ -2078,6 +2092,9 @@ func (s *Service) SetAutoReview(ctx context.Context, id domain.SessionID, enable
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	if !enabled && s.autoReviewDisabled != nil {
+		s.autoReviewDisabled(id)
 	}
 	return s.Get(ctx, id)
 }

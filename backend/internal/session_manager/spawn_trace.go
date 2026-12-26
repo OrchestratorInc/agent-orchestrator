@@ -36,6 +36,7 @@ type SpawnTrace struct {
 	mode       domain.SessionMode
 	async      bool
 	harness    domain.AgentHarness
+	resolved   bool
 }
 
 type spawnTraceKey struct{}
@@ -92,16 +93,17 @@ func NoteSpawnLaunch(ctx context.Context, mode domain.SessionMode, async bool) {
 	trace.async = trace.async || async
 }
 
-// NoteSpawnHarness records the harness the spawn resolved, so a failure of a
-// start that named none (the project default) still says which agent failed.
+// NoteSpawnHarness records the harness the spawn resolved, even an empty one,
+// so a failure of a start that named none (the project default) still says
+// which agent failed.
 func NoteSpawnHarness(ctx context.Context, harness domain.AgentHarness) {
 	trace := spawnTraceFrom(ctx)
-	if trace == nil || harness == "" {
+	if trace == nil {
 		return
 	}
 	trace.mu.Lock()
 	defer trace.mu.Unlock()
-	trace.harness = harness
+	trace.harness, trace.resolved = harness, true
 }
 
 // customSpawnModel buckets all concrete model IDs, whether typed or discovered.
@@ -143,6 +145,8 @@ type SpawnTraceFacts struct {
 	Mode       domain.SessionMode
 	Async      bool
 	Harness    domain.AgentHarness
+	// HarnessResolved reports that the manager resolved Harness, even to "".
+	HarnessResolved bool
 }
 
 // Facts snapshots the trace. A nil trace reports nothing.
@@ -156,7 +160,7 @@ func (t *SpawnTrace) Facts() SpawnTraceFacts {
 	for step, ms := range t.steps {
 		steps[step+"_ms"] = ms
 	}
-	return SpawnTraceFacts{StepMs: steps, FailedStep: t.failedStep, Model: t.model, Mode: t.mode, Async: t.async, Harness: t.harness}
+	return SpawnTraceFacts{StepMs: steps, FailedStep: t.failedStep, Model: t.model, Mode: t.mode, Async: t.async, Harness: t.harness, HarnessResolved: t.resolved}
 }
 
 // SpawnTraceFrom returns the trace ctx carries, or nil.
