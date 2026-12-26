@@ -78,6 +78,36 @@ func TestResumeFindsMediaInThePreviousOpenCodeStore(t *testing.T) {
 			t.Fatalf("unexpected attachment %q: %v", id, err)
 		}
 	}
+	t.Run("transfer requires the original attachment", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX executable fixture")
+		}
+		dir := t.TempDir()
+		t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")
+		t.Setenv("CALLS", filepath.Join(dir, "calls"))
+		script := `#!/bin/sh
+if [ "$1" = --version ]; then echo 2.6.6; exit; fi
+echo "$2" >> "$CALLS"
+printf '%s' '{"info":{"id":"ses_other"},"messages":[]}'
+`
+		if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := New()
+		doc := []byte(`{"info":{"id":"ses_other"},"messages":[]}`)
+		if _, err := p.ImportConversation(t.Context(), doc, t.TempDir(), nil); err == nil || !strings.Contains(err.Error(), "missing an attachment") {
+			t.Fatalf("incomplete backup accepted: %v", err)
+		}
+		if content, err := os.ReadFile(filepath.Join(blobs, hashes["ses_other"])); err != nil || string(content) != "ses_other" {
+			t.Fatalf("attachment not restored for backup: %q, %v", content, err)
+		}
+		if _, err := p.ExportConversation(t.Context(), "ses_other", nil); err == nil || !strings.Contains(err.Error(), "missing an attachment") {
+			t.Fatalf("incomplete export accepted: %v", err)
+		}
+		if calls, err := os.ReadFile(os.Getenv("CALLS")); err != nil || string(calls) != "export\nexport\n" {
+			t.Fatalf("expected only exports, got %q, %v", calls, err)
+		}
+	})
 }
 
 // A moved conversation replaces the copy left here: OpenCode refuses to

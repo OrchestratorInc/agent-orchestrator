@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -32,11 +34,19 @@ func (p *Plugin) ExportConversation(ctx context.Context, id string, env map[stri
 	if err != nil {
 		return nil, err
 	}
-	home, err := sessionDataHome(ctx, binary, id, env)
+	home, err := prepareSessionStore(ctx, binary, id, env)
 	if err != nil {
 		return nil, err
 	}
-	out, err := runSessionCommand(ctx, binary, home, "", env, "session", "export", id, "--standalone")
+	return exportSession(ctx, binary, home, "", id, env)
+}
+
+func exportSession(ctx context.Context, binary, home, cwd, id string, env map[string]string) ([]byte, error) {
+	hashes, err := opencode.RestoreV2SessionMedia(ctx, home, id, env)
+	if err != nil {
+		return nil, errors.Errorf("opencode-v2: restore attachments for export: %w", err)
+	}
+	out, err := runSessionCommand(ctx, binary, home, cwd, env, "session", "export", id, "--standalone")
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +57,49 @@ func (p *Plugin) ExportConversation(ctx context.Context, id string, env map[stri
 	if got != id {
 		return nil, errors.Errorf("opencode-v2: export of %s returned session %s", id, got)
 	}
+	if err := verifySessionMedia(out, hashes); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// OpenCode can return the right session ID but substitute text for unavailable media.
+func verifySessionMedia(doc []byte, hashes []string) error {
+	if len(hashes) == 0 {
+		return nil
+	}
+	var exported struct {
+		Messages []struct {
+			Files   []struct{ Data []byte }
+			Content []struct {
+				State struct{ Content []struct{ URI string } }
+			}
+		}
+	}
+	if err := json.Unmarshal(doc, &exported); err != nil {
+		return errors.Errorf("opencode-v2: read exported attachments: %w", err)
+	}
+	found := make(map[string]bool)
+	for _, m := range exported.Messages {
+		for _, f := range m.Files {
+			found[fmt.Sprintf("%x", sha256.Sum256(f.Data))] = true
+		}
+		for _, part := range m.Content {
+			for _, item := range part.State.Content {
+				if _, b64, ok := strings.Cut(item.URI, ";base64,"); ok {
+					if data, err := base64.StdEncoding.DecodeString(b64); err == nil {
+						found[fmt.Sprintf("%x", sha256.Sum256(data))] = true
+					}
+				}
+			}
+		}
+	}
+	for _, hash := range hashes {
+		if !found[hash] {
+			return errors.New("opencode-v2: session export is missing an attachment")
+		}
+	}
+	return nil
 }
 
 var privateSnapshotEnv = map[string]string{"OPENCODE_CONFIG_PROJECT_DISABLE": "1", "OPENCODE_DATA_DIR": ""}
@@ -55,12 +107,20 @@ var privateSnapshotEnv = map[string]string{"OPENCODE_CONFIG_PROJECT_DISABLE": "1
 const sessionImportLock = ".opencode-session-import.lock"
 
 func sessionDataHome(ctx context.Context, binary, id string, env map[string]string) (string, error) {
-	home, err := DataHome(ctx)
+	home, err := prepareSessionStore(ctx, binary, id, env)
 	if err != nil || id == "" {
 		return home, err
 	}
-	if err := opencode.RestoreV2SessionMedia(ctx, home, id, env); err != nil {
+	if _, err := opencode.RestoreV2SessionMedia(ctx, home, id, env); err != nil {
 		slog.WarnContext(ctx, "opencode-v2: could not restore session attachments", "error", err)
+	}
+	return home, ctx.Err()
+}
+
+func prepareSessionStore(ctx context.Context, binary, id string, env map[string]string) (string, error) {
+	home, err := DataHome(ctx)
+	if err != nil || id == "" {
+		return home, err
 	}
 	database := launchEnv(env, "OPENCODE_DB")
 	if database == "" || database == opencode.V2DatabaseName || database == ":memory:" {
@@ -184,12 +244,13 @@ func (p *Plugin) ImportConversation(ctx context.Context, data []byte, cwd string
 		return "", err
 	}
 	defer func() { _ = lock.Release() }()
-	previous, err := p.run(ctx, cwd, env, "session", "export", id, "--standalone")
+	binary, err := p.ResolveBinary(ctx)
+	if err != nil {
+		return "", err
+	}
+	previous, err := exportSession(ctx, binary, home, cwd, id, env)
 	switch {
 	case err == nil:
-		if got, idErr := ExportedSessionID(previous); idErr != nil || got != id {
-			return "", errors.Errorf("opencode-v2: the conversation here could not be backed up, so it was not replaced: its export is not session %s", id)
-		}
 		if _, err := p.run(ctx, cwd, env, "session", "delete", id, "--standalone"); err != nil {
 			// The delete may have removed it before it failed.
 			return "", p.putBack(ctx, id, previous, cwd, env, err)
