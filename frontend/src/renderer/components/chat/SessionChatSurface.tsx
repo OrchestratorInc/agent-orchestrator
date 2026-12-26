@@ -87,6 +87,7 @@ import { useConnectorRestartStore, type ReadyConnector } from "../../stores/conn
 import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
 import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
 import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
+import { UsageLimitApproaching } from "./UsageLimitApproaching";
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
@@ -1261,10 +1262,20 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	useEffect(() => {
 		if (switchNoticeShown) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
 	}, [switchNoticeShown, switchError]);
+	const warnNearLimit = Boolean(currentHarness && agentSwitch && !displayedSwitch && !renderSnapshot?.turns.at(-1)?.usageLimit);
 	const composerNotice = useMemo(
 		() => (
 			<>
 				<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
+				{warnNearLimit && currentHarness ? (
+					<UsageLimitApproaching
+						harness={currentHarness}
+						model={liveModel}
+						account={accountSwitch.account}
+						hostId={hostId}
+						onPick={(harness) => choosePendingSwitch({ harness })}
+					/>
+				) : null}
 				<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />
 				{showPendingModelSwitchBar ? (
 					<PendingModelSwitchNotice
@@ -1321,6 +1332,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			clearSwitchError,
 			accountSwitch.error,
 			accountSwitch.clearError,
+			accountSwitch.account,
+			warnNearLimit,
+			liveModel,
+			choosePendingSwitch,
 			t,
 		],
 	);

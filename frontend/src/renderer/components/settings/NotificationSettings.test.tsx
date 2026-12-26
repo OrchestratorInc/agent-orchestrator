@@ -25,6 +25,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateCommitAttribution: () => idle,
 	useUpdateSkillSharing: () => idle,
 	useUpdateArchiveOnMerge: () => idle,
+	useUpdateLimitAgentFallback: () => idle,
 }));
 
 // Settings > Notifications (mentions and comment replies, kept by AO Cloud).

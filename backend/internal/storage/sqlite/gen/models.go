@@ -199,10 +199,12 @@ type AppSetting struct {
 	ClaudeInChrome                    string
 	ArchiveOnMerge                    bool
 	OrchestratorMode                  string
+	LimitAgentFallback                string
 	NotificationsRevamp               bool
 	OrchestratorNeedsYouNotifications bool
 	OrchestratorRoutineNotifications  bool
 	StandaloneDefault                 string
+	LimitAgentFallbackChangedAt       sql.NullTime
 }
 
 type Automation struct {

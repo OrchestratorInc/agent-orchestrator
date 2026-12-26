@@ -83,6 +83,55 @@ func (s *Service) unfinishedRequest(ctx context.Context, conversationID, turnID 
 	return request, nil
 }
 
+type switchHistory struct {
+	conversation domain.ConversationRecord
+	activities   []domain.ConversationActivity
+}
+
+func (s *Service) loadSwitchHistory(ctx context.Context, id domain.SessionID) (switchHistory, error) {
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil || s.reader == nil {
+		return switchHistory{conversation: conversation}, err
+	}
+	rows, err := s.reader.LoadConversationSnapshot(ctx, conversation.ID)
+	if err != nil {
+		return switchHistory{}, errors.Errorf("read the chat's agent switches: %w", err)
+	}
+	return switchHistory{conversation: conversation, activities: rows.Activities}, nil
+}
+
+type resumeHandoff struct {
+	marker providerSwitchActivityDetail
+	sent   bool
+	turn   domain.ConversationTurn
+}
+
+// resumeHandoff finds the newest switch that resumed turnID, whichever path made it, and the message it sent.
+func (s *Service) resumeHandoff(ctx context.Context, history switchHistory, turnID string) (resumeHandoff, error) {
+	for _, activity := range slices.Backward(history.activities) {
+		var marker providerSwitchActivityDetail
+		if json.Unmarshal(activity.Detail, &marker) != nil || marker.Event != "provider_switch" || marker.ResumeTurnID != turnID {
+			continue
+		}
+		handoff := resumeHandoff{marker: marker}
+		if marker.ResumeMessageID == "" {
+			return handoff, nil
+		}
+		message, found, err := s.store.ConversationMessageByClientID(ctx, history.conversation.ID, marker.ResumeMessageID)
+		if err != nil || !found {
+			return handoff, err
+		}
+		if handoff.turn, err = s.store.TurnByID(ctx, message.TurnID); err != nil {
+			return handoff, err
+		}
+		handoff.sent = true
+		return handoff, nil
+	}
+	return resumeHandoff{}, nil
+}
+
+var errSwitchCapabilityProbe = errors.New("agent capability check failed")
+
 // resumeSwitchMessage reconstructs the actual request independently of the
 // bounded handoff note. Use the saved delivery blocks and the target's probed
 // capabilities before switching, so unsupported attachments cannot be lost.
@@ -132,7 +181,7 @@ func (s *Service) resumeSwitchMessage(ctx context.Context, id domain.SessionID, 
 		}
 		caps, err = s.driverCapabilities(ctx, request.TargetHarness, driver)
 		if err != nil {
-			return refuse("cannot check whether the selected agent accepts the saved request", err)
+			return refuse("cannot check whether the selected agent accepts the saved request", errors.Join(errSwitchCapabilityProbe, err))
 		}
 		// A queued switch can move the chat again before Resume runs. Carry
 		// the selected destination with the message. Switching back is a

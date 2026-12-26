@@ -15,6 +15,7 @@ export interface UsageLimitNoticeProps {
 	error?: string;
 	/** Another way forward, said before the controls. Left out once a resume is scheduled: the user chose to wait. */
 	hint?: ReactNode;
+	resumeOn?: string;
 	className?: string;
 }
 
@@ -37,6 +38,7 @@ export function UsageLimitNotice({
 	disabled = false,
 	error,
 	hint,
+	resumeOn,
 	className,
 }: UsageLimitNoticeProps) {
 	const { t, i18n } = useTranslation();
@@ -46,7 +48,7 @@ export function UsageLimitNotice({
 	const ready = resetAt === undefined || now >= resetAt;
 	const actionError = error ?? usageLimit.resumeError;
 	const scheduled = usageLimit.autoResume;
-	const showResume = onResume && resetAt === undefined && !scheduled;
+	const showResume = onResume && (resumeOn !== undefined || resetAt === undefined) && !scheduled;
 	const showAutoResume = onAutoResumeChange && (scheduled || (resetAt !== undefined && !ready));
 	const resetTime = resetAt === undefined || ready ? null : new Intl.DateTimeFormat(i18n.language,
 		resetAt - now < 86_400_000 ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" }).format(resetAt);
@@ -86,7 +88,7 @@ export function UsageLimitNotice({
 					disabled={disabled}
 				>
 					<Play aria-hidden="true" className="size-icon-sm" />
-					{t("chat.usageLimit.resume")}
+					{resumeOn ? t("chat.usageLimit.resumeOn", { agent: resumeOn }) : t("chat.usageLimit.resume")}
 				</Button>
 			) : null}
 			{showAutoResume ? (

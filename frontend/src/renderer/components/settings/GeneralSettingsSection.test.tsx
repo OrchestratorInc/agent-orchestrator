@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 
-const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, skillSharingError, updateArchiveOnMergeMock } = vi.hoisted(() => ({
+const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, skillSharingError, updateArchiveOnMergeMock, updateFallbacksMock, readinessMock } = vi.hoisted(() => ({
+	updateFallbacksMock: vi.fn(),
+	readinessMock: vi.fn(),
 	updateSkillSharingMock: vi.fn(),
 	updateArchiveOnMergeMock: vi.fn(),
 	skillSharingError: { current: undefined as string | undefined },
@@ -24,6 +26,12 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateCommitAttribution: () => ({ update: updateCommitAttributionMock, saving: false, error: undefined }),
 	useUpdateCanvas: () => ({ update: vi.fn(), saving: false, error: undefined }),
 	useUpdateArchiveOnMerge: () => ({ update: updateArchiveOnMergeMock, saving: false, error: undefined }),
+	useUpdateLimitAgentFallback: () => ({ update: updateFallbacksMock, saving: false, error: undefined }),
+}));
+
+vi.mock("../../hooks/useAgentReadinessQuery", async (importOriginal) => ({
+	...await importOriginal<typeof import("../../hooks/useAgentReadinessQuery")>(),
+	useAgentReadinessQuery: () => ({ data: readinessMock() }),
 }));
 
 vi.mock("../../hooks/useEditorHandoff", () => ({
@@ -190,5 +198,70 @@ describe("Archive on merge switch", () => {
 		expect(toggle).toBeChecked();
 		await userEvent.click(toggle);
 		expect(updateArchiveOnMergeMock).toHaveBeenCalledWith(false);
+	});
+});
+
+describe("Switch agent at a usage limit", () => {
+	const agent = (id: string, installation = "installed", authentication = "authorized") =>
+		({ id, installation: { state: installation }, authentication: { state: authentication } });
+
+	beforeEach(() => {
+		updateFallbacksMock.mockReset();
+		readinessMock.mockReturnValue(undefined);
+	});
+
+	it("is hidden on a daemon that predates the setting", () => {
+		settingsMock.mockReturnValue(settings({ chatHarnesses: ["codex"] }));
+		renderSection();
+		expect(screen.queryByRole("button", { name: "Add agent" })).not.toBeInTheDocument();
+	});
+
+	it("adds an agent to the end of the list", async () => {
+		settingsMock.mockReturnValue(settings({ chatHarnesses: ["claude-code", "codex", "cursor"], limitAgentFallbacks: ["codex"] }));
+		renderSection();
+		await userEvent.click(screen.getByRole("button", { name: "Add agent" }));
+		expect(screen.queryByRole("menuitem", { name: "Codex" })).not.toBeInTheDocument();
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Cursor" }));
+		expect(updateFallbacksMock).toHaveBeenCalledWith(["codex", "cursor"]);
+	});
+
+	it("offers OpenCode once, and not again when a version of it is listed", async () => {
+		readinessMock.mockReturnValue({ agents: [agent("opencode"), agent("opencode-v2"), agent("codex")] });
+		const chatHarnesses = ["codex", "opencode-v2", "opencode"];
+		settingsMock.mockReturnValue(settings({ chatHarnesses, limitAgentFallbacks: [] }));
+		renderSection();
+		await userEvent.click(screen.getByRole("button", { name: "Add agent" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "OpenCode" }));
+		expect(updateFallbacksMock).toHaveBeenCalledWith(["opencode-v2"]);
+		cleanup();
+
+		settingsMock.mockReturnValue(settings({ chatHarnesses, limitAgentFallbacks: ["opencode"] }));
+		renderSection();
+		await userEvent.click(screen.getByRole("button", { name: "Add agent" }));
+		expect(await screen.findByRole("menuitem", { name: "Codex" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "OpenCode" })).not.toBeInTheDocument();
+	});
+
+	it("lists the agents in order and reorders and removes them", async () => {
+		settingsMock.mockReturnValue(settings({ chatHarnesses: ["claude-code", "codex"], limitAgentFallbacks: ["codex", "claude-code"] }));
+		renderSection();
+		const entries = screen.getAllByTestId("limit-agent-fallback-entry");
+		expect(entries.map((entry) => entry.textContent)).toEqual([expect.stringContaining("1. Codex"), expect.stringContaining("2. Claude Code")]);
+		expect(screen.getByRole("button", { name: "Move Codex up" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Move Claude Code down" })).toBeDisabled();
+
+		await userEvent.click(screen.getByRole("button", { name: "Move Codex down" }));
+		expect(updateFallbacksMock).toHaveBeenLastCalledWith(["claude-code", "codex"]);
+		await userEvent.click(screen.getByRole("button", { name: "Remove Codex" }));
+		expect(updateFallbacksMock).toHaveBeenLastCalledWith(["claude-code"]);
+	});
+
+	it("says which listed agents would be passed over", () => {
+		readinessMock.mockReturnValue({ agents: [agent("codex", "not_installed"), agent("claude-code", "installed", "unauthorized")] });
+		settingsMock.mockReturnValue(settings({ chatHarnesses: ["claude-code", "codex"], limitAgentFallbacks: ["codex", "claude-code"] }));
+		renderSection();
+		const [codex, claude] = screen.getAllByTestId("limit-agent-fallback-entry");
+		expect(codex).toHaveTextContent("Not installed, so it is passed over");
+		expect(claude).toHaveTextContent("Signed out, so it is passed over");
 	});
 });

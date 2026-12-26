@@ -19,6 +19,10 @@ import (
 
 const usageLimitTrigger = "AO_USAGE_LIMIT_TRIGGER"
 
+// usageLimitRefuseOn, followed by an agent id, keeps a trigger's refusal to
+// that agent: a request handed to another agent quotes the marker too.
+const usageLimitRefuseOn = "refuse-on="
+
 type usageLimitDelivery struct {
 	Harness  string    `json:"harness"`
 	Text     string    `json:"text"`
@@ -110,10 +114,16 @@ func serveUsageLimitProvider(harness string) error {
 				text += content.Text
 			}
 			triggered := strings.Contains(text, usageLimitTrigger)
+			refuses := true
+			for _, field := range strings.Fields(text) {
+				if agent, ok := strings.CutPrefix(field, usageLimitRefuseOn); ok {
+					refuses = agent == harness
+				}
+			}
 			refused := false
 			if triggered {
 				attempts[text]++
-				refused = attempts[text] == 1
+				refused = refuses && attempts[text] == 1
 				if refused {
 					delay := 2000
 					fields := strings.Fields(text)
@@ -265,9 +275,12 @@ type usageLimitTriggerResult struct {
 }
 
 func (f *usageLimitDaemonFixture) trigger(session string, delay int) (usageLimitTriggerResult, error) {
+	return f.triggerMarker(session, fmt.Sprintf("%s %d %d", usageLimitTrigger, delay, time.Now().UnixNano()))
+}
+
+func (f *usageLimitDaemonFixture) triggerMarker(session, marker string) (usageLimitTriggerResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	marker := fmt.Sprintf("%s %d %d", usageLimitTrigger, delay, time.Now().UnixNano())
 	result := usageLimitTriggerResult{SessionID: session}
 	var raw json.RawMessage
 	status, err := f.daemon.call("POST", "/sessions/"+session+"/conversation/messages", map[string]any{"text": marker, "clientMessageId": marker}, &raw)
@@ -393,6 +406,146 @@ func TestUsageLimitDaemonAutomaticallyResumesBothProviders(t *testing.T) {
 	}
 }
 
+// TestUsageLimitDaemonSwitchesToTheFallbackAgent runs the agent fallback on
+// the real daemon: Claude Code refuses for a usage limit, no other account has
+// room, and the handoff ticker moves the chat to Codex with the request.
+func TestUsageLimitDaemonSwitchesToTheFallbackAgent(t *testing.T) {
+	for name, agents := range map[string][]string{
+		"one agent": {"codex"},
+		// OpenCode is a Chat agent but is not set up on this daemon, so the
+		// fallback passes it over for the next agent on the list.
+		"first agent unavailable": {"opencode", "codex"},
+	} {
+		t.Run(name, func(t *testing.T) { runUsageLimitDaemonFallback(t, agents) })
+	}
+}
+
+func runUsageLimitDaemonFallback(t *testing.T, agents []string) {
+	f := newUsageLimitDaemonFixture(t)
+	var settings struct {
+		LimitAgentFallbacks []string `json:"limitAgentFallbacks"`
+	}
+	f.daemon.mustCall("PATCH", "/settings/limit-agent-fallback", http.StatusOK, map[string]any{"agents": agents}, &settings)
+	if strings.Join(settings.LimitAgentFallbacks, ",") != strings.Join(agents, ",") {
+		t.Fatalf("limit agent fallbacks = %q, want %q", settings.LimitAgentFallbacks, agents)
+	}
+	session := f.sessions["claude-code"]
+	marker := fmt.Sprintf("%s 600000 %d %sclaude-code", usageLimitTrigger, time.Now().UnixNano(), usageLimitRefuseOn)
+	triggered, err := f.triggerMarker(session, marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type sessionView struct {
+		Session struct {
+			Harness string `json:"harness"`
+		} `json:"session"`
+	}
+	var view sessionView
+	var after usageLimitDaemonSnapshot
+	switched := func() bool {
+		f.daemon.mustCall("GET", "/sessions/"+session, http.StatusOK, nil, &view)
+		f.daemon.mustCall("GET", "/sessions/"+session+"/conversation", http.StatusOK, nil, &after)
+		last := len(after.Turns) - 1
+		return view.Session.Harness == "codex" && last >= 2 && after.Turns[last].State == "completed" && after.Turns[last].ID != triggered.TurnID
+	}
+	deadline := time.Now().Add(60 * time.Second)
+	for !switched() && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !switched() {
+		t.Fatalf("chat did not move to the fallback agent: harness=%s turns=%+v\n%s", view.Session.Harness, after.Turns, f.daemon.tailLog())
+	}
+	for _, turn := range after.Turns {
+		if turn.ID == triggered.TurnID && (turn.State != "failed" || turn.UsageLimit == nil || turn.UsageLimit.AutoResume) {
+			t.Fatalf("limited turn after the fallback = %+v, want failed for a usage limit and no reset resume", turn)
+		}
+	}
+
+	data, err := os.ReadFile(f.callsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claude, codex []usageLimitDelivery
+	for _, line := range strings.Split(string(data), "\n") {
+		var delivery usageLimitDelivery
+		if json.Unmarshal([]byte(line), &delivery) != nil || !strings.Contains(delivery.Text, marker) {
+			continue
+		}
+		switch delivery.Harness {
+		case "claude-code":
+			claude = append(claude, delivery)
+		case "codex":
+			codex = append(codex, delivery)
+		}
+	}
+	if len(claude) != 1 {
+		t.Fatalf("Claude Code got the request %d times, want once (the refusal)", len(claude))
+	}
+	if len(codex) != 1 || !strings.Contains(codex[0].Text, "Full unfinished request:") {
+		t.Fatalf("Codex deliveries = %+v, want the unfinished request once", codex)
+	}
+	// Another ticker pass must not hand the request over again.
+	time.Sleep(2 * time.Second)
+	data, err = os.ReadFile(f.callsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "Full unfinished request:"); n != 1 {
+		t.Fatalf("unfinished request delivered %d times after another pass, want once", n)
+	}
+	t.Logf("fallbacks %q: Claude Code refused for a usage limit -> daemon handoff ticker -> Codex finished the request (%d turns)", agents, len(after.Turns))
+}
+
+// TestUsageLimitDaemonWithoutFallbackStaysOnTheAgent is the same refusal with
+// no fallback list: the chat stays on Claude Code, nothing is sent to Codex,
+// and the user decides from the usage-limit card.
+func TestUsageLimitDaemonWithoutFallbackStaysOnTheAgent(t *testing.T) {
+	f := newUsageLimitDaemonFixture(t)
+	session := f.sessions["claude-code"]
+	marker := fmt.Sprintf("%s 600000 %d %sclaude-code", usageLimitTrigger, time.Now().UnixNano(), usageLimitRefuseOn)
+	triggered, err := f.triggerMarker(session, marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after usageLimitDaemonSnapshot
+	limited := func() bool {
+		f.daemon.mustCall("GET", "/sessions/"+session+"/conversation", http.StatusOK, nil, &after)
+		for _, turn := range after.Turns {
+			if turn.ID == triggered.TurnID && turn.State == "failed" && turn.UsageLimit != nil {
+				return true
+			}
+		}
+		return false
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for !limited() && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !limited() {
+		t.Fatalf("the refusal was not recorded as a usage limit: %+v\n%s", after.Turns, f.daemon.tailLog())
+	}
+	// Give the handoff ticker several passes to do anything it would.
+	time.Sleep(4 * time.Second)
+	var view struct {
+		Session struct {
+			Harness string `json:"harness"`
+		} `json:"session"`
+	}
+	f.daemon.mustCall("GET", "/sessions/"+session, http.StatusOK, nil, &view)
+	if view.Session.Harness != "claude-code" {
+		t.Fatalf("session harness = %s, want it left on claude-code with no fallback list", view.Session.Harness)
+	}
+	data, err := os.ReadFile(f.callsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "Full unfinished request:") {
+		t.Fatal("the request was handed to another agent although no fallback list is set")
+	}
+	t.Logf("no fallback list: Claude Code refused for a usage limit and the chat stayed on it (%d turns)", len(after.Turns))
+}
+
 // TestUsageLimitDaemonBrowserFixture keeps the same real daemon available to
 // Playwright or a local preview for at most 30 minutes (run with -timeout=35m).
 // The coordinator only triggers provider refusals and reports delivery evidence;
@@ -447,12 +600,23 @@ func TestUsageLimitDaemonBrowserFixture(t *testing.T) {
 		if r.Method == http.MethodPost {
 			var request struct {
 				DelayMS int `json:"delayMs"`
+				// RefuseOn, when set, is the one agent that refuses, so a request
+				// the agent fallback hands to another agent runs there.
+				RefuseOn string `json:"refuseOn"`
 			}
 			if json.NewDecoder(r.Body).Decode(&request) != nil || request.DelayMS < 2000 || request.DelayMS > 60000 {
 				http.Error(w, "delayMs must be between 2000 and 60000", http.StatusBadRequest)
 				return
 			}
-			result, err := f.trigger(session, request.DelayMS)
+			if request.RefuseOn != "" && request.RefuseOn != "claude-code" && request.RefuseOn != "codex" {
+				http.Error(w, "refuseOn must be claude-code or codex", http.StatusBadRequest)
+				return
+			}
+			marker := fmt.Sprintf("%s %d %d", usageLimitTrigger, request.DelayMS, time.Now().UnixNano())
+			if request.RefuseOn != "" {
+				marker += " " + usageLimitRefuseOn + request.RefuseOn
+			}
+			result, err := f.triggerMarker(session, marker)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusConflict)
 				return

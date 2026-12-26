@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -56,8 +58,10 @@ type AppSettings struct {
 	ArchiveOnMerge bool
 	// StandaloneDefault is what a session without a project starts with when
 	// its spawn names no agent or model.
-	StandaloneDefault domain.StandaloneDefault
-	UpdatedAt         time.Time
+	StandaloneDefault       domain.StandaloneDefault
+	LimitAgentFallbacks     []domain.AgentHarness
+	LimitFallbacksChangedAt time.Time
+	UpdatedAt               time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -91,11 +95,13 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 			NeedsYou: row.OrchestratorNeedsYouNotifications,
 			Routines: row.OrchestratorRoutineNotifications,
 		},
-		SessionRetentionDays: int(row.SessionRetentionDays),
-		AccountHandoff:       row.AccountHandoff,
-		ArchiveOnMerge:       row.ArchiveOnMerge,
-		StandaloneDefault:    standalone,
-		UpdatedAt:            row.UpdatedAt,
+		SessionRetentionDays:    int(row.SessionRetentionDays),
+		AccountHandoff:          row.AccountHandoff,
+		ArchiveOnMerge:          row.ArchiveOnMerge,
+		StandaloneDefault:       standalone,
+		LimitAgentFallbacks:     decodeLimitAgentFallbacks(row.LimitAgentFallback),
+		LimitFallbacksChangedAt: row.LimitAgentFallbackChangedAt.Time,
+		UpdatedAt:               row.UpdatedAt,
 	}, nil
 }
 
@@ -290,6 +296,20 @@ func (s *Store) SetAccountHandoff(ctx context.Context, enabled bool, now time.Ti
 	return nil
 }
 
+// SetLimitAgentFallbacks stores the ordered fallback agents.
+func (s *Store) SetLimitAgentFallbacks(ctx context.Context, agents []domain.AgentHarness, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetLimitAgentFallback(ctx, gen.SetLimitAgentFallbackParams{
+		LimitAgentFallback:          encodeLimitAgentFallbacks(agents),
+		LimitAgentFallbackChangedAt: sql.NullTime{Time: now, Valid: true},
+		UpdatedAt:                   now,
+	}); err != nil {
+		return errors.Errorf("set limit agent fallback: %w", err)
+	}
+	return nil
+}
+
 // SetHarnessDefault updates one entry atomically so concurrent saves for other
 // harnesses cannot overwrite each other. Empty values remove the override.
 func (s *Store) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault, now time.Time) error {
@@ -318,4 +338,22 @@ func (s *Store) SetStandaloneDefault(ctx context.Context, value domain.Standalon
 		return errors.Errorf("set standalone default: %w", err)
 	}
 	return nil
+}
+
+func encodeLimitAgentFallbacks(agents []domain.AgentHarness) string {
+	ids := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		ids = append(ids, string(agent))
+	}
+	return strings.Join(ids, ",")
+}
+
+func decodeLimitAgentFallbacks(stored string) []domain.AgentHarness {
+	var agents []domain.AgentHarness
+	for _, id := range strings.Split(stored, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			agents = append(agents, domain.AgentHarness(id))
+		}
+	}
+	return agents
 }
