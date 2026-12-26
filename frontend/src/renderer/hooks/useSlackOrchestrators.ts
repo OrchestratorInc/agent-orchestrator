@@ -14,10 +14,10 @@ import { useRemoteWorkspaces, useWorkspaceQuery } from "./useWorkspaceQuery";
 /** The computer an orchestrator runs on, and whether it is linked to the signed-in account: true while that cannot be read, so the control plane decides. */
 export type SlackComputer = { label: string; here: boolean; linked: boolean };
 
-/** An orchestrator that can have a Slack bot. place is missing while this computer's id is unknown. */
+/** An orchestrator that can have a Slack bot. place is missing when this computer has no id yet. */
 export type SlackOrchestrator = { name: string; place?: CloudCpSlackBotPlace; computer?: SlackComputer };
 
-/** The person's own V2 orchestrators: Cloud ones of the organization, this computer's and their other machines'. */
+/** The person's own V2 orchestrators: Cloud ones of the organization, their other machines' and, once it says which computer it is, this one's. */
 export function useSlackOrchestrators(orgId: string) {
 	const { t } = useTranslation();
 	const accountId = useCloudSession().session?.user.id ?? "";
@@ -41,10 +41,11 @@ export function useSlackOrchestrators(orgId: string) {
 		};
 	};
 	const onCloud = (workspace: WorkspaceSummary) => workspace.cloudOrgId !== undefined;
+	const onUnknownComputer = (workspace: WorkspaceSummary) => !onCloud(workspace) && workspace.hostId === undefined && !thisComputer.data;
 	const offered = (workspace: WorkspaceSummary) => isProjectBotWorkspace(workspace) && (onCloud(workspace)
 		? workspace.cloudOrgId === orgId && workspace.cloudOrchestratorMode === "v2" && (workspace.cloudPrivateOrchestrator === true || (meUserId !== undefined && workspace.cloudCreatedByUserId === meUserId))
 		: mode === "v2");
-	const orchestrators = [...local.data ?? [], ...remote.data].filter(offered).map((workspace): SlackOrchestrator & { projectId: string; remoteHostId?: string } => {
+	const orchestrators = [...local.data ?? [], ...remote.data].filter((workspace) => offered(workspace) && !onUnknownComputer(workspace)).map((workspace): SlackOrchestrator & { projectId: string; remoteHostId?: string } => {
 		const name = workspace.identity?.name ?? workspace.name;
 		if (onCloud(workspace)) return { name, projectId: workspace.id, place: { projectId: workspace.id } };
 		const hostId = workspace.hostId ?? hereId;
@@ -59,9 +60,10 @@ export function useSlackOrchestrators(orgId: string) {
 	return {
 		orchestrators,
 		computer,
-		loading: local.isLoading || thisComputer.isLoading || accountHosts.isLoading,
+		loading: local.isLoading || thisComputer.isPending || accountHosts.isLoading,
 		/** A connected machine has not said yet which orchestrators it has. */
 		discovering: remote.pendingHostIds.length > 0,
-		error: local.error ?? thisComputer.error,
+		/** Orchestrators are missing because this computer could not be read. */
+		error: (local.data ? null : local.error) ?? (thisComputer.data ? null : thisComputer.error),
 	};
 }

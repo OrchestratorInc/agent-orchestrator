@@ -15,7 +15,7 @@ const computers = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../../hooks/useSlackOrchestrators", () => ({ useSlackOrchestrators: () => computers.value }));
 
 const cloud = vi.hoisted(() => ({
-	client: { getSlackConnection: vi.fn(), authorizeSlack: vi.fn(), connectSlack: vi.fn(), disconnectSlack: vi.fn(), listSlackBots: vi.fn(), createSlackBot: vi.fn(), updateSlackBot: vi.fn(), deleteSlackBot: vi.fn(), reinstallSlackBot: vi.fn(), listSlackBotChannels: vi.fn(), listOrgMembers: vi.fn() },
+	client: { me: vi.fn(), getSlackConnection: vi.fn(), authorizeSlack: vi.fn(), connectSlack: vi.fn(), disconnectSlack: vi.fn(), listSlackBots: vi.fn(), createSlackBot: vi.fn(), updateSlackBot: vi.fn(), deleteSlackBot: vi.fn(), reinstallSlackBot: vi.fn(), listSlackBotChannels: vi.fn(), listOrgMembers: vi.fn() },
 	ready: true,
 	loading: false,
 	baseUrl: "https://cp.test",
@@ -50,6 +50,7 @@ beforeEach(async () => {
 	showGlobalToast.mockReset();
 	useUiStore.setState({ showGlobalToast });
 	cloud.client.connectSlack.mockResolvedValue({ connection });
+	cloud.client.me.mockResolvedValue({ user: { id: "cp-1" } });
 });
 
 describe("SlackConnectHost", () => {
@@ -132,7 +133,7 @@ describe("SlackSection", () => {
 		const user = userEvent.setup();
 		cloud.client.getSlackConnection.mockResolvedValue({ connection });
 		cloud.client.listSlackBots.mockImplementation(async () => ({ bots }));
-		cloud.client.listOrgMembers.mockResolvedValue({ members: [{ userId: "user-1", displayName: "Me" }, { userId: "user-2", displayName: "Sam" }, { userId: "user-3", displayName: "Kit" }] });
+		cloud.client.listOrgMembers.mockResolvedValue({ members: [{ userId: "cp-1", displayName: "Me" }, { userId: "user-2", displayName: "Sam" }, { userId: "user-3", displayName: "Kit" }] });
 		cloud.client.listSlackBotChannels.mockRejectedValueOnce(new CloudCpError("Reinstall the bot to list its channels.", { status: 409, code: "SLACK_REINSTALL" })).mockResolvedValue({ channels: [{ id: "C1", name: "secret", private: true }] });
 		cloud.client.updateSlackBot.mockImplementation(async (_org, _place, rules) => ({ bot: (bots = [{ ...bots[0], ...rules }])[0] }));
 		cloud.client.reinstallSlackBot.mockImplementation(async () => ({ bot: bots[0] }));
@@ -154,6 +155,16 @@ describe("SlackSection", () => {
 		await waitFor(() => expect(channels).toBeEnabled());
 		await user.click(channels);
 		expect(await screen.findByRole("menuitemcheckbox", { name: "#secret (private)" })).not.toBeChecked();
+	});
+
+	it.each([[[]], [[aria]]])("says when this computer could not be read, with bots %j", async (bots) => {
+		computers.value = { loading: false, error: new Error("The daemon is not answering."), computer: () => undefined, orchestrators: [] };
+		cloud.client.getSlackConnection.mockResolvedValue({ connection });
+		cloud.client.listSlackBots.mockResolvedValue({ bots });
+		show(<SlackSettings />);
+		await screen.findByText("Acme");
+		await waitFor(() => expect(screen.queryAllByRole("button", { name: "Remove: Aria" })).toHaveLength(bots.length));
+		expect(screen.getByRole("alert")).toHaveTextContent("The daemon is not answering.");
 	});
 
 	it("lists orchestrators on computers, and still removes a bot whose computer was unlinked", async () => {
