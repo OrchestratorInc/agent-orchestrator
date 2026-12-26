@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
+import { useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
 import type { AgentReadinessSnapshot } from "./useAgentReadinessQuery";
 import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransition";
 
@@ -49,15 +50,15 @@ function unwrap<T>({ data, error }: { data?: T; error?: unknown }): T {
 	return data as T;
 }
 
-export async function fetchAgentAccounts(refresh = false, hostId?: HostId, cached = false) {
-	return unwrap(await client(hostId).GET("/api/v1/agents/accounts", { params: { query: refresh ? { refresh: true } : cached ? { cached: true } : {} } }))?.accounts ?? [];
+export async function fetchAgentAccounts(refresh = false, hostId?: HostId, cached = false, signal?: AbortSignal) {
+	return unwrap(await client(hostId).GET("/api/v1/agents/accounts", { signal, params: { query: refresh ? { refresh: true } : cached ? { cached: true } : {} } }))?.accounts ?? [];
 }
 
 /** Every account with its limits. The daemon reuses a reading for five minutes. */
 export function useAgentAccounts(enabled = true, hostId?: HostId) {
 	return useQuery({
 		queryKey: agentAccountsQueryKeyFor(hostId),
-		queryFn: () => fetchAgentAccounts(false, hostId, true),
+		queryFn: ({ signal }) => fetchAgentAccounts(false, hostId, true, signal),
 		refetchInterval: (query) => query.state.data?.some((account) => account.refreshing) ? 2_000 : 60_000,
 		refetchOnWindowFocus: true,
 		enabled,
@@ -193,9 +194,11 @@ export function useSessionAgentAccounts(sessionId: string | undefined, hostId?: 
 
 export function useAgentAccountActions(hostId?: HostId) {
 	const queryClient = useQueryClient();
-	const setAccounts = (accounts: AgentAccount[]) => queryClient.setQueryData(agentAccountsQueryKeyFor(hostId), accounts);
+	const key = agentAccountsQueryKeyFor(hostId);
+	const setAccounts = (accounts: AgentAccount[]) => queryClient.setQueryData(key, accounts);
+	const refresh = useAccountLimitsRefresh(key, (signal) => fetchAgentAccounts(true, hostId, false, signal));
 	return {
-		refresh: async () => setAccounts(await fetchAgentAccounts(true, hostId)),
+		refresh,
 		/** Adds an account. With a method the CLI signs in in the background and
 		 * the app follows its authOperationId; without one it runs in a terminal. */
 		startLogin: async (provider: ManagedAgentAccountProvider, request: AgentAccountLoginRequest = {}) =>

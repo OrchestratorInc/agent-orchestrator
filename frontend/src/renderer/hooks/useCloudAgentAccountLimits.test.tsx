@@ -2,10 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { agentAccountsQueryKey, useAgentAccountActions, useAgentAccounts } from "./useAgentAccounts";
 import { CloudCpError } from "../lib/cloud-cp";
 import { cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits } from "./useCloudAgentAccounts";
 
-const mocks = vi.hoisted(() => ({ listAgentAccountLimits: vi.fn(), userId: "user", baseUrl: "https://cloud.test", ready: true }));
+const mocks = vi.hoisted(() => ({ listAgentAccountLimits: vi.fn(), local: vi.fn(), userId: "user", baseUrl: "https://cloud.test", ready: true }));
+
+vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: mocks.local }) }));
 
 vi.mock("./useCloudCp", () => ({
 	useCloudCp: () => ({ client: { listAgentAccountLimits: mocks.listAgentAccountLimits }, ready: mocks.ready, baseUrl: mocks.baseUrl, userId: mocks.userId }),
@@ -23,14 +26,15 @@ const reading = {
 	observedAt: "2026-11-30T11:59:00Z",
 };
 
-describe("useCloudAgentAccountLimits", () => {
-	beforeEach(() => {
-		mocks.listAgentAccountLimits.mockReset();
-		mocks.userId = "user";
-		mocks.baseUrl = "https://cloud.test";
-		mocks.ready = true;
-	});
+beforeEach(() => {
+	mocks.listAgentAccountLimits.mockReset();
+	mocks.local.mockReset();
+	mocks.userId = "user";
+	mocks.baseUrl = "https://cloud.test";
+	mocks.ready = true;
+});
 
+describe("useCloudAgentAccountLimits", () => {
 	it("reads the accounts' limits", async () => {
 		mocks.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [reading] });
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -129,4 +133,155 @@ describe("useCloudAgentAccountLimits", () => {
 		await refreshing;
 		expect(client.getQueryData(key)).toBeUndefined();
 	});
+});
+
+describe("usage refresh scope", () => {
+	const local = { id: "local", provider: "codex" };
+	const cloudKey = cloudAgentAccountLimitsQueryKey("https://cloud.test", "user");
+
+	function setup(cloud: boolean) {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000 } } });
+		client.setQueryData(agentAccountsQueryKey, [local]);
+		client.setQueryData(cloudKey, [reading]);
+		const hook = renderHook((isCloud: boolean) => {
+			const accounts = useAgentAccounts(!isCloud);
+			const limits = useCloudAgentAccountLimits(isCloud);
+			const localActions = useAgentAccountActions();
+			const cloudActions = useCloudAgentAccountActions();
+			return {
+				refresh: isCloud ? cloudActions.refreshLimits : localActions.refresh,
+				data: isCloud ? limits.data : accounts.data,
+			};
+		}, { initialProps: cloud, wrapper: wrapper(client) });
+		return { ...hook, client };
+	}
+
+	for (const cloud of [false, true]) {
+		const name = cloud ? "Cloud" : "Local";
+		const key = cloud ? cloudKey : agentAccountsQueryKey;
+		const request = cloud ? mocks.listAgentAccountLimits : mocks.local;
+		const original = cloud ? [reading] : [local];
+		const empty = cloud ? { agentAccountLimits: [] } : { data: { accounts: [] } };
+		const previous = cloud ? { agentAccountLimits: [reading] } : { data: { accounts: [local] } };
+
+		it.each(["success", "failure"])(`keeps a late ${name} %s in its original scope`, async (outcome) => {
+			const { result, rerender, client } = setup(cloud);
+			const pending = Promise.withResolvers<unknown>();
+			request.mockReturnValueOnce(pending.promise);
+			const refresh = result.current.refresh();
+			rerender(!cloud);
+			const opposite = Promise.withResolvers<unknown>();
+			(cloud ? mocks.local : mocks.listAgentAccountLimits).mockReturnValueOnce(opposite.promise);
+			const active = result.current.refresh();
+			if (outcome === "success") {
+				pending.resolve(empty);
+				await refresh;
+			} else {
+				pending.reject(new Error("provider offline"));
+				await expect(refresh).rejects.toThrow("provider offline");
+			}
+			expect(result.current.data).toEqual(cloud ? [local] : [reading]);
+			expect(client.getQueryState(cloud ? agentAccountsQueryKey : cloudKey)?.isInvalidated).toBe(false);
+			opposite.resolve(cloud ? { data: { accounts: [] } } : { agentAccountLimits: [] });
+			await active;
+			await waitFor(() => expect(result.current.data).toEqual([]));
+			rerender(cloud);
+			expect(result.current.data).toEqual(outcome === "success" ? [] : original);
+			if (outcome === "failure") {
+				request.mockResolvedValueOnce(empty);
+				await result.current.refresh();
+				expect(client.getQueryData(key)).toEqual([]);
+			}
+		});
+
+		it.each(["write", "invalidate"])(`keeps newer ${name} account changes on a quick round trip (%s)`, async (change) => {
+			const { result, rerender, client } = setup(cloud);
+			const pending = Promise.withResolvers<unknown>();
+			request.mockReturnValueOnce(pending.promise).mockResolvedValue(empty);
+			const refresh = result.current.refresh();
+			rerender(!cloud);
+			if (change === "write") client.setQueryData(key, []);
+			else await client.invalidateQueries({ queryKey: key, exact: true });
+			rerender(cloud);
+			await waitFor(() => expect(result.current.data).toEqual([]));
+			pending.resolve(previous);
+			await refresh;
+			expect(client.getQueryData(key)).toEqual([]);
+		});
+
+		it(`shares a pending ${name} refresh on a quick round trip`, async () => {
+			const { result, rerender } = setup(cloud);
+			const pending = Promise.withResolvers<unknown>();
+			request.mockReturnValue(pending.promise);
+			const first = result.current.refresh();
+			rerender(!cloud);
+			rerender(cloud);
+			const second = result.current.refresh();
+			pending.resolve(empty);
+			await Promise.all([first, second]);
+			expect(request).toHaveBeenCalledTimes(1);
+			await waitFor(() => expect(result.current.data).toEqual([]));
+		});
+
+		it(`shares the ${name} read between views until its last caller leaves`, async () => {
+			const client = new QueryClient();
+			const mount = () => renderHook(() => {
+				const localActions = useAgentAccountActions();
+				const cloudActions = useCloudAgentAccountActions();
+				return cloud ? cloudActions.refreshLimits : localActions.refresh;
+			}, { wrapper: wrapper(client) });
+			const page = mount();
+			const settings = mount();
+			const pending = Promise.withResolvers<unknown>();
+			request.mockReturnValue(pending.promise);
+			const both = Promise.all([page.result.current(), settings.result.current()]);
+			const signal = request.mock.calls[0][1].signal;
+			page.unmount();
+			expect(signal.aborted).toBe(false);
+			pending.resolve(empty);
+			await both;
+			expect(request).toHaveBeenCalledTimes(1);
+			expect(client.getQueryData(key)).toEqual([]);
+		});
+
+		it.each(["before", "after"])(`keeps the ${name} refresh when a poll resolves %s it`, async (order) => {
+			const { result, client } = setup(cloud);
+			const older = Promise.withResolvers<unknown>();
+			const newer = Promise.withResolvers<unknown>();
+			request.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+			const poll = client.refetchQueries({ queryKey: key, exact: true });
+			const refresh = result.current.refresh();
+			if (order === "before") {
+				older.resolve(previous);
+				await poll;
+			}
+			newer.resolve(empty);
+			await refresh;
+			older.resolve(previous);
+			await poll;
+			expect(client.getQueryData(key)).toEqual([]);
+		});
+
+		it.each(["success", "failure"])(`discards stale ${name} %s after changing identity and returning`, async (outcome) => {
+			const client = new QueryClient();
+			const { result, rerender } = renderHook((id: string) => {
+				mocks.userId = id;
+				const localActions = useAgentAccountActions(id === "user" ? undefined : id);
+				const cloudActions = useCloudAgentAccountActions();
+				return cloud ? cloudActions.refreshLimits : localActions.refresh;
+			}, { initialProps: "user", wrapper: wrapper(client) });
+			const old = Promise.withResolvers<unknown>();
+			request.mockReturnValueOnce(old.promise).mockResolvedValueOnce(empty);
+			const stale = result.current();
+			const signal = request.mock.calls[0][1].signal;
+			rerender("other");
+			expect(signal.aborted).toBe(true);
+			rerender("user");
+			await result.current();
+			if (outcome === "success") old.resolve(previous);
+			else old.reject(new Error("late"));
+			await stale;
+			expect(client.getQueryData(key)).toEqual([]);
+		});
+	}
 });
