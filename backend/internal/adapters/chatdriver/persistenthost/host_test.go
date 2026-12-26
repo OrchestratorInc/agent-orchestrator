@@ -1521,10 +1521,23 @@ func TestSharedCodexIsolatesApprovalReplayAndThreadShutdown(t *testing.T) {
 	read(a, "requestApproval")
 	sendFrame(t, a, `{"id":700,"result":{"decision":"decline"}}`)
 	read(a, "approval/received")
-	if err := Shutdown(ctx, cfg.DataDir, "chat-a"); err != nil {
+	if err := a.Shutdown(ctx, cfg.DataDir, "chat-a"); err != nil {
 		t.Fatal(err)
 	}
 	pid := requestProviderPID(t, b, 4, "pid")
+	replacement := open("chat-a")
+	if err := a.Shutdown(ctx, cfg.DataDir, "chat-a"); err != nil {
+		t.Fatal(err)
+	}
+	if requestProviderPID(t, replacement, 1, "pid") != pid {
+		t.Fatal("late shutdown affected the replacement session")
+	}
+	if err := replacement.Shutdown(ctx, cfg.DataDir, "chat-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readDescriptor(cfg.DataDir, "chat-a"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("new pooled session was not released: %v", err)
+	}
 	cfg.Env = append(cfg.Env, "CODEX_HOME="+t.TempDir())
 	other := open("chat-c")
 	if pid == requestProviderPID(t, other, 1, "pid") {
