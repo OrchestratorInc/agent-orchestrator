@@ -116,8 +116,9 @@ export function SidebarFolderRow({ scope, folder, count, containsActive, dropOve
 	);
 }
 
-function FolderNameField({ initialName, onCancel, onSave }: {
+function FolderNameField({ initialName, onCancel, onSave, readOnly = false }: {
 	initialName: string;
+	readOnly?: boolean;
 	/** `byKeyboard` when Enter or Escape ended the edit, so focus should go back to the list; a blur keeps it where it went. */
 	onCancel: (byKeyboard: boolean) => void;
 	/** `byKeyboard` when Enter ended the edit, so focus should stay on the folder. */
@@ -135,6 +136,7 @@ function FolderNameField({ initialName, onCancel, onSave }: {
 				className="relative z-1 h-full min-w-0 flex-1 appearance-none border-0 bg-transparent! p-0 text-sm text-foreground outline-none ring-0 focus:outline-none focus:ring-0"
 				defaultValue={initialName}
 				maxLength={MAX_FOLDER_NAME_LENGTH}
+				readOnly={readOnly}
 				onBlur={(event) => {
 					const name = event.currentTarget.value.trim();
 					if (!name || endedBy.current === "Escape") onCancel(endedBy.current !== null);
@@ -158,7 +160,8 @@ export function FolderDraftRow({ scope, folders, projectRef, flat = false }: { s
 	const { t } = useTranslation();
 	const home = useContext(FolderHomeContext);
 	const queryClient = useQueryClient();
-	const saving = useRef(false);
+	const saving = useRef<unknown>(null);
+	const [savingDraft, setSavingDraft] = useState<unknown>(null);
 	const draft = useSidebarViewStore((state) => (state.folderDraft?.scopeKey === scope.key ? state.folderDraft : null));
 	const setFolderDraft = useSidebarViewStore((state) => state.setFolderDraft);
 	if (!draft) return null;
@@ -172,15 +175,18 @@ export function FolderDraftRow({ scope, folders, projectRef, flat = false }: { s
 		<li className={cn(!flat && "sidebar-tree-item")} data-sidebar-folder="draft" data-slot="sidebar-menu-sub-item">
 			<FolderNameField
 				initialName={name}
+				readOnly={savingDraft === draft}
 				onCancel={(byKeyboard) => {
 					close();
 					if (byKeyboard) focusHome(projectRef.current, home);
 				}}
 				onSave={(saved, byKeyboard) => {
-					if (saving.current) return;
-					saving.current = true;
+					if (saving.current === draft) return;
+					saving.current = draft;
+					setSavingDraft(draft);
 					void createFolder(queryClient, scope, saved, draft.sessionKeys).then((id) => {
-						saving.current = false;
+						if (saving.current === draft) saving.current = null;
+						setSavingDraft((current: unknown) => (current === draft ? null : current));
 						close();
 						if (id && byKeyboard) requestAnimationFrame(() => projectRef.current?.querySelector<HTMLElement>(`[data-sidebar-folder="${id}"] button`)?.focus());
 					});
