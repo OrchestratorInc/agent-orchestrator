@@ -4009,11 +4009,13 @@ describe("unavailable states", () => {
 				] }}
 			/>
 		);
-		const view = render(<ChatComposer onSend={vi.fn()} />);
+		const onDraftInput = vi.fn();
+		const view = render(<ChatComposer onSend={vi.fn()} onDraftInput={onDraftInput} />);
 		await typeInComposer(screen.getByLabelText("Message the agent"), "wait, do not ");
-		view.rerender(<ChatComposer onSend={vi.fn()} approval={approval} />);
+		view.rerender(<ChatComposer onSend={vi.fn()} onDraftInput={onDraftInput} approval={approval} />);
 		await userEvent.keyboard("delete itt{Backspace}{Enter}{Escape}");
 		expect(onDecide).not.toHaveBeenCalled();
+		expect(onDraftInput).toHaveBeenLastCalledWith("wait, do not delete it", 22);
 
 		act(() => screen.getByRole("button", { name: /Deny/ }).focus());
 		await userEvent.keyboard("{Escape}");

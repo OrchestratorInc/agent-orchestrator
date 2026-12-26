@@ -2617,8 +2617,11 @@ export const ChatComposer = memo(function ChatComposer({
 		composerInUse.current = false;
 	}, [approvalActive]);
 	function keepTyped(text: string) {
+		if (editorDisabled || typingLocked) return;
 		historyBrowse.current = null;
 		textRef.current = text;
+		draftCaretRef.current = text.length;
+		onDraftInput?.(text, text.length);
 		hasTextRef.current = text.trim().length > 0;
 		setHasText(hasTextRef.current);
 		onQueuedDraftChange?.(text);
