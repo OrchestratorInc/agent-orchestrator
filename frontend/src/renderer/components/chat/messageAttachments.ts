@@ -154,6 +154,13 @@ export function attachmentPreviewKind(path: string): AttachmentPreviewKind | und
 	return officeKind(path) ?? textDocumentKind(path) ?? (TEXT_PREVIEW_PATH.test(path) || SOURCE_PREVIEW_PATH.test(path) ? "text" : undefined);
 }
 
+const SECRET_FILE = /\.env$|(?:^|\/)(?:\.env\.[\w.-]+|(?:credentials|secrets?)\.\w+)$/i;
+
+/** Whether a tile may show how a text file begins. A file that usually holds secrets is read only when it is opened. */
+export function showsTextOnTile(path: string): boolean {
+	return !SECRET_FILE.test(path);
+}
+
 export function attachmentURL(apiBaseUrl: string, sessionId: string, path: string): string {
 	const route = `/api/v1/sessions/${encodeURIComponent(sessionId)}/preview/files/${path
 		.split("/")

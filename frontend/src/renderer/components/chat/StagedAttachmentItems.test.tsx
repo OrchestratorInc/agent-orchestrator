@@ -64,6 +64,31 @@ describe("StagedAttachmentItems with a just-sent local copy", () => {
 		expect(String(fetch.mock.calls[1]?.[0])).toBe(`${attachmentURL(API, "s1", NOTES)}?raw=true`);
 	});
 
+	it("reads nothing of a file that usually holds secrets until it is opened", async () => {
+		vi.stubGlobal("IntersectionObserver", class {
+			constructor(private readonly callback: IntersectionObserverCallback) {}
+			observe() {
+				this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+			}
+			disconnect() {}
+		});
+		const fetch = vi.fn(async () => new Response("KEY=made-up"));
+		vi.stubGlobal("fetch", fetch);
+		const names = [".env", ".env.local", "prod.env", "credentials.json", "secrets.yaml"];
+		const paths = names.map((name, index) => {
+			const path = `.ao/attachments/attachment-secret${index}.txt`;
+			rememberAttachmentName(path, name);
+			return path;
+		});
+
+		render(<StagedAttachmentItems paths={paths} sessionId="s1" apiBaseUrl={API} ariaLabel="Attachments" />);
+		for (const name of names) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+		expect(fetch).not.toHaveBeenCalled();
+
+		fireEvent.click(screen.getByRole("button", { name: ".env" }));
+		expect(await within(screen.getByRole("dialog", { name: ".env" })).findByText("KEY=made-up")).toBeInTheDocument();
+	});
+
 	it("reads only the start of a large local copy for its text preview", async () => {
 		vi.stubGlobal("IntersectionObserver", class {
 			constructor(private readonly callback: IntersectionObserverCallback) {}

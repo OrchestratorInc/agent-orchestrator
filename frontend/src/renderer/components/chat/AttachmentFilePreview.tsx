@@ -20,6 +20,7 @@ import {
 	ATTACHMENT_TILE_SOLID_FILL_CLASS,
 	attachmentTypeLabel,
 	formatAttachmentSize,
+	showsTextOnTile,
 	type AttachmentPreviewKind,
 	type TextDocumentKind,
 } from "./messageAttachments";
@@ -290,7 +291,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 	}, []);
 
 	useEffect(() => {
-		if (!near || kind !== "text" || !src) return;
+		if (!near || kind !== "text" || !showsTextOnTile(name) || !src) return;
 		const controller = new AbortController();
 		// A file just sent is read from its in-memory copy, which takes no query or range.
 		const local = src.startsWith("blob:");
@@ -307,7 +308,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 				if (!controller.signal.aborted) fail(src);
 			});
 		return () => controller.abort();
-	}, [near, kind, src, fail]);
+	}, [near, kind, name, src, fail]);
 
 	const onError = () => {
 		if (src) fail(src);

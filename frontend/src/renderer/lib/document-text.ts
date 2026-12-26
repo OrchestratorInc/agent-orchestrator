@@ -20,16 +20,35 @@ export class DocumentUnreadableError extends AoError {
 
 const unreadable = (reason: string) => new DocumentUnreadableError(reason);
 
-/** Collects plain text up to a length, joining runs of blank lines. */
+const SLICE_MS = 12;
+type Pace = () => Promise<void>;
+
+/** Gives the window a turn whenever a slice of work is used up, and throws once the reader has closed. */
+function paced(signal?: AbortSignal): Pace {
+	let end = performance.now() + SLICE_MS;
+	return async () => {
+		signal?.throwIfAborted();
+		if (performance.now() < end) return;
+		await new Promise((resolve) => setTimeout(resolve));
+		signal?.throwIfAborted();
+		end = performance.now() + SLICE_MS;
+	};
+}
+
+/** Collects plain text up to a number of UTF-8 bytes, joining runs of blank lines. */
 class TextSink {
-	private parts: string[] = [];
+	private readonly encoder = new TextEncoder();
+	private readonly kept: Uint8Array;
 	private length = 0;
+	private highSurrogate = "";
 	private newlines = 2;
 	more = false;
 	private inline = false;
 	private started = false;
 	private gap = false;
-	constructor(private readonly limit: number) {}
+	constructor(limit: number) {
+		this.kept = new Uint8Array(limit);
+	}
 	add(text: string) {
 		if (!text || this.more) return;
 		if (this.inline) {
@@ -48,18 +67,20 @@ class TextSink {
 	/** Keeps what `write` adds on one line, with single spaces between words. */
 	oneLine(write: () => void) {
 		const nested = this.inline;
-		if (!nested) this.started = false;
+		if (!nested || !this.gap) this.started = false;
 		this.inline = true;
 		write();
 		this.inline = nested;
 		this.gap = false;
 	}
-	private push(text: string) {
-		const room = this.limit - this.length;
-		if (text.length > room) this.more = true;
-		const kept = text.slice(0, room);
-		this.parts.push(kept);
-		this.length += kept.length;
+	private push(added: string) {
+		const joined = this.highSurrogate + added;
+		const split = /[\uD800-\uDBFF]$/.test(joined);
+		this.highSurrogate = split ? joined.slice(-1) : "";
+		const text = split ? joined.slice(0, -1) : joined;
+		const { read, written } = this.encoder.encodeInto(text, this.kept.subarray(this.length));
+		this.length += written;
+		if (read < text.length) this.more = true;
 	}
 	/** Ends the line, leaving at most `blank` empty lines after it. */
 	line(blank = 0) {
@@ -82,7 +103,7 @@ class TextSink {
 		return this.newlines > 0;
 	}
 	result(): DocumentText {
-		return { text: this.parts.join("").trimEnd(), more: this.more };
+		return { text: new TextDecoder().decode(this.kept.subarray(0, this.length)).trimEnd(), more: this.more };
 	}
 }
 
@@ -158,12 +179,13 @@ function writeOdt(node: Node, sink: TextSink) {
 
 const childrenNamed = (element: Element, name: string) => Array.from(element.children).filter((child) => child.localName === name);
 
-async function readOdt(bytes: Uint8Array, sink: TextSink) {
+async function readOdt(bytes: Uint8Array, sink: TextSink, pace: Pace) {
 	const read = await openArchive(bytes);
 	if (/<(?:[\w.-]+:)?encryption-data\b/.test((await read("META-INF/manifest.xml")) ?? "")) throw unreadable("Password protected");
 	const content = parseXml((await read("content.xml")) ?? "");
 	const body = content && byName(content, "body")[0];
 	if (!body) throw unreadable("No document text");
+	await pace();
 	writeOdt(body, sink);
 }
 
@@ -171,7 +193,8 @@ const HTML_SKIPPED = new Set(["script", "style", "head", "template", "noscript",
 const HTML_BLOCKS = new Set(["address", "article", "aside", "blockquote", "body", "dd", "div", "dl", "dt", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "table", "tr", "ul"]);
 const SPACED_BLOCKS = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "pre", "blockquote", "table"]);
 
-function writeHtml(node: Node, sink: TextSink, pre = false) {
+/** Stops at every element, so the caller can spread the work out. */
+function* writeHtml(node: Node, sink: TextSink, pre = false): Generator<undefined, void> {
 	for (const child of Array.from(node.childNodes)) {
 		if (sink.more) return;
 		if (child.nodeType === Node.TEXT_NODE || child.nodeType === Node.CDATA_SECTION_NODE) {
@@ -181,6 +204,7 @@ function writeHtml(node: Node, sink: TextSink, pre = false) {
 			continue;
 		}
 		if (!(child instanceof Element)) continue;
+		yield;
 		const name = child.localName.toLowerCase();
 		if (HTML_SKIPPED.has(name)) continue;
 		if (name === "br") {
@@ -191,7 +215,7 @@ function writeHtml(node: Node, sink: TextSink, pre = false) {
 		const blank = SPACED_BLOCKS.has(name) ? 1 : 0;
 		if (block) sink.line(blank);
 		if (name === "li") sink.add("• ");
-		writeHtml(child, sink, pre || name === "pre");
+		yield* writeHtml(child, sink, pre || name === "pre");
 		if (name === "td" || name === "th") sink.add("\t");
 		if (block) sink.line(blank);
 	}
@@ -207,7 +231,9 @@ function resolvePath(from: string, href: string): string | undefined {
 	}
 }
 
-async function readEpub(bytes: Uint8Array, sink: TextSink) {
+const HTML_STEPS = 256;
+
+async function readEpub(bytes: Uint8Array, sink: TextSink, pace: Pace) {
 	const read = await openArchive(bytes);
 	const container = parseXml((await read("META-INF/container.xml")) ?? "");
 	const packagePath = container && byName(container, "rootfile")[0]?.getAttribute("full-path");
@@ -226,6 +252,7 @@ async function readEpub(bytes: Uint8Array, sink: TextSink) {
 		const path = href ? resolvePath(packagePath, href) : undefined;
 		if (!path || seen.has(path)) continue;
 		seen.add(path);
+		await pace();
 		if (encrypted.has(path)) throw unreadable("Protected");
 		const source = await read(path);
 		if (source === undefined) continue;
@@ -234,7 +261,10 @@ async function readEpub(bytes: Uint8Array, sink: TextSink) {
 		if (!body) continue;
 		chapters += 1;
 		sink.line(1);
-		writeHtml(body, sink);
+		const walk = writeHtml(body, sink);
+		for (let step = 0; !walk.next().done; step += 1) {
+			if (step % HTML_STEPS === 0) await pace();
+		}
 	}
 	if (chapters === 0) throw unreadable("No chapters");
 }
@@ -255,9 +285,9 @@ function codePageDecoder(page: number): TextDecoder {
 	}
 }
 
-type RtfGroup = { skip: boolean; hidden: boolean; fonts: boolean; unicodeSkip: number; font: number };
+type RtfGroup = { skip: boolean; hidden: boolean; deleted: boolean; fonts: boolean; unicodeSkip: number; font: number };
 
-function readRtf(bytes: Uint8Array, sink: TextSink) {
+async function readRtf(bytes: Uint8Array, sink: TextSink, pace: Pace) {
 	const at = (index: number) => bytes[index] ?? 0;
 	const start = at(0) === 0xef && at(1) === 0xbb && at(2) === 0xbf ? 3 : 0;
 	if (String.fromCharCode(...bytes.subarray(start, start + 5)) !== "{\\rtf") throw unreadable("Not an RTF file");
@@ -266,11 +296,11 @@ function readRtf(bytes: Uint8Array, sink: TextSink) {
 	const fontPages = new Map<number, number>();
 	const decoders = new Map<number, TextDecoder>();
 	const stack: RtfGroup[] = [];
-	let group: RtfGroup = { skip: false, hidden: false, fonts: false, unicodeSkip: 1, font: -1 };
+	let group: RtfGroup = { skip: false, hidden: false, deleted: false, fonts: false, unicodeSkip: 1, font: -1 };
 	let page = 1252;
 	let pending: number[] = [];
 	let toSkip = 0;
-	const silent = () => group.skip || group.hidden;
+	const silent = () => group.skip || group.hidden || group.deleted;
 	let streaming: TextDecoder | undefined;
 	const flush = (stream = false) => {
 		if (pending.length === 0 && !streaming) return;
@@ -297,7 +327,12 @@ function readRtf(bytes: Uint8Array, sink: TextSink) {
 		if (!silent()) sink.add(value);
 	};
 	let index = start;
+	let paceAt = start;
 	while (index < bytes.length && !sink.more) {
+		if (index >= paceAt) {
+			await pace();
+			paceAt = index + RTF_CHUNK_BYTES;
+		}
 		const code = at(index);
 		if (code === 0x7b) {
 			flush();
@@ -368,13 +403,14 @@ function readRtf(bytes: Uint8Array, sink: TextSink) {
 			} else if (word === "plain") {
 				flush();
 				group.hidden = false;
+				group.deleted = false;
 				group.font = -1;
 			} else if (word === "fcharset") {
 				const fontPage = RTF_CHARSETS[value ?? 0];
 				if (group.fonts && fontPage) fontPages.set(group.font, fontPage);
 			} else if (word === "v" || word === "deleted") {
 				flush();
-				group.hidden = value !== 0;
+				group[word === "v" ? "hidden" : "deleted"] = value !== 0;
 			} else if (Object.hasOwn(RTF_SYMBOLS, word)) {
 				text(RTF_SYMBOLS[word]);
 			} else if (RTF_LINES.has(word)) {
@@ -391,17 +427,18 @@ export async function fetchDocumentText(url: string, kind: TextDocumentKind, lim
 	if (!response.ok) throw new AoError("ATTACHMENT_TEXT_READ_FAILED", `Read failed: ${response.status}`);
 	const { bytes, truncated } = await readBoundedResponseBytes(response, MAX_OFFICE_BYTES);
 	if (truncated) throw new OfficeTooLargeError();
-	return readDocumentText(bytes, kind, limit).catch((error: unknown) => {
+	return readDocumentText(bytes, kind, limit, signal).catch((error: unknown) => {
 		if (error instanceof OfficeTooLargeError || error instanceof OfficeChunkError) throw error;
 		throw new DocumentUnreadableError("The document could not be read", { cause: error });
 	});
 }
 
-/** The words of a document, without its formatting, up to `limit` characters. */
-export async function readDocumentText(bytes: Uint8Array, kind: TextDocumentKind, limit: number): Promise<DocumentText> {
+/** The words of a document, without its formatting, up to `limit` bytes of UTF-8. */
+export async function readDocumentText(bytes: Uint8Array, kind: TextDocumentKind, limit: number, signal?: AbortSignal): Promise<DocumentText> {
 	const sink = new TextSink(limit);
-	if (kind === "odt") await readOdt(bytes, sink);
-	else if (kind === "epub") await readEpub(bytes, sink);
-	else readRtf(bytes, sink);
+	const pace = paced(signal);
+	if (kind === "odt") await readOdt(bytes, sink, pace);
+	else if (kind === "epub") await readEpub(bytes, sink, pace);
+	else await readRtf(bytes, sink, pace);
 	return sink.result();
 }

@@ -38,8 +38,26 @@ describe("RTF", () => {
 
 	it("reads a long multi-byte paragraph whole, and stops at the limit", async () => {
 		const long = bytes(`{\\rtf1\\ansicpg932 x${"\x93\xfa".repeat(70_000)}}`);
-		expect(await readDocumentText(long, "rtf", LIMIT)).toEqual({ text: `x${"日".repeat(70_000)}`, more: false });
-		expect(await readDocumentText(long, "rtf", 10)).toEqual({ text: `x${"日".repeat(9)}`, more: true });
+		expect(await readDocumentText(long, "rtf", 3 * LIMIT)).toEqual({ text: `x${"日".repeat(70_000)}`, more: false });
+		expect(await readDocumentText(long, "rtf", 10)).toEqual({ text: `x${"日".repeat(3)}`, more: true });
+	});
+
+	it("keeps deleted text hidden whatever is said about hidden text, and hidden text whatever is said about deleted", async () => {
+		expect(await rtf(String.raw`{\rtf1 a{\deleted\v0 gone}{\v\deleted0 gone}{\v\deleted gone\v0 gone\deleted0 b}}`)).toBe("ab");
+	});
+
+	it("joins a surrogate pair written in halves, and never cuts one", async () => {
+		const smile = bytes(String.raw`{\rtf1 a\u-10179?\u-8704?}`);
+		expect(await readDocumentText(smile, "rtf", 5)).toEqual({ text: "a😀", more: false });
+		expect(await readDocumentText(smile, "rtf", 4)).toEqual({ text: "a", more: true });
+	});
+
+	it("lets other work run while it reads, and stops when the reader closes", async () => {
+		const long = bytes(`{\\rtf1 {\\pict ${"00".repeat(8_000_000)}}end}`);
+		const closed = new AbortController();
+		const reading = readDocumentText(long, "rtf", LIMIT, closed.signal);
+		setTimeout(() => closed.abort());
+		await expect(reading).rejects.toThrow("aborted");
 	});
 
 	it("refuses a file that is not RTF or ends early", async () => {
@@ -60,7 +78,7 @@ describe("ODT", () => {
 
 	it("reads notes and nested tables on one line, and says when a table is cut", async () => {
 		const row = (...cells: string[]) => `<table:table><table:table-row>${cells.map((cell) => `<table:table-cell>${cell}</table:table-cell>`).join("")}</table:table-row></table:table>`;
-		const note = "<text:note><text:note-citation>1</text:note-citation><text:note-body><text:p>see</text:p><text:p>here</text:p></text:note-body></text:note>";
+		const note = "<text:note><text:note-citation>1</text:note-citation><text:note-body><text:p> see</text:p><text:p>here</text:p></text:note-body></text:note>";
 		const file = await odt(`<text:p>a${note}b</text:p>${row(`<text:p>c${note}</text:p>`, row("<text:p>d</text:p>", "<text:p>e</text:p>"), `<text:p>f<text:s text:c="200"/>tail</text:p>`)}`);
 		expect(await readDocumentText(file, "odt", LIMIT)).toEqual({ text: "a [see here]b\nc [see here]\td e\tf tail", more: false });
 		expect(await readDocumentText(file, "odt", 36)).toEqual({ text: "a [see here]b\nc [see here]\td e\tf tai", more: true });

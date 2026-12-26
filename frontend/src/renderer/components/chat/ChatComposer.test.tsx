@@ -3562,6 +3562,18 @@ describe("attachments", () => {
 			expect(onSend).not.toHaveBeenCalled();
 		});
 
+		it("shows nothing of an .env file until it is opened", async () => {
+			const { field } = renderComposer({ draftSessionId: "reader-secret", holdAttachments: true });
+			const file = new File(["KEY=made-up"], ".env");
+			const slice = vi.spyOn(file, "slice");
+			fireEvent.paste(field, { clipboardData: clipboardData([file]) });
+			await screen.findByRole("button", { name: "Remove .env" });
+			expect(slice).not.toHaveBeenCalled();
+			expect(screen.queryByText("KEY=made-up")).not.toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "Open .env" }));
+			expect(await within(await screen.findByRole("dialog", { name: ".env" })).findByText("KEY=made-up")).toBeInTheDocument();
+		});
+
 		it.each(["{Enter}", " "])("opens the staged copy of a restored draft with the %j key", async (key) => {
 			writeChatAttachments("reader", [{ id: "a", name: "notes.txt", mimeType: "text/plain", bytes: 11, path: staged }]);
 			const { onSend } = renderComposer({ draftSessionId: "reader", onStageAttachments: vi.fn(), assetBaseUrl: "http://127.0.0.1:4000" });
