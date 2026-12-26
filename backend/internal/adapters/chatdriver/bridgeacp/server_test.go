@@ -85,6 +85,24 @@ func newTestAgent(t *testing.T, provider, stateDir string, updates *recordingUpd
 	return a
 }
 
+func TestLoadSessionKeepsLegacyStateDirectory(t *testing.T) {
+	stateDir := t.TempDir()
+	id := "92a74ac6-347b-44eb-bba5-3f41ebc1a8c6"
+	legacyDir := filepath.Join(stateDir, "sessions", id)
+	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state := `{"id":"` + id + `","cwd":"/workspace","nativeId":"native-session"}`
+	if err := os.WriteFile(filepath.Join(legacyDir, "session.json"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := newTestAgent(t, "perplexity", stateDir, &recordingUpdater{})
+	loaded, err := a.load(id)
+	if err != nil || loaded.ID != id || loaded.NativeID != "native-session" || loaded.Cwd != "/workspace" {
+		t.Fatalf("legacy state = %+v, err=%v", loaded, err)
+	}
+}
+
 func prompt(text string) []acpsdk.ContentBlock {
 	return []acpsdk.ContentBlock{acpsdk.TextBlock(text)}
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/bridgestate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -705,7 +706,11 @@ func (s *session) stop() {
 }
 
 func (a *agent) sessionDir(id string) string {
-	return filepath.Join(a.cfg.StateDir, "sessions", id)
+	dir, ok := bridgestate.SessionDir(a.cfg.StateDir, id)
+	if !ok {
+		return filepath.Join(a.cfg.StateDir, "sessions", "invalid")
+	}
+	return dir
 }
 
 func (a *agent) statePath(id string) string {
@@ -733,6 +738,9 @@ func (a *agent) load(id string) (sessionState, error) {
 		return sessionState{}, resourceNotFound(id)
 	}
 	data, err := os.ReadFile(a.statePath(id))
+	if os.IsNotExist(err) {
+		data, err = a.loadLegacyState(id)
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return sessionState{}, resourceNotFound(id)
@@ -747,6 +755,20 @@ func (a *agent) load(id string) (sessionState, error) {
 		return sessionState{}, resourceNotFound(id)
 	}
 	return state, nil
+}
+
+func (a *agent) loadLegacyState(id string) ([]byte, error) {
+	sessionsDir := filepath.Join(a.cfg.StateDir, "sessions")
+	entries, err := os.ReadDir(sessionsDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.Name() == id && entry.IsDir() {
+			return os.ReadFile(filepath.Join(sessionsDir, entry.Name(), "session.json"))
+		}
+	}
+	return nil, os.ErrNotExist
 }
 
 // promptText flattens an ACP prompt into the text a headless CLI accepts.

@@ -212,7 +212,11 @@ func TestPrepareTerminalHandoffCreatesChatResumeState(t *testing.T) {
 	if err != nil || !ok || id != firstID {
 		t.Fatalf("prepared Chat native identity = %q, %v, %v", id, ok, err)
 	}
-	data, err := os.ReadFile(filepath.Join(stateDir, "sessions", firstID, "session.json"))
+	sessionDir, ok := bridgestate.SessionDir(stateDir, firstID)
+	if !ok {
+		t.Fatal("native session ID was rejected")
+	}
+	data, err := os.ReadFile(filepath.Join(sessionDir, "session.json"))
 	var state struct {
 		Cwd string `json:"cwd"`
 	}
