@@ -14,9 +14,9 @@ import (
 // (conversation_messages_fts) by relevance (FTS5 bm25, with messages holding
 // the query as typed, phrase ?3, first) or, when a query is too common to rank
 // cheaply, newest first. It keeps the ones the transcript shows:
-// the SelectConversationMessages rule (active branch path; rolled-back,
-// promoted and cancelled turns hidden), and only the conversation currently
-// selected for a session/reviewer can produce a navigable hit. Snippets have
+// the SelectConversationMessages rule (active branch and visible turns),
+// and only the conversation currently selected for a session/reviewer
+// can produce a navigable hit. Snippets have
 // matches wrapped in \x02 and \x03. Visibility is checked before the candidate
 // limit; each match walks only its own conversation lineage. Hand-written:
 // sqlc cannot parse rowid or FTS5.
@@ -38,7 +38,9 @@ WITH hits AS MATERIALIZED (
             LIMIT 1
         )))
       AND (candidate.turn_id IS NULL OR candidate_turn.id IS NULL OR (
-          candidate_turn.rolled_back_at IS NULL AND candidate_turn.promoted_to_turn_id IS NULL AND candidate_turn.state <> 'cancelled'
+          candidate_turn.rolled_back_at IS NULL
+          AND (candidate_turn.promoted_to_turn_id IS NULL OR candidate_turn.batched_input = 1)
+          AND candidate_turn.state <> 'cancelled'
       ))
       AND EXISTS (
           WITH RECURSIVE candidate_path(branch_id, max_sequence) AS (
