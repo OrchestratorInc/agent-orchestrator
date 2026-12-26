@@ -449,18 +449,23 @@ function Timeline({
 	const reduceMotion = useReducedMotion();
 	const roomCovered = useSharedValue(0);
 	useEffect(() => roomLift.subscribe(() => { roomCovered.value = roomLift.covered(); }), [roomCovered, roomLift]);
+	// A modal showing or hiding on Android reports a closed keyboard, which scrolls the list to an old position: it is held once the keyboard is really closed.
+	const menuUp = useRef(false);
+	const heldForMenu = useSharedValue(false);
+	const holdForMenu = useCallback((up: boolean) => {
+		menuUp.current = up;
+		if (Platform.OS === "android") heldForMenu.value = up && !roomLift.keyboardOpen();
+	}, [heldForMenu, roomLift]);
 	useEffect(() => {
 		const shown = KeyboardEvents.addListener("keyboardWillShow", (event) => roomLift.setKeyboard(event.height));
-		const hidden = KeyboardEvents.addListener("keyboardDidHide", () => roomLift.setKeyboard(0));
+		const hidden = KeyboardEvents.addListener("keyboardDidHide", () => {
+			roomLift.setKeyboard(0);
+			if (menuUp.current) holdForMenu(true);
+		});
 		return () => { shown.remove(); hidden.remove(); };
-	}, [roomLift]);
+	}, [holdForMenu, roomLift]);
 	// The open keyboard's room, with the part of it a sent message's own room takes in.
 	const keyboardRoom = () => keyboardInset.current + roomLift.coveredBy(keyboardOffset ?? 0);
-	// A modal showing or hiding on Android reports a closed keyboard, which scrolls the list to the last position it told of.
-	const menuUp = useSharedValue(false);
-	const holdForMenu = useCallback((up: boolean) => {
-		if (Platform.OS === "android") menuUp.value = up && !roomLift.keyboardOpen();
-	}, [menuUp, roomLift]);
 	// keyboard-controller's chat scroll view moves the content with the keyboard
 	// on the UI thread; a list that shrank and chased its end from JS jittered.
 	// "always": "whenAtEnd" read a cached content size that could be stale.
@@ -474,7 +479,7 @@ function Timeline({
 			lift={roomLift}
 			keyboardMoving={keyboardMoving}
 			cardMoving={cardGlide?.moving}
-			held={menuUp}
+			held={heldForMenu}
 			onContentInsetChange={(insets) => {
 				scrollInset.current = insets.bottom;
 				keyboardInset.current = Math.max(0, insets.bottom - (composerGrowth ? composerGrowth.value : 0));
@@ -482,7 +487,7 @@ function Timeline({
 				if (roomLift.covering() && !keyboardMoving.value) requestAnimationFrame(() => latestFollowTail.current());
 			}}
 		/>
-	), [cardGlide, composerGrowth, followRef, keyboardMoving, keyboardOffset, menuUp, roomLift]);
+	), [cardGlide, composerGrowth, followRef, heldForMenu, keyboardMoving, keyboardOffset, roomLift]);
 	// On Android the conversation is held to the composer through the keyboard's
 	// stretch behind the navigation bar, where the composer has already come to
 	// rest (ChatComposer's `dockRise`). Lines typed raise it as scroll room (see
