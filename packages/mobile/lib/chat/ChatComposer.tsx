@@ -1,7 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ServerConfig } from "../config";
 import * as DocumentPicker from "expo-document-picker";
-import * as ImagePicker from "expo-image-picker";
 import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { switchOffersFast } from "../agentSwitch";
@@ -45,7 +44,9 @@ import { shownReferences, withoutReference, withReferenceLinks, type ComposerRef
 import { ComposerReferenceChips } from "./ComposerReferenceChips";
 import { mentionMenu, rankMentions, type MentionLevel } from "./mentionMenu";
 import { ComposerSuggestionPanel } from "./ComposerSuggestionPanel";
-import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
+import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { pickAttachmentPhotos } from "./pickPhotos";
+import { takeAttachmentPhoto } from "./takePhoto";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { ComposerStartingShimmer } from "./ComposerStartingShimmer";
@@ -838,18 +839,20 @@ function Composer({
 		setLocalError(undefined);
 		if (attachComposerImages(attachmentKey, assets, overflow)) haptics.tap();
 	});
-	const addImage = async () => {
+	const addImage = async (source: "library" | "camera") => {
 		// Captured now: the pick can outlive this composer, and the stored list may
 		// have changed while the picker was open.
 		const key = attachmentKey;
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		try {
-			const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 });
-			if (result.canceled) return;
-			attachComposerImages(key, result.assets);
+			const assets = source === "camera"
+				? await takeAttachmentPhoto({ base64: true })
+				: await pickAttachmentPhotos({ base64: true, selectionLimit: 4 });
+			if (!assets) return;
+			attachComposerImages(key, assets);
 		} catch (cause) {
-			const notice = userFacingError(cause, "Couldn't open your photo library.");
+			const notice = userFacingError(cause, source === "camera" ? "Couldn't open the camera." : "Couldn't open your photo library.");
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
 		}
 	};
@@ -1183,7 +1186,7 @@ function Composer({
 			});
 		}}
 	/> : null;
-	const attachMenu = <ChatAttachmentMenu disabled={locked || stopped || machineDown || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
+	const attachMenu = <ChatAttachmentMenu disabled={locked || stopped || machineDown || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onTakePhoto={() => void addImage("camera")} onChoosePhoto={() => void addImage("library")} onChooseFile={() => void addFile()} />;
 	// A denied mic still dictates from here: its tap opens Settings, where the
 	// microphone can be turned back on.
 	const canDictate = voice.state !== "unavailable";
@@ -1474,7 +1477,6 @@ function Composer({
 			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
 				{(starting || machineReconnecting || switchingAccount) && !stopped ? <ComposerStartingShimmer /> : null}
-				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
 					{quotes.map((quote) => { const reply = isReplyId(quote.source?.id); const source = sourceOfExcerpt(quote.source); return <View key={quote.id} style={[styles.quote, reply && styles.replyRow]}>
 						{reply
@@ -1561,7 +1563,6 @@ function Composer({
 				</View>
 				{/* The session's PR list floats over the pill, over the chips. */}
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
-				</ComposerMenuAnchor>
 			</View>}
 			{editor.overlay({ text, sendBlocked, canSendEmpty: (quotes.length > 0 && !onlyReplies) || attachments.length > 0 })}
 			{/* The effort slider and the permission picker open over the

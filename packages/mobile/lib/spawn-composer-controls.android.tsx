@@ -65,6 +65,7 @@ export function SpawnComposerControls({
 	settingsTemplate,
 	accounts,
 	focused,
+	onTakePhoto,
 	onChoosePhoto,
 	onChooseFile,
 	onPasteImages,
@@ -152,6 +153,7 @@ export function SpawnComposerControls({
 					pickers={pickerSwitches}
 					onLoadSkills={onLoadSkills}
 					placeholder={placeholder}
+					onTakePhoto={onTakePhoto}
 					onChoosePhoto={onChoosePhoto}
 					onChooseFile={onChooseFile}
 					onPasteImages={onPasteImages}

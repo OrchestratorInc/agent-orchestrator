@@ -79,6 +79,7 @@ const baseProps = (overrides: Partial<SpawnComposerProps> = {}): SpawnComposerPr
 	onChangePrompt: vi.fn(),
 	placeholder: "Ask Codex",
 	settings: "Settings",
+	onTakePhoto: vi.fn(),
 	onChoosePhoto: vi.fn(),
 	onChooseFile: vi.fn(),
 	voice: { state: "idle", partial: "", subscribeLevel: () => () => {}, onToggleLatched: vi.fn() },
@@ -111,6 +112,8 @@ describe("SpawnComposer", () => {
 		expect(attach.props).toMatchObject({ disabled: false, canAttachFile: true });
 		attach.props.onChoosePhoto();
 		expect(props.onChoosePhoto).toHaveBeenCalledOnce();
+		attach.props.onTakePhoto();
+		expect(props.onTakePhoto).toHaveBeenCalledOnce();
 	});
 
 	it("turns attaching off where the task's target can't take files", async () => {

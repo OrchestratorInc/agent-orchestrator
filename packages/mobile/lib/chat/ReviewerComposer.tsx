@@ -1,5 +1,4 @@
 import * as DocumentPicker from "expo-document-picker";
-import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, TextInput, View, type TextInputInstance } from "react-native";
 import Animated from "react-native-reanimated";
@@ -12,7 +11,9 @@ import { iconSize, stateOpacity, touchTarget } from "../tokens";
 import { DictationField } from "../voice/DictationField";
 import { MicKey } from "../voice/MicKey";
 import { useVoiceInput } from "../voice/useVoiceInput";
-import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
+import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { pickAttachmentPhotos } from "./pickPhotos";
+import { takeAttachmentPhoto } from "./takePhoto";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass } from "./composer-glass";
 import { useComposerDockRise } from "./composerDock";
@@ -72,15 +73,17 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 		setError("");
 		if (attachComposerImages(attachmentKey, assets, overflow)) haptics.tap();
 	});
-	const addPhoto = async () => {
+	const addPhoto = async (source: "library" | "camera") => {
 		// Captured now: the pick can outlive this composer (see ChatComposer).
 		const key = attachmentKey;
 		setError("");
 		dismissAttachmentNotice();
 		try {
-			const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 });
-			if (result.canceled) return;
-			attachComposerImages(key, result.assets);
+			const assets = source === "camera"
+				? await takeAttachmentPhoto({ base64: true })
+				: await pickAttachmentPhotos({ base64: true, selectionLimit: 4 });
+			if (!assets) return;
+			attachComposerImages(key, assets);
 		} catch (cause) {
 			const notice = cause instanceof Error ? cause.message : "Could not attach this photo.";
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
@@ -139,11 +142,10 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 		{error || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{error || attachmentNotice || voice.error}</Text> : null}
 		<View style={[styles.composer, stopped && inactive]}>
 			<ComposerGlass radius={COMPOSER_RADIUS} />
-			<ComposerMenuAnchor>
 			{/* What goes with the reply, inside the pill over the field, as in ChatComposer. */}
 			<ComposerAttachmentTray items={trayItems} onRemove={(id) => removeComposerAttachment(attachmentKey, id)} />
 			<View style={styles.composerRow}>
-				<ChatAttachmentMenu disabled={stopped || submitting || !attachmentsEnabled} canAttachFile onChoosePhoto={() => void addPhoto()} onChooseFile={() => void addFile()} />
+				<ChatAttachmentMenu disabled={stopped || submitting || !attachmentsEnabled} canAttachFile onTakePhoto={() => void addPhoto("camera")} onChoosePhoto={() => void addPhoto("library")} onChooseFile={() => void addFile()} />
 				{/* While the mic is open the dictation takes the field's place, as in ChatComposer. */}
 				{listening ? <DictationField state={voice.state} partial={voice.partial} subscribeLevel={voice.subscribeLevel} style={dictation} /> : null}
 				{/* Return on a hardware keyboard sends; Cmd/Ctrl have no steer to pick here.
@@ -175,7 +177,6 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 				    view's own fill, so a reused stop view left the send arrow blank. */}
 				{busy ? <Pressable key="stop" accessibilityRole="button" accessibilityLabel="Stop reviewer" android_ripple={stopFeedback.android_ripple} onPress={() => { haptics.tap(); void onInterrupt().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not stop the reviewer.")); }} style={({ pressed }) => [styles.stop, pressed && stopFeedback.pressed]}><AppSymbol name="stop" size={iconSize.xs} color={t.textPrimary} /></Pressable> : <Pressable key="send" accessibilityRole="button" accessibilityLabel="Send reply" accessibilityState={{ disabled: sendDisabled, busy: submitting }} disabled={sendDisabled} android_ripple={sendFeedback.android_ripple} onPress={() => send()} style={({ pressed }) => [styles.send, pressed && sendFeedback.pressed, sendDisabled && inactive]}>{submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.md} color={t.onAccent} />}</Pressable>}
 			</View>
-			</ComposerMenuAnchor>
 		</View>
 	</Animated.View>;
 }

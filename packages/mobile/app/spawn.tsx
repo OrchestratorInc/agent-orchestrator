@@ -3,12 +3,12 @@ import { useIsFocused, useLocalSearchParams, useNavigation, useRouter } from "ex
 import { usePreventRemove } from "expo-router/react-navigation";
 import { leaveThroughHold } from "../lib/navigationHold";
 import * as DocumentPicker from "expo-document-picker";
-import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
 import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { agentErrorCopy } from "../lib/agentError";
 import { AppSymbol } from "../lib/AppSymbol";
 import { defaultAgent, offeredAgentId, rankAgents } from "../lib/agentPicker";
@@ -26,6 +26,8 @@ import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from 
 import { holdNewTaskPage } from "../lib/shareLink";
 import { offerPushAfterTask } from "../lib/pushAfterTask";
 import { ComposerAttachmentTray } from "../lib/chat/ComposerAttachmentTray";
+import { pickAttachmentPhotos } from "../lib/chat/pickPhotos";
+import { takeAttachmentPhoto } from "../lib/chat/takePhoto";
 import type { ComposerImageAsset, PasteOverflow } from "../lib/chat/composerImages";
 import { SpawnComposerControls } from "../lib/spawn-composer-controls";
 import { SpawnSuggestionHost, type SpawnSuggestionOverlay } from "../lib/spawn-composer";
@@ -1083,19 +1085,17 @@ function SpawnPage() {
 	}, "Couldn't read that file.");
 	const pickPhotos = () => addAttachments(async () => {
 		const remaining = MAX_SPAWN_ATTACHMENTS - attachmentsRef.current.length;
-		if (remaining <= 0) throw new Error(`You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`);
+		if (remaining <= 0) throw new AoError("SPAWN_ATTACHMENTS_TOO_MANY", `You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`);
 		// "compatible" asks iOS for a JPEG rather than the library's HEIC
 		// original, which most agents can't open.
-		const result = await ImagePicker.launchImageLibraryAsync({
-			mediaTypes: ["images"],
-			quality: 0.82,
-			allowsMultipleSelection: true,
-			selectionLimit: remaining,
-			preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
-		});
-		if (result.canceled) return null;
-		return result.assets.map((asset, index) => photoPickerAttachment(asset, index, new File(asset.uri)));
+		const assets = await pickAttachmentPhotos({ base64: false, selectionLimit: remaining, compatible: true });
+		return assets?.map((asset, index) => photoPickerAttachment(asset, index, new File(asset.uri))) ?? null;
 	}, "Couldn't open your photo library.");
+	const takePhoto = () => addAttachments(async () => {
+		if (attachmentsRef.current.length >= MAX_SPAWN_ATTACHMENTS) throw new AoError("SPAWN_ATTACHMENTS_TOO_MANY", `You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`);
+		const assets = await takeAttachmentPhoto({ base64: false });
+		return assets?.map((asset, index) => photoPickerAttachment(asset, attachmentsRef.current.length + index, new File(asset.uri))) ?? null;
+	}, "Couldn't open the camera.");
 
 	// Pasting is a way to attach too, so it goes through the same gate as the
 	// menu. Native stops a paste at 8 images or 25 MB and says which.
@@ -1376,6 +1376,7 @@ function SpawnPage() {
 					accounts={pickerAccounts}
 					focused={pageFocused}
 					ultracode={ultracodeToggle}
+					onTakePhoto={edited(() => { void takePhoto(); })}
 					onChoosePhoto={edited(() => { void pickPhotos(); })}
 					onChooseFile={edited(() => { void pickFiles(); })}
 					onPasteImages={busy || !takesFiles ? null : edited(pasteImages)}
