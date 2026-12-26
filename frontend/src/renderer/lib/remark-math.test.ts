@@ -94,6 +94,7 @@ describe("remarkMath single-dollar rule", () => {
 		["$a\nb$", ["a\nb"]],
 		["$a$$b$", ["a", "b"]],
 		["$a$$$b$", ["a"]],
+		["$x$$$y$$", ["x", "y"]],
 		["a$$b$", []],
 		["$$E=mc^2$$", ["E=mc^2"]],
 		["\\(x^2\\) and \\[y\\]", ["x^2", "y"]],

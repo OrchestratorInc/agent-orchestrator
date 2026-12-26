@@ -116,8 +116,9 @@ export function dollarMath(): Extension {
 	const guarded = [extension.text?.[DOLLAR] ?? []].flat().map((construct): Construct => ({
 		...construct,
 		tokenize(effects, ok, nok) {
-			const after = this.previous === DOLLAR && this.events.at(-1)?.[1].type !== "characterEscape";
-			return after ? nok : construct.tokenize.call(this, effects, ok, nok);
+			if (!previousAllowsOpen.call(this, this.previous)) return nok;
+			const context = this.events.at(-1)?.[1].type === "mathText" ? Object.create(this, { previous: { value: null } }) : this;
+			return construct.tokenize.call(context, effects, ok, nok);
 		},
 	}));
 	extension.text = { ...extension.text, [DOLLAR]: [dollarMathText, ...guarded] };
