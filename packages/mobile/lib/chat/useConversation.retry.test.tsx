@@ -97,12 +97,39 @@ it("sends just the caption under a fresh id when the removed photo never arrived
 	expect(message.clientMessageId).not.toBe("removed");
 });
 
+it.each(["send", "retry"] as const)("allows only the first of Send and Retry while checking a failed photo (%s first)", async (first) => {
+	await mountWithFailedSend({ id: "race", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	let finish!: () => void;
+	const wait = new Promise<void>((resolve) => { finish = resolve; });
+	request.mockImplementationOnce(async () => {
+		await wait;
+		throw new ApiError(404, "missing", "CHAT_MESSAGE_NOT_RECEIVED");
+	});
+	const send = () => conversation.send("Look at this");
+	const retry = () => conversation.retrySend("race");
+	let result!: Promise<unknown>;
+	await act(async () => { result = first === "send" ? send() : retry(); });
+	expect(posts("/steer-or-send")).toHaveLength(1);
+	await act(async () => {
+		await expect(first === "send" ? retry() : send()).rejects.toThrow("Wait for the previous message");
+		finish();
+		await result;
+	});
+	expect(posts("/steer-or-send")).toHaveLength(1);
+	expect(posts("/messages")).toHaveLength(1);
+	expect(JSON.parse(String(posts("/messages")[0][2].body)).text).toBe(first === "send" ? "Look at this" : stagedText);
+});
+
 it("does not repeat a caption already received with the photo", async () => {
 	recovery = "sent";
 	await mountWithFailedSend({ id: "arrived", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
 	await act(async () => { expect(await conversation.send("Look at this")).toBe("arrived"); });
 	expect(posts("/messages")).toEqual([]);
 	expect(conversation.pendingSends).toEqual([]);
+	expect(request.mock.calls.some(([, path]) => path.includes("/qa-session/conversation?"))).toBe(true);
+	expect(JSON.parse(stored.get(key)!)).toMatchObject({ id: "arrived" });
+	await act(async () => { await conversation.acknowledgeSend("arrived"); });
+	expect(stored.has(key)).toBe(false);
 });
 
 it("keeps the original when delivery is uncertain and the composer no longer has the photo", async () => {
@@ -111,6 +138,9 @@ it("keeps the original when delivery is uncertain and the composer no longer has
 	await act(async () => { await expect(conversation.send("Look at this")).rejects.toThrow("Resolve the previous message"); });
 	expect(posts("/messages")).toEqual([]);
 	expect(conversation.pendingSends).toMatchObject([{ id: "uncertain", state: "failed" }]);
+	recovery = "CHAT_MESSAGE_NOT_RECEIVED";
+	await act(async () => { await conversation.retrySend("uncertain"); });
+	expect(posts("/messages")).toHaveLength(1);
 });
 
 it("sends a new image message from the composer once the failed one is known to be missing", async () => {
@@ -129,6 +159,7 @@ it("does not send the same message twice when the machine already has it", async
 	let id = "";
 	await act(async () => { id = await conversation.send("Look at this", images); });
 	expect(id).toBe("landed-1");
+	expect(request.mock.calls.some(([, path]) => path.includes("/qa-session/conversation?"))).toBe(true);
 	expect(posts("/attachments")).toEqual([]);
 	expect(posts("/messages")).toEqual([]);
 	expect(stored.has(key)).toBe(false);
