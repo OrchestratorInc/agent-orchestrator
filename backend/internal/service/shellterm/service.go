@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -116,6 +117,7 @@ type Service struct {
 
 	trackers   []TerminalTracker // set once at boot
 	foreground ShellForegroundReader
+	agents     AgentBinaryResolver // set once at boot
 }
 
 // TerminalTracker follows user shells as they open and close: the agent
@@ -439,20 +441,52 @@ func (s *Service) OpenShellTerminal(ctx context.Context, in OpenShellTerminalInp
 		}
 		title = nextShellTerminalTitle(openTerminals)
 	}
+	agentBinary, err := s.resolveAgentLaunch(ctx, in.Agent)
+	if err != nil {
+		return ShellTerminal{}, err
+	}
 	launch, err := s.prepareUserShell(in.SessionID, in.Shell, projectEnv)
 	if err != nil {
 		return ShellTerminal{}, err
 	}
 	defer launch.done()
 	argv, env, verifier := launch.argv, launch.env, launch.verifier
-	return s.openTerminal(ctx, openTerminalConfig{
+	cfg := openTerminalConfig{
 		argv: argv, env: env, projectEnv: projectEnv, projectID: projectID, sessionID: in.SessionID,
 		workingDir: workingDir, title: title, titleExplicit: titleExplicit,
 		previewVerifier: verifier,
 		startOnAttach:   in.StartOnAttach,
 		cols:            in.Cols,
 		rows:            in.Rows,
-	})
+	}
+	if agentBinary == "" {
+		return s.openTerminal(ctx, cfg)
+	}
+	readiness, delivery, err := s.prepareAgentStart(argv, env, agentLaunchCommand(agentBinary, argv))
+	if err != nil {
+		return ShellTerminal{}, err
+	}
+	if readiness.file == "" || !startsAgents(argv) {
+		readiness.cleanup()
+		delivery.cleanup()
+		shellName := shellDisplayName(argv[0])
+		if !startsAgents(argv) {
+			shellName = "WSL"
+		}
+		return ShellTerminal{}, apierr.Invalid("SHELL_TERMINAL_AGENT_LAUNCH_UNSUPPORTED",
+			fmt.Sprintf("Agents start only in %s, not %s. Open a terminal and run the agent yourself.", agentLaunchShells(), shellName), nil)
+	}
+	cfg.argv = readiness.argv
+	cfg.env = maps.Clone(env)
+	maps.Copy(cfg.env, readiness.env)
+	terminal, err := s.openTerminal(ctx, cfg)
+	if err != nil {
+		readiness.cleanup()
+		delivery.cleanup()
+		return ShellTerminal{}, err
+	}
+	go s.deliverAgentCommand(context.WithoutCancel(ctx), terminal.HandleID, readiness, delivery)
+	return terminal, nil
 }
 
 type userShellLaunch struct {
@@ -716,12 +750,9 @@ func (s *Service) openTerminal(ctx context.Context, cfg openTerminalConfig) (She
 		WorkspacePath: cfg.workingDir,
 		Argv:          cfg.argv,
 		Env:           cfg.env,
-		// A user shell's exit is final, just like a trusted command's exit.
-		// Durability across app launches is a separate persistence policy.
-		ExitOnCommandCompletion: true,
-		StartOnAttach:           cfg.startOnAttach,
-		InitialCols:             clampGridDimension(cfg.cols),
-		InitialRows:             clampGridDimension(cfg.rows),
+		StartOnAttach: cfg.startOnAttach,
+		InitialCols:   clampGridDimension(cfg.cols),
+		InitialRows:   clampGridDimension(cfg.rows),
 		// Only agent terminals are probed for their rendered screen.
 		LazyStyledOutput: true,
 		ReplayFile:       cfg.replayFile,
@@ -731,7 +762,8 @@ func (s *Service) openTerminal(ctx context.Context, cfg openTerminalConfig) (She
 		if cfg.cleanupWorkingDirOnError {
 			s.cleanupAuthWorkspace(cfg.workingDir, handleID)
 		}
-		return ShellTerminal{}, errors.Errorf("open shell terminal %s: runtime: %w", handleID, agentlaunch.RedactError(err, cfg.projectEnv))
+		err = agentlaunch.RedactError(err, cfg.projectEnv)
+		return ShellTerminal{}, apierr.InternalCause("RUNTIME_CREATE_FAILED", "The terminal could not start: "+err.Error(), err)
 	}
 
 	rec := ShellTerminalRecord{
@@ -1408,7 +1440,7 @@ func (s *Service) resolveProjectRootOrDataDir(ctx context.Context, projectID dom
 // The shellterm- prefix keeps shell handles trivially distinguishable from
 // session handles in logs, the DB, and the mux. The character set is
 // constrained to the shared session ID character set. Hex keeps generated
-// handles simple for ConPTY and tmux and avoids base64 path characters.
+// handles simple and avoids base64 path characters.
 func newShellTerminalHandleID() (string, error) {
 	buf := make([]byte, 8)
 	if _, err := rand.Read(buf); err != nil {

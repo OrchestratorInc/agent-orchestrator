@@ -2217,23 +2217,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/devices/availability": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Turn devices on or off for every client; the desktop app sends its Developer mode, and devices start off on every daemon boot */
-        put: operations["setDeviceAvailability"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/devices/setup": {
         parameters: {
             query?: never;
@@ -3020,6 +3003,40 @@ export interface paths {
         /** Replace a project's per-project config */
         put: operations["setProjectConfig"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days (V2) */
+        get: operations["listProjectFollowUps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/follow-ups/{followUpId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel one of a project's open orchestrator follow-ups for the user (V2) */
+        post: operations["cancelProjectFollowUp"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7629,6 +7646,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what simulators, emulators, session packages and saved app builds take on this computer's disk */
+        get: operations["getStorage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/storage/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete one simulator, emulator, saved app build, or session's installed packages and app builds */
+        post: operations["deleteStorageItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/github-auth": {
         parameters: {
             query?: never;
@@ -7688,7 +7739,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Check local machine readiness (git, tmux, agent harness, gh) */
+        /** Check local machine readiness (git, agent harness, gh) */
         get: operations["getSystemRequirements"];
         put?: never;
         post?: never;
@@ -8182,7 +8233,7 @@ export interface components {
             /** @enum {string} */
             problemKind?: "slow" | "rate_limited" | "unavailable" | "cli_missing" | "other_login" | "other_org";
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode";
             refreshing?: boolean;
             sameLoginAs?: string;
             signedIn: boolean;
@@ -8292,6 +8343,8 @@ export interface components {
              * @enum {string}
              */
             authStatus?: "authorized" | "unauthorized" | "unknown" | "configured";
+            /** @description The agent is compiled into Orchestrator, so there is no separate CLI to install. */
+            builtIn?: boolean;
             id: string;
             label: string;
             /**
@@ -8462,6 +8515,8 @@ export interface components {
         };
         AgentReadinessSnapshot: {
             authentication: components["schemas"]["AgentAuthenticationObservation"];
+            /** @description The agent is compiled into Orchestrator, so there is no separate CLI to install. */
+            builtIn?: boolean;
             canStopTurn?: boolean;
             /** @enum {string} */
             effectiveReadiness: "ready" | "not_ready" | "unknown";
@@ -10371,6 +10426,7 @@ export interface components {
             branch?: string;
             branchNaming?: boolean;
             branchState?: components["schemas"]["SessionBranchState"];
+            browserTemporary?: boolean;
             chatProviderPreserved: boolean;
             cloudOrigin?: components["schemas"]["DomainCloudOrigin"];
             /** Format: date-time */
@@ -10601,6 +10657,7 @@ export interface components {
             turnId?: string;
         };
         ConversationBotMentionRequest: {
+            host?: string;
             name?: string;
             projectId: string;
         };
@@ -10882,6 +10939,7 @@ export interface components {
             settledThrough?: number;
             supportsExcerpts?: boolean;
             supportsFileReferences?: boolean;
+            supportsSteerExcerpts?: boolean;
             threadState?: components["schemas"]["ConversationThreadStatePayload"];
             title?: string;
             turns: components["schemas"]["ConversationTurnResponse"][];
@@ -11138,11 +11196,23 @@ export interface components {
             args: string[];
             command: string;
         };
-        DeviceAvailabilityRequest: {
-            enabled: null | boolean;
+        DeviceBuild: {
+            /** @description Why an app that could have been saved was not. */
+            notShared?: string;
+            /** @description The app was one saved from an earlier install. */
+            reused: boolean;
+            /**
+             * Format: date-time
+             * @description When the reused app was saved.
+             */
+            savedAt?: null | string;
+            /** @description The app was saved for the project's other sessions. */
+            shared: boolean;
         };
-        DeviceAvailabilityResponse: {
-            enabled: boolean;
+        DeviceDevServer: {
+            /** @description Something listens on the port. */
+            answering: boolean;
+            port: number;
         };
         DeviceLease: {
             agentDevice: components["schemas"]["DeviceAgentControl"];
@@ -11170,7 +11240,7 @@ export interface components {
             reason?: string;
         };
         DeviceStatusResponse: {
-            /** @description Whether devices are available: the desktop app's Developer mode is on. While false, only status, a session's lease and releasing a device are served. */
+            /** @description Always true. Phone apps released before devices left Developer mode show them only when it is. */
             available: boolean;
             devices: components["schemas"]["DeviceSummary"][];
             /** @description Whether the user turned device support on. */
@@ -11426,6 +11496,8 @@ export interface components {
             closedAt?: null | string;
             /** Format: date-time */
             createdAt: string;
+            /** @description The orchestrator chat turn whose reply set it up. Empty when it was set outside a turn or before the daemon recorded it. */
+            createdTurnId?: string;
             /** Format: date-time */
             dueAt?: null | string;
             /** @enum {string} */
@@ -11433,6 +11505,8 @@ export interface components {
             /** @enum {string} */
             fireMode: "on_event" | "at_time" | "unless_event_by";
             firedReportId?: string;
+            /** @description The orchestrator chat turn its last firing was delivered into, so that reply can say what woke it. */
+            firedTurnId?: string;
             id: string;
             instruction: string;
             /** @enum {string} */
@@ -11598,7 +11672,7 @@ export interface components {
             path: string;
         };
         InstallJob: {
-            /** @description Human-readable install command, e.g. "brew install tmux", for display even before/without output. */
+            /** @description Human-readable install command, e.g. "brew install gh", for display even before/without output. */
             command?: string;
             /** @description Set on failure or when the target is unsupported on this machine: the exec error, the Unsupported reason, or a timeout message. */
             error?: string;
@@ -11608,7 +11682,7 @@ export interface components {
              * @description Set only when status is failed: why, from a closed list read from the error and output.
              * @enum {string}
              */
-            failureCause?: "timeout" | "not_found_after_install" | "verify_failed" | "node_missing" | "npm_missing" | "brew_missing" | "tool_missing" | "xcode_tools_missing" | "disk_full" | "permission_denied" | "network" | "locked" | "exit_nonzero" | "other";
+            failureCause?: "timeout" | "not_found_after_install" | "verify_failed" | "version_unreadable" | "version_unsupported" | "login_rejected" | "node_missing" | "npm_missing" | "brew_missing" | "tool_missing" | "xcode_tools_missing" | "disk_full" | "permission_denied" | "network" | "locked" | "exit_nonzero" | "other";
             /**
              * Format: date-time
              * @description Absent until the job finishes.
@@ -11633,7 +11707,7 @@ export interface components {
              * @description Fixed install target this job ran (or is running) for.
              * @enum {string}
              */
-            target: "tmux" | "gh" | "claude" | "claude-code" | "codex" | "cursor" | "opencode" | "opencode-v2" | "aider" | "copilot" | "grok" | "kimi" | "pi" | "amp" | "auggie" | "droid" | "crush" | "cline" | "goose" | "qwen" | "gemini" | "continue" | "devin" | "kiro" | "kilocode" | "vibe" | "muse" | "agy" | "autohand" | "kimchi" | "prime-agent" | "omp" | "fx" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau" | "perplexity" | "freebuff" | "strands" | "cloudflared" | "cua-driver";
+            target: "gh" | "claude" | "claude-code" | "codex" | "cursor" | "opencode" | "opencode-v2" | "aider" | "copilot" | "grok" | "kimi" | "pi" | "amp" | "auggie" | "droid" | "crush" | "cline" | "goose" | "qwen" | "gemini" | "continue" | "devin" | "kiro" | "kilocode" | "vibe" | "muse" | "agy" | "autohand" | "kimchi" | "prime-agent" | "omp" | "fx" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau" | "perplexity" | "freebuff" | "strands" | "cloudflared" | "cua-driver";
             /** Format: date-time */
             updatedAt?: null | string;
             /** @description While waiting_for_idle, the sessions the update still waits for and why. */
@@ -11657,13 +11731,19 @@ export interface components {
             retryInSeconds?: number;
         };
         InstallSessionDeviceRequest: {
-            /** @description Absolute path to a .app bundle (iOS) or .apk (Android). */
-            path: string;
+            /** @description Expo fingerprint of the app's native code for the device's platform. Required without a path. */
+            fingerprint?: string;
+            /** @description Absolute path to a .app bundle (iOS) or .apk (Android). Without it, the build saved for this fingerprint is installed. */
+            path?: string;
             /**
              * @description Which of the session's devices; required when it holds one of each.
              * @enum {string}
              */
             platform?: "ios" | "android";
+            /** @description Do not save this build for the project's other sessions. */
+            private?: boolean;
+            /** @description Xcode build version that makes the session's iOS apps, such as 27C47. */
+            toolchain?: string;
         };
         KillReviewResponse: {
             reviewerHandleId: string;
@@ -11681,6 +11761,8 @@ export interface components {
         LaunchSessionDeviceRequest: {
             /** @description Bundle identifier (iOS) or package name (Android). */
             appId: string;
+            /** @description Port of the app's dev server on this machine, for a debug app. */
+            devServerPort?: number;
             /**
              * @description Which of the session's devices; required when it holds one of each.
              * @enum {string}
@@ -12167,6 +12249,8 @@ export interface components {
             platform?: "ios" | "android";
         };
         OpenShellTerminalRequest: {
+            /** @description Coding agent (harness id, such as claude-code or codex) to start in the new shell once it reaches its first prompt. Quitting the agent leaves the shell open. Needs bash, zsh, sh or fish (on Windows: PowerShell, Command Prompt, bash or sh). Chat-only agents are refused. */
+            agent?: string;
             /** @description Initial terminal columns. With rows, the shell starts immediately at this grid instead of waiting for the client to attach (startOnAttach is then ignored). */
             cols?: number;
             /** @description Project whose root the shell starts in. Omitted opens the shell in the daemon data dir. */
@@ -12200,6 +12284,7 @@ export interface components {
             nameSet: boolean;
             objective?: string;
             objectiveRules?: string;
+            objectiveTemplate?: string;
             orchestratorId?: string;
             prWatch?: boolean;
             prWatchLimit?: number;
@@ -12235,6 +12320,7 @@ export interface components {
             resumedAt?: string;
             runAs?: string;
             schedule: string;
+            timezone?: string;
         };
         PRAttachmentAccessResponse: {
             allowed: boolean;
@@ -12586,6 +12672,12 @@ export interface components {
         PushDeviceEnvelope: {
             device: components["schemas"]["PushDeviceResponse"];
         };
+        PushDeviceNotifications: {
+            /** @description False when the phone has muted this machine: none of its notifications are pushed. */
+            enabled: boolean;
+            /** @description Notification kinds the phone does not want pushed, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters. */
+            mutedKinds?: string[];
+        };
         PushDeviceResponse: {
             /** Format: date-time */
             createdAt: string;
@@ -12663,6 +12755,8 @@ export interface components {
             hostName?: string;
             /** @description Stable per-install device id, keying the registry so a rotated push token updates the same row. Optional: older app builds omit it and the daemon synthesizes one. */
             installId?: string;
+            /** @description Which of this daemon's notifications the phone wants pushed, from the phone's own settings. Omitted: the choice the phone last sent stands (every notification for a phone that never sent one). The choice is kept with the installId: a registration without one is matched only by its token, so after the token rotates it starts again from every notification. */
+            notifications?: components["schemas"]["PushDeviceNotifications"];
             /** @description This phone is paired with no other host, so its push notifications leave the host's name out. */
             onlyHost?: boolean;
             /**
@@ -13140,6 +13234,7 @@ export interface components {
             autoReviewEnabled: boolean;
             branchNaming?: boolean;
             branchState?: components["schemas"]["SessionBranchState"];
+            browserTemporary?: boolean;
             chatProviderPreserved: boolean;
             cloudOrigin?: components["schemas"]["DomainCloudOrigin"];
             /** Format: date-time */
@@ -13206,6 +13301,7 @@ export interface components {
             agy?: string;
             claude?: string;
             codex?: string;
+            opencode?: string;
         };
         SessionArchiveSummary: {
             byProject: {
@@ -13265,6 +13361,10 @@ export interface components {
             transport?: "http" | "stdio";
         };
         SessionDeviceResponse: {
+            /** @description The build an install used. Set when installing. */
+            build?: components["schemas"]["DeviceBuild"];
+            /** @description The dev server a launch pointed the app at. Set when launching with devServerPort. */
+            devServer?: components["schemas"]["DeviceDevServer"];
             /** @description The lease asked for: of the platform named, the session's only one, or the most recently opened of two. */
             lease: null | components["schemas"]["DeviceLease"];
             /** @description Every device the session holds (at most one per platform), oldest first. Set when reading the session's device. */
@@ -13669,6 +13769,7 @@ export interface components {
             archive?: components["schemas"]["DomainSessionTransferArchive"];
             artifacts?: components["schemas"]["ArtifactTotals"];
             branch: string;
+            browserTemporary?: boolean;
             bundle?: boolean;
             currentRepoKey?: string;
             displayName?: string;
@@ -13829,6 +13930,7 @@ export interface components {
             name?: null | string;
             objective?: null | string;
             objectiveRules?: null | string;
+            objectiveTemplate?: null | string;
             prWatch?: null | boolean;
             prWatchLimit?: null | number;
             setUp?: null | boolean;
@@ -14238,6 +14340,7 @@ export interface components {
             awaitResult?: boolean;
             baseBranch?: string;
             branch?: string;
+            browserTemporary?: boolean;
             clientRequestId?: string;
             displayName?: string;
             displayNameExplicit?: boolean;
@@ -14286,7 +14389,7 @@ export interface components {
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             name?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode";
             secret?: string;
         };
         StartAgentAccountLoginResponse: {
@@ -14294,7 +14397,7 @@ export interface components {
             authOperationId?: string;
             operationId?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode";
             shellTerminal?: components["schemas"]["CodexAccountLoginTerminalResponse"];
         };
         StartAgentAuthResponse: {
@@ -14378,6 +14481,7 @@ export interface components {
         SteerConversationRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
             clientMessageId?: string;
+            excerpts?: components["schemas"]["ConversationExcerptReferenceRequest"][];
             recoverOnly?: boolean;
             senderName?: string;
             senderSessionId?: string;
@@ -14396,6 +14500,57 @@ export interface components {
             /** @enum {string} */
             state?: "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed";
             turnId?: string;
+        };
+        StorageDeleteRequest: {
+            id: string;
+            /** @enum {string} */
+            kind: "simulator" | "emulator" | "session" | "build";
+        };
+        StorageItem: {
+            /** @description What deleting it frees. Absent until measured. */
+            bytes?: null | number;
+            /**
+             * Format: date-time
+             * @description When Orchestrator deletes a device it made for a session that ended.
+             */
+            deletesAt?: null | string;
+            /** @description A device's OS version, or the id of a session's or build's project. */
+            detail?: string;
+            /** @description The files of a session that ended. */
+            ended?: boolean;
+            id: string;
+            /**
+             * @description session is the installed packages and app builds in a session's folder. build is a debug app saved for a project's sessions, named by its platform.
+             * @enum {string}
+             */
+            kind: "simulator" | "emulator" | "session" | "build";
+            name: string;
+            /** @description The session that holds the device, else the one it was made for. */
+            sessionId?: string;
+            sessionTitle?: string;
+            /**
+             * @description Only a free item can be deleted.
+             * @enum {string}
+             */
+            state: "free" | "in_use" | "running";
+            /** Format: date-time */
+            usedAt?: null | string;
+        };
+        StorageResponse: {
+            /** @description Why the items of a kind could not be read, by kind. */
+            errors: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description 0 when it cannot be read.
+             */
+            freeBytes: number;
+            items: components["schemas"]["StorageItem"][];
+            /** @description Session folders are still being measured: read again shortly. */
+            measuring: boolean;
+            /** Format: int64 */
+            totalBytes: number;
         };
         SubagentResultResponse: {
             delivered?: boolean;
@@ -14470,7 +14625,7 @@ export interface components {
              * @description Stable requirement identifier.
              * @enum {string}
              */
-            id: "git" | "tmux" | "harness" | "gh" | "github-auth";
+            id: "git" | "harness" | "gh" | "github-auth";
             /** @description Human-readable requirement name. */
             label: string;
             /** @description Whether this requirement blocks the overall Ready state. */
@@ -14740,7 +14895,7 @@ export interface components {
             organizationUnknown?: boolean;
             plan?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode";
             windows: components["schemas"]["UsageLimitSpan"][];
         };
         UsageLimitPoint: {
@@ -23751,48 +23906,6 @@ export interface operations {
             };
         };
     };
-    setDeviceAvailability: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DeviceAvailabilityRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeviceAvailabilityResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     setupDevices: {
         parameters: {
             query?: never;
@@ -26212,6 +26325,135 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listProjectFollowUps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListFollowUpsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelProjectFollowUp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Follow-up identifier. */
+                followUpId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -44656,6 +44898,102 @@ export interface operations {
             };
         };
     };
+    getStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deleteStorageItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getGitHubAuthRequirement: {
         parameters: {
             query?: never;
@@ -44746,8 +45084,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver. */
-                target: "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot" | "cloudflared" | "cua-driver";
+                /** @description Install target identifier: gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver. */
+                target: "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot" | "cloudflared" | "cua-driver";
             };
             cookie?: never;
         };
@@ -44796,8 +45134,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver. */
-                target: "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot" | "cloudflared" | "cua-driver";
+                /** @description Install target identifier: gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver. */
+                target: "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot" | "cloudflared" | "cua-driver";
             };
             cookie?: never;
         };

@@ -150,4 +150,16 @@ export function AgentAvatar({ provider, className, decorative = false }: AgentAv
 	return <ProductAgentAvatar className={className} decorative={decorative} logoSources={LOGOS} provider={provider} />;
 }
 
+const preloadedLogos = new Set<string>();
+
+export function preloadAgentLogo(provider: string): void {
+	const logo = LOGOS[provider];
+	if (!logo) return;
+	for (const src of typeof logo === "string" ? [logo] : [logo.light, logo.dark]) {
+		if (preloadedLogos.has(src)) continue;
+		preloadedLogos.add(src);
+		new Image().src = src;
+	}
+}
+
 export type { AgentAvatarProps };

@@ -333,9 +333,14 @@ function UsageBreakdown({ report, unit, projectNames, total }: { report: UsageRe
 							<td className="py-2.5 text-end text-foreground">
 									{model.pricedEvents === 0 ? (
 										<span className="text-muted-foreground">
-											<Button type="button" variant="link" title={t("usage.prices.setFor", { model: model.model })} aria-label={t("usage.prices.setFor", { model: model.model })} onClick={() => setPricesFor(model.model)}>
-												{t("usage.notPriced")}
-											</Button>
+											<Tooltip>
+												<TooltipTrigger asChild>
+													<Button type="button" variant="link" aria-label={t("usage.prices.setFor", { model: model.model })} onClick={() => setPricesFor(model.model)}>
+														{t("usage.notPriced")}
+													</Button>
+												</TooltipTrigger>
+												<TooltipContent>{t("usage.prices.setFor", { model: model.model })}</TooltipContent>
+											</Tooltip>
 										</span>
 									) : formatUsd(model.costNanos, locale)}
 								</td>

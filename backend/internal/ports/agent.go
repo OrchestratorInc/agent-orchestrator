@@ -46,7 +46,7 @@ func (e *AgentConfigRefusedError) Error() string { return e.Message }
 // ErrAgentBinaryNotFound is returned by agent adapters when neither PATH nor
 // any well-known install location holds the agent's binary. The session
 // manager surfaces this BEFORE creating the runtime so a missing CLI doesn't
-// silently launch into an empty tmux pane that the reaper later mistakes
+// silently launch into an empty pane that the reaper later mistakes
 // for a live session.
 var ErrAgentBinaryNotFound = errors.New("agent: binary not found on PATH")
 
@@ -407,6 +407,18 @@ type AgentReadinessProvider interface {
 	InvalidateAgentInstallation(agentID string)
 	InvalidateAgentAuthentication(agentID string)
 	RecheckAgent(agentID string)
+}
+
+// SavedOpenCode is the agent a saved choice starts: OpenCode 2 for a saved OpenCode 1 once OpenCode 2 is known to be installed.
+func SavedOpenCode(ctx context.Context, readiness AgentReadinessProvider, saved domain.AgentHarness) domain.AgentHarness {
+	if readiness == nil || saved != domain.HarnessOpenCode {
+		return saved
+	}
+	v2, err := readiness.EnsureAgentReadiness(ctx, string(domain.HarnessOpenCodeV2), domain.AgentReadinessPurposeLaunch)
+	if err != nil || v2.Installation.State != domain.AgentInstallationInstalled {
+		return saved
+	}
+	return domain.AgentHarness(v2.ID)
 }
 
 // AgentNativeSessionTerminator is an optional adapter capability used before
