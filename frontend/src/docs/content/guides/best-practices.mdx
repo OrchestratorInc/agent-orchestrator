@@ -1,0 +1,98 @@
+---
+title: Best practices
+description: Set up projects, brief workers, follow work from desktop, mobile, and Cloud, and handle reviews so work lands cleanly.
+---
+
+These practices build on the [Quickstart](/quickstart). Each section links to the page with the full details. If you turned on the experimental **Orchestrator V2**, some controls are in [different places](#if-you-use-orchestrator-v2).
+
+## Set up the project before the first task
+
+Every session starts from the project's settings, so fix setup there once instead of in every task. Open the project's row menu → **Project settings**.
+
+| Page | What to set |
+| --- | --- |
+| **General** | The default branch, **Auto review PRs**, and **Workers request a built-in review**. |
+| **Agents** | The agent, model, effort, and approval mode for the worker and orchestrator, and the reviewer agent. |
+| **Scripts** | Under **Setup**, the install command a fresh workspace needs. A failed step stops the agent from starting. |
+| **Environment** | Variables for agents, terminals, and setup steps. A local project stores them without encryption; a Cloud project stores them encrypted. |
+
+A project on a remote host has only **General** and **Agents**.
+
+Ignored files each session needs, such as `.env`, go in a `.worktreeinclude` file at the repository root, and each workspace gets its own copy. See [Setup and rules](/configuration/projects#setup-and-rules).
+
+Put instructions every task needs in the project's **Instructions** page rather than in each brief: how to build and test, conventions that are easy to miss, and areas to leave alone. For a local project, turn on **Settings → General → Developer mode**, then **Project instructions**, to show that page. Instructions apply to sessions started after you save them. An agent can still misjudge an instruction, so enforce hard limits with the approval mode or your repository's branch protection.
+
+## Brief one outcome per worker
+
+Start each task with **New task** (Cmd+N, or Ctrl+Shift+N on Windows and Linux). A worker gets its own workspace, branch, and usually one pull request, so give it one outcome. Name the change, the check that proves it is done, and what not to touch:
+
+```text title="Prompt"
+Fix the blank page shown after a session expires; show "Please sign in again" instead.
+Change only src/auth/ and its tests. Do not touch the shared API client.
+Done when the new test in src/auth/session.test.ts passes and npm test is green.
+```
+
+For large or unclear work, ask for a plan before any files change. If two corrections in a row have not helped, use the fork icon under the last good turn to [fork the session](/guides/session-forks), or start a new task with a better brief.
+
+## Hand bigger work to the orchestrator
+
+For work that splits into several tasks, open the project's **Orchestrator** and give it the goal. It plans the work, starts workers, and hears from each one when it is done or blocked.
+
+Sessions never share files, but their pull requests merge into the same branch, so two workers editing the same files will conflict. Run those tasks one after the other. **Usage** in the sidebar shows cost, tokens, and subscription limits by project, which helps you decide how many workers to run at once. See [Parallel work](/guides/parallel-issues).
+
+## Let feedback reach the owning worker
+
+Orchestrator sends failing checks, merge conflicts, and unresolved review comments to the session that owns the pull request. Once a session has a pull request, the inspector's **Summary** shows **Automatically fix CI failures** and **Automatically fix review comments**. Both start on; leave them on, and resolve threads once they are addressed so the next message carries only what is left.
+
+For an Orchestrator review, open the **Reviews** tab and choose **Review now**, or turn on **Workers request a built-in review** for the project. Send its findings to the worker with **Send to agent** on a comment, or **Send all open to agent**.
+
+An Orchestrator review is not a repository approval, and Orchestrator does not merge on its own. Read the change, then use the merge button on the pull request card in the inspector's **Summary**. See [Review loop](/guides/review-loop).
+
+## Follow work from your phone
+
+Pair the mobile app under **Settings → Mobile → Connect mobile**. From the phone you can answer approvals and questions, read Chat, start sessions, and check pull requests and reviews, so a worker waiting on you does not sit idle.
+
+The phone reaches your computer, so the computer must stay awake and online. On a supported Mac, turn on **Keep this Mac awake** on the same page. Push notifications need permission on the phone. See [Connect Mobile](/configuration/remote-access).
+
+## Run Cloud projects with care
+
+A [Cloud project](/guides/cloud) runs workers in a remote workspace instead of on your computer. Keep these in mind:
+
+- Ask workers to commit and push important work. A provider failure can leave uncommitted work unavailable.
+- Archive sessions you no longer need. Cloud limits how many sandboxes run at once, and archiving releases one.
+- Do not paste provider keys or GitHub tokens into a task. Connect agents under **Settings → Agents → Cloud** and repositories through **Connect GitHub**.
+- Once you authorize the Orchestrator GitHub App, commits, pull requests, reviews, and comments are posted as you, so read them as you would your own. Approvals and change requests an agent posts come from the app instead.
+
+## Clean up finished sessions
+
+Archive a session from its **⋮** menu or with Cmd+Shift+A (Ctrl+Shift+A). Archiving stops the agent and removes its workspace. For a local session, a workspace with uncommitted changes is kept. For a Cloud session, commit and push important work before you archive it. **Archive on merge** in **Settings → General** is on by default and archives a worker once all its pull requests merge; a session on a remote host or in Cloud has its own switch in the inspector. If you merge a local session's pull request from the app, the session stays open for follow-up work. Archived sessions are kept until you delete them, unless you set **Delete archived sessions** on the same page. See [Archive and restore sessions](/dashboard#archive-and-restore-sessions).
+
+Ask agents for [artifacts](/guides/artifacts) only for files someone needs to read, such as a report or a page, not for drafts or logs.
+
+## Control access and cost
+
+- Choose the approval mode for each role in **Project settings → Agents**. **Bypass permissions** runs tools without their approval prompts; use it only where you accept that.
+- In a local project, keep secret files out of **Environment**, which stores values without encryption. Copy them into each workspace with `.worktreeinclude` instead.
+- In a Cloud project, anyone using it can read the **Environment** values. If its settings have a **Secrets** page, put API keys there.
+- For a project on this computer, set **Workers start in** to **Temporary browser** in **Project settings → General** so a worker's browser starts signed out and is cleared when the worker ends.
+- Choose a stronger model or higher effort for planning, reviews, and hard bugs, and a faster one for routine work. To hide models you never use, open an agent in **Settings → Agents** and turn them off on its **Models** tab.
+
+## If you use Orchestrator V2
+
+Orchestrator V2 is an experimental switch in **Settings → General**, shown with **Developer mode** on. The practices above stay the same, but these controls move:
+
+| In this guide | In Orchestrator V2 |
+| --- | --- |
+| **Project settings** in the row menu | **Orchestrator settings** |
+| **Auto review PRs** and **Workers request a built-in review** on **General** | The **Pull requests** page |
+| **Default branch** and **Workers start in** on a local project's **General** page | Not shown. Your saved choices still apply. |
+| The inspector's **Summary** | The session details card, opened with the sliders button at the top of the session. **Session controls** has **Fix CI failures** and **Fix review comments**, and the pull request's menu has **Merge**. |
+
+## When something goes wrong
+
+Check [Troubleshooting](/troubleshooting) first. **Settings → Help → Report a problem** starts an agent that gathers logs and drafts an issue for your approval.
+
+<Cards>
+	<Card title="Projects" description="Every project setting, with setup, rules, and reviewers." href="/configuration/projects" />
+	<Card title="Dashboard" description="The board, session view, inspector, and settings." href="/dashboard" />
+</Cards>
