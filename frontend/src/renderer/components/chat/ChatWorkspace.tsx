@@ -5921,12 +5921,14 @@ export function Timeline({
 			(group.turnId?.startsWith("local:") || snapshot.turns.some((turn) => turn.id === group.turnId && turn.state === "queued"))) : undefined;
 		const retried = new Map(snapshot.turns.map((turn) => [turn.id, turn.retryOfTurnId]));
 		// Work sent again after a stop carries on what its first turn was for.
-		const awaitedWork = (group: TimelineGroup): [ConversationItem[], boolean] => {
+		const awaitedWork = (group: Pick<TimelineGroup, "turnId" | "items">): [ConversationItem[], boolean] => {
 			const chain = new Set<string>();
 			let first = group.turnId;
 			for (let id = first; id && !chain.has(id); id = retried.get(id)) { chain.add(id); first = id; }
 			return [chain.size > 1 ? snapshot.items.filter((item) => item.turnId && chain.has(item.turnId)) : group.items, Boolean(first && daemonTurns?.has(first))];
 		};
+		const unseen = daemonTurns && !nextPrompt ? snapshot.turns.find((turn) => turn.state === "running" && turn.retryOfTurnId && !daemonTurns.has(turn.id) && !drawn.some((group) => group.turnId === turn.id)) : undefined;
+		const awaitedUnseen = unseen !== undefined && userAwaits(...awaitedWork({ turnId: unseen.id, items: [] }));
 		const shown = daemonTurns
 			? drawn.flatMap((group) => {
 				const items = shownWakeItems(group.items, group.outcome, daemonTurns);
@@ -5962,10 +5964,10 @@ export function Timeline({
 					.filter((group) => group.live || group.items.length > 0);
 			}
 		}
-		if (!workerUpdates) return { listed: cleaned, every };
+		if (!workerUpdates) return { listed: cleaned, every, awaitedUnseen };
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
-		return { listed: folded, every };
+		return { listed: folded, every, awaitedUnseen };
 	}, [batchedReports, collapseEmptyTurns, controllerStopped, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
 	const { visibleGroups, tailBot } = useMemo(() => collapseEmptyModeSwitches(grouped.listed), [grouped]);
 	const groups = useStableList(visibleGroups, groupKey, sameGroup);
@@ -7860,7 +7862,7 @@ export function Timeline({
 						>
 							{rowStartup.failed ? <SessionStartup {...rowStartup} /> : null}
 						</LiveResponseStatus>
-					) : !hideWakeTurns && turn?.state === "running" && !groups.some((group) => group.turnId === turn.id) ? (
+					) : (!hideWakeTurns || grouped.awaitedUnseen) && turn?.state === "running" && !groups.some((group) => group.turnId === turn.id) ? (
 						<LiveResponseStatus startedAt={turn.startedAt ?? turn.requestedAt} startupLabel={turn.agentPending ? pendingTurnLabel : undefined} task="Thinking" />
 					) : openingPending && (!hideWakeTurns || openingStartupLabel) && !groups.some((group) => group.live) ? (
 						// Before the brief has a turn of its own (still being created).
