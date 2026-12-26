@@ -807,9 +807,8 @@ func (c *Controller) SteerOrSend(
 			turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
 			return SteerOrSendResult{Turn: turn}, err
 		}
-	} else if c.relayedSteerQueues(ctx) {
-		turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
-		return SteerOrSendResult{Turn: turn}, err
+	} else if c.putsUserFirst(ctx) {
+		return c.steerRelayedLocked(ctx, msg)
 	}
 
 	if _, active := c.awaitAcknowledgedTurn(ctx); active {

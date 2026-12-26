@@ -735,9 +735,11 @@ func TestARelayedMessageWaitsForTheRunningTurn(t *testing.T) {
 			return err
 		}},
 	} {
-		for _, steers := range []bool{true, false} {
-			t.Run(name+map[bool]string{true: "/agent steers", false: "/agent cannot steer"}[steers], func(t *testing.T) {
-				r := newUserFirstRig(t, steers)
+		for agent, refusal := range map[string]error{"steers": nil, "refuses the steer": ports.ErrChatTurnNotSteerable, "cannot steer": chatsvc.ErrSteerUnsupported} {
+			steers := refusal == nil
+			t.Run(name+"/agent "+agent, func(t *testing.T) {
+				r := newUserFirstRig(t, !errors.Is(refusal, chatsvc.ErrSteerUnsupported))
+				r.provider.failWith(refusal)
 				r.hold(t, 40*time.Millisecond)
 				r.tool(1, domain.ActivityStatusRunning)
 				r.awaitTool(t, 1, domain.ActivityStatusRunning)
@@ -758,7 +760,7 @@ func TestARelayedMessageWaitsForTheRunningTurn(t *testing.T) {
 					}
 					return
 				}
-				if sent := r.awaitSent(t, 2); strings.Count(strings.Join(sent, "\n"), relayed) != 1 || len(r.provider.steers()) != 0 {
+				if sent := r.awaitSent(t, 2); strings.Count(strings.Join(sent, "\n"), relayed) != 1 {
 					t.Fatalf("provider got %q, want the message once after the turn", sent)
 				}
 			})

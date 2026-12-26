@@ -109,6 +109,10 @@ turn, the message is added to that turn. If the session is idle, the message
 starts a normal Chat turn. The state cannot change between those decisions and
 leave the message queued as a separate correction.
 
+An Orchestrator V2 orchestrator is the exception for a message sent from a script
+or with `--host`: it waits in the queue when the running turn cannot take it, or
+when the user's own message is waiting.
+
 Every steering request has a client message id. Supply one explicitly when a
 caller must retain the handle across retries:
 
