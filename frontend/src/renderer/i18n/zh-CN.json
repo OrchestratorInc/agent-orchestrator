@@ -3816,6 +3816,7 @@
 	"settings.harness.ownershipUnknown": "无法验证安装方式。请使用原始安装程序管理此 CLI。",
 	"settings.harness.updateCheckUnavailable": "无法验证是否有可用更新。",
 	"settings.harness.cloud.loading": "正在检查…",
+	"settings.harness.cloud.listFailed": "无法加载 Cloud 的代理列表。正在显示内置列表。",
 	"settings.harness.cloud.modelsUnavailable": "云端没有 {{agent}} 的模型列表。请在启动云端任务时选择模型。",
 	"settings.harness.cloud.modelsReleaseList": "{{agent}} 的云端默认列表。云端读取到你账号的模型后会替换它。",
 	"settings.harness.cloud.modelsDefaultAccount": "默认账号的模型。",

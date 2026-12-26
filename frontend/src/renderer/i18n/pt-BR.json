@@ -3865,6 +3865,7 @@
 	"settings.harness.ownershipUnknown": "Não foi possível verificar o método de instalação. Gerencie esta CLI com o instalador original.",
 	"settings.harness.updateCheckUnavailable": "Não foi possível verificar a disponibilidade de atualizações.",
 	"settings.harness.cloud.loading": "Verificando…",
+	"settings.harness.cloud.listFailed": "Não foi possível carregar a lista de agentes da Cloud. Mostrando a lista integrada.",
 	"settings.harness.cloud.modelsUnavailable": "A nuvem não tem uma lista de modelos para {{agent}}. Escolha o modelo ao iniciar uma tarefa na nuvem.",
 	"settings.harness.cloud.modelsReleaseList": "Lista padrão da nuvem para {{agent}}. Os modelos da sua conta a substituem assim que a nuvem os ler.",
 	"settings.harness.cloud.modelsDefaultAccount": "Modelos da sua conta padrão.",

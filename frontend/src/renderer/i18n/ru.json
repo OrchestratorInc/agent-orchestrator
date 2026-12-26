@@ -2583,6 +2583,7 @@
 	"settings.harness.ownershipUnknown": "Не удалось проверить способ установки. Управляйте этим CLI через установщик, которым он был установлен.",
 	"settings.harness.updateCheckUnavailable": "Не удалось проверить наличие обновления.",
 	"settings.harness.cloud.loading": "Проверка…",
+	"settings.harness.cloud.listFailed": "Не удалось загрузить список агентов Cloud. Показан встроенный список.",
 	"settings.harness.cloud.modelsUnavailable": "В облаке нет списка моделей для {{agent}}. Выберите модель при запуске задачи в облаке.",
 	"settings.harness.cloud.modelsReleaseList": "Стандартный список облака для {{agent}}. Его заменят модели вашего аккаунта, как только облако их прочитает.",
 	"settings.harness.cloud.modelsDefaultAccount": "Модели вашего аккаунта по умолчанию.",

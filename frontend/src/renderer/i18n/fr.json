@@ -3865,6 +3865,7 @@
 	"settings.harness.ownershipUnknown": "La méthode d’installation n’a pas pu être vérifiée. Gérez cette CLI avec son programme d’installation d’origine.",
 	"settings.harness.updateCheckUnavailable": "La disponibilité des mises à jour n’a pas pu être vérifiée.",
 	"settings.harness.cloud.loading": "Vérification…",
+	"settings.harness.cloud.listFailed": "Impossible de charger la liste des agents de Cloud. La liste intégrée est affichée.",
 	"settings.harness.cloud.modelsUnavailable": "Le Cloud n'a pas de liste de modèles pour {{agent}}. Choisissez le modèle au lancement d'une tâche Cloud.",
 	"settings.harness.cloud.modelsReleaseList": "Liste par défaut du Cloud pour {{agent}}. Les modèles de votre compte la remplacent dès que le Cloud les a lus.",
 	"settings.harness.cloud.modelsDefaultAccount": "Modèles de votre compte par défaut.",

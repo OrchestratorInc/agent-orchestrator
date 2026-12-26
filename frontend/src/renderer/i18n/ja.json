@@ -3769,6 +3769,7 @@
 	"settings.harness.ownershipUnknown": "インストール方法を確認できませんでした。元のインストーラーでこのCLIを管理してください。",
 	"settings.harness.updateCheckUnavailable": "更新の有無を確認できませんでした。",
 	"settings.harness.cloud.loading": "確認中…",
+	"settings.harness.cloud.listFailed": "Cloud のエージェント一覧を読み込めませんでした。内蔵の一覧を表示しています。",
 	"settings.harness.cloud.modelsUnavailable": "クラウドには {{agent}} のモデル一覧がありません。クラウドタスクの開始時にモデルを選択してください。",
 	"settings.harness.cloud.modelsReleaseList": "{{agent}} のクラウド既定の一覧です。クラウドがアカウントのモデルを読み取ると、そちらに置き換わります。",
 	"settings.harness.cloud.modelsDefaultAccount": "既定のアカウントのモデルです。",

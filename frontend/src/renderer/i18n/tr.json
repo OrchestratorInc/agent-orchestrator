@@ -2504,6 +2504,7 @@
 	"settings.harness.ownershipUnknown": "Yükleme yöntemi doğrulanamadı. Bu CLI aracını özgün yükleyicisiyle yönetin.",
 	"settings.harness.updateCheckUnavailable": "Güncelleme olup olmadığı doğrulanamadı.",
 	"settings.harness.cloud.loading": "Denetleniyor…",
+	"settings.harness.cloud.listFailed": "Cloud'un ajan listesi yüklenemedi. Yerleşik liste gösteriliyor.",
 	"settings.harness.cloud.modelsUnavailable": "Cloud üzerinde {{agent}} için model listesi yok. Bir Cloud görevi başlatırken modelini seçin.",
 	"settings.harness.cloud.modelsReleaseList": "{{agent}} için Cloud'un varsayılan listesi. Cloud hesabınızın modellerini okuduğunda onlar bunun yerini alır.",
 	"settings.harness.cloud.modelsDefaultAccount": "Varsayılan hesabınızın modelleri.",
