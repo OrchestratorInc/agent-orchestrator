@@ -1231,6 +1231,8 @@ const api = {
 		// Saves the account's machines from AO Cloud and forgets the ones it no longer lists.
 		syncAccountHosts: (accountId: string) => ipcRenderer.invoke("remotes:syncAccountHosts", accountId) as Promise<void>,
 		// Lists a paired host under the signed-in account.
+		/** Renames a machine on the account without contacting it; false when the account does not list it. */
+		rename: (url: string, name: string) => ipcRenderer.invoke("remotes:rename", url, name) as Promise<boolean>,
 		linkAccountHost: (url: string) => ipcRenderer.invoke("remotes:linkAccountHost", url) as Promise<void>,
 		add: (input: { label: string; url: string; password: string }) =>
 			ipcRenderer.invoke("remotes:add", input) as Promise<RemoteHealth>,
@@ -1249,7 +1251,7 @@ const api = {
 		// The name this machine is listed under on the account's other devices.
 		computerName: () => ipcRenderer.invoke("remotes:computerName") as Promise<string>,
 		setLend: (hostId: string, kind: "browser" | "screen", on: boolean) => ipcRenderer.invoke("remotes:setLend", hostId, kind, on) as Promise<void>,
-		startMove: (hostId: string, sessionId: string, input: { projectId: string; transferId?: string; stopTurn?: boolean }) =>
+		startMove: (hostId: string, sessionId: string, input: { projectId: string; transferId?: string; stopTurn?: boolean; afterTurn?: boolean }) =>
 			ipcRenderer.invoke("remotes:startMove", hostId, sessionId, input) as Promise<{ ok: boolean; status: number; body: unknown }>,
 		onLendChanged: (listener: () => void) => {
 			const handler = () => listener();

@@ -15,6 +15,7 @@ type CloudCpBridgeRequest = (init: {
 	method: string;
 	headers?: Record<string, string>;
 	body?: string;
+	account?: string;
 }) => Promise<{ status: number; headers: Record<string, string>; body: string }>;
 
 const API_PREFIX = "/api/cloud/v1";
@@ -27,7 +28,8 @@ function bridgeRequest(): CloudCpBridgeRequest | undefined {
 	return (w.aoBridge?.cloudCp?.request ?? w.ao?.cloudCp?.request) as CloudCpBridgeRequest | undefined;
 }
 
-export const cloudCpFetch: typeof fetch = async (input, init) => {
+/** With `account`, the main process sends the request only while that account is signed in. */
+export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit, account?: string): Promise<Response> => {
 	const request = bridgeRequest();
 	if (request === undefined) return window.fetch(input, init);
 	const url = new URL(input instanceof Request ? input.url : String(input));
@@ -41,6 +43,7 @@ export const cloudCpFetch: typeof fetch = async (input, init) => {
 		method: init?.method ?? "GET",
 		headers: Object.fromEntries(new Headers(init?.headers).entries()),
 		body: typeof init?.body === "string" ? init.body : undefined,
+		...(account === undefined ? {} : { account }),
 	});
 	// The main process finishes the request regardless; the caller stops
 	// waiting when its signal fires, as with fetch.

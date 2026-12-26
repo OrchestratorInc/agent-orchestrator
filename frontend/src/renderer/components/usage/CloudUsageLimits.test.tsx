@@ -54,7 +54,7 @@ describe("CloudUsageLimits", () => {
 			]}
 		/>);
 
-		expect(screen.getByRole("heading", { name: "AO Cloud accounts" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Cloud accounts" })).toBeInTheDocument();
 		// Codex first, as the local Limits view orders them.
 		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Codex", "Claude Code"]);
 		expect(screen.getByText("claude@example.com")).toBeInTheDocument();

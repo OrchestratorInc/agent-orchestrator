@@ -55,7 +55,7 @@ var fullRate atomic.Bool
 // paid plan sends non-fatal errors outside the sample; budgets still apply.
 var plan atomic.Pointer[string]
 
-var cloudPlans = map[string]struct{}{"free": {}, "starter": {}, "pro": {}, "enterprise": {}, "none": {}, "unknown": {}}
+var cloudPlans = map[string]struct{}{"free": {}, "starter": {}, "pro": {}, "scale": {}, "enterprise": {}, "none": {}, "unknown": {}}
 
 // SetPlan records the plan; a value outside the vocabulary is "unknown".
 func SetPlan(value string) {
@@ -74,7 +74,7 @@ func currentPlan() string {
 
 func isPaidPlan(p string) bool {
 	switch p {
-	case "starter", "pro", "enterprise":
+	case "starter", "pro", "scale", "enterprise":
 		return true
 	}
 	return false
@@ -320,6 +320,7 @@ var safeErrorCodes = map[string]struct{}{
 	"REMOTE_HOST_ACCOUNT_TOKEN":           {},
 	"SCM_UNSUPPORTED":                     {},
 	"SESSION_DELETE_UNSUPPORTED":          {},
+	"SESSION_FOLDERS_FAILED":              {},
 	"SESSION_FORK_FAILED":                 {},
 	"SESSION_IMPORT_RESUME_FAILED":        {},
 	"SSE_UNSUPPORTED":                     {},

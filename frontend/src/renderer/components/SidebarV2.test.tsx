@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionUiKey } from "../lib/hosts";
 import type { components } from "../../api/schema";
 import { SidebarV2 as Sidebar } from "./SidebarV2";
+import { orchestratorSidebarLayout, sidebarOrchestrators } from "./projectbots/ProjectBotsSidebar";
 import { SettingsProvider } from "./SettingsDialog";
 import {
 	STANDALONE_PROJECT_KIND,
@@ -38,6 +39,7 @@ import { useSessionImportStore } from "../stores/session-import-store";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { resetPRTabs } from "../lib/pr-tabs";
 import { resetSessionPreviewWarmth } from "../hooks/useSessionPreviewHover";
+import { FOLDER_HOME_DROP_ID } from "./SidebarProjectFolders";
 
 type DragOverTestEvent = {
 	active: {
@@ -57,6 +59,7 @@ const {
 	dragOvers,
 	dragStarts,
 	downloadUpdateMock,
+	deleteMock,
 	getMock,
 	navigateMock,
 	mockLocation,
@@ -81,6 +84,7 @@ const {
 		dragEnds: new Map<string, (event: { active: { id: string }; over: { id: string } | null }) => void>(),
 		dragOvers: new Map<string, (event: DragOverTestEvent) => void>(),
 		dragStarts: new Map<string, (event: { active: { id: string } }) => void>(),
+		deleteMock: vi.fn(),
 		getMock: vi.fn(),
 		postMock: vi.fn(),
 		navigateMock: vi.fn(),
@@ -230,7 +234,7 @@ vi.mock("../hooks/useBotLastMessage", () => ({
 }));
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { GET: getMock, POST: postMock },
+	apiClient: { DELETE: deleteMock, GET: getMock, POST: postMock },
 	hasTrustedApiBaseUrl: () => trustedApi.current,
 	apiErrorCode: (error: unknown) =>
 		typeof error === "object" && error !== null && typeof (error as { code?: unknown }).code === "string"
@@ -409,7 +413,7 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Map<string, boolean>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [] });
+	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Map<string, boolean>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [], pinnedOpen: true, sessionSort: "recent", sessionOrders: {} });
 	for (const key of Object.keys(botLastMessages)) delete botLastMessages[key];
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
@@ -586,6 +590,61 @@ describe("Sessions and orchestrators", () => {
 		act(() => useSidebarViewStore.setState({ orchestratorProjectIds: [] }));
 		expect(flatTitles()).toEqual(["Open baby"]);
 		expect(within(section).getByRole("button", { name: /Workers · Nova/ })).toBeInTheDocument();
+	});
+
+	it("files sessions in a project's folders without losing any from the keyboard order or on delete", async () => {
+		const user = userEvent.setup();
+		const at = (id: string, day: number, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ ...session, id, title: id, lastInteractionAt: `2026-06-0${day}T00:00:00Z`, ...extra });
+		const workspaces = [{ ...botProject("Nova"), sessions: [at("owner", 1, { kind: "orchestrator" }), at("fix", 5, { status: "needs_input" }), at("form", 4), at("pin", 3, { isPinned: true })] }, adhoc];
+		useSidebarViewStore.setState({
+			orchestratorProjectIds: null,
+			expandedBots: new Map([["proj-1", true]]),
+		});
+		postMock.mockResolvedValue({});
+		deleteMock.mockResolvedValue({});
+		renderSidebar({ workspaces, seed: (client) => client.setQueryData(["session-folders", "local"], { "proj-1": [{ id: "bugs", name: "Bugs", sessionKeys: ["archived-long-ago", "fix"] }] }) });
+		const order = (includeCollapsed = false) => buildSidebarSessionOrder({ workspaces, includeCollapsed, sessionOrders: useSidebarOrderStore.getState().sessionOrders }).map((entry) => entry.sessionId);
+		expect(order()).toEqual(["pin", "fix", "form", "adhoc-1"]);
+
+		await user.click(screen.getByRole("button", { name: "Bugs" }));
+		expect(screen.queryByRole("button", { name: "Open fix" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Bugs, 1, Needs input" })).toHaveAttribute("aria-expanded", "false");
+		expect(order()).toEqual(["pin", "form", "adhoc-1"]);
+		expect(order(true)).toEqual(["pin", "fix", "form", "adhoc-1"]);
+
+		act(() => dragEnds.get("sidebar-folders:proj-1")?.({ active: { id: "form" }, over: { id: "bugs" } }));
+		await waitFor(() => expect(order()).toEqual(["pin", "adhoc-1"]));
+		const folder = { params: { path: { id: "proj-1" } } };
+		expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { ...folder, body: { folderId: "bugs", sessionIds: ["form"] } });
+		act(() => dragEnds.get("sidebar-folders:proj-1")?.({ active: { id: "form" }, over: null }));
+		expect(order(true)).toEqual(["pin", "fix", "form", "adhoc-1"]);
+
+		await user.click(screen.getByRole("button", { name: "Actions for Bugs" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Delete folder" }));
+		await waitFor(() => expect(order()).toEqual(["pin", "fix", "form", "adhoc-1"]));
+		expect(deleteMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/{folderId}", { params: { path: { id: "proj-1", folderId: "bugs" } } });
+		expect(postMock).toHaveBeenCalledOnce();
+	});
+
+	it("files standalone sessions in this computer's standalone folders", async () => {
+		const user = userEvent.setup();
+		const solo = (id: string): WorkspaceSession => ({ ...adhoc.sessions[0], id, title: id });
+		const workspaces = [{ ...adhoc, sessions: [solo("solo-a"), solo("solo-b")] }];
+		postMock.mockResolvedValue({});
+		renderSidebar({ workspaces, seed: (client) => client.setQueryData(["session-folders", "local"], { [STANDALONE_WORKSPACE_ID]: [{ id: "notes", name: "Notes", sessionKeys: ["solo-a"] }] }) });
+		const order = (includeCollapsed = false) => buildSidebarSessionOrder({ workspaces, includeCollapsed, sessionOrders: useSidebarOrderStore.getState().sessionOrders }).map((entry) => entry.sessionId);
+		expect(order()).toEqual(["solo-a", "solo-b"]);
+
+		await user.click(screen.getByRole("button", { name: "Notes" }));
+		expect(screen.queryByRole("button", { name: "Open solo-a" })).toBeNull();
+		expect(order()).toEqual(["solo-b"]);
+		expect(order(true)).toEqual(["solo-a", "solo-b"]);
+
+		act(() => dragEnds.get(`sidebar-folders:${STANDALONE_WORKSPACE_ID}`)?.({ active: { id: "solo-b" }, over: { id: "notes" } }));
+		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { params: { path: { id: STANDALONE_WORKSPACE_ID } }, body: { folderId: "notes", sessionIds: ["solo-b"] } }));
+
+		act(() => dragEnds.get(`sidebar-folders:${STANDALONE_WORKSPACE_ID}`)?.({ active: { id: "solo-a" }, over: { id: FOLDER_HOME_DROP_ID } }));
+		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { params: { path: { id: STANDALONE_WORKSPACE_ID } }, body: { sessionIds: ["solo-a"] } }));
 	});
 
 	it("keeps a new empty thread below pins and above streaming workers in the flat list", () => {
@@ -844,10 +903,51 @@ describe("Sessions and orchestrators", () => {
 		const names = () => Array.from(section.querySelectorAll("[data-orchestrator-open]"), (row) => row.textContent);
 		expect(names()[0]).toContain("Nova");
 		expect(names()[1]).toContain("Release");
-		// Dragging tells the two apart too: the remote row moves above this computer's.
+		// Each machine's orchestrators sit under its name, this computer's first, with no host pill on the row.
+		expect(Array.from(section.querySelectorAll("[data-orchestrator-place-label]"), (label) => label.textContent)).toEqual(["This computer", "Box B"]);
+		expect(within(release).queryByText("Box B")).toBeNull();
+		// A drop on another machine's orchestrator leaves each under its own machine.
 		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: sessionUiKey("proj-1", "box-b") }, over: { id: "proj-1" } }));
-		expect(names()[0]).toContain("Release");
-		expect(names()[1]).toContain("Nova");
+		expect(names()[0]).toContain("Nova");
+		expect(names()[1]).toContain("Release");
+	});
+
+	it("lists every machine's pins once, in one Pinned section above the machines, in the order ⌘1–9 opens them", async () => {
+		const user = userEvent.setup();
+		const identity = (name: string) => ({ name, color: "blue", setUp: true, nameSet: true });
+		const local = (id: string, name: string): WorkspaceSummary => ({ ...workspace, id, path: `/tmp/${id}`, sessions: [], identity: identity(name) });
+		const remote: WorkspaceSummary = { ...workspace, id: "proj-mac", path: "/tmp/proj-mac", hostId: "box-b", sessions: [], identity: identity("Release") };
+		const remoteHosts = [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected" as const }];
+		const remoteKey = sessionUiKey("proj-mac", "box-b");
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-a", "proj-b", remoteKey], orchestratorSort: "name", pinnedOrchestratorIds: [remoteKey, "proj-b"] });
+		const workspaces = [local("proj-a", "Alpha"), local("proj-b", "Bravo"), adhoc];
+		renderSidebar({ workspaces, remoteHosts, remoteWorkspaces: [remote] });
+		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
+		const pinnedRows = () => Array.from(section.querySelectorAll("[data-pinned-orchestrators] [data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
+		const rows = () => Array.from(section.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
+
+		// The pins lead the sidebar in pin order, the remote one naming its machine, and leave their machines' groups.
+		expect(section.querySelector("[data-orchestrator-place]")).toHaveAttribute("data-orchestrator-place", "pinned");
+		expect(within(section).getByText("Orchestrators").compareDocumentPosition(section.querySelector('[data-orchestrator-place="pinned"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(pinnedRows()).toEqual(["proj-mac", "proj-b"]);
+		expect(rows()).toEqual(["proj-mac", "proj-b", "proj-a"]);
+		expect(within(section.querySelector<HTMLElement>('[data-pinned-orchestrators] [data-orchestrator-row="proj-mac"]')!).getByText("Box B")).toBeInTheDocument();
+		expect(screen.queryByRole("group", { name: "Box B" })).toBeNull();
+		const { pinned, places } = orchestratorSidebarLayout(sidebarOrchestrators(workspaces, [remote], useSidebarViewStore.getState()), useSidebarViewStore.getState().pinnedOrchestratorIds, remoteHosts);
+		expect([...pinned, ...places.flatMap((place) => place.projects)].map((project) => project.id)).toEqual(rows());
+
+		// A drag reorders the pins among themselves, whatever machine each runs on.
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-b" }, over: { id: remoteKey } }));
+		expect(pinnedRows()).toEqual(["proj-b", "proj-mac"]);
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-a" }, over: { id: "proj-b" } }));
+		expect(useSidebarViewStore.getState().pinnedOrchestratorIds).toEqual(["proj-b", remoteKey]);
+
+		// Its heading folds it, and the fold is kept.
+		await user.click(within(section).getByRole("button", { name: "Pinned" }));
+		expect(within(section).getByRole("button", { name: "Pinned" })).toHaveAttribute("aria-expanded", "false");
+		expect(pinnedRows()).toEqual([]);
+		expect(rows()).toEqual(["proj-a"]);
+		expect(window.localStorage.getItem("ao.sidebar.pinned-open")).toBe("false");
 	});
 
 	it("changes orchestrator density and order independently from the Orchestrators ⋯ menu", async () => {
@@ -906,6 +1006,32 @@ describe("Sessions and orchestrators", () => {
 		expect(rows()).toEqual(["proj-2", "proj-1", "proj-0"]);
 	});
 
+	it("drags an orchestrator with its workers and reorders pins among themselves", () => {
+		const orch = (id: string): WorkspaceSession => ({ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", status: "idle" });
+		const bot = (id: string, name: string, workers: WorkspaceSession[] = []): WorkspaceSummary => ({ ...botProject(name), id, path: `/tmp/${id}`, sessions: [orch(id), ...workers] });
+		const worker: WorkspaceSession = { ...session, id: "proj-b-1", workspaceId: "proj-b", title: "Build release", parentSessionId: "proj-b-orchestrator" };
+		useSidebarViewStore.setState({ orchestratorProjectIds: null, orchestratorSort: "recent", pinnedOrchestratorIds: ["proj-a", "proj-b"], expandedBots: new Map([["proj-b", true]]) });
+		renderSidebar({ workspaces: [bot("proj-a", "Alpha"), bot("proj-b", "Bravo", [worker]), bot("proj-c", "Charlie"), adhoc] });
+		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
+		const bravoWorkers = () => document.querySelector('[data-orchestrator-row="proj-b"]')?.closest("[data-orchestrator-group]")?.querySelector("[data-orchestrator-workers]");
+		expect(rows()).toEqual(["proj-a", "proj-b", "proj-c"]);
+
+		// The workers stay laid out in their orchestrator's group, which moves as one, instead of leaving blank space.
+		act(() => dragStarts.get("sidebar-orchestrators")?.({ active: { id: "proj-a" } }));
+		expect(bravoWorkers()).toBeInTheDocument();
+		expect(bravoWorkers()).not.toHaveClass("invisible");
+
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-a" }, over: { id: "proj-b" } }));
+		expect(rows()).toEqual(["proj-b", "proj-a", "proj-c"]);
+		expect(useSidebarViewStore.getState()).toMatchObject({ pinnedOrchestratorIds: ["proj-b", "proj-a"], orchestratorSort: "recent" });
+
+		// A drop across the pin boundary keeps both orders.
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-c" }, over: { id: "proj-b" } }));
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-a" }, over: { id: "proj-c" } }));
+		expect(rows()).toEqual(["proj-b", "proj-a", "proj-c"]);
+		expect(useSidebarViewStore.getState()).toMatchObject({ pinnedOrchestratorIds: ["proj-b", "proj-a"], orchestratorSort: "recent" });
+	});
+
 	it("pins orchestrators above the activity-ordered rest, newest pin first, from the row's ⋯ and context menus", async () => {
 		const user = userEvent.setup();
 		const orch = (id: string, at: string): WorkspaceSession => ({ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", status: "idle", updatedAt: at, lastInteractionAt: at, lastUserMessageAt: at });
@@ -929,10 +1055,10 @@ describe("Sessions and orchestrators", () => {
 		await user.click(await screen.findByRole("menuitem", { name: "Pin to top" }));
 		expect(rows()).toEqual(["proj-b", "proj-c", "proj-a"]);
 
-		// Newer activity does not lift a row past the pins, and drags keep the pin order.
+		// Newer activity does not lift a row past the pins, and a drag across the pins changes nothing.
 		act(() => useSidebarViewStore.getState().touchOrchestrator("proj-a", Date.parse("2026-06-09T00:00:00Z")));
 		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-a" }, over: { id: "proj-b" } }));
-		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-c" }, over: { id: "proj-b" } }));
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-b" }, over: { id: "proj-a" } }));
 		expect(rows()).toEqual(["proj-b", "proj-c", "proj-a"]);
 		act(() => useSidebarViewStore.setState({ orchestratorSort: "name" }));
 		expect(rows()).toEqual(["proj-b", "proj-c", "proj-a"]);
@@ -959,9 +1085,44 @@ describe("Sessions and orchestrators", () => {
 			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected" }],
 			remoteWorkspaces: [messaged("proj-mac", undefined, "box-b")],
 		});
-		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["cloud-mine", "cloud-old", "proj-a", "proj-mac", "proj-old"]);
+		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-a", "proj-old", "cloud-mine", "cloud-old", "proj-mac"]);
 		act(() => useSidebarViewStore.getState().touchOrchestrator("cloud-mate", Date.now(), { ensureListed: true }));
-		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["cloud-mate", "cloud-mine", "cloud-old", "proj-a", "proj-mac", "proj-old"]);
+		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-a", "proj-old", "cloud-mate", "cloud-mine", "cloud-old", "proj-mac"]);
+	});
+
+	it("labels where orchestrators run only once they run in more than one place, with Retry for an offline or unreachable machine", () => {
+		const mac: WorkspaceSummary = { ...botProject("Release"), id: "proj-mac", path: "/tmp/proj-mac", hostId: "box-b", sessions: [] };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", sessionUiKey("proj-mac", "box-b")] });
+		renderSidebar({ workspaces: [botProject("Project One"), adhoc] });
+		expect(document.querySelector("[data-orchestrator-place-label]")).toBeNull();
+		cleanup();
+		renderSidebar({
+			workspaces: [botProject("Project One"), adhoc],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "offline" }],
+			remoteWorkspaces: [mac],
+		});
+		const box = screen.getByRole("group", { name: "Box B" });
+		expect(box.querySelector('[data-orchestrator-row="proj-mac"]')).not.toBeNull();
+		expect(within(box).getByText("Offline")).toBeInTheDocument();
+		expect(within(box).getByRole("button", { name: "Retry Box B" })).toBeInTheDocument();
+		cleanup();
+		renderSidebar({
+			workspaces: [botProject("Project One"), adhoc],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "offline", unreachable: true }],
+			remoteWorkspaces: [mac],
+		});
+		const unreachable = screen.getByRole("group", { name: "Box B" });
+		expect(within(unreachable).getByText("Reconnecting…")).toBeInTheDocument();
+		expect(within(unreachable).getByRole("button", { name: "Retry Box B" })).toBeInTheDocument();
+		cleanup();
+		renderSidebar({
+			workspaces: [botProject("Project One"), adhoc],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected", missedCheck: true }],
+			remoteWorkspaces: [mac],
+		});
+		const missed = screen.getByRole("group", { name: "Box B" });
+		expect(within(missed).getByText("Reconnecting…")).toBeInTheDocument();
+		expect(within(missed).queryByRole("button", { name: "Retry Box B" })).toBeNull();
 	});
 
 

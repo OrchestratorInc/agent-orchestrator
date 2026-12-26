@@ -488,7 +488,7 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"prompt": "fix the flaky test", "projectId": "proj", "parentSessionId": "ao-1", "async": true,
+		"prompt": "fix the flaky test", "projectId": "proj", "parentSessionId": "ao-1", "senderSessionId": "ao-1", "async": true,
 		"displayName": "Flaky test", "displayNameExplicit": true, "clientRequestId": "req-1", "browserTemporary": true,
 	}
 	for key, value := range want {

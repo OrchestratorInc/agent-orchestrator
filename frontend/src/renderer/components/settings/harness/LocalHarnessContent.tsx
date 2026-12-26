@@ -40,8 +40,8 @@ import { useInvalidateProviderKeys, useProviderKeys } from "../../../hooks/usePr
 import { shellTerminalsQueryKeyForHost, type ShellTerminal } from "../../../hooks/useShellTerminals";
 import { AgentCheckError } from "../../../lib/agent-check-error";
 import { agentLoginKey, isAgentLoginPending, pendingAgentLogins, subscribeAgentLogins } from "../../../lib/agent-login-lifecycle";
-import { agentLabel, AGENT_OPTIONS, type AgentId } from "../../../lib/agent-options";
-import { isUnusedBuiltInAgent } from "../../../lib/agent-select-options";
+import { agentLabel, AGENT_OPTIONS, otherOpenCode, type AgentId } from "../../../lib/agent-options";
+import { isUnusedBuiltInAgent, listedAgentId, unknownAgentReadiness, withOneOpenCode } from "../../../lib/agent-select-options";
 import { apiErrorMessage } from "../../../lib/api-client";
 import { captureRendererEvent } from "../../../lib/telemetry";
 import { aoBridge } from "../../../lib/bridge";
@@ -246,8 +246,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	};
 	const needsAuthentication = (agentId: AgentId): boolean => needsHarnessLogin(agentAuthPlans.get(agentId), readinessAgents.get(agentId)?.authentication.state);
 	const normalizedSearch = search.trim().toLowerCase();
-	const targetAgentId = AGENT_OPTIONS.find((agentId) => agentId === focusAgentId) ?? null;
-	const rows = AGENT_OPTIONS
+	const focused = AGENT_OPTIONS.find((agentId) => agentId === focusAgentId) ?? null;
+	const targetAgentId = focused && !installed.has(focused) ? listedAgentId(focused, agents.data?.agents) as AgentId : focused;
+	const listed = new Set(withOneOpenCode(AGENT_OPTIONS.map((agentId) => readinessAgents.get(agentId) ?? unknownAgentReadiness(agentId, agentLabel(agentId)))).map((agent) => agent.id));
+	const rows = AGENT_OPTIONS.filter((agentId) => agentId === targetAgentId || (listed.has(agentId) && agentId !== otherOpenCode(targetAgentId ?? "")))
 		.filter((agentId) => agentId === targetAgentId || agentId === authWorkflow?.agentId || agentLabel(agentId).toLowerCase().includes(normalizedSearch))
 		.sort((left, right) => {
 			const leftAgent = readinessAgents.get(left);

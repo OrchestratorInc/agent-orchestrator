@@ -664,8 +664,7 @@ type Manager struct {
 	connectors        func(context.Context, SessionConnectorsInput) []ports.ChatMCPServerConfig
 	aoMCPMu           sync.Mutex
 	aoMCP             func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)
-	// devicesOffered reports whether devices are on (Developer mode) and the
-	// user opted in; nil is off.
+	// devicesOffered reports whether the user opted in to devices; nil is off.
 	devicesMu      sync.Mutex
 	devicesOffered func() bool
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
@@ -1511,6 +1510,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	project, err := m.loadProject(ctx, cfg.ProjectID)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+	}
+	if cfg.StandsInForRole && domain.SameAgent(cfg.Harness, roleOverride(cfg.Kind, project.Config).Harness) {
+		if cfg.Kind == domain.KindOrchestrator {
+			project.Config.Orchestrator.Harness = cfg.Harness
+		} else {
+			project.Config.Worker.Harness = cfg.Harness
+		}
 	}
 	cfg = m.withSavedModelDefault(ctx, cfg, project.Config)
 	if err := m.repairOwnedRoot(ctx, project); err != nil {
@@ -5044,6 +5050,7 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	open := ok && mover.HasChatView(id)
 	result, err := m.resumeAgentWithMode(ctx, id, false, nil)
 	if err == nil {
+		m.returnMovedQueue(id)
 		m.moveTerminalOrchestratorToChat(ctx, result.Session)
 	}
 	if !open || !errors.Is(err, ports.ErrChatUsageLimited) || !mover.MoveUsageLimitedSession(ctx, id) {
@@ -5058,6 +5065,7 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	if !m.chat.HasLiveChatController(id) {
 		return result, err
 	}
+	m.returnMovedQueue(id)
 	rec, err := m.getRecord(context.WithoutCancel(ctx), id)
 	return RestoreResult{Session: rec, Mode: RestoreModeNative}, err
 }
@@ -5410,6 +5418,11 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			ctx, operation, rec, project, ws, requireNativeHistory, false, prepareOnSwitch, reservedGeneration, historyPolicy,
 		)
 	}
+	rec, releaseMove, err := m.moveToOpenCode2(ctx, operation, rec, project, ws.Path)
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	defer releaseMove()
 	launch := launchSource{env: project.Config.Env}
 	preparedImportEnv := rec.Metadata.ImportSource != nil && rec.NeedsImportResume()
 	if preparedImportEnv && forceFresh {
@@ -6258,6 +6271,7 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 		m.logger.Error("reconcile: transition-message delivery deferred for retry", "error", err)
 	}
 	m.wakeTransitionMessageDispatcher()
+	m.returnMovedQueues()
 	return nil
 }
 
@@ -8666,10 +8680,9 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	pointer := "## Using the ao CLI\n\n" +
 		"Guides named `commands/<name>.md` are in `" + dir + "`, never in your workspace. When using `ao`, read only the relevant guide; `SKILL.md` there lists them. To report Orchestrator bugs, read `" + bugTriageFile + "`.\n\n" +
 		m.browserSection()
-	// Device tools are described only while devices are on (the desktop's
-	// Developer mode) and the user turned device support on: describing tools
-	// that refuse every call would steer the agent away from the simctl/adb it
-	// still has.
+	// Device tools are described only once the user turned device support on:
+	// describing tools that refuse every call would steer the agent away from
+	// the simctl/adb it still has.
 	if m.devicesAreOffered() {
 		pointer += "\n\n## AO Device panel\n\n" +
 			"For mobile app work, read `commands/device.md` and use `ao device open` to get an iOS Simulator or Android Emulator for this session; the user watches and taps it in the Device tab. " +
@@ -8925,6 +8938,7 @@ const artifactOutputPrompt = "## Artifact Output\n\n" +
 const routineWorkerPrompt = "## Routine Run\n\n" +
 	"You run one scheduled routine for this project's orchestrator. Nobody watches this session: the user does not see it, and it is removed about an hour after your result is delivered. " +
 	"Your workspace is a fresh checkout of the project's repositories on a throwaway branch. " +
+	"If this routine owns a PR/MR, its task requires CI to pass on the latest push before reporting done, because that report starts session cleanup. " +
 	"Do the routine's task, then run `ao report --done --note \"<result>\"` once. The note is your whole result: the user reads it as you wrote it, so put everything in it, up to 4000 characters, with what needs attention first. " +
 	"Write a file or open a PR only when the routine's task asks for one. Then register the file with `ao artifact add <path>` and add `--artifact <path>`, or add `--pr-created <url>`, to the same report. " +
 	"The orchestrator can read this conversation for more detail until the session is removed. " +

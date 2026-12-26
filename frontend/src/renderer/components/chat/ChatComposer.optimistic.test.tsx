@@ -46,7 +46,7 @@ describe("steers AO Cloud records", () => {
 		const onSteer = vi.fn().mockResolvedValue({ status: "accepted", pending: true });
 		const ui = (outcomes: CloudSteerOutcomes, historyRead = false) => (
 			<TooltipProvider>
-				<ChatComposer draftSessionId={sessionId} onSend={vi.fn()} onSteer={onSteer} canSteer showSteerButton steerOutcomes={outcomes} steerHistoryRead={historyRead} {...more} />
+				<ChatComposer draftSessionId={sessionId} onSend={vi.fn()} onSteer={onSteer} canSteer steerOutcomes={outcomes} steerHistoryRead={historyRead} {...more} />
 			</TooltipProvider>
 		);
 		const view = render(ui(new Map()));
@@ -109,7 +109,7 @@ describe("steers AO Cloud records", () => {
 		const onSteer = vi.fn().mockResolvedValue({ status: "accepted", pending: true });
 		const onSend = vi.fn().mockResolvedValue(undefined);
 		const stage = vi.fn().mockResolvedValue([".ao/attachments/notes.txt"]);
-		const ui = (outcomes: CloudSteerOutcomes) => <TooltipProvider><ChatComposer draftSessionId={sessionId} onSend={onSend} onSteer={onSteer} onStageAttachments={stage} canSteer showSteerButton steerOutcomes={outcomes} /></TooltipProvider>;
+		const ui = (outcomes: CloudSteerOutcomes) => <TooltipProvider><ChatComposer draftSessionId={sessionId} onSend={onSend} onSteer={onSteer} onStageAttachments={stage} canSteer steerOutcomes={outcomes} /></TooltipProvider>;
 		const view = render(ui(new Map()));
 		const field = screen.getByLabelText("Message the agent");
 		fireEvent.paste(field, { clipboardData: { files: [new File(["x"], "notes.txt", { type: "text/plain" })], items: [], getData: () => "", setData: () => undefined } });

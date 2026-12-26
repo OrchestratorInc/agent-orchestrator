@@ -85,7 +85,7 @@ import { useCloud } from "./cloud/CloudProvider";
 import { CLOUD_HOST_ID, CLOUD_HOST_NAME, createCloudEnvironment, isCloudHost, type CloudEnvironment } from "./cloud/mapping";
 import { phoneFileStartDeps } from "./cloud/fileStartDeps";
 import { archiveCloudSession, type CloudFileStartProgress, launchCloudOrchestrator, renameCloudSession, restoreCloudSession, resumeCloudAgent, sendCloudMessage, setCloudSessionPinned, spawnCloudWorker, unsupportedCloudAction, type CloudActionContext } from "./cloud/actions";
-import { emulatedHostSnapshots, useEmulatedMachines } from "./emulatedMachines";
+import { useEmulatedHostSnapshots } from "./emulatedMachines";
 import type { ApprovalMode } from "./spawnApproval";
 import { viewMachine } from "./viewMachine";
 
@@ -1637,10 +1637,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	}, [hostStates, selectedHostId]);
 	// A dev build's fake machines join only the fleet the UI reads: nothing
 	// polls, refreshes, spawns on or streams from them.
-	const emulatingMachines = useEmulatedMachines();
+	const emulatedHosts = useEmulatedHostSnapshots();
 	const shownHostStates = useMemo(
-		() => emulatingMachines ? [...hostStates, ...emulatedHostSnapshots()] : hostStates,
-		[emulatingMachines, hostStates],
+		() => emulatedHosts.length ? [...hostStates, ...emulatedHosts] : hostStates,
+		[emulatedHosts, hostStates],
 	);
 	const [sessionRows] = useState(() => createHostedRowsCache<DashboardSession>());
 	const [projectRows] = useState(() => createHostedRowsCache<ProjectInfo>());

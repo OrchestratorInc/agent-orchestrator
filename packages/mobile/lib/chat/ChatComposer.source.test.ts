@@ -73,7 +73,7 @@ describe("chat composer pill", () => {
 
 	it("does not clear a newer draft when an earlier send completes", () => {
 		expect(composer).toContain('const unchanged = (clearedAtSend ? current === "" : current === text) && currentQuotes === quotes;');
-		expect(composer).toContain('if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes));');
+		expect(composer).toContain('if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current));');
 		expect(composer).toContain('if (!clearedAtSend && latestText.current === text && latestQuotes.current === quotes) {');
 	});
 
@@ -93,10 +93,10 @@ describe("chat composer pill", () => {
 	// must not load its text as a draft, and a send that fails restores into it;
 	// success removes only the sent copy, not a draft saved since.
 	it("keeps a send in flight out of composers opened meanwhile", () => {
-		expect(composer).toContain('const text = draft.text === sendsInFlight.get(draftKey) ? "" : draft.text;');
+		expect(composer).toContain('const sending = draft.text === sendsInFlight.get(draftKey);\n\t\t\t\tconst text = sending ? "" : draft.text;');
 		expect(composer).toContain("if (!clearedAtSend || await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);");
 		expect(composer).toContain("listeners.add(restore);");
-		expect(composer).toContain("if (sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);\n\t\t\t\tsendFailed(draftKey, text);");
+		expect(composer).toContain("if (sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);\n\t\t\t\tsendFailed(draftKey, text, references);");
 	});
 
 	// The banner's Retry resends it under the same key; the field offering it too
