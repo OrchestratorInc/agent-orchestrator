@@ -139,7 +139,7 @@ func (q *Queries) FailUnsubmittedReviewBatchForChatTurn(ctx context.Context, arg
 }
 
 const getReviewByID = `-- name: GetReviewByID :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id, account_id
 FROM review WHERE id = ?
 `
 
@@ -161,6 +161,7 @@ type GetReviewByIDRow struct {
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
 	WorkspaceCheckoutRunID string
+	AccountID              string
 }
 
 func (q *Queries) GetReviewByID(ctx context.Context, id string) (GetReviewByIDRow, error) {
@@ -184,12 +185,13 @@ func (q *Queries) GetReviewByID(ctx context.Context, id string) (GetReviewByIDRo
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.WorkspaceCheckoutRunID,
+		&i.AccountID,
 	)
 	return i, err
 }
 
 const getReviewBySession = `-- name: GetReviewBySession :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id, account_id
 FROM review WHERE session_id = ? ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 1
 `
 
@@ -211,6 +213,7 @@ type GetReviewBySessionRow struct {
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
 	WorkspaceCheckoutRunID string
+	AccountID              string
 }
 
 func (q *Queries) GetReviewBySession(ctx context.Context, sessionID domain.SessionID) (GetReviewBySessionRow, error) {
@@ -234,12 +237,13 @@ func (q *Queries) GetReviewBySession(ctx context.Context, sessionID domain.Sessi
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.WorkspaceCheckoutRunID,
+		&i.AccountID,
 	)
 	return i, err
 }
 
 const getReviewBySessionAndHarness = `-- name: GetReviewBySessionAndHarness :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id, account_id
 FROM review WHERE session_id = ? AND harness = ?
 `
 
@@ -266,6 +270,7 @@ type GetReviewBySessionAndHarnessRow struct {
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
 	WorkspaceCheckoutRunID string
+	AccountID              string
 }
 
 func (q *Queries) GetReviewBySessionAndHarness(ctx context.Context, arg GetReviewBySessionAndHarnessParams) (GetReviewBySessionAndHarnessRow, error) {
@@ -289,6 +294,7 @@ func (q *Queries) GetReviewBySessionAndHarness(ctx context.Context, arg GetRevie
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.WorkspaceCheckoutRunID,
+		&i.AccountID,
 	)
 	return i, err
 }
@@ -925,7 +931,7 @@ func (q *Queries) ListPendingReviewRunNoticesBySession(ctx context.Context, arg 
 }
 
 const listRecoverableChatReviews = `-- name: ListRecoverableChatReviews :many
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id, account_id
 FROM review WHERE interface_mode = 'chat' AND is_archived = FALSE AND provider_conversation_id != '' ORDER BY updated_at, id
 `
 
@@ -947,6 +953,7 @@ type ListRecoverableChatReviewsRow struct {
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
 	WorkspaceCheckoutRunID string
+	AccountID              string
 }
 
 func (q *Queries) ListRecoverableChatReviews(ctx context.Context) ([]ListRecoverableChatReviewsRow, error) {
@@ -976,6 +983,7 @@ func (q *Queries) ListRecoverableChatReviews(ctx context.Context) ([]ListRecover
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.WorkspaceCheckoutRunID,
+			&i.AccountID,
 		); err != nil {
 			return nil, err
 		}
@@ -1111,8 +1119,98 @@ func (q *Queries) ListReviewRunsBySession(ctx context.Context, sessionID domain.
 	return items, nil
 }
 
+const listReviewRunsForChatTurn = `-- name: ListReviewRunsForChatTurn :many
+SELECT run.id, run.review_id, run.session_id, run.harness, run.pr_url, run.target_sha, run.status, run.verdict, run.body, run.created_at, run.github_review_id, run.delivered_at, run.batch_id, run.auto_inject_review, run.trigger_source, run.reviewer_model, run.worker_notice, run.worker_notice_attempts, run.worker_notice_error, run.worker_notice_attempted_at, run.failure_reason, run.cancelled_by, run.launch_id, run.launching_at, run.started_at, run.first_activity_at, run.cancel_requested_at, run.ended_at, run.requester_session_id FROM review_run AS run
+JOIN conversation_messages AS message ON message.client_message_id = 'review-batch:' || run.batch_id
+JOIN conversation_turns AS turn ON turn.id = message.turn_id AND turn.handled_by_review_id = run.review_id
+WHERE turn.id = ?1 AND run.batch_id != ''
+  AND message.role = 'user' AND message.origin = 'daemon'
+ORDER BY run.created_at ASC, run.id ASC
+`
+
+// The passes a reviewer Chat turn was asked to run, matched by its batch message.
+func (q *Queries) ListReviewRunsForChatTurn(ctx context.Context, turnID string) ([]ReviewRun, error) {
+	rows, err := q.db.QueryContext(ctx, listReviewRunsForChatTurn, turnID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReviewRun{}
+	for rows.Next() {
+		var i ReviewRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReviewID,
+			&i.SessionID,
+			&i.Harness,
+			&i.PRURL,
+			&i.TargetSha,
+			&i.Status,
+			&i.Verdict,
+			&i.Body,
+			&i.CreatedAt,
+			&i.GithubReviewID,
+			&i.DeliveredAt,
+			&i.BatchID,
+			&i.AutoInjectReview,
+			&i.TriggerSource,
+			&i.ReviewerModel,
+			&i.WorkerNotice,
+			&i.WorkerNoticeAttempts,
+			&i.WorkerNoticeError,
+			&i.WorkerNoticeAttemptedAt,
+			&i.FailureReason,
+			&i.CancelledBy,
+			&i.LaunchID,
+			&i.LaunchingAt,
+			&i.StartedAt,
+			&i.FirstActivityAt,
+			&i.CancelRequestedAt,
+			&i.EndedAt,
+			&i.RequesterSessionID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReviewSessionsOnAccount = `-- name: ListReviewSessionsOnAccount :many
+SELECT DISTINCT session_id FROM review WHERE account_id = ?
+`
+
+func (q *Queries) ListReviewSessionsOnAccount(ctx context.Context, accountID string) ([]domain.SessionID, error) {
+	rows, err := q.db.QueryContext(ctx, listReviewSessionsOnAccount, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.SessionID{}
+	for rows.Next() {
+		var session_id domain.SessionID
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReviewsBySession = `-- name: ListReviewsBySession :many
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at, workspace_checkout_run_id, account_id
 FROM review WHERE session_id = ? ORDER BY updated_at DESC, created_at DESC, id DESC
 `
 
@@ -1134,6 +1232,7 @@ type ListReviewsBySessionRow struct {
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
 	WorkspaceCheckoutRunID string
+	AccountID              string
 }
 
 func (q *Queries) ListReviewsBySession(ctx context.Context, sessionID domain.SessionID) ([]ListReviewsBySessionRow, error) {
@@ -1163,6 +1262,7 @@ func (q *Queries) ListReviewsBySession(ctx context.Context, sessionID domain.Ses
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.WorkspaceCheckoutRunID,
+			&i.AccountID,
 		); err != nil {
 			return nil, err
 		}
@@ -1360,6 +1460,23 @@ func (q *Queries) SelectReviewNoticeChatDelivery(ctx context.Context, arg Select
 	var i SelectReviewNoticeChatDeliveryRow
 	err := row.Scan(&i.State, &i.ErrorMessage, &i.Started)
 	return i, err
+}
+
+const setReviewAccount = `-- name: SetReviewAccount :execrows
+UPDATE review SET account_id = ? WHERE id = ?
+`
+
+type SetReviewAccountParams struct {
+	AccountID string
+	ID        string
+}
+
+func (q *Queries) SetReviewAccount(ctx context.Context, arg SetReviewAccountParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setReviewAccount, arg.AccountID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setReviewInterfaceMode = `-- name: SetReviewInterfaceMode :execrows

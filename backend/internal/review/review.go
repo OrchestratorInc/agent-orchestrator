@@ -12,6 +12,7 @@ import (
 	stdctx "context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -85,6 +86,16 @@ type Store interface {
 	ListActiveReviewRuns(ctx stdctx.Context) ([]domain.ReviewRun, error)
 	ListRecoverableChatReviews(ctx stdctx.Context) ([]domain.Review, error)
 	RecordReviewChatControllerError(ctx stdctx.Context, id, message string, now time.Time) (bool, error)
+	SetReviewAccount(ctx stdctx.Context, id, accountID string) (bool, error)
+	ListReviewSessionsOnAccount(ctx stdctx.Context, accountID string) ([]domain.SessionID, error)
+	ListReviewRunsForChatTurn(ctx stdctx.Context, turnID string) ([]domain.ReviewRun, error)
+}
+
+// Accounts decides which agent account a reviewer runs on.
+type Accounts interface {
+	ReviewerAccountID(ctx stdctx.Context, id domain.SessionID, harness domain.ReviewerHarness) (string, error)
+	ReviewerHandoffTarget(ctx stdctx.Context, harness domain.ReviewerHarness, accountID, model string) (string, error)
+	ReviewerLaunchEnv(ctx stdctx.Context, harness domain.ReviewerHarness, accountID string) (map[string]string, error)
 }
 
 // Sessions resolves the worker session under review.
@@ -118,6 +129,7 @@ type Deps struct {
 	Projects   Projects
 	RuleFiles  ProjectRuleFiles
 	Launcher   Launcher
+	Accounts   Accounts
 
 	// InstalledReviewer is the reviewer that runs for a harness; saved marks a stored choice no review has started from.
 	InstalledReviewer func(ctx stdctx.Context, harness domain.ReviewerHarness, saved bool) domain.ReviewerHarness
@@ -146,6 +158,7 @@ type Engine struct {
 	projects   Projects
 	ruleFiles  ProjectRuleFiles
 	launcher   Launcher
+	accounts   Accounts
 	installed  func(ctx stdctx.Context, harness domain.ReviewerHarness, saved bool) domain.ReviewerHarness
 	clock      func() time.Time
 	newID      func() string
@@ -181,6 +194,7 @@ func New(d Deps) *Engine {
 		projects:     d.Projects,
 		ruleFiles:    d.RuleFiles,
 		launcher:     d.Launcher,
+		accounts:     d.Accounts,
 		installed:    d.InstalledReviewer,
 		clock:        clock,
 		newID:        newID,
@@ -323,6 +337,15 @@ type TriggerOptions struct {
 	// the worker's branch just before this trigger and found none, so a
 	// no-PR error may say so.
 	BranchPRLookupFoundNone bool
+
+	limitRetry *limitRetry
+}
+
+// limitRetry reruns a usage-limited batch on another account.
+type limitRetry struct {
+	batchID   string
+	accountID string
+	prURLs    map[string]bool
 }
 
 // TriggerWithOptions starts reviews for every PR on the worker session that needs review.
@@ -391,7 +414,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			}
 		}
 	}
-	if source == domain.ReviewTriggerAuto {
+	if source == domain.ReviewTriggerAuto && opts.limitRetry == nil {
 		if reason := autoReviewSessionReason(worker, e.clock()); reason != "" {
 			return TriggerResult{SkipReason: reason}, nil
 		}
@@ -433,6 +456,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		prs = only
 	}
+	if opts.limitRetry != nil {
+		prs = slices.DeleteFunc(slices.Clone(prs), func(pr domain.PullRequest) bool { return !opts.limitRetry.prURLs[pr.URL] })
+	}
 	runs, err := e.store.ListReviewRunsBySession(ctx, workerID)
 	if err != nil {
 		return TriggerResult{}, err
@@ -464,6 +490,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	} else if !overrideConfig.IsZero() {
 		config = mergeReviewerAgentConfig(config, overrideConfig)
 		hasConfigOverride = config != resolvedConfig
+	}
+	if opts.limitRetry != nil {
+		hasConfigOverride = false
 	}
 	// Kiro only warns about an unknown level and runs at the model default, so
 	// a per-pass level for a Kiro reviewer is checked here, where it can still
@@ -535,6 +564,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return TriggerResult{}, errors.Errorf("%w: %s is still stopping its previous review; try again in a few seconds", ErrReviewAlreadyRunning, harness)
 	}
 	hadRunningReviewer := HasRunningRun(runs, harness)
+	if hadRunningReviewer && opts.limitRetry != nil {
+		return TriggerResult{}, ErrReviewAlreadyRunning
+	}
 	reviews := Plan(prs, runs)
 	if source == domain.ReviewTriggerAuto || opts.Rerun {
 		planner := Plan
@@ -678,6 +710,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		if batchID == "" {
 			batchID = e.newID()
+			if opts.limitRetry != nil {
+				batchID = opts.limitRetry.batchID
+			}
 		}
 		run := domain.ReviewRun{
 			ID:                 e.newID(),
@@ -788,6 +823,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		rollbackCtx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if hasReview {
+			if _, accountErr := e.store.SetReviewAccount(rollbackCtx, previousReview.ID, previousReview.AccountID); accountErr != nil {
+				cause = errors.Join(cause, accountErr)
+			}
 			var restoredActivity domain.ActivityState
 			if previousStopped {
 				previousReview.ControllerGeneration = ""
@@ -825,6 +863,19 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		launchAgentSessionID = ""
 	}
 	persistedAgentSessionID := launchAgentSessionID
+	accountID, err := e.reviewerAccountID(ctx, workerID, harness)
+	if err != nil {
+		return TriggerResult{}, failRuns(domain.ReviewFailurePreflightFailed, err)
+	}
+	if opts.limitRetry != nil {
+		accountID = opts.limitRetry.accountID
+	}
+	if !freshReviewer && !hadRunningReviewer && reviewRow.ReviewerHandleID != "" && reviewRow.AccountID != accountID {
+		if err := e.launcher.Destroy(ctx, reviewRow.ReviewerHandleID); err != nil {
+			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
+		}
+		reviewRow.ReviewerHandleID = ""
+	}
 	if !freshReviewer && reviewRow.ReviewerHandleID != "" && reviewerPaneReusable(reviewRow, hadRunningReviewer) {
 		alive, err := e.launcher.Alive(ctx, reviewRow.ReviewerHandleID, reviewRow.ReviewerLaunchID)
 		if err != nil {
@@ -888,6 +939,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		launchSpec := reviewLaunchSpec(worker, harness, config, reviewerRules, launchRun, queue, 0, launchAgentSessionID, launchID)
 		launchSpec.ProjectEnv = projectEnv
+		if launchSpec.AccountEnv, err = e.bindReviewerAccount(ctx, reviewRow.ID, harness, accountID); err != nil {
+			return TriggerResult{}, rollbackReplacement(err)
+		}
 		launchSpec.InterfaceMode = selectedMode
 		launchSpec.DeferInitialMessage = deferInitialMessage
 		if staleLaunchPolicy && !modeChanging && reviewerHandleName(previousHandleID) == reviewerHandleID(workerID) {
@@ -975,7 +1029,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			if modeChanging || replaceWorkspaceSurface {
 				return TriggerResult{}, rollbackReplacement(errors.Errorf("destroy previous reviewer: %w", err))
 			}
-			if _, rollbackErr := e.upsertReview(ctx, worker, harness, previousHandleID, previousAgentSessionID, "", "", "", now); rollbackErr != nil {
+			_, rollbackErr := e.upsertReview(ctx, worker, harness, previousHandleID, previousAgentSessionID, "", "", "", now)
+			_, accountErr := e.store.SetReviewAccount(ctx, previousReview.ID, previousReview.AccountID)
+			if rollbackErr = errors.Join(rollbackErr, accountErr); rollbackErr != nil {
 				return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, errors.Errorf("destroy previous reviewer: %w; rollback review row: %w", err, rollbackErr))
 			}
 			if handleID != "" {
@@ -1180,7 +1236,7 @@ func (e *Engine) SwitchReviewer(
 		return SessionReviews{}, err
 	}
 	if previousSelected == selected && previousConfig != selectedConfig {
-		if err := e.resetReviewerRuntimeLocked(ctx, workerID, selected); err != nil {
+		if err := e.resetReviewerRuntimeLocked(ctx, workerID, selected, false); err != nil {
 			return SessionReviews{}, err
 		}
 	}
@@ -1330,7 +1386,7 @@ func reviewRunsContainRunningForReview(runs []domain.ReviewRun, review domain.Re
 	return false
 }
 
-func (e *Engine) resetReviewerRuntimeLocked(ctx stdctx.Context, workerID domain.SessionID, harness domain.ReviewerHarness) error {
+func (e *Engine) resetReviewerRuntimeLocked(ctx stdctx.Context, workerID domain.SessionID, harness domain.ReviewerHarness, keepConversation bool) error {
 	review, ok, err := e.store.GetReviewBySessionAndHarness(ctx, workerID, harness)
 	if err != nil || !ok {
 		return err
@@ -1343,10 +1399,115 @@ func (e *Engine) resetReviewerRuntimeLocked(ctx stdctx.Context, workerID domain.
 			return err
 		}
 	}
+	if keepConversation {
+		return nil
+	}
 	if _, err := e.store.UpdateReviewAgentSessionID(ctx, review.ID, ""); err != nil {
 		return err
 	}
 	return nil
+}
+
+func (e *Engine) reviewerAccountID(ctx stdctx.Context, workerID domain.SessionID, harness domain.ReviewerHarness) (string, error) {
+	if e.accounts == nil {
+		return "", nil
+	}
+	accountID, err := e.accounts.ReviewerAccountID(ctx, workerID, harness)
+	if err != nil {
+		return "", errors.Errorf("reviewer account: %w", err)
+	}
+	return accountID, nil
+}
+
+// bindReviewerAccount records accountID before its credentials are read, so an
+// account being removed either refuses this launch or finds the reviewer to stop.
+func (e *Engine) bindReviewerAccount(ctx stdctx.Context, reviewID string, harness domain.ReviewerHarness, accountID string) (map[string]string, error) {
+	if e.accounts == nil {
+		return nil, nil
+	}
+	if _, err := e.store.SetReviewAccount(ctx, reviewID, accountID); err != nil {
+		return nil, err
+	}
+	env, err := e.accounts.ReviewerLaunchEnv(ctx, harness, accountID)
+	if err != nil {
+		return nil, errors.Errorf("reviewer account: %w", err)
+	}
+	return env, nil
+}
+
+const limitRetryBatchPrefix = "limit-retry-"
+
+// RetryLimitedReview moves the reviewer whose Chat turn hit its account's usage
+// limit to another account with room and runs the failed review there. The retry's
+// batch ID names the failed batch, so a review is never retried twice.
+func (e *Engine) RetryLimitedReview(ctx stdctx.Context, turnID string) error {
+	runs, err := e.store.ListReviewRunsForChatTurn(ctx, turnID)
+	if err != nil {
+		return err
+	}
+	runs = slices.DeleteFunc(runs, func(run domain.ReviewRun) bool { return run.Status != domain.ReviewRunFailed })
+	if e.accounts == nil || len(runs) == 0 || strings.HasPrefix(runs[0].BatchID, limitRetryBatchPrefix) {
+		return nil
+	}
+	failed := runs[0]
+	retry := &limitRetry{batchID: limitRetryBatchPrefix + failed.BatchID, prURLs: map[string]bool{}}
+	for _, run := range runs {
+		retry.prURLs[run.PRURL] = true
+	}
+	all, err := e.store.ListReviewRunsBySession(ctx, failed.SessionID)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(all, func(run domain.ReviewRun) bool { return run.BatchID == retry.batchID }) {
+		return nil
+	}
+	review, found, err := e.store.GetReviewBySessionAndHarness(ctx, failed.SessionID, failed.Harness)
+	if err != nil || !found {
+		return err
+	}
+	retry.accountID, err = e.accounts.ReviewerHandoffTarget(ctx, failed.Harness, review.AccountID, failed.ReviewerModel)
+	if err != nil || retry.accountID == "" {
+		return err
+	}
+	_, err = e.TriggerWithOptions(ctx, failed.SessionID, TriggerOptions{
+		Harness: failed.Harness, Config: domain.AgentConfig{Model: failed.ReviewerModel},
+		Source: failed.TriggerSource, RequesterSessionID: failed.RequesterSessionID, limitRetry: retry,
+	})
+	if errors.Is(err, ErrInvalid) || errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// StopReviewersOnAccount stops every live reviewer on accountID, keeping its conversation.
+func (e *Engine) StopReviewersOnAccount(ctx stdctx.Context, accountID string) error {
+	if err := e.waitForChatRecovery(ctx); err != nil {
+		return err
+	}
+	sessions, err := e.store.ListReviewSessionsOnAccount(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, id := range sessions {
+		errs = append(errs, e.stopSessionReviewersOnAccount(ctx, id, accountID))
+	}
+	return errors.Join(errs...)
+}
+
+func (e *Engine) stopSessionReviewersOnAccount(ctx stdctx.Context, id domain.SessionID, accountID string) error {
+	defer e.lockWorker(id)()
+	reviews, err := e.store.ListReviewsBySession(ctx, id)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, review := range reviews {
+		if review.AccountID == accountID {
+			errs = append(errs, e.resetReviewerRuntimeLocked(ctx, id, review.Harness, true))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // RestoreReviewer relaunches the reviewer terminal for a restored worker when
@@ -1468,7 +1629,18 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 		return RestoreReviewerResult{}, err
 	}
 	defer releaseHarness()
-	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, Harness: review.Harness, WorkspacePath: checkout, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
+	accountEnv, err := e.bindReviewerAccount(ctx, review.ID, review.Harness, review.AccountID)
+	if review.AccountID == "" || errors.Is(err, ports.ErrAgentAccountUnknown) || errors.Is(err, ports.ErrAgentAccountChanged) {
+		var accountID string
+		if accountID, err = e.reviewerAccountID(ctx, worker.ID, review.Harness); err != nil {
+			return RestoreReviewerResult{}, err
+		}
+		accountEnv, err = e.bindReviewerAccount(ctx, review.ID, review.Harness, accountID)
+	}
+	if err != nil {
+		return RestoreReviewerResult{}, err
+	}
+	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, AccountEnv: accountEnv, Harness: review.Harness, WorkspacePath: checkout, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
 	if err != nil {
 		return RestoreReviewerResult{}, errors.Join(errors.Errorf("restore reviewer: %w", err), e.destroyFailedLaunch(ctx, launch.HandleID))
 	}
@@ -1551,6 +1723,14 @@ func (e *Engine) restoreReviewerLocked(
 			return RestoreReviewerResult{}, err
 		}
 	}
+	accountID, err := e.reviewerAccountID(ctx, workerID, harness)
+	if err != nil {
+		return RestoreReviewerResult{}, err
+	}
+	accountEnv, err := e.bindReviewerAccount(ctx, reviewRow.ID, harness, accountID)
+	if err != nil {
+		return RestoreReviewerResult{}, err
+	}
 	launchID := e.newID()
 	// A reviewer being relaunched is no longer "exited". Clear that before the
 	// launch so clients stop offering Restore for a reviewer that is back, while
@@ -1598,6 +1778,7 @@ func (e *Engine) restoreReviewerLocked(
 	}
 	defer releaseHarness()
 	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{
+		AccountEnv:             accountEnv,
 		ReviewSessionID:        reviewRow.ID,
 		LaunchID:               launchID,
 		WorkerID:               worker.ID,
@@ -2420,6 +2601,7 @@ func (e *Engine) upsertReview(ctx stdctx.Context, worker domain.SessionRecord, h
 		if existing.IsArchived {
 			review.ReviewerActivityState = existing.ReviewerActivityState
 		}
+		review.AccountID = existing.AccountID
 		review.CreatedAt = existing.CreatedAt
 		if checkoutRunID == "" {
 			review.WorkspaceCheckoutRunID = existing.WorkspaceCheckoutRunID

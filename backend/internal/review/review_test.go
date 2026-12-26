@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -401,6 +403,18 @@ func (f *fakeStore) RecordReviewChatControllerError(_ context.Context, id, messa
 	}
 	f.recoveryErrors[id] = message
 	return true, nil
+}
+
+func (f *fakeStore) SetReviewAccount(context.Context, string, string) (bool, error) {
+	return true, nil
+}
+
+func (f *fakeStore) ListReviewRunsForChatTurn(context.Context, string) ([]domain.ReviewRun, error) {
+	return nil, nil
+}
+
+func (f *fakeStore) ListReviewSessionsOnAccount(context.Context, string) ([]domain.SessionID, error) {
+	return nil, nil
 }
 
 type fakeSessions struct {
@@ -1651,6 +1665,194 @@ func TestSwitchReviewerRestartsLivePaneWhenOnlyConfigChanges(t *testing.T) {
 	}
 	if res.ReviewerHandleID != "codex-pane-2" || res.ReviewerHarness != domain.ReviewerCodex {
 		t.Fatalf("result = %+v", res)
+	}
+}
+
+type fakeAccounts struct {
+	session, room, refused string
+	refusal                error
+}
+
+func (f *fakeAccounts) ReviewerAccountID(context.Context, domain.SessionID, domain.ReviewerHarness) (string, error) {
+	return f.session, nil
+}
+
+func (f *fakeAccounts) ReviewerHandoffTarget(context.Context, domain.ReviewerHarness, string, string) (string, error) {
+	return f.room, nil
+}
+
+func (f *fakeAccounts) ReviewerLaunchEnv(_ context.Context, _ domain.ReviewerHarness, id string) (map[string]string, error) {
+	if id == f.refused {
+		return nil, f.refusal
+	}
+	return map[string]string{"CODEX_HOME": id}, nil
+}
+
+func TestReviewerFollowsItsAccountAndKeepsItsConversation(t *testing.T) {
+	ctx := context.Background()
+	st := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	worker.ReviewerHarness = domain.ReviewerCodex
+	worker.CreatedAt, worker.UpdatedAt = time.Now().UTC(), time.Now().UTC()
+	seedReviewWorker(t, st, worker)
+	launcher := &fakeLauncher{alive: true, handle: "codex-pane", agentSessionID: "codex-native"}
+	accounts := &fakeAccounts{session: "work"}
+	eng := newEngineForTest(st, st, prAt("sha1"), fakeProjects{}, launcher)
+	eng.accounts, eng.newID = accounts, uuid.NewString
+	assertLaunch := func(step, account, conversation string) {
+		t.Helper()
+		if got := launcher.gotSpec; got.AccountEnv["CODEX_HOME"] != account || got.AgentSessionID != conversation {
+			t.Fatalf("%s: launched on %q in %q, want %q in %q", step, got.AccountEnv["CODEX_HOME"], got.AgentSessionID, account, conversation)
+		}
+	}
+	review := func(step string) {
+		t.Helper()
+		if _, err := eng.TriggerWithOptions(ctx, worker.ID, TriggerOptions{Harness: domain.ReviewerCodex, Rerun: true}); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if err := eng.endReviewerRuns(ctx, worker.ID, nil, endAsFailed(domain.ReviewFailureTurnEndedWithoutSubmit)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	review("first review")
+	assertLaunch("first review", "work", "")
+	review("same account")
+	if launcher.spawnCount != 1 || !launcher.notified {
+		t.Fatalf("same account: %d launches, want the live reviewer reused", launcher.spawnCount)
+	}
+	accounts.session = "personal"
+	review("session moved")
+	assertLaunch("session moved", "personal", "codex-native")
+
+	launcher.destroyed = false
+	if err := eng.StopReviewersOnAccount(ctx, "work"); err != nil || launcher.destroyed {
+		t.Fatalf("removing another account: %v, stopped %v", err, launcher.destroyed)
+	}
+	for _, harness := range []domain.ReviewerHarness{domain.ReviewerCodex, domain.ReviewerClaudeCode} {
+		if _, err := eng.TriggerWithOptions(ctx, worker.ID, TriggerOptions{Harness: harness, Rerun: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stops := launcher.destroyCalls
+	launcher.killOnDestroy, launcher.destroyErr, launcher.destroyErrCall = true, errors.New("busy"), stops+1
+	if err := eng.StopReviewersOnAccount(ctx, "personal"); err == nil || launcher.destroyCalls != stops+2 {
+		t.Fatalf("one of two reviewers cannot stop: %v after %d stops", err, launcher.destroyCalls-stops)
+	}
+	if err := eng.StopReviewersOnAccount(ctx, "personal"); err != nil {
+		t.Fatalf("removing its account: %v", err)
+	}
+	if err := eng.EvaluateSession(ctx, worker.ID); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := st.ListActiveReviewRunsBySession(ctx, worker.ID); err != nil || len(active) != 0 {
+		t.Fatalf("reviews left running after their reviewers stopped: %d, %v", len(active), err)
+	}
+}
+
+func TestUsageLimitedReviewMovesAccountAndRetriesOnce(t *testing.T) {
+	ctx := context.Background()
+	st := newSQLiteReviewStore(t)
+	since := time.Now().UTC().Add(-time.Minute)
+	worker := liveWorker()
+	worker.ReviewerHarness = domain.ReviewerCodex
+	worker.CreatedAt, worker.UpdatedAt = since, since
+	seedReviewWorker(t, st, worker)
+	launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, alive: true, handle: "chat", agentSessionID: "codex-native"}
+	accounts := &fakeAccounts{session: "work"}
+	eng := newEngineForTest(st, st, prAt("sha1"), fakeProjects{}, launcher)
+	eng.accounts, eng.newID, eng.clock = accounts, uuid.NewString, time.Now
+	const limit = "You've hit your usage limit. Please try again later."
+	conversationID := ""
+	hitLimit := func() {
+		t.Helper()
+		row, _, err := st.GetReviewBySessionAndHarness(ctx, worker.ID, domain.ReviewerCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now, turn := time.Now().UTC(), uuid.NewString()
+		if conversationID == "" {
+			conversation, err := st.CreateReviewConversation(ctx, "reviewer", row.ID, worker.ProjectID, worker.ID, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conversationID = conversation.ID
+		}
+		if ok, err := st.ClaimReviewChatController(ctx, row.ID, "codex-native", turn, now); err != nil || !ok {
+			t.Fatalf("claim: %v %v", ok, err)
+		}
+		message := domain.ConversationMessage{ID: uuid.NewString(), ClientMessageID: BatchMessageID(launcher.gotSpec.BatchID), Text: "Review", Origin: domain.MessageOriginDaemon}
+		if ok, err := st.AppendReviewUserMessage(ctx, conversationID, worker.ID, row.ID, turn, message, turn, now); err != nil || !ok {
+			t.Fatalf("append: %v %v", ok, err)
+		}
+		if err := errors.Join(st.BindTurnToProvider(ctx, turn, turn, now), st.SettleTurn(ctx, conversationID, turn, domain.TurnStateFailed, limit, now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handoff := func(step string, wantRuns int) {
+		t.Helper()
+		turns, err := st.AccountHandoffCandidateTurns(ctx, since)
+		if err != nil || len(turns) == 0 {
+			t.Fatalf("%s: candidate turns = %d, %v", step, len(turns), err)
+		}
+		for _, turn := range turns {
+			if err := eng.RetryLimitedReview(ctx, turn.ID); err != nil {
+				t.Fatalf("%s: %v", step, err)
+			}
+		}
+		if runs, err := st.ListReviewRunsBySession(ctx, worker.ID); err != nil || len(runs) != wantRuns {
+			t.Fatalf("%s: %d review runs, %v, want %d", step, len(runs), err, wantRuns)
+		}
+	}
+	latest := func() domain.ReviewRun {
+		t.Helper()
+		runs, err := st.ListReviewRunsBySession(ctx, worker.ID)
+		if err != nil || len(runs) == 0 {
+			t.Fatalf("runs = %d, %v", len(runs), err)
+		}
+		return runs[0]
+	}
+
+	if _, err := eng.TriggerWithOptions(ctx, worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto}); err != nil {
+		t.Fatal(err)
+	}
+	hitLimit()
+	handoff("no account has room", 1)
+	if run := latest(); run.Status != domain.ReviewRunFailed || run.Body != limit {
+		t.Fatalf("review without an account to move to = %s %q", run.Status, run.Body)
+	}
+
+	accounts.room = "personal"
+	handoff("another account has room", 2)
+	if got := launcher.gotSpec; got.AccountEnv["CODEX_HOME"] != "personal" || got.ProviderConversationID != "codex-native" {
+		t.Fatalf("retried on %q in %q", got.AccountEnv["CODEX_HOME"], got.ProviderConversationID)
+	}
+	if run := latest(); !run.Status.IsActive() || run.TriggerSource != domain.ReviewTriggerAuto {
+		t.Fatalf("retried review = %s from %s", run.Status, run.TriggerSource)
+	}
+	handoff("retry still running", 2)
+	hitLimit()
+	handoff("retry hit the limit too", 2)
+
+	restore := func(refusal error) (string, bool, error) {
+		t.Helper()
+		launcher.alive, launcher.spawned, launcher.restored = false, false, false
+		accounts.refused, accounts.refusal = "personal", refusal
+		row, _, err := st.GetReviewBySessionAndHarness(ctx, worker.ID, domain.ReviewerCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, restoreErr := eng.restoreRecoverableChatReviewer(ctx, row)
+		if row, _, err = st.GetReviewBySessionAndHarness(ctx, worker.ID, domain.ReviewerCodex); err != nil {
+			t.Fatal(err)
+		}
+		return row.AccountID, result.Restored, restoreErr
+	}
+	if account, restored, err := restore(errors.New("busy")); err == nil || restored || account != "personal" {
+		t.Fatalf("restore with its account unreadable = %q, %v, want it to stay and fail", account, err)
+	}
+	if account, restored, err := restore(ports.ErrAgentAccountChanged); err != nil || !restored || account != "work" {
+		t.Fatalf("restore with its account being removed = %q, %v, want the session's", account, err)
 	}
 }
 

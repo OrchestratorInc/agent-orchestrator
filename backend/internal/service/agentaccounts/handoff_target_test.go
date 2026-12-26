@@ -69,6 +69,9 @@ func TestHandoffTargetPicksMostVerifiedRoomForTheModel(t *testing.T) {
 			if err != nil || got != tc.want {
 				t.Fatalf("HandoffTarget = %q, %v; want %q", got, err, tc.want)
 			}
+			if got, err := svc.ReviewerHandoffTarget(ctx, domain.ReviewerClaudeCode, "a", tc.model); err != nil || got != tc.want {
+				t.Fatalf("ReviewerHandoffTarget = %q, %v; want %q", got, err, tc.want)
+			}
 		})
 	}
 	if _, err := svc.HandoffTarget(ctx, "session", domain.HarnessCodex, ""); err == nil {

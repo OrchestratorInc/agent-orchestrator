@@ -53,6 +53,7 @@ type accountHandoff struct {
 	turnID         string
 	conversationID string
 	sessionID      domain.SessionID
+	review         bool
 
 	busy      bool
 	done      bool
@@ -71,6 +72,13 @@ func (s *Service) SetAccountHandoff(enabled func(context.Context) bool, accounts
 	defer s.handoffMu.Unlock()
 	s.handoff = accountHandoffDeps{enabled: enabled, accounts: accounts, mover: mover}
 	s.handoffSince = s.now()
+}
+
+// SetReviewHandoff wires what moves a usage-limited reviewer and retries its review once.
+func (s *Service) SetReviewHandoff(retry func(ctx context.Context, turnID string) error) {
+	s.handoffMu.Lock()
+	defer s.handoffMu.Unlock()
+	s.reviewHandoff = retry
 }
 
 // AccountHandoffIdle reports whether no account handoff is being claimed, is
@@ -207,7 +215,7 @@ func (s *Service) MoveUsageLimitedSession(ctx context.Context, id domain.Session
 
 func (s *Service) claimAccountHandoffs(ctx context.Context, store accountHandoffStore, deps accountHandoffDeps) ([]*accountHandoff, error) {
 	s.handoffMu.Lock()
-	since := s.handoffSince
+	since, reviews := s.handoffSince, s.reviewHandoff != nil
 	s.handoffMu.Unlock()
 	if recent := s.now().Add(-accountHandoffWindow); recent.After(since) {
 		since = recent
@@ -225,6 +233,12 @@ func (s *Service) claimAccountHandoffs(ctx context.Context, store accountHandoff
 		_, seen := s.handoffs[turn.ID]
 		s.handoffMu.Unlock()
 		if seen {
+			continue
+		}
+		if turn.HandledByReviewID != "" {
+			if reviews {
+				claimed = append(claimed, &accountHandoff{turnID: turn.ID, conversationID: turn.ConversationID, sessionID: turn.HandledBySessionID, review: true, stepAt: s.now()})
+			}
 			continue
 		}
 		record, found, err := s.sessions.GetSession(ctx, turn.HandledBySessionID)
@@ -245,6 +259,8 @@ func (s *Service) claimAccountHandoffs(ctx context.Context, store accountHandoff
 
 func (s *Service) stepAccountHandoff(ctx context.Context, store accountHandoffStore, deps accountHandoffDeps, h *accountHandoff) (bool, error) {
 	switch {
+	case h.review:
+		return s.handoffReview(ctx, deps, h)
 	case h.releasing:
 		return s.releaseAccountHandoffQueue(ctx, h)
 	case h.transitionID == "":
@@ -253,6 +269,16 @@ func (s *Service) stepAccountHandoff(ctx context.Context, store accountHandoffSt
 		return s.settleAccountHandoffMove(ctx, store, deps, h)
 	}
 	return s.retryAccountHandoff(ctx, store, deps, h)
+}
+
+func (s *Service) handoffReview(ctx context.Context, deps accountHandoffDeps, h *accountHandoff) (bool, error) {
+	if !deps.enabled(ctx) {
+		return true, nil
+	}
+	if err := s.reviewHandoff(ctx, h.turnID); err != nil {
+		return s.giveUpAfter(h, err)
+	}
+	return true, nil
 }
 
 func (s *Service) selectAccountHandoff(ctx context.Context, store accountHandoffStore, deps accountHandoffDeps, h *accountHandoff) (bool, error) {

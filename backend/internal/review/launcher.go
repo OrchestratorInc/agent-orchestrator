@@ -96,6 +96,7 @@ type LaunchSpec struct {
 	WorkerID        domain.SessionID
 	ProjectID       domain.ProjectID
 	ProjectEnv      map[string]string
+	AccountEnv      map[string]string
 	ReviewerRules   string
 	Harness         domain.ReviewerHarness
 	AgentConfig     domain.AgentConfig
@@ -377,6 +378,7 @@ func (l *agentLauncher) invocation(spec LaunchSpec) ports.ReviewInvocation {
 		ReviewIndex:     spec.ReviewIndex,
 		Config:          spec.AgentConfig,
 		ProjectEnv:      spec.ProjectEnv,
+		AccountEnv:      spec.AccountEnv,
 		WorkspacePath:   spec.WorkspacePath,
 		DataDir:         l.dataDir,
 		RunFilePath:     l.runFile,
@@ -472,6 +474,7 @@ func (l *agentLauncher) prepareIdleInvocation(spec LaunchSpec) (ports.ReviewInvo
 		AgentSessionID:   spec.AgentSessionID,
 		Config:           spec.AgentConfig,
 		ProjectEnv:       spec.ProjectEnv,
+		AccountEnv:       spec.AccountEnv,
 		WorkspacePath:    spec.WorkspacePath,
 		DataDir:          l.dataDir,
 		RunFilePath:      l.runFile,
@@ -582,7 +585,7 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 		providerID, err = l.chat.StartReviewChat(ctx, start)
 	}
 	if err != nil {
-		return LaunchResult{}, agentlaunch.RedactError(err, spec.ProjectEnv)
+		return LaunchResult{}, redactLaunchError(err, spec)
 	}
 	return LaunchResult{HandleID: reviewerChatHandlePrefix + spec.ReviewSessionID, LaunchID: strings.TrimSpace(spec.LaunchID), AgentSessionID: providerID}, nil
 }
@@ -660,7 +663,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		Env:           env,
 	})
 	if err != nil {
-		return LaunchResult{}, errors.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
+		return LaunchResult{}, errors.Errorf("reviewer runtime: %w", redactLaunchError(err, spec))
 	}
 	if vp, ok := reviewer.(ports.ReviewerPolicyVersion); ok {
 		if version := strings.TrimSpace(vp.ReviewPolicyVersion()); version != "" {
@@ -1190,18 +1193,17 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 			}
 		}
 	}
+	for key, value := range spec.AccountEnv {
+		if _, set := spec.ProjectEnv[key]; set && key == "CODEX_SQLITE_HOME" {
+			continue
+		}
+		setLaunchEnv(env, key, value)
+	}
 	// Use the same endpoint snapshot that command construction received, as
 	// resolved, so the variables it clears stay blank even when the project
 	// sets them.
 	for key, value := range endpointEnv {
-		if runtime.GOOS == "windows" {
-			for existing := range env {
-				if existing != key && strings.EqualFold(existing, key) {
-					delete(env, existing)
-				}
-			}
-		}
-		env[key] = value
+		setLaunchEnv(env, key, value)
 	}
 	if strings.TrimSpace(l.runFile) != "" {
 		env[EnvRunFile] = l.runFile
@@ -1231,6 +1233,21 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 		}
 	}
 	return env
+}
+
+func setLaunchEnv(env map[string]string, key, value string) {
+	if runtime.GOOS == "windows" {
+		for existing := range env {
+			if existing != key && strings.EqualFold(existing, key) {
+				delete(env, existing)
+			}
+		}
+	}
+	env[key] = value
+}
+
+func redactLaunchError(err error, spec LaunchSpec) error {
+	return agentlaunch.RedactError(agentlaunch.RedactError(err, spec.ProjectEnv), spec.AccountEnv)
 }
 
 func (l *agentLauncher) ensureAOShimDir() (string, error) {

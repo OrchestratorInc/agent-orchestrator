@@ -517,10 +517,25 @@ func TestRemovingAnAccountKeepsNewLaunchesOffIt(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	reviewer := func(want string) {
+		t.Helper()
+		if got, err := svc.ReviewerAccountID(ctx, "running", domain.ReviewerClaudeCode); err != nil || got != want {
+			t.Errorf("reviewer account = %q, %v, want %q", got, err, want)
+		}
+	}
+	reviewer(accountID)
+	if env, err := svc.ReviewerLaunchEnv(ctx, domain.ReviewerClaudeCode, accountID); err != nil || env["CLAUDE_CONFIG_DIR"] != b {
+		t.Errorf("reviewer env = %v, %v, want the account's folder", env, err)
+	}
+
 	refuse := errors.New("an agent would not stop")
 	svc.SetAgentStopper(func(ctx context.Context, id string) error {
 		if got, _ := svc.SessionAccountID(ctx, "running", domain.HarnessClaudeCode); got != accountID {
 			t.Errorf("session on the account reads as %q while it is removed", got)
+		}
+		reviewer("device-claude")
+		if _, err := svc.ReviewerLaunchEnv(ctx, domain.ReviewerClaudeCode, accountID); !errors.Is(err, ports.ErrAgentAccountChanged) {
+			t.Errorf("reviewer launch during removal: %v, want refusal", err)
 		}
 		env, _ := svc.SessionLaunchEnv(ctx, "launching", domain.HarnessClaudeCode)
 		if env["CLAUDE_CONFIG_DIR"] != "" || store.bindings["launching"] != "device-claude" {
