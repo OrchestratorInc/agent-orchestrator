@@ -2931,7 +2931,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		isOrchestrator,
 		reviewerHarness,
 		selectTab,
-		selectedTabKey,
 		session,
 		sessionId,
 		sessionLabel,
