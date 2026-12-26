@@ -276,7 +276,7 @@ export function ArtifactsView() {
 	const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
 	const [confirmingBulkDelete, setConfirmingBulkDelete] = useState(false);
 	const selectButtonRef = useRef<HTMLButtonElement>(null);
-	const createButtonRef = useRef<HTMLButtonElement>(null);
+	const createButtonRef = useRef<HTMLElement>(null);
 	const bulkDeleteSucceededRef = useRef(false);
 	const restoreBulkDeleteFocus = useRestoreFocusOnClose(confirmingBulkDelete);
 	// A selected file deleted elsewhere leaves the selection as the list
@@ -372,11 +372,11 @@ export function ArtifactsView() {
 	};
 	const focusFallbackControl = useCallback((event: Event) => {
 		const selectButton = selectButtonRef.current;
-		const createButton = createButtonRef.current;
+		const createControl = createButtonRef.current;
 		const target = selectButton?.isConnected && !selectButton.disabled
 			? selectButton
-			: createButton?.isConnected && !createButton.disabled
-				? createButton
+			: createControl?.isConnected && !(createControl instanceof HTMLButtonElement && createControl.disabled)
+				? createControl
 				: null;
 		if (!target) return;
 		event.preventDefault();
@@ -1124,7 +1124,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	);
 });
 
-function EmptyArtifacts({ workspaces, illustration = true, className, triggerRef }: { workspaces: readonly WorkspaceSummary[]; illustration?: boolean; className?: string; triggerRef?: RefObject<HTMLButtonElement | null> }) {
+function EmptyArtifacts({ workspaces, illustration = true, className, triggerRef }: { workspaces: readonly WorkspaceSummary[]; illustration?: boolean; className?: string; triggerRef?: RefObject<HTMLElement | null> }) {
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const { agentReady, create, pending } = useCreateArtifactSession();
@@ -1183,7 +1183,7 @@ function CreateArtifactMenu({
 	className?: string;
 	/** Why Scratchpad and local projects cannot start a session; cloud projects run their own agent. */
 	localDisabledReason?: string;
-	triggerRef?: RefObject<HTMLButtonElement | null>;
+	triggerRef?: RefObject<HTMLElement | null>;
 }) {
 	const { t } = useTranslation();
 	const projectAvatars = useProjectAvatars(workspaces);
@@ -1200,7 +1200,7 @@ function CreateArtifactMenu({
 	const disabled = pending || Boolean(disabledReason);
 	const trigger =
 		label === "new" ? (
-			<Button ref={triggerRef} loading={pending} type="button" size="icon-sm"
+			<Button ref={disabledReason ? undefined : triggerRef} loading={pending} type="button" size="icon-sm"
 				variant="quiet"
 				className={className}
 				disabled={disabled}
@@ -1209,7 +1209,7 @@ function CreateArtifactMenu({
 				<Plus aria-hidden="true" className="size-icon-sm" />
 			</Button>
 		) : (
-			<Button ref={triggerRef} loading={pending} loadingLabel={t("artifacts.creating")} size="sm" className={className} disabled={disabled}>
+			<Button ref={disabledReason ? undefined : triggerRef} loading={pending} loadingLabel={t("artifacts.creating")} size="sm" className={className} disabled={disabled}>
 				{t("artifacts.create")}
 				<ChevronDown aria-hidden="true" className="size-icon-sm" />
 			</Button>
@@ -1218,7 +1218,7 @@ function CreateArtifactMenu({
 		return (
 			<Tooltip>
 				<TooltipTrigger asChild>
-					<span tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
+					<span ref={triggerRef} tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
 						{trigger}
 					</span>
 				</TooltipTrigger>
