@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 const stored = vi.hoisted(() => new Map<string, string>());
+const reads = vi.hoisted(() => ({ failing: 0 }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
-	getItem: async (key: string) => stored.get(key) ?? null,
+	getItem: async (key: string) => {
+		if (reads.failing > 0) { reads.failing -= 1; throw new Error("storage busy"); }
+		return stored.get(key) ?? null;
+	},
 	setItem: async (key: string, value: string) => { stored.set(key, value); },
 	removeItem: async (key: string) => { stored.delete(key); },
 } }));
@@ -82,5 +86,22 @@ describe("a long paste", () => {
 		expect(relaunched.readComposerAttachments("m.s9").items).toEqual([file]);
 		relaunched.forgetComposerAttachments("m.s9", new Set([file.id]));
 		await vi.waitFor(() => expect(stored.size).toBe(0));
+	});
+	it("keeps the saved paste when another is added before it was read back, or when a read fails", async () => {
+		const [before, after] = ["first line\n", "other line\n"].map((line, at) => ({ ...pastedTextAttachment(line.repeat(700), [], 500_000)!, id: `pasted-text-${at}` }));
+		const at = "ao.chat.draft.m.s10.pasted";
+		stored.set(at, JSON.stringify([before]));
+		vi.resetModules();
+		const relaunched = await import("./composerAttachments");
+		const names = () => (JSON.parse(stored.get(at)!) as ComposerAttachment[]).map((item) => item.name);
+		reads.failing = 2;
+		await expect(relaunched.restorePastedText("m.s10")).rejects.toThrow("storage busy");
+		relaunched.updateComposerAttachments("m.s10", () => ({ items: [after] }));
+		await vi.waitFor(() => expect(reads.failing).toBe(0));
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(names()).toEqual([before.name]);
+		await Promise.all([relaunched.restorePastedText("m.s10"), relaunched.restorePastedText("m.s10")]);
+		expect(relaunched.readComposerAttachments("m.s10").items).toEqual([before, after]);
+		await vi.waitFor(() => expect(names()).toEqual([before.name, after.name]));
 	});
 });
