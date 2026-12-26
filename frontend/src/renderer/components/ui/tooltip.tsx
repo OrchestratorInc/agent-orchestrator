@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import { effectiveShortcutBindings, shortcutBindingKeys, type AppShortcutId } from "../../../shared/shortcuts";
 import { isMacPlatform } from "../../lib/platform";
@@ -43,6 +44,15 @@ function useShortcutKeys(id: AppShortcutId | undefined): readonly string[] | und
 	return binding ? shortcutBindingKeys(binding, isMac) : undefined;
 }
 
+function subscribeToFullscreen(onChange: () => void) {
+	document.addEventListener("fullscreenchange", onChange);
+	return () => document.removeEventListener("fullscreenchange", onChange);
+}
+
+function fullscreenElement() {
+	return document.fullscreenElement instanceof HTMLElement ? document.fullscreenElement : null;
+}
+
 function TooltipContent({
 	className,
 	sideOffset = 0,
@@ -54,7 +64,7 @@ function TooltipContent({
 	...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content> & {
 	hideArrow?: boolean;
-	/** Where the tooltip portals to; `document.body` by default. A fullscreen element hides everything outside itself. */
+	/** Where the tooltip portals to. By default the fullscreen element when there is one, since it hides everything outside itself, else `document.body`. */
 	container?: HTMLElement | null;
 	/** Command whose keybinding is shown beside the label as muted glyphs (⌘ K), like the Cmd+K palette. */
 	shortcut?: AppShortcutId;
@@ -62,8 +72,9 @@ function TooltipContent({
 	keys?: readonly string[];
 }) {
 	const keys = useShortcutKeys(shortcut) ?? fixedKeys;
+	const fullscreen = useSyncExternalStore(subscribeToFullscreen, fullscreenElement, () => null);
 	return (
-		<TooltipPrimitive.Portal container={container}>
+		<TooltipPrimitive.Portal container={container ?? fullscreen}>
 			<TooltipPrimitive.Content
 				data-slot="tooltip-content"
 				sideOffset={sideOffset}
