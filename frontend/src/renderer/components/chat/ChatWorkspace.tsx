@@ -856,7 +856,6 @@ export interface ChatWorkspaceProps {
 		/** The chat excerpts the steer replies to. */
 		excerpts?: ChatDraftExcerptReference[],
 	) => Promise<ChatSteerOutcome | void>;
-	showSteerButton?: boolean;
 	sendPending?: boolean;
 	steerPending?: boolean;
 	/** Why the last steer was refused, from the daemon's typed answer. */
@@ -1209,7 +1208,6 @@ function ChatWorkspaceContent({
 	cloudAttachments,
 	nativeImages,
 	onSteer,
-	showSteerButton,
 	sendPending,
 	steerPending,
 	steerRefusal,
@@ -1347,7 +1345,7 @@ function ChatWorkspaceContent({
 	// A running turn cannot be running without a controller: it settles instead of
 	// spinning forever (#6064).
 	const turn = activeTurn(snapshot, { controllerStopped });
-	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !activeRemoteHostId && !session?.cloud;
+	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !session?.cloud;
 	const startupState =
 		session?.provisionState === "provisioning" || session?.provisionState === "failed"
 			? session.provisionState
@@ -3560,7 +3558,6 @@ function ChatWorkspaceContent({
 										// has not reached the provider, so there is nothing to steer.
 										onSteer={newWorkDisabled ? undefined : steer}
 										steerTakesExcerpts={Boolean(snapshot.supportsSteerExcerpts)}
-										showSteerButton={showSteerButton}
 										canSteer={Boolean(onSteer) && !(quietWork && !session?.cloud) && turn?.state === "running" && !stoppingTurn}
 										sendPending={sendPending || agentResuming}
 										steerPending={steerPending}
