@@ -1,10 +1,11 @@
 import { Plus } from "@/components/app-icons";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { cacheAgentReadiness, ensureAgentReadiness, useAgentReadinessQuery, type AgentReadinessSnapshot } from "../hooks/useAgentReadinessQuery";
 import { agentLabelCompare, agentUsageCompare, DEFAULT_AGENT_PRIORITY_RANK } from "../lib/agent-select-options";
 import { LOCAL_HOST } from "../lib/hosts";
+import type { SplitSide } from "../lib/pane-split";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { useTerminalShells } from "../hooks/useTerminalShells";
 import { useTerminalShellStore } from "../stores/terminal-shell-store";
@@ -124,17 +125,57 @@ function NewTabMenuItems({ liveAgents, sessionId, onOpenAgent, onOpenSession }: 
 	);
 }
 
-export function CenterNewTabMenu({ hostId, offerAgents, sessionId, terminalError, onNewTerminal, onOpenAgent, onOpenSession }: {
+/**
+ * The center strip's new-tab menu. ⌘D and ⌘⇧D open it through `openerRef` with
+ * a side, and what is picked then opens on that side of the focused pane
+ * instead of as a tab.
+ */
+export function CenterNewTabMenu({ hostId, offerAgents, openerRef, sessionId, terminalError, onNewTerminal, onOpenAgent, onOpenSession }: {
 	hostId?: string;
 	offerAgents: boolean;
+	openerRef?: MutableRefObject<((side: SplitSide) => void) | null>;
 	sessionId: string;
 	terminalError?: string;
-	onNewTerminal: () => void;
-	onOpenAgent: (agentId: string) => void;
-	onOpenSession: (session: WorkspaceSession) => void;
+	onNewTerminal: (side?: SplitSide) => void;
+	onOpenAgent: (agentId: string, side?: SplitSide) => void;
+	onOpenSession: (session: WorkspaceSession, side?: SplitSide) => void;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
+	const [open, setOpen] = useState(false);
+	const sideRef = useRef<SplitSide | undefined>(undefined);
+	// Where the keyboard was before ⌘D, so Escape puts it back there rather than on the + button.
+	const returnFocusRef = useRef<HTMLElement | null>(null);
+	const pickedRef = useRef(false);
+	useEffect(() => {
+		if (!openerRef) return;
+		openerRef.current = (side) => {
+			sideRef.current = side;
+			pickedRef.current = false;
+			returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+			prefetchSessionsMenu(queryClient);
+			setOpen(true);
+		};
+		return () => {
+			openerRef.current = null;
+		};
+	});
+	const onOpenChange = (next: boolean) => {
+		setOpen(next);
+		if (next && !sideRef.current) returnFocusRef.current = null;
+	};
+	const openTerminal = () => {
+		pickedRef.current = true;
+		onNewTerminal(sideRef.current);
+	};
+	const openAgent = (agentId: string) => {
+		pickedRef.current = true;
+		onOpenAgent(agentId, sideRef.current);
+	};
+	const openSession = (session: WorkspaceSession) => {
+		pickedRef.current = true;
+		onOpenSession(session, sideRef.current);
+	};
 	const prefetch = () => prefetchSessionsMenu(queryClient);
 	const terminalKeys = useShortcutKeys("new-shell-terminal");
 	const offer = useOfferAgents(hostId, offerAgents);
@@ -147,7 +188,7 @@ export function CenterNewTabMenu({ hostId, offerAgents, sessionId, terminalError
 		for (const agent of liveAgents) preloadAgentLogo(agent.id);
 	}, [liveAgents]);
 	return (
-		<DropdownMenu>
+		<DropdownMenu onOpenChange={onOpenChange} open={open}>
 			<Tooltip>
 				<DropdownMenuTrigger asChild onFocus={prefetch} onPointerDown={prefetch} onPointerEnter={prefetch}>
 					<TooltipTrigger asChild>
@@ -165,12 +206,27 @@ export function CenterNewTabMenu({ hostId, offerAgents, sessionId, terminalError
 				</DropdownMenuTrigger>
 				<TooltipContent side="bottom">{terminalError ?? t("browser.newTab")}</TooltipContent>
 			</Tooltip>
-			<DropdownMenuContent align="start" className="menu-keeps-icons min-w-56 max-w-72" data-browser-native-overlay="true" data-testid="center-tab-menu">
-				<DropdownMenuItem data-testid="center-tab-menu-terminal" onSelect={onNewTerminal}>
+			<DropdownMenuContent
+				align="start"
+				className="menu-keeps-icons min-w-56 max-w-72"
+				data-browser-native-overlay="true"
+				data-testid="center-tab-menu"
+				onCloseAutoFocus={(event) => {
+					const opener = returnFocusRef.current;
+					const split = sideRef.current;
+					sideRef.current = undefined;
+					returnFocusRef.current = null;
+					if (!split) return;
+					// What ⌘D opened takes the keyboard itself; a dismissed menu gives it back.
+					event.preventDefault();
+					if (!pickedRef.current && opener?.isConnected) opener.focus({ preventScroll: true });
+				}}
+			>
+				<DropdownMenuItem data-testid="center-tab-menu-terminal" onSelect={openTerminal}>
 					<span className="truncate">{t("terminal.new")}</span>
 					{terminalKeys && !terminalError ? <DropdownMenuShortcut aria-hidden="true">{terminalKeys.join(isMacPlatform() ? "" : "+")}</DropdownMenuShortcut> : null}
 				</DropdownMenuItem>
-				<NewTabMenuItems liveAgents={liveAgents} onOpenAgent={onOpenAgent} onOpenSession={onOpenSession} sessionId={sessionId} />
+				<NewTabMenuItems liveAgents={liveAgents} onOpenAgent={openAgent} onOpenSession={openSession} sessionId={sessionId} />
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);

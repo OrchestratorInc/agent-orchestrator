@@ -403,3 +403,41 @@ function finish(drag: ActiveDrag, commit: boolean): void {
 	}, FADE_MS);
 	resolution?.commit();
 }
+
+/**
+ * The same drop preview for a drag this module does not run (a session dragged
+ * in from the sidebar): `show` places it over where a drop would land, or
+ * hides it; `remove` takes it away.
+ */
+export function createDropPreview(): { show: (resolution: Pick<PaneDropResolution, "rect" | "label"> | null) => void; remove: () => void } {
+	const preview = document.createElement("div");
+	preview.className = "pane-drop-preview";
+	preview.setAttribute("aria-hidden", "true");
+	document.body.appendChild(preview);
+	let shown = false;
+	return {
+		show: (resolution) => {
+			if (!resolution) {
+				if (shown) preview.removeAttribute("data-visible");
+				shown = false;
+				return;
+			}
+			if (resolution.label) preview.dataset.label = resolution.label;
+			else delete preview.dataset.label;
+			if (!shown) {
+				preview.setAttribute("data-instant", "");
+				placePreview(preview, resolution.rect);
+				void preview.offsetWidth;
+				preview.removeAttribute("data-instant");
+				preview.setAttribute("data-visible", "");
+				shown = true;
+				return;
+			}
+			placePreview(preview, resolution.rect);
+		},
+		remove: () => {
+			preview.removeAttribute("data-visible");
+			window.setTimeout(() => preview.remove(), FADE_MS);
+		},
+	};
+}
