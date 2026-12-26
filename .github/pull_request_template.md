@@ -17,6 +17,7 @@
 
 - What was run and the result, one line each.
 - Not tested: what was not.
+- Tests kept: none, or what they protect.
 
 ## Notes
 
