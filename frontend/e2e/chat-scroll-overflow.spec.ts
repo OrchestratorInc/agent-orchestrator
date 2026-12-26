@@ -190,9 +190,9 @@ const reviewComments = (number: number, author: string) => [
 	`PR: https://github.com/acme/shop/pull/${number}`,
 ].join("\n");
 
-// The open queue grows up over the transcript: every queued event stays above it,
+// The open queue grows up over the transcript: the running turn stays above it,
 // on every frame it opens or folds, and a reader at the end stays at the end.
-test("queued events stay clear of the queued messages as the queue opens and folds @P0", async ({ page }) => {
+test("the running turn stays clear of the queue as it opens and folds @P0", async ({ page }) => {
 	const running = { id: "turn-running", state: "running", providerTurnId: "provider-running", requestedAt: now, startedAt: now };
 	const events = [reviewComments(660, "greptile-apps[bot]"), reviewComments(12685, "coderabbitai[bot]"), reviewComments(660, "alice")];
 	const queued = [...events.map((text) => ({ text, origin: "automation" })), ...[1, 2, 3].map((index) => ({ text: `Queued follow-up ${index}`, origin: "human" }))]
@@ -224,18 +224,20 @@ test("queued events stay clear of the queued messages as the queue opens and fol
 	}));
 	await page.reload();
 	const dock = page.getByTestId("queued-message-dock");
-	await expect(dock).toHaveAttribute("data-expanded", "true");
+	// Six wait, more than the open queue shows at once, so it starts folded.
+	await expect(dock).toHaveAttribute("data-expanded", "false");
 	await expect(dock.getByTestId(/^queued-message-turn-queued-/)).toHaveCount(3);
-	await expect(page.getByTestId("pull-request-feedback")).toHaveCount(3);
+	await expect(dock.getByTestId(/^queued-relay-turn-queued-/)).toHaveCount(3);
+	await expect(page.getByRole("log").getByTestId("pull-request-feedback")).toHaveCount(0);
 	await page.waitForTimeout(1500);
 
-	for (const expanded of ["false", "true", "false", "true"]) {
+	for (const expanded of ["true", "false", "true", "false"]) {
 		const samples = await page.getByTestId("queued-message-toggle").evaluate(async (toggle) => {
 			const log = document.querySelector<HTMLElement>('[role="log"]')!;
 			const queue = document.querySelector<HTMLElement>('[data-testid="queued-message-dock"]')!;
 			const sample = () => {
-				const event = [...log.querySelectorAll<HTMLElement>('[data-testid="pull-request-feedback"]')].at(-1)!;
-				return { clear: queue.getBoundingClientRect().top - event.getBoundingClientRect().bottom, fromEnd: log.scrollHeight - log.scrollTop - log.clientHeight };
+				const turn = [...log.querySelectorAll<HTMLElement>("[data-chat-turn]")].at(-1)!;
+				return { clear: queue.getBoundingClientRect().top - turn.getBoundingClientRect().bottom, fromEnd: log.scrollHeight - log.scrollTop - log.clientHeight };
 			};
 			const samples = [sample()];
 			toggle.dispatchEvent(new MouseEvent("click", { bubbles: true }));
