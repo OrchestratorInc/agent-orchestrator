@@ -299,6 +299,8 @@
 	"chat.attachment.readFailed": "Die ganze Datei konnte nicht geladen werden",
 	"chat.attachment.viewerTruncated": "Die ersten {{size}} werden angezeigt",
 	"chat.attachment.saveWhole": "Ganze Datei speichern",
+	"chat.attachment.unreadable": "Diese Datei kann nicht angezeigt werden. Sie ist möglicherweise beschädigt oder passwortgeschützt.",
+	"chat.attachment.textOnly": "Nur Text. Die Formatierung wird nicht angezeigt.",
 	"chat.annotationReferences": "Referenced chat annotations",
 	"chat.annotation.commentPlaceholder": "Kommentar hinzufügen",
 	"chat.annotation.commentLabel": "Kommentar zum ausgewählten Text",

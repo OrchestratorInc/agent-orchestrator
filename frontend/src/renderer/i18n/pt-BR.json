@@ -305,6 +305,8 @@
 	"chat.attachment.readFailed": "Não foi possível carregar o arquivo inteiro",
 	"chat.attachment.viewerTruncated": "Mostrando os primeiros {{size}}",
 	"chat.attachment.saveWhole": "Salvar o arquivo inteiro",
+	"chat.attachment.unreadable": "Não é possível mostrar este arquivo. Ele pode estar danificado ou protegido por senha.",
+	"chat.attachment.textOnly": "Somente texto. A formatação não é exibida.",
 	"chat.annotationReferences": "Referenced chat annotations",
 	"chat.annotation.commentPlaceholder": "Adicionar um comentário",
 	"chat.annotation.commentLabel": "Comentário sobre o texto selecionado",

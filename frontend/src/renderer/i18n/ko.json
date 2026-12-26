@@ -299,6 +299,8 @@
 	"chat.attachment.readFailed": "전체 파일을 불러오지 못했습니다",
 	"chat.attachment.viewerTruncated": "처음 {{size}}만 표시합니다",
 	"chat.attachment.saveWhole": "전체 파일 저장",
+	"chat.attachment.unreadable": "이 파일을 표시할 수 없습니다. 손상되었거나 암호로 보호되어 있을 수 있습니다.",
+	"chat.attachment.textOnly": "텍스트만 표시됩니다. 서식은 표시되지 않습니다.",
 	"chat.annotationReferences": "Referenced chat annotations",
 	"chat.annotation.commentPlaceholder": "댓글 추가",
 	"chat.annotation.commentLabel": "선택한 텍스트에 대한 댓글",
