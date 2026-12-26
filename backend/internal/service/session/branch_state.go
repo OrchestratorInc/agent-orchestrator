@@ -646,8 +646,7 @@ func prBranchBase(ctx context.Context, root string, pr domain.PullRequest, prRef
 // unexpected response leave the lookup unanswered.
 func gitPRBaseCommitExists(ctx context.Context, root, snapshot string) (exists, answered bool) {
 	revision := snapshot + "^{commit}"
-	cmd := workspaceGitCommand(ctx, root, "cat-file", "--batch-check=%(objecttype)")
-	cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1")
+	cmd := offlineGitCommand(ctx, root, "cat-file", "--batch-check=%(objecttype)")
 	cmd.Stdin = strings.NewReader(revision + "\n")
 	out, err := cmd.Output()
 	if err != nil {

@@ -351,7 +351,7 @@ func gitMergeConflictFiles(ctx context.Context, root, base, head string) ([]stri
 }
 
 // offlineGitCommand is workspaceGitCommand that never fetches a partial clone's
-// missing objects. GIT_NO_LAZY_FETCH needs git 2.44; older git gets no transport.
+// missing objects. GIT_NO_LAZY_FETCH needs git 2.45; older git gets no transport.
 func offlineGitCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
 	cmd := workspaceGitCommand(ctx, root, args...)
 	cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none")
