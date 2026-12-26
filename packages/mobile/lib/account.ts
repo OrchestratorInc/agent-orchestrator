@@ -66,6 +66,7 @@ let accountGeneration = 0;
 let credentialWrite: Promise<unknown> = Promise.resolve();
 let state: AccountState = { kind: "loading" };
 let stateLoad: Promise<AccountState> | null = null;
+let stateLoadFailed = false;
 
 // Serialize only credential storage, never the browser or network request.
 function mutateCredentials<T>(operation: () => Promise<T>): Promise<T> {
@@ -218,13 +219,24 @@ export function subscribeAccountState(listener: () => void): () => void {
 export function loadAccountState(): Promise<AccountState> {
 	const load = (async () => {
 		const generation = accountGeneration;
-		const stored = await readStored();
+		const stored = await readStored().catch((error: unknown) => { stateLoadFailed = true; throw error; });
 		// A sign-in still open in the browser when the app was closed or
 		// reclaimed: its callback can still arrive, so it is still signing in.
 		// Android only: an iOS auth session can't outlive the app.
 		const waiting = Platform.OS === "android" && (!stored || stored.expired) && (await liveAttempts()).length > 0;
 		const next: AccountState = waiting ? { kind: "signing-in", ...(stored ? { account: person(stored) } : {}), waitingForBrowser: true } : stateFrom(stored);
-		if (generation === accountGeneration && state.kind !== "signing-in" && state.kind !== "sign-in-failed") setState(next);
+		if (generation === accountGeneration && state.kind !== "signing-in") {
+			const before = state.kind;
+			if (state.kind !== "sign-in-failed") setState(next);
+			// A failure published before the stored account was known gives way to it.
+			else if (stored && !state.account) setState(stored.expired ? { ...state, account: person(stored) } : next);
+			// Whoever's load failed took the phone as signed out. Not on every load: listeners sync the account's machines.
+			const now = getAccountState();
+			if (stateLoadFailed && before !== "signed-in" && before !== "refreshing" && now.kind === "signed-in") {
+				stateLoadFailed = false;
+				notifyAccountChange(now.account);
+			}
+		}
 		return state;
 	})();
 	stateLoad = load;
@@ -235,7 +247,7 @@ export function loadAccountState(): Promise<AccountState> {
 export function useAccountState(): AccountState {
 	const current = useSyncExternalStore(subscribeAccountState, getAccountState);
 	useEffect(() => {
-		if (getAccountState().kind === "loading" && !stateLoad) void loadAccountState().catch(() => setState({ kind: "signed-out" }));
+		if (getAccountState().kind === "loading" && !stateLoad) void loadAccountState().catch(() => { if (state.kind === "loading") setState({ kind: "signed-out" }); });
 	}, []);
 	return current;
 }
@@ -284,14 +296,18 @@ export function clearPreviousAccount(id: string): Promise<void> {
 
 type Attempt = { state: string; verifier: string; url: string; createdAt: number; cancelled?: true };
 
-async function readAttempts(now = Date.now()): Promise<Attempt[]> {
+async function storedAttempts(now = Date.now()): Promise<Attempt[]> {
+	const raw = await SecureStore.getItemAsync(ATTEMPTS_KEY);
 	try {
-		const raw = await SecureStore.getItemAsync(ATTEMPTS_KEY);
 		const attempts = raw ? JSON.parse(raw) as Attempt[] : [];
 		return Array.isArray(attempts) ? attempts.filter((item) => item?.state && item.verifier && now - item.createdAt < ATTEMPT_TTL_MS) : [];
 	} catch {
 		return [];
 	}
+}
+
+function readAttempts(): Promise<Attempt[]> {
+	return storedAttempts().catch(() => []);
 }
 
 /** Attempts whose callback may still sign in: not cancelled. */
@@ -482,7 +498,10 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 	let match: Attempt | "cancelled" | undefined;
 	try {
 		match = await mutateCredentials(async () => {
-			const known = (await readAttempts()).find((attempt) => attempt.state === attemptState);
+			const attempts = await storedAttempts().catch((cause: unknown) => {
+				throw new AoError("ACCOUNT_SIGN_IN_UNREAD", "Couldn't read your saved sign-in. Try again.", { cause });
+			});
+			const known = attempts.find((attempt) => attempt.state === attemptState);
 			// A cancelled attempt's callback is its own: it does nothing, to it or to a newer sign-in.
 			if (known?.cancelled) return "cancelled" as const;
 			// Consumed together: one sign-in per callback, and no second one from a duplicate.
@@ -492,7 +511,15 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 	} catch (error) {
 		// The attempt couldn't be read or consumed (the keystore refused): the
 		// sign-in it belongs to says so, rather than waiting on with nothing to show.
-		if (owns()) await failSignIn(error);
+		const unread = error instanceof AoError && error.code === "ACCOUNT_SIGN_IN_UNREAD";
+		if (unread) {
+			const stored = coldStart ? await readStored().catch(() => null) : null;
+			// Never report it over a valid session, to an idle app, or to a newer sign-in.
+			const signedIn = state.kind === "signed-in" || state.kind === "refreshing" || (stored && !stored.expired);
+			if (coldStart ? waiter || signedIn : !waiter && state.kind !== "signing-in") return null;
+			if (stored && state.kind === "loading") setState(stateFrom(stored));
+		}
+		if (owns() && !completing.has(attemptState)) await failSignIn(error, { keepAttempts: unread });
 		return null;
 	}
 	if (!owns() || match === "cancelled") return null;

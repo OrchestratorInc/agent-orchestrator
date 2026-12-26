@@ -523,6 +523,106 @@ it("says a sign-in failed when its matched attempt can't be consumed", async () 
 	expect(exchanges).toHaveLength(0);
 });
 
+it("says a cold start's sign-in failed when its attempt can't be read, and keeps the attempt", async () => {
+	const first = await load();
+	void first.account.signInToAccount();
+	await flush();
+	const state = opened().at(-1)!.searchParams.get("state")!;
+	const stored = secure.get("ao.account.signInAttempts")!;
+
+	vi.resetModules();
+	const { account, redirectSystemPath } = await load();
+	const { getItemAsync } = await import("expo-secure-store");
+	vi.mocked(getItemAsync).mockRejectedValueOnce(new Error("Keystore unavailable"));
+	redirectSystemPath({ path: callback(state), initial: true });
+	await flush();
+	expect(account.getAccountState()).toMatchObject({ kind: "sign-in-failed" });
+	expect(secure.get("ao.account.signInAttempts")).toBe(stored);
+	expect(exchanges).toHaveLength(0);
+});
+
+it.each([true, false])("leaves a signed-in phone alone when an old callback's attempt can't be read (cold: %s)", async (initial) => {
+	secure.set("ao.account.session", JSON.stringify({ ...PERSON, refreshToken: "old", clientId: "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X" }));
+	const { account, redirectSystemPath } = await load();
+	const { getItemAsync } = await import("expo-secure-store");
+	vi.mocked(getItemAsync).mockRejectedValueOnce(new Error("Keystore unavailable"));
+	redirectSystemPath({ path: callback("old"), initial });
+	await flush();
+	await account.loadAccountState();
+	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
+});
+
+it("keeps the expired account on a cold start's unreadable attempt", async () => {
+	secure.set("ao.account.session", JSON.stringify({ ...PERSON, clientId: "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X", expired: true }));
+	const { account, redirectSystemPath } = await load();
+	const { getItemAsync } = await import("expo-secure-store");
+	vi.mocked(getItemAsync).mockRejectedValueOnce(new Error("Keystore unavailable"));
+	redirectSystemPath({ path: callback("old"), initial: true });
+	await flush();
+	expect(account.getAccountState()).toMatchObject({ kind: "sign-in-failed", account: PERSON });
+});
+
+it("leaves a sign-in started during a cold start's session read alone", async () => {
+	const { account, redirectSystemPath } = await load();
+	const { getItemAsync } = await import("expo-secure-store");
+	vi.mocked(getItemAsync).mockRejectedValueOnce(new Error("Keystore unavailable"));
+	const read = deferred<void>();
+	gates.read = read.promise;
+	redirectSystemPath({ path: callback("old"), initial: true });
+	await flush();
+	const signingIn = track(account.signInToAccount());
+	read.resolve();
+	await flush();
+	expect(signingIn.state).toBe("pending");
+	expect(account.getAccountState()).toMatchObject({ kind: "signing-in" });
+});
+
+it.each([true, false])("lets a startup load supply the account after a cold read failure (expired: %s)", async (expired) => {
+	secure.set("ao.account.session", JSON.stringify({ ...PERSON, clientId: "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X", ...(expired ? { expired: true } : { refreshToken: "old" }) }));
+	const { account, redirectSystemPath } = await load();
+	const { getItemAsync } = await import("expo-secure-store");
+	vi.mocked(getItemAsync).mockRejectedValueOnce(new Error("Keystore unavailable")).mockRejectedValueOnce(new Error("Keystore unavailable"));
+	redirectSystemPath({ path: callback("old"), initial: true });
+	await flush();
+	expect(account.getAccountState()).toMatchObject({ kind: "sign-in-failed" });
+	await account.loadAccountState();
+	expect(account.getAccountState()).toMatchObject({ kind: expired ? "sign-in-failed" : "signed-in", account: PERSON });
+});
+
+it("keeps a session startup loaded while a cold callback's own reads fail", async () => {
+	secure.set("ao.account.session", JSON.stringify({ ...PERSON, refreshToken: "old", clientId: "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X" }));
+	const { account, redirectSystemPath } = await load();
+	const { getItemAsync } = await import("expo-secure-store");
+	const probe = deferred<void>();
+	vi.mocked(getItemAsync).mockRejectedValueOnce(new Error("Keystore unavailable")).mockImplementationOnce(async () => { await probe.promise; throw new Error("Keystore unavailable"); });
+	redirectSystemPath({ path: callback("old"), initial: true });
+	await flush();
+	await account.loadAccountState();
+	probe.resolve();
+	await flush();
+	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
+});
+
+it.each([true, false])("tells listeners about a session found at startup only after another load failed (failed: %s)", async (failed) => {
+	secure.set("ao.account.session", JSON.stringify({ ...PERSON, refreshToken: "old", clientId: "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X" }));
+	const { account } = await load();
+	const { getItemAsync } = await import("expo-secure-store");
+	const changed = vi.fn();
+	account.onAccountChange(changed);
+	const read = deferred<void>();
+	vi.mocked(getItemAsync).mockImplementationOnce(async (key: string) => { await read.promise; return secure.get(key) ?? null; });
+	const first = account.loadAccountState();
+	if (failed) {
+		vi.mocked(getItemAsync).mockRejectedValueOnce(new Error("Keystore unavailable"));
+		await expect(account.loadAccountState()).rejects.toThrow("Keystore unavailable");
+	}
+	read.resolve();
+	expect(await first).toEqual({ kind: "signed-in", account: PERSON });
+	expect(changed.mock.calls).toEqual(failed ? [[PERSON, undefined]] : []);
+	await account.loadAccountState();
+	expect(changed).toHaveBeenCalledTimes(failed ? 1 : 0);
+});
+
 // ---- Review: attempt clocks, iOS at launch, unknown callbacks ----------------
 
 // Taking an attempt back up (Sign in after a cancel, or Continue) starts its

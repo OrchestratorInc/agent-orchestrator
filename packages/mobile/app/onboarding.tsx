@@ -45,6 +45,7 @@ export default function OnboardingScreen() {
 	const accountState = useAccountState();
 	const waitingForBrowser = accountState.kind === "signing-in" && !!accountState.waitingForBrowser;
 	const signingIn = accountState.kind === "signing-in" && !waitingForBrowser;
+	const failure = accountState.kind === "sign-in-failed" ? accountState.message : null;
 	// The whole operation, through to the board: loading the account, the
 	// sign-in, and bringing its machines in.
 	const running = useRef(false);
@@ -135,8 +136,9 @@ export default function OnboardingScreen() {
 			{/* Sign-in leads, where the thumb already is: it brings in every machine
 			    the account has plus Cloud, so most people never need to pair by hand.
 			    Pairing stays one tap below for those without an account. */}
+			{failure ? <Text accessibilityRole="alert" style={styles.failure}>{failure}</Text> : null}
 			<Button
-				title={waitingForBrowser ? "Continue signing in" : "Sign in"}
+				title={waitingForBrowser ? "Continue signing in" : failure ? "Try again" : "Sign in"}
 				loading={signingIn || (isRunning && !waitingForBrowser)}
 				onPress={signIn}
 				style={styles.cta}
@@ -229,6 +231,7 @@ const makeStyles = (t: Theme) =>
 		title: { ...type.title1, color: t.textPrimary, textAlign: "center" },
 		lede: { ...type.callout, color: t.textSecondary, textAlign: "center", marginTop: space.sm, maxWidth: 300 },
 
+		failure: { ...type.callout, color: t.red, textAlign: "center", marginBottom: space.md },
 		cta: { alignSelf: "center", width: "100%", maxWidth: 400 },
 		secondary: { marginTop: space.sm },
 	});
