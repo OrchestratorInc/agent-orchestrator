@@ -107,6 +107,32 @@ func TestRenderedSurfaceDrainsTerminalReplies(t *testing.T) {
 	}
 }
 
+func TestRenderedSurfaceSetsTabStopsAfterTheWindowShrinks(t *testing.T) {
+	for name, output := range map[string][2]string{
+		"restored cursor":       {"\x1b[1;70H\x1b7", "\x1b8\x1bH\x1b[g"},
+		"left alternate screen": {"\x1b[1;70H\x1b[?1049h", "\x1b[?1049l\x1bH\x1b[g"},
+		"single byte control":   {"\x1b[1;70H\x1b7", "\x1b8\x88"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			surface := newRenderedSurface(80, 24)
+			surface.Write([]byte(output[0]))
+			surface.Resize(20, 24)
+			surface.Write([]byte(output[1] + "\x1b[24;1Hstill here"))
+			if got := surface.Tail(1); !strings.Contains(got, "still here") {
+				t.Fatalf("last row = %q, want the text written after the tab stop", got)
+			}
+		})
+	}
+}
+
+func TestRenderedSurfaceLimitsRepeatsToTheScreen(t *testing.T) {
+	surface := newRenderedSurface(10, 2)
+	surface.Write([]byte("x\x1b[25b!"))
+	if got := surface.Tail(1); got != "x!" {
+		t.Fatalf("last row = %q, want the repeat to stop after 20 cells", got)
+	}
+}
+
 func TestRenderedSurfaceKeepsOnlyRepaintedProgress(t *testing.T) {
 	surface := newRenderedSurface(80, 12)
 	surface.Write([]byte("Downloading 1%\r\x1b[2KDownloading 10%\r\x1b[2KDownloaded 100%\r\n"))
