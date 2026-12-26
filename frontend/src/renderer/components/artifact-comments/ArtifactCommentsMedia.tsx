@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { Check, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useMainViewVisible } from "../../lib/main-view-visibility";
+import { MediaContextMenu } from "../MediaContextMenu";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "../ui/option-menu";
 import { TooltipProvider } from "../ui/tooltip";
 import { COMPACT_HIDDEN, ControlButton, DEFAULT_VOLUME, handleSeekKey, MediaSlider, PLAYBACK_SPEEDS, VideoStageStatus, VOLUME_STEP } from "../VideoPlayer";
@@ -25,7 +26,6 @@ import {
 	type ArtifactCommentThread,
 	type CommentsSelectionRect,
 } from "../../../shared/artifact-comments";
-import type { SharedMediaSource } from "../SharedArtifactFrame";
 import { mediaPlayerState, mediaTime, rememberMediaPlayerState, rememberMediaTime } from "../../lib/media-playback";
 import { bufferedRanges, dropQueuedSeek, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../../lib/video-playback";
 import { artifactCommentAnchorText } from "./anchor-label";
@@ -36,9 +36,17 @@ const regionStyle = (region: ArtifactCommentRegion) => ({ left: percent(region.x
 const pinStyle = (region: ArtifactCommentRegion) => (isPointRegion(region) ? { left: percent(region.x), top: percent(region.y) } : regionStyle(region));
 
 const PIN = "pointer-events-auto absolute flex h-5 min-w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-background bg-logo-accent px-1 hover:bg-logo-accent-bright text-caption leading-none font-semibold text-logo-accent-foreground tabular-nums shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground";
+// An unsent note's marks, in the chat annotation's look: the primary badge, cornered toward its place.
+const NOTE_PIN = "pointer-events-auto absolute flex h-5 min-w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full rounded-bl-none border-2 border-background bg-primary px-1 hover:bg-primary/90 text-caption leading-none font-medium text-primary-foreground tabular-nums shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground";
 
-/** How long a media URL is used for seeking before a fresh one is fetched (its view token lasts 10 minutes). */
-const URL_FRESH_FOR = 8 * 60_000;
+/** The marks' colors: a published thread's (the logo accent) or an unsent note's (as a chat annotation). */
+const TONES = {
+	thread: { pin: PIN, selected: "ring-2 ring-logo-accent ring-offset-1", border: "border-logo-accent", fill: "bg-logo-accent/15" },
+	// Light pins; the open one is blue.
+	note: { pin: NOTE_PIN, selected: "bg-logo-accent text-logo-accent-foreground hover:bg-logo-accent-bright", border: "border-primary", fill: "bg-primary/15" },
+} as const;
+export type ArtifactCommentsMediaTone = keyof typeof TONES;
+
 
 /** Comments closer than this share one point on the seek bar (a fraction of its length). */
 const SAME_POINT = 0.012;
@@ -83,11 +91,12 @@ const ignore = () => undefined;
  * workspace's (without comments), so opening comments keeps the player and
  * the moment it was at.
  */
-export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, positionKey, src, title }: {
+export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, onStale, positionKey, src, title }: {
 	/** False while the viewer is mounted but hidden: the video then doesn't start, and pauses if playing. */
 	active?: boolean;
 	crossOrigin?: "anonymous" | "use-credentials";
 	onError?: () => void;
+	onStale?: () => boolean | void;
 	positionKey?: string;
 	src: string;
 	title: string;
@@ -100,6 +109,7 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, posit
 			kind="video"
 			onError={onError}
 			onSelect={ignore}
+			onStale={onStale}
 			onSelection={ignore}
 			picked={null}
 			positionKey={positionKey}
@@ -111,10 +121,8 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, posit
 	);
 }
 
-export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, focused = null, kind, onError, onPick, onSelect, onSelection, onShown, picked, positionKey, selected, selectedKeys, source, src, threads, title }: {
+export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, kind, onError, onPick, onSelect, onSelection, onStale, picked, positionKey, selected, src, threads, title, tone: toneName = "thread", pinText }: {
 	kind: "image" | "video";
-	/** A video: the anchor key of the thread open in the popover; the frame outlines only its box. */
-	focused?: string | null;
 	src: string;
 	title: string;
 	threads: readonly ArtifactCommentThread[];
@@ -122,20 +130,17 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	picked: ArtifactCommentAnchor | null;
 	/** The open popover's group key. */
 	selected: string | null;
-	/** A video: every group key at the selected seek-bar badge (several moments can share one). */
-	selectedKeys?: readonly string[] | null;
 	/** Absent: a plain player (a click on the frame plays or pauses). */
 	onPick?: (anchor: ArtifactCommentAnchor) => void;
 	/** A pin or badge was clicked: its group, and for a badge every group at it. */
 	onSelect: (key: string, keys?: string[]) => void;
 	/** The selected pin, rectangle or dot's top and bottom inside this view, for the popover; null when none. */
 	onSelection: (rect: CommentsSelectionRect | null) => void;
-	onShown?: () => void;
-	/** Where src came from, to fetch a fresh one before its view token ends. */
-	source?: SharedMediaSource;
 	crossOrigin?: "anonymous" | "use-credentials";
-	/** The file failed to load (after a fresh view token, when it has a source). */
+	/** The file failed to load. */
 	onError?: () => void;
+	/** Asks for a fresh link after a failed right-click action. */
+	onStale?: () => boolean | void;
 	/** A video: where it was is kept under this key, and it opens there. */
 	positionKey?: string;
 	/**
@@ -148,8 +153,13 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	 * like the app's VideoPlayer. Pausing it turns this off.
 	 */
 	autoPlay?: boolean;
+	/** The marks' colors: a published thread's by default, or an unsent note's. */
+	tone?: ArtifactCommentsMediaTone;
+	/** What a place's pin reads, by its anchor key, in place of its count: a note's number in its file's card. */
+	pinText?: (anchorKey: string) => string | undefined;
 }) {
 	const { t } = useTranslation();
+	const tone = TONES[toneName];
 	const rootRef = useRef<HTMLDivElement>(null);
 	const imageRef = useRef<HTMLImageElement>(null);
 	const videoRef = useRef<HTMLVideoElement>(null);
@@ -284,11 +294,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		if (picked && artifactCommentAnchorKey(picked) === selected) return picked.time ?? null;
 		return groups.find((group) => group.path === selected)?.anchor.time ?? null;
 	}, [kind, selected, picked, groups]);
-	// Seeking asks the file host for more bytes, with the URL's view token, so
-	// a URL near the token's end is fetched again first; a seek made before
-	// the video can take it (or across a new URL) waits for its metadata.
-	const sourceRef = useRef(source);
-	sourceRef.current = source;
+	// A seek made before the video can take it (or across a new URL) waits for its metadata.
 	const pendingSeek = useRef<number | null>(null);
 	const lastTime = useRef(0);
 	const positionKeyRef = useRef(positionKey);
@@ -304,22 +310,6 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		// The label and fill go there at once; the frame follows when it has decoded.
 		setTime(at);
 		if (Number.isFinite(video.duration)) seekTrackRef.current?.style.setProperty("--slider-value", trackPercent(at, video.duration));
-		const current = sourceRef.current;
-		if (current && Date.now() - current.fetchedAt > URL_FRESH_FOR) {
-			pendingSeek.current = at;
-			current.refresh();
-			// The same URL back (no reload): seek anyway once the fetch has had its moment.
-			window.setTimeout(() => {
-				const still = videoRef.current;
-				if (still && pendingSeek.current === at && still.readyState >= 1) {
-					pendingSeek.current = null;
-					// This jump is the latest: a scrub queued before it must not replay after it.
-					dropQueuedSeek(still);
-					still.currentTime = at;
-				}
-			}, 3000);
-			return;
-		}
 		if (video.readyState < 1) {
 			pendingSeek.current = at;
 			return;
@@ -338,7 +328,6 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	const firstSrc = useRef(src);
 	const selectedTimeRef = useRef(selectedTime);
 	selectedTimeRef.current = selectedTime;
-	const retriedFor = useRef<string | null>(null);
 	useEffect(() => {
 		if (src === firstSrc.current) return;
 		firstSrc.current = src;
@@ -368,7 +357,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		if (key === lastSelection.current) return;
 		lastSelection.current = key;
 		onSelectionRef.current(next);
-	}, [box, drag, duration, focused, fullscreen, groups, kind, picked, picking, selected, selectedKeys, threads]);
+	}, [box, drag, duration, fullscreen, groups, kind, picked, picking, selected, threads]);
 
 	const pointAt = (event: ReactPointerEvent<HTMLDivElement>): ArtifactCommentPoint => {
 		const rect = overlayRef.current!.getBoundingClientRect();
@@ -382,12 +371,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 
 	// An image shows every group's pin or box; a video only the selected
 	// moment's boxes, on its frame (its badges are on the seek bar).
-	const highlighted = new Set(selectedKeys && selectedKeys.length > 0 ? selectedKeys : selected !== null ? [selected] : []);
-	// A video with a thread open in the popover outlines only that thread's box (resolved ones too; none for the whole frame).
-	const focusedAnchor = kind === "video" && focused !== null ? threads.find((thread) => artifactCommentAnchorKey(thread.anchor) === focused)?.anchor ?? null : null;
-	const visible = kind === "video" && focused !== null
-		? (focusedAnchor?.region ? [{ path: focused, anchor: focusedAnchor } as ArtifactCommentGroup] : [])
-		: groups.filter((group) => group.anchor.region && (kind === "image" || highlighted.has(group.path)));
+	const visible = groups.filter((group) => group.anchor.region && (kind === "image" || group.path === selected));
 	const pickedHere = picked && artifactCommentAnchorKind(picked) === kind ? picked : null;
 	const draftRegion = !onPick ? undefined : drag ? artifactCommentRegionFromDrag(drag.from, drag.to) : pickedHere?.region;
 	const togglePlay = () => {
@@ -438,7 +422,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						<span
 							aria-hidden="true"
 							className={cn(
-								"pointer-events-none absolute border-2 border-logo-accent bg-logo-accent/15",
+								"pointer-events-none absolute border-2", tone.border, tone.fill,
 								isPointRegion(region) ? "size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full" : "rounded-sm",
 							)}
 							data-testid="artifact-comments-frame-highlight"
@@ -448,12 +432,15 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					);
 				}
 				const isSelected = group.path === selected && !pickedHere;
-				const count = group.openCount > 99 ? "99+" : String(group.openCount);
+				const numbered = pinText?.(group.path);
+				const count = numbered ?? (group.openCount > 99 ? "99+" : String(group.openCount));
 				const stop = (event: ReactPointerEvent) => event.stopPropagation();
 				const pin = (
 					<Pressable
-						aria-label={markerLabel(group)}
-						className={cn("text-center", PIN, !isPointRegion(region) && "top-0 left-full", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
+						// A note's pin shows its number, as a chat annotation's badge does, and is named so.
+						aria-label={numbered === undefined ? markerLabel(group) : t("chat.annotation.badge", { number: numbered })}
+						className={cn("text-center", tone.pin, !isPointRegion(region) && "top-0 left-full", isSelected && tone.selected)}
+						data-artifact-note-pin={numbered === undefined ? undefined : ""}
 						data-selection-target={isSelected && isPointRegion(region) ? "" : undefined}
 						key={group.path}
 						onClick={() => onSelect(group.path)}
@@ -468,7 +455,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 				if (isPointRegion(region)) return pin;
 				return (
 					<span
-						className={cn("pointer-events-none absolute rounded-sm border-[1.5px] border-logo-accent", isSelected && "border-2 bg-logo-accent/15")}
+						className={cn("pointer-events-none absolute rounded-sm border-[1.5px]", tone.border, isSelected && cn("border-2", tone.fill))}
 						data-selection-target={isSelected ? "" : undefined}
 						key={group.path}
 						style={regionStyle(region)}
@@ -481,7 +468,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 				<span
 					aria-hidden="true"
 					className={cn(
-						"pointer-events-none absolute border-2 border-dashed border-logo-accent bg-logo-accent/15",
+						"pointer-events-none absolute border-2 border-dashed", tone.border, tone.fill,
 						isPointRegion(draftRegion) ? "size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full" : "rounded-sm",
 					)}
 					data-selection-target={drag ? undefined : ""}
@@ -492,8 +479,13 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		</div>
 	) : null;
 
+	// Menus portal to <body>, which a fullscreen element hides; a shared link's file is not offered for saving.
+	const withMediaMenu = (node: ReactElement) => (
+		<MediaContextMenu canSave cors={crossOrigin !== undefined} disabled={fullscreen} kind={kind} label={title} onStale={onStale} src={src}>{node}</MediaContextMenu>
+	);
+
 	if (kind === "image") {
-		return (
+		return withMediaMenu(
 			<div className="relative h-full w-full bg-background" ref={rootRef}>
 				<img
 					alt={title}
@@ -501,7 +493,6 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					crossOrigin={crossOrigin}
 					draggable={false}
 					onError={() => onError?.()}
-					onLoad={() => onShown?.()}
 					ref={imageRef}
 					referrerPolicy="no-referrer"
 					src={src}
@@ -563,12 +554,19 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	};
 	const timeline = duration > 0
 		? artifactCommentTimelinePoints(groups, duration).map((point) => {
-			const isSelected = !pickedHere && point.groups.some((group) => highlighted.has(group.path));
+			const isSelected = !pickedHere && point.groups.some((group) => group.path === selected);
 			const first = point.groups[0]!;
+			// Markers show their notes' lowest number, which a press opens first, with a + when more share the moment.
+			const numbers = pinText ? point.groups.flatMap((group) => pinText(group.path) ?? [])
+				.sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10)) : [];
 			return (
 				<Pressable
-					aria-label={t("artifactComments.timelinePoint", { time: formatArtifactCommentTime(point.time), n: point.count })}
-					className={cn("text-center", PIN, "top-1/2", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
+					aria-label={numbers.length > 0
+						? t("chat.annotation.badge", { number: numbers.join(", ") })
+						: t("artifactComments.timelinePoint", { time: formatArtifactCommentTime(point.time), n: point.count })}
+					className={cn("text-center", tone.pin, "top-1/2", isSelected && tone.selected)}
+					// A note pin, so a second press closes its thread instead of reopening it.
+					data-artifact-note-pin={numbers.length > 0 ? "" : undefined}
 					data-selected={isSelected ? "" : undefined}
 					data-selection-target={isSelected ? "" : undefined}
 					data-testid="artifact-comments-timeline-point"
@@ -579,12 +577,12 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					type="button"
 				>
 					{/* Like a text page's marker: how many comments are at this moment. */}
-					{point.count > 99 ? "99+" : point.count}
+					{numbers.length > 0 ? `${numbers[0]!.replace(/\+$/, "")}${numbers.length > 1 || numbers[0]!.endsWith("+") ? "+" : ""}` : point.count > 99 ? "99+" : point.count}
 				</Pressable>
 			);
 		})
 		: null;
-	return (
+	return withMediaMenu(
 		<div
 			className="@container flex h-full w-full flex-col bg-background"
 			data-video-player=""
@@ -606,15 +604,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
 					onError={() => {
 						setLoading(false);
-						// Its view token ran out (or the host refused it): once per URL, a fresh one, back at the same moment.
-						const current = sourceRef.current;
-						if (!current || retriedFor.current === src) {
-							onError?.();
-							return;
-						}
-						retriedFor.current = src;
-						pendingSeek.current ??= selectedTimeRef.current ?? lastTime.current;
-						current.refresh();
+						onError?.();
 					}}
 					onLoadStart={(event) => {
 						// A reload aborts the seek a queued one waited behind; it would replay over the restored moment.
@@ -632,7 +622,6 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 							video.currentTime = pendingSeek.current;
 							pendingSeek.current = null;
 						}
-						onShown?.();
 					}}
 					onPause={(event) => {
 						setPlaying(false);

@@ -22,10 +22,14 @@ import { ComposerFeatureIcon, featureChipId, featureDescription } from "./compos
 export type ComposerChipKind = "skill" | "file" | "session";
 
 /** The pill every composer chip sits on. */
-export const COMPOSER_CHIP_CLASS = "relative mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded bg-interactive-active px-1.5 align-middle text-control font-medium leading-5 whitespace-nowrap";
+export const COMPOSER_CHIP_CLASS = "relative mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded bg-interactive-active px-1.5 text-control font-medium leading-5 whitespace-nowrap";
 
 /** A chip that is also a link (a sent session) brightens under the pointer like a pull request chip. */
 export const COMPOSER_CHIP_LINK_CLASS = "no-underline transition-colors hover:bg-[color-mix(in_oklch,var(--color-text-primary)_11%,transparent)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring";
+
+export const IMAGE_CHIP_CLASS = cn(COMPOSER_CHIP_CLASS, "gap-1.5 rounded-sm pl-0.5 text-foreground");
+
+export const IMAGE_CHIP_THUMB_CLASS = "h-4 w-6 shrink-0 self-center rounded-xs object-cover";
 
 export function composerChipClass(kind: ComposerChipKind): string {
 	return cn(COMPOSER_CHIP_CLASS, kind === "skill" ? "text-logo-accent-text" : "text-foreground", kind === "session" && "max-w-64");

@@ -31,6 +31,8 @@ export type MessageRole = "user" | "assistant";
  */
 export type MessageOrigin = "human" | "automation" | "daemon" | "provider";
 
+export type SenderHost = { hostId: string; sessionId: string; projectId?: string };
+
 /**
  * `mcp_tool` and `auto_review` are deliberately not folded into their nearest
  * neighbour. An MCP call is not a `command`: it has a server, a tool name and
@@ -80,8 +82,14 @@ export type DeliveryState = "queued" | "held" | "sending" | "accepted" | "uncert
  * the promise instead and remains fail-closed in the composer.
  */
 export type ChatSteerOutcome =
-	| { status: "accepted" }
-	| { status: "not-accepted"; reason: string };
+	| {
+		status: "accepted";
+		/** The steer was sent as this queued message, which is to be steered in from the queue. */
+		queuedTurnId?: string;
+		/** AO Cloud recorded the steer; the agent's answer follows on the chat's events. */
+		pending?: true;
+	}
+	| { status: "not-accepted"; reason: string; /** The daemon's refusal code, when it gave one. */ code?: string };
 
 /** Durable inline-edit acceptance; uncertainty remains a rejected promise. */
 export type ChatEditOutcome = ChatSteerOutcome;
@@ -114,6 +122,8 @@ export interface ConversationPlan {
 	spansTurns?: boolean;
 	/** A later turn or run carries a newer copy of this list; the daemon sets it. */
 	superseded?: boolean;
+	/** An earlier attempt of the turn left this plan and the attempt running since has sent none, so a row where that attempt ended shows it instead of the turn. */
+	earlier?: boolean;
 }
 
 export interface ConversationUsageLimit {
@@ -166,6 +176,8 @@ export interface ConversationTurn {
 	 */
 	rolledBack?: boolean;
 	providerTurnId?: string;
+	model?: string;
+	reasoningEffort?: string;
 	/** The agent a queued turn waits to switch to. The turns queued behind it run there. */
 	switchTo?: string;
 	resetContext?: boolean;
@@ -345,6 +357,8 @@ export interface ConversationMessage {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** A sender on another machine: that machine's host id, and its session and project there. */
+	senderHost?: SenderHost;
 	/** The pull request event an automation message reports, when AO Cloud sent it with the message. */
 	pullRequestEvent?: PullRequestAutomation;
 	/** The sender's idempotency key. Lets the local echo and this row share one identity. */
@@ -552,9 +566,6 @@ export interface McpToolDetail {
 	progressTruncated?: boolean;
 }
 
-/** How much of a risk the provider judged an action to be. */
-export type ReviewRiskLevel = "low" | "medium" | "high" | "critical";
-
 /**
  * A decision the provider made on the user's behalf.
  *
@@ -604,7 +615,7 @@ export interface MediaRef {
 	bytes: number;
 	/** Daemon-relative route, `/api/v1/sessions/{id}/media/{mediaId}`. */
 	path: string;
-	/** A photo's size in pixels, when the daemon could read it; holds its box while it loads. */
+	/** A photo's or video's size in pixels, when the daemon could read it; holds its box while it loads. */
 	width?: number;
 	height?: number;
 }
@@ -659,6 +670,40 @@ export interface OrchestratorMessageDetail {
 	notificationId?: string;
 }
 
+export interface BotReplyDetail {
+	name: string;
+	projectId: string;
+	sessionId: string;
+	status: "answered" | "failed" | "needs_input" | "working";
+	text: string;
+	/** Ties the notices of one mention together. */
+	mention?: string;
+	reason?: "not_delivered" | "unconfirmed";
+}
+
+/** The daemon's longest tell (MaxTellCharacters). */
+const ORCHESTRATOR_TELL_LENGTH = 240;
+
+/**
+ * A tell and its detail as one reply. A daemon before the fix could end the tell
+ * inside a Markdown link; the two halves are put back together so the link draws.
+ */
+export function orchestratorTellText(text: string, detail?: string): string {
+	if (!detail) return text;
+	const cut = text.endsWith("…");
+	const head = cut ? text.slice(0, -1) : text;
+	const inLinkText = /\[[^\]]*$/.test(head) && /^[^[\]]*\]\([^)\s]*\)/.test(detail);
+	const inLinkTarget = /\]\([^)\s]*$/.test(head) && /^[^\s()]*\)/.test(detail);
+	if (!inLinkText && !inLinkTarget) return `${text}\n\n${detail}`;
+	// The tell was cut at a space or a line break, except when it ran to the full length.
+	const gap = !cut ? "\n" : [...head].length >= ORCHESTRATOR_TELL_LENGTH ? "" : " ";
+	return `${head}${gap}${detail}`;
+}
+
+/** What a tell or digest says, as the chat draws it. */
+export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
+	message.kind === "digest" ? (message.items ?? []).join("\n\n") : orchestratorTellText(message.text, message.detail);
+
 export interface SystemEventDetail {
 	event?:
 		| "compaction"
@@ -666,6 +711,7 @@ export interface SystemEventDetail {
 		| "auth.reauth_required"
 		| "provider.failure"
 		| "steer"
+		| "steer_returned"
 		| "plan"
 		| "context.reset"
 		| "orchestrator.v2"
@@ -685,7 +731,10 @@ export interface SystemEventDetail {
 		/** A Cloud session started on its agent's default because the account cannot run the project's model; the summary says which. */
 		| "session.model_unavailable"
 		/** Orchestrator V2: the orchestrator's tell, or a "While you were away" digest, for the user. */
-		| "orchestrator_message";
+		| "orchestrator_message"
+		/** The answer of another orchestrator the user mentioned in this chat. */
+		| "bot_reply";
+	botReply?: BotReplyDetail;
 	/** orchestrator_message: what the user sees; never the wake prompt behind it. */
 	orchestratorMessage?: OrchestratorMessageDetail;
 	/** workspace.script.run: one Setup or Cleanup run, grouped from its workspace.script.step events. */
@@ -736,6 +785,7 @@ export interface SystemEventDetail {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	senderHost?: SenderHost;
 	/** steer: the label an AO Cloud automation steer carries in place of a sender. */
 	senderLabel?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
@@ -743,6 +793,12 @@ export interface SystemEventDetail {
 	clientMessageId?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** steer: asked of an AO Cloud agent, which has not taken it yet. */
+	pending?: boolean;
+	/** steer: the queued Cloud message a pending steer carries, which can still be deleted. */
+	queuedTurnId?: string;
+	/** steer: files it brought to an AO Cloud agent. */
+	cloudAttachments?: CloudAttachment[];
 	/** steer: the people and teams it named in a shared Cloud session, drawn as chips. */
 	mentions?: TimelineMention[];
 	/** steer: the aside it started in a shared Cloud session, as on a message. */
@@ -773,6 +829,8 @@ export interface PlanDetail {
 	spansTurns?: boolean;
 	/** See ConversationPlan.superseded. */
 	superseded?: boolean;
+	/** See ConversationPlan.earlier. */
+	earlier?: boolean;
 }
 
 export interface UsageDetail {
@@ -1097,10 +1155,15 @@ export interface McpServer {
 	error?: string;
 	/** Its classification of the failure, which is actionable in a way a message is not. */
 	failureReason?: string;
+	/** A remote server's scheme and host, when the provider reports it. */
+	origin?: string;
 }
 
 export interface ConversationSnapshot {
+	switchingTurnId?: string;
 	supportsFileReferences?: boolean;
+	/** The daemon takes a steer's chat excerpts; an older one drops them, so a reply waits in the queue. */
+	supportsSteerExcerpts?: boolean;
 	/** Backend-selected dispatched turn; an empty value means Continue is unavailable. */
 	continueTurnId?: string;
 	conversationId: string;
@@ -1185,23 +1248,6 @@ export function can(snapshot: ConversationSnapshot, capability: string): boolean
 	return (snapshot.capabilities ?? []).includes(capability);
 }
 
-/**
- * Which model actually produced the answers.
- *
- * The reroute wins over the selection, because it is a correction to a claim the
- * selection already made.
- */
-export function answeringModel(snapshot: ConversationSnapshot): string | undefined {
-	return snapshot.modelReroute?.toModel ?? snapshot.settings.model;
-}
-
-/** Tool servers that will not answer, so the agent silently lacks their tools. */
-export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
-	return (snapshot.mcpServers ?? []).filter(
-		(server) => server.status === "failed" || server.status === "cancelled",
-	);
-}
-
 /** Whether the provider is demanding credentials the daemon does not hold. */
 export function needsReauth(snapshot: ConversationSnapshot): boolean {
 	return snapshot.account?.authenticationState === "required" ||
@@ -1234,6 +1280,11 @@ export function providerLive(snapshot: ConversationSnapshot): boolean {
 	return snapshot.controller.state !== "stopped" && snapshot.controller.state !== "hibernated";
 }
 
+/** An ask_user question: the daemon, not the turn that asked it, waits for the answer. */
+export function outlivesTurn(item: ConversationActivity): boolean {
+	return Boolean(item.requestId?.startsWith("ao-ask-"));
+}
+
 /**
  * The newest pending approval or question the live turn is waiting on.
  *
@@ -1243,6 +1294,9 @@ export function providerLive(snapshot: ConversationSnapshot): boolean {
  * alive: an agent woken by its own background work (a CI watch, a timer) asks
  * between AO turns. Once the process is gone the request cannot be answered, and
  * it stays pending only until the next start closes it.
+ *
+ * An ask_user question keeps the turn that asked it but outlives it: a late answer
+ * reaches the agent as the user's next message.
  */
 export function latestPendingInteraction(
 	items: ConversationItem[],
@@ -1250,17 +1304,17 @@ export function latestPendingInteraction(
 	turn: ConversationTurn | undefined,
 	live: boolean,
 ): ConversationActivity | undefined {
+	const inTurn = (item: ConversationActivity) => Boolean(item.turnId) && item.turnId === turn?.id;
 	return items.reduce<ConversationActivity | undefined>((latest, item) => {
 		if (
 			item.kind !== "activity" ||
 			item.activityKind !== activityKind ||
 			item.status !== "pending" ||
-			(item.turnId ? item.turnId !== turn?.id : !turn && !live)
+			(!inTurn(item) && ((item.turnId && !outlivesTurn(item)) || (!turn && !live)))
 		) {
 			return latest;
 		}
-		if (latest?.turnId && !item.turnId) return latest;
-		if (item.turnId && !latest?.turnId) return item;
+		if (latest && inTurn(latest) !== inTurn(item)) return inTurn(item) ? item : latest;
 		return !latest || item.sequence > latest.sequence ? item : latest;
 	}, undefined);
 }

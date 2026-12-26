@@ -25,6 +25,7 @@
 	},
 	"rules": {
 		"ao/no-hover-motion": "error",
+		"ao/no-misaligned-inline-chip": "error",
 		"ao/no-decorative-gradient": "error",
 		"ao/motion-tokens": "error",
 		"ao/no-uppercase-labels": "error",

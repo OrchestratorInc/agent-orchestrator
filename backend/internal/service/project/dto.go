@@ -26,11 +26,12 @@ type AddInput struct {
 // derives the checkout directory name from RemoteURL and creates it directly
 // beneath DestinationParent before registering the resulting project.
 type CloneInput struct {
-	RemoteURL         string                `json:"remoteUrl" minLength:"1"`
-	DestinationParent string                `json:"destinationParent" minLength:"1"`
-	ProjectID         *string               `json:"projectId,omitempty"`
-	Name              *string               `json:"name,omitempty"`
-	Config            *domain.ProjectConfig `json:"config,omitempty"`
+	RemoteURL           string                `json:"remoteUrl" minLength:"1"`
+	DestinationParent   string                `json:"destinationParent" minLength:"1"`
+	ProjectID           *string               `json:"projectId,omitempty"`
+	Name                *string               `json:"name,omitempty"`
+	Config              *domain.ProjectConfig `json:"config,omitempty"`
+	WorkspaceRemoteURLs []string              `json:"workspaceRemoteUrls,omitempty"`
 }
 
 // ClonePreparationResult is the checkout returned before project registration.

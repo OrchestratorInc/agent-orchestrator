@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { useConversationCommands } from "../../hooks/useConversation";
+import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { activeTurn, latestPendingInteraction, providerLive, type ConversationSnapshot } from "../../types/conversation";
 import { ChatComposer } from "./ChatComposer";
 import { ApprovalCard } from "./ChatTimelineItems";
@@ -14,7 +14,7 @@ export function SubagentComposer({ sessionId, hostId, snapshot }: {
 }) {
 	const { t } = useTranslation();
 	const turn = activeTurn(snapshot);
-	const commands = useConversationCommands(sessionId, hostId, false, Boolean(turn), turn?.id);
+	const commands = useContext(SubagentSourceContext).useCommands(sessionId, hostId, turn?.id);
 	const { acknowledgeAcceptedTurn, pendingAcceptedTurnId } = commands;
 	// The next message can go out once this one's turn is on screen.
 	const arrived = snapshot.turns.some((entry) => entry.id === pendingAcceptedTurnId) ? pendingAcceptedTurnId : undefined;

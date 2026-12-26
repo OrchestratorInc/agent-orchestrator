@@ -35,7 +35,7 @@ export { SheetErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundar
 export default function NewProjectScreen() {
 	const router = useRouter();
 	const t = useTheme();
-	const params = useLocalSearchParams<{ placement?: string }>();
+	const params = useLocalSearchParams<{ placement?: string; hostId?: string }>();
 	const { hostStates } = useApp();
 	const localOffered = useMemo(() => connectedSpawnHosts(hostStates).length > 0, [hostStates]);
 	const cloudOffer = useCloudProjectOffer();
@@ -64,7 +64,7 @@ export default function NewProjectScreen() {
 	return (
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
 			{placement === "local"
-				? <LocalBody placement={choice} onCreated={openProject} onCancel={cancel} onBusyChange={setBusy} />
+				? <LocalBody initialHostId={params.hostId} placement={choice} onCreated={openProject} onCancel={cancel} onBusyChange={setBusy} />
 				: <CloudBody placement={choice} onCreated={openProject} onCancel={cancel} onBusyChange={setBusy} leaveFor={leaveFor} />}
 		</View>
 	);
@@ -78,8 +78,8 @@ type BodyProps = {
 	onBusyChange(busy: boolean): void;
 };
 
-function LocalBody({ placement, onCreated, onCancel, onBusyChange }: BodyProps) {
-	const project = useNewLocalProject({ onCreated });
+function LocalBody({ initialHostId, placement, onCreated, onCancel, onBusyChange }: BodyProps & { initialHostId?: string }) {
+	const project = useNewLocalProject({ initialHostId, onCreated });
 	useEffect(() => { onBusyChange(project.busy); }, [onBusyChange, project.busy]);
 	// Create takes focus off the form first: the sheet changes and closes as
 	// soon as the request returns, and a field still focused then aborted the app.

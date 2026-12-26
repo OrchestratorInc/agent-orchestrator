@@ -77,8 +77,14 @@ func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpd
 			return nil
 		},
 		Probe: func(ctx context.Context) error {
-			if _, err := resolve(ctx); err != nil {
+			binary, err := resolve(ctx)
+			if err != nil {
 				return errors.Errorf("%w: pi-acp is not installed: %w", ports.ErrChatDriverUnavailable, err)
+			}
+			if installed, ok := installedPackageVersion(binary); ok {
+				if err := checkVersion(installed); err != nil {
+					return err
+				}
 			}
 			status, err := plugin.AuthStatus(ctx)
 			if err == nil && status == ports.AgentAuthStatusUnauthorized {
@@ -392,15 +398,59 @@ func validateInitialize(init acpsdk.InitializeResponse) error {
 		}
 		return errors.Errorf("unsupported Pi ACP distribution %q; install %s", got, distributionName)
 	}
-	installed, ok := parseVersion(init.AgentInfo.Version)
-	minimum, _ := parseVersion(minimumVersion)
-	if !ok {
+	if _, ok := parseVersion(init.AgentInfo.Version); !ok {
 		return errors.Errorf("unrecognized %s version %q", distributionName, init.AgentInfo.Version)
 	}
-	if installed.less(minimum) {
-		return errors.Errorf("%s %s is older than Orchestrator's tested minimum %s", distributionName, init.AgentInfo.Version, minimumVersion)
+	return checkVersion(init.AgentInfo.Version)
+}
+
+func checkVersion(installed string) error {
+	parsed, ok := parseVersion(installed)
+	minimum, _ := parseVersion(minimumVersion)
+	if ok && parsed.less(minimum) {
+		return errors.WithStack(&ports.ChatAgentVersionError{
+			Harness: domain.HarnessPi, Product: "pi-acp", Installed: installed, Minimum: minimumVersion,
+			UpdateCommand: "npm i -g " + distributionName + "@latest",
+		})
 	}
 	return nil
+}
+
+// installedPackageVersion reads the version of the npm package behind the
+// resolved pi-acp launcher, without starting it.
+func installedPackageVersion(binary string) (string, bool) {
+	dir, err := filepath.EvalSymlinks(binary)
+	if err != nil {
+		return "", false
+	}
+	for range 4 {
+		dir = filepath.Dir(dir)
+		// A Windows npm shim sits beside node_modules rather than in the package.
+		for _, path := range []string{
+			filepath.Join(dir, "package.json"),
+			filepath.Join(dir, "node_modules", filepath.FromSlash(distributionName), "package.json"),
+		} {
+			if installed, ok := packageVersion(path); ok {
+				return installed, true
+			}
+		}
+	}
+	return "", false
+}
+
+func packageVersion(path string) (string, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	var manifest struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(raw, &manifest) != nil || manifest.Name != distributionName {
+		return "", false
+	}
+	return manifest.Version, true
 }
 
 type version [3]int

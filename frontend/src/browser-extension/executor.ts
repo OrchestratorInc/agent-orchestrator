@@ -153,10 +153,10 @@ export class Executor {
 			case "tabs":
 				return this.tabsResult(ctx.session);
 			case "tab-new":
-				return this.tabNew(ctx, typeof args.url === "string" && args.url.trim() ? normalizeAgentURL(args.url) : undefined);
+				return this.tabNew(ctx, typeof args.url === "string" && args.url.trim() ? normalizeAgentURL(args.url) : undefined, args.show === true);
 			case "tab-select": {
 				const tabId = stringArg(args, "tabId", "TAB_ID_REQUIRED", "tabId is required");
-				await this.deps.sessions.select(ctx.session, tabId);
+				await this.deps.sessions.select(ctx.session, tabId, args.show === true, ctx.signal);
 				this.resetPageState(ctx);
 				return this.tabResult(ctx.session, tabId);
 			}
@@ -420,10 +420,10 @@ export class Executor {
 		};
 	}
 
-	private async tabNew(ctx: Context, url: string | undefined): Promise<unknown> {
+	private async tabNew(ctx: Context, url: string | undefined, show = false): Promise<unknown> {
 		if (url) this.assertAllowed(ctx.policy, url);
 		throwIfAborted(ctx.signal);
-		const created = await this.deps.sessions.createTab(ctx.session, undefined);
+		const created = await this.deps.sessions.createTab(ctx.session, undefined, show);
 		throwIfAborted(ctx.signal);
 		this.resetPageState(ctx);
 		if (url) {

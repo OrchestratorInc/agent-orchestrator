@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 )
 
 // These run against a real SQLite store rather than a mock, because the point is
@@ -122,6 +123,8 @@ type fakeConversation struct {
 	sendCalls          int
 	turnSeq            int
 	sendErr            error
+	inputErr           error
+	onInterrupt        func(string)
 	onSend             func(providerTurnID string)
 	onClose            func()
 	closeStarted       chan struct{}
@@ -356,13 +359,24 @@ func (f *fakeConversation) sendCallCount() int {
 	return f.sendCalls
 }
 
-func (f *fakeConversation) Interrupt(context.Context, string) error { return nil }
+func (f *fakeConversation) Interrupt(_ context.Context, id string) error {
+	if f.onInterrupt != nil {
+		f.onInterrupt(id)
+	}
+	return nil
+}
 
 func (f *fakeConversation) ResolveRequest(_ context.Context, id string, d ports.ChatDecision) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.resolved[id] = d
 	return nil
+}
+
+func (f *fakeConversation) ResolveInput(context.Context, string, ports.ChatInputResponse) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.inputErr
 }
 
 func (f *fakeConversation) Close() error {
@@ -525,6 +539,9 @@ func (r *recordingActivity) ApplyActivitySignal(
 ) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if signal.UnlessExited && len(r.signals) > 0 && r.signals[len(r.signals)-1].State == domain.ActivityExited {
+		return nil
+	}
 	r.signals = append(r.signals, signal)
 	return nil
 }
@@ -3215,6 +3232,8 @@ type harness struct {
 	rendersDir      string
 	// skillSharingOff switches the skill sharing setting off; it is on.
 	skillSharingOff atomic.Bool
+	// v2 makes the session a V2 orchestrator.
+	v2 atomic.Bool
 	// workspace is the directory the controller was started in.
 	workspace string
 	// reconciled lists the sessions whose output type a save asked to update;
@@ -3237,6 +3256,9 @@ func (h *harness) advance(d time.Duration) {
 func (h *harness) now() time.Time {
 	h.clockMu.Lock()
 	defer h.clockMu.Unlock()
+	if h.v2.Load() {
+		h.clock = h.clock.Add(time.Millisecond)
+	}
 	return h.clock
 }
 
@@ -3257,7 +3279,7 @@ func newHarnessWithConversationAndStore(
 	conv ports.ChatConversation,
 	wrapStore func(*sqlite.Store) chatsvc.Store,
 ) *harness {
-	return newHarnessWithConversationAndStoreForHarness(t, conv, wrapStore, domain.HarnessCodex)
+	return newHarnessWithConversationAndStoreForHarness(t, conv, wrapStore, domain.HarnessClaudeCode)
 }
 
 func newHarnessForHarness(t *testing.T, agentHarness domain.AgentHarness) *harness {
@@ -3352,6 +3374,7 @@ func newHarnessInWorkspace(
 		Renders:             h.renders,
 		DataDir:             h.rendersDir,
 		SkillSharingEnabled: func(context.Context) bool { return !h.skillSharingOff.Load() },
+		V2Orchestrator:      func(context.Context, domain.SessionRecord) bool { return h.v2.Load() },
 		ReconcileOutputType: func(_ context.Context, id domain.SessionID) error {
 			h.reconciled = append(h.reconciled, id)
 			return h.reconcileErr
@@ -4054,6 +4077,40 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 	}
 	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityActive, "chat.approval.resolved"); got != 1 {
 		t.Fatalf("active resolution signals after final approval = %d, want 1", got)
+	}
+}
+
+// A late answer for a stopped controller keeps its history write but must not
+// make the session read Active again after it was reported Exited.
+func TestUndeliveredAnswerAfterStopLeavesSessionExited(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "c1"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderTurnID: "provider-turn-1",
+		ProviderItemID: "q1", RequestID: "q1",
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Which?"},
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
+	})
+
+	_ = h.conv.Close()
+	h.ctrl.Wait()
+
+	h.conv.mu.Lock()
+	h.conv.inputErr = ports.ErrChatReplyUnconfirmed
+	h.conv.mu.Unlock()
+	err := h.ctrl.ResolveInput(ctx, "q1", ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Native"}})
+	if !errors.Is(err, ports.ErrChatReplyUnconfirmed) {
+		t.Fatalf("ResolveInput after stop = %v", err)
+	}
+	for _, signal := range h.activity.snapshot() {
+		if signal.State == domain.ActivityActive && signal.Event == "chat.input.resolved" {
+			t.Fatalf("stopped session reported active again: %+v", signal)
+		}
 	}
 }
 
@@ -4840,7 +4897,8 @@ func TestSendWhileBusyQueuesUntilTheTurnEnds(t *testing.T) {
 	if states["first"] != domain.TurnStateCompleted {
 		t.Errorf("first turn = %q, want completed", states["first"])
 	}
-	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "second" {
+	// A claimed turn reads as running just before the provider receives it.
+	if got := awaitSentTexts(h.conv, 2); len(got) != 2 || got[1] != "second" {
 		t.Fatalf("provider received %v, want the queued message dispatched second", got)
 	}
 }
@@ -5240,6 +5298,47 @@ func TestChatHandoffInterruptAbortAfterPreflightFailureResumesFencedQueue(t *tes
 	})
 	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "queued work survives preflight" {
 		t.Fatalf("provider received %v after abort, want preserved queue to resume", got)
+	}
+}
+
+type lateCompletionConversation struct {
+	*fakeConversation
+	interruptErr error
+}
+
+func (c *lateCompletionConversation) Interrupt(context.Context, string) error { return c.interruptErr }
+
+func TestChatHandoffInterruptAbortSendsTheNextMessageWhenTheTurnEnds(t *testing.T) {
+	for name, interruptErr := range map[string]error{
+		"interrupt accepted":                  nil,
+		"interrupt sent, then switch aborted": context.Canceled,
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := &lateCompletionConversation{newFakeConversation(), interruptErr}
+			h := newHarnessWithConversation(t, provider)
+			ctx := context.Background()
+			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "run the dev server"}); err != nil {
+				t.Fatalf("send running turn: %v", err)
+			}
+			provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+			})
+			if err := h.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionInterrupt); !errors.Is(err, interruptErr) {
+				t.Fatalf("prepare handoff = %v, want %v", err, interruptErr)
+			}
+			h.svc.AbortChatHandoff(testSession)
+			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "carry on in chat"}); err != nil {
+				t.Fatalf("send after the cancelled switch: %v", err)
+			}
+			provider.emit(ports.ChatEvent{
+				Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+				TurnState: domain.TurnStateInterrupted,
+			})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return turnStateByText(t, s)["carry on in chat"] == domain.TurnStateRunning && len(provider.sentTexts()) == 2
+			})
+		})
 	}
 }
 
@@ -6201,7 +6300,7 @@ func TestInitialPromptIsAttributedToTheUser(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 
-	if _, err := h.svc.StartChatTurn(ctx, testSession, "Explain the whole design system"); err != nil {
+	if _, err := h.svc.StartChatTurn(ctx, testSession, "Explain the whole design system", ports.PromptSender{}); err != nil {
 		t.Fatalf("StartChatTurn: %v", err)
 	}
 
@@ -6215,6 +6314,39 @@ func TestInitialPromptIsAttributedToTheUser(t *testing.T) {
 	}
 	if first.Role != domain.MessageRoleUser {
 		t.Errorf("initial prompt role = %q, want user", first.Role)
+	}
+}
+
+func TestOrchestratorBriefNamesItsSenderAndStaysTheUsersTask(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	if _, err := h.svc.StartChatTurn(ctx, testSession, "Fix the flaky login test", ports.PromptSender{SessionID: "orchestrator-1"}); err != nil {
+		t.Fatalf("StartChatTurn: %v", err)
+	}
+
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Messages) >= 1
+	})
+	first := snapshot.Messages[0]
+	if first.Origin != domain.MessageOriginHuman || first.SenderSessionID != "orchestrator-1" {
+		t.Fatalf("brief origin/sender = %q/%q, want human/orchestrator-1", first.Origin, first.SenderSessionID)
+	}
+	if !domain.UserSentMessage(first.Origin, first.SenderSessionID, first.AuthoredByUser) {
+		t.Fatal("an orchestrator's brief must still be delivered and queued as the user's task")
+	}
+}
+
+func TestAutomationBriefNamesItsAutomation(t *testing.T) {
+	h := newHarness(t)
+	sender := ports.PromptSender{AutomationRunID: "automation-run-1", AutomationName: "Nightly triage"}
+	if _, err := h.svc.StartChatTurn(context.Background(), testSession, "Review failed CI runs", sender); err != nil {
+		t.Fatalf("StartChatTurn: %v", err)
+	}
+
+	first := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) >= 1 }).Messages[0]
+	if first.Origin != domain.MessageOriginHuman || first.SenderDisplayName != "Nightly triage" || first.ClientMessageID != "automation-run-1" {
+		t.Fatalf("brief origin/sender/id = %q/%q/%q", first.Origin, first.SenderDisplayName, first.ClientMessageID)
 	}
 }
 
@@ -7497,10 +7629,11 @@ func (s *recordingCleanupStore) CleanupOwnedControllerWork(
 	ctx context.Context,
 	session domain.SessionID,
 	conversationID, generation string,
+	keepHeldQueue bool,
 	now time.Time,
 ) (bool, error) {
 	s.called <- struct{}{}
-	return s.Store.CleanupOwnedControllerWork(ctx, session, conversationID, generation, now)
+	return s.Store.CleanupOwnedControllerWork(ctx, session, conversationID, generation, keepHeldQueue, now)
 }
 
 func (s *failingProjectStore) ProjectProviderEvent(
@@ -7849,5 +7982,154 @@ func TestStartTurnsOpenCodeCompactionOffInThePreparedEnvironment(t *testing.T) {
 	}
 	if got, want := started.Env["OPENCODE_CONFIG_CONTENT"], `{"compaction":{"auto":false},"model":"a/b"}`; got != want {
 		t.Fatalf("OpenCode config = %s, want %s", got, want)
+	}
+}
+
+func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	questions := []askuser.Question{{Question: "Which first?", Options: []askuser.Option{{Label: "Tests"}, {Label: "Docs"}}}}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "turn-1"})
+	asking := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Turns) == 1 }).Turns[0].ID
+
+	answered := make(chan askuser.Response, 1)
+	go func() {
+		response, err := h.ctrl.AskQuestions(ctx, questions, time.Minute)
+		if err != nil {
+			t.Error(err)
+		}
+		answered <- response
+	}()
+	shown := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 })
+	if shown.Activities[0].Kind != domain.ActivityKindUserInput || shown.Activities[0].Status != domain.ActivityStatusPending {
+		t.Fatalf("question activity = %+v", shown.Activities[0])
+	}
+	if shown.Activities[0].TurnID != asking {
+		t.Fatalf("question turn = %q, want %q, whose reply must follow it", shown.Activities[0].TurnID, asking)
+	}
+	if err := h.ctrl.ResolveInput(ctx, shown.Activities[0].RequestID, ports.ChatInputResponse{
+		Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Docs"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-answered; got.Status != askuser.StatusAnswered || len(got.Answers) != 1 || !slices.Equal(got.Answers[0].Answers, []string{"Docs"}) {
+		t.Fatalf("answer = %+v", got)
+	}
+	if sent := h.conv.sentMessages(); len(sent) != 0 {
+		t.Fatalf("an answered call also sent %+v", sent)
+	}
+
+	late, err := h.ctrl.AskQuestions(ctx, questions, 0)
+	if err != nil || late.Status != askuser.StatusPending || late.RequestID == "" {
+		t.Fatalf("unanswered ask = %+v, %v", late, err)
+	}
+	asked := countActivitySignals(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.input.requested")
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "turn-1", TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool {
+		return countActivitySignals(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.input.requested") == asked+1
+	})
+	if hasActivitySignal(h.activity.snapshot(), domain.ActivityIdle, "chat.turn.completed") {
+		t.Fatalf("the turn ended idle with the question open: %v", h.activity.snapshot())
+	}
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "turn-2"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "turn-2", TurnState: domain.TurnStateCompleted},
+	)
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool {
+		return hasActivitySignal(h.activity.snapshot(), domain.ActivityIdle, "chat.turn.completed")
+	})
+	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.input.requested"); got != asked+1 {
+		t.Fatalf("the open question was announced %d times, want once", got-asked)
+	}
+	err = h.ctrl.ResolveInput(ctx, late.RequestID, ports.ChatInputResponse{
+		Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0_custom": "Both"},
+	})
+	var asMessage *ports.ChatInputAnswerMessage
+	if !errors.As(err, &asMessage) || !strings.Contains(asMessage.Text, "Both") {
+		t.Fatalf("late answer = %v, want it returned as the next message", err)
+	}
+	if sent := h.conv.sentMessages(); len(sent) != 0 {
+		t.Fatalf("the controller sent the late answer itself: %+v", sent)
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		resolved := 0
+		for _, activity := range s.Activities {
+			if activity.Kind == domain.ActivityKindUserInput && activity.Status == domain.ActivityStatusResolved {
+				resolved++
+			}
+		}
+		return resolved == 2
+	})
+}
+
+func TestQueuedInputAnswerSettlesBeforeTheNextTurn(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderItemID: "q1", RequestID: "q1",
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Start review?"},
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
+	})
+	h.conv.mu.Lock()
+	h.conv.inputErr = &ports.ChatInputAnswerMessage{Text: "Start review", FinishSend: func(error) {}}
+	h.conv.mu.Unlock()
+	response := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Start review"}}
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turnStateByText(t, snapshot)["Start review"] != domain.TurnStateQueued {
+		t.Fatalf("expected a queued answer, got %v", snapshot.Turns)
+	}
+	if len(snapshot.Activities) != 1 || snapshot.Activities[0].Status != domain.ActivityStatusResolved {
+		t.Fatalf("question still actionable after enqueue: %+v", snapshot.Activities)
+	}
+}
+
+func TestUnconfirmedAnswerKeepsReceiptOnRetry(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderItemID: "q1", RequestID: "q1",
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Start review?"},
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
+	})
+	h.conv.mu.Lock()
+	var outcome error
+	h.conv.inputErr = &ports.ChatInputAnswerMessage{Text: "Start review", FinishSend: func(err error) { outcome = err }}
+	h.conv.sendErr = context.Canceled
+	h.conv.mu.Unlock()
+	response := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Start review"}}
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err == nil {
+		t.Fatal("expected send failure")
+	}
+	if !errors.Is(outcome, context.Canceled) {
+		t.Fatalf("cancelled send reported as %v", outcome)
+	}
+	h.conv.mu.Lock()
+	h.conv.sendErr = nil
+	h.conv.mu.Unlock()
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); !errors.Is(err, ports.ErrChatReplyUnconfirmed) {
+		t.Fatalf("duplicate of failed answer returned %v", err)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Activities) != 1 || snapshot.Activities[0].Status != domain.ActivityStatusPending {
+		t.Fatalf("failed answer closed the question: %+v", snapshot.Activities)
+	}
+	if !errors.Is(outcome, ports.ErrChatReplyUnconfirmed) {
+		t.Fatalf("duplicate send reported as %v", outcome)
 	}
 }

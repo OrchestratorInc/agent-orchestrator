@@ -135,6 +135,10 @@ export function setMobileDaemonVersions(byHost: Record<string, string>, complete
 	daemonVersionsComplete = complete;
 }
 
+export function mobileDaemonVersion(hostId: string | undefined): string | undefined {
+	return hostId ? daemonVersions[hostId] : undefined;
+}
+
 // The daemon an error came from: the host's own version for an API error;
 // otherwise the one version every connected desktop runs, known for all of
 // them, or none, rather than naming a desktop that may not be involved.

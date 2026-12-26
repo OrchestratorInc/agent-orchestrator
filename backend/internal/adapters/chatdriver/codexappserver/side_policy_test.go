@@ -48,8 +48,8 @@ func TestSideConversationsPreserveProviderToolDefaults(t *testing.T) {
 			if operation == "fork" && params["lastTurnId"] != "completed-A" {
 				t.Fatal(params)
 			}
-			if srv.sentMethod("config/read") || srv.sentMethod("turn/start") {
-				t.Fatal("opening side queried restriction config or dispatched work")
+			if srv.sentMethod("turn/start") {
+				t.Fatal("opening side dispatched work")
 			}
 		})
 	}

@@ -206,6 +206,7 @@ type Service struct {
 	// endpointProbeClient asks a custom endpoint which auth style it accepts;
 	// nil uses harnessendpoint.ProbeClient. Tests point it at a local server.
 	endpointProbeClient *http.Client
+	onEndpointChanged   func(string)
 	selfExecutable      func() (string, error)
 	mu                  sync.Mutex
 	// keysMu serializes changes to AO's provider keys and their OS user
@@ -472,6 +473,10 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 	if plan.AgentID == "prime-agent" && s.dataDir != "" {
 		// Sign in to the profile sessions run with, not ~/.prime/agent.
 		primeagent.New().AugmentRuntimeEnv(env, s.dataDir)
+	}
+	if plan.AgentID == "cursor" {
+		// Without this, a Cursor CLI switched to Grok opens Grok's sign-in.
+		env["CURSOR_AGENT_SELF_RELAUNCH"] = "1"
 	}
 	if plan.AgentID == "omp" {
 		// `omp setup` opens OMP's provider picker. Its Antigravity CLI sign-in

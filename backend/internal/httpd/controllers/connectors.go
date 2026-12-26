@@ -107,7 +107,7 @@ func (c *ConnectorsController) forSession(w http.ResponseWriter, r *http.Request
 	for _, one := range used {
 		out = append(out, SessionConnectorResponse{
 			Key: one.Key, Name: one.Name, Transport: string(one.Transport), Auth: string(one.Auth), Status: string(one.Status), Enabled: one.Enabled,
-			Calls: one.Calls, LastTool: one.LastTool,
+			Calls: one.Calls, LastTool: one.LastTool, Origin: one.Origin,
 		})
 	}
 	envelope.WriteJSON(w, http.StatusOK, ListSessionConnectorsResponse{Connectors: out})

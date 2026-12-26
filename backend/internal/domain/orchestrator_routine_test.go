@@ -61,7 +61,8 @@ func TestRoutineScheduleMustBeValidAndAtMostEvery15Minutes(t *testing.T) {
 
 func TestValidateRoutines(t *testing.T) {
 	good := OrchestratorRoutine{ID: "rt_abc123", Name: "Morning brief", Schedule: "0 9 * * *", Instruction: "Summarize"}
-	if err := ValidateRoutines([]OrchestratorRoutine{good}); err != nil {
+	zoned := OrchestratorRoutine{ID: "rt_abc124", Name: "London brief", Schedule: "0 9 * * *", Instruction: "Summarize", Timezone: "Europe/London"}
+	if err := ValidateRoutines([]OrchestratorRoutine{good, zoned}); err != nil {
 		t.Fatal(err)
 	}
 	for name, routines := range map[string][]OrchestratorRoutine{
@@ -72,6 +73,8 @@ func TestValidateRoutines(t *testing.T) {
 		"too often":       {{ID: "rt_a", Name: "x", Schedule: "*/10 * * * *", Instruction: "x"}},
 		"multi-line name": {{ID: "rt_a", Name: "a\nb", Schedule: "0 9 * * *", Instruction: "x"}},
 		"bad runAs":       {{ID: "rt_a", Name: "x", Schedule: "0 9 * * *", Instruction: "x", RunAs: "bot"}},
+		"bad timezone":    {{ID: "rt_a", Name: "x", Schedule: "0 9 * * *", Instruction: "x", Timezone: "Mars/Base"}},
+		"Local timezone":  {{ID: "rt_a", Name: "x", Schedule: "0 9 * * *", Instruction: "x", Timezone: "Local"}},
 	} {
 		if err := (ProjectConfig{Routines: routines}).Validate(); err == nil {
 			t.Fatalf("%s: accepted", name)
@@ -88,7 +91,7 @@ func TestOrchestratorYAMLAlwaysShowsPausedAndRoutineDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(out)
-	for _, want := range []string{"\npaused: false\n", "onlyIfChanged: true", "schedule: 0 9 * * *"} {
+	for _, want := range []string{"\npaused: false\n", "onlyIfChanged: false", "schedule: 0 9 * * *"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("orchestrator.yaml lacks %q:\n%s", want, text)
 		}
@@ -103,22 +106,23 @@ func TestOrchestratorYAMLAlwaysShowsPausedAndRoutineDefaults(t *testing.T) {
 	}
 }
 
-func TestRoutineCatchUpWindow(t *testing.T) {
-	for _, ok := range []string{"", "next", "90m", "2h", "168h"} {
-		if err := ValidateRoutineCatchUp(ok); err != nil {
-			t.Fatalf("%q: %v", ok, err)
+func TestRoutineCatchUpIsAcceptedAndIgnored(t *testing.T) {
+	// catchUp is deprecated: any value older configs hold, even one an older version rejected, still loads.
+	for _, value := range []string{"", "next", "2h", "168h", "soon", "10s"} {
+		r := OrchestratorRoutine{ID: "rt_a", Name: "Dance", Schedule: "30 18 * * *", Instruction: "x", CatchUp: value}
+		if err := ValidateRoutines([]OrchestratorRoutine{r}); err != nil {
+			t.Fatalf("catchUp %q: %v", value, err)
 		}
 	}
-	for _, bad := range []string{"soon", "10s", "200h", "-1h"} {
-		if err := ValidateRoutineCatchUp(bad); err == nil {
-			t.Fatalf("%q was accepted", bad)
-		}
+	project := ProjectRecord{ID: "proj", Config: ProjectConfig{Routines: []OrchestratorRoutine{
+		{ID: "rt_a", Name: "Dance", Schedule: "30 18 * * *", Instruction: "x", CatchUp: "2h"},
+	}}}
+	out, err := OrchestratorIdentityYAML(project, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if d, fixed := (OrchestratorRoutine{CatchUp: "2h"}).CatchUpWindow(); !fixed || d != 2*time.Hour {
-		t.Fatalf("2h window = %v %v", d, fixed)
-	}
-	if _, fixed := (OrchestratorRoutine{}).CatchUpWindow(); fixed {
-		t.Fatal("an empty window should run until the next scheduled time")
+	if strings.Contains(string(out), "catchUp") {
+		t.Fatalf("orchestrator.yaml shows the ignored catchUp:\n%s", out)
 	}
 }
 

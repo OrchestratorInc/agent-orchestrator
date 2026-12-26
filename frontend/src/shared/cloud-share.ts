@@ -251,7 +251,17 @@ export interface CloudShareInspection {
 	 * changed, appeared or went since, though the page did not.
 	 */
 	pageFilesChanged?: boolean;
+	/** Those files could not be read, so whether any changed is not known. */
+	pageFilesUnknown?: boolean;
+	/** Asked with a link's content: whether the file's bytes are the same. Unset when that cannot be told: they could not be read whole, or the link may serve a page rewritten for its libraries. */
+	contentMatches?: boolean;
 }
+
+/** What a link serves, to compare a file with. */
+export type PublishedContent = Pick<CloudShareLink, "size" | "sha256">;
+
+/** linkOnly reads the link alone, without looking up whether the page's files changed. */
+export type CloudShareInspectOptions = { linkOnly?: boolean; published?: PublishedContent };
 
 /**
  * Whether two fingerprints name the same version. A local file's fingerprint
@@ -368,7 +378,11 @@ export type CloudSharePageFileSkipReason =
 	/** From a known CDN, past the most files a page copies. */
 	| "library_limit"
 	/** From a known CDN, on a page in a cloud session: not copied there yet. */
-	| "cloud_session";
+	| "cloud_session"
+	/** A path a script builds, shown as "icons/…", that no file was found for. */
+	| "script_path"
+	/** A path a script builds whose files could not be looked up, such as on a host that stopped answering. */
+	| "unchecked";
 
 /** One file a shared page uses that was left out: the reference as the page writes it, and why. */
 export interface CloudSharePageFileSkip {

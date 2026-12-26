@@ -1,4 +1,5 @@
 import { Image } from "expo-image";
+import { previewDecodesAtViewSize } from "./imageDecode";
 import { useCallback, useState } from "react";
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { ArtifactThumbnail, hasContentThumbnail } from "./ArtifactThumbnail";
@@ -69,6 +70,7 @@ export function ArtifactPoster({ artifact, backend, sessionId, visible, versionO
 					contentFit="cover"
 					contentPosition="top"
 					cachePolicy="memory-disk"
+					enforceEarlyResizing={previewDecodesAtViewSize(artifact.size)}
 					recyclingKey={picture.uri}
 					onError={() => setFailedUri(picture.uri)}
 					style={StyleSheet.absoluteFill}

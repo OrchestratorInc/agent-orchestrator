@@ -43,9 +43,7 @@ type CloudWorkspaceExplorerProps = {
 	split?: boolean;
 };
 
-const noAnnotation: FileAnnotationModel = { targets: [], status: "idle", error: "", begin: () => undefined, draftFor: () => "", statusFor: () => "idle", setDraft: () => undefined, cancel: () => undefined, submit: async () => undefined };
-
-export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isMaximized = false, onOpenFile, onSplitChange, onToggleMaximized, split: controlledSplit }: CloudWorkspaceExplorerProps) {
+export function CloudWorkspaceExplorer({ annotation, session, isMaximized = false, onOpenFile, onSplitChange, onToggleMaximized, split: controlledSplit }: CloudWorkspaceExplorerProps) {
 	const { t } = useTranslation();
 	const { client, ready, baseUrl } = useCloudCp();
 	const orgId = session.cloud?.orgId;
@@ -126,7 +124,7 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	// Comments on a branch or PR tell the agent which one they are about.
 	const sendViewAnnotation = useCallback(async (message: string) => { await client.sendSessionMessage(orgId ?? "", session.id, { text: message }); }, [client, orgId, session.id]);
 	const viewAnnotation = useFileAnnotation(session.id, { source: annotationSource(reviewBranch), sendMessage: sendViewAnnotation });
-	const reviewAnnotation = viewing ? viewAnnotation : annotation;
+	const reviewAnnotation = viewing || !annotation ? viewAnnotation : annotation;
 	const scopedAnnotation = useMemo(() => repositoryAnnotationModel(reviewAnnotation, activeRepository || undefined), [reviewAnnotation, activeRepository]);
 	useCloudWorkspaceReviewEvents({ baseUrl, orgId, sessionId: session.id, enabled });
 	useEffect(() => { window.localStorage.setItem("ao.cloud.files.diffStyle", split ? "split" : "unified"); }, [split]);

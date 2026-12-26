@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -32,6 +33,8 @@ const (
 	SkipLimit      = "limit"
 	SkipSVGUse     = "svg_use"
 	SkipVideo      = "video"
+	// SkipScriptPath is a path a script builds, shown as "icons/…", that no file was found for.
+	SkipScriptPath = "script_path"
 )
 
 type pageReference struct {
@@ -204,12 +207,24 @@ type File struct {
 	Reference string
 	Served    string
 	Relative  string
+	// Guessed is put together from a script's strings: one that doesn't exist is not reported.
+	Guessed bool
+	// Video is a guess that is reported as SkipVideo if it exists, never included.
+	Video    bool
+	Patterns []string
 }
 
 // Files lists the files the page at pageRelative uses that may go with it, and those that cannot.
 func Files(pageRelative, page string) (files []File, skipped []Skip) {
+	files, skipped, _ = Scan(pageRelative, page)
+	return files, skipped
+}
+
+// Scan is Files, with the paths the page's scripts build and load, for NewGuessReport.
+func Scan(pageRelative, page string) (files []File, skipped []Skip, scriptPaths []ScriptPath) {
 	folder := path.Dir(pageRelative)
 	seen := map[string]bool{}
+	listed := map[string]int{}
 	for _, ref := range pageReferences(page) {
 		served, skip, ok := servedPath(ref.url)
 		if !ok {
@@ -244,9 +259,47 @@ func Files(pageRelative, page string) (files []File, skipped []Skip) {
 		if relative == pageRelative {
 			continue
 		}
+		listed[served] = len(files)
 		files = append(files, File{Reference: ref.url, Served: served, Relative: relative})
 	}
-	return files, skipped
+	guesses, scriptPaths := pageScriptGuesses(page)
+	for _, guess := range guesses {
+		served, skip, ok := servedPath(guess.url)
+		if !ok || skip != "" || !guessedTypes.MatchString(served) {
+			continue
+		}
+		if at, named := listed[served]; named {
+			files[at].Patterns = append(files[at].Patterns, guess.patterns...)
+			continue
+		}
+		if seen["path:"+served] {
+			for i := range scriptPaths {
+				scriptPaths[i].Reported = scriptPaths[i].Reported || slices.Contains(guess.patterns, scriptPaths[i].Shown)
+			}
+			continue
+		}
+		relative := served
+		if folder != "." {
+			relative = folder + "/" + served
+		}
+		if relative == pageRelative || !InFolder(pageRelative, relative) {
+			continue
+		}
+		listed[served] = len(files)
+		files = append(files, File{Reference: guess.url, Served: served, Relative: relative, Guessed: true, Video: videoPattern.MatchString(served), Patterns: guess.patterns})
+	}
+	// A whole name left untried may be one the page names another way.
+	for i, left := range scriptPaths {
+		if served, _, ok := servedPath(left.Shown); ok && !strings.Contains(left.Shown, "…") && seen["path:"+served] {
+			scriptPaths[i].Reported = true
+		}
+	}
+	return files, skipped, scriptPaths
+}
+
+// GuessedType reports whether a file at name may go as a guess.
+func GuessedType(name string) bool {
+	return guessedTypes.MatchString(name)
 }
 
 // InFolder reports whether relative is inside the folder of the page at pageRelative.

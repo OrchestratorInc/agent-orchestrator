@@ -13,6 +13,9 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { BubbleReplies } from "./ChatTimelineItems";
+import type { SubagentSession } from "./subagent-team";
+import { SubagentSourceContext, type SubagentSource } from "../../hooks/subagent-source";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
@@ -492,6 +495,77 @@ describe("ChatWorkspace subagents", () => {
 		fireEvent.keyDown(screen.getByLabelText("Message the agent"), { key: "Escape" });
 		expect(onInterrupt).toHaveBeenCalledOnce();
 		tabBody.remove();
+	});
+
+	it("opens an orchestrator's subagent in a tab of its own, with background ones listed but not in the chat", async () => {
+		const user = userEvent.setup();
+		const tabBody = document.createElement("div");
+		document.body.append(tabBody);
+		const open = vi.fn();
+		const onChange = vi.fn();
+		const onAvailableChange = vi.fn();
+		const base = snapshot("completed");
+		const background = "turn-background";
+		const value = {
+			...base,
+			turns: [...base.turns, { id: background, state: "completed" as const, requestedAt: at(30), startedAt: at(30), completedAt: at(40) }],
+			items: [
+				...base.items,
+				{ ...inTurn(text("wake", 30, "user", "Reports since your previous turn:"), background), origin: "automation" as const } as ConversationItem,
+				inTurn(launch("bg", 31, "Look at CI"), background),
+			],
+		};
+		const chat = (openId?: string) => (
+			<BubbleReplies.Provider value>
+				<ChatWorkspace
+					snapshot={value}
+					sessionRole="orchestrator"
+					orchestratorV2
+					wakeTurnIds={new Set([background])}
+					subagentPanel={{ container: openId ? tabBody : null, reveal: vi.fn(), onAvailableChange, tabs: { openId, open, onChange } }}
+				/>
+			</BubbleReplies.Provider>
+		);
+		const { container, rerender, unmount } = render(chat());
+		expect(within(container).getByText(/I started 2 subagents/)).toBeInTheDocument();
+		expect(within(container).queryByText(/Look at CI/)).not.toBeInTheDocument();
+		expect(onAvailableChange).toHaveBeenLastCalledWith(false);
+		expect(onChange.mock.lastCall![0].map((entry: { id: string; title: string }) => [entry.id, entry.title])).toEqual([
+			["pages", "Audit: info pages"], ["tests", "Audit: testing gaps"], ["bg", "Look at CI"],
+		]);
+
+		await user.click(within(container).getByRole("button", { name: "Audit: testing gaps" }));
+		expect(open).toHaveBeenCalledWith("tests");
+		rerender(chat("tests"));
+		const tab = within(tabBody);
+		expect(tab.getByRole("heading", { name: "Audit: testing gaps" })).toBeInTheDocument();
+		expect(tab.getByText("Ranked 5 tests to write first.")).toBeInTheDocument();
+		expect(tab.queryByRole("button", { name: "All subagents" })).not.toBeInTheDocument();
+		rerender(chat("bg"));
+		expect(tab.getByRole("heading", { name: "Look at CI" })).toBeInTheDocument();
+
+		unmount();
+		expect(onChange).toHaveBeenLastCalledWith(undefined);
+		tabBody.remove();
+	});
+
+	it("keeps an open subagent tab undecided until the chat's subagents are read", async () => {
+		const onChange = vi.fn();
+		const tabs = { openId: "older", open: vi.fn(), onChange };
+		const panel = { container: null, reveal: vi.fn(), onAvailableChange: vi.fn(), tabs };
+		let read: ReadonlyMap<string, SubagentSession> | undefined;
+		const source = { useSessions: () => read } as unknown as SubagentSource;
+		const chat = () => (
+			<SubagentSourceContext.Provider value={{ ...source }}>
+				<ChatWorkspace snapshot={snapshot("completed")} sessionRole="orchestrator" orchestratorV2 hasOlder subagentPanel={panel} />
+			</SubagentSourceContext.Provider>
+		);
+		const { rerender } = render(chat());
+		expect(onChange.mock.calls.every(([entries]) => entries === undefined)).toBe(true);
+
+		read = new Map();
+		rerender(chat());
+		await waitFor(() => expect(onChange.mock.lastCall![0].map((entry: { id: string }) => entry.id)).toEqual(["pages", "tests"]));
 	});
 
 	it("opens a child in the Subagents panel and keeps it current as the child works", async () => {

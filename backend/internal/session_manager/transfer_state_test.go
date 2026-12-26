@@ -65,11 +65,12 @@ func (s *moveStore) SessionMovedTo(_ context.Context, id domain.SessionID) (doma
 
 type moveWorkspace struct {
 	*fakeWorkspace
-	bundle   func(path string) error
-	head     string
-	released []string
-	apply    func(ports.WorkspaceInfo)
-	check    func()
+	bundle     func(path string) error
+	head       string
+	released   []string
+	apply      func(ports.WorkspaceInfo)
+	check      func()
+	checkedOut string
 }
 
 func (w *moveWorkspace) ApplyPreserved(_ context.Context, ws ports.WorkspaceInfo, _ string) error {
@@ -79,11 +80,14 @@ func (w *moveWorkspace) ApplyPreserved(_ context.Context, ws ports.WorkspaceInfo
 	return nil
 }
 
-func (w *moveWorkspace) CheckTransfer(context.Context, ports.WorkspaceInfo) error {
+func (w *moveWorkspace) CheckTransfer(_ context.Context, info ports.WorkspaceInfo) (string, error) {
 	if w.check != nil {
 		w.check()
 	}
-	return nil
+	if w.checkedOut != "" {
+		return w.checkedOut, nil
+	}
+	return info.Branch, nil
 }
 func (w *moveWorkspace) BundleTransfer(_ context.Context, _ ports.WorkspaceInfo, _, _, bundlePath string) (string, bool, bool, error) {
 	return strings.Repeat("a", 40), true, true, w.bundle(bundlePath)
@@ -113,9 +117,9 @@ func newMoveManager(t *testing.T) (*Manager, *moveStore, *moveWorkspace, *fakeRu
 	st.sessions["mer-1"] = pastStartupGate(domain.SessionRecord{
 		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
 		Activity: domain.Activity{State: domain.ActivityIdle},
-		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "ao/mer-1", RuntimeHandleID: "tmux-mer-1", RuntimeLaunchID: "launch-1"},
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "ao/mer-1", RuntimeHandleID: "pane-mer-1", RuntimeLaunchID: "launch-1"},
 	})
-	rt.aliveByHandle = map[string]bool{"tmux-mer-1": true}
+	rt.aliveByHandle = map[string]bool{"pane-mer-1": true}
 	return m, store, workspace, rt
 }
 
@@ -169,8 +173,8 @@ func TestPrepareTransferReservesTheSessionBeforeItStops(t *testing.T) {
 	}
 	other := toB
 	other.ProjectID = "web-2"
-	if _, err := m.PrepareTransfer(ctx, "mer-1", "trthird00", other, false); !errors.Is(err, ErrTransferPending) {
-		t.Fatalf("prepare to another project = %v, want ErrTransferPending", err)
+	if _, err := m.PrepareTransfer(ctx, transfer.Source.SessionID, "trthird00", other, false); !errors.Is(err, ErrTransferDestinationConflict) || !errors.Is(err, ErrTransferPending) {
+		t.Fatalf("prepare to another project = %v, want a pending destination conflict", err)
 	}
 }
 
@@ -377,7 +381,7 @@ func TestReceivedSessionAcknowledgesOnlyAFinishedReceive(t *testing.T) {
 	add := func(id domain.SessionID, requestID string, committed bool) {
 		rec := store.sessions["mer-1"]
 		rec.ID, rec.ClientRequestID, rec.ClientRequestHash, rec.ClientRequestCommitted = id, requestID, transferRequestHash(transfer), committed
-		rec.Metadata.RuntimeHandleID = "tmux-" + string(id)
+		rec.Metadata.RuntimeHandleID = "pane-" + string(id)
 		store.sessions[id] = rec
 	}
 
@@ -391,7 +395,7 @@ func TestReceivedSessionAcknowledgesOnlyAFinishedReceive(t *testing.T) {
 	if err != nil || rec.ID != "" || requestID != "transfer-trfirst00-2" {
 		t.Fatalf("after a cut off receive = %q %q %v; want a new attempt", rec.ID, requestID, err)
 	}
-	if !store.sessions["mer-2"].IsTerminated || !slices.Contains(rt.destroyedIDs, "tmux-mer-2") {
+	if !store.sessions["mer-2"].IsTerminated || !slices.Contains(rt.destroyedIDs, "pane-mer-2") {
 		t.Fatalf("the unfinished session still runs: %+v", store.sessions["mer-2"])
 	}
 
@@ -574,6 +578,28 @@ func TestCommitTransferRemovesWhatMovedAway(t *testing.T) {
 	}
 }
 
+func TestPrepareTransferCarriesTheCheckedOutBranch(t *testing.T) {
+	m, store, ws, _ := newMoveManager(t)
+	m.agents = fakeAgents{}
+	ws.checkedOut = "main"
+	if _, err := m.PrepareTransfer(ctx, "mer-1", "trdefault", toB, false); !errors.Is(err, ErrTransferDefaultBranch) {
+		t.Fatalf("prepare on the default branch = %v, want ErrTransferDefaultBranch", err)
+	}
+	ws.checkedOut = "ao/mer-1/fix-login"
+	tr, err := m.PrepareTransfer(ctx, "mer-1", "trtopic00", toB, false)
+	if err != nil || tr.Branch != "ao/mer-1/fix-login" {
+		t.Fatalf("prepare = branch %q, %v; want the checked-out branch", tr.Branch, err)
+	}
+	done := toB
+	done.SessionID = "web-3"
+	if _, err := m.CommitTransfer(ctx, "mer-1", "trtopic00", done); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.sessions["mer-1"].Metadata.Branch; got != "ao/mer-1/fix-login" || !slices.Equal(ws.released, []string{"ao/mer-1/fix-login"}) {
+		t.Fatalf("source branch %q, released %v; want the moved branch", got, ws.released)
+	}
+}
+
 // An orchestrator moves without its branch: it starts on the destination's own
 // orchestrator branch, and only when that project has no live orchestrator.
 func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
@@ -582,6 +608,7 @@ func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
 	rec := store.sessions["mer-1"]
 	rec.Kind = domain.KindOrchestrator
 	store.sessions["mer-1"] = rec
+	ws.checkedOut = "main"
 	tr, err := m.PrepareTransfer(ctx, "mer-1", "trorch001", toB, false)
 	if err != nil {
 		t.Fatal(err)
@@ -732,5 +759,42 @@ func TestCancelReceiveRequiresChatShutdown(t *testing.T) {
 	chat.live = false
 	if err := m.CancelReceive(ctx, "trfirst00"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTransferCarriesARenamedRepositoryUnderBothNames(t *testing.T) {
+	m, store, ws, _ := newMoveManager(t)
+	rename := []domain.RepositoryRename{{Host: "github.com", OldName: "untrivial-ai/agent-orchestrator", Name: "orchestratorinc/agent-orchestrator"}}
+	store.renames = rename
+	store.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", RepoOriginURL: "https://github.com/Untrivial-ai/agent-orchestrator.git"}
+	sent, err := m.PrepareTransfer(ctx, "mer-1", "trrename1", toB, false)
+	if err != nil || sent.RepoKey != "github.com/untrivial-ai/agent-orchestrator" || sent.CurrentRepoKey != "github.com/orchestratorinc/agent-orchestrator" {
+		t.Fatalf("prepare keys = %q, %q, %v; want the old and the current name", sent.RepoKey, sent.CurrentRepoKey, err)
+	}
+
+	m.agents = singleAgent{agent: &recordingAgent{}}
+	ws.head = strings.Repeat("a", 40)
+	for i, tc := range []struct {
+		origin  string
+		renames []domain.RepositoryRename
+		keys    [2]string
+		want    error
+	}{
+		{"git@github.com:Untrivial-ai/agent-orchestrator.git", nil, [2]string{sent.RepoKey, sent.CurrentRepoKey}, nil},
+		{"https://github.com/OrchestratorInc/agent-orchestrator", nil, [2]string{sent.RepoKey, sent.CurrentRepoKey}, nil},
+		{"git@github.com:Untrivial-ai/agent-orchestrator.git", rename, [2]string{"github.com/orchestratorinc/agent-orchestrator"}, nil},
+		{"https://github.com/OrchestratorInc/agent-orchestrator", rename, [2]string{"github.com/untrivial-ai/agent-orchestrator"}, nil},
+		{"https://github.com/acme/web.git", rename, [2]string{sent.RepoKey, sent.CurrentRepoKey}, ErrTransferRepoMismatch},
+	} {
+		id := "web" + string(rune('a'+i))
+		store.renames = tc.renames
+		store.projects[id] = domain.ProjectRecord{ID: id, Path: "/repo/" + id, RepoOriginURL: tc.origin}
+		_, err := m.ReceiveTransfer(ctx, domain.ProjectID(id), domain.SessionTransfer{
+			TransferID: "trrecv00" + string(rune('a'+i)), RepoKey: tc.keys[0], CurrentRepoKey: tc.keys[1], Branch: "feat/x", HeadSHA: ws.head,
+			Harness: domain.HarnessCodex, HandoffNote: "NOTE",
+		}, "")
+		if !errors.Is(err, tc.want) {
+			t.Fatalf("case %d: receive into %s = %v, want %v", i, tc.origin, err, tc.want)
+		}
 	}
 }

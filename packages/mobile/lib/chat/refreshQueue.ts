@@ -12,20 +12,20 @@
  * `invalidate` ends a generation: the conversation or connection changed, so
  * a run still going must not publish, and nothing waits on it.
  */
-export type RefreshQueue = {
-	/** Runs `task` now, or once the running one ends. Resolves when a run that started after this call has finished. */
-	run(task: (isCurrent: () => boolean) => Promise<void>): Promise<void>;
+export type RefreshQueue<T> = {
+	/** Runs `task` now, or once the running one ends. Resolves with the answer of a run that started after this call, or nothing if it never ran. */
+	run(task: (isCurrent: () => boolean) => Promise<T>): Promise<T | undefined>;
 	/** Whether a run is going or waiting. */
 	busy(): boolean;
 	invalidate(): void;
 };
 
-export function createRefreshQueue(): RefreshQueue {
+export function createRefreshQueue<T = void>(): RefreshQueue<T> {
 	let generation = 0;
-	let running: { generation: number; done: Promise<void> } | null = null;
-	let queued: { generation: number; done: Promise<void> } | null = null;
+	let running: { generation: number; done: Promise<T | undefined> } | null = null;
+	let queued: { generation: number; done: Promise<T | undefined> } | null = null;
 
-	const start = (task: (isCurrent: () => boolean) => Promise<void>): Promise<void> => {
+	const start = (task: (isCurrent: () => boolean) => Promise<T>): Promise<T> => {
 		const mine = generation;
 		const done = task(() => mine === generation).finally(() => {
 			if (running?.done === done) running = null;
@@ -43,10 +43,10 @@ export function createRefreshQueue(): RefreshQueue {
 			if (queued && queued.generation === generation) return queued.done;
 			if (!running || running.generation !== generation) return start(task);
 			const mine = generation;
-			const done = running.done.catch(() => {}).then(() => {
+			const done = running.done.catch(() => undefined).then(() => {
 				if (queued?.done === done) queued = null;
 				// A newer generation runs its own refresh; this one has nothing to show.
-				if (mine !== generation) return;
+				if (mine !== generation) return undefined;
 				return start(task);
 			});
 			queued = { generation: mine, done };

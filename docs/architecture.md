@@ -5,8 +5,7 @@ parallel AI coding-agent sessions. Project sessions own isolated Git
 worktrees. Projectless standalone workers own AO-managed plain-directory
 workspaces. Every session uses one interface mode at a time.
 
-A TUI session runs its agent inside a native PTY/ConPTY runtime, with tmux as a
-legacy or fallback runtime. A Chat session runs a native protocol controller
+A TUI session runs its agent inside a native PTY/ConPTY runtime. A Chat session runs a native protocol controller
 without an agent terminal runtime. Detached hosts keep turns running when
 the daemon or desktop app restarts. Compatible Codex chats share an app-server
 and keep separate thread subscriptions, approval requests and replay buffers.
@@ -62,7 +61,7 @@ The only persistent session state is:
 - `is_terminated` — Whether the session should be treated as over
 - `session_mode` plus its runtime/provider handle and generation — The currently committed controller epoch
 - `session_interface_transitions` — Durable checkpoints for an in-progress or completed TUI↔Chat handoff
-- PR facts — `pr`, `pr_checks`, `pr_comment` tables
+- PR facts — `pr`, `pr_checks`, `pr_comment`, `pr_reviews` and `pr_review_threads` tables
 
 ### What is not durable
 
@@ -194,7 +193,7 @@ graph TB
 
     subgraph Adapters["Adapters"]
         AgentAdapter[Agent Adapters]
-        RuntimeAdapter[Runtime native PTY / ConPTY / tmux]
+        RuntimeAdapter[Runtime native PTY / ConPTY]
         ChatDriver[Native Chat / ACP Drivers]
         WorkspaceAdapter[Git worktree / standalone directory]
         SCMAdapter[SCM GitHub/GitLab]
@@ -299,8 +298,8 @@ agent that cannot react to hangup is not left running; the stop counts as
 confirmed only when none of those processes remains. A process is identified
 by pid and start time (which survives exec and changes on pid reuse), read
 together with its parent from one consistent observation, and the tree is
-walked only from roots the runtime vouches for (a live tmux pane, or a
-ConPTY host that started no later than it was spawned); a process whose
+walked only from roots the runtime vouches for (a
+PTY host that started no later than it was spawned); a process whose
 identity cannot be read is never killed and never counted as gone, and the
 runtime is not torn down until the tree has been captured. Survivors of an
 unconfirmed attempt are carried into the retry, and still killed if a new
@@ -336,7 +335,8 @@ backend/internal/
 │   ├── session/         # Session read-model assembly
 │   ├── chat/            # Chat controllers, persistent provider hosts + durable projection
 │   ├── pr/              # PR observation service
-│   └── review/          # Code review service
+│   ├── review/          # Code review service
+│   └── ...              # One package per other product resource
 ├── session_manager/     # Internal session command engine
 ├── lifecycle/           # Durable session fact reducer
 ├── observe/             # Observation loops
@@ -348,9 +348,9 @@ backend/internal/
 ├── httpd/               # HTTP API, controllers, terminal mux
 ├── terminal/            # Terminal session protocol
 ├── adapters/            # Concrete adapter implementations
-│   ├── agent/           # 23+ agent harnesses
+│   ├── agent/           # One package per TUI agent harness, plus shared helpers
 │   ├── chatdriver/      # Native provider protocols and reusable ACP transport
-│   ├── runtime/         # native PTY/ConPTY (legacy/fallback tmux) runtimes
+│   ├── runtime/         # native PTY/ConPTY runtimes
 │   ├── workspace/       # git worktree and standalone-directory adapters
 │   ├── scm/             # GitHub/GitLab
 │   └── tracker/         # GitHub/GitLab trackers
@@ -383,14 +383,12 @@ sequenceDiagram
     alt initial mode = chat
         Mgr->>ChatSvc: Preflight binary/auth/protocol
         ChatSvc->>ChatDriver: Probe installed provider
-    else initial mode = tui
-        Mgr->>Runtime: Validate runtime prerequisites
     end
 
     Note over Mgr: 1. Create session row
     Mgr->>DB: Insert session
     DB->>CDC: trigger change_log
-    CDC->>UI: SSE session.created
+    CDC->>UI: SSE session_created
 
     Note over Mgr: 2. Create workspace
     alt project session
@@ -403,7 +401,7 @@ sequenceDiagram
     alt persisted mode = tui
         Note over Mgr: 3a. Launch terminal controller
         Mgr->>Runtime: Create(session)
-        Runtime->>Runtime: Start native PTY/ConPTY (legacy/fallback tmux)
+        Runtime->>Runtime: Start native PTY/ConPTY
         Mgr->>Agent: GetLaunchCommand()
         Agent-->>Mgr: launch command
         Mgr->>Runtime: Execute(agent command)
@@ -418,7 +416,7 @@ sequenceDiagram
     Mgr->>LCM: MarkSpawned(handle)
     LCM->>DB: Update activity_state
     DB->>CDC: trigger change_log
-    CDC->>UI: SSE session.updated
+    CDC->>UI: SSE session_updated
 
     Mgr-->>Svc: Session(created)
     Svc-->>HTTP: Session response
@@ -439,20 +437,19 @@ flowchart TD
     Validate --> InitialMode{Resolved initial mode}
     ValidateStandalone --> InitialMode
     InitialMode -->|chat| Preflight[Probe native Chat driver]
-    InitialMode -->|tui| RuntimePreflight[Validate runtime prerequisites]
+    InitialMode -->|tui| CreateRow
     Preflight --> CreateRow[Create session row in SQLite]
-    RuntimePreflight --> CreateRow
-    CreateRow --> Trigger1[CDC: session.created]
+    CreateRow --> Trigger1[CDC: session_created]
     CreateRow --> CreateWS[Create git worktree or standalone directory]
     CreateWS --> LaunchMode{Persisted mode}
-    LaunchMode -->|tui| CreateRT[Launch native PTY / ConPTY / tmux]
+    LaunchMode -->|tui| CreateRT[Launch native PTY / ConPTY]
     CreateRT --> GetCmd[Get agent launch command]
     GetCmd --> ExecAgent[Execute agent in runtime]
     LaunchMode -->|chat| ChatController[Start or resume provider controller]
     ChatController --> Fence[Claim controller generation]
     ExecAgent --> MarkSpawned[MarkSpawned in LCM]
     Fence --> MarkSpawned
-    MarkSpawned --> Trigger2[CDC: session.updated]
+    MarkSpawned --> Trigger2[CDC: session_updated]
     Trigger1 --> Done
     Trigger2 --> Done([Session running])
 
@@ -501,8 +498,8 @@ and PR ownership also stay the same. Only the mode-owned controller changes.
 
 The generic coordinator lives in `session_manager`; providers opt in through the
 small `AgentInterfaceHandoff` capability only after their TUI resume id and Chat
-protocol id are proven to name the same native conversation. Claude Code and
-Codex currently satisfy that contract. Merely having a Chat/ACP driver is not
+protocol id are proven to name the same native conversation. The adapters with a
+`NativeConversationID` method are the current set. Merely having a Chat/ACP driver is not
 enough to enable switching for another harness.
 
 The native ID handed over is the current Terminal conversation, which can differ
@@ -660,8 +657,7 @@ into structured Chat history.
 For TUI drains, AO gates new terminal input before checking quiescence. Agent
 adapters that can interpret their rendered TUI report work state and composer
 occupancy as separate ephemeral facts. The runtime side of that contract must
-provide the current rendered viewport with ANSI cell styles: tmux uses styled
-`capture-pane`, while macOS and Windows detached PTY hosts maintain a VT cell
+provide the current rendered viewport with ANSI cell styles: detached PTY hosts maintain a VT cell
 model beside their historical replay ring. AO accepts only repeated observations
 of an idle surface with an empty composer, held across the settle window; a
 visible draft fails with the source untouched and requires the user to submit,
@@ -717,7 +713,7 @@ flowchart TD
     end
 
     subgraph Reaper["Runtime Reaper Loop"]
-        Poll2[Poll every 5s]
+        Poll2[Poll every 5s, 15s when idle]
         Poll2 --> Probe[Probe each runtime]
         Probe --> Report[Report fact to LCM]
         Report --> Trigger2[CDC event]
@@ -793,87 +789,41 @@ row shows Steer. Cmd/Ctrl+Enter in an empty composer steers the next message,
 as Cmd/Ctrl+Enter steers a typed draft. A plain Enter in an empty composer does
 nothing.
 
+An Orchestrator V2 orchestrator's newest user message never waits behind a long
+step. The daemon records the message, then steers it into the running turn ahead
+of anything queued. When one tool call has kept it from the agent for 10 seconds,
+the daemon queues the turn's input again, stops the turn, and runs the message on
+its own; the stopped work runs after it. A background turn (a wake, report or
+automation) whose agent cannot take the message is stopped at once. Work the user
+started or joined resumes before reports, as a continuation whose replies they
+see. The agent has taken a message once every tool call it was waiting on ended,
+or it ended one reply and began another; text alone does not count. A driver whose
+steer returns only once the agent has the message says so, and that settles it. The daemon
+never stops a turn with an open approval or question, or one that runs no tool
+call and can be steered or is the user's. A stop that fails, or that is no longer
+wanted by the time it would reach the agent, is undone and the wait starts again.
+A steer whose outcome is unknown is never sent again. The desktop shows the message in the conversation, not the
+dock, and shows what a wake says from the message that joined it on.
+
 ---
 
 ## Persistence and CDC
 
 ### SQLite schema
 
-```mermaid
-erDiagram
-    projects o|--o{ sessions : optionally_owns
-    projects o|--o| conversations : optionally_owns_orchestrator_narrative
-    sessions ||--o| conversations : owns_worker_narrative
-    sessions ||--o{ session_interface_transitions : records_controller_handoffs
-    session_interface_transitions ||--o{ session_interface_transition_messages : holds_messages_during_gap
-    conversations ||--o{ conversation_turns : contains
-    conversations ||--o{ conversation_messages : contains
-    conversations ||--o{ conversation_activities : contains
-    sessions ||--o{ pull_requests : owns
-    pull_requests ||--o{ pr_checks : has
-    pull_requests ||--o{ pr_review_threads : has
-    pull_requests ||--o{ pr_comments : has
-    sessions ||--o{ notifications : has
-    change_log }o--o| projects : optionally_tracks
-    change_log }o--o| sessions : optionally_tracks
-    change_log }|--|| pull_requests : tracks
+The migrations in `backend/internal/storage/sqlite/migrations/` define the schema and
+`backend/internal/storage/sqlite/gen/models.go` lists every table's columns. The
+tables that carry the model above:
 
-    projects {
-        string id PK
-        string name
-        string repo
-        jsonb config
-    }
-
-    sessions {
-        string id PK
-        string project_id FK "nullable for standalone workers"
-        string harness
-        string session_mode
-        string runtime_handle_id
-        string provider_conversation_id
-        string controller_generation
-        string activity_state
-        boolean is_terminated
-        jsonb metadata
-    }
-
-    conversations {
-        string id PK
-        string scope
-        string project_id FK "nullable for standalone conversations"
-        string session_id FK
-        string current_session_id FK
-        integer latest_sequence
-    }
-
-    pull_requests {
-        string id PK
-        string session_id FK
-        integer number
-        string state
-        string title
-        boolean draft
-        boolean mergeable
-    }
-
-    pr_checks {
-        string id PK
-        string pr_id FK
-        string name
-        string status
-        string conclusion
-    }
-
-    change_log {
-        bigint seq PK
-        string table_name
-        string row_id
-        string operation
-        jsonb old_data
-        jsonb new_data
-    }
-```
+| Table | Holds |
+| --- | --- |
+| `projects` | Registered repository path, origin URL, display name and JSON `config` |
+| `sessions` | One row per session: mode, harness, activity, termination, runtime and controller identity. `project_id` is null for standalone workers |
+| `session_interface_transitions`, `session_interface_transition_messages` | Controller handoffs, and messages held while no controller is live |
+| `conversations`, `conversation_turns`, `conversation_messages`, `conversation_activities` | Durable Chat history. A worker conversation belongs to its session, an orchestrator narrative to its project |
+| `pr`, `pr_checks`, `pr_comment`, `pr_reviews`, `pr_review_threads` | SCM facts, keyed by PR URL |
+| `notifications` | Durable user notifications |
+| `change_log` | CDC feed: `seq`, `project_id`, `session_id`, `event_type`, `payload`, `created_at`. Event types are in `backend/internal/cdc/event.go` |
 
 ### CDC pipeline
 
@@ -899,59 +849,41 @@ flowchart LR
 
 ### Display status precedence
 
-The `service.Session` computes display status from durable facts using this precedence (highest to lowest):
+`DeriveStatus` in `backend/pkg/contract/status.go` computes display status from
+durable facts. The first match wins:
 
-```mermaid
-flowchart TD
-    CheckTerm{is_terminated?}
-    CheckTerm -->|Yes| PRMerged{PR merged?}
-    CheckTerm -->|No| CheckWait{activity_state in<br/>waiting_input, blocked?}
-
-    PRMerged -->|Yes| Merged[merged]
-    PRMerged -->|No| Terminated[terminated]
-
-    CheckWait -->|Yes| NeedsInput[needs_input]
-    CheckWait -->|No| CheckPR{Has PR facts?}
-
-    CheckPR -->|Yes| PRPipeline[PR Pipeline Check]
-    CheckPR -->|No| CheckActive{activity_state<br/>== active?}
-
-    PRPipeline --> PRState{PR State}
-    PRState -->|ci failed| CIFailed[ci_failed]
-    PRState -->|draft| Draft[draft]
-    PRState -->|changes requested| Changes[changes_requested]
-    PRState -->|not mergeable| Conflict[merge_conflict]
-    PRState -->|mergeable| Mergeable[mergeable]
-    PRState -->|approved| Approved[approved]
-    PRState -->|review pending| ReviewPending[review_pending]
-    PRState -->|open| PROpen[pr_open]
-
-    CheckActive -->|Yes| Working[working]
-    CheckActive -->|No| CheckSignal{Signal capable<br/>&& no signal?}
-
-    CheckSignal -->|Yes| NoSignal[no_signal]
-    CheckSignal -->|No| Idle[idle]
-
-```
+| Order | Fact | Status |
+| --- | --- | --- |
+| 1 | Terminated, no open PR and at least one merged | `merged` |
+| 2 | Terminated | `terminated` |
+| 3 | Activity `active` | `working` |
+| 4 | Activity `exited` | `exited` |
+| 5 | Activity `waiting_input` or `blocked` | `needs_input` |
+| 6 | Any open or merged PR | The PR status below |
+| 7 | Hook signals expected, none ever received, and silent past the grace period | `no_signal` |
+| 8 | Otherwise | `idle` |
 
 ### PR pipeline states
 
-```mermaid
-flowchart LR
-    PR[Open PR] --> CI{CI Status}
-    CI -->|failing| CIFailed[ci_failed]
-    CI -->|pending| CIPending[ci_pending]
-    CI -->|passing| Review{Reviews}
+Each open PR takes the first match:
 
-    Review -->|changes requested| Changes[changes_requested]
-    Review -->|approved| Mergeable{Mergeable?}
+| Order | Fact | Status |
+| --- | --- | --- |
+| 1 | CI failing | `ci_failed` |
+| 2 | Draft | `draft` |
+| 3 | Provider review decision requests changes | `changes_requested` |
+| 4 | Unresolved review comments without a formal decision | `commented` |
+| 5 | Mergeable | `mergeable` |
+| 6 | Review required | `review_pending` |
+| 7 | Merge blocked | `pr_open` |
+| 8 | Approved | `approved` |
+| 9 | Otherwise | `pr_open` |
 
-    Mergeable -->|conflict| Conflict[merge_conflict]
-    Mergeable -->|yes| Merged[Mergeable]
-
-    PR -.->|draft| Draft[Draft State]
-
-```
+With several open PRs the most severe status wins: `ci_failed`,
+`changes_requested`, `commented`, `draft`, `review_pending`, `pr_open`,
+`approved`, `mergeable`. A PR stacked on another open PR counts only when its own
+status needs action (the first four). With no open PR and one merged, the status
+is `merged`. Pending CI and merge conflicts have no status of their own.
 
 ---
 
@@ -998,65 +930,27 @@ flowchart TD
 
 ```
 
-### Session state machine
+### Session state
 
-```mermaid
-stateDiagram-v2
-    [*] --> Spawning: Spawn()
-    Spawning --> Active: MarkSpawned
-    Active --> Idle: activity_state = idle
-    Active --> Working: activity_state = active
-    Active --> Waiting: activity_state = waiting_input / blocked
-    Active --> Exited: activity_state = exited
-    Working --> Active: work completes
-    Waiting --> Active: user responds
-    Idle --> Active: agent starts work
-    Exited --> Terminated: process exit
-    Active --> Terminated: Kill()
-    Waiting --> Terminated: Kill()
-    Idle --> Terminated: Kill()
-    Terminated --> [*]
-
-    note right of Active
-        Agent is working
-        TUI runtime or Chat controller alive
-    end note
-
-    note right of Waiting
-        Agent needs input
-        Waiting for user
-    end note
-
-    note right of Terminated
-        Session over
-        Mode-owned controller cleaned up
-    end note
-```
+`activity_state` and `is_terminated` are independent facts. Activity moves freely
+between `active`, `idle`, `waiting_input` and `blocked` as the agent reports.
+`exited` means the agent process ended while its session (and possibly its
+terminal) stays; it can be resumed. Only `is_terminated` ends a session.
 
 ### Termination guardrails
 
-The lifecycle manager only terminates when **all** conditions are met:
+`ApplyRuntimeObservation` (`backend/internal/lifecycle/manager.go`) terminates a
+session only when **all** of these hold:
 
-```mermaid
-flowchart TD
-    Check{Can terminate?}
-    Check -->|No| Keep[Keep running]
+- the runtime probe says dead, not failed or unknown;
+- there was no recent activity that contradicts it;
+- the probe belongs to the session's current launch;
+- AO did not release that runtime on purpose, as it does for an agent exit;
+- no other mutation of the session is in progress.
 
-    Check -->|Yes| AllDead{Runtime AND<br/>process dead?}
-    AllDead -->|No| Keep
-    AllDead -->|Yes| NoRecent{No recent<br/>activity?}
-    NoRecent -->|No| Keep
-    NoRecent -->|Yes| NoPR{No merged PR<br/>ownership?}
-    NoPR -->|No| Keep
-    NoPR -->|Yes| Terminate[Mark terminated]
+A live runtime whose agent process is dead sets `exited` and never terminates.
 
-    Terminate --> Cleanup[Trigger cleanup]
-    Cleanup --> CDC[CDC event]
-    CDC --> UI[Dashboard update]
-
-```
-
-**Key principle:** Failed probes are NOT proof of death. A session is only terminated when the runtime and process are **both** clearly dead and recent activity doesn't contradict that.
+**Key principle:** Failed probes are NOT proof of death.
 
 ---
 
@@ -1093,7 +987,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Start([Reaper Start]) --> Loop{Tick every 5s}
+    Start([Reaper Start]) --> Loop{Tick every 5s,<br/>15s when idle}
 
     Loop --> List[List non-terminated<br/>sessions]
     List --> ForEach[For each session]
@@ -1136,7 +1030,7 @@ flowchart TD
 flowchart LR
     subgraph External["External State"]
         GitHub[GitHub API]
-        Runtimes[native PTY / ConPTY / tmux]
+        Runtimes[native PTY / ConPTY]
     end
 
     subgraph Observers["Observation Layer"]
@@ -1216,16 +1110,19 @@ The daemon runs two independent HTTP listeners sharing the same chi router:
 
 1. **Primary (Loopback) Listener:** Binds `127.0.0.1:3001` with no
    authentication. All existing daemon operations, including the CLI and desktop
-   app, use this listener.
+   app, use this listener. It answers `403 HOST_FORBIDDEN` unless the request's
+   Host is a loopback address, `localhost` or a `*.localhost` name.
 2. **LAN Listener (Connect Mobile):** An opt-in second listener that binds
    `0.0.0.0:3011` (or an ephemeral fallback) **only when explicitly enabled**
    through desktop settings. Bearer-password middleware protects the app API.
    Loopback-gated shutdown, telemetry, mobile-control, and browser-control routes
-   remain unavailable. Exactly `GET /api/v1/identity` is public for host and
-   contract verification. Direct LAN transport is plaintext for trusted
+   remain unavailable. Exactly two routes skip the password: `GET /api/v1/identity`
+   for host and contract verification, and `POST /hooks/{key}`, which starts an
+   automation and is checked by that automation's own key
+   ([ADR 0007](adr/0007-unauthenticated-automation-hook.md)). Direct LAN transport is plaintext for trusted
    networks. A managed cloudflared HTTPS endpoint wraps the authenticated mobile
-   path. The current v2 offer advertises Tailscale addresses as plaintext;
-   Tailscale TLS setup and QR advertisement remain incomplete. The rotating password is persisted in a mode-`0600`
+   path. While secure pairing is active, the pairing offer lists the Tailscale
+   Serve HTTPS name ahead of the raw, plaintext Tailscale addresses. The rotating password is persisted in a mode-`0600`
    file at `AO_DATA_DIR/mobile/config.json` (normally
    `~/.ao/data/mobile/config.json`); its comparison hash is in memory. See the
    [current access guide](../frontend/src/docs/content/configuration/remote-access.mdx)
@@ -1300,7 +1197,7 @@ sequenceDiagram
 
 The mux is the primary agent controller only for TUI-mode sessions. Chat-mode
 sessions have no agent runtime handle and never attach their provider through
-tmux. They may still open session-scoped shell terminals as a worktree escape
+a terminal. They may still open session-scoped shell terminals as a worktree escape
 hatch; those shells are separate resources and do not become the agent
 controller.
 
@@ -1317,7 +1214,7 @@ answering, and starts again when the session gets a new launch. Session titles u
 every `sessions` update bumps the revision that fences observer writes. A label
 is resolved at read time: an explicit name wins, then a meaningful program title
 (`terminalTitle`), then the existing fallback. A title never changes session
-identity. Chat transports and legacy tmux handles have no titles.
+identity. Chat transports have no titles.
 
 ### Agents in shell tabs
 
@@ -1326,8 +1223,19 @@ tab and whether it is working, idle or waiting. The PTY host reports the
 terminal's foreground process group and its argv (`tcgetpgrp` with
 `kern.procargs2` on macOS, `/proc` on Linux) when the program changes or starts
 or stops drawing; nothing polls, and watches run only while a client subscribes
-to the `shell-agents` mux channel. Windows ConPTY, tmux and remote or cloud
+to the `shell-agents` mux channel. Windows ConPTY and remote or cloud
 shells keep plain tabs.
+
+The centre tab strip's plus lists New terminal, the five most used installed
+agents that have a command line (the rest under More agents), the five most
+recent sessions and More sessions. Picking an agent sends `agent` with
+`POST /api/v1/shell-terminals`: the daemon resolves the agent's binary through
+its adapter and types its full path at the shell's first prompt (the same
+readiness cue that reopening with an agent uses), so quitting the agent leaves
+an ordinary shell. It refuses a chat-only or missing agent, and a shell other
+than bash, zsh, sh or fish (PowerShell, Command Prompt, bash or sh on Windows,
+but not WSL's System32 `bash.exe`); the menu hides agents for such a local
+shell and for Cloud sessions.
 
 ### Terminal architecture
 
@@ -1347,7 +1255,6 @@ flowchart TD
     end
 
     subgraph Runtime
-        TMux[tmux Runtime]
         MacPTY[macOS/Linux native PTY Host]
         ConPTY[conpty Runtime]
     end
@@ -1355,11 +1262,9 @@ flowchart TD
     Browser -->|WebSocket| WS
     WS -->|attach| Mux
     Mux --> Sessions
-    Sessions -->|legacy or startup fallback| TMux
-    Sessions -->|create new macOS/Linux| MacPTY
+    Sessions -->|create macOS/Linux| MacPTY
     Sessions -->|create| ConPTY
 
-    TMux -->|PTY attach| Mux
     MacPTY -->|loopback dial| Mux
     ConPTY -->|loopback dial| Mux
 
@@ -1375,13 +1280,13 @@ sequenceDiagram
     participant Client as Browser
     participant WS as WebSocket Handler
     participant Mux as Terminal Mux
-    participant Runtime as native PTY/ConPTY (legacy/fallback tmux)
+    participant Runtime as native PTY/ConPTY
 
     Client->>WS: WebSocket upgrade
     WS->>Mux: Attach(session, rows, cols)
     Mux->>Runtime: Attach(handle, rows, cols)
 
-    Runtime->>Runtime: Connect to detached host or create tmux attach PTY
+    Runtime->>Runtime: Connect to detached host
 
     loop Data Loop
         Runtime->>Mux: PTY output
@@ -1435,21 +1340,6 @@ architectural assumptions:
 5. **Keep the primary daemon on loopback:** Only the opt-in authenticated mobile path provides off-device access. Control routes remain loopback-gated.
 6. **Keep the CLI thin:** All logic lives in the daemon. The CLI is an HTTP client.
 7. **Use CDC as the source of truth for events:** DB triggers write to `change_log`, and the poller fans out changes.
-8. **Keep adapters as leaves:** Adapters never import core packages, only ports and domain.
+8. **Keep adapters as leaves:** New adapter code imports ports and domain, not services, managers, storage, HTTP or CLI packages.
 9. **Keep hooks gitignored:** Every file an adapter writes must be in `.gitignore`.
 10. **Never change migrations:** Add new migrations instead of modifying existing ones.
-
----
-
-## Summary
-
-Agent Orchestrator's architecture is designed around:
-
-- **Separation of concerns:** Observation, persistence, and display are distinct layers.
-- **Port-based design:** Core code depends on interfaces, not implementations.
-- **Durable minimalism:** Store only facts, and compute everything else.
-- **Event-driven updates:** CDC broadcasts changes to all subscribers.
-- **Isolation:** Each project session owns a Git worktree, each standalone worker owns an AO-managed directory, and every session has exactly one live mode-specific controller, including across handoffs.
-- **Safety:** Termination is conservative, paths are validated, and hooks are gitignored.
-
-This architecture enables parallel AI agents to work safely while maintaining complete visibility and control.

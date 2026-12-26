@@ -6,14 +6,6 @@
 // than guessed; the control plane may send more, and nothing here validates
 // responses strictly (its contract lags the server in places).
 
-export type CloudErrorEnvelope = {
-	error: string;
-	code: string;
-	message: string;
-	requestId: string;
-	details?: Record<string, unknown>;
-};
-
 export type CloudPageInfo = { hasMore: boolean; nextCursor?: string };
 export type CloudPage<T> = { items: T[]; page: CloudPageInfo };
 
@@ -61,7 +53,7 @@ export type CloudMe = {
 
 // ---- Projects ---------------------------------------------------------------
 
-export type CloudRoleConfig = { agent?: string; agentConfig?: { model?: string; reasoningEffort?: string } };
+export type CloudRoleConfig = { agent?: string; agentConfig?: { model?: string; effort?: string; reasoningEffort?: string } };
 
 export type CloudProjectConfig = {
 	worker?: CloudRoleConfig;
@@ -80,9 +72,30 @@ export type CloudProject = {
 	standalone?: boolean;
 	/** A standalone agent's own project: its owner's one worker, with no orchestrator. Only its owner lists it. */
 	standaloneAgent?: boolean;
+	/** An orchestrator made on its own: its owner's, listed only for them. */
+	privateOrchestrator?: boolean;
+	/** The orchestrator's name, look and objective. Absent from an older control plane. */
+	identity?: unknown;
+	/** Which orchestrator the project runs, for everyone in it. Absent from an older control plane. */
+	orchestratorMode?: "v1" | "v2";
+	createdByUserId?: string;
 	config: CloudProjectConfig;
 	createdAt: string;
 	updatedAt: string;
+};
+
+/** One of a project's repositories, its main one first. */
+export type CloudProjectRepository = { name: string; url: string; fullName?: string; githubRepositoryId?: string };
+
+export type CloudProjectRoutine = {
+	id: string;
+	name: string;
+	scheduleText: string;
+	timezone: string;
+	paused: boolean;
+	lastResult?: string;
+	/** Orchestrator's own, for the objective; a client lists only the others. */
+	objectiveManaged?: boolean;
 };
 
 export type CloudGitHubInstallation = {
@@ -97,6 +110,8 @@ export type CloudGitHubInstallation = {
 	lastError?: string;
 	createdAt: string;
 	updatedAt: string;
+	/** The caller's GitHub authorization ended: its repositories return once they authorize again. */
+	userAuthorizationRequired?: boolean;
 };
 
 export type CloudGitHubRepository = {
@@ -154,6 +169,8 @@ export type CloudSession = {
 	currentModel?: string;
 	/** The effort its turns run at now: its owner's Chat pick, else the one it launched with. Absent for the model's default. */
 	currentReasoningEffort?: string;
+	/** The approval mode a turn sent without one runs with, from its project's settings; absent when the session's mode decides it. */
+	currentApprovalMode?: CloudApprovalMode;
 	interfaceMode: CloudInterfaceMode;
 	activityState: string;
 	status: string;
@@ -183,6 +200,12 @@ export type CloudSession = {
 	artifactsUpdatedAt?: string;
 	/** The turn its coding agent stopped on at its own usage limit, held with the queue behind it; absent on an older control plane. */
 	agentUsageLimit?: CloudAgentUsageLimit;
+	/**
+	 * Why the control plane paused its sandbox, other than for being idle:
+	 * `free_cloud_used` once the organization's free hour is used (its work is
+	 * kept, and it resumes on its own once the organization is on a plan).
+	 */
+	pausedReason?: string;
 	createdAt: string;
 	updatedAt: string;
 };
@@ -469,6 +492,8 @@ export type CloudSendMessageInput = {
 	attachmentIds?: string[];
 	model?: string;
 	reasoningEffort?: string;
+	/** Runs the turn on the model's faster tier; sent only for a model with supportsFast. */
+	fastMode?: boolean;
 	mode?: "read-only" | "standard" | "trusted";
 	approvalMode?: CloudApprovalMode;
 	/** The composer lease's grant, when someone else has the session open (CloudComposerLease). */
@@ -484,6 +509,7 @@ export type CloudChatModel = {
 	efforts?: string[];
 	defaultEffort?: string;
 	approvalModes?: CloudApprovalMode[];
+	supportsFast?: boolean;
 };
 
 export type CloudChatModels = {
@@ -495,6 +521,7 @@ export type CloudChatModels = {
 	source?: string;
 	cliVersion?: string;
 	accountListed?: boolean;
+	newSessionDefault?: { model: string; reasoningEffort?: string };
 };
 
 // ---- Terminal ---------------------------------------------------------------
@@ -520,11 +547,11 @@ export type CloudProviderConnection = {
 /** A plan's limits, from its Stripe product. Session-hours are counted per running session. */
 export type CloudPlanLimits = {
 	plan: string;
-	/** Sessions with a sandbox, running or paused, orchestrators included. */
+	/** Retired, not shown: no plan limits how many sessions exist. */
 	maxActiveSandboxes: number;
-	/** How many of them may run at once; 0 on a plan set up before running caps. */
+	/** Sessions running at once, orchestrators and workers together; 0 on a plan set up before running caps. */
 	maxRunningSandboxes?: number;
-	/** Running slots kept for orchestrators. */
+	/** Retired, not shown: orchestrators take the same running slots as workers. */
 	orchestratorSlots: number;
 	windowHours: number;
 	windowSessionHours: number;
@@ -551,9 +578,29 @@ export type CloudBillingUsage = {
 };
 
 /**
+ * The free first hour of Orchestrator Cloud: a one-time allowance of working
+ * minutes per person. A minute counts while one of the organization's cloud
+ * sessions has an agent turn running.
+ */
+export type CloudFreeHour = {
+	/** The allowance is configured and this organization's kind can use it. */
+	enabled: boolean;
+	/** This organization can use free minutes now: not on a plan, and the person hasn't used the allowance elsewhere. */
+	eligible: boolean;
+	minutesTotal: number;
+	minutesUsed: number;
+	minutesLeft: number;
+	exhausted: boolean;
+	/** Free sandboxes pause after this many idle minutes and stop counting. */
+	idlePauseMinutes: number;
+};
+
+/**
  * The organization's plan. Plans apply only when `enabled` and `billingMode` is
  * self_serve; without an entitled subscription the organization is on Free,
- * which runs no cloud sessions (402 PLAN_REQUIRED).
+ * which runs no cloud sessions (402 PLAN_REQUIRED) unless its free hour applies
+ * (`freeCloud`): it then runs on Starter's limits until the hour is used, and
+ * creating or waking a session answers 402 FREE_CLOUD_USED after that.
  */
 export type CloudBillingSummary = {
 	enabled: boolean;
@@ -567,6 +614,31 @@ export type CloudBillingSummary = {
 	cancelAt?: string;
 	limits?: CloudPlanLimits;
 	usage?: CloudBillingUsage;
+	/** The free first hour; absent when the server has no allowance configured. Read through `freeHourFromSummary`. */
+	freeCloud?: CloudFreeHour;
+	/** The organization's usage credits; absent from a control plane without them. Read through `cloudCredits`. */
+	credits?: CloudCredits;
+};
+
+/**
+ * The organization's usage credits. One credit is one hour of a running
+ * session; amounts in minutes are exact. Credits pay for sessions on the
+ * organization's own compute and, with `overflowEnabled`, for running past
+ * the plan's usage limits.
+ */
+export type CloudCredits = {
+	/** The control plane meters credits for this organization. */
+	enabled: boolean;
+	balance: number;
+	/** Negative when credits already spent were refunded: new credits pay that off first. */
+	balanceMinutes: number;
+	pendingMinutes: number;
+	/** Sessions keep running, and new ones start, on credits once the plan's limit is reached. */
+	overflowEnabled: boolean;
+	/** The control plane's own call that the balance is running low. */
+	low: boolean;
+	nextExpiry?: string;
+	nextExpiryMinutes?: number;
 };
 
 // ---- Notifications ----------------------------------------------------------
@@ -709,6 +781,8 @@ export type CloudSessionViewer = {
 export type CloudSessionChatSettings = {
 	model?: string;
 	reasoningEffort?: string;
+	/** Sent only when on: a control plane that predates it refuses the field. */
+	fastMode?: boolean;
 	mode?: "read-only" | "standard" | "trusted";
 	approvalMode?: CloudApprovalMode;
 };

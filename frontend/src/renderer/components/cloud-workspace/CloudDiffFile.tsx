@@ -31,7 +31,7 @@ function metadataForPath(patch: string, path: string): FileDiffMetadata | null {
 }
 
 export function CloudDiffFile({
-	annotation, annotationRange, baseUrl, chatReferences = true, client, commitSha, fallback, file, onActiveSelectionChange, orgId, patch, scope,
+	annotation, annotationRange, baseUrl, chatReferences = true, client, commitSha, fallback, file, onActiveSelectionChange, orgId, patch, revealLine, scope,
 	sessionId, source, split, surface, view, workspaceVersion,
 }: {
 	annotation: FileAnnotationModel;
@@ -47,6 +47,8 @@ export function CloudDiffFile({
 	onActiveSelectionChange: (active: boolean) => void;
 	orgId: string;
 	patch: string;
+	/** A line of the new file to scroll to (a review thread's); a new key asks again. */
+	revealLine?: { line: number; requestKey: number };
 	scope: CloudCpWorkspaceReviewScope;
 	sessionId: string;
 	/** What the diff shows, for chat references: a branch's or PR's picked commits, or (unset) the worktree. */
@@ -106,7 +108,21 @@ export function CloudDiffFile({
 		[annotationRange, hydration.data, metadata],
 	);
 	const annotationReveal = useFileAnnotationReveal(containerRef, annotationRange, { ready: !annotationRange || !metadata || (hydration.isSuccess && !hydration.isFetching), contentKey: fileDiff });
-	const onPostRender = useLatestCallback(() => annotationReveal.reveal());
+	const revealedRequest = useRef<number | undefined>(undefined);
+	const revealRequestedLine = useLatestCallback(() => {
+		if (!revealLine || revealedRequest.current === revealLine.requestKey) return;
+		const rows = [...(containerRef.current?.querySelectorAll("diffs-container") ?? [])]
+			.flatMap((host) => (host.shadowRoot ? [...host.shadowRoot.querySelectorAll<HTMLElement>(`[data-line="${revealLine.line}"][data-line-type]`)] : []));
+		const row = rows.find((element) => element.dataset.lineType !== "change-deletion" && !element.closest("[data-deletions]"));
+		if (!row) return;
+		revealedRequest.current = revealLine.requestKey;
+		row.scrollIntoView({ block: "center" });
+	});
+	useEffect(() => revealRequestedLine(), [revealLine?.line, revealLine?.requestKey, revealRequestedLine]);
+	const onPostRender = useLatestCallback(() => {
+		annotationReveal.reveal();
+		revealRequestedLine();
+	});
 	const beginLineAnnotation = useCallback((side: "deletions" | "additions", line: number) => {
 		const rowIndex = rows.findIndex((row) => (side === "deletions" ? row.oldNo : row.newNo) === line);
 		const row = rowIndex >= 0 ? rows[rowIndex] : undefined;

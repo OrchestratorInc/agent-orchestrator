@@ -111,6 +111,9 @@ func TestSessionAnswer(t *testing.T) {
 			"question_0":{"type":"string","oneOf":[{"const":"s","title":"Small"},{"const":"l","title":"Large"}]},
 			"question_0_custom":{"type":"string"},
 			"question_1":{"type":"array","items":{"anyOf":[{"const":"Cheese"},{"const":"Corn"}]}}}}}},
+		{"activityKind":"user_input","status":"pending","requestId":"c","summary":"Which color?","detail":{"schema":{"properties":{
+			"color":{"type":"string","title":"Color","description":"Which color?","oneOf":[{"const":"Blue"},{"const":"Green"}]},
+			"codex_other_0":{"type":"string","title":"Color — other answer or additional details","description":"Which color?"}}}}},
 		{"activityKind":"approval","status":"pending","requestId":"a","summary":"rm","detail":{"decisions":[{"id":"allow","label":"Allow Once"}]}}]}`
 	for _, tc := range []struct {
 		name, session string
@@ -120,6 +123,8 @@ func TestSessionAnswer(t *testing.T) {
 	}{
 		{"choices by title", "mer-1", []string{"small", "corn, cheese", "--request", "q"}, "inputs/q", `{"action":"accept","content":{"question_0":"s","question_1":["Corn","Cheese"]}}`, 0},
 		{"own words", "mer-1", []string{"Medium", "Corn", "--request", "q"}, "inputs/q", `{"action":"accept","content":{"question_0_custom":"Medium","question_1":["Corn"]}}`, 0},
+		{"a Codex choice", "mer-1", []string{"green", "--request", "c"}, "inputs/c", `{"action":"accept","content":{"color":"Green"}}`, 0},
+		{"own words to Codex", "mer-1", []string{"Red", "--request", "c"}, "inputs/c", `{"action":"accept","content":{"codex_other_0":"Red"}}`, 0},
 		{"no such choice", "mer-1", []string{"Small", "Olives", "--request", "q"}, "", "", 2},
 		{"too few answers", "mer-1", []string{"Small", "--request", "q"}, "", "", 2},
 		{"several wait", "mer-1", []string{"Small", "Corn"}, "", "", 2},

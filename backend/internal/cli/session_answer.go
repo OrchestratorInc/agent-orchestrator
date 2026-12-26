@@ -182,8 +182,7 @@ func (c *commandContext) answerPending(cmd *cobra.Command, request pendingReques
 func (d pendingDetail) questions() (names []string, ownWords map[string]string) {
 	ownWords = map[string]string{}
 	for name := range d.Schema.Properties {
-		base := strings.TrimSuffix(strings.TrimSuffix(name, "_custom"), "_other")
-		if _, asked := d.Schema.Properties[base]; asked && base != name {
+		if base := d.ownWordsQuestion(name); base != "" {
 			ownWords[base] = name
 			continue
 		}
@@ -197,6 +196,21 @@ func (d pendingDetail) questions() (names []string, ownWords map[string]string) 
 		return strings.Compare(a, b)
 	})
 	return names, ownWords
+}
+
+func (d pendingDetail) ownWordsQuestion(name string) string {
+	base := strings.TrimSuffix(strings.TrimSuffix(name, "_custom"), "_other")
+	if _, asked := d.Schema.Properties[base]; asked && base != name {
+		return base
+	}
+	if own := d.Schema.Properties[name]; strings.HasPrefix(name, "codex_other_") {
+		for asked, question := range d.Schema.Properties {
+			if len(question.options()) > 0 && question.Description == own.Description && strings.HasPrefix(own.Title, question.Title) {
+				return asked
+			}
+		}
+	}
+	return ""
 }
 
 func (f questionField) options() []questionOption {

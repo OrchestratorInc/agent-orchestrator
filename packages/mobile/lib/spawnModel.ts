@@ -91,11 +91,12 @@ export function spawnKeepsFast(models: readonly AgentModelInfo[], next: string, 
  * mode (an Amp project pinned to "high" ran "medium"). As the desktop's New task
  * decides it (TaskComposer: !catalogUsesModes && !projectModelOrMode).
  */
-export function defaultRowModelToSend(input: { catalog: Pick<AgentModelCatalog, "selectionMode" | "models"> | undefined; projectPin?: string; pinKnown?: boolean }): string | undefined {
+export function defaultRowModelToSend(input: { catalog: Pick<AgentModelCatalog, "selectionMode" | "models" | "cloudAppliesDefault"> | undefined; projectPin?: string; pinKnown?: boolean }): string | undefined {
 	// `pinKnown` false: the project's details have not loaded (or failed to), so
 	// its pin is unknown. A paired machine's catalog is the machine's, and its
 	// default would override a pin it never reflects.
 	if (input.pinKnown === false || !input.catalog || input.catalog.selectionMode === "mode" || input.projectPin?.trim()) return undefined;
+	if (input.catalog.cloudAppliesDefault) return undefined;
 	return input.catalog.models.find((model) => model.isDefault)?.id;
 }
 
@@ -120,8 +121,9 @@ export function menuModels(models: readonly AgentModelInfo[], selected: string, 
 	// The default row stands for the catalog's default, so no other row repeats
 	// it: Claude Code's catalog lists the newest Opus by alias ("Opus 5.5") and by
 	// id ("Claude Opus 5.5"). A pinned copy stays, so the menu can tick it.
+	const fallbackName = fallback && bareModelName(fallback.label);
 	const listed = claudeByFamily(fallback
-		? models.filter((model) => model.id === selected || !sameModelName(model.label, fallback.label))
+		? models.filter((model) => model.id === selected || bareModelName(model.label) !== fallbackName)
 		: models);
 	const shown = listed.slice(0, limit);
 	const picked = selected && !shown.some((model) => model.id === selected) ? models.find((model) => model.id === selected) : undefined;
@@ -142,6 +144,21 @@ export function menuModels(models: readonly AgentModelInfo[], selected: string, 
 		defaultLabel: fallback ? menuModelName(fallback.label) : undefined,
 		defaultId: fallback?.id,
 	};
+}
+
+const wholeMenus = new WeakMap<readonly AgentModelInfo[], { selected: string; harness?: string; menu: ReturnType<typeof menuModels> }>();
+
+/**
+ * Every model an agent offers, kept with the catalog it was built from. Some
+ * catalogs run to thousands of models, so ask for it only where it is shown:
+ * building opencode's as a chat opened froze the phone for a quarter second.
+ */
+export function wholeMenuModels(models: readonly AgentModelInfo[], selected: string, harness?: string): ReturnType<typeof menuModels> {
+	const kept = wholeMenus.get(models);
+	if (kept && kept.selected === selected && kept.harness === harness) return kept.menu;
+	const menu = menuModels(models, selected, Number.POSITIVE_INFINITY, harness);
+	wholeMenus.set(models, { selected, harness, menu });
+	return menu;
 }
 
 // AGY and Cursor list a model once per effort: one row per model, by maker, as on desktop.
@@ -196,7 +213,7 @@ export function listedModels(menu: { models: readonly unknown[]; older?: readonl
 
 /** A model's name as the chat's menu shows it: "Claude Opus 5.5" reads "Opus 5.5". */
 export function menuModelName(label: string): string {
-	return label.trim().replace(new RegExp(`^claude\\s+(?=(${CLAUDE_FAMILIES.join("|")})\\b)`, "i"), "");
+	return label.trim().replace(CLAUDE_MAKER, "");
 }
 
 /**
@@ -206,14 +223,15 @@ export function menuModelName(label: string): string {
  * after them, so other catalogs are left as they come.
  */
 function claudeByFamily(models: readonly AgentModelInfo[]): AgentModelInfo[] {
-	const ranked = models.map((model, index) => ({ model, index, ...claudeRank(model) }));
-	return ranked
-		.sort((a, b) => {
-			if (a.version && b.version) return a.family - b.family || compareVersions(b.version, a.version) || a.index - b.index;
-			if (a.version || b.version) return a.version ? -1 : 1;
-			return a.index - b.index;
-		})
-		.map((entry) => entry.model);
+	const claude: { model: AgentModelInfo; family: number; version: number[] }[] = [];
+	const rest: AgentModelInfo[] = [];
+	for (const model of models) {
+		const { family, version } = claudeRank(model);
+		if (version) claude.push({ model, family, version });
+		else rest.push(model);
+	}
+	claude.sort((a, b) => a.family - b.family || compareVersions(b.version, a.version));
+	return [...claude.map((entry) => entry.model), ...rest];
 }
 
 function claudeRank(model: AgentModelInfo): { family: number; version?: number[] } {
@@ -223,9 +241,8 @@ function claudeRank(model: AgentModelInfo): { family: number; version?: number[]
 }
 
 /** "Opus 5.5" and "Claude Opus 5.5": one model, with and without its maker's name. */
-function sameModelName(a: string, b: string): boolean {
-	const bare = (label: string) => label.trim().toLowerCase().replace(/^claude\s+/, "");
-	return bare(a) === bare(b);
+function bareModelName(label: string): string {
+	return label.trim().toLowerCase().replace(/^claude\s+/, "");
 }
 
 /**
@@ -250,6 +267,7 @@ export function defaultEffortModel(harness: string, models: readonly AgentModelI
 }
 
 const CLAUDE_FAMILIES = ["fable", "opus", "sonnet", "haiku"];
+const CLAUDE_MAKER = new RegExp(`^claude\\s+(?=(${CLAUDE_FAMILIES.join("|")})\\b)`, "i");
 
 /**
  * The model a Claude family alias ("opus", "haiku[1m]") stands for: the

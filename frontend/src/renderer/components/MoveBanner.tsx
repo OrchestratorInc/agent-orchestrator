@@ -147,7 +147,7 @@ function MoveRequestCard({ session, request, start }: { session: WorkspaceSessio
 	);
 }
 
-function Row({ icon, title, detail, alert = false, children }: { icon: ReactNode; title: string; detail?: string; alert?: boolean; children?: ReactNode }) {
+export function Row({ icon, title, detail, alert = false, children }: { icon: ReactNode; title: string; detail?: string; alert?: boolean; children?: ReactNode }) {
 	const [row, setRow] = useState<HTMLElement | null>(null);
 	const clearance = useHarnessUpdateNoticeClearance(row);
 	return (

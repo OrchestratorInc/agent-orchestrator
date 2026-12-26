@@ -142,6 +142,17 @@ describe("DataRetentionSection", () => {
 		]);
 	});
 
+	it("says retention removes nothing yet where it isn't enforced, and saves without a removal count", async () => {
+		mocks.client.getDataRetention.mockResolvedValue({ ...retention, enforced: false });
+		mocks.client.putDataRetention.mockResolvedValueOnce(changed({ retentionDays: 30, followsDefault: false, enforced: false }));
+		renderSection();
+		expect(await screen.findByText(/Not enforced yet/)).toBeVisible();
+		await choose("30 days");
+		await waitFor(() => expect(mocks.client.putDataRetention).toHaveBeenCalledTimes(1));
+		expect(mocks.client.putDataRetention.mock.calls[0][0]).toEqual({ retentionDays: 30, dryRun: false });
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
 	it("keeps a period the deployment no longer offers visible as itself", async () => {
 		mocks.client.getDataRetention.mockResolvedValue({ ...retention, retentionDays: 45, followsDefault: false, updatedAt: "2026-11-01T00:00:00Z" });
 		renderSection();

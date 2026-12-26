@@ -1,7 +1,8 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { switchEffort, type PendingAgentSwitch } from "../components/chat/AgentSwitchPicker";
 import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
+import { markAgentSwitched } from "../lib/agent-switch-coachmark";
 import { isCloudHarnessConnected } from "../lib/cloud-agents";
 import type { WorkspaceSession } from "../types/workspace";
 import { useCloudCp } from "./useCloudCp";
@@ -42,6 +43,13 @@ export function useIsCloudSessionCreator(session: WorkspaceSession | undefined):
  * and stops an idle terminal directly, and refuses while the agent works.
  * Only the session's creator is offered the switch; anyone else sees it run.
  */
+/**
+ * The agent each Cloud session was last seen running, this launch: a switch that
+ * commits while no surface watches that session still shows on the next look.
+ * ponytail: one entry per Cloud session opened this launch, never pruned; fine at that size.
+ */
+const lastSeenProvider = new Map<string, string>();
+
 export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 	const orgId = session?.cloud?.orgId;
 	const { client } = useCloudCp(Boolean(orgId));
@@ -65,6 +73,14 @@ export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 	const running = agentSwitchTarget(transition) && interfaceTransitionIsActive(transition)
 		? transition as typeof transition & AgentSwitchTransition : undefined;
 	const switching = transitions.starting || Boolean(running);
+	// A switch counts once it commits: the session then runs another agent. Starting one
+	// only asks; a cancelled or failed switch stays on the agent it had.
+	useEffect(() => {
+		if (!session?.id || !provider) return;
+		const before = lastSeenProvider.get(session.id);
+		if (before && provider !== before) markAgentSwitched(session.id);
+		lastSeenProvider.set(session.id, provider);
+	}, [provider, session?.id]);
 	return {
 		/** The session can switch to another agent here. */
 		available: Boolean(orgId && creator && session?.isTerminated !== true && agents.some((agent) => agent.id !== provider)),

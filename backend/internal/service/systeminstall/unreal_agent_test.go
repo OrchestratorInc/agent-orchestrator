@@ -1,6 +1,9 @@
 package systeminstall
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestUnrealAgentReportsBundledHarness(t *testing.T) {
 	plan := newTestService("linux", "go").planAgent(TargetUnreal)
@@ -9,5 +12,8 @@ func TestUnrealAgentReportsBundledHarness(t *testing.T) {
 	}
 	if plan.DocsURL != "https://github.com/unreallabsai/unreal-agent" {
 		t.Fatalf("docs URL = %q", plan.DocsURL)
+	}
+	if windows := newTestService("windows", "go").planAgent(TargetUnreal); !windows.Unsupported || strings.Contains(windows.Reason, "built into") {
+		t.Fatalf("windows plan = %#v, want it unavailable", windows)
 	}
 }

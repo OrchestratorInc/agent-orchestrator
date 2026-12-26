@@ -41,3 +41,11 @@ describe("a guest's review backend", () => {
 		expect(owner.key).not.toBe(cloudReviewBackend(cloud, "o", true).key);
 	});
 });
+
+describe("PR state actions", () => {
+	it("cloud has no state change or dequeue", () => {
+		const backend = cloudReviewBackend(client([]), "o");
+		expect(backend.changeState).toBeUndefined();
+		expect(backend.dequeue).toBeUndefined();
+	});
+});
