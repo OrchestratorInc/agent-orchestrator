@@ -3999,12 +3999,13 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			.map((item) => item.turnId || ""),
 	);
 	const replaced = replacedBotNotices(snapshot.items);
-	// A delivered answer reads under its question, once; one queued, failed or cancelled keeps its own row.
+	// A delivered answer reads under its question, once; one queued, failed, cancelled or edited in the queue keeps its own row.
 	const questions = new Set(snapshot.items.flatMap((item) => (item.kind === "activity" && item.activityKind === "user_input" && item.requestId ? [item.requestId] : [])));
 	const undelivered = new Set(snapshot.turns.filter((turn) => turn.state === "queued" || turn.state === "failed" || turn.state === "cancelled").map((turn) => turn.id));
+	const edited = new Set(snapshot.items.flatMap((item) => (item.kind === "message" && item.revision > 0 ? answeredQuestionRequestId(item) ?? [] : [])));
 	return snapshot.items.filter((item) => {
 		const answers = answeredQuestionRequestId(item);
-		if (answers && questions.has(answers) && !(item.turnId && undelivered.has(item.turnId))) return false;
+		if (answers && questions.has(answers) && !edited.has(answers) && !(item.turnId && undelivered.has(item.turnId))) return false;
 		if (item.kind !== "activity") return true;
 		if (replaced.has(item.id)) return false;
 		if (item.activityKind === "usage" || item.detail?.event === "steer_returned") return false;

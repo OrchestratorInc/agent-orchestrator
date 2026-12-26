@@ -102,10 +102,15 @@ export function readableConversationItems(snapshot: ConversationSnapshot, openin
 	const replaced = botReplies ? replacedBotNotices(snapshot.items) : undefined;
 	const plannedTurns = new Set(snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id));
 	const queued = queuedTurnIds(snapshot, openingTurnId);
-	// A delivered answer reads under its question, once; one that failed or was cancelled keeps its own row.
+	// A delivered answer reads under its question, once; one that failed, was cancelled or was edited in the queue keeps its own row.
 	const questions = new Set(snapshot.items.flatMap((item) => (item.kind === "activity" && item.activityKind === "user_input" && item.requestId ? [item.requestId] : [])));
 	const undelivered = new Set(snapshot.turns.filter((turn) => turn.state === "failed" || turn.state === "cancelled").map((turn) => turn.id));
-	const readable = snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined || (botReplies && botReplyOf(item) !== undefined)).filter((item) => !questions.has(answeredQuestionRequestId(item) ?? "") || Boolean(item.turnId && undelivered.has(item.turnId))).filter((item) => item.kind === "message" || (
+	const edited = new Set(snapshot.items.flatMap((item) => (item.kind === "message" && item.revision > 0 ? answeredQuestionRequestId(item) ?? [] : [])));
+	const shownUnderQuestion = (item: ConversationItem) => {
+		const answers = answeredQuestionRequestId(item);
+		return Boolean(answers && questions.has(answers) && !edited.has(answers) && !(item.turnId && undelivered.has(item.turnId)));
+	};
+	const readable = snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined || (botReplies && botReplyOf(item) !== undefined)).filter((item) => !shownUnderQuestion(item)).filter((item) => item.kind === "message" || (
 		item.activityKind !== "usage" &&
 		item.activityKind !== "reasoning" &&
 		// The model picker already names the model that answered.

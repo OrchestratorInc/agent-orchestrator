@@ -3710,15 +3710,15 @@ func (c *Controller) steerQueuedAnswer(ctx context.Context, turn domain.Conversa
 		err = ErrNoActiveTurn
 	}
 	c.sendMu.Unlock()
-	if err != nil && !errors.Is(err, ErrPromotionUncertain) {
+	switch {
+	case err == nil:
+		turn.State = domain.TurnStateCompleted
+	case errors.Is(err, ErrPromotionUncertain):
+		turn.State, turn.ErrorMessage = domain.TurnStateFailed, undeliveredReason
+	default:
 		c.log.Debug("chat: the answer stays queued", "session", c.sessionID, "turn", turn.ID, "error", err)
-		return turn
 	}
-	current, err := c.store.TurnByID(context.WithoutCancel(ctx), turn.ID)
-	if err != nil {
-		return turn
-	}
-	return current
+	return turn
 }
 
 func (c *Controller) finishInputSend(
@@ -3726,6 +3726,9 @@ func (c *Controller) finishInputSend(
 	msg *ports.ChatInputAnswerMessage, turn domain.ConversationTurn, err error,
 ) error {
 	if msg.FinishSend == nil {
+		if err == nil && turn.State == domain.TurnStateFailed {
+			return ports.ErrChatReplyUnconfirmed
+		}
 		return err
 	}
 	if err == nil && turn.ID == "" {
