@@ -395,19 +395,25 @@ describe("ChatWorkspace queue reorder", () => {
 		const { rerender } = renderChat(chat([first, second]));
 		const deleteSecond = within(screen.getByTestId("queued-message-queued-second")).getByRole("button", { name: "Delete queued message" });
 		const point = { pointerId: 1, x: 240, y: 80 };
+		// Freeze the clock for the whole press window so a slow rerender cannot
+		// let the real 500 ms guard expire before the second press.
+		const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+		try {
+			dispatchPointerEvent(deleteSecond, "pointerdown", { ...point, detail: 0 });
+			dispatchPointerEvent(deleteSecond, "click", { ...point, detail: 1 });
+			expect(onCancelQueuedTurn).toHaveBeenCalledWith("queued-second");
 
-		dispatchPointerEvent(deleteSecond, "pointerdown", { ...point, detail: 0 });
-		dispatchPointerEvent(deleteSecond, "click", { ...point, detail: 1 });
-		expect(onCancelQueuedTurn).toHaveBeenCalledWith("queued-second");
+			rerender(chat([first]));
+			const deleteFirst = within(screen.getByTestId("queued-message-queued-first")).getByRole("button", { name: "Delete queued message" });
+			dispatchPointerEvent(deleteFirst, "pointerdown", { ...point, detail: 0 });
+			dispatchPointerEvent(deleteFirst, "click", { ...point, detail: 2 });
 
-		rerender(chat([first]));
-		const deleteFirst = within(screen.getByTestId("queued-message-queued-first")).getByRole("button", { name: "Delete queued message" });
-		dispatchPointerEvent(deleteFirst, "pointerdown", { ...point, detail: 0 });
-		dispatchPointerEvent(deleteFirst, "click", { ...point, detail: 2 });
-
-		expect(onCancelQueuedTurn).toHaveBeenCalledTimes(1);
-		expect(onCancelQueuedTurn).toHaveBeenCalledWith("queued-second");
-		await act(async () => {});
+			expect(onCancelQueuedTurn).toHaveBeenCalledTimes(1);
+			expect(onCancelQueuedTurn).toHaveBeenCalledWith("queued-second");
+			await act(async () => {});
+		} finally {
+			now.mockRestore();
+		}
 	});
 });
 
