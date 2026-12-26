@@ -72,6 +72,7 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 		daemonDataDir: () => dataDir,
 		snapshotDir: () => path.join(dataDir, "snapshots"),
 		getToken: async () => (options.token === undefined ? "token-1" : options.token),
+		controlPlaneUrl: async () => "https://cp.test",
 		records,
 		hostApiBase: (hostId) => (hostId === HOST_ID ? HOST_PROXY : undefined),
 		// The host's daemon, behind its proxy: the artifact route serves exact bytes tagged "<size>-<mtime ns>".
@@ -507,6 +508,35 @@ describe("cloudShare IPC", () => {
 		await expect(invoke("cloudShare:publish", { ...file, projectId: "" })).rejects.toThrow("Not a file to share");
 		await expect(invoke("cloudShare:list", {})).rejects.toThrow("Not a control plane");
 		await expect(invoke("cloudShare:unpublish", { baseUrl: "https://cp.test", shareId: "../x" })).rejects.toThrow("Not a share link");
+	});
+
+	it("reaches only the configured control plane, whichever one a request names", async () => {
+		const { invoke, requests, authorizations } = setup();
+		const other = "https://other.test";
+		const link = { baseUrl: other, shareId: SHARE_ID };
+		await expect(invoke("cloudShare:available", { baseUrl: other })).resolves.toBeNull();
+		for (const [channel, value] of [
+			["cloudShare:list", { baseUrl: other }],
+			["cloudShare:unpublish", link],
+			["cloudShare:setAccess", { ...link, access: "anyone" }],
+			["cloudShare:grants", link],
+			["cloudShare:invite", { ...link, emails: ["a@example.com"] }],
+			["cloudShare:removeGrant", { ...link, grantId: GRANT_ID }],
+		] as const) {
+			await expect(invoke(channel, value), channel).rejects.toThrow("Not the configured Orchestrator Cloud control plane.");
+		}
+		expect(requests).toEqual([]);
+		expect(authorizations).toEqual([]);
+	});
+
+	it("refuses to publish anywhere but the configured control plane before it reads the sign-in", async () => {
+		const { invoke, file, cloudFile, hostFile, requests, hostRequests } = setup({ token: null });
+		for (const target of [file, { ...cloudFile, fingerprint: "a".repeat(64) }, hostFile]) {
+			await expect(invoke("cloudShare:publish", { ...target, baseUrl: "https://other.test" })).resolves.toEqual({ status: "error", message: "Not the configured Orchestrator Cloud control plane." });
+		}
+		await expect(invoke("cloudShare:publish", file)).resolves.toEqual({ status: "signed_out" });
+		expect(requests).toEqual([]);
+		expect(hostRequests).toEqual([]);
 	});
 
 	it("reads a cloud file's version from its session's list only when the renderer did not name it, and never downloads it", async () => {
