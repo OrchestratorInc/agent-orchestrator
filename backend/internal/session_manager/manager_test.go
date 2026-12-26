@@ -2227,8 +2227,7 @@ func TestSpawn_PersistsParentSessionID(t *testing.T) {
 		parent, want domain.SessionID
 	}{
 		{name: "known parent", parent: parent.ID, want: parent.ID},
-		// An orchestrator stands for its project: what it starts has no parent.
-		{name: "orchestrator parent", parent: orchestrator.ID, want: ""},
+		{name: "same-project orchestrator", parent: orchestrator.ID, want: ""},
 		{name: "unknown parent", parent: "elsewhere-9", want: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

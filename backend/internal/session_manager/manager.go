@@ -1665,12 +1665,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 			}
 		}
-		if !parentFound || isOrchestrator {
-			// An AO_SESSION_ID this daemon does not know (another data dir) is
-			// ignored, and an orchestrator stands for its project, so the
-			// sessions it starts sit at the project's top level: neither is
-			// recorded as the parent. Cleared only now, because the permission
-			// checks above still need the session that asked.
+		// A cross-project worker needs its orchestrator's ID for sidebar and folder ownership.
+		if !parentFound || inheritsOrchestrator || cfg.Kind == domain.KindOrchestrator {
 			cfg.ParentSessionID = ""
 		}
 	}

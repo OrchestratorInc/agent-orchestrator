@@ -713,7 +713,7 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		}
 		// An archived session starts nothing: its agent is gone, and an archive
 		// that settled the sessions it started must not gain a live one after.
-		// An orchestrator is never recorded as a parent, so its spawns go on.
+		// An orchestrator's workers in its own project have no parent.
 		if found && parent.IsTerminated && parent.Kind != domain.KindOrchestrator {
 			return domain.Session{}, 0, 0, apierr.Conflict("PARENT_SESSION_ARCHIVED", "The session asking to start this one is archived, so it cannot start sessions", map[string]any{"parentSessionId": cfg.ParentSessionID})
 		}
@@ -2224,8 +2224,8 @@ func (s *Service) SetAutoInjectCI(ctx context.Context, id domain.SessionID, auto
 
 // SetParent records which session started id, for a session created before
 // spawns recorded it. An empty parent clears the link. The parent must exist
-// and must not be id or one of the sessions id started. An orchestrator stands
-// for its project, so it neither takes a parent nor is one.
+// and must not be id or one of the sessions id started. Only a cross-project
+// spawn can link a worker to an orchestrator.
 func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (domain.Session, error) {
 	s.parentMu.Lock()
 	defer s.parentMu.Unlock()
@@ -2253,7 +2253,7 @@ func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (d
 				break
 			}
 			if ancestor == parent && rec.Kind == domain.KindOrchestrator {
-				return domain.Session{}, apierr.Invalid("PARENT_IS_ORCHESTRATOR", "An orchestrator stands for its project, so the sessions it starts have no parent", map[string]any{"parentSessionId": parent})
+				return domain.Session{}, apierr.Invalid("PARENT_IS_ORCHESTRATOR", "An orchestrator cannot be assigned as a parent", map[string]any{"parentSessionId": parent})
 			}
 			ancestor = rec.ParentSessionID
 		}

@@ -163,8 +163,6 @@ func TestSpawn_V2CapFollowsTheCallerWhenTheParentIsLeftOutOrFalse(t *testing.T) 
 				if err != nil {
 					t.Fatal(err)
 				}
-				// An orchestrator is recorded as no session's parent: the sessions it
-				// starts sit at the project's top level.
 				wantParent := domain.SessionID(from)
 				if from == "mer-0" {
 					wantParent = ""
