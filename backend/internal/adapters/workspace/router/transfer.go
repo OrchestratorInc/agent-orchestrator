@@ -73,6 +73,15 @@ func (w *Workspace) ReleaseTransferBranch(ctx context.Context, info ports.Worksp
 	return t.ReleaseTransferBranch(ctx, info, departure)
 }
 
+// DropPreserved delegates to the Git adapter.
+func (w *Workspace) DropPreserved(ctx context.Context, repoPath, ref string) error {
+	t, err := w.gitTransfer()
+	if err != nil {
+		return err
+	}
+	return t.DropPreserved(ctx, repoPath, ref)
+}
+
 // RestoreTransferIndex delegates to the Git adapter.
 func (w *Workspace) RestoreTransferIndex(ctx context.Context, info ports.WorkspaceInfo, remotePreservedRef string) error {
 	t, err := w.gitTransfer()

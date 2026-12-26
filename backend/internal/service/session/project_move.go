@@ -116,6 +116,11 @@ func runProjectMove(ctx context.Context, s projectMoveSource, intakes ProjectInt
 		run.set(func(st *ProjectMoveStatus) { st.State, st.Code, st.Error, st.Current = "failed", code, message, "" })
 		logger.Warn("project move stopped", "project", projectID, "destination", in.Destination.Label, "code", code, "error", message)
 	}
+	there := hostMover{in: HostMoveRequest{Destination: in.Destination, ProjectID: in.ProjectID}, client: hostcall.NewClient(http.DefaultClient, 0)}
+	if workspace, err := there.workspaceThere(ctx); err == nil && workspace != nil {
+		fail("TRANSFER_UNSUPPORTED", workspace.Name+" on "+there.label()+" is a workspace of several repositories. A whole project can only move to a project of just its repository; move sessions one at a time instead.")
+		return
+	}
 	intake, err := intakes.TrackerIntake(ctx, projectID)
 	resuming := !intake.Enabled && intake.MoveHostID != ""
 	if err == nil && resuming && (intake.MoveHostID != in.Destination.HostID || intake.MoveProjectID != in.ProjectID) {

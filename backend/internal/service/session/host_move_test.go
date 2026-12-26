@@ -39,6 +39,7 @@ type moveFixture struct {
 	received []byte
 	auth     []string
 	server   *httptest.Server
+	project  string // the destination project's JSON in its project list
 
 	// A project: its live sessions, issue intake here and there, and a log of intake writes.
 	live      []domain.Session
@@ -87,6 +88,8 @@ func (f *moveFixture) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/archive") && r.Method == http.MethodPut:
 		f.received, _ = io.ReadAll(r.Body)
 		w.WriteHeader(http.StatusNoContent)
+	case r.URL.Path == "/api/v1/projects":
+		_, _ = fmt.Fprintf(w, `{"projects":[%s]}`, cmpOr(f.project, `{"id":"web-b","kind":"single_repo","repoKey":"github.com/acme/web"}`))
 	case r.URL.Path == "/api/v1/projects/web-b" && r.Method == http.MethodGet:
 		_, _ = fmt.Fprintf(w, `{"status":"ok","project":{"name":"Web","config":{"trackerIntake":%s}}}`, cmpOr(f.there, `{"enabled":false}`))
 	case r.URL.Path == "/api/v1/projects/web-b" && r.Method == http.MethodPut:
@@ -146,6 +149,10 @@ func (f *moveFixture) Get(context.Context, domain.SessionID) (domain.Session, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return domain.Session{Harness: domain.HarnessClaudeCode, Activity: domain.Activity{State: f.activity}}, nil
+}
+
+func (f *moveFixture) ProjectRepoKeys(context.Context, domain.ProjectID) ([]string, error) {
+	return []string{"github.com/acme/web"}, nil
 }
 
 func (f *moveFixture) MidTurnForMove(context.Context, domain.SessionID) (bool, error) {
@@ -299,6 +306,10 @@ func TestHostMoveRefusesBeforeTheAgentHereStops(t *testing.T) {
 	}{
 		{"another machine at the address", "HOST_MISMATCH", "MacBook B's address now reaches another machine", func(f *moveFixture) { f.hostID = "host-c" }},
 		{"agent not signed in there", "AGENT_AUTH_REQUIRED", "Claude Code isn't signed in on MacBook B. Sign in there, then move the session.", func(f *moveFixture) { f.signedIn = false }},
+		{"workspace on an older version", "TRANSFER_UNSUPPORTED", "MacBook B runs an older version that can't receive a session into a workspace. Update Orchestrator on MacBook B, then move the session.", func(f *moveFixture) { f.project = `{"id":"web-b","name":"Both","kind":"workspace","repoKey":""}` }},
+		{"workspace without the repository", "TRANSFER_REPO_MISMATCH", "The workspace Both on MacBook B does not have this session's repository.", func(f *moveFixture) {
+			f.project = `{"id":"web-b","name":"Both","kind":"workspace","repoKey":"","workspaceRepoKeys":[]}`
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newMoveFixture(t)

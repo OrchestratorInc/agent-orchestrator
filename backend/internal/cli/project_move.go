@@ -78,7 +78,7 @@ func (c *commandContext) moveProject(ctx context.Context, out io.Writer, project
 		return err
 	}
 	if toProject == "" {
-		if toProject, err = c.matchingProject(ctx, dest, project); err != nil {
+		if toProject, err = c.matchingProject(ctx, dest, project, false); err != nil {
 			return err
 		}
 	}

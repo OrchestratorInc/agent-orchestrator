@@ -464,6 +464,8 @@ type WorkspaceTransfer interface {
 	// RestoreTransferIndex puts the index back as it was on the source after
 	// ApplyPreserved, which leaves everything staged.
 	RestoreTransferIndex(ctx context.Context, info WorkspaceInfo, remotePreservedRef string) error
+	// DropPreserved deletes a preserved ref, and what is staged beside it, from the repository.
+	DropPreserved(ctx context.Context, repoPath, ref string) error
 }
 
 // WorkspaceDefaultBranchRefresher is an optional capability for Git-backed
@@ -759,6 +761,11 @@ type WorkspaceProjectConfig struct {
 	// import sets it; child repositories already start from their BaseRef.
 	StartRef string
 	Repos    []WorkspaceProjectRepoConfig
+	// MovedRepo names the repo whose Branch holds a moved session's work. The
+	// others start fresh: on a new Branch, or on OtherBranch where a repo
+	// already has that name.
+	MovedRepo   string
+	OtherBranch string
 }
 
 // WorkspaceProjectRepoConfig describes one registered child repo in a
@@ -778,6 +785,12 @@ type WorkspaceProjectRepoConfig struct {
 type WorkspaceProjectInfo struct {
 	Root      WorkspaceInfo
 	Worktrees []WorkspaceRepoInfo
+	// Received marks checkouts made for a moved session. Until it starts, the
+	// source keeps the work, so a failed start removes them and their branches.
+	Received bool
+	// ReceivedTree is the moved uncommitted work as a git tree. A checkout
+	// removed while it still holds exactly that needs no preserved copy.
+	ReceivedTree string
 }
 
 // WorkspaceRepoInfo describes one materialized repo worktree in a workspace

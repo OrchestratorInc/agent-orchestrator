@@ -137,13 +137,13 @@ function MoveRequestCard({ session, request, start }: { session: WorkspaceSessio
 	const queryClient = useQueryClient();
 	const moveProject = useMoveProject();
 	const [picked, setPicked] = useState<string>();
-	const { targets } = useMoveTargets(session);
+	const orchestrator = isOrchestratorSession(session);
+	const { targets, reason } = useMoveTargets(session, { wholeProject: orchestrator });
 	const id = (target: MoveTarget) => `${target.hostId}:${target.projectId}`;
 	const twice = (target: MoveTarget) => targets.filter((other) => other.hostId === target.hostId).length > 1;
 	const choice = targets.find((target) => id(target) === picked)
 		?? targets.find((target) => target.label.toLowerCase() === request.host?.toLowerCase())
 		?? targets[0];
-	const orchestrator = isOrchestratorSession(session);
 	const answer = (move: boolean) => {
 		void clientForSessionHost(session.hostId).DELETE("/api/v1/sessions/{sessionId}/move-request", { params: { path: { sessionId: session.id } } }).catch(() => undefined);
 		queryClient.setQueriesData({ queryKey: moveRequestKey(session) }, null);
@@ -156,7 +156,7 @@ function MoveRequestCard({ session, request, start }: { session: WorkspaceSessio
 		<Row
 			icon={<ArrowRightLeft aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 			title={orchestrator ? t("moveRequest.titleProject", { project: session.workspaceName }) : t("moveRequest.title")}
-			detail={targets.length === 0 ? t("moveRequest.noTarget") : request.reason || undefined}
+			detail={targets.length === 0 ? reason ?? t("moveRequest.noTarget") : request.reason || undefined}
 		>
 			{targets.length > 1 && choice ? (
 				<SettingsOptionMenu<string>

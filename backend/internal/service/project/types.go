@@ -22,6 +22,10 @@ type Summary struct {
 	RepoKey           string `json:"repoKey"`
 	CurrentRepoKey    string `json:"currentRepoKey,omitempty"`
 	IntakeMovePending bool   `json:"intakeMovePending,omitempty"`
+	// WorkspaceRepoKeys lists the repositories of a workspace project that a
+	// session can move into. A workspace without it is on a version that cannot
+	// receive one.
+	WorkspaceRepoKeys []domain.WorkspaceRepoKey `json:"workspaceRepoKeys,omitzero"`
 	// RootManaged is set when Path is a git root Orchestrator owns: it holds
 	// only Orchestrator's own files, so it is never a repo to work in.
 	RootManaged bool `json:"rootManaged,omitempty"`

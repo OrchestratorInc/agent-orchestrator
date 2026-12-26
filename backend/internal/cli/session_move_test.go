@@ -124,16 +124,34 @@ func TestSessionMoveFindsTheProjectThereUnderTheRepositorysOldName(t *testing.T)
 	}
 }
 
+func TestSessionMoveUsesAWorkspaceOnlyWithoutAProjectOfJustTheRepository(t *testing.T) {
+	const workspace = `{"id":"both","kind":"workspace","repoKey":"","workspaceRepoKeys":[{"name":"site","repoKey":"github.com/acme/site","currentRepoKey":"github.com/acme/web"}]}`
+	for want, there := range map[string]string{
+		"both":  `{"projects":[` + workspace + `]}`,
+		"web-b": `{"projects":[` + workspace + `,{"id":"web-b","repoKey":"github.com/acme/web"}]}`,
+	} {
+		d := &moveDaemons{there: there}
+		d.start(t)
+		if _, err := d.exec(t, "session", "move", "web-1", "--to", "build box"); err != nil {
+			t.Fatal(err)
+		}
+		if d.started["projectId"] != want {
+			t.Fatalf("started = %v, want project %s", d.started, want)
+		}
+	}
+}
+
 func TestSessionMoveNamesWhatStopsIt(t *testing.T) {
 	for name, tc := range map[string]struct {
 		d    *moveDaemons
 		args []string
 		want string
 	}{
-		"no project there":        {&moveDaemons{there: `{"projects":[]}`}, []string{"--to", "build box"}, "no project on Build Box has github.com/acme/web; add it there first"},
-		"two projects there":      {&moveDaemons{there: `{"projects":[{"id":"a","repoKey":"github.com/acme/web"},{"id":"b","repoKey":"github.com/acme/web"}]}`}, []string{"--to", "build box"}, "several projects on Build Box have github.com/acme/web (a, b); pick one with --project"},
-		"refused there":           {&moveDaemons{failWith: "Claude Code isn't signed in on Build Box."}, []string{"--to", "build box", "--project", "web-b"}, "web-1 did not move: Claude Code isn't signed in on Build Box.; it keeps running here"},
-		"runs on its own machine": {&moveDaemons{}, []string{"--to", "build box", "--host", "build box"}, "drop --host"},
+		"no project there":                 {&moveDaemons{there: `{"projects":[]}`}, []string{"--to", "build box"}, "no project on Build Box has github.com/acme/web; add it there first"},
+		"two projects there":               {&moveDaemons{there: `{"projects":[{"id":"a","repoKey":"github.com/acme/web"},{"id":"b","repoKey":"github.com/acme/web"}]}`}, []string{"--to", "build box"}, "several projects on Build Box have github.com/acme/web (a, b); pick one with --project"},
+		"only in an older workspace there": {&moveDaemons{there: `{"projects":[{"id":"both","kind":"workspace","repoKey":""}]}`}, []string{"--to", "build box"}, "Build Box runs an older version that can't receive a session into a workspace"},
+		"refused there":                    {&moveDaemons{failWith: "Claude Code isn't signed in on Build Box."}, []string{"--to", "build box", "--project", "web-b"}, "web-1 did not move: Claude Code isn't signed in on Build Box.; it keeps running here"},
+		"runs on its own machine":          {&moveDaemons{}, []string{"--to", "build box", "--host", "build box"}, "drop --host"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.d.start(t)

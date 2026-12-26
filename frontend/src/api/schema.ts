@@ -12574,6 +12574,7 @@ export interface components {
             resolveError?: string;
             rootManaged?: boolean;
             sessionPrefix: string;
+            workspaceRepoKeys?: components["schemas"]["WorkspaceRepoKey"][];
         };
         PromoteQueuedTurnResponse: {
             activityId: string;
@@ -15344,6 +15345,11 @@ export interface components {
             repo: string;
             setup?: components["schemas"]["WorkspaceRepoSetup"];
             sourcePath?: string;
+        };
+        WorkspaceRepoKey: {
+            currentRepoKey?: string;
+            name: string;
+            repoKey: string;
         };
         WorkspaceRepoSetup: {
             env?: {
