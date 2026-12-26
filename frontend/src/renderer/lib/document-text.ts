@@ -115,28 +115,52 @@ function parseXml(xml: string): Document | undefined {
 
 const byName = (document: Document, name: string) => Array.from(document.getElementsByTagNameNS("*", name));
 
-async function openArchive(bytes: Uint8Array, signal?: AbortSignal): Promise<(path: string) => Promise<string | undefined>> {
+async function openArchive(bytes: Uint8Array, signal?: AbortSignal) {
 	await checkOfficeZip(bytes, ZIP_LIMITS, signal);
 	signal?.throwIfAborted();
 	const { default: JSZip } = await loadChunk(() => import("jszip"));
 	const zip = await JSZip.loadAsync(bytes);
 	let room = ZIP_LIMITS.xml;
-	return async (path) => {
+	const has = (path: string) => Object.hasOwn(zip.files, path);
+	const read = async (path: string) => {
 		signal?.throwIfAborted();
-		const raw = await (Object.hasOwn(zip.files, path) ? zip.files[path] : undefined)?.async("uint8array");
+		const raw = await (has(path) ? zip.files[path] : undefined)?.async("uint8array");
 		if (!raw) return undefined;
 		room -= raw.byteLength;
 		if (room < 0) throw new OfficeTooLargeError();
 		const utf16 = raw[0] === 0xff && raw[1] === 0xfe ? "utf-16le" : raw[0] === 0xfe && raw[1] === 0xff ? "utf-16be" : undefined;
 		return new TextDecoder(utf16 ?? "utf-8").decode(raw);
 	};
+	return { has, read };
 }
 
 const ODT_TEXT = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const ODT_SKIPPED = new Set(["annotation", "tracked-changes", "sequence-decls", "variable-decls", "user-field-decls", "forms", "note-citation", "object", "object-ole"]);
+const ODT_FORM = "urn:oasis:names:tc:opendocument:xmlns:form:1.0";
+const ODT_DRAW = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+const ODT_OFFICE = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+const XML = "http://www.w3.org/XML/1998/namespace";
 const MAX_SPACES = 256;
 
-function writeOdt(node: Node, sink: TextSink) {
+/** What each visible list box and combo box shows, by its id. As in Writer, one with only a default was cleared. */
+function odtFormValues(content: Document): Map<string, string> {
+	const values = new Map<string, string>();
+	const controls = (name: string) => Array.from(content.getElementsByTagNameNS(ODT_FORM, name));
+	const add = (control: Element, value: string) => {
+		const id = control.getAttributeNS(XML, "id") ?? control.getAttributeNS(ODT_FORM, "id");
+		const invisible = childrenNamed(control, "properties").flatMap((properties) => childrenNamed(properties, "property")).some((property) =>
+			property.getAttributeNS(ODT_FORM, "property-name") === "EnableVisible" && property.getAttributeNS(ODT_OFFICE, "boolean-value") === "false");
+		if (id && !invisible) values.set(id, value.replace(/\s+/g, " ").trim());
+	};
+	for (const list of controls("listbox")) {
+		const selected = childrenNamed(list, "option").filter((option) => option.getAttributeNS(ODT_FORM, "current-selected") === "true");
+		add(list, selected.map((option) => option.getAttributeNS(ODT_FORM, "label") ?? "").join(", "));
+	}
+	for (const combo of controls("combobox")) add(combo, combo.getAttributeNS(ODT_FORM, "current-value") ?? "");
+	return values;
+}
+
+function writeOdt(node: Node, sink: TextSink, formValues: Map<string, string>) {
 	for (const child of Array.from(node.childNodes)) {
 		if (sink.more) return;
 		if (child.nodeType === Node.TEXT_NODE) {
@@ -156,9 +180,14 @@ function writeOdt(node: Node, sink: TextSink) {
 			case "line-break":
 				sink.hardLine();
 				break;
+			case "control": {
+				const value = formValues.get(child.getAttributeNS(ODT_DRAW, "control") ?? "");
+				if (value) sink.add(child.getAttributeNS(ODT_TEXT, "anchor-type") === "as-char" ? value : `${value} `);
+				break;
+			}
 			case "note":
 				sink.add(" [");
-				for (const body of childrenNamed(child, "note-body")) sink.oneLine(() => writeOdt(body, sink));
+				for (const body of childrenNamed(child, "note-body")) sink.oneLine(() => writeOdt(body, sink, formValues));
 				sink.add("]");
 				break;
 			case "table-row":
@@ -166,17 +195,17 @@ function writeOdt(node: Node, sink: TextSink) {
 				for (const [index, cell] of childrenNamed(child, "table-cell").entries()) {
 					if (sink.more) return;
 					if (index > 0) sink.add("\t");
-					sink.oneLine(() => writeOdt(cell, sink));
+					sink.oneLine(() => writeOdt(cell, sink, formValues));
 				}
 				sink.hardLine();
 				break;
 			case "p":
 			case "h":
-				writeOdt(child, sink);
+				writeOdt(child, sink, formValues);
 				sink.hardLine();
 				break;
 			default:
-				writeOdt(child, sink);
+				writeOdt(child, sink, formValues);
 		}
 	}
 }
@@ -184,13 +213,13 @@ function writeOdt(node: Node, sink: TextSink) {
 const childrenNamed = (element: Element, name: string) => Array.from(element.children).filter((child) => child.localName === name);
 
 async function readOdt(bytes: Uint8Array, sink: TextSink, signal?: AbortSignal) {
-	const read = await openArchive(bytes, signal);
+	const { read } = await openArchive(bytes, signal);
 	if (/<(?:[\w.-]+:)?encryption-data\b/.test((await read("META-INF/manifest.xml")) ?? "")) throw unreadable("Password protected");
 	const content = parseXml((await read("content.xml")) ?? "");
 	const body = content && byName(content, "body")[0];
 	if (!body) throw unreadable("No document text");
 	signal?.throwIfAborted();
-	writeOdt(body, sink);
+	writeOdt(body, sink, odtFormValues(content));
 }
 
 const HTML_SKIPPED = new Set(["script", "style", "head", "template", "noscript", "svg", "math", "iframe", "object", "rt", "rp"]);
@@ -225,20 +254,26 @@ function* writeHtml(node: Node, sink: TextSink, pre = false): Generator<undefine
 	}
 }
 
-/** The archive path `href` names, read from the folder of `from`. */
-function resolvePath(from: string, href: string): string | undefined {
-	try {
-		const url = new URL(href, `http://book/${from.split("/").map(encodeURIComponent).join("/")}`);
-		return url.host === "book" ? decodeURIComponent(url.pathname.replace(/^\/+/, "")) : undefined;
-	} catch {
-		return undefined;
-	}
+/** The archive path `href` names, read from the folder of `from`: decoded, or as written when only that is in the archive. */
+function resolvePath(from: string, href: string, has: (path: string) => boolean): string | undefined {
+	const resolve = (reference: string) => {
+		try {
+			const url = new URL(reference, `http://book/${from.split("/").map(encodeURIComponent).join("/")}`);
+			return url.host === "book" ? decodeURIComponent(url.pathname.replace(/^\/+/, "")) : undefined;
+		} catch {
+			return undefined;
+		}
+	};
+	const decoded = resolve(href);
+	if (decoded !== undefined && has(decoded)) return decoded;
+	const literal = resolve(href.replaceAll("%", "%25"));
+	return literal !== undefined && has(literal) ? literal : decoded;
 }
 
 const HTML_STEPS = 256;
 
 async function readEpub(bytes: Uint8Array, sink: TextSink, signal?: AbortSignal) {
-	const read = await openArchive(bytes, signal);
+	const { has, read } = await openArchive(bytes, signal);
 	const container = parseXml((await read("META-INF/container.xml")) ?? "");
 	const packagePath = container && byName(container, "rootfile")[0]?.getAttribute("full-path");
 	const book = packagePath ? parseXml((await read(packagePath)) ?? "") : undefined;
@@ -246,7 +281,7 @@ async function readEpub(bytes: Uint8Array, sink: TextSink, signal?: AbortSignal)
 	const encryption = await read("META-INF/encryption.xml");
 	const encryptionDocument = encryption === undefined ? undefined : parseXml(encryption);
 	if (encryption !== undefined && !encryptionDocument) throw unreadable("Protected");
-	const encrypted = new Set((encryptionDocument ? byName(encryptionDocument, "CipherReference") : []).map((entry) => resolvePath("", entry.getAttribute("URI") ?? "")));
+	const encrypted = new Set((encryptionDocument ? byName(encryptionDocument, "CipherReference") : []).map((entry) => resolvePath("", entry.getAttribute("URI") ?? "", has)));
 	const items = new Map(byName(book, "item").map((item) => [item.getAttribute("id"), item.getAttribute("href")]));
 	const pace = paced(signal);
 	const seen = new Set<string>();
@@ -254,7 +289,7 @@ async function readEpub(bytes: Uint8Array, sink: TextSink, signal?: AbortSignal)
 	for (const entry of byName(book, "itemref")) {
 		if (sink.more) return;
 		const href = items.get(entry.getAttribute("idref"));
-		const path = href ? resolvePath(packagePath, href) : undefined;
+		const path = href ? resolvePath(packagePath, href, has) : undefined;
 		if (!path || seen.has(path)) continue;
 		seen.add(path);
 		await pace();
