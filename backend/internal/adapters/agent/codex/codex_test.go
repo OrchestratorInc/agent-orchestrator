@@ -958,6 +958,7 @@ func TestGetRestoreCommandReadsAgentSessionID(t *testing.T) {
 		"--dangerously-bypass-hook-trust",
 		"--ask-for-approval", "on-request",
 		"-c", `approvals_reviewer="auto_review"`,
+		"-c", "sandbox_workspace_write.network_access=true",
 	}
 	want = append(want, sessionHookFlags(t)...)
 	if runtime.GOOS == "windows" {
