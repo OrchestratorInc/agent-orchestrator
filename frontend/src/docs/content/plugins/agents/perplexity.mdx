@@ -35,21 +35,26 @@ If PowerShell can’t find `perplexity`, use the executable path printed by the 
 
 If that works, open **Edit environment variables for your account** and add the folder containing `perplexity.exe` to your user `Path`. Confirm `perplexity --version` works in a new PowerShell window.
 
-Once PowerShell finds the command, restart the daemon so it picks up the new `Path`.
+Once PowerShell finds the command, restart the daemon so it picks up the new `Path`. Use the [full path to `ao.exe`](/installation#where-ao-is) for `ao` commands if needed.
 
 - For the default desktop setup, select **Quit Orchestrator Completely** from the system tray and reopen the app.
-- If you started `ao serve` yourself, the daemon keeps running when the app quits. Run `ao stop` and then `ao serve` from the new PowerShell window before reopening the app. Use the [full path to `ao.exe`](/installation#where-ao-is) if needed.
+- If you configured the desktop daemon to stay running (`AO_KEEP_DAEMON`), quit the app completely, run `ao stop` from the new PowerShell window, then reopen the app.
+- If you started `ao serve` yourself, the daemon keeps running when the app quits. Run `ao stop` and then `ao serve` from the new PowerShell window before reopening the app.
 - For a remote host, restart the daemon there with its updated `Path`.
 
 Then select **Check again** in Perplexity’s **Health** tab. See [the Windows discovery issue](https://github.com/OrchestratorInc/agent-orchestrator/issues/12940).
 
 ## Sign in and connect the computer
 
-1. Select **Log in** in **Settings → Agents → Perplexity**, or run `perplexity login` in a terminal and approve the sign-in. This uses your Perplexity account. `PERPLEXITY_API_KEY` only authenticates API calls. See [Perplexity’s sign-in guide](https://www.perplexity.ai/help-center/en/articles/2026121104-sign-in-to-the-perplexity-cli).
-2. Run `perplexity device status` on the session host. Account sign-in and the running device connection have separate statuses. If the device is offline or AO shows **Not connected**, run `perplexity connect` in a terminal on that computer. The connection runs in the background and also lets Computer sessions from your Perplexity account on the web run commands and work with files there. See [Perplexity’s device connection guide](https://www.perplexity.ai/help-center/en/articles/2026121105-connect-a-device-with-the-perplexity-cli).
+Account sign-in and the running device connection have separate statuses. A full login can also connect the computer. While it’s connected, Computer sessions from your Perplexity account, including sessions on the web, can run commands and work with files on that computer as your OS user. See [Perplexity’s device connection guide](https://www.perplexity.ai/help-center/en/articles/2026121105-connect-a-device-with-the-perplexity-cli).
+
+1. Select **Log in** in **Settings → Agents → Perplexity**, or run `perplexity login` in a terminal and approve the sign-in. To sign in to the account separately, run `perplexity login --account-only`. `PERPLEXITY_API_KEY` only authenticates API calls. See [Perplexity’s sign-in guide](https://www.perplexity.ai/help-center/en/articles/2026121104-sign-in-to-the-perplexity-cli).
+2. Run `perplexity device status` on the session host. If the device is offline or AO shows **Not connected**, run `perplexity connect` in a terminal on that computer to start the background connection.
 3. Select **Check again** in Perplexity’s **Health** tab. If setup still fails, run `perplexity doctor` on the session host to check the CLI, sign-ins, device connection, and network. When `ao` is available, `ao agent ls --refresh` checks Orchestrator’s view of the harness. See [Perplexity CLI troubleshooting](https://www.perplexity.ai/help-center/en/articles/2026121110-troubleshooting-the-perplexity-cli).
 
 ## Start your first session
+
+Both interfaces start new sessions in the session worktree on the connected computer. **Perplexity can edit files and run shell commands without asking, including outside the worktree.** This applies in every Orchestrator approval mode. Perplexity’s account and device settings govern its own approval prompts. See [Perplexity’s guidance on folder trust](https://www.perplexity.ai/help-center/en/articles/2026121108-perplexity-cli-privacy-and-incognito-sessions).
 
 Open a project, choose **New task**, and select **Perplexity**. Send a prompt such as “Summarize this repository from its README.” The **Default session interface** under **Settings → General** determines whether the session opens in Chat or Terminal UI. To choose Terminal UI explicitly from the [Orchestrator CLI](/installation#where-ao-is), replace `my-app` with your registered project and run:
 
@@ -57,7 +62,5 @@ Open a project, choose **New task**, and select **Perplexity**. Send a prompt su
 ao spawn --project my-app --name perplexity-first --agent perplexity --mode tui
 ```
 
-- **Terminal UI** opens Perplexity’s interactive Computer interface. Use it when you need to respond to a question or approval in the native CLI.
+- **Terminal UI** opens Perplexity’s interactive Computer interface, where you can respond to questions and approval prompts from Perplexity.
 - **Chat** runs a non-interactive Perplexity CLI command for each turn. It works with Auto-approve or Bypass permissions. With other approval settings, a default preference for Chat falls back to Terminal UI. To request Chat explicitly from the CLI, use `--mode chat --permission auto`. Chat shows questions as text for you to answer in a follow-up and declines requests that require interactive approval.
-
-Both interfaces start new sessions on the connected computer in the session worktree. Perplexity can edit files and run shell commands without asking in both interfaces, even outside that worktree. Your Perplexity account and device settings govern provider approvals. Orchestrator’s approval settings do not add a shell prompt or restrict access to the worktree.
