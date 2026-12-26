@@ -287,7 +287,7 @@ import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivi
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
-import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
+import { ElicitationDock, ElicitationHistory, QueuedAnswersContext, queuedAnswers } from "./ElicitationDock";
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
@@ -5831,6 +5831,7 @@ export function Timeline({
 	// sent, through the agent connecting, until its turn settles.
 	const openingPending = Boolean(openingStartedAt) && !openingTurnSettled(snapshot, controllerStopped);
 	const prevBatchedReports = useRef<BatchedReports>(NO_BATCHED_REPORTS);
+	const queuedAnswerRequests = useMemo(() => queuedAnswers(snapshot.items, snapshot.turns), [snapshot.items, snapshot.turns]);
 	const batchedReports = useMemo(() => {
 		const next = workerUpdates ? placeBatchedReports(snapshot.batchedDeliveries ?? [], snapshot.items) : NO_BATCHED_REPORTS;
 		const prev = prevBatchedReports.current;
@@ -7816,6 +7817,7 @@ export function Timeline({
 								<WorkerUpdateIndexContext.Provider value={workerUpdateIndex}>
 								<EndedSpawnsContext.Provider value={endedSpawns}>
 								<BatchedReportsContext.Provider value={batchedReports}>
+								<QueuedAnswersContext.Provider value={queuedAnswerRequests}>
 								<LatestForkTurnContext.Provider value={latestForkTurnId}>
 								<BotEraGroup look={botEraLook} bot={botEraGroups[index] ?? false} bubbles={bubbleReplies}>
 								{group.folded ? (
@@ -7828,6 +7830,7 @@ export function Timeline({
 								) : renderTurn(group)}
 								</BotEraGroup>
 								</LatestForkTurnContext.Provider>
+								</QueuedAnswersContext.Provider>
 								</BatchedReportsContext.Provider>
 								</EndedSpawnsContext.Provider>
 								</WorkerUpdateIndexContext.Provider>

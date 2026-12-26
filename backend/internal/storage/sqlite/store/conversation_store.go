@@ -3656,6 +3656,15 @@ func (s *Store) CancelQueuedTurns(
 	}); err != nil {
 		return errors.Errorf("cancel queued turns for %s: %w", conversationID, err)
 	}
+	return s.withdrawUnsentInputAnswers(ctx, conversationID, now)
+}
+
+func (s *Store) withdrawUnsentInputAnswers(ctx context.Context, conversationID string, now time.Time) error {
+	if err := s.qw.WithdrawUnsentConversationInputAnswers(ctx, gen.WithdrawUnsentConversationInputAnswersParams{
+		UpdatedAt: now, ConversationID: conversationID,
+	}); err != nil {
+		return errors.Errorf("withdraw unsent answers for %s: %w", conversationID, err)
+	}
 	return nil
 }
 
@@ -3670,6 +3679,11 @@ func (s *Store) DropQueuedTurns(ctx context.Context, conversationID string, cuto
 	})
 	if err != nil {
 		return 0, errors.Errorf("drop queued turns for %s: %w", conversationID, err)
+	}
+	if rows > 0 {
+		if err := s.withdrawUnsentInputAnswers(ctx, conversationID, now); err != nil {
+			return rows, err
+		}
 	}
 	return rows, nil
 }
@@ -3715,7 +3729,7 @@ func (s *Store) CancelQueuedTurnByID(
 	if rows == 0 {
 		return errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
 	}
-	return nil
+	return s.withdrawUnsentInputAnswers(ctx, conversationID, now)
 }
 
 // ErrInvalidQueuedTurnOrder is domain.ErrInvalidQueuedTurnOrder.

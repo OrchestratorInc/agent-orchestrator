@@ -6403,6 +6403,7 @@
 	"bots.question.skipped": "Skipped",
 	"bots.question.sendFailed": "The answer could not be sent.",
 	"bots.question.unanswered": "This question was not answered.",
+	"chat.question.answerQueued": "Answer queued",
 	"bots.repos.loadFailed": "Couldn't load the repositories.",
 	"bots.repos.fixed": "{{name}} is part of the orchestrator's own folder, so it can't be removed.",
 	"bots.repos.add": "Add repo",

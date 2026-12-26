@@ -6542,6 +6542,7 @@
 	"bots.question.skipped": "Ignorada",
 	"bots.question.sendFailed": "Não foi possível enviar a resposta.",
 	"bots.question.unanswered": "Esta pergunta não foi respondida.",
+	"chat.question.answerQueued": "Resposta na fila",
 	"bots.repos.loadFailed": "Não foi possível carregar os repositórios.",
 	"bots.repos.fixed": "{{name}} faz parte da pasta do orquestrador e não pode ser removido.",
 	"bots.repos.add": "Adicionar repositório",
