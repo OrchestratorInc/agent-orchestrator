@@ -4295,6 +4295,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/harness-versions/{agent}/auto-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description A harness whose version AO Cloud manages. */
+                agent: components["parameters"]["CloudHarnessAgent"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Turn auto-update of this harness on or off for the organization's Cloud sessions, running ones included (organization admins). While it is on, a session's sandbox looks for a newer release each time the session goes idle, installs it, and runs it from the next turn. A release the organization chose is not moved. */
+        put: operations["setOrgHarnessAutoUpdate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/coder-config": {
         parameters: {
             query?: never;
@@ -6530,6 +6551,8 @@ export interface components {
             selectedVersion?: string;
             /** @description A release the organization chose that AO's tested release has since caught up with or passed. New sessions run `defaultVersion` instead, never an older CLI than AO tests; absent otherwise. */
             supersededVersion?: string;
+            /** @description Whether a session's sandbox updates the harness itself when the session goes idle. Off until an organization admin turns it on. Absent from a control plane without auto-update. */
+            autoUpdate?: boolean;
             plan: components["schemas"]["CloudHarnessInstallPlan"];
             advisory: components["schemas"]["CloudHarnessUpdateAdvisory"];
             job?: components["schemas"]["CloudHarnessInstallJob"];
@@ -6589,6 +6612,9 @@ export interface components {
             finishedAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        CloudHarnessAutoUpdateInput: {
+            enabled: boolean;
         };
         CloudHarnessInstallInput: {
             /** @enum {string} */
@@ -20888,6 +20914,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CloudHarnessVersion"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setOrgHarnessAutoUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description A harness whose version AO Cloud manages. */
+                agent: components["parameters"]["CloudHarnessAgent"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudHarnessAutoUpdateInput"];
+            };
+        };
+        responses: {
+            /** @description The harness with its new setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudHarnessVersion"];
+                };
+            };
+            /** @description ORG_ADMIN_REQUIRED. Only organization owners and admins change auto-update. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];

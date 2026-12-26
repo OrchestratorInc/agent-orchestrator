@@ -8889,6 +8889,40 @@ paths:
                 $ref: "#/components/schemas/CloudHarnessVersion"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/harness-versions/{agent}/auto-update:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/CloudHarnessAgent"
+    put:
+      operationId: setOrgHarnessAutoUpdate
+      tags: [Providers]
+      description: >-
+        Turn auto-update of this harness on or off for the organization's
+        Cloud sessions, running ones included (organization admins). While it
+        is on, a session's sandbox looks for a newer release each time the
+        session goes idle, installs it, and runs it from the next turn. A
+        release the organization chose is not moved.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CloudHarnessAutoUpdateInput"
+      responses:
+        "200":
+          description: The harness with its new setting.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CloudHarnessVersion"
+        "403":
+          description: ORG_ADMIN_REQUIRED. Only organization owners and admins change auto-update.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/coder-config:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -13583,6 +13617,12 @@ components:
             A release the organization chose that AO's tested release has since
             caught up with or passed. New sessions run `defaultVersion` instead,
             never an older CLI than AO tests; absent otherwise.
+        autoUpdate:
+          type: boolean
+          description: >-
+            Whether a session's sandbox updates the harness itself when the
+            session goes idle. Off until an organization admin turns it on.
+            Absent from a control plane without auto-update.
         plan:
           $ref: "#/components/schemas/CloudHarnessInstallPlan"
         advisory:
@@ -13706,6 +13746,13 @@ components:
         updatedAt:
           type: string
           format: date-time
+    CloudHarnessAutoUpdateInput:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
     CloudHarnessInstallInput:
       type: object
       additionalProperties: false

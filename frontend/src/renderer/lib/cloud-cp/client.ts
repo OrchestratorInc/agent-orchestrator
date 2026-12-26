@@ -504,6 +504,8 @@ export interface CloudCpClient {
 	installOrgHarnessVersion(orgId: string, agent: string, expectedVersion: string, options?: CloudCpRequestOptions): Promise<CloudCpHarnessVersion>;
 	/** Have the org's new sessions run the AO-tested release of a harness again (org admins). */
 	resetOrgHarnessVersion(orgId: string, agent: string, options?: CloudCpRequestOptions): Promise<CloudCpHarnessVersion>;
+	/** Turn a harness's auto-update on or off for the org's sessions (org admins). */
+	setOrgHarnessAutoUpdate(orgId: string, agent: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<CloudCpHarnessVersion>;
 	getInterfaceTransition(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpInterfaceTransitionStatusResponse>;
 	startInterfaceTransition(
 		orgId: string,
@@ -1616,6 +1618,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		resetOrgHarnessVersion: (orgId, agent, o) =>
 			requestJson("DELETE", `/orgs/${seg(orgId)}/harness-versions/${seg(agent)}`, { signal: o?.signal }),
+		setOrgHarnessAutoUpdate: (orgId, agent, enabled, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/harness-versions/${seg(agent)}/auto-update`, { body: { enabled }, signal: o?.signal }),
 		listCoderTemplates: (orgId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sandbox/coder/templates`, { signal: o?.signal }),
 		getCoderTemplateParameters: (orgId, templateId, o) =>

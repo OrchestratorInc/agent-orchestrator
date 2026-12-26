@@ -2201,6 +2201,8 @@ export interface CloudCpHarnessVersion {
 	selectedVersion?: string;
 	/** A release the organization chose that AO's tested release has since caught up with; new sessions run `defaultVersion`. */
 	supersededVersion?: string;
+	/** Sessions update the harness themselves when idle; absent from a control plane without auto-update. */
+	autoUpdate?: boolean;
 	plan: {
 		agentId: string;
 		automatic: boolean;
