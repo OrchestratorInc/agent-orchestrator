@@ -443,6 +443,24 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ dirty: false }));
 	});
 
+	it.each([
+		["an agent with its approval", { workerPermissions: "bypass-permissions" }, { workerAgent: "pi" }, { workerAgent: "pi", workerPermissions: "auto" }],
+		["an intake rule", { intakeLabel: "mine" }, { intakeAssignee: "bob" }, { intakeAssignee: "bob", intakeLabel: "" }],
+	])("takes %s whole when it changed outside right after a save", async (_name, stored, outside, want) => {
+		const base = { ...initialValues, intakeLabel: "" };
+		const save = vi.fn().mockImplementationOnce(async (values: ProjectSettingsDraft) => ({ values: { ...values, ...stored } })).mockResolvedValue({});
+		const onSaveState = vi.fn();
+		const queryClient = new QueryClient();
+		const view = render(refreshedEditor(base, save, onSaveState, queryClient));
+		fireEvent.change(screen.getByLabelText("worker choice"), { target: { value: "goose" } });
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "saved", dirty: false })));
+		view.rerender(refreshedEditor({ ...base, ...outside }, save, onSaveState, queryClient));
+		fireEvent.change(screen.getByLabelText("orchestrator choice"), { target: { value: "goose" } });
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+		await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ orchestratorAgent: "goose", ...want }), expect.any(Object)));
+	});
+
 	type Step = { pick: string } | { read: string } | "saved";
 	it.each<[string, "worker" | "orchestrator", Step[], string]>([
 		["the old choice, picked again after its save", "worker", ["saved", { pick: "codex" }, { read: "pi" }], "codex"],

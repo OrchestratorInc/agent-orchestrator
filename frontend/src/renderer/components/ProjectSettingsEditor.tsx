@@ -104,13 +104,6 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 
 type DraftField = keyof ProjectSettingsDraft;
 
-/** Fields that change together when the project changes outside this page: a role's agent, model, mode and effort are one choice. */
-function refreshGroups(values: ProjectSettingsDraft): DraftField[][] {
-	const choices: DraftField[][] = roles.map((role) => [roleFields[role].agent, roleFields[role].model, roleFields[role].mode, roleFields[role].effort]);
-	const grouped = new Set(choices.flat());
-	return [...choices, ...(Object.keys(values) as DraftField[]).filter((field) => !grouped.has(field)).map((field) => [field])];
-}
-
 function withFields(target: ProjectSettingsDraft, source: ProjectSettingsDraft, fields: DraftField[]): ProjectSettingsDraft {
 	return { ...target, ...Object.fromEntries(fields.map((field) => [field, source[field]])) };
 }
@@ -193,22 +186,19 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		upstream.current = next;
 		upstreamOrchestrator.current = { agent: next.orchestratorAgent, model: next.orchestratorModel };
 		if (previous.orchestratorAgent !== next.orchestratorAgent || previous.orchestratorModel !== next.orchestratorModel) orchestratorRefreshVersion.current += 1;
-		const before = JSON.parse(saved.current) as ProjectSettingsDraft;
-		const changed = refreshGroups(next).filter((fields) => fields.some((field) => previous[field] !== next[field]));
 		// Reading back exactly what this page saved is no outside change, so it cannot cancel putting one back.
-		if (changed.length === 0 || upstreamKey === saved.current) return;
-		saved.current = JSON.stringify(withFields(before, next, changed.flat()));
+		if (upstreamKey === saved.current) return;
+		saved.current = upstreamKey;
 		const previouslyShown = shown.current;
-		const nowShown = withFields(previouslyShown, next, changed.flat());
-		shown.current = nowShown;
-		if (submitted.current) submitted.current = rebased(submitted.current, previouslyShown, nowShown);
+		shown.current = next;
+		if (submitted.current) submitted.current = rebased(submitted.current, previouslyShown, next);
 		const failed = failedKey.current;
-		if (failed) failed.draft = JSON.stringify(rebased(JSON.parse(failed.draft) as ProjectSettingsDraft, previouslyShown, nowShown));
+		if (failed) failed.draft = JSON.stringify(rebased(JSON.parse(failed.draft) as ProjectSettingsDraft, previouslyShown, next));
 		if (failed?.draft === saved.current && failed.validity === undefined && !failed.live) {
 			failedKey.current = undefined;
 			setError(undefined);
 		}
-		setDraft((current) => rebased(current, previouslyShown, nowShown));
+		setDraft((current) => rebased(current, previouslyShown, next));
 	}, [upstreamKey]);
 	const [replacementError, setReplacementError] = useState<string>();
 	const [didSave, setDidSave] = useState(false);
