@@ -1657,3 +1657,57 @@ func TestSteerCarriesAReplyExcerptToTheRunningTurn(t *testing.T) {
 		t.Fatalf("provider saw %d steers, want 1", got)
 	}
 }
+
+// The agent asked during its turn and goes on working: the answer joins that turn
+// rather than waiting behind it.
+func TestAnAnswerToAQuestionAskedMidTurnSteersThatTurn(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	provider.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderItemID: "q1", RequestID: "q1",
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Let me know when you're in"},
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
+	})
+	var outcome error
+	finished := false
+	provider.fakeConversation.mu.Lock()
+	provider.inputErr = &ports.ChatInputAnswerMessage{Text: "done", FinishSend: func(err error) { outcome, finished = err, true }}
+	provider.fakeConversation.mu.Unlock()
+	response := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "done"}}
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err != nil {
+		t.Fatalf("ResolveInput: %v", err)
+	}
+	if !finished || outcome != nil {
+		t.Fatalf("answer delivery reported %v (finished %v)", outcome, finished)
+	}
+	steers := provider.steers()
+	if len(steers) != 1 || steers[0].turnID != "provider-turn-1" || !strings.Contains(steers[0].msg.Text, "done") {
+		t.Fatalf("steers = %+v, want the answer in the running turn", steers)
+	}
+	answer, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), ports.ChatInputAnswerPrefix+"q1")
+	if err != nil || !found {
+		t.Fatalf("answer message found=%v err=%v", found, err)
+	}
+	source, err := h.st.TurnByID(ctx, answer.TurnID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source.State != domain.TurnStateCompleted {
+		t.Fatalf("answer turn state = %q, want it taken into the running turn", source.State)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	markers := steerMarkers(snapshot)
+	if len(markers) != 1 || markers[0].detail.ClientMessageID != ports.ChatInputAnswerPrefix+"q1" {
+		t.Fatalf("steer markers = %+v", markers)
+	}
+	for _, activity := range snapshot.Activities {
+		if activity.RequestID == "q1" && activity.Status != domain.ActivityStatusResolved {
+			t.Fatalf("question still open after its answer was steered: %+v", activity)
+		}
+	}
+}

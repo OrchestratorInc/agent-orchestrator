@@ -1,12 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render as rtlRender, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
 import type { ConversationActivity } from "../../types/conversation";
+import { TooltipProvider } from "../ui/tooltip";
 import { ElicitationDock } from "./ElicitationDock";
 import codexInput from "../../../../../backend/internal/adapters/chatdriver/codexappserver/testdata/user_input.json";
+
+function render(ui: ReactElement) {
+	const result = rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
+	return { ...result, rerender: (next: ReactElement) => result.rerender(<TooltipProvider>{next}</TooltipProvider>) };
+}
 
 function activity(detail: ConversationActivity["detail"]): ConversationActivity {
 	return {
@@ -46,11 +53,10 @@ describe("ElicitationDock", () => {
 			}),
 			requestId: "ao-ask-1",
 		});
-		const view = render(<ElicitationDock activity={card(["Password", "PIN"])} onResolve={onResolve} />, {
-			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
-		});
+		const dock = (labels: string[]) => <QueryClientProvider client={client}><ElicitationDock activity={card(labels)} onResolve={onResolve} /></QueryClientProvider>;
+		const view = render(dock(["Password", "PIN"]));
 		expect(screen.queryByRole("button", { name: /From/ })).not.toBeInTheDocument();
-		view.rerender(<ElicitationDock activity={card(["Password"])} onResolve={onResolve} />);
+		view.rerender(dock(["Password"]));
 		expect(screen.getByLabelText("Password")).toHaveAttribute("type", "password");
 		await user.click(screen.getByRole("button", { name: /From/ }));
 		await user.click(await screen.findByRole("menuitem", { name: "Work" }));

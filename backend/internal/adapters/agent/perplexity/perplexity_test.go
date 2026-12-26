@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -40,6 +41,38 @@ func calls(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestBinarySpecProbesInstallerCurrent(t *testing.T) {
+	winCurrent := []string{"perplexity", "cli", "current", "perplexity.exe"}
+	winHomeBin := []string{".local", "bin", "perplexity.exe"}
+	foundWinCurrent := false
+	foundWinHomeBin := false
+	for _, wp := range binarySpec.WinPaths {
+		if slices.Equal(wp.Parts, winCurrent) && wp.Base == binaryutil.WinLocalAppData {
+			foundWinCurrent = true
+		}
+		if slices.Equal(wp.Parts, winHomeBin) && wp.Base == binaryutil.WinHome {
+			foundWinHomeBin = true
+		}
+	}
+	if !foundWinCurrent || !foundWinHomeBin {
+		t.Fatalf("WinPaths = %v, want installer current under LOCALAPPDATA and .local bin under home", binarySpec.WinPaths)
+	}
+	for _, want := range [][]string{
+		{".local", "bin", "perplexity"},
+		{".local", "share", "perplexity", "cli", "current", "perplexity"},
+	} {
+		found := false
+		for _, parts := range binarySpec.UnixHomePaths {
+			if slices.Equal(parts, want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("UnixHomePaths = %v, missing %v", binarySpec.UnixHomePaths, want)
+		}
+	}
 }
 
 func TestVersionIdentity(t *testing.T) {

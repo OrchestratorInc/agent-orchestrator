@@ -2191,14 +2191,6 @@ describe("steering", () => {
 		expect(onSend).not.toHaveBeenCalled();
 	});
 
-	it("offers an explicit steer action for a running Cloud turn", async () => {
-		const { onSend, onSteer, field } = renderSteerable({ showSteerButton: true });
-		await typeInComposer(field, "change course");
-		await userEvent.click(screen.getByRole("button", { name: "Steer into running turn" }));
-		await waitFor(() => expect(onSteer).toHaveBeenCalledWith("change course"));
-		expect(onSend).not.toHaveBeenCalled();
-	});
-
 	it("steers on Ctrl+Enter, so the chord exists off macOS too", async () => {
 		const { onSend, onSteer, field } = renderSteerable();
 
@@ -2222,7 +2214,7 @@ describe("steering", () => {
 	it("sends straight to the agent in a chat that sends directly, with no queue on offer", async () => {
 		const onSend = vi.fn();
 		const onSteer = vi.fn().mockResolvedValue(undefined);
-		render(<SendsDirectly.Provider value><ChatComposer onSend={onSend} onSteer={onSteer} canSteer willQueue showSteerButton /></SendsDirectly.Provider>);
+		render(<SendsDirectly.Provider value><ChatComposer onSend={onSend} onSteer={onSteer} canSteer willQueue /></SendsDirectly.Provider>);
 		const field = screen.getByLabelText("Message the agent") as HTMLElement;
 		expect(document.body.textContent).not.toMatch(/queue/i);
 
@@ -2266,15 +2258,6 @@ describe("steering", () => {
 
 		await waitFor(() => expect(onSteer).toHaveBeenCalledWith("redirect now"));
 		expect(onSend).not.toHaveBeenCalled();
-	});
-
-	it("flips the explicit Cloud action to Queue when steer is the default", async () => {
-		useUiStore.getState().setChatFollowUpMode("steer");
-		const { onSend, onSteer, field } = renderSteerable({ showSteerButton: true });
-		await typeInComposer(field, "run afterwards");
-		await userEvent.click(screen.getByRole("button", { name: "Queue for next turn" }));
-		await waitFor(() => expect(onSend).toHaveBeenCalledWith("run afterwards"));
-		expect(onSteer).not.toHaveBeenCalled();
 	});
 
 	// The modifier is a request, not a guarantee: a harness that cannot steer must

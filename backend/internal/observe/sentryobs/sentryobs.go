@@ -321,6 +321,7 @@ var safeErrorCodes = map[string]struct{}{
 	"SCM_UNSUPPORTED":                     {},
 	"SECRET_REQUEST_UNAVAILABLE":          {},
 	"SESSION_DELETE_UNSUPPORTED":          {},
+	"SESSION_FOLDERS_FAILED":              {},
 	"SESSION_FORK_FAILED":                 {},
 	"SESSION_IMPORT_RESUME_FAILED":        {},
 	"SSE_UNSUPPORTED":                     {},

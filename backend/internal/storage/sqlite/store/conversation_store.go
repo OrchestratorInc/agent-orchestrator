@@ -1616,6 +1616,9 @@ func (s *Store) appendUserMessage(
 			SenderSessionID:     msg.SenderSessionID,
 			SenderProjectID:     msg.SenderProjectID,
 			SenderDisplayName:   msg.SenderDisplayName,
+			SenderHostID:        msg.SenderHost.HostID,
+			SenderHostSessionID: msg.SenderHost.SessionID,
+			SenderHostProjectID: msg.SenderHost.ProjectID,
 			CreatedAt:           now,
 			UpdatedAt:           now,
 		}); err != nil {
@@ -3088,6 +3091,7 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 		SenderSessionID:     row.SenderSessionID,
 		SenderProjectID:     row.SenderProjectID,
 		SenderDisplayName:   row.SenderDisplayName,
+		SenderHost:          senderHostOf(row.SenderHostID, row.SenderHostSessionID, row.SenderHostProjectID),
 		AuthoredByUser:      row.AuthoredByUser != 0,
 		ProviderSwitchJSON:  row.ProviderSwitchJson,
 	}, nil
@@ -3191,6 +3195,7 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 			Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
 			SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
 			SenderDisplayName: row.SenderDisplayName, ProviderSwitchJSON: row.ProviderSwitchJson,
+			SenderHost: senderHostOf(row.SenderHostID, row.SenderHostSessionID, row.SenderHostProjectID),
 			// The preview reports authorship so a queue check can leave
 			// user-written relays alone. Claiming keeps its own mapping.
 			AuthoredByUser: row.AuthoredByUser != 0,
@@ -3230,6 +3235,7 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 				Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
 				SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
 				SenderDisplayName: row.SenderDisplayName, AuthoredByUser: row.AuthoredByUser != 0,
+				SenderHost: senderHostOf(row.SenderHostID, row.SenderHostSessionID, row.SenderHostProjectID),
 			})
 		}
 		domain.TypedFirst(batch)
@@ -3380,6 +3386,7 @@ func (s *Store) ReserveQueuedTurnForPromotion(
 		Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0,
 		DeliveryContentJSON: row.DeliveryContentJson,
 		SenderDisplayName:   row.SenderDisplayName,
+		SenderHost:          senderHostOf(row.SenderHostID, row.SenderHostSessionID, row.SenderHostProjectID),
 	}, nil
 }
 
@@ -5839,6 +5846,10 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 	return turn
 }
 
+func senderHostOf(hostID, sessionID, projectID string) domain.SenderHost {
+	return domain.SenderHost{HostID: hostID, SessionID: sessionID, ProjectID: projectID}
+}
+
 func messageToDomain(row gen.ConversationMessage) domain.ConversationMessage {
 	msg := domain.ConversationMessage{
 		ID:                  row.ID,
@@ -5858,6 +5869,7 @@ func messageToDomain(row gen.ConversationMessage) domain.ConversationMessage {
 		SenderSessionID:     row.SenderSessionID,
 		SenderProjectID:     row.SenderProjectID,
 		SenderDisplayName:   row.SenderDisplayName,
+		SenderHost:          senderHostOf(row.SenderHostID, row.SenderHostSessionID, row.SenderHostProjectID),
 		CreatedAt:           row.CreatedAt,
 		UpdatedAt:           row.UpdatedAt,
 	}

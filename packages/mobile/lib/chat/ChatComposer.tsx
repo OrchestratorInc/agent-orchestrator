@@ -57,6 +57,7 @@ import { ComposerField } from "../composer-field";
 import { EffortSliderHost } from "../effort-slider-host";
 import { effortGaugeToggles } from "../effort-gauge";
 import { ModelWheelHost } from "../model-wheel";
+import type { WheelAccounts } from "../model-wheel-accounts";
 import { PermissionPickerHost } from "../permission-picker";
 import { PullRequestPickerOverlay } from "../pull-request-picker";
 import type { SessionPullRequests } from "../sessionPullRequests";
@@ -154,6 +155,9 @@ export function ChatComposer(props: ComponentProps<typeof Composer>) {
 	return <KeyboardMotionScope><Composer {...props} /></KeyboardMotionScope>;
 }
 
+// What fits one line of the closed pill after "Switching to": a second line would make the pill jump.
+const SWITCHING_NAME_MAX = 21;
+
 function Composer({
 	quoteRequest,
 	onQuoteHandled,
@@ -181,6 +185,8 @@ function Composer({
 	disabled: disabledProp,
 	lockedPlaceholder,
 	settingsLocked,
+	accounts,
+	switchingAccount,
 	notice,
 	presence,
 	onDraftChange,
@@ -273,6 +279,10 @@ function Composer({
 	 * session): they show, read-only, as the desktop's settingsLocked does.
 	 */
 	settingsLocked?: boolean;
+	/** The running agent's accounts, for the model picker. */
+	accounts?: WheelAccounts;
+	/** The account the chat is switching to, by name: the field says so, and the pill shimmers, until it is done. */
+	switchingAccount?: string;
 	/** Drawn above the field, attached to the composer: a shared session's who-is-writing strip. */
 	notice?: ReactNode;
 	/**
@@ -1134,7 +1144,7 @@ function Composer({
 			) : null}
 		</View>
 	) : null;
-	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
+	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : switchingAccount ? `Switching to ${switchingAccount.slice(0, SWITCHING_NAME_MAX)}…` : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || machineDown || pending || submitting || (draftKey && !draftLoaded));
 	const nothingToSend = (!hasDraft || onlyReplies) && attachments.length === 0;
@@ -1463,7 +1473,7 @@ function Composer({
 				if (prList.open) setPillHeight(latestPillHeight.current);
 			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
-				{(starting || machineReconnecting) && !stopped ? <ComposerStartingShimmer /> : null}
+				{(starting || machineReconnecting || switchingAccount) && !stopped ? <ComposerStartingShimmer /> : null}
 				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
 					{quotes.map((quote) => { const reply = isReplyId(quote.source?.id); const source = sourceOfExcerpt(quote.source); return <View key={quote.id} style={[styles.quote, reply && styles.replyRow]}>
@@ -1574,6 +1584,7 @@ function Composer({
 					agentsLocked={modelWheel.agentsLocked}
 					choose={modelWheel.choose}
 					toggleSetting={modelWheel.toggleSetting}
+					accounts={accounts}
 				/>
 			</>}
 		</Animated.View>
