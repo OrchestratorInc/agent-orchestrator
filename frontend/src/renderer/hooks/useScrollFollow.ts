@@ -45,9 +45,8 @@ type Flight = { from: number; to: number; aimedAt: number; deliberate: boolean }
 export function useScrollFollow(
 	getNode: () => HTMLElement | null,
 	/**
-	 * Follow growth of any size with an instant write. A chat of bubbles keeps the
-	 * newest one where it is while text streams in above it (a reply written over a
-	 * message sent mid-way); a glide there would let the text push it down first.
+	 * Every move is an instant write, a send and Jump to latest included. A chat of
+	 * bubbles has no motion: each message lands in place and the view stays on it.
 	 */
 	instantGrowth = false,
 ) {
@@ -179,13 +178,13 @@ export function useScrollFollow(
 		if (!node) return;
 		// A deliberate jump (send, Jump to latest) overrides any pending wheel hold.
 		holdUntil.current = 0;
-		if (instant()) {
+		if (instant() || instantGrowth) {
 			flight.current = null;
 			write(node, node.scrollHeight);
 			return;
 		}
 		smoothTo(node, endOf(node), true);
-	}, [getNode]);
+	}, [getNode, instantGrowth]);
 
 	/**
 	 * Re-issue the smooth scroll in flight at the current end. Call after an instant

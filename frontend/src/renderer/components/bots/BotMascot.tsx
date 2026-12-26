@@ -18,7 +18,7 @@ import {
 	stepSprings,
 } from "../../lib/bot-figure";
 import { type BotCharacter, botColorVar, parseBotLook } from "../../lib/bot-palette";
-import { useMascotPose } from "./useMascotPose";
+import { type MascotAnimation, useMascotPose } from "./useMascotPose";
 import { cn } from "../../lib/utils";
 
 export type BotMascotSize = "xs" | "sm" | "md" | "lg" | "xl";
@@ -41,7 +41,9 @@ export interface BotMascotProps {
 	size?: BotMascotSize;
 	sidebar?: boolean;
 	working?: boolean;
-	blinking?: boolean;
+	animation?: MascotAnimation;
+	/** Holds this pose instead of the face's own idle, pointer and working moves. */
+	pose?: Pose;
 	className?: string;
 	/** An accessible name. Without one the mascot is decorative. */
 	label?: string;
@@ -280,7 +282,8 @@ export function BotMascot({
 	baton = true,
 	sidebar = false,
 	working = false,
-	blinking = false,
+	animation,
+	pose: held,
 	size = "md",
 	className,
 	label,
@@ -294,7 +297,8 @@ export function BotMascot({
 		[base],
 	);
 	const top = `color-mix(in oklch, ${base} 84%, white)`;
-	const { ref, pose } = useMascotPose(sidebar, size !== "xs" && size !== "sm", working, blinking);
+	const { ref, pose: own } = useMascotPose(sidebar, !held && size !== "xs" && size !== "sm", working, animation);
+	const pose = held ?? own;
 	const motion = useRef<Motion | null>(null);
 	if (motion.current?.figure !== figure) motion.current = createMotion(figure, pose);
 	// Drawn once where the face starts. From then on frames are painted straight

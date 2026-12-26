@@ -25,8 +25,14 @@ export function artifactRecordKey(baseUrl: string, sessionId: string, artifactId
 	return JSON.stringify([baseUrl, sessionId, "", artifactId]);
 }
 
+/** An HTML page's own SHA-256 when it was published, and that of the copy uploaded: rewritten when it loads libraries copied with it. */
+export interface PublishedPage {
+	pageSha256: string;
+	uploadedSha256: string;
+}
+
 /** One file's record: the link it was published to, and what it held then. */
-interface ShareLinkRecord {
+interface ShareLinkRecord extends Partial<PublishedPage> {
 	shareId: string;
 	/** The file's fingerprint when it was published; see shareFileFingerprint (a cloud file's SHA-256). */
 	fingerprint?: string;
@@ -54,9 +60,11 @@ export interface ShareLinkRecordStore {
 	list(): Promise<ShareLinkRecordEntry[]>;
 	/** The fingerprint the file had when it was last published, if recorded. */
 	publishedFingerprint(key: string): Promise<string | undefined>;
-	/** The files a published page used and their fingerprints then; see ShareLinkRecord.pageFiles. */
-	publishedPageFiles(key: string): Promise<Record<string, string> | undefined>;
-	set(key: string, shareId: string, fingerprint?: string, url?: string, access?: CloudShareAccess, pageFiles?: Record<string, string>): Promise<void>;
+	/** The files a published page used and their fingerprints then; see ShareLinkRecord.pageFiles. Null when the records cannot be read. */
+	publishedPageFiles(key: string): Promise<Record<string, string> | null | undefined>;
+	/** A published page's two SHA-256s; undefined for another file, or a record from before they were kept. */
+	publishedPage(key: string): Promise<PublishedPage | undefined>;
+	set(key: string, shareId: string, fingerprint?: string, url?: string, access?: CloudShareAccess, pageFiles?: Record<string, string>, page?: PublishedPage): Promise<void>;
 	/** Records who a link opens for now, on every record of it. */
 	setAccess(shareId: string, access: CloudShareAccess): Promise<void>;
 	/** Moves the record at `from` to `to`, unless `to` already has one. */
@@ -88,10 +96,14 @@ interface DaemonShareLinks {
 export class DaemonShareLinkRecords implements ShareLinkRecordStore {
 	constructor(private readonly request: DaemonRequest) {}
 
+	private async read(): Promise<DaemonShareLinks> {
+		const body = (await this.request("GET", "/api/v1/share-links")) as Partial<DaemonShareLinks> | undefined;
+		return { records: body?.records ?? {}, generation: body?.generation ?? 0 };
+	}
+
 	private async load(): Promise<DaemonShareLinks> {
 		try {
-			const body = (await this.request("GET", "/api/v1/share-links")) as Partial<DaemonShareLinks> | undefined;
-			return { records: body?.records ?? {}, generation: body?.generation ?? 0 };
+			return await this.read();
 		} catch {
 			return { records: {}, generation: 0 };
 		}
@@ -125,17 +137,27 @@ export class DaemonShareLinkRecords implements ShareLinkRecordStore {
 		return (await this.load()).records[key]?.fingerprint;
 	}
 
-	async publishedPageFiles(key: string): Promise<Record<string, string> | undefined> {
-		return (await this.load()).records[key]?.pageFiles;
+	async publishedPageFiles(key: string): Promise<Record<string, string> | null | undefined> {
+		try {
+			return (await this.read()).records[key]?.pageFiles;
+		} catch {
+			return null;
+		}
 	}
 
-	async set(key: string, shareId: string, fingerprint?: string, url?: string, access?: CloudShareAccess, pageFiles?: Record<string, string>): Promise<void> {
+	async publishedPage(key: string): Promise<PublishedPage | undefined> {
+		const { pageSha256, uploadedSha256 } = (await this.load()).records[key] ?? {};
+		return pageSha256 && uploadedSha256 ? { pageSha256, uploadedSha256 } : undefined;
+	}
+
+	async set(key: string, shareId: string, fingerprint?: string, url?: string, access?: CloudShareAccess, pageFiles?: Record<string, string>, page?: PublishedPage): Promise<void> {
 		const record = {
 			shareId,
 			...(fingerprint ? { fingerprint } : {}),
 			...(url ? { url } : {}),
 			...(access ? { access } : {}),
 			...(pageFiles && Object.keys(pageFiles).length > 0 ? { pageFiles } : {}),
+			...page,
 		};
 		await this.write("PUT", "/api/v1/share-links", { key, record });
 	}

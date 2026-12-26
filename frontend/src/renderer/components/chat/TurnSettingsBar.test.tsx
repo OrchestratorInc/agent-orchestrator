@@ -564,7 +564,7 @@ describe("ACP session config options", () => {
 		},
 	);
 
-	it("shows Copilot's Agent and Plan as Plan Mode and keeps AO's approval control", async () => {
+	it("toggles Copilot between Agent and Plan and keeps AO's approval control", async () => {
 		// The daemon removes Autopilot and allow_all from Copilot's catalog.
 		const uri = "https://agentclientprotocol.com/protocol/session-modes#";
 		const copilotModes: ChatConfigOption = {
@@ -574,10 +574,21 @@ describe("ACP session config options", () => {
 		expect(hasProviderPermissionMode([copilotModes])).toBe(false);
 		const user = userEvent.setup();
 		const onChange = vi.fn();
-		render(<TurnSettingsBar models={[]} settings={{}} onChangeConfigOption={onChange} configOptions={[copilotModes]} />);
+		const view = (currentValue: string) => (
+			<TurnSettingsBar models={[]} settings={{}} onChangeConfigOption={onChange}
+				configOptions={[{ ...copilotModes, currentValue }]} />
+		);
+		const { rerender } = render(view(`${uri}agent`));
 		await user.click(screen.getByRole("button", { name: "Model mode for the next turn" }));
+		expect(screen.getByRole("switch", { name: "Plan Mode" })).not.toBeChecked();
 		await user.click(screen.getByRole("switch", { name: "Plan Mode" }));
 		expect(onChange).toHaveBeenLastCalledWith("mode", { value: `${uri}plan` });
+		rerender(view(`${uri}plan`));
+		expect(screen.getByRole("switch", { name: "Plan Mode" })).toBeChecked();
+		await user.click(screen.getByRole("switch", { name: "Plan Mode" }));
+		expect(onChange).toHaveBeenLastCalledWith("mode", { value: `${uri}agent` });
+		rerender(view(`${uri}agent`));
+		expect(screen.getByRole("switch", { name: "Plan Mode" })).not.toBeChecked();
 	});
 
 	it("toggles a menu row from the keyboard with Enter and keeps the menu open", async () => {
@@ -1841,6 +1852,38 @@ describe("Cursor's live Agent/Plan/Ask mode catalog", () => {
 		expect(screen.queryByRole("button", { name: "Mode" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("switch", { name: "Plan Mode" })).not.toBeInTheDocument();
 	});
+
+	it("does not render a duplicate Plan pill in unified mode when the standalone picker is on Plan", () => {
+		const agentSwitch = { projectId: "p", onPendingChange: vi.fn() };
+		const { rerender } = render(
+			<TurnSettingsBar
+				harness="cursor"
+				models={[]}
+				settings={{}}
+				configOptions={[CURSOR_MODELS, { ...CURSOR_MODES, currentValue: "plan" }]}
+				onChange={vi.fn()}
+				onChangeConfigOption={vi.fn()}
+				agentSwitch={agentSwitch}
+			/>,
+		);
+
+		expect(screen.getByRole("button", { name: "Model mode for the next turn" })).toHaveTextContent("Plan");
+		expect(screen.queryByRole("button", { name: "Plan mode is on. Turn it off" })).not.toBeInTheDocument();
+
+		rerender(
+			<TurnSettingsBar
+				harness="cursor"
+				models={[]}
+				settings={{ planMode: true }}
+				configOptions={[CURSOR_MODELS, { ...CURSOR_MODES, currentValue: "agent" }]}
+				onChange={vi.fn()}
+				onChangeConfigOption={vi.fn()}
+				agentSwitch={agentSwitch}
+			/>,
+		);
+
+		expect(screen.getByRole("button", { name: "Plan mode is on. Turn it off" })).toBeInTheDocument();
+	});
 });
 
 describe("OpenCode's live permission tiers", () => {
@@ -2246,6 +2289,19 @@ describe("permissions for the agent picked for the next message", () => {
 			/>,
 		);
 		expect(screen.getByRole("button", { name: "Approval policy for Claude Code" })).toHaveTextContent("Bypass permissions");
+	});
+
+	it("previews Codex with approval prompts when the source uses manual approval", () => {
+		render(
+			<TurnSettingsBar
+				harness="claude-code"
+				models={[]}
+				settings={{ approvalMode: "default" }}
+				onChange={vi.fn()}
+				agentSwitch={{ projectId: "p", pending: { harness: "codex" }, onPendingChange: vi.fn() }}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Approval policy for Codex" })).toHaveTextContent("Ask for approval");
 	});
 
 	it("leaves the control as it is when the pending agent runs in the chat's mode", () => {

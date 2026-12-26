@@ -70,6 +70,10 @@ type serverRequestHandler func(context.Context, serverRequest) (any, error)
 // ErrConnClosed reports use of a connection whose process has exited.
 var ErrConnClosed = errors.New("app-server connection closed")
 
+type unwrittenFrameError struct{ error }
+
+func (e *unwrittenFrameError) Unwrap() error { return e.error }
+
 // conn is one live stdio connection to an app-server process.
 //
 // It is transport only: framing, request/response correlation, and fan-out. It
@@ -97,6 +101,9 @@ type conn struct {
 	// correlation or silently drop a lifecycle frame.
 	notificationInput chan notification
 	notifications     chan notification
+	stopRelay         chan struct{}
+	stopRelayOnce     sync.Once
+	relayDone         chan struct{}
 
 	onServerRequest serverRequestHandler
 
@@ -125,6 +132,8 @@ func newConnAt(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequ
 		fileChanges:       map[string][]string{},
 		notificationInput: make(chan notification),
 		notifications:     make(chan notification),
+		stopRelay:         make(chan struct{}),
+		relayDone:         make(chan struct{}),
 		onServerRequest:   onReq,
 		done:              make(chan struct{}),
 	}
@@ -139,11 +148,17 @@ func newConnAt(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequ
 // bytes; this queue preserves that replay's order while the conversation pump
 // catches up.
 func (c *conn) relayNotifications() {
+	defer close(c.relayDone)
 	defer close(c.notifications)
 	var queued []notification
 	queuedBytes := 0
 	input := c.notificationInput
 	for input != nil || len(queued) > 0 {
+		select {
+		case <-c.stopRelay:
+			return
+		default:
+		}
 		receive := input
 		if queuedBytes >= maxNotificationQueuedBytes {
 			receive = nil
@@ -155,6 +170,8 @@ func (c *conn) relayNotifications() {
 			next = queued[0]
 		}
 		select {
+		case <-c.stopRelay:
+			return
 		case n, ok := <-receive:
 			if !ok {
 				input = nil
@@ -171,6 +188,13 @@ func (c *conn) relayNotifications() {
 			}
 		}
 	}
+}
+
+func (c *conn) discardNotifications() {
+	c.stopRelayOnce.Do(func() {
+		close(c.stopRelay)
+	})
+	<-c.relayDone
 }
 
 func notificationBytes(n notification) int {
@@ -237,7 +261,14 @@ func (c *conn) readLoop(r io.Reader) {
 			c.deliver(f)
 		case f.Method != "":
 			c.recordFileChange(f.Method, f.Params)
-			c.notificationInput <- notification{Method: f.Method, Params: f.Params}
+			select {
+			case <-c.stopRelay:
+			default:
+				select {
+				case c.notificationInput <- notification{Method: f.Method, Params: f.Params}:
+				case <-c.stopRelay:
+				}
+			}
 		}
 	}
 }
@@ -394,13 +425,20 @@ func (c *conn) answer(req serverRequest) {
 func (c *conn) write(v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return errors.Errorf("encode frame: %w", err)
+		return &unwrittenFrameError{errors.Errorf("encode frame: %w", err)}
 	}
 	b = append(b, '\n')
 
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if _, err := c.w.Write(b); err != nil {
+	n, err := c.w.Write(b)
+	if n < len(b) {
+		if err == nil {
+			err = io.ErrShortWrite
+		}
+		return &unwrittenFrameError{errors.Errorf("write frame: %w", err)}
+	}
+	if err != nil {
 		return errors.Errorf("write frame: %w", err)
 	}
 	return nil
@@ -415,7 +453,7 @@ func (c *conn) request(ctx context.Context, method string, params, out any) erro
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return errors.Errorf("%s: %w", method, ErrConnClosed)
+		return &unwrittenFrameError{errors.Errorf("%s: %w", method, ErrConnClosed)}
 	}
 	c.pending[id] = ch
 	c.mu.Unlock()

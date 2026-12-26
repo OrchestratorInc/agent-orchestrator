@@ -8,7 +8,7 @@ import { useAgentManagementMenu } from "../hooks/useAgentManagementMenu";
 import { useOfferedModels } from "../hooks/useOfferedModels";
 import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../lib/agent-model-choices";
 import { agentLabel } from "../lib/agent-options";
-import { buildRankedAgentOptions, isLaunchableAgent, isReadyAgent, unknownAgentReadiness, type AgentInfo } from "../lib/agent-select-options";
+import { buildRankedAgentOptions, isLaunchableAgent, isReadyAgent, listedAgentId, unknownAgentReadiness, type AgentInfo } from "../lib/agent-select-options";
 import { KNOWN_REVIEWER_HARNESS_IDS } from "../lib/reviewer-harnesses";
 import { collapseModelVariants, findModelVariant, pickModelVariant } from "../lib/model-variants";
 import { cn } from "../lib/utils";
@@ -38,8 +38,8 @@ export type ReviewerModelConfig = { model?: string; mode?: string; effort?: stri
  */
 export function ReviewerPicker({
 	agents,
-	defaultHarness,
-	value,
+	defaultHarness: savedDefaultHarness,
+	value: savedValue,
 	model,
 	mode,
 	effort,
@@ -85,6 +85,8 @@ export function ReviewerPicker({
 	onConfigChange: (config: ReviewerModelConfig) => void;
 }) {
 	const { t } = useTranslation();
+	const value = listedAgentId(savedValue, agents);
+	const defaultHarness = listedAgentId(savedDefaultHarness, agents);
 	const [open, setOpen] = useState(false);
 	const harness = value || defaultHarness;
 
@@ -96,6 +98,7 @@ export function ReviewerPicker({
 		priorityRank: REVIEWER_AGENT_PRIORITY_RANK,
 		fallbackAgents,
 	});
+	const harnessLabel = agentLabel(harness);
 	const selectable = isSelectable ?? (hostId ? isLaunchableAgent : isReadyAgent);
 	// A caller's own rule also applies to the default agent (a Cloud owner may not be signed in to it).
 	const defaultAgent = ranked.find((agent) => agent.id === defaultHarness);
@@ -230,7 +233,7 @@ export function ReviewerPicker({
 
 	// aria-label replaces the pill's text, so it names what the pill shows.
 	const accessibleName = [
-		`${ariaLabel}: ${agentLabel(harness)}`,
+		`${ariaLabel}: ${harnessLabel}`,
 		runsWithLabel,
 		shownEffort ? effortLabel : "",
 		needsSetup ? t("agentSelector.needsSetup") : "",
@@ -248,8 +251,8 @@ export function ReviewerPicker({
 			>
 				<ProviderMark provider={harness} className="size-icon-sm" />
 				{/* The agent's name is read out and searchable; the mark shows it. */}
-				<span className="sr-only">{agentLabel(harness)}</span>
-				<span className="min-w-0 max-w-[28ch] truncate">{runsWithLabel || agentLabel(harness)}</span>
+				<span className="sr-only">{harnessLabel}</span>
+				<span className="min-w-0 max-w-[28ch] truncate">{runsWithLabel || harnessLabel}</span>
 				{shownEffort ? <span className="shrink-0 text-muted-foreground">{effortLabel}</span> : null}
 				{needsSetup ? <span className="shrink-0 text-muted-foreground">{t("agentSelector.needsSetup")}</span> : null}
 			</OptionMenuTrigger>
@@ -258,7 +261,7 @@ export function ReviewerPicker({
 					{(matches, searchActiveID, optionID, query) => query ? matches.map((row) => modelRow(row, optionID?.(row.id), row.id === searchActiveID)) : (
 						<>
 							<OptionMenuSub closeOnSelect>
-								<OptionMenuSubTrigger label={t("agentSwitch.agent")} value={agentLabel(harness)} />
+								<OptionMenuSubTrigger label={t("agentSwitch.agent")} value={harnessLabel} />
 								<OptionMenuSubContent scrollable className={CHAT_PICKER_SUB_CLASS}>
 									<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
 										{/* The project default comes first: picking it follows the project. */}

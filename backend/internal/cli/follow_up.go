@@ -25,6 +25,7 @@ type followUpAPIRequest struct {
 	Unless         string `json:"unless,omitempty"`
 	MaxAttempts    int    `json:"maxAttempts,omitempty"`
 	RelatedRef     string `json:"relatedRef,omitempty"`
+	PR             string `json:"pr,omitempty"`
 }
 
 type followUpAPIResponse struct {
@@ -42,6 +43,7 @@ type followUpAPIResponse struct {
 	Event           string     `json:"event,omitempty"`
 	FireMode        string     `json:"fireMode,omitempty"`
 	RelatedRef      string     `json:"relatedRef,omitempty"`
+	Outcome         string     `json:"outcome,omitempty"`
 	Attempts        int        `json:"attempts,omitempty"`
 	MaxAttempts     int        `json:"maxAttempts,omitempty"`
 }
@@ -94,19 +96,33 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 	ctx.bindJSON(in, &inJSON)
 
 	var watchJSON, watchUser bool
-	var watchState, watchAbout string
+	var watchState, watchAbout, watchPR string
 	var watchTimeout time.Duration
 	watch := &cobra.Command{
-		Use:   "watch <worker> <instruction or condition>  |  watch --user --state <event> <instruction>",
-		Short: "Wake when a worker reports done or blocked, or confirms a condition",
+		Use:   "watch <worker> <instruction or condition>  |  watch --user --state <event> <instruction>  |  watch --pr <owner/repo#N> --state <event> <instruction>",
+		Short: "Wake when a worker reports, the user does something, or a pull request changes",
 		Long: "With --state done or blocked the text is your instruction, and any such report from the worker fires the watch.\n" +
 			"With --state checkpoint or any the text is a condition. The worker is asked to confirm it with ao report --follow-up,\n" +
-			"and only that report fires the watch. If it has not fired by --timeout (default 2h), you are woken anyway.",
+			"and only that report fires the watch. If it has not fired by --timeout (default 2h), you are woken anyway.\n\n" +
+			"With --pr, Orchestrator looks at a GitHub pull request about every 5 minutes, and --state is one of:\n" +
+			"  addressed         every review comment of the user is replied to, resolved or outdated, or their review is requested again\n" +
+			"  review_requested  the user's review is requested\n" +
+			"  new_commits       new commits were pushed\n" +
+			"  ci_finished       the checks of the latest commit finished\n" +
+			"  closed            it was merged or closed; this ends every other watch on it without a wake",
 		Example: `  ao follow-up watch ao-12 --state done "Review the PR and merge if green"
   ao follow-up watch ao-12 --state checkpoint --timeout 3h "CI passes on your PR"
-  ao follow-up watch --user --state user_returned "Give the user the release summary"`,
+  ao follow-up watch --user --state user_returned "Give the user the release summary"
+  ao follow-up watch --pr acme/web#42 --state addressed "Review it again: check that each comment was fixed"`,
 		Args: usageArgs(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if pr := strings.TrimSpace(watchPR); pr != "" {
+				if !domain.ValidPRWatchEvent(domain.FollowUpEvent(watchState)) || watchUser || watchAbout != "" || watchTimeout != 0 {
+					return usageError{errors.New("usage: with --pr, only set --state to addressed, review_requested, new_commits, ci_finished or closed")}
+				}
+				req := followUpAPIRequest{PR: pr, State: watchState, Instruction: strings.Join(args, " ")}
+				return ctx.followUpCreate(cmd.Context(), cmd.OutOrStdout(), req, watchJSON)
+			}
 			if watchUser {
 				if !domain.ValidFollowUpEvent(domain.FollowUpEvent(watchState)) || watchTimeout != 0 {
 					return usageError{errors.New("usage: with --user, --state must be user_replied, question_answered or user_returned, and there is no --timeout")}
@@ -132,6 +148,7 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 	}
 	watch.Flags().StringVar(&watchState, "state", "", "Report state to wait for: checkpoint, blocked, needs_input, stuck, done, silent (stopped mid-task without reporting) or any")
 	watch.Flags().BoolVar(&watchUser, "user", false, "Watch for the user instead of a worker; --state is then user_replied, question_answered or user_returned")
+	watch.Flags().StringVar(&watchPR, "pr", "", "Watch a GitHub pull request, as owner/repo#12 or its link; --state is then addressed, review_requested, new_commits, ci_finished or closed")
 	watch.Flags().StringVar(&watchAbout, "about", "", "With --user: the notification, question or digest item this follows up on")
 	watch.Flags().DurationVar(&watchTimeout, "timeout", 0, "Wake anyway if the watch has not fired by then, such as 90m or 3h (default 2h for checkpoint and any)")
 	ctx.bindJSON(watch, &watchJSON)
@@ -235,6 +252,13 @@ func (c *commandContext) followUpCancel(ctx context.Context, out io.Writer, id s
 func followUpLine(f followUpAPIResponse) string {
 	if f.TargetKind == string(domain.FollowUpTargetUser) {
 		return fmt.Sprintf("%s  %s  %s  %s", f.ID, f.Status, userFollowUpWhen(f), f.Instruction)
+	}
+	if f.TargetKind == string(domain.FollowUpTargetPR) {
+		line := fmt.Sprintf("%s  %s  when %s is %s  %s", f.ID, f.Status, f.RelatedRef, f.Event, f.Instruction)
+		if f.Outcome != "" {
+			line += "  (" + f.Outcome + ")"
+		}
+		return line
 	}
 	when := "when " + f.TargetSessionID + " reports " + f.State
 	if f.Kind == string(domain.FollowUpEventWatch) && (f.State == string(domain.ReportCheckpoint) || f.State == domain.FollowUpMatchAny) {

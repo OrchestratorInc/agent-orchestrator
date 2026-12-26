@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Loader2, Lock, Plus, Search } from "@/components/app-icons";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../lib/utils";
 import { LiveStatus } from "./LiveStatus";
@@ -14,6 +14,32 @@ export interface SearchablePickerOption {
 	label: string;
 	description?: string;
 	private?: boolean;
+}
+
+// The popover is portaled to <body>, i.e. a sibling of any modal Dialog this
+// picker lives inside — not a DOM descendant of it. Radix Dialog locks
+// scrolling via react-remove-scroll, whose document-level (passive:false)
+// wheel listener calls preventDefault() on every wheel whose target is not
+// inside the dialog's allow-listed node, so the browser never scrolls this
+// portaled list. We drive the scroll ourselves instead: apply the wheel
+// delta to scrollTop directly (immune to preventDefault) and cancel the
+// native scroll so nothing double-scrolls when no lock is active. A native
+// non-passive listener is required because React registers `wheel` passively,
+// which makes preventDefault() from a React onWheel handler a no-op. Guarded
+// on real overflow so short (non-scrolling) lists behave normally. Attached
+// via a ref callback so it binds the moment Radix commits the portaled list,
+// regardless of when that mount lands relative to this component's effects.
+export function portaledListScroll(list: HTMLDivElement | null) {
+	if (!list) return;
+	const onWheel = (event: WheelEvent) => {
+		if (list.scrollHeight <= list.clientHeight) return;
+		const delta =
+			event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * list.clientHeight : event.deltaY;
+		list.scrollTop += delta;
+		event.preventDefault();
+	};
+	list.addEventListener("wheel", onWheel, { passive: false });
+	return () => list.removeEventListener("wheel", onWheel);
 }
 
 export function SearchablePicker({
@@ -62,32 +88,6 @@ export function SearchablePicker({
 		`${option.label} ${option.description ?? ""}`.toLowerCase().includes(search.trim().toLowerCase()),
 	);
 
-	// The popover is portaled to <body>, i.e. a sibling of any modal Dialog this
-	// picker lives inside — not a DOM descendant of it. Radix Dialog locks
-	// scrolling via react-remove-scroll, whose document-level (passive:false)
-	// wheel listener calls preventDefault() on every wheel whose target is not
-	// inside the dialog's allow-listed node, so the browser never scrolls this
-	// portaled list. We drive the scroll ourselves instead: apply the wheel
-	// delta to scrollTop directly (immune to preventDefault) and cancel the
-	// native scroll so nothing double-scrolls when no lock is active. A native
-	// non-passive listener is required because React registers `wheel` passively,
-	// which makes preventDefault() from a React onWheel handler a no-op. Guarded
-	// on real overflow so short (non-scrolling) lists behave normally. Attached
-	// via a ref callback so it binds the moment Radix commits the portaled list,
-	// regardless of when that mount lands relative to this component's effects.
-	const listRef = useCallback((list: HTMLDivElement | null) => {
-		if (!list) return;
-		const onWheel = (event: WheelEvent) => {
-			if (list.scrollHeight <= list.clientHeight) return;
-			const delta =
-				event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * list.clientHeight : event.deltaY;
-			list.scrollTop += delta;
-			event.preventDefault();
-		};
-		list.addEventListener("wheel", onWheel, { passive: false });
-		return () => list.removeEventListener("wheel", onWheel);
-	}, []);
-
 	return (
 		<Popover
 			open={open}
@@ -133,7 +133,7 @@ export function SearchablePicker({
 					</div>
 				) : null}
 				<div
-					ref={listRef}
+					ref={portaledListScroll}
 					id={`${ariaLabel.replace(/\W+/g, "-").toLowerCase()}-options`}
 					role="listbox"
 					aria-label={ariaLabel}

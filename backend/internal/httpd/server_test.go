@@ -11,10 +11,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
@@ -406,6 +408,91 @@ func TestServerAlsoServesIPv6Loopback(t *testing.T) {
 		t.Fatalf("[::1]:%d still held after shutdown: %v", srv.boundPort(), err)
 	} else {
 		_ = ln.Close()
+	}
+}
+
+func TestServerRejectsForeignHostOnLoopbackOnly(t *testing.T) {
+	cfg := config.Config{Host: "127.0.0.1", Port: 0, ShutdownTimeout: 5 * time.Second, RunFilePath: filepath.Join(t.TempDir(), "running.json")}
+	srv, err := NewWithDeps(cfg, discardLogger(), nil, APIDeps{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	runErr := make(chan error, 1)
+	go func() { runErr <- srv.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-runErr; err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	})
+	port := strconv.Itoa(srv.boundPort())
+	bases := []string{"http://127.0.0.1:" + port}
+	if srv.IPv6LoopbackAddr() != nil {
+		bases = append(bases, "http://[::1]:"+port)
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	get := func(url, host string, headers map[string]string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, url, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		for name, value := range headers {
+			req.Header.Set(name, value)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s with Host %q: %v", url, host, err)
+		}
+		defer resp.Body.Close()
+		var body struct {
+			Code string `json:"code"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&body)
+		return resp.StatusCode, body.Code
+	}
+
+	for _, base := range bases {
+		waitForHealth(t, base)
+		for _, host := range []string{
+			"127.0.0.1:" + port, "127.0.0.1", "[::1]:" + port, "[::1]", "localhost:" + port, "LOCALHOST", "localhost.:" + port,
+			"ao-events.localhost:" + port, "ao-media.localhost:" + port,
+		} {
+			if status, code := get(base+"/healthz", host, nil); status != http.StatusOK {
+				t.Errorf("%s with Host %q = %d %s, want 200", base, host, status, code)
+			}
+		}
+		for _, host := range []string{
+			"rebound.example:" + port, "rebound.example", "localhost.rebound.example:" + port, "reboundlocalhost:" + port,
+			"127.0.0.1.rebound.example:" + port, "192.168.1.20:" + port, "0.0.0.0:" + port,
+		} {
+			for _, headers := range []map[string]string{nil, {"Sec-Fetch-Site": "same-origin"}, {"Origin": "http://" + host}} {
+				for _, path := range []string{"/healthz", "/api/v1/sessions/ao-1/preview/files/index.html", "/mux"} {
+					if status, code := get(base+path, host, headers); status != http.StatusForbidden || code != "HOST_FORBIDDEN" {
+						t.Errorf("%s%s with Host %q and headers %v = %d %s, want 403 HOST_FORBIDDEN", base, path, host, headers, status, code)
+					}
+				}
+			}
+		}
+	}
+
+	lan := NewMobileLAN(srv.Handler(), "test-host", 0, discardLogger(), nil)
+	lan.SetPasswordHash(mobilebridge.HashPassword("test-password"))
+	lanPort, err := lan.StartLoopback(0)
+	if err != nil {
+		t.Fatalf("start LAN listener: %v", err)
+	}
+	t.Cleanup(func() { _ = lan.Stop(context.Background()) })
+	lanURL := fmt.Sprintf("http://127.0.0.1:%d/healthz", lanPort)
+	for _, host := range []string{"192.168.1.20:3011", "machine.tailnet.ts.net", "h-1.useao.dev"} {
+		if status, code := get(lanURL, host, map[string]string{"Authorization": "Bearer test-password"}); status != http.StatusOK {
+			t.Errorf("LAN listener with Host %q = %d %s, want 200", host, status, code)
+		}
+		if status, _ := get(lanURL, host, nil); status != http.StatusUnauthorized {
+			t.Errorf("LAN listener with Host %q and no password = %d, want 401", host, status)
+		}
 	}
 }
 

@@ -55,13 +55,14 @@ export function isModeOption(option: ConfigOption): boolean {
 	return option.category === "mode" || option.id === "mode";
 }
 
-/**
- * The approval mode an agent's own mode means in AO's shared vocabulary.
- * Codex's default already grants full access, so another agent must not read
- * it as its own ask-before-everything baseline.
- */
-export function portableApprovalMode<M extends string>(harness: string | undefined, mode: M): M | "bypass-permissions" {
-	return harness === "codex" && mode === "default" ? "bypass-permissions" : mode;
+export function switchApprovalMode<M extends string>(source: string | undefined, target: string, mode: M, restored?: M): M | "accept-edits" | "bypass-permissions" {
+	const portable = restored ?? (source === "codex" && source !== target && mode === "default" ? "bypass-permissions" : mode);
+	const manual = portable === "default" && (restored !== undefined || (source !== undefined && source !== target));
+	return target === "codex" && manual ? "accept-edits" : portable;
+}
+
+export function isChatSwitchEvent(event: unknown): boolean {
+	return event === "provider_switch" || event === "context_reset";
 }
 
 export function isFastOption(option: ConfigOption): boolean {
@@ -277,7 +278,8 @@ export function executionModeLabel(option: ConfigOption): string {
 }
 
 export function isPlanMode(option: ConfigOption | undefined): boolean {
-	return Boolean(option?.currentValue && isPlanChoice({ value: option.currentValue, name: option.currentValue }));
+	const currentChoice = option?.choices.find((choice) => choice.value === option.currentValue);
+	return currentChoice !== undefined && isPlanChoice(currentChoice);
 }
 
 export function isPlanChoice(choice: Pick<ConfigChoice, "name" | "value">): boolean {

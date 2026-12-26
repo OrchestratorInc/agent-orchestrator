@@ -39,6 +39,7 @@ const h = vi.hoisted(() => ({
 	modelWarningRetries: true,
 	offering: { ready: false, loaded: false, org: undefined as { id: string } | undefined, features: [] as string[], maxAttachmentBytes: undefined as number | undefined },
 	workspaces: [] as Array<Record<string, unknown>>,
+	remoteWorkspaces: [] as Array<Record<string, unknown>>,
 	preparedSessionId: "",
 	autoCompact: undefined as { value?: "200k" | "1m" | "off"; beforeStart?: boolean; onChange: (value?: "200k" | "1m" | "off") => void } | undefined,
 }));
@@ -108,7 +109,7 @@ vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
 	useCloudProjectsQuery: () => ({ data: [], isPending: false }),
-	useRemoteWorkspaces: () => ({ data: [] }),
+	useRemoteWorkspaces: () => ({ data: h.remoteWorkspaces }),
 	workspaceQueryKeyForHost: () => ["workspaces"],
 }));
 
@@ -155,6 +156,7 @@ beforeEach(() => {
 	h.modelWarningRetries = true;
 	h.offering = { ready: false, loaded: false, org: undefined, features: [], maxAttachmentBytes: undefined };
 	h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
+	h.remoteWorkspaces = [];
 	h.preparedSessionId = "";
 	window.localStorage.clear();
 });
@@ -323,16 +325,38 @@ describe("NewChatPage", () => {
 			const tray = h.workspace?.composerTray;
 			cleanup();
 			render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-			await user.click(screen.getByRole("button", { name: "Project: Session" }));
+			await user.click(screen.getByRole("button", { name: "Project: Standalone session" }));
 		};
 		await openPicker();
-		expect(await screen.findByRole("menuitem", { name: "Session" })).toBeInTheDocument();
+		expect(await screen.findByRole("menuitem", { name: "Standalone session" })).toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: "Cloud session" })).toBeNull();
 
 		h.offering = { ready: true, loaded: true, org: { id: "org-1" }, features: ["share", "standalone_agents"], maxAttachmentBytes: undefined };
 		await openPicker();
 		await user.click(await screen.findByRole("menuitem", { name: "Cloud session" }));
 		expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: expect.objectContaining({ project: CLOUD_STANDALONE_WORKSPACE_ID }) }));
+	});
+
+	it("filters V2 orchestrators by machine and opens the remote copy of a local project ID", async () => {
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+		client.setQueryData(["settings"], { orchestratorMode: "v2" });
+		const project = { id: "app", name: "repo", sessions: [], identity: { name: "Atlas", setUp: true, color: "violet" } };
+		h.workspaces = [project, { ...project, id: "cloud-app", kind: "cloud", identity: { ...project.identity, name: "Nova" } }];
+		h.remoteWorkspaces = [{ ...project, hostId: "studio" }];
+		render(<QueryClientProvider client={client}><NewChatPage projectId="app" /></QueryClientProvider>);
+		const tray = h.workspace?.composerTray;
+		cleanup();
+		render(<QueryClientProvider client={client}>{tray}</QueryClientProvider>);
+		await user.click(screen.getByRole("button", { name: "Orchestrator: Atlas" }));
+		expect(screen.getAllByRole("menuitem", { name: /Atlas/ })).toHaveLength(2);
+		expect(screen.getByRole("menuitem", { name: /Nova/ })).toBeInTheDocument();
+		await user.click(screen.getByRole("menuitem", { name: /Machine/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: "studio" }));
+		expect(screen.queryByRole("menuitem", { name: /Nova/ })).toBeNull();
+		expect(h.navigate).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("menuitem", { name: /Atlas/ }));
+		expect(h.navigate).toHaveBeenCalledWith({ to: "/new", search: { host: "studio", project: "app" }, replace: true });
 	});
 
 	it("lists the person's Cloud projects beside local ones from a local start, most recently active first", async () => {
@@ -348,12 +372,12 @@ describe("NewChatPage", () => {
 		const tray = h.workspace?.composerTray;
 		cleanup();
 		render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-		await user.click(screen.getByRole("button", { name: "Project: Session" }));
+		await user.click(screen.getByRole("button", { name: "Project: Standalone session" }));
 		await screen.findByRole("menuitem", { name: "Local repo" });
 		// By accessible name: an avatar's letter tile is hidden from it, and a Cloud
 		// project's name ends with its Cloud mark.
 		const items = screen.getAllByRole("menuitem");
-		const order = [/^Session$/, /^Cloud repo/, /^Local repo$/, /^Idle repo$/].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
+		const order = [/^Standalone session$/, /^Cloud repo/, /^Local repo$/, /^Idle repo$/].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
 		expect(order).toEqual([...order].sort((left, right) => left - right));
 		expect(screen.queryByRole("menuitem", { name: /^Their repo/ })).toBeNull();
 	});
@@ -432,19 +456,22 @@ describe("NewChatPage", () => {
 		useUiStore.setState({ newChatSending: false });
 		let refuse!: (error: unknown) => void;
 		h.launch.mockReturnValueOnce(new Promise<string>((_, fail) => { refuse = fail; }));
-		renderPage();
+		renderPage().showProject(STANDALONE_WORKSPACE_ID);
 		expect(useUiStore.getState().newChatSending).toBe(false);
+		expect(useUiStore.getState().startingStandaloneTitle).toBeUndefined();
 
 		let sent!: Promise<unknown>;
 		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch(() => undefined); });
 		// Set before the first message paints, so it lands where the session shows it.
 		expect(useUiStore.getState().newChatSending).toBe(true);
+		expect(useUiStore.getState().startingStandaloneTitle).toBe("Fix the build");
 		await waitFor(() => expect(h.launch).toHaveBeenCalled());
 		await act(async () => {
 			refuse(Object.assign(new Error("Agent is not installed"), { name: "TaskCreateError", code: "AGENT_NOT_INSTALLED" }));
 			await sent;
 		});
 		expect(useUiStore.getState().newChatSending).toBe(false);
+		expect(useUiStore.getState().startingStandaloneTitle).toBeUndefined();
 
 		// Leaving mid-send gives the bar back too.
 		h.launch.mockReturnValueOnce(new Promise<string>(() => undefined));
@@ -452,6 +479,7 @@ describe("NewChatPage", () => {
 		expect(useUiStore.getState().newChatSending).toBe(true);
 		cleanup();
 		expect(useUiStore.getState().newChatSending).toBe(false);
+		expect(useUiStore.getState().startingStandaloneTitle).toBeUndefined();
 	});
 
 	it("returns a refused brief to the composer and restores the selectors", async () => {
@@ -866,6 +894,85 @@ describe("NewChatPage", () => {
 		expect(outcome).toMatchObject({ code: "AGENT_AUTH_REQUIRED" });
 		expect(JSON.parse(window.localStorage.getItem("ao.newTask.pendingLaunch.v1") ?? "{}").local).toMatchObject({ clientMessageId: "cid-1", projectId: "proj-1" });
 		expect(screen.getByRole("alert")).toHaveTextContent("Claude Code needs you to sign in again.");
+	});
+});
+
+describe("Home (the New session page the app opens on)", () => {
+	const orchestrators = (n: number) => Array.from({ length: n }, (_, i) => ({
+		id: `proj-${i}`, name: `proj-${i}`, kind: "project",
+		sessions: [{ id: `proj-${i}-orchestrator`, kind: "orchestrator", status: "idle", createdAt: new Date(Date.UTC(2026, 11, 20 - i)).toISOString(), prs: [] }],
+	}));
+	const renderAt = (home: boolean) =>
+		render(<QueryClientProvider client={new QueryClient()}><NewChatPage home={home} projectId={STANDALONE_WORKSPACE_ID} /></QueryClientProvider>);
+
+	it("shows the recent orchestrators under the composer: 3, then up to 10 after Show more", () => {
+		h.workspaces = orchestrators(12);
+		renderAt(true);
+		expect(screen.getByTestId("home-recents")).toBeInTheDocument();
+		expect(screen.getByText("proj-2")).toBeInTheDocument();
+		expect(screen.queryByText("proj-3")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+		expect(screen.getByText("proj-9")).toBeInTheDocument();
+		expect(screen.queryByText("proj-10")).toBeNull();
+	});
+
+	it("keeps a project pick on Home, so its recents stay", async () => {
+		h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
+		renderAt(true);
+		const tray = h.workspace?.composerTray;
+		cleanup();
+		render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
+		await userEvent.setup().click(screen.getByRole("button", { name: "Project: Standalone session" }));
+		await userEvent.setup().click(await screen.findByRole("menuitem", { name: "Project" }));
+		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/", search: { project: "proj-1", host: undefined }, replace: true });
+	});
+
+	it("leaving Home mid-send lets the send finish in the background; the '+' page is unchanged", async () => {
+		for (const home of [true, false]) {
+			useUiStore.setState({ newChatBackgroundStarts: [] });
+			h.launch.mockReset().mockReturnValue(new Promise<string>(() => {}));
+			const { unmount } = renderAt(home);
+			act(() => { void h.workspace?.onSend?.("Fix the build", undefined, `cid-${home}`); });
+			await waitFor(() => expect(h.launch).toHaveBeenCalled());
+			const takeDraft = vi.fn(() => ({ text: "Also add tests", send: true }));
+			h.workspace!.composerRef!.current = { focus: vi.fn(), isEmpty: () => false, setDraft: vi.fn(), takeDraft };
+			unmount();
+			expect(useUiStore.getState().newChatBackgroundStarts).toEqual(home ? [{ id: "cid-true", hostKey: "local", name: "Fix the build" }] : []);
+			// Home's follow-up goes with the send, to its session.
+			expect(takeDraft).toHaveBeenCalledTimes(home ? 1 : 0);
+		}
+	});
+
+	it("a New Task from Home detaches an in-flight launch first, so /new opens editable, and a late refusal is still reported", async () => {
+		useUiStore.setState({ newChatBackgroundStarts: [], globalToasts: [], globalToast: null });
+		let refuse!: (error: Error) => void;
+		h.launch.mockReset().mockReturnValue(new Promise<string>((_, reject) => { refuse = reject; }));
+		const pageKey = useUiStore.getState().newChatPageKey;
+		const { unmount } = renderAt(true);
+		let sent!: Promise<unknown>;
+		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-home")).catch((error: unknown) => error); });
+		await waitFor(() => expect(h.launch).toHaveBeenCalled());
+		// NewTaskNavigator resets Home before it navigates away.
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		await act(async () => { await sent; });
+		expect(useUiStore.getState().newChatBackgroundStarts).toEqual([{ id: "cid-home", hostKey: "local", name: "Fix the build" }]);
+		await waitFor(() => expect(useUiStore.getState().newChatPageKey).toBe(pageKey + 1));
+		unmount();
+		// The page /new opens on is not held by the launch.
+		renderAt(false);
+		expect(h.workspace?.busy).toBe(false);
+		await act(async () => {
+			refuse(Object.assign(new Error("Agent is not installed"), { name: "TaskCreateError", code: "AGENT_NOT_INSTALLED" }));
+			await new Promise((done) => setTimeout(done, 0));
+		});
+		expect(useUiStore.getState().globalToast?.title ?? useUiStore.getState().globalToasts.at(-1)?.title).toContain("Fix the build");
+	});
+
+	it("the '+' New session page has no recents", () => {
+		h.workspaces = orchestrators(5);
+		renderAt(false);
+		expect(screen.queryByTestId("home-recents")).toBeNull();
+		expect(screen.queryByText("proj-0")).toBeNull();
 	});
 });
 

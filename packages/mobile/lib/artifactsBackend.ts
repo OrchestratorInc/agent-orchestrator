@@ -2,15 +2,18 @@ import {
 	artifactFileUrl,
 	artifactImageSource,
 	artifactMarkdownImageSource,
+	artifactSavedVersionSource,
 	artifactStreamSource,
 	deleteArtifact,
 	getArtifactHead,
 	getArtifactPage,
 	getArtifactSize,
+	getArtifactStamp,
 	getArtifactText,
 	getArtifactTextWithin,
 	getArtifactVersion,
 	getSession,
+	listArtifactVersionHistory,
 	listArtifactVersions,
 	restoreArtifactVersion,
 	syncArtifactVersions,
@@ -58,6 +61,8 @@ export type ArtifactsBackend = {
 	streamSource(sessionId: string, path: string, version?: string): ArtifactSource | undefined;
 	/** A file's size without reading it, for one the list does not give; undefined when it cannot be learned. */
 	size?(sessionId: string, path: string, signal?: AbortSignal): Promise<number | undefined>;
+	/** The machine's stamp for a file (its ETag), which changes whenever the file does. */
+	stamp?(sessionId: string, path: string, signal?: AbortSignal): Promise<string | undefined>;
 	/** The start of a file, to tell text from binary without reading it whole. */
 	head?(sessionId: string, path: string, bytes: number, signal?: AbortSignal): Promise<string>;
 	/** A file's text only if it is at most `maxBytes`; larger rejects with ArtifactTextTooLargeError. */
@@ -68,6 +73,10 @@ export type ArtifactsBackend = {
 	assetLoader(sessionId: string): ArtifactAssetLoader;
 	remove(sessionId: string, path: string): Promise<void>;
 	versions(sessionId: string, path: string, signal?: AbortSignal): Promise<ArtifactVersionSummary[]>;
+	/** The versions, and whether media files keep versions here (a daemon that says so; Cloud keeps text only). */
+	history?(sessionId: string, path: string, signal?: AbortSignal): Promise<{ versions: ArtifactVersionSummary[]; media: boolean }>;
+	/** A kept version's bytes for a media file's player or image, where media files keep versions. */
+	savedVersionSource?(sessionId: string, path: string, version: number): ArtifactSource | undefined;
 	/** Records an edit the daemon has not picked up; Cloud keeps versions by itself. */
 	syncVersions?(sessionId: string, path: string, signal?: AbortSignal): Promise<ArtifactVersionSummary[]>;
 	version(sessionId: string, path: string, version: number, signal?: AbortSignal): Promise<ArtifactVersion>;
@@ -100,14 +109,22 @@ export function daemonArtifactsBackend(config: ServerConfig): ArtifactsBackend {
 		},
 		streamSource: (sessionId, path, version) => artifactStreamSource(config, sessionId, path, version),
 		size: (sessionId, path, signal) => getArtifactSize(config, sessionId, path, { signal }),
+		stamp: (sessionId, path, signal) => getArtifactStamp(config, sessionId, path, { signal }),
 		head: (sessionId, path, bytes, signal) => getArtifactHead(config, sessionId, path, bytes, { signal }),
 		textWithin: (sessionId, path, maxBytes, signal) => getArtifactTextWithin(config, sessionId, path, maxBytes, { signal }),
 		markdownImageSource: (sessionId, documentPath, url, versionOf) => artifactMarkdownImageSource(config, sessionId, documentPath, url, versionOf),
 		assetLoader: (sessionId) => artifactAssetLoader(config, sessionId),
 		remove: async (sessionId, path) => { await deleteArtifact(config, sessionId, path); },
 		versions: (sessionId, path, signal) => listArtifactVersions(config, sessionId, path, { signal }),
+		history: (sessionId, path, signal) => listArtifactVersionHistory(config, sessionId, path, { signal }),
+		savedVersionSource: (sessionId, path, version) => artifactSavedVersionSource(config, sessionId, path, version),
 		syncVersions: (sessionId, path, signal) => syncArtifactVersions(config, sessionId, path, { signal }),
 		version: (sessionId, path, version, signal) => getArtifactVersion(config, sessionId, path, version, { signal }),
 		restore: (sessionId, path, version) => restoreArtifactVersion(config, sessionId, path, version),
 	};
+}
+
+/** A file's versions and whether media files keep versions, from a backend that may not say (Cloud: text only). */
+export async function artifactVersionHistory(backend: ArtifactsBackend, sessionId: string, path: string, signal?: AbortSignal): Promise<{ versions: ArtifactVersionSummary[]; media: boolean }> {
+	return backend.history ? backend.history(sessionId, path, signal) : { versions: await backend.versions(sessionId, path, signal), media: false };
 }

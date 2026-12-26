@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DictationEvent } from "../../shared/dictation";
 import { dictationClient } from "./dictation-client";
+import type { DictationStatus } from "./dictation-install";
+import { dictationLanguagePreference, migrateDictationLanguage, resetDictationLanguageCache, setDictationLanguage } from "./dictation-preferences";
 
 const mocks = vi.hoisted(() => ({
 	get: vi.fn(),
+	post: vi.fn(),
 	nativeStart: vi.fn().mockResolvedValue(true),
 	nativeStop: vi.fn(),
 	nativeCancel: vi.fn(),
 	nativeListeners: new Set<(event: DictationEvent) => void>(),
 }));
-vi.mock("./api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:43123", apiClient: { GET: mocks.get } }));
+vi.mock("./api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:43123", apiClient: { GET: mocks.get, POST: mocks.post } }));
 vi.mock("./bridge", () => ({
 	aoBridge: {
 		dictation: {
@@ -30,6 +33,7 @@ const microphone = vi.fn();
 class Socket {
 	static OPEN = 1;
 	static instances: Socket[] = [];
+	url: string;
 	readyState = 1;
 	bufferedAmount = 0;
 	onmessage?: (event: { data: string }) => Promise<void>;
@@ -40,7 +44,8 @@ class Socket {
 		this.readyState = 3;
 		this.onclose?.();
 	});
-	constructor() {
+	constructor(url: string | URL) {
+		this.url = String(url);
 		Socket.instances.push(this);
 	}
 	async emit(event: DictationEvent) {
@@ -88,6 +93,91 @@ afterEach(async () => {
 	await dictationClient.cancel();
 	vi.unstubAllGlobals();
 	mocks.nativeListeners.clear();
+	localStorage.clear();
+	resetDictationLanguageCache();
+});
+
+it("carries a forced language to the local stream and to native dictation", async () => {
+	localStorage.setItem("ao.dictation.language", "de-DE");
+	await dictationClient.start();
+	expect(Socket.instances[0].url).toContain("language=de-DE");
+	await dictationClient.cancel();
+	mocks.get.mockResolvedValue({ data: { selected: "native-macos", models: [] } });
+	await dictationClient.start();
+	expect(mocks.nativeStart).toHaveBeenLastCalledWith(expect.any(Number), { onDeviceOnly: true, language: "de-DE" });
+	await dictationClient.cancel();
+});
+
+it("migrates legacy localStorage language to the daemon once and honors languageControl", async () => {
+	localStorage.setItem("ao.dictation.language", "it-IT");
+	const unconfigured: DictationStatus = {
+		arch: "arm64",
+		compute: "CPU",
+		error: "",
+		installing: "",
+		language: "",
+		loaded: false,
+		models: [{
+			id: "handy-computer/whisper-small-gguf",
+			name: "Whisper Small",
+			available: true,
+			downloadBytes: 269751136,
+			installed: true,
+			languageControl: true,
+			languages: ["en", "it"],
+		}],
+		platform: "darwin",
+		platformReason: "",
+		preparing: false,
+		progressDone: 0,
+		progressTotal: 0,
+		recording: false,
+		selected: "handy-computer/whisper-small-gguf",
+		stage: "",
+		supported: true,
+	};
+	const confirmed = { ...unconfigured, language: "it-IT", languageConfigured: true };
+	mocks.get.mockResolvedValue({ data: unconfigured });
+	let resolvePost!: (response: { data: DictationStatus }) => void;
+	mocks.post.mockReturnValue(new Promise<{ data: DictationStatus }>((resolve) => {
+		resolvePost = resolve;
+	}));
+	const starting = dictationClient.start();
+	await vi.waitFor(() => {
+		expect(mocks.post).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "language", language: "it-IT", ifUnset: true } });
+	});
+	const save = vi.fn();
+	const joining = migrateDictationLanguage(unconfigured, save);
+	resolvePost({ data: confirmed });
+	await expect(joining).resolves.toEqual({ language: "it-IT", confirmed });
+	expect(save).not.toHaveBeenCalled();
+	await starting;
+	expect(Socket.instances[0].url).toContain("language=it-IT");
+	// Kept as a rollback copy for the pre-daemon renderer.
+	expect(localStorage.getItem("ao.dictation.language")).toBe("it-IT");
+	expect(localStorage.getItem("ao.dictation.language.migrated")).toBe("1");
+	await dictationClient.cancel();
+
+	mocks.post.mockClear();
+	mocks.get.mockResolvedValue({
+		data: {
+			selected: "phonon-2.5",
+			language: "it-IT",
+			models: [{ id: "phonon-2.5", installed: true, languageControl: false }],
+		},
+	});
+	await dictationClient.start();
+	expect(mocks.post).not.toHaveBeenCalled();
+	expect(new URL(Socket.instances[1].url).searchParams.get("language")).toBe("");
+	await dictationClient.cancel();
+});
+
+it("asks for automatic detection when the shared language is unset", async () => {
+	await dictationClient.start();
+	const url = new URL(Socket.instances[0].url);
+	expect(url.searchParams.has("language")).toBe(true);
+	expect(url.searchParams.get("language")).toBe("");
+	await dictationClient.cancel();
 });
 it("flushes audio before stop and releases microphone once after final text", async () => {
 	const events: DictationEvent[] = [];
@@ -228,4 +318,34 @@ it("finishes a local recording when the window loses focus, and stops listening 
 	window.dispatchEvent(new Event("blur"));
 	expect(socket.send).not.toHaveBeenCalled();
 	off();
+});
+it("reports a terminal error when an automatic stop's audio flush is never acknowledged", async () => {
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	const socket = Socket.instances[0];
+	await socket.emit({ type: "listening" });
+	Worklet.instances[0].port.postMessage = () => {};
+	window.dispatchEvent(new Event("blur"));
+	await vi.waitFor(
+		() => expect(events).toContainEqual({ type: "error", message: "The microphone did not finish. Try recording again." }),
+		{ timeout: 3000 },
+	);
+	off();
+});
+
+it("ignores a late migration response after a newer language save", async () => {
+	localStorage.setItem("ao.dictation.language", "it-IT");
+	resetDictationLanguageCache();
+	const unconfigured = { language: "", models: [] } as unknown as DictationStatus;
+	let resolveSave!: (status: DictationStatus) => void;
+	const save = vi.fn(() => new Promise<DictationStatus>((resolve) => { resolveSave = resolve; }));
+	const migrating = migrateDictationLanguage(unconfigured, save);
+	await vi.waitFor(() => expect(save).toHaveBeenCalled());
+	setDictationLanguage("fr");
+	const confirmed = { ...unconfigured, language: "it-IT", languageConfigured: true };
+	resolveSave(confirmed);
+	await expect(migrating).resolves.toEqual({ language: "it-IT", confirmed });
+	expect(dictationLanguagePreference()).toBe("fr");
+	expect(localStorage.getItem("ao.dictation.language")).toBe("fr");
 });

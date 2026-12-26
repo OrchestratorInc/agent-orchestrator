@@ -95,7 +95,7 @@ type permissionModeConversation struct {
 	revisions []uint64
 }
 
-func (c *permissionModeConversation) SetPermissionMode(_ context.Context, mode ports.PermissionMode, revision uint64) error {
+func (c *permissionModeConversation) SetApprovalMode(_ context.Context, mode ports.PermissionMode, revision uint64) error {
 	c.mu.Lock()
 	c.modes = append(c.modes, mode)
 	c.revisions = append(c.revisions, revision)

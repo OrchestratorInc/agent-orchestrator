@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef } from "react";
-import { isDontAskChoice, portableApprovalMode } from "../../../shared/chat/config-options";
+import { isChatSwitchEvent, isDontAskChoice, switchApprovalMode } from "../../../shared/chat/config-options";
 import type { PermissionChoice } from "../permission-picker";
+import { useOrchestratorChat } from "./orchestratorChatContext";
 import { useEffortSliderSwitch } from "../useEffortSlider";
 import { approvalChoiceCopy, approvalLook, approvalOrder } from "./approvalCopy";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
@@ -29,6 +30,11 @@ export function permissionChoices(snapshot: Pick<ConversationSnapshot, "harness"
 
 const NO_CHOICES: PermissionChoice[] = [];
 
+/** A V2 orchestrator's chat runs with permissions bypassed, when its agent can run so. */
+export function permissionsFixed(orchestratorV2: boolean, harness: string | undefined): boolean {
+	return orchestratorV2 && (!harness || approvalOrder(harness).includes("bypass-permissions"));
+}
+
 export type PendingSwitchPermissions = {
 	harness: string;
 	label: string;
@@ -37,12 +43,9 @@ export type PendingSwitchPermissions = {
 	onPick(mode: ApprovalMode): void;
 };
 
-export function pendingSwitchChoices(pending: PendingSwitchPermissions, chatMode: ApprovalMode, chatHarness?: string): { choices: PermissionChoice[]; mode: ApprovalMode; note?: string } {
+export function pendingSwitchChoices(pending: PendingSwitchPermissions, chatMode: ApprovalMode, chatHarness?: string, restoredMode?: ApprovalMode): { choices: PermissionChoice[]; mode: ApprovalMode; note?: string } {
 	const runs = (mode: ApprovalMode) => !pending.modes || pending.modes.includes(mode);
-	// Codex's default is full access; another agent reads the preview in its own
-	// vocabulary, exactly as the daemon translates it on the switch.
-	const translated = pending.harness !== chatHarness ? portableApprovalMode(chatHarness, chatMode) : chatMode;
-	const wanted = pending.approvalMode ?? translated;
+	const wanted = pending.approvalMode ?? switchApprovalMode(chatHarness, pending.harness, chatMode, restoredMode);
 	const mode = runs(wanted) ? wanted : pending.modes?.[0] ?? wanted;
 	const unsupported = `${pending.label} can't run in this mode`;
 	const choices = approvalOrder(pending.harness, mode).map((value) => {
@@ -66,7 +69,7 @@ export function switchBackMode(snapshot: Pick<ConversationSnapshot, "harness" | 
 	let detail: ActivityDetail | undefined;
 	for (let index = snapshot.items.length - 1; index >= 0 && !detail; index--) {
 		const item = snapshot.items[index];
-		if (item.kind === "activity" && item.detail?.event === "provider_switch") detail = item.detail;
+		if (item.kind === "activity" && item.detail && isChatSwitchEvent(item.detail.event)) detail = item.detail;
 	}
 	return detail && detail.targetHarness === snapshot.harness && detail.permissionMode === mode ? detail.chatPermissionMode : undefined;
 }
@@ -76,13 +79,16 @@ export function useChatPermissions({ snapshot, models, options, disabled, onSett
 	const { row } = chat;
 	// The mode the chat runs in now: the agent's own choice's, else AO's setting.
 	const runningMode = chat.choices.find((choice) => choice.selected)?.permissionMode ?? snapshot.settings.approvalMode ?? "default";
-	const chatMode = useMemo(() => switchBackMode(snapshot, runningMode) ?? runningMode, [snapshot, runningMode]);
-	const pending = useMemo(() => (pendingSwitch ? pendingSwitchChoices(pendingSwitch, chatMode, snapshot.harness) : undefined), [pendingSwitch, chatMode, snapshot.harness]);
-	const choices = pendingSwitch === null ? NO_CHOICES : pending?.choices ?? chat.choices;
+	const restoredMode = useMemo(() => switchBackMode(snapshot, runningMode), [snapshot, runningMode]);
+	const pending = useMemo(() => pendingSwitch ? pendingSwitchChoices(pendingSwitch, runningMode, snapshot.harness, restoredMode) : undefined,
+		[pendingSwitch, runningMode, snapshot.harness, restoredMode]);
+	// A V2 orchestrator runs with permissions bypassed when its agent can, so it offers no mode.
+	const fixed = permissionsFixed(useOrchestratorChat().v2, pendingSwitch?.harness ?? snapshot.harness);
+	const choices = pendingSwitch === null || fixed ? NO_CHOICES : pending?.choices ?? chat.choices;
 	const latest = useRef<(value: string) => void>(() => {});
 	latest.current = (value) => {
 		// With another agent picked, a mode is the switch's own, saved with it.
-		if (pendingSwitch === null) return;
+		if (pendingSwitch === null || fixed) return;
 		if (pendingSwitch) {
 			const picked = pending?.choices.find((choice) => choice.value === value);
 			if (picked && !picked.disabled) pendingSwitch.onPick(value as ApprovalMode);

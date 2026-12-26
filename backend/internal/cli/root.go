@@ -308,7 +308,7 @@ func (d Deps) withDefaults() Deps {
 }
 
 var hostCommands = map[string]bool{
-	"task": true, "session": true, "subagent": true, "project": true, "send": true, "orchestrator": true,
+	"agent": true, "task": true, "spawn": true, "session": true, "subagent": true, "project": true, "send": true, "orchestrator": true,
 	"pr": true, "review": true, "automation": true, "search": true, "artifact": true, "call": true, "actions": true,
 }
 
@@ -405,7 +405,10 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newRenderCommand(ctx))
 	root.AddCommand(newMediaCommand(ctx))
 	root.AddCommand(newMCPCommand(ctx))
-	root.AddCommand(newSkillsCommand())
+	root.AddCommand(newSkillsCommand(ctx))
+	root.AddCommand(newSecretsCommand(ctx))
+	root.AddCommand(newRepoRequestCommand(ctx))
+	root.AddCommand(newWorkerCommand(ctx))
 	root.AddCommand(newBrowserCommand(ctx))
 	root.AddCommand(newComputerCommand(ctx))
 	root.AddCommand(newBrowserHostCommand())

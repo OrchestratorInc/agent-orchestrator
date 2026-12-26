@@ -19,13 +19,14 @@ const turnFinishedReplyRunes = 160
 // `ao send`, a parent's brief) and automations do not notify, nor does a
 // spawned session's opening task. It is part of the Notifications revamp
 // preview, so nothing is recorded while that is off. A V2 orchestrator's reply
-// notifies only when it asks the user something, with or without the preview.
+// never notifies: it uses a question card, which raises needs input. Its reply
+// goes to the orchestratorReply hook instead, whoever started the turn.
 func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.SessionID, conversationID, providerTurnID string, at time.Time) {
-	if s.notify == nil || s.sessions == nil {
+	if s.sessions == nil {
 		return
 	}
-	replies := s.repliesNotify != nil && s.repliesNotify(ctx)
-	if !replies && !s.orchestratorSession(ctx, sessionID) {
+	notifies := s.notify != nil && s.repliesNotify != nil && s.repliesNotify(ctx)
+	if !notifies && s.orchestratorReply == nil {
 		return
 	}
 	start, ok, err := s.store.TurnStart(ctx, conversationID, providerTurnID)
@@ -33,7 +34,7 @@ func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.Sessi
 		s.log.Warn("chat: read finished turn for notification", "session", sessionID, "error", err)
 		return
 	}
-	if !ok {
+	if start.TurnID == "" {
 		return
 	}
 	rec, found, err := s.sessions.GetSession(ctx, sessionID)
@@ -41,23 +42,20 @@ func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.Sessi
 		s.log.Warn("chat: read session for turn notification", "session", sessionID, "error", err)
 		return
 	}
-	if !found || !turnFinishedNotifies(rec, start) {
+	if !found {
 		return
 	}
-	if s.orchestratorReply != nil {
-		if name, muted, ok := s.orchestratorReply(ctx, rec); ok {
-			if muted || !domain.AsksUser(start.Reply) {
-				return
+	if s.v2Orchestrator != nil && s.v2Orchestrator(ctx, rec) {
+		if s.orchestratorReply != nil {
+			steered, err := s.store.UserSteeredTurn(ctx, start.TurnID)
+			if err != nil {
+				s.log.Warn("chat: read who steered a finished turn", "session", sessionID, "error", err)
 			}
-			intent := ports.OrchestratorQuestion(rec.ID, rec.ProjectID, name, start.Reply, "orchestrator_question:"+start.TurnID)
-			intent.CreatedAt = at
-			if err := s.notify(ctx, intent); err != nil {
-				s.log.Warn("chat: notify orchestrator question", "session", sessionID, "error", err)
-			}
-			return
+			s.orchestratorReply(ctx, rec, start.TurnID, start.Reply, steered || (ok && start.UserSent()))
 		}
+		return
 	}
-	if !replies {
+	if !ok || !notifies || !turnFinishedNotifies(rec, start) {
 		return
 	}
 	intent := ports.NotificationIntent{
@@ -79,14 +77,6 @@ func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.Sessi
 	if err := s.notify(ctx, intent); err != nil {
 		s.log.Warn("chat: notify finished turn", "session", sessionID, "error", err)
 	}
-}
-
-func (s *Service) orchestratorSession(ctx context.Context, id domain.SessionID) bool {
-	if s.orchestratorReply == nil {
-		return false
-	}
-	rec, ok, err := s.sessions.GetSession(ctx, id)
-	return err == nil && ok && rec.Kind == domain.KindOrchestrator
 }
 
 // turnFinishedNotifies reports whether a turn that start led, in rec, is one
