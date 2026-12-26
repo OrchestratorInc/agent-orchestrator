@@ -130,7 +130,7 @@ export function AppMemoryIndicator() {
 				<TooltipTrigger asChild>
 					<Pressable
 						aria-label={`${word} · ${detail}`}
-						className="inline-flex items-center gap-2 px-2 font-mono text-2xs tabular-nums text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:underline"
+						className="inline-flex items-center gap-2 px-2 font-mono text-caption tabular-nums text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:underline"
 						data-memory-state={state ?? "unknown"}
 						data-testid="app-memory-indicator"
 						onClick={() => setOpen(true)}
@@ -198,6 +198,18 @@ function MemoryBar({ app, system }: { app: AppMemoryReading; system: SystemMemor
 	);
 }
 
+function LoadingRow({ testId }: { testId: string }) {
+	const { t } = useTranslation();
+	return (
+		<p aria-busy="true" className="settings-row-bar text-sm text-settings-muted" data-testid={testId}>
+			<span className="inline-flex items-center gap-2">
+				<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
+				{t("common.loading")}
+			</span>
+		</p>
+	);
+}
+
 /** The machine's memory: AO against what is free. `titleAction` sits by the heading. */
 export function MachineSection({ titleAction }: { titleAction?: ReactNode }) {
 	const { t } = useTranslation();
@@ -212,12 +224,7 @@ export function MachineSection({ titleAction }: { titleAction?: ReactNode }) {
 				) : (
 					// Never an empty card: until the first sample lands, one row holds its place.
 					<div className="settings-grouped-rows">
-						<p aria-busy="true" className="settings-row-bar text-sm text-settings-muted" data-testid="session-memory-loading">
-							<span className="inline-flex items-center gap-2">
-								<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-								{t("common.loading")}
-							</span>
-						</p>
+						<LoadingRow testId="session-memory-loading" />
 					</div>
 				)}
 			</div>
@@ -290,7 +297,7 @@ function SortHeader({ active, ascending, className, label, onSort, sortable }: {
 				type="button"
 			>
 				{label}
-				<Arrow aria-hidden="true" className={cn("size-icon-2xs", active ? "opacity-100" : "opacity-50")} />
+				<Arrow aria-hidden="true" className={cn("size-icon-xs", active ? "opacity-100" : "opacity-50")} />
 			</Pressable>
 		</th>
 	);
@@ -299,9 +306,12 @@ function SortHeader({ active, ascending, className, label, onSort, sortable }: {
 /** Every live session and AO's own processes, largest first. */
 export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onRows?: (rows: ReportRow[]) => void; pinned?: boolean; projectId?: string; underToolbar?: boolean }) {
 	const { t } = useTranslation();
-	const workspaces = useWorkspaceQuery().data ?? EMPTY_WORKSPACES;
+	const workspaceData = useWorkspaceQuery().data;
+	const workspaces = workspaceData ?? EMPTY_WORKSPACES;
 	const readings = useSessionMemory(projectId).data;
-	const app = useAppMemory().data?.app;
+	const appMemory = useAppMemory().data;
+	const app = appMemory?.app;
+	const isLoaded = workspaceData !== undefined && readings !== undefined && appMemory !== undefined;
 	// Cost belongs in a shared report even though the window never shows it.
 	const usage = useSessionUsageSummaries(projectId).data;
 	const { state, facts } = usePressureFacts(projectId);
@@ -354,7 +364,11 @@ export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onR
 	if (live.length === 0 && reviewers.length === 0 && !app?.own) {
 		return (
 			<SettingsSection title={t("shell.memoryGroupSessions")} grouped>
-				<p className="settings-row-bar text-sm text-settings-muted">{t("shell.memoryEmpty")}</p>
+				{isLoaded ? (
+					<p className="settings-row-bar text-sm text-settings-muted">{t("shell.memoryEmpty")}</p>
+				) : (
+					<LoadingRow testId="session-memory-sessions-loading" />
+				)}
 			</SettingsSection>
 		);
 	}
@@ -388,7 +402,7 @@ export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onR
 					<th className={cn("pb-2 pt-3 font-medium", cell.share)} scope="col">{t("shell.memoryColumnShare")}</th>
 				</tr>
 			</thead>
-			<tbody className="[&_tr+tr.memory-group]:border-t [&_tr:not(.memory-group)+tr.memory-row]:border-t [&_tr.memory-group]:border-(--color-border-settings-dialog-header) [&_tr.memory-row]:border-(--color-border-settings-dialog-header)">
+			<tbody className="[&_tr+tr[data-memory-group]]:border-t [&_tr:not([data-memory-group])+tr[data-memory-row]]:border-t [&_tr[data-memory-group]]:border-(--color-border-settings-dialog-header) [&_tr[data-memory-row]]:border-(--color-border-settings-dialog-header)">
 				{/* No "Sessions" label: the section heading above the card already says it. */}
 				{live.map((row) => (
 					<SessionRow
@@ -595,7 +609,7 @@ export function SessionMemoryPanel({
  * needs less space above. */
 function GroupRow({ label }: { label: string }) {
 	return (
-		<tr className="memory-group">
+		<tr data-memory-group="">
 			<td className={cn("pb-1 pt-4 text-xs font-medium leading-4 text-settings-muted [tr:first-child>&]:pt-3", cell.name)} colSpan={columnCount}>{label}</td>
 		</tr>
 	);
@@ -612,7 +626,7 @@ function RowTitle({ canExpand, children, isExpanded, title }: { canExpand: boole
 				<span className="flex h-5 shrink-0 items-center">
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-icon-2xs text-passive transition-transform", canExpand ? "opacity-100" : "opacity-0", isExpanded && "rotate-90")}
+						className={cn("size-icon-xs text-passive transition-transform", canExpand ? "opacity-100" : "opacity-0", isExpanded && "rotate-90")}
 					/>
 				</span>
 				<div className="min-w-0">
@@ -699,8 +713,10 @@ function SessionRow({
 		<>
 			<tr
 				aria-expanded={canExpand ? isExpanded : undefined}
-				className={cn("group/row memory-row", canExpand && "cursor-pointer hover:bg-interactive-hover")}
+				className={cn("group/row", canExpand && "hover:bg-interactive-hover")}
 				data-chip-tone={chip}
+				data-memory-row=""
+				data-pointer-control={canExpand ? "" : undefined}
 				data-testid="session-memory-row"
 				onClick={canExpand ? onToggle : undefined}
 				onKeyDown={canExpand ? toggleOnKeyDown(onToggle) : undefined}
@@ -930,7 +946,9 @@ function FixedRow({ isExpanded, label, maxBytes, onToggle, own = false, reading,
 		<>
 			<tr
 				aria-expanded={canExpand ? isExpanded : undefined}
-				className={cn("memory-row", canExpand && "cursor-pointer hover:bg-interactive-hover")}
+				className={cn(canExpand && "hover:bg-interactive-hover")}
+				data-memory-row=""
+				data-pointer-control={canExpand ? "" : undefined}
 				data-testid={testId}
 				onClick={canExpand ? onToggle : undefined}
 				onKeyDown={canExpand ? toggleOnKeyDown(onToggle) : undefined}
@@ -1007,7 +1025,8 @@ function ProcessRows({ maxBytes, processes, own = false }: { maxBytes: number; p
 			{other ? (
 				<tr
 					aria-expanded={showAll}
-					className="cursor-pointer text-xs hover:bg-interactive-hover"
+					className="text-xs hover:bg-interactive-hover"
+					data-pointer-control=""
 					data-testid="session-memory-process-other"
 					onClick={toggle}
 					onKeyDown={toggleOnKeyDown(toggle)}
@@ -1016,7 +1035,7 @@ function ProcessRows({ maxBytes, processes, own = false }: { maxBytes: number; p
 					<td className={cn("py-1 text-passive", cell.process)}>
 						<span className="flex min-w-0 items-center gap-1" title={showAll ? undefined : other.commands.join("\n")}>
 							<span className="truncate">{showAll ? t("shell.memoryProcessFewer") : t("shell.memoryProcessOther", { count: other.count })}</span>
-							<ChevronRight aria-hidden="true" className={cn("size-icon-2xs shrink-0 transition-transform", showAll ? "-rotate-90" : "rotate-90")} />
+							<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 transition-transform", showAll ? "-rotate-90" : "rotate-90")} />
 						</span>
 					</td>
 					<td />
@@ -1141,12 +1160,12 @@ function CopyControl({
 		>
 			{children}
 			{copied ? (
-				<Check aria-hidden="true" className="absolute left-full ml-1 size-icon-2xs text-success" />
+				<Check aria-hidden="true" className="absolute left-full ml-1 size-icon-xs text-success" />
 			) : (
 				// A hint that fades in on hover or focus.
 				<Copy
 					aria-hidden="true"
-					className="absolute left-full ml-1 size-icon-2xs opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+					className="absolute left-full ml-1 size-icon-xs opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
 				/>
 			)}
 		</Pressable>
@@ -1233,7 +1252,7 @@ function CpuGraph({ fill, stroke, testId, title, value, values }: { fill: string
 					<path className={cn("fill-none", stroke)} d={linePath(values, ceiling)} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
 				</svg>
 				{/* The top line's value, so a graph that fills its card at 10% never reads as a pegged CPU. */}
-				<span className="absolute left-0 top-0 -translate-y-1/2 bg-(--color-bg-secondary) pr-1.5 text-2xs leading-none tabular-nums text-passive" data-testid="session-cpu-ceiling">
+				<span className="absolute left-0 top-0 -translate-y-1/2 bg-(--color-bg-secondary) pr-1.5 text-caption leading-none tabular-nums text-passive" data-testid="session-cpu-ceiling">
 					{formatCPU(ceiling)}
 				</span>
 			</div>

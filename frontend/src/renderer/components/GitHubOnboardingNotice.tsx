@@ -1,5 +1,4 @@
 import { RefreshCw, X } from "@/components/app-icons";
-import { cn } from "@/lib/utils";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TerminalSessionState } from "../hooks/useTerminalSession";
@@ -166,22 +165,21 @@ export function GitHubLoginActions({ login }: { login: GitHubLogin }) {
 					variant="quiet"
 					aria-label={login.checkPending ? t("startup.checkingAgain") : t("startup.checkAgain")}
 					title={t("startup.checkAgain")}
-					disabled={login.checkPending}
+					loading={login.checkPending}
 					onClick={() => void login.checkAgain()}
 				>
-					<RefreshCw className={cn("size-icon-md", login.checkPending && "animate-spin")} aria-hidden="true" />
+					<RefreshCw className="size-icon-sm" aria-hidden="true" />
 				</Button>
 			)}
 			<Button
+				loading={login.starting} loadingLabel={t("startup.githubLoginStarting")}
 				type="button"
 				size="sm"
 				variant="primary"
-				disabled={login.starting || Boolean(login.terminal && !login.loginEnded)}
+				disabled={Boolean(login.terminal && !login.loginEnded)}
 				onClick={() => (login.loginEnded ? login.retry() : login.open())}
 			>
-				{login.starting
-					? t("startup.githubLoginStarting")
-					: login.loginEnded
+				{login.loginEnded
 						? t("startup.githubLoginTryAgain")
 						: t("firstRun.signIn")}
 			</Button>
@@ -209,7 +207,7 @@ export function GitHubLoginTerminal({ login }: { login: GitHubLogin }) {
 							</p>
 						</div>
 						<Button type="button" size="icon-sm" variant="quiet" aria-label={t("common.close")} className="!size-7 shrink-0" onClick={login.close}>
-							<X className="size-4" aria-hidden="true" />
+							<X className="size-icon-md" aria-hidden="true" />
 						</Button>
 					</div>
 					<div className="h-[240px] min-h-0">

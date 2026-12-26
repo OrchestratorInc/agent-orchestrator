@@ -1,10 +1,13 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { MessageSquarePlus, Play, X } from "@/components/app-icons";
 import { isSupportedImageAttachment } from "../../hooks/useFileAttachments";
+import type { ArtifactRow } from "../../lib/artifacts";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { cn } from "../../lib/utils";
 import { artifactFileIcon } from "../artifact-file-icon";
+import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
+import { useMediaGalleryItem } from "../MediaViewer";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { readTextPrefix, TEXT_PREVIEW_BYTES } from "./AttachmentFilePreview";
@@ -21,19 +24,28 @@ const SQUARE_CLASS = "size-14 overflow-hidden rounded-[inherit]";
  * so it reads over any picture. Its look lives in `.composer-tile-remove`:
  * the `secondary` button fill turns clear in a translucent window.
  */
-export function ComposerTileRemove({ label, disabled, onRemove }: { label: string; disabled?: boolean; onRemove: () => void }) {
+export function ComposerTileRemove({ label, disabled, busy, onRemove }: {
+	label: string;
+	disabled?: boolean;
+	/** Briefly unavailable (another file is attaching): ignores presses without dimming, so the controls don't blink on every attach. */
+	busy?: boolean;
+	onRemove: () => void;
+}) {
 	return (
 		<Pressable
 			disabled={disabled}
+			aria-disabled={busy || undefined}
 			aria-label={label}
 			// Keep focus in the editor: removing a tile shouldn't move the caret.
 			onMouseDown={(event) => {
 				if (event.button === 0) event.preventDefault();
 			}}
-			onClick={onRemove}
-			className="composer-tile-remove absolute -right-1.5 -top-1.5 z-10 flex size-5 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+			onClick={() => {
+				if (!busy) onRemove();
+			}}
+			className="composer-tile-remove absolute -right-1 -top-1 z-10 flex size-4 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
 		>
-			<X aria-hidden="true" className="size-3" strokeWidth={2.25} />
+			<X aria-hidden="true" className="size-icon-xs" strokeWidth={2.25} />
 		</Pressable>
 	);
 }
@@ -74,6 +86,7 @@ export function ComposerAttachmentTile({
 	mediaUrl,
 	removeLabel,
 	removeDisabled,
+	removeBusy,
 	onRemove,
 }: {
 	name: string;
@@ -86,9 +99,10 @@ export function ComposerAttachmentTile({
 	mediaUrl?: string;
 	removeLabel: string;
 	removeDisabled?: boolean;
+	removeBusy?: boolean;
 	onRemove: () => void;
 }) {
-	const remove = <ComposerTileRemove label={removeLabel} disabled={removeDisabled} onRemove={onRemove} />;
+	const remove = <ComposerTileRemove label={removeLabel} disabled={removeDisabled} busy={removeBusy} onRemove={onRemove} />;
 	const previewKind = attachmentPreviewKind(name);
 	const previewsLocally = Boolean(file) && !imageSrc && (previewKind === "video" || previewKind === "pdf");
 	const localUrl = useFileObjectUrl(previewsLocally ? file : undefined);
@@ -111,16 +125,23 @@ export function ComposerAttachmentTile({
 function ImageTile({ src, name, details, children }: { src: string; name: string; details?: string; children: ReactNode }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const galleryId = useId();
+	const openInGallery = useMediaGalleryItem(galleryId, { kind: "image", src, name, details }, triggerRef);
 	return (
 		<li title={name} className={cn(TILE_CLASS, "size-14")}>
 			<Pressable
-				onClick={() => setOpen(true)}
+				ref={triggerRef}
+				onClick={() => {
+					if (openInGallery) openInGallery();
+					else setOpen(true);
+				}}
 				aria-label={t("chat.image.open", { name })}
 				className={cn(SQUARE_CLASS, "block cursor-zoom-in focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}
 			>
 				<img src={src} alt="" className="block size-full object-cover" />
 			</Pressable>
-			<AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} details={details} />
+			{openInGallery ? null : <AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} details={details} />}
 			{children}
 		</li>
 	);
@@ -128,17 +149,26 @@ function ImageTile({ src, name, details, children }: { src: string; name: string
 
 function VideoTile({ src, name, details, children }: { src?: string; name: string; details?: string; children: ReactNode }) {
 	const [open, setOpen] = useState(false);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const galleryId = useId();
 	// Failure and length belong to one source: when the picked file gives way to the staged
 	// copy they start over, while an open preview stays open.
 	const [failedSrc, setFailedSrc] = useState<string>();
 	const [measured, setMeasured] = useState<{ src: string; seconds: number }>();
 	const failed = failedSrc === src;
 	const duration = measured && measured.src === src ? measured.seconds : undefined;
+	const openInGallery = useMediaGalleryItem(
+		galleryId,
+		src ? { kind: "video", src, name, details } : null,
+		triggerRef,
+	);
 	return (
 		<li title={name} className={cn(TILE_CLASS, "size-14")}>
 			<Pressable
+				ref={triggerRef}
 				onClick={() => {
-					if (src) setOpen(true);
+					if (openInGallery) openInGallery();
+					else if (src) setOpen(true);
 				}}
 				aria-label={name}
 				className={cn(SQUARE_CLASS, "relative block cursor-zoom-in focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}
@@ -161,50 +191,93 @@ function VideoTile({ src, name, details, children }: { src?: string; name: strin
 				)}
 				<span aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center">
 					<span className="flex size-6 items-center justify-center rounded-full bg-black/55 text-white">
-						<Play className="size-3 translate-x-px fill-current" />
+						<Play className="size-icon-xs translate-x-px fill-current" />
 					</span>
 				</span>
 				{duration === undefined ? null : (
-					<span className="pointer-events-none absolute bottom-1 left-1 rounded-xs bg-black/60 px-1 font-mono text-micro leading-4 text-white tabular-nums">
+					<span className="pointer-events-none absolute bottom-1 left-1 rounded-xs bg-black/60 px-1 font-mono text-caption leading-4 text-white tabular-nums">
 						{formatDuration(duration)}
 					</span>
 				)}
 			</Pressable>
-			{src ? <AttachmentLightbox open={open} onOpenChange={setOpen} kind="video" src={src} name={name} details={details} /> : null}
+			{src && !openInGallery ? <AttachmentLightbox open={open} onOpenChange={setOpen} kind="video" src={src} name={name} details={details} /> : null}
 			{children}
 		</li>
 	);
 }
 
-/** The inset square a file card shows its preview in: a small page with rounded corners. */
-const THUMB_CLASS = "relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-md";
+/**
+ * The inset square a file card shows its preview in: a small page with rounded corners.
+ * The card's 54 px inside its border leaves 5 px around the 44 px square on every
+ * side (CARD_CLASS), and its corners follow the card's: 9 px inside the border less that gap.
+ */
+const THUMB_CLASS = "relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-xs";
+const CARD_CLASS = "flex items-center gap-2.5 p-1.25 pr-4";
 
 /**
  * A file card: its thumbnail, then the name and its type and size. The
  * thumbnail is the first child that draws one, else the file type's icon.
  */
-function FileCard({ name, bytes, children }: { name: string; bytes?: number; children: ReactNode }) {
+function FileCard({ name, bytes, label, status, children }: { name: string; bytes?: number; /** Said before the type, widening the card to keep the size in view. */ label?: string; status?: string; children: ReactNode }) {
 	const Icon = artifactFileIcon({ kind: "file", path: name });
-	const details = [attachmentTypeLabel(name), bytes === undefined ? undefined : formatAttachmentSize(bytes)].filter(Boolean).join(" · ");
+	const details = [label, attachmentTypeLabel(name), bytes === undefined ? undefined : formatAttachmentSize(bytes)].filter(Boolean).join(" · ");
 	return (
-		<li title={name} className={cn(TILE_CLASS, "flex w-50 items-center gap-2.5 p-1.5 pr-4")}>
+		<li title={name} role={status ? "status" : undefined} aria-label={status} className={cn(TILE_CLASS, CARD_CLASS, label ? "w-60" : "w-50")}>
 			{/* The icon shows until a preview paints over it, or when there is none. */}
 			<span aria-hidden="true" className={cn(THUMB_CLASS, "bg-interactive-hover")}>
 				<Icon className="size-5 text-muted-foreground" />
 			</span>
 			<span className="flex min-w-0 flex-col gap-0.5 leading-tight">
 				<span className="truncate text-control text-foreground">{name}</span>
-				{details ? <span className="truncate text-sm-md text-muted-foreground tabular-nums">{details}</span> : null}
+				{details ? <span className="truncate text-label text-muted-foreground tabular-nums">{details}</span> : null}
 			</span>
 			{children}
 		</li>
 	);
 }
 
+/**
+ * An artifact going with the message: a file card with the artifact's own
+ * thumbnail, saying it is an artifact before its type and size. The same card
+ * shows while the artifact is dragged over the chat, read and staged, so
+ * nothing changes shape when it lands. `status` names it while it is not
+ * attached yet.
+ */
+export function ComposerArtifactTile({ row, name = row.name, bytes, status, onOpen, children }: {
+	row: ArtifactRow;
+	name?: string;
+	bytes?: number;
+	status?: string;
+	/** Opens the artifact; the whole card is its button, under the remove control. */
+	onOpen?: () => void;
+	children?: ReactNode;
+}) {
+	const { t } = useTranslation();
+	return (
+		<FileCard name={name} bytes={bytes} label={t("chat.artifact.label")} status={status}>
+			<ThumbnailPage>
+				<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={false} row={row} />
+			</ThumbnailPage>
+			{onOpen ? (
+				<Pressable
+					aria-label={t("chat.artifact.open", { name })}
+					// Keep focus in the editor, as the remove control does.
+					onMouseDown={(event) => {
+						if (event.button === 0) event.preventDefault();
+					}}
+					onClick={onOpen}
+					className="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+				/>
+			) : null}
+			{children}
+		</FileCard>
+	);
+}
+
 /** Lays a preview over the card's icon square. */
 function ThumbnailPage({ children }: { children: ReactNode }) {
 	return (
-		<span aria-hidden="true" inert className={cn(THUMB_CLASS, "pointer-events-none absolute left-1.5 top-1.5 block bg-white")}>
+		<span aria-hidden="true" inert className={cn(THUMB_CLASS, "pointer-events-none absolute left-1.25 top-1.25 block bg-white")}>
 			{children}
 		</span>
 	);
@@ -248,7 +321,7 @@ function TextThumbnail({ file, url }: { file?: File; url?: string }) {
 	return (
 		<ThumbnailPage>
 			{/* Drawn at a readable size and scaled down, so it reads as a page in miniature. */}
-			<pre className="absolute left-0 top-0 m-0 w-[275%] origin-top-left scale-[0.364] overflow-hidden whitespace-pre-wrap break-all p-2.5 font-mono text-micro leading-snug text-black/75">
+			<pre className="absolute left-0 top-0 m-0 w-[275%] origin-top-left scale-[0.364] overflow-hidden whitespace-pre-wrap break-all p-2.5 font-mono text-caption leading-snug text-black/75">
 				{text}
 			</pre>
 		</ThumbnailPage>
@@ -271,7 +344,7 @@ export function ComposerPendingTile({ name, mimeType, statusLabel, cancelLabel, 
 		);
 	}
 	return (
-		<li role="status" aria-label={statusLabel} className={cn(TILE_CLASS, "flex w-50 items-center gap-2.5 p-1.5 pr-4")}>
+		<li role="status" aria-label={statusLabel} className={cn(TILE_CLASS, CARD_CLASS, "w-50")}>
 			<span aria-hidden="true" className={cn(THUMB_CLASS, "bg-surface motion-safe:animate-pulse")} />
 			<span aria-hidden="true" className="flex min-w-0 flex-1 flex-col gap-1.5">
 				<span className="relative truncate text-sm motion-safe:animate-pulse">
@@ -305,13 +378,13 @@ export function CanvasCommentTile({
 }) {
 	const where = target ? `${target} · ${frame}` : frame;
 	return (
-		<li className={cn(TILE_CLASS, "flex w-56 items-center gap-2.5 p-1.5 pr-4")} title={`${text}\n${where}`}>
+		<li className={cn(TILE_CLASS, CARD_CLASS, "w-56")} title={`${text}\n${where}`}>
 			<span aria-hidden="true" className={cn(THUMB_CLASS, "bg-surface text-(--color-brand-logo-text)")}>
-				<MessageSquarePlus className="size-4" />
+				<MessageSquarePlus className="size-icon-md" />
 			</span>
 			<span className="flex min-w-0 flex-1 flex-col gap-1">
 				<span className="truncate text-sm text-foreground">{text}</span>
-				<span className="truncate text-micro text-muted-foreground">{where}</span>
+				<span className="truncate text-caption text-muted-foreground">{where}</span>
 			</span>
 			{onRemove && removeLabel ? <ComposerTileRemove label={removeLabel} onRemove={onRemove} /> : null}
 		</li>

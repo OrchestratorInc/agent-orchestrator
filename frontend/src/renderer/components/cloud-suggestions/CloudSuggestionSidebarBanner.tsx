@@ -28,15 +28,15 @@ function SidebarBanner({ suggestion, tabIndex }: { suggestion: CloudSuggestion; 
 			// A filled strip with no outline or shadow, like the update row below it.
 			className="flex w-full flex-col gap-1.5 rounded-lg bg-[var(--color-bg-secondary)] py-2 pr-2 pl-3"
 		>
-			<p className="text-[length:var(--font-size-base)] font-medium tracking-tight text-foreground">{copy.title}</p>
+			<p className="text-control font-medium tracking-tight text-foreground">{copy.title}</p>
 			<p className="text-xs leading-snug text-muted-foreground">{copy.reason}</p>
 			<div className="flex items-center justify-end gap-1">
 				{/* A filled surface, as the chat card's dismiss: muted text at rest would read as plain text. */}
 				<Button type="button" variant="secondary" size="xs" tabIndex={tabIndex} onClick={copy.snooze ? snooze : dismiss} data-testid="cloud-suggestion-snooze">
 					{t("cloudSuggest.notNow")}
 				</Button>
-				<Button type="button" variant="primary" size="xs" tabIndex={tabIndex} onClick={accept} disabled={signingIn} data-testid="cloud-suggestion-accept">
-					{signingIn ? t("cloudSuggest.signingInShort") : copy.accept}
+				<Button type="button" variant="primary" size="xs" tabIndex={tabIndex} onClick={accept} loading={signingIn} loadingLabel={t("cloudSuggest.signingInShort")} data-testid="cloud-suggestion-accept">
+					{copy.accept}
 				</Button>
 			</div>
 		</section>

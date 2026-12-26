@@ -2,12 +2,11 @@ package codewhale
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -30,7 +29,7 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	}
 	out, err := p.execute(ctx, "", nil, "auth", "status")
 	if err != nil {
-		return ports.AgentAuthStatusUnknown, fmt.Errorf("codewhale auth status: %w", err)
+		return ports.AgentAuthStatusUnknown, errors.Errorf("codewhale auth status: %w", err)
 	}
 	match := activeProviderPattern.FindSubmatch(out)
 	if len(match) < 2 || strings.TrimSpace(string(match[1])) == "" {
@@ -39,7 +38,7 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	provider := strings.TrimSpace(string(match[1]))
 	out, err = p.execute(ctx, "", nil, "auth", "status", "--provider", provider)
 	if err != nil {
-		return ports.AgentAuthStatusUnknown, fmt.Errorf("codewhale auth status for provider %q: %w", provider, err)
+		return ports.AgentAuthStatusUnknown, errors.Errorf("codewhale auth status for provider %q: %w", provider, err)
 	}
 	match = activeSourcePattern.FindSubmatch(out)
 	if len(match) < 2 {

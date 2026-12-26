@@ -5,11 +5,11 @@ package browserstream
 import (
 	"encoding/binary"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"math"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -58,7 +58,7 @@ func writeControl(w io.Writer, c Control) error {
 		return err
 	}
 	if len(body) > MaxControlBytes {
-		return fmt.Errorf("browser stream control exceeds %d bytes", MaxControlBytes)
+		return errors.Errorf("browser stream control exceeds %d bytes", MaxControlBytes)
 	}
 	packet := append([]byte{KindControl}, body...)
 	return writePacket(w, packet)
@@ -66,7 +66,7 @@ func writeControl(w io.Writer, c Control) error {
 
 func writeFrame(w io.Writer, frame Frame) error {
 	if len(frame.JPEG) == 0 || len(frame.JPEG) > MaxFrameBytes {
-		return fmt.Errorf("browser stream frame size %d is invalid", len(frame.JPEG))
+		return errors.Errorf("browser stream frame size %d is invalid", len(frame.JPEG))
 	}
 	capturedMillis := frame.Captured.UnixMilli()
 	if capturedMillis < 0 {
@@ -106,7 +106,7 @@ func readPacket(r io.Reader) (byte, []byte, error) {
 	}
 	size := binary.BigEndian.Uint32(prefix[:])
 	if size == 0 || size > maxPacketBytes {
-		return 0, nil, fmt.Errorf("invalid browser stream packet size %d", size)
+		return 0, nil, errors.Errorf("invalid browser stream packet size %d", size)
 	}
 	packet := make([]byte, int(size))
 	if _, err := io.ReadFull(r, packet); err != nil {

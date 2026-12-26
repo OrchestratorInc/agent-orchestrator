@@ -184,7 +184,7 @@ export function SessionLinkPreviewCard({
 	sourceHostId?: string;
 	sourceKind?: "cloud";
 	/** Opens the session through the same path as clicking the link itself. */
-	onOpen?: () => void;
+	onOpen?: (event: { metaKey: boolean; ctrlKey: boolean }) => void;
 } & SessionLinkPreview) {
 	const target = parseSessionLink(href);
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
@@ -199,10 +199,11 @@ export function SessionLinkPreviewCard({
 				sideOffset={6}
 				side={side}
 				align={align}
-				className={cn(SESSION_CARD_CLASS, onOpen && "cursor-pointer transition-colors hover:bg-accent")}
-				onClick={onOpen ? () => {
+				data-pointer-control={onOpen ? "" : undefined}
+				className={cn(SESSION_CARD_CLASS, onOpen && "transition-colors hover:bg-accent")}
+				onClick={onOpen ? (event) => {
 					dismiss();
-					onOpen();
+					onOpen(event);
 				} : undefined}
 			>
 				<SessionCardBody session={session} detail={detail} />

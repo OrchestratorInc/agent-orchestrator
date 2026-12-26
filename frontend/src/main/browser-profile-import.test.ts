@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import Database from "better-sqlite3";
+import { SqliteDatabase as Database } from "./sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrowserHistoryStore } from "./browser-history-store";
 import { BrowserProfileImportService, decryptWindowsChromiumCookie, readMacChromiumPassword } from "./browser-profile-import";
@@ -673,6 +673,39 @@ describe("BrowserProfileImportService", () => {
 		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
 	});
 
+	it("reads cookies for Cloud sign-ins without creating a profile or leaving staging files", async () => {
+		const root = await fixtureRoot();
+		const { localAppData } = await createChromeFixture(root);
+		const stateDir = path.join(root, "ao-state");
+		const profileStore = new BrowserProfileStore({ stateDir });
+		await profileStore.load();
+		const set = vi.fn();
+		const service = new BrowserProfileImportService({
+			stateDir,
+			profileStore,
+			historyStore: new BrowserHistoryStore({ stateDir }),
+			platform: "win32",
+			homeDir: root,
+			env: { LOCALAPPDATA: localAppData },
+			fromPartition: () => ({ cookies: { set }, clearStorageData: async () => undefined, clearCache: async () => undefined }),
+		});
+		const source = (await service.discover()).sources[0]!;
+
+		const { cookies } = await service.readCookies(source.id, [source.profiles[0]!.id], new AbortController().signal);
+
+		expect(cookies.map((cookie) => cookie.name)).toContain("session");
+		expect(cookies.map((cookie) => cookie.name)).not.toContain("expired");
+		expect(cookies.every((cookie) => !("dedupeKey" in cookie))).toBe(true);
+		expect(set).not.toHaveBeenCalled();
+		expect(profileStore.profiles).toEqual([]);
+		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
+		await expect(service.readCookies(source.id, ["missing"], new AbortController().signal)).rejects.toThrow("Selected browser profiles are invalid.");
+		const cancelled = new AbortController();
+		cancelled.abort();
+		await expect(service.readCookies(source.id, [source.profiles[0]!.id], cancelled.signal)).rejects.toThrow();
+		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
+	});
+
 	it("retries when a Chromium SQLite backup resolves without creating its snapshot", async () => {
 		const root = await fixtureRoot();
 		const { localAppData } = await createChromeFixture(root);
@@ -680,7 +713,7 @@ describe("BrowserProfileImportService", () => {
 		const profileStore = new BrowserProfileStore({ stateDir });
 		await profileStore.load();
 		const backup = vi.spyOn(Database.prototype, "backup");
-		backup.mockImplementationOnce(async () => undefined);
+		backup.mockImplementationOnce(async () => 0);
 		const service = new BrowserProfileImportService({
 			stateDir,
 			profileStore,
@@ -745,7 +778,7 @@ describe("BrowserProfileImportService", () => {
 		const stateDir = path.join(root, "ao-state");
 		const profileStore = new BrowserProfileStore({ stateDir });
 		await profileStore.load();
-		vi.spyOn(Database.prototype, "backup").mockResolvedValue(undefined);
+		vi.spyOn(Database.prototype, "backup").mockResolvedValue(0);
 		const service = new BrowserProfileImportService({
 			stateDir,
 			profileStore,
@@ -917,12 +950,13 @@ describe("BrowserProfileImportService", () => {
 		}
 	});
 
-	it("imports cookies from older Firefox schemas without sameSite", async () => {
+	it("imports legacy Firefox cookies without creating WAL sidecars in the closed profile", async () => {
 		const root = await fixtureRoot();
 		const appData = path.join(root, "roaming");
 		const profileRoot = path.join(appData, "Mozilla", "Firefox", "Profiles", "legacy.default-release");
 		await mkdir(profileRoot, { recursive: true });
 		const database = new Database(path.join(profileRoot, "cookies.sqlite"));
+		database.pragma("journal_mode = WAL");
 		database.exec(`
 			CREATE TABLE moz_cookies (
 				host TEXT, name TEXT, value TEXT, path TEXT, expiry INTEGER,
@@ -932,6 +966,7 @@ describe("BrowserProfileImportService", () => {
 			INSERT INTO moz_cookies VALUES ('.example.com', 'legacy', 'value', '/', 1893456000, 1, 1, '', 2, 1);
 		`);
 		database.close();
+		expect(await readdir(profileRoot)).toEqual(["cookies.sqlite"]);
 		const stateDir = path.join(root, "ao-state");
 		const profileStore = new BrowserProfileStore({ stateDir });
 		await profileStore.load();
@@ -960,6 +995,7 @@ describe("BrowserProfileImportService", () => {
 			destination: { mode: "merge", name: "Legacy Firefox" },
 		}, vi.fn());
 
+		expect(await readdir(profileRoot)).toEqual(["cookies.sqlite"]);
 		expect(setCookie).toHaveBeenCalledWith(expect.objectContaining({ name: "legacy", sameSite: "unspecified" }));
 		expect(result.entries[0]!.warnings).toContainEqual({ code: "cookie-attributes-defaulted", count: 1 });
 	});

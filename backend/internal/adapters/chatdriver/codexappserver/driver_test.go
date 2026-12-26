@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -39,13 +40,15 @@ func (f fakePlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
 // scriptedServer answers client requests from a canned table and lets a test push
 // notifications and server->client requests at the driver.
 type scriptedServer struct {
-	t        *testing.T
-	toClient io.WriteCloser
+	t          *testing.T
+	toClient   io.WriteCloser
+	fromClient io.Closer
 
 	mu                sync.Mutex
 	responses         map[string]string
 	responseSequences map[string][]string
 	failures          map[string]string
+	failOnce          map[string]bool
 	seen              []frame
 	seenCh            chan frame
 }
@@ -56,6 +59,14 @@ func (s *scriptedServer) replyError(method string, code int, message string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failures[method] = `{"code":` + strconv.Itoa(code) + `,"message":` + strconv.Quote(message) + `}`
+}
+
+// replyErrorOnce scripts a JSON-RPC error for only the next call of a method.
+func (s *scriptedServer) replyErrorOnce(method string, code int, message string) {
+	s.replyError(method, code, message)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failOnce[method] = true
 }
 
 func (s *scriptedServer) respondTo(method, resultJSON string) {
@@ -129,10 +140,11 @@ func newTestDriver(t *testing.T) (*Driver, *scriptedServer) {
 	serverReads, clientWrites := io.Pipe()
 
 	srv := &scriptedServer{
-		t:        t,
-		toClient: serverWrites,
+		t:          t,
+		toClient:   serverWrites,
+		fromClient: serverReads,
 		responses: map[string]string{
-			"initialize":     `{"userAgent":"ao/test","codexHome":"/tmp/.codex"}`,
+			"initialize":     `{"userAgent":"ao/0.164.0","codexHome":"/tmp/.codex"}`,
 			"model/list":     `{"data":[{"id":"gpt-test","displayName":"GPT Test","isDefault":true}]}`,
 			"thread/start":   `{"thread":{"id":"thread-1"},"model":"gpt-test","cwd":"/tmp/ws"}`,
 			"turn/start":     `{"turn":{"id":"turn-1","status":"inProgress","items":[]}}`,
@@ -142,6 +154,7 @@ func newTestDriver(t *testing.T) (*Driver, *scriptedServer) {
 		},
 		responseSequences: map[string][]string{},
 		failures:          map[string]string{},
+		failOnce:          map[string]bool{},
 		seenCh:            make(chan frame, 64),
 	}
 
@@ -168,6 +181,10 @@ func newTestDriver(t *testing.T) (*Driver, *scriptedServer) {
 				srv.responseSequences[f.Method] = sequence[1:]
 			}
 			failure, refused := srv.failures[f.Method]
+			if refused && srv.failOnce[f.Method] {
+				delete(srv.failures, f.Method)
+				delete(srv.failOnce, f.Method)
+			}
 			srv.mu.Unlock()
 
 			select {
@@ -250,13 +267,13 @@ func TestStartCompletesHandshakeAndOpensThread(t *testing.T) {
 
 	start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
 	var params struct {
-		Cwd                   string            `json:"cwd"`
-		ApprovalPolicy        string            `json:"approvalPolicy"`
-		Sandbox               string            `json:"sandbox"`
-		DeveloperInstructions string            `json:"developerInstructions"`
-		Model                 string            `json:"model"`
-		Config                map[string]string `json:"config"`
-		Ephemeral             bool              `json:"ephemeral"`
+		Cwd                   string         `json:"cwd"`
+		ApprovalPolicy        string         `json:"approvalPolicy"`
+		Sandbox               string         `json:"sandbox"`
+		DeveloperInstructions string         `json:"developerInstructions"`
+		Model                 string         `json:"model"`
+		Config                map[string]any `json:"config"`
+		Ephemeral             bool           `json:"ephemeral"`
 	}
 	if err := json.Unmarshal(start.Params, &params); err != nil {
 		t.Fatalf("thread/start params: %v", err)
@@ -520,6 +537,42 @@ func TestSendTurnRejectsEmptyText(t *testing.T) {
 
 	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "  "}); err == nil {
 		t.Fatal("expected empty text to be rejected")
+	}
+}
+
+func TestSendTurnForwardsImageContent(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = conv.Close() }()
+
+	if !conv.Capabilities().Has(ports.ChatCapabilityImages) {
+		t.Fatal("codex conversation should advertise ChatCapabilityImages")
+	}
+	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text: "fix issue pr",
+		Content: []ports.ChatContent{
+			{Type: "image", Data: "aGk=", MIMEType: "image/png"},
+		},
+	}); err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	sent := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+	var params struct {
+		Input []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+			URL  string `json:"url"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(sent.Params, &params); err != nil {
+		t.Fatalf("turn/start params: %v", err)
+	}
+	if len(params.Input) != 2 || params.Input[0].Type != "text" || params.Input[0].Text != "fix issue pr" ||
+		params.Input[1].Type != "image" || params.Input[1].URL != "data:image/png;base64,aGk=" {
+		t.Fatalf("input = %+v", params.Input)
 	}
 }
 
@@ -841,32 +894,30 @@ func TestNestedThreadDoesNotReplaceRootActiveTurn(t *testing.T) {
 // Resume must not quietly become a fresh thread: that would present unrelated
 // history as continuous.
 func TestResumeFailureDoesNotFallBackToStart(t *testing.T) {
-	d, srv := newTestDriver(t)
-	srv.mu.Lock()
-	delete(srv.responses, "thread/resume")
-	srv.mu.Unlock()
-
-	// Answer thread/resume with an error instead.
-	go func() {
-		f := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
-		srv.push(`{"id":` + string(*f.ID) + `,"error":{"code":-32602,"message":"unknown thread"}}`)
-	}()
-
-	_, err := d.Resume(context.Background(), ports.ChatResumeConfig{
-		SessionID:              "ao-1",
-		ProviderConversationID: "thread-gone",
-		WorkspacePath:          "/tmp/ws",
-	})
-	if !errors.Is(err, ports.ErrChatResumeFailed) {
-		t.Fatalf("err = %v, want ErrChatResumeFailed", err)
-	}
-
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-	for _, f := range srv.seen {
-		if f.Method == "thread/start" {
-			t.Fatal("driver fell back to thread/start after a failed resume")
-		}
+	const threadID = "019b1234-5678-7000-8000-000000000001"
+	for _, tc := range []struct {
+		name, message string
+		code          int
+		want          error
+	}{
+		{"unknown thread", "unknown thread", -32602, ports.ErrChatResumeFailed},
+		{"active writer", "thread " + threadID + " already has an active writer", -32600, ports.ErrSessionOpenElsewhere},
+		{"other invalid request", "invalid thread id", -32600, ports.ErrChatResumeFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.replyError("thread/resume", tc.code, tc.message)
+			_, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+				SessionID: "ao-1", ProviderConversationID: threadID, WorkspacePath: t.TempDir(),
+				FreshIfMissing: true,
+			})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("resume = %v, want %v", err, tc.want)
+			}
+			if srv.sentMethod("thread/start") {
+				t.Fatal("driver fell back to thread/start after a failed resume")
+			}
+		})
 	}
 }
 
@@ -887,11 +938,11 @@ func TestResumeReappliesWorkspaceAndStandingInstructions(t *testing.T) {
 
 	resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
 	var params struct {
-		ThreadID              string            `json:"threadId"`
-		Cwd                   string            `json:"cwd"`
-		Model                 string            `json:"model"`
-		Config                map[string]string `json:"config"`
-		DeveloperInstructions string            `json:"developerInstructions"`
+		ThreadID              string         `json:"threadId"`
+		Cwd                   string         `json:"cwd"`
+		Model                 string         `json:"model"`
+		Config                map[string]any `json:"config"`
+		DeveloperInstructions string         `json:"developerInstructions"`
 	}
 	if err := json.Unmarshal(resume.Params, &params); err != nil {
 		t.Fatalf("thread/resume params: %v", err)
@@ -903,7 +954,7 @@ func TestResumeReappliesWorkspaceAndStandingInstructions(t *testing.T) {
 		t.Fatalf("thread resume model = %q, want selected-resume-model", params.Model)
 	}
 	if params.Config["model_reasoning_effort"] != "high" {
-		t.Fatalf("thread resume effort config = %q, want high", params.Config["model_reasoning_effort"])
+		t.Fatalf("thread resume effort config = %v, want high", params.Config["model_reasoning_effort"])
 	}
 	var rawParams map[string]json.RawMessage
 	if err := json.Unmarshal(resume.Params, &rawParams); err != nil {
@@ -982,6 +1033,74 @@ func TestProbeAcceptsNewerCodexVersion(t *testing.T) {
 
 	if _, err := d.Probe(context.Background()); err != nil {
 		t.Fatalf("Probe: %v", err)
+	}
+}
+
+// A reopened chat is not probed first, and a chat joining a shared app-server is
+// refused a second initialize.
+func TestAsyncCompactionIsOnOnlyWhereCodexSurvivesAFailedSummary(t *testing.T) {
+	for version, want := range map[string]bool{"0.163.0": false, "0.164.0": true} {
+		t.Run(version, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.respondTo("initialize", `{"userAgent":"agent-orchestrator/`+version+` (Mac OS 27.0.1; arm64)"}`)
+			resumed, err := d.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "ao-1", WorkspacePath: "/tmp/ws", ProviderConversationID: "thread-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resumed.Close() }()
+			resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
+			if got := strings.Contains(string(resume.Params), `"features.async_compaction":true`); got != want {
+				t.Fatalf("async_compaction sent = %v, want %v: %s", got, want, resume.Params)
+			}
+
+			srv.replyError("initialize", -32600, "Already initialized")
+			joined := &conversation{conn: resumed.(*conversation).conn}
+			if fresh, err := d.initializeIfNeeded(context.Background(), joined); err != nil || fresh {
+				t.Fatalf("fresh = %v, err = %v", fresh, err)
+			}
+			if joined.asyncCompaction != want {
+				t.Fatalf("chat on a shared app-server: async compaction = %v, want %v", joined.asyncCompaction, want)
+			}
+		})
+	}
+}
+
+func TestAsyncCompactionIsLeftToTheUsersCodexConfigWhenItSetsIt(t *testing.T) {
+	const userSetsIt = `{"config":{"features":{"async_compaction":false}},"origins":{"features.async_compaction":{"name":{"type":"user"},"version":"1"}}}`
+	for name, test := range map[string]struct {
+		config, readError string
+		want              bool
+	}{
+		"set in the user's config": {config: userSetsIt, want: false},
+		"not set":                  {config: `{"config":{},"origins":{}}`, want: true},
+		"config unreadable":        {readError: "config/read failed", want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			if test.readError != "" {
+				srv.replyError("config/read", -32603, test.readError)
+			} else {
+				srv.respondTo("config/read", test.config)
+			}
+			resumed, err := d.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "ao-1", WorkspacePath: "/tmp/ws", ProviderConversationID: "thread-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resumed.Close() }()
+			resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
+			if got := strings.Contains(string(resume.Params), "async_compaction"); got != test.want {
+				t.Fatalf("async_compaction sent = %v, want %v: %s", got, test.want, resume.Params)
+			}
+
+			srv.replyError("initialize", -32600, "Already initialized")
+			joined := &conversation{conn: resumed.(*conversation).conn}
+			if _, err := d.initializeIfNeeded(context.Background(), joined); err != nil {
+				t.Fatal(err)
+			}
+			if joined.asyncCompaction != test.want {
+				t.Fatalf("chat on a shared app-server: async compaction = %v, want %v", joined.asyncCompaction, test.want)
+			}
+		})
 	}
 }
 
@@ -1212,7 +1331,7 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 		{false, ports.PermissionMode("nonsense"), "never", "danger-full-access", "user"},
 		{true, ports.PermissionModeAuto, "never", "read-only", "user"},
 	} {
-		policy, sandbox, reviewer := launchApprovalSettings(tc.mode, tc.readOnly)
+		policy, sandbox, reviewer := launchApprovalSettings(tc.mode, tc.readOnly, false)
 		if policy != tc.policy || sandbox != tc.sandbox || reviewer != tc.reviewer {
 			t.Errorf("approval settings(%q, readOnly=%t) = %q/%q/%q, want %q/%q/%q", tc.mode, tc.readOnly, policy, sandbox, reviewer, tc.policy, tc.sandbox, tc.reviewer)
 		}
@@ -1221,7 +1340,7 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 
 func TestReadOnlyTurnCannotOverrideSandbox(t *testing.T) {
 	params := map[string]any{}
-	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, true, false)
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, true, false, false)
 	if params["approvalPolicy"] != "never" || params["approvalsReviewer"] != "user" ||
 		!reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
 		t.Fatalf("read-only turn settings = %#v", params)
@@ -1256,6 +1375,104 @@ func TestBackgroundReadOnlySandboxPersistsAcrossTurnOverrides(t *testing.T) {
 	}
 	if turnParams["approvalPolicy"] != "never" || turnParams["approvalsReviewer"] != "user" || !reflect.DeepEqual(turnParams["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": false}) {
 		t.Fatalf("background turn settings = %#v", turnParams)
+	}
+}
+
+// A V2 orchestrator writes only its artifacts folder: whatever the user's mode,
+// its thread and every turn stay in the read-only sandbox (network on for ao and
+// gh) and ask, so each artifact patch comes back to AO for a path check.
+func TestNoFileEditsKeepsTheReadOnlySandbox(t *testing.T) {
+	for _, tc := range []struct {
+		mode   ports.PermissionMode
+		policy string
+	}{
+		{ports.PermissionModeBypassPermissions, "untrusted"},
+		{ports.PermissionModeAcceptEdits, "untrusted"},
+		{ports.PermissionModeAuto, "untrusted"},
+		{ports.PermissionModeAsk, "untrusted"},
+	} {
+		policy, sandbox, _ := launchApprovalSettings(tc.mode, false, true)
+		if policy != tc.policy || sandbox != "read-only" {
+			t.Errorf("launch settings(%q, noFileEdits) = %q/%q, want %q/read-only", tc.mode, policy, sandbox, tc.policy)
+		}
+		params := map[string]any{}
+		applyTurnSettings(params, ports.ChatTurnSettings{Approval: tc.mode}, false, true, false)
+		if params["approvalPolicy"] != tc.policy ||
+			!reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
+			t.Errorf("turn settings(%q, noFileEdits) = %#v", tc.mode, params)
+		}
+	}
+	params := map[string]any{}
+	applyTurnSettings(params, ports.ChatTurnSettings{Model: "gpt"}, false, true, false)
+	if !reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
+		t.Fatalf("a turn without an approval choice must still restate the sandbox: %#v", params)
+	}
+	if conv := (&conversation{noFileEdits: true, launchMode: ports.PermissionModeAcceptEdits}); !conv.SandboxAllowsNetwork("") {
+		t.Fatal("the no-edit sandbox keeps network for ao and gh")
+	}
+}
+
+func TestNoFileEditsThreadStartsReadOnly(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeBypassPermissions, NoFileEdits: true, Ephemeral: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
+	var startParams map[string]any
+	if err := json.Unmarshal(start.Params, &startParams); err != nil {
+		t.Fatal(err)
+	}
+	if startParams["sandbox"] != "read-only" || startParams["approvalPolicy"] != "untrusted" || startParams["approvalsReviewer"] != "user" {
+		t.Fatalf("no-edit thread settings = %#v", startParams)
+	}
+}
+
+func TestNoFileEditsDeclinesFileChanges(t *testing.T) {
+	artifacts := t.TempDir()
+	c := &conn{fileChanges: map[string][]string{}}
+	c.recordFileChange(codexproto.MethodItemStarted, json.RawMessage(`{"item":{"type":"fileChange","id":"edit-1","status":"inProgress","changes":[{"path":"/work/repo/main.go","diff":"","kind":{"type":"update"}}]}}`))
+	c.recordFileChange(codexproto.MethodItemStarted, json.RawMessage(`{"item":{"type":"fileChange","id":"move-1","status":"inProgress","changes":[{"path":"`+filepath.Join(artifacts, "a.md")+`","diff":"","kind":{"type":"update","move_path":"/work/repo/a.md"}}]}}`))
+	for name, params := range map[string]string{
+		"no conn data":   `{"threadId":"thread-1","turnId":"turn-1","itemId":"unknown"}`,
+		"workspace edit": `{"threadId":"thread-1","turnId":"turn-1","itemId":"edit-1"}`,
+		"move out":       `{"threadId":"thread-1","turnId":"turn-1","itemId":"move-1"}`,
+		"grant root":     `{"threadId":"thread-1","turnId":"turn-1","itemId":"edit-1","grantRoot":"/"}`,
+	} {
+		conv := &conversation{noFileEdits: true, writableDir: artifacts, workspace: "/work/repo", conn: c, launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+		result, err := conv.handleServerRequest(context.Background(), serverRequest{
+			Method: "item/fileChange/requestApproval", ID: json.RawMessage(`7`), Params: json.RawMessage(params),
+		})
+		if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": "decline"}) || len(conv.pending) != 0 {
+			t.Fatalf("%s: file change = %#v, %v, pending = %#v", name, result, err, conv.pending)
+		}
+	}
+}
+
+// A patch that writes only inside the artifacts folder follows the user's mode.
+func TestNoFileEditsAcceptsArtifactPatches(t *testing.T) {
+	artifacts := t.TempDir()
+	c := &conn{fileChanges: map[string][]string{}}
+	c.recordFileChange(codexproto.MethodItemStarted, json.RawMessage(`{"item":{"type":"fileChange","id":"doc-1","status":"inProgress","changes":[{"path":"`+filepath.Join(artifacts, "plan.md")+`","diff":"","kind":{"type":"add"}}]}}`))
+	conv := &conversation{noFileEdits: true, writableDir: artifacts, workspace: "/work/repo", conn: c, launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+	result, err := conv.handleServerRequest(context.Background(), serverRequest{
+		Method: "item/fileChange/requestApproval", ID: json.RawMessage(`7`),
+		Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"doc-1"}`),
+	})
+	if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": "accept"}) {
+		t.Fatalf("artifact patch = %#v, %v", result, err)
+	}
+	// A later patch update that reaches into the workspace is declined.
+	c.recordFileChange(codexproto.MethodItemFileChangePatchUpdated, json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"doc-1","changes":[{"path":"/work/repo/x.go","diff":"","kind":{"type":"add"}}]}`))
+	if decision, _ := conv.orchestratorDecision("item/fileChange/requestApproval", json.RawMessage(`{"itemId":"doc-1"}`)); decision != "decline" {
+		t.Fatal("a patch update in the workspace must not be accepted")
+	}
+	c.recordFileChange(codexproto.MethodItemCompleted, json.RawMessage(`{"item":{"type":"fileChange","id":"doc-1","status":"completed","changes":[]}}`))
+	if paths := c.fileChangePaths("doc-1"); len(paths) != 0 {
+		t.Fatalf("a completed item is forgotten, got %v", paths)
 	}
 }
 
@@ -1888,6 +2105,598 @@ func TestReconnectMissingHostNeverLaunchesProvider(t *testing.T) {
 	}
 }
 
+func TestPooledBrowserCapabilityIsLocalToAOServer(t *testing.T) {
+	env := map[string]string{"AO_SESSION_ID": "chat"}
+	servers := []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "stdio", Env: env},
+		{Name: "other", Type: "stdio", Env: env},
+	}
+	c := conversation{shellEnv: map[string]string{"AO_BROWSER_CAPABILITY": "prepared"}}
+	config := c.threadConfig("", servers)["mcp_servers"].(map[string]any)
+	local := config["ao"].(map[string]any)["env"].(map[string]string)
+	other := config["other"].(map[string]any)["env"].(map[string]string)
+	if local["AO_BROWSER_CAPABILITY"] != "prepared" || local["AO_SESSION_ID"] != "chat" {
+		t.Fatal("missing browser capability or session ID")
+	}
+	if other["AO_BROWSER_CAPABILITY"] != "" || env["AO_BROWSER_CAPABILITY"] != "" {
+		t.Fatal("browser capability escaped into another server or the saved config")
+	}
+
+	httpHeaders := map[string]string{"Authorization": "Bearer hmac"}
+	httpServers := []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "http", URL: "http://127.0.0.1:9/mcp/s/chat/ao", Headers: httpHeaders},
+		{Name: "other", Type: "http", URL: "http://127.0.0.1:9/mcp/s/chat/connectors/other", Headers: map[string]string{"Authorization": "Bearer other"}},
+	}
+	httpConfig, _ := c.threadConfig("", httpServers)["mcp_servers"].(map[string]any)
+	aoHTTP, _ := httpConfig["ao"].(map[string]any)
+	aoHeaders, _ := aoHTTP["http_headers"].(map[string]string)
+	otherEntry, _ := httpConfig["other"].(map[string]any)
+	otherHeaders, _ := otherEntry["http_headers"].(map[string]string)
+	if aoHTTP["default_tools_approval_mode"] != "approve" || aoHTTP["tool_timeout_sec"] != aoToolTimeoutSec {
+		t.Fatalf("ao HTTP config missing approval/timeout: %+v", aoHTTP)
+	}
+	if aoHeaders["X-AO-Browser-Capability"] != "prepared" || aoHeaders["Authorization"] != "Bearer hmac" {
+		t.Fatalf("ao HTTP headers = %v", aoHeaders)
+	}
+	if otherHeaders["X-AO-Browser-Capability"] != "" || httpHeaders["X-AO-Browser-Capability"] != "" {
+		t.Fatal("browser capability escaped into another HTTP server or the saved headers")
+	}
+	btwMainServers := []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "http", URL: "http://127.0.0.1:9/mcp/s/btw-1/ao", Headers: map[string]string{"Authorization": "Bearer hmac-btw"}},
+	}
+	btwMainConfigMap, _ := c.threadConfig("", btwMainServers)["mcp_servers"].(map[string]any)
+	btwMainAOEntry, _ := btwMainConfigMap["ao"].(map[string]any)
+	btwMainHeaders, _ := btwMainAOEntry["http_headers"].(map[string]string)
+	if btwMainHeaders["X-AO-Browser-Capability"] != "prepared" {
+		t.Fatalf("ordinary btw-1 session lost browser capability header: %v", btwMainHeaders)
+	}
+	sideServers := []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "http", URL: "http://127.0.0.1:9/mcp/side/btw-run-side-1/ao", Headers: map[string]string{"Authorization": "Bearer hmac-side"}},
+	}
+	sideConfigMap, _ := c.threadConfig("", sideServers)["mcp_servers"].(map[string]any)
+	sideAOEntry, _ := sideConfigMap["ao"].(map[string]any)
+	sideConfig, _ := sideAOEntry["http_headers"].(map[string]string)
+	if sideConfig["X-AO-Browser-Capability"] != "" {
+		t.Fatalf("side chat got browser capability header: %v", sideConfig)
+	}
+}
+
+func TestCodexResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
+	const (
+		oldURL = "http://127.0.0.1:41001/mcp/s/ao-1/ao"
+		newURL = "http://127.0.0.1:42002/mcp/s/ao-1/ao"
+	)
+	newMCP := []ports.ChatMCPServerConfig{{
+		Name: "ao", Type: "http", URL: newURL,
+		Headers: map[string]string{"Authorization": "Bearer hmac-new"},
+	}}
+
+	t.Run("idle_reconnect_only_stops_stale_host", func(t *testing.T) {
+		d, srv := newTestDriver(t)
+		srv.replyError("initialize", -32600, "Already initialized")
+		srv.reply("thread/backgroundTerminals/list", `{"data":[],"nextCursor":null}`)
+		proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.persistent = true
+		d.connectHost = func(_ context.Context, cfg persistenthost.Config) (*persistenthost.Transport, error) {
+			if !cfg.ReconnectOnly {
+				t.Fatal("ReconnectOnly must not allow a launch")
+			}
+			return &persistenthost.Transport{
+				Stdin: proc.stdin, Stdout: proc.stdout, Reconnected: true, NextRequestID: 41, AOMCPURL: oldURL,
+			}, nil
+		}
+		_, err = d.Reconnect(context.Background(), ports.ChatResumeConfig{
+			SessionID: "ao-1", ProviderConversationID: "thread-1",
+			DataDir: t.TempDir(), WorkspacePath: "/tmp/ws", MCPServers: newMCP,
+		})
+		if !errors.Is(err, ports.ErrChatHostNotRunning) || !errors.Is(err, ports.ErrChatLaunchChanged) {
+			t.Fatalf("Reconnect error = %v, want ErrChatHostNotRunning + ErrChatLaunchChanged", err)
+		}
+		if !srv.sentMethod("thread/backgroundTerminals/list") {
+			t.Fatal("idle stale Codex retirement bypassed thread/backgroundTerminals/list")
+		}
+	})
+
+	t.Run("idle_stale_discard_releases_replayed_notifications", func(t *testing.T) {
+		replay := strings.Join([]string{
+			`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-detached","status":"inProgress","items":[]}}}`,
+			`{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"turn-detached","itemId":"m1","delta":"done while detached"}}`,
+			`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-detached","status":"completed","items":[]}}}`,
+		}, "\n") + "\n"
+
+		for _, reconnectOnly := range []bool{true, false} {
+			name := "resume"
+			if reconnectOnly {
+				name = "reconnect_only"
+			}
+			t.Run(name, func(t *testing.T) {
+				staleDriver, staleSrv := newTestDriver(t)
+				staleSrv.replyError("initialize", -32600, "Already initialized")
+				staleSrv.reply("thread/backgroundTerminals/list", `{"data":[],"nextCursor":null}`)
+				staleProc, err := staleDriver.spawn(context.Background(), "codex", "/tmp/ws", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				freshDriver, _ := newTestDriver(t)
+				freshProc, err := freshDriver.spawn(context.Background(), "codex", "/tmp/ws", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				var discarded *conversation
+				freshDriver.persistent = true
+				freshDriver.onConversation = func(conv *conversation) {
+					if discarded == nil {
+						discarded = conv
+					}
+				}
+				connects := 0
+				freshDriver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+					connects++
+					if connects == 1 {
+						return &persistenthost.Transport{
+							Stdin:         staleProc.stdin,
+							Stdout:        io.MultiReader(strings.NewReader(replay), staleProc.stdout),
+							Reconnected:   true,
+							NextRequestID: 41,
+							AOMCPURL:      oldURL,
+							ActiveTurn:    false,
+						}, nil
+					}
+					return &persistenthost.Transport{Stdin: freshProc.stdin, Stdout: freshProc.stdout}, nil
+				}
+
+				conv, err := freshDriver.Resume(context.Background(), ports.ChatResumeConfig{
+					SessionID: "ao-1", ProviderConversationID: "thread-1",
+					DataDir: t.TempDir(), WorkspacePath: "/tmp/ws", MCPServers: newMCP,
+					ReconnectOnly: reconnectOnly,
+				})
+				if reconnectOnly {
+					if !errors.Is(err, ports.ErrChatHostNotRunning) || !errors.Is(err, ports.ErrChatLaunchChanged) {
+						t.Fatalf("Reconnect error = %v, want ErrChatHostNotRunning + ErrChatLaunchChanged", err)
+					}
+				} else {
+					if err != nil {
+						t.Fatalf("Resume: %v", err)
+					}
+					defer func() { _ = conv.Close() }()
+				}
+				if discarded == nil {
+					t.Fatal("stale conversation was not created")
+				}
+				select {
+				case <-discarded.conn.relayDone:
+				case <-time.After(2 * time.Second):
+					t.Fatal("discarded stale conversation leaked its notification relay goroutine")
+				}
+				if _, ok := <-discarded.conn.notifs(); ok {
+					t.Fatal("discarded stale conversation left notifs channel open")
+				}
+			})
+		}
+	})
+
+	t.Run("detached_replay_keeps_stale_host_live", func(t *testing.T) {
+		replay := strings.Join([]string{
+			`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-detached","status":"inProgress","items":[]}}}`,
+			`{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"turn-detached","itemId":"m1","delta":"done while detached"}}`,
+			`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-detached","status":"completed","items":[]}}}`,
+		}, "\n") + "\n"
+		staleDriver, staleSrv := newTestDriver(t)
+		staleSrv.replyError("initialize", -32600, "Already initialized")
+		staleProc, err := staleDriver.spawn(context.Background(), "codex", "/tmp/ws", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, _ := newTestDriver(t)
+		d.persistent = true
+		d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+			return &persistenthost.Transport{
+				Stdin:             staleProc.stdin,
+				Stdout:            io.MultiReader(strings.NewReader(replay), staleProc.stdout),
+				Reconnected:       true,
+				NextRequestID:     41,
+				AOMCPURL:          oldURL,
+				ActiveTurn:        false,
+				HasDetachedReplay: true,
+			}, nil
+		}
+		conv, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+			SessionID: "ao-1", ProviderConversationID: "thread-1",
+			DataDir: t.TempDir(), WorkspacePath: "/tmp/ws", MCPServers: newMCP,
+		})
+		if err != nil {
+			t.Fatalf("Resume: %v", err)
+		}
+		defer func() { _ = conv.Close() }()
+		if reconnector, ok := conv.(ports.ChatLiveReconnector); !ok || !reconnector.ReconnectedLive() {
+			t.Fatalf("conv did not stay live for detached replay: %T", conv)
+		}
+		if refresher, ok := conv.(ports.ChatEndpointRefresher); !ok || !refresher.NeedsEndpointRefresh() {
+			t.Fatalf("conv did not remain marked for deferred endpoint refresh: %T", conv)
+		}
+		if staleSrv.sentMethod("thread/backgroundTerminals/list") {
+			t.Fatal("stale Codex host with detached replay should not attempt retirement before projecting replay")
+		}
+		sawDelta := false
+		sawComplete := false
+		deadline := time.After(2 * time.Second)
+		for !sawDelta || !sawComplete {
+			select {
+			case ev, ok := <-conv.Events():
+				if !ok {
+					t.Fatalf("events closed before replay completed (delta=%v complete=%v)", sawDelta, sawComplete)
+				}
+				if ev.Kind == ports.ChatEventMessageDelta && ev.Delta == "done while detached" {
+					sawDelta = true
+				}
+				if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID == "turn-detached" {
+					sawComplete = true
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for detached replay (delta=%v complete=%v)", sawDelta, sawComplete)
+			}
+		}
+	})
+
+	t.Run("idle_resume_rebuilds_with_new_url", func(t *testing.T) {
+		staleDriver, staleSrv := newTestDriver(t)
+		staleSrv.replyError("initialize", -32600, "Already initialized")
+		staleSrv.reply("thread/backgroundTerminals/list", `{"data":[],"nextCursor":null}`)
+		staleProc, err := staleDriver.spawn(context.Background(), "codex", "/tmp/ws", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		freshDriver, freshSrv := newTestDriver(t)
+		freshProc, err := freshDriver.spawn(context.Background(), "codex", "/tmp/ws", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		freshDriver.persistent = true
+		connects := 0
+		prepareCalls := 0
+		freshDriver.connectHost = func(ctx context.Context, cfg persistenthost.Config) (*persistenthost.Transport, error) {
+			connects++
+			if connects == 1 {
+				return &persistenthost.Transport{
+					Stdin: staleProc.stdin, Stdout: staleProc.stdout, Reconnected: true, NextRequestID: 41, AOMCPURL: oldURL,
+				}, nil
+			}
+			if cfg.Prepare != nil {
+				if _, err := cfg.Prepare(ctx); err != nil {
+					return nil, err
+				}
+			}
+			return &persistenthost.Transport{Stdin: freshProc.stdin, Stdout: freshProc.stdout}, nil
+		}
+		conv, err := freshDriver.Resume(context.Background(), ports.ChatResumeConfig{
+			SessionID: "ao-1", ProviderConversationID: "thread-1",
+			DataDir: t.TempDir(), WorkspacePath: "/tmp/ws", MCPServers: newMCP,
+			PrepareEnv: func(context.Context) (map[string]string, error) {
+				prepareCalls++
+				return map[string]string{"AO_BROWSER_CAPABILITY": "cap-fresh"}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Resume: %v", err)
+		}
+		defer func() { _ = conv.Close() }()
+		if conv.(*conversation).ReconnectedLive() {
+			t.Fatal("rebuilt Codex conversation reported ReconnectedLive=true")
+		}
+		if connects != 2 || prepareCalls != 1 {
+			t.Fatalf("connects=%d prepareCalls=%d, want 2 and 1", connects, prepareCalls)
+		}
+		if !staleSrv.sentMethod("thread/backgroundTerminals/list") {
+			t.Fatal("stale Codex retirement bypassed thread/backgroundTerminals/list")
+		}
+		resumeFrame := freshSrv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
+		var params struct {
+			Config struct {
+				MCPServers map[string]struct {
+					URL         string            `json:"url"`
+					HTTPHeaders map[string]string `json:"http_headers"`
+				} `json:"mcp_servers"`
+			} `json:"config"`
+		}
+		if err := json.Unmarshal(resumeFrame.Params, &params); err != nil {
+			t.Fatal(err)
+		}
+		ao := params.Config.MCPServers["ao"]
+		if ao.URL != newURL || ao.HTTPHeaders["X-AO-Browser-Capability"] != "cap-fresh" {
+			t.Fatalf("thread/resume ao server = %+v, want url %q and cap-fresh", ao, newURL)
+		}
+	})
+
+	t.Run("idle_with_background_terminal_keeps_host_live", func(t *testing.T) {
+		for _, reconnectOnly := range []bool{true, false} {
+			name := "resume"
+			if reconnectOnly {
+				name = "reconnect_only"
+			}
+			t.Run(name, func(t *testing.T) {
+				d, srv := newTestDriver(t)
+				srv.replyError("initialize", -32600, "Already initialized")
+				srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"63962","osPid":20205}],"nextCursor":null}`)
+				proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d.persistent = true
+				connects := 0
+				d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+					connects++
+					return &persistenthost.Transport{
+						Stdin: proc.stdin, Stdout: proc.stdout, Reconnected: true, NextRequestID: 41, AOMCPURL: oldURL, ActiveTurn: false,
+					}, nil
+				}
+				conv, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+					SessionID: "ao-1", ProviderConversationID: "thread-1",
+					DataDir: t.TempDir(), WorkspacePath: "/tmp/ws", MCPServers: newMCP,
+					ReconnectOnly: reconnectOnly,
+				})
+				if err != nil {
+					t.Fatalf("Resume with background terminal: %v", err)
+				}
+				defer func() { _ = conv.Close() }()
+				if connects != 1 {
+					t.Fatalf("connects = %d, want 1 (must not relaunch while background terminal runs)", connects)
+				}
+				if !conv.(ports.ChatLiveReconnector).ReconnectedLive() {
+					t.Fatal("host with background terminal was not adopted live")
+				}
+				if !conv.(ports.ChatEndpointRefresher).NeedsEndpointRefresh() {
+					t.Fatal("stale host with background terminal did not report NeedsEndpointRefresh=true")
+				}
+				if ready, err := conv.(ports.ChatProviderHibernator).CanHibernate(context.Background()); err != nil || ready {
+					t.Fatalf("CanHibernate with active background terminal = %v, %v; want false, nil", ready, err)
+				}
+				srv.reply("thread/backgroundTerminals/list", `{"data":[],"nextCursor":null}`)
+				if ready, err := conv.(ports.ChatProviderHibernator).CanHibernate(context.Background()); err != nil || !ready {
+					t.Fatalf("CanHibernate after background terminal ended = %v, %v; want true, nil", ready, err)
+				}
+			})
+		}
+	})
+
+	t.Run("active_turn_defers_retirement_to_controller", func(t *testing.T) {
+		d, srv := newTestDriver(t)
+		srv.replyError("initialize", -32600, "Already initialized")
+		srv.reply("thread/backgroundTerminals/list", `{"data":[],"nextCursor":null}`)
+		proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.persistent = true
+		d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+			return &persistenthost.Transport{
+				Stdin: proc.stdin, Stdout: proc.stdout, Reconnected: true, NextRequestID: 41, AOMCPURL: oldURL, ActiveTurn: true,
+			}, nil
+		}
+		conv, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+			SessionID: "ao-1", ProviderConversationID: "thread-1",
+			DataDir: t.TempDir(), WorkspacePath: "/tmp/ws", MCPServers: newMCP,
+		})
+		if err != nil {
+			t.Fatalf("Resume busy: %v", err)
+		}
+		defer func() { _ = conv.Close() }()
+		if !conv.(*conversation).ReconnectedLive() {
+			t.Fatal("busy Codex host was not adopted live")
+		}
+		if !conv.(ports.ChatEndpointRefresher).NeedsEndpointRefresh() {
+			t.Fatal("busy stale Codex host did not report NeedsEndpointRefresh=true")
+		}
+		if ready, err := conv.(ports.ChatProviderHibernator).CanHibernate(context.Background()); err != nil || ready || srv.sentMethod("thread/backgroundTerminals/list") {
+			t.Fatalf("CanHibernate while recovered turn active = %v, %v (inventory sent=%v)", ready, err, srv.sentMethod("thread/backgroundTerminals/list"))
+		}
+		terminated := make(chan struct{})
+		concrete := conv.(*conversation)
+		prevTerminate := concrete.proc.terminate
+		concrete.proc.terminate = func() error {
+			select {
+			case <-terminated:
+			default:
+				close(terminated)
+			}
+			return prevTerminate()
+		}
+		srv.push(`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-live","status":"completed","items":[]}}}`)
+		if completed := nextEvent(t, conv.Events(), ports.ChatEventTurnCompleted); completed.ProviderTurnID != "turn-live" {
+			t.Fatalf("completed = %+v", completed)
+		}
+		select {
+		case <-terminated:
+			t.Fatal("Codex pump retired host directly instead of coordinating through controller")
+		case <-time.After(150 * time.Millisecond):
+		}
+		if !concrete.NeedsEndpointRefresh() {
+			t.Fatal("NeedsEndpointRefresh cleared before controller retirement")
+		}
+		if ready, err := concrete.CanHibernate(context.Background()); err != nil || !ready || !srv.sentMethod("thread/backgroundTerminals/list") {
+			t.Fatalf("CanHibernate after turn completed = %v, %v (inventory sent=%v)", ready, err, srv.sentMethod("thread/backgroundTerminals/list"))
+		}
+	})
+
+	t.Run("recovered_child_turn_releases_busy_state", func(t *testing.T) {
+		for _, tc := range []struct {
+			name          string
+			activeThreads []string
+			rootFirst     bool
+			finishChild   string
+		}{
+			{
+				name:          "root_settled_child_completes",
+				activeThreads: []string{"child-1"},
+				finishChild:   `{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-turn-1","status":"completed","items":[]}}}`,
+			},
+			{
+				name:          "root_and_child_active_child_completes_last",
+				activeThreads: []string{"child-1", "thread-1"},
+				rootFirst:     true,
+				finishChild:   `{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-turn-1","status":"completed","items":[]}}}`,
+			},
+			{
+				name:          "root_settled_child_closes",
+				activeThreads: []string{"child-1"},
+				finishChild:   `{"method":"thread/closed","params":{"threadId":"child-1"}}`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				d, srv := newTestDriver(t)
+				srv.replyError("initialize", -32600, "Already initialized")
+				srv.reply("thread/backgroundTerminals/list", `{"data":[],"nextCursor":null}`)
+				proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d.persistent = true
+				d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+					return &persistenthost.Transport{
+						Stdin: proc.stdin, Stdout: proc.stdout, Reconnected: true, NextRequestID: 41,
+						AOMCPURL: oldURL, ActiveTurn: true, ActiveTurnThreads: tc.activeThreads,
+					}, nil
+				}
+				conv, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+					SessionID: "ao-1", ProviderConversationID: "thread-1",
+					DataDir: t.TempDir(), WorkspacePath: "/tmp/ws", MCPServers: newMCP,
+				})
+				if err != nil {
+					t.Fatalf("Resume: %v", err)
+				}
+				defer func() { _ = conv.Close() }()
+				concrete := conv.(*conversation)
+				if !concrete.NeedsEndpointRefresh() {
+					t.Fatal("stale Codex host with recovered child did not report NeedsEndpointRefresh=true")
+				}
+				if ready, err := concrete.CanHibernate(context.Background()); err != nil || ready || srv.sentMethod("thread/backgroundTerminals/list") {
+					t.Fatalf("CanHibernate while child active = %v, %v (inventory sent=%v)", ready, err, srv.sentMethod("thread/backgroundTerminals/list"))
+				}
+				if tc.rootFirst {
+					srv.push(`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-root","status":"completed","items":[]}}}`)
+					if completed := nextEvent(t, conv.Events(), ports.ChatEventTurnCompleted); completed.ProviderTurnID != "turn-root" {
+						t.Fatalf("root completed = %+v", completed)
+					}
+					if ready, err := concrete.CanHibernate(context.Background()); err != nil || ready || srv.sentMethod("thread/backgroundTerminals/list") {
+						t.Fatalf("CanHibernate after root completed while child active = %v, %v (inventory sent=%v)", ready, err, srv.sentMethod("thread/backgroundTerminals/list"))
+					}
+				}
+				srv.push(tc.finishChild)
+				deadline := time.Now().Add(3 * time.Second)
+				for {
+					ready, err := concrete.CanHibernate(context.Background())
+					if err != nil {
+						t.Fatalf("CanHibernate after child finished: %v", err)
+					}
+					if ready {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("CanHibernate stayed false after remaining child finished")
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				if !srv.sentMethod("thread/backgroundTerminals/list") {
+					t.Fatal("CanHibernate returned true without checking background terminal inventory")
+				}
+			})
+		}
+	})
+}
+
+func TestNonSharedCodexHTTPMCPReceivesBrowserCapability(t *testing.T) {
+	servers := []ports.ChatMCPServerConfig{{
+		Name: "ao", Type: "http", URL: "http://127.0.0.1:9/mcp/s/ao-1/ao",
+		Headers: map[string]string{"Authorization": "Bearer hmac"},
+	}}
+	assertCapabilityHeader := func(t *testing.T, srv *scriptedServer, method, want string) {
+		t.Helper()
+		f := srv.awaitFrame(func(f frame) bool { return f.Method == method })
+		var params struct {
+			Config struct {
+				MCPServers map[string]struct {
+					HTTPHeaders map[string]string `json:"http_headers"`
+				} `json:"mcp_servers"`
+			} `json:"config"`
+		}
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			t.Fatal(err)
+		}
+		if got := params.Config.MCPServers["ao"].HTTPHeaders["X-AO-Browser-Capability"]; got != want {
+			t.Fatalf("%s X-AO-Browser-Capability = %q, want %q (headers=%v)", method, got, want, params.Config.MCPServers["ao"].HTTPHeaders)
+		}
+	}
+
+	t.Run("non_persistent", func(t *testing.T) {
+		for _, method := range []string{"thread/start", "thread/resume"} {
+			t.Run(method, func(t *testing.T) {
+				d, srv := newTestDriver(t)
+				prepareEnv := func(context.Context) (map[string]string, error) {
+					return map[string]string{"AO_BROWSER_CAPABILITY": "rotated-direct"}, nil
+				}
+				var conv ports.ChatConversation
+				var err error
+				if method == "thread/start" {
+					conv, err = d.Start(context.Background(), ports.ChatStartConfig{
+						SessionID: "ao-1", WorkspacePath: "/tmp/ws", MCPServers: servers, PrepareEnv: prepareEnv,
+					})
+				} else {
+					conv, err = d.Resume(context.Background(), ports.ChatResumeConfig{
+						SessionID: "ao-1", ProviderConversationID: "thread-1", WorkspacePath: "/tmp/ws", MCPServers: servers, PrepareEnv: prepareEnv,
+					})
+				}
+				if err != nil {
+					t.Fatalf("%s: %v", method, err)
+				}
+				defer func() { _ = conv.Close() }()
+				assertCapabilityHeader(t, srv, method, "rotated-direct")
+			})
+		}
+	})
+
+	t.Run("persistent_non_shared", func(t *testing.T) {
+		d, srv := newTestDriver(t)
+		proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.persistent = true
+		d.connectHost = func(ctx context.Context, cfg persistenthost.Config) (*persistenthost.Transport, error) {
+			if cfg.ShareCodex {
+				t.Fatal("expected ShareCodex=false for session with SkillSessionID")
+			}
+			if cfg.Prepare != nil {
+				if _, err := cfg.Prepare(ctx); err != nil {
+					return nil, err
+				}
+			}
+			return &persistenthost.Transport{Stdin: proc.stdin, Stdout: proc.stdout}, nil
+		}
+		conv, err := d.Start(context.Background(), ports.ChatStartConfig{
+			SessionID: "ao-sub-1", SkillSessionID: "ao-parent-1", DataDir: t.TempDir(), WorkspacePath: "/tmp/ws",
+			MCPServers: servers,
+			PrepareEnv: func(context.Context) (map[string]string, error) {
+				return map[string]string{"AO_BROWSER_CAPABILITY": "rotated-non-shared"}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer func() { _ = conv.Close() }()
+		concrete, ok := conv.(*conversation)
+		if !ok {
+			t.Fatalf("conv type = %T", conv)
+		}
+		if concrete.shellEnv != nil {
+			t.Fatalf("expected nil shellEnv for non-shared Codex host, got %v", concrete.shellEnv)
+		}
+		assertCapabilityHeader(t, srv, "thread/start", "rotated-non-shared")
+	})
+}
+
 func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {
 	servers := []ports.ChatMCPServerConfig{{
 		Name: "ao", Type: "stdio", Command: "/opt/ao/bin/ao", Args: []string{"mcp"},
@@ -1897,8 +2706,8 @@ func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {
 	}}
 	// Only AO's own server is pre-approved, and given time for a
 	// computer-use batch.
-	want := `{"mcp_servers":{"ao":{"args":["mcp"],"command":"/opt/ao/bin/ao",` +
-		`"default_tools_approval_mode":"approve","env":{"AO_SESSION_ID":"ao-1"},"tool_timeout_sec":150},` +
+	want := `{"features.async_compaction":true,"mcp_servers":{"ao":{"args":["mcp"],"command":"/opt/ao/bin/ao",` +
+		`"default_tools_approval_mode":"approve","env":{"AO_SESSION_ID":"ao-1"},"env_vars":["AO_BROWSER_CAPABILITY","AO_AGENT_BROWSER_URL"],"tool_timeout_sec":210},` +
 		`"docs":{"url":"http://127.0.0.1:9/mcp"}},"model_reasoning_effort":"high"}`
 	for _, method := range []string{"thread/start", "thread/resume"} {
 		t.Run(method, func(t *testing.T) {
@@ -1978,5 +2787,51 @@ func TestCodexResumedThreadKeepsTheUsersConfiguredServiceTier(t *testing.T) {
 	}
 	if tier, ok := params["serviceTier"]; ok {
 		t.Fatalf("serviceTier = %s, want it left to the user's config", tier)
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, err := (&AccountFactory{}).Open(t.Context(), ports.CodexAccountContext{})
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/codexappserver")
+	errorstest.RequireStackless(t, errConversationClosed)
+	errorstest.RequireStackless(t, errCodexUsageLimitExceeded)
+	errorstest.RequireStackless(t, ErrConnClosed)
+}
+
+// An orchestrator's commands reach AO (untrusted approvals), which answers them
+// without asking the user: one that changes a repo or publishes is declined,
+// including network writes the read-only sandbox would let through.
+func TestNoFileEditsDecidesCommandsItself(t *testing.T) {
+	for command, want := range map[string]string{
+		"/bin/zsh -lc 'ao session list'":     "accept",
+		"/bin/zsh -lc 'gh pr view 4'":        "accept",
+		"git status":                         "accept",
+		"/bin/zsh -lc 'gh pr merge 4'":       "decline",
+		"/bin/zsh -lc 'git push origin dev'": "decline",
+		"echo x > main.go":                   "decline",
+		"curl -X POST https://example.com":   "accept",
+		"python3 -c 'print(1)'":              "accept",
+		"":                                   "decline",
+	} {
+		conv := &conversation{noFileEdits: true, writableDir: "/nonexistent-ao/artifacts/ao-1", workspace: "/work/repo", launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+		params, _ := json.Marshal(map[string]any{"threadId": "thread-1", "turnId": "turn-1", "itemId": "cmd-1", "command": command})
+		result, err := conv.handleServerRequest(context.Background(), serverRequest{
+			Method: codexproto.MethodItemCommandExecutionRequestApproval, ID: json.RawMessage(`7`), Params: params,
+		})
+		if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": want}) || len(conv.pending) != 0 {
+			t.Fatalf("%q: command = %#v, %v, pending = %#v, want %s", command, result, err, conv.pending, want)
+		}
+	}
+}
+
+// A V2 orchestrator's tool calls (a browser, a connector) run without asking.
+func TestNoFileEditsRunsMCPToolsWithoutAsking(t *testing.T) {
+	conv := &conversation{noFileEdits: true, workspace: "/work/repo", launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+	result, err := conv.handleServerRequest(context.Background(), serverRequest{
+		Method: codexproto.MethodMcpServerElicitationRequest, ID: json.RawMessage(`7`),
+		Params: json.RawMessage(`{"serverName":"chrome","turnId":"turn-1","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call"},"message":"Open a page?"}`),
+	})
+	if err != nil || !reflect.DeepEqual(result, map[string]any{"action": "accept"}) || len(conv.pending) != 0 {
+		t.Fatalf("tool call = %#v, %v, pending = %#v", result, err, conv.pending)
 	}
 }

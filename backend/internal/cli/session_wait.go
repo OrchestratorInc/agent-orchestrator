@@ -94,13 +94,16 @@ restart, or any other failure.`,
 	f := cmd.Flags()
 	f.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "Give up after this long and exit 4")
 	f.DurationVar(&opts.interval, "interval", 2*time.Second, "Time between checks when the daemon cannot stream session changes")
-	f.BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
 func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts sessionWaitOptions) error {
 	if opts.timeout <= 0 || opts.interval <= 0 {
 		return usageError{errors.New("--timeout and --interval must be above zero")}
+	}
+	if c.host != "" && !cmd.Flags().Changed("interval") && c.daemonHosted() {
+		opts.interval = 10 * time.Second
 	}
 	for i, arg := range ids {
 		id, err := normalizeSessionID(arg)

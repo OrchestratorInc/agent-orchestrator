@@ -1,9 +1,8 @@
 import type { WorkspaceSession } from "../types/workspace";
 import type { CloudCpClient } from "./cloud-cp";
 import { CloudCpError } from "./cloud-cp/errors";
-import { FREESTYLE_PROVIDER } from "./cloud-offering";
+import { startsInPlace } from "./cloud-offering";
 import {
-	CLOUD_STARTUP_ERROR_CODES,
 	cloudLifecycleStage as sharedLifecycleStage,
 	cloudPausedByCoder,
 	cloudStartupProblem as sharedStartupProblem,
@@ -37,7 +36,7 @@ const STARTING_SANDBOX_STATES = new Set(["requested", "provisioning", "bootstrap
 const WORKER_PENDING_SANDBOX_STATES = new Set([...STARTING_SANDBOX_STATES, "running", "failed"]);
 
 /**
- * A Freestyle Chat session starting, waking, or waiting on a worker that is not
+ * A boat or Freestyle Chat session starting, waking, or waiting on a worker that is not
  * connected (including a running sandbox whose worker dropped): it stays on its conversation
  * (no startup screen), its composer shimmers, and messages queue until its
  * worker connects. Other providers start behind the startup screen, which
@@ -45,7 +44,7 @@ const WORKER_PENDING_SANDBOX_STATES = new Set([...STARTING_SANDBOX_STATES, "runn
  */
 export function cloudChatStartingInPlace(session?: WorkspaceSession): boolean {
 	const cloud = session?.cloud;
-	if (session?.mode !== "chat" || cloud?.sandboxProvider !== FREESTYLE_PROVIDER || session.runtimeConnected) return false;
+	if (session?.mode !== "chat" || !cloud || !startsInPlace(cloud.sandboxProvider) || session.runtimeConnected) return false;
 	// Only a session meant to run is starting: a paused one keeps its badge, and
 	// one being deleted (or archived) is going away, not getting ready.
 	return cloud.desiredState === "running" && WORKER_PENDING_SANDBOX_STATES.has(cloud.observedState ?? "");
@@ -128,16 +127,6 @@ export function cloudStartupProblem(session?: WorkspaceSession): CloudStartupPro
 		case "startup_failed": return { phase: "failed", message: problem.message, code: problem.code, ...(problem.detail ? { detail: problem.detail } : {}), recovery: "startup_retry" };
 	}
 }
-
-/**
- * Startup errors the worker reports after it checked in, because it could not
- * prepare the workspace or start the terminal agent in it: the shared model's
- * worker-reported codes. The agent does not start until the user reopens the
- * session or selects Retry, so they are final even with the runtime connected.
- */
-export const WORKSPACE_STARTUP_ERROR_CODES: ReadonlySet<string> = new Set(
-	Object.entries(CLOUD_STARTUP_ERROR_CODES).filter(([, known]) => known.reported === "worker").map(([code]) => code),
-);
 
 export { isWorkspaceStartupError };
 

@@ -32,6 +32,7 @@ func TestAgyPrepareSharesHistoryNotLogin(t *testing.T) {
 	write(t, filepath.Join(device, "projects.json"), "{}")
 	write(t, filepath.Join(device, "projects.json.1234.tmp"), "{}")
 	write(t, filepath.Join(device, "google_accounts.json"), `{"active":"me@example.com"}`)
+	write(t, filepath.Join(device, "antigravity-unified-session"), "")
 	write(t, filepath.Join(device, "mcp-oauth-tokens.json"), "{}")
 
 	a := &Agy{DeviceHome: device}
@@ -50,7 +51,7 @@ func TestAgyPrepareSharesHistoryNotLogin(t *testing.T) {
 	for _, name := range []string{"antigravity-oauth-token", "conversation_summaries.db", "jetski_state.pbtxt", "log"} {
 		absent(t, filepath.Join(home, "antigravity-cli", name))
 	}
-	for _, name := range []string{"google_accounts.json", "mcp-oauth-tokens.json", "projects.json.1234.tmp"} {
+	for _, name := range []string{"google_accounts.json", "antigravity-unified-session", "mcp-oauth-tokens.json", "projects.json.1234.tmp"} {
 		absent(t, filepath.Join(home, name))
 	}
 	for _, dir := range []string{"antigravity-cli", "antigravity-acp"} {
@@ -61,6 +62,40 @@ func TestAgyPrepareSharesHistoryNotLogin(t *testing.T) {
 	// The first-run screens done on the computer are done on the account.
 	if data, err := os.ReadFile(filepath.Join(home, "antigravity-cli", "cache", "onboarding.json")); err != nil || !strings.Contains(string(data), "true") {
 		t.Fatalf("onboarding not carried: %q %v", data, err)
+	}
+
+	// Any leftover symlink at the unified-session marker (including one
+	// pointing to an earlier GEMINI_HOME) is removed without touching its
+	// target, while a real account-owned marker is kept.
+	markerLink := filepath.Join(home, "antigravity-unified-session")
+	if err := os.Symlink(filepath.Join(device, "antigravity-unified-session"), markerLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Prepare(home); err != nil {
+		t.Fatal(err)
+	}
+	absent(t, markerLink)
+	if _, err := os.Stat(filepath.Join(device, "antigravity-unified-session")); err != nil {
+		t.Fatalf("Prepare removed device marker: %v", err)
+	}
+	oldMarker := filepath.Join(t.TempDir(), "antigravity-unified-session")
+	write(t, oldMarker, "old")
+	if err := os.Symlink(oldMarker, markerLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Prepare(home); err != nil {
+		t.Fatal(err)
+	}
+	absent(t, markerLink)
+	if _, err := os.Stat(oldMarker); err != nil {
+		t.Fatalf("Prepare removed old device marker target: %v", err)
+	}
+	write(t, markerLink, "acct")
+	if err := a.Prepare(home); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(markerLink); err != nil || string(data) != "acct" {
+		t.Fatalf("account-owned marker = %q, %v; want preserved", data, err)
 	}
 }
 
@@ -223,6 +258,81 @@ func TestAgyLogoutRemovesOnlyTheFolderSignIn(t *testing.T) {
 	if err := a.Logout(context.Background(), ""); err == nil {
 		t.Fatal("signing out the computer's own login succeeded")
 	}
+
+	// Logout refuses to follow a symlinked account home into another directory.
+	target := t.TempDir()
+	write(t, filepath.Join(target, "antigravity-unified-session"), "")
+	write(t, filepath.Join(target, "antigravity-cli", "antigravity-oauth-token-unified"), "{}")
+	linkedHome := filepath.Join(t.TempDir(), "linked-acct")
+	if err := os.Symlink(target, linkedHome); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Logout(context.Background(), linkedHome); err == nil {
+		t.Fatal("Logout followed a symlinked account home")
+	}
+	if _, err := os.Stat(filepath.Join(target, "antigravity-unified-session")); err != nil {
+		t.Fatalf("Logout removed marker outside account home: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "antigravity-cli", "antigravity-oauth-token-unified")); err != nil {
+		t.Fatalf("Logout removed token outside account home: %v", err)
+	}
+}
+
+// TestAgyIdentityReadsTheUnifiedSignIn: agy 1.5.30 keeps a folder's sign-in
+// in antigravity-oauth-token-unified, whose format is not documented. A
+// non-empty file is a sign-in; its email is read when it is the older JSON.
+func TestAgyIdentityReadsTheUnifiedSignIn(t *testing.T) {
+	a := &Agy{DeviceHome: t.TempDir(), Binary: func(context.Context) (string, error) { return "", errors.New("no agy here") }}
+	for _, tc := range []struct {
+		name, file, email string
+		signedIn          bool
+	}{
+		{"opaque", "\x00\x01opaque SECRET", "", true},
+		{"json email", `{"token":{"refresh_token":"r"},"id_token_email":"new@example.com"}`, "new@example.com", true},
+		{"empty", "  \n", "", false},
+	} {
+		home := t.TempDir()
+		write(t, filepath.Join(home, "antigravity-cli", "antigravity-oauth-token-unified"), tc.file)
+		got, err := a.Identity(context.Background(), home)
+		if err != nil || got.SignedIn != tc.signedIn || got.LoggedIn != tc.signedIn || got.Email != tc.email {
+			t.Fatalf("%s: identity = %+v, %v", tc.name, got, err)
+		}
+	}
+
+	// The unified file wins over an older build's leftover file.
+	home := t.TempDir()
+	write(t, filepath.Join(home, "antigravity-cli", "antigravity-oauth-token"), `{"token":{},"id_token_email":"old@example.com"}`)
+	write(t, filepath.Join(home, "antigravity-acp", "antigravity-oauth-token-unified"), `{"id_token_email":"new@example.com"}`)
+	if got, err := a.Identity(context.Background(), home); err != nil || !got.SignedIn || got.Email != "new@example.com" {
+		t.Fatalf("unified and old files = %+v, %v, want the unified sign-in", got, err)
+	}
+}
+
+// TestAgyUnifiedSignInIsSharedWithACPAndSignedOut: the 1.5.30 sign-in files
+// reach the account's ACP server, and Logout removes them.
+func TestAgyUnifiedSignInIsSharedWithACPAndSignedOut(t *testing.T) {
+	device, home := t.TempDir(), filepath.Join(t.TempDir(), "acct")
+	names := []string{"antigravity-oauth-token-unified", "antigravity-oauth-token-unified-session"}
+	for _, name := range names {
+		write(t, filepath.Join(home, "antigravity-cli", name), "x")
+	}
+	write(t, filepath.Join(home, "antigravity-unified-session"), "")
+	if err := (&Agy{DeviceHome: device}).Prepare(home); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		linksTo(t, filepath.Join(home, "antigravity-acp", name), filepath.Join(home, "antigravity-cli", name))
+		absent(t, filepath.Join(device, "antigravity-cli", name))
+	}
+	if err := (&Agy{}).Logout(context.Background(), home); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"antigravity-cli", "antigravity-acp"} {
+		for _, name := range names {
+			absent(t, filepath.Join(home, dir, name))
+		}
+	}
+	absent(t, filepath.Join(home, "antigravity-unified-session"))
 }
 
 func TestAgyLaunchAndSignInNameTheFolder(t *testing.T) {
@@ -249,4 +359,33 @@ func TestAgyLaunchAndSignInNameTheFolder(t *testing.T) {
 	if !a.OptionalCLI() {
 		t.Fatal("agy's computer login is listed without agy installed")
 	}
+}
+
+// TestAgyShareSignInWithACPReturnsALinkItCannotMake: a sign-in the ACP server
+// cannot be linked to is an error, so Prepare does not report the folder
+// ready; a sign-in file the terminal has not written is skipped.
+func TestAgyShareSignInWithACPReturnsALinkItCannotMake(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user cannot write to")
+	}
+	home := t.TempDir()
+	if err := shareSignInWithACP(home); err != nil {
+		t.Fatalf("a folder with no sign-in = %v, want nothing to link", err)
+	}
+	write(t, filepath.Join(home, "antigravity-cli", "antigravity-oauth-token-unified"), "x")
+	acp := filepath.Join(home, "antigravity-acp")
+	if err := os.MkdirAll(acp, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(acp, 0o700) })
+	if err := shareSignInWithACP(home); err == nil {
+		t.Fatal("a link into a read-only ACP folder succeeded")
+	}
+	if err := os.Chmod(acp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := shareSignInWithACP(home); err != nil {
+		t.Fatalf("retry after the folder was fixed = %v", err)
+	}
+	linksTo(t, filepath.Join(acp, "antigravity-oauth-token-unified"), filepath.Join(home, "antigravity-cli", "antigravity-oauth-token-unified"))
 }

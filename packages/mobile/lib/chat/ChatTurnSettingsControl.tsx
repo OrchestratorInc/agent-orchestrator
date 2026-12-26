@@ -1,9 +1,9 @@
 import { Box, DropdownMenu, DropdownMenuItem, HorizontalDivider, Icon, RNHostView, Text } from "@expo/ui/jetpack-compose";
 import { height, testID, width } from "@expo/ui/jetpack-compose/modifiers";
 import { useState } from "react";
-import { ComposerControlsRow, HarnessMark, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, SUBMENU, useCloseMenuOnBack } from "../composeMenu.android";
+import { ComposerControlsRow, HarnessMark, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, SUBMENU, useCloseMenuOnBack, useMenuTriggers } from "../composeMenu.android";
 import { defaultModelChoice } from "../spawnModel";
-import { AUTOMATIC_MODEL } from "../agentSwitch";
+import { AUTOMATIC_MODEL, repickedSwitch } from "../agentSwitch";
 import { EffortSliderGauge } from "../effort-slider-host";
 import { PermissionPickerButton } from "../permission-picker";
 import { haptics } from "../haptics";
@@ -30,11 +30,13 @@ const MENU_WIDTH = 240;
  * then the provider's other settings, such as Fast mode or its agent, as iOS's
  * does: an on/off setting ticked while on, any other opening onto its choices.
  */
-export function ChatTurnSettingsControl({ snapshot, models, options, disabled, onSettings, onOption, effort, permissions, otherAgents }: ChatTurnSettingsControlProps) {
+export function ChatTurnSettingsControl({ snapshot, models, options, disabled, onSettings, onOption, effort, permissions, modelWheel, otherAgents }: ChatTurnSettingsControlProps) {
 	const t = useTheme();
 	const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
 	const close = () => setOpenMenu(null);
 	useCloseMenuOnBack(Boolean(openMenu), close);
+	// The capsule opens its menu and closes it again.
+	const triggers = useMenuTriggers();
 	const rows = turnSettingsRows(snapshot, models, options);
 	const select = (topic: string) => rows.find((row) => row.kind === "select" && turnSettingTopic(row) === topic);
 	const modelRow = select("model");
@@ -43,7 +45,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	// The effort has its slider; everything else the provider offers is listed
 	// under the models, or Android would have no way to reach it.
 	const otherRows = rows.filter((row) => row !== modelRow && row !== effortRow && row !== approvalRow);
-	const modelChoices = splitModelChoices(modelRow?.choices ?? []);
+	const modelChoices = splitModelChoices(modelRow?.choices ?? [], snapshot.harness);
 	const parts = turnSettingsParts(snapshot, models, options);
 	const off = Boolean(disabled);
 
@@ -65,16 +67,19 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	};
 	const settingOpen = openMenu?.startsWith("setting:") ?? false;
 	const agentOpen = openMenu?.startsWith("agent") ?? false;
+	const modelMenuOpen = openMenu === "model" || openMenu === "older" || settingOpen || agentOpen;
 	const pending = otherAgents?.pending;
-	// Another agent's model only records the pick; the switch runs with the next message.
-	const pick = (agentId: string, model: { id: string; label: string }, defaultLabel?: string) => {
+	// Another agent's model only records the pick; the switch runs with the
+	// next message. Another model of the agent already picked keeps what was
+	// turned on for it (see repickedSwitch).
+	const pick = (agentId: string, model: { id: string; label: string; unavailableReason?: string }, defaultLabel?: string) => {
 		close();
 		haptics.select();
-		otherAgents?.onPick({
+		otherAgents?.onPick(repickedSwitch({
 			harness: agentId,
 			model: model.id === AUTOMATIC_MODEL ? undefined : model.id,
 			modelLabel: model.id === AUTOMATIC_MODEL ? defaultLabel ?? "Default model" : model.label,
-		});
+		}, pending, otherAgents.fast));
 	};
 	// The running agent's model chosen again keeps the running agent (desktop's keepCurrent).
 	const chooseCurrent = (row: TurnSettingRow, value: string) => {
@@ -90,18 +95,26 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 			// filled in the card colour as the plus's circle is.
 			capsule={
 				<ModelCapsuleMenu
-					expanded={openMenu === "model" || openMenu === "older" || settingOpen || agentOpen}
-					onDismiss={close}
+					// With the wheels, the capsule opens them over the keyboard in
+					// place of its menu, putting the effort and permissions away.
+					expanded={!modelWheel && modelMenuOpen}
+					onDismiss={triggers.onDismiss("model", close)}
 					harness={capsuleHarness || undefined}
 					title={capsuleTitle}
-					onClick={() => setOpenMenu("model")}
+					onClick={() => {
+						if (!modelWheel) { triggers.onTrigger("model", modelMenuOpen, () => setOpenMenu("model"), close)(); return; }
+						haptics.tap();
+						effort?.slider.setOpen(false);
+						permissions?.slider.setOpen(false);
+						modelWheel.slider.setOpen(!modelWheel.slider.isOpen());
+					}}
 					enabled={!off && Boolean(modelRow || otherRows.length || otherAgents?.agents.length)}
 					testTag="chat-model"
 					// The capsule shows the model alone; TalkBack hears what it is a choice of.
 					contentDescription={pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model"}
 				>
 					{modelChoices.latest.map((choice) => (
-						<MenuRow key={choice.value} label={choice.label} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />
+						<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />
 					))}
 					{modelChoices.older.length ? (
 						<>
@@ -117,7 +130,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 								</DropdownMenu.Trigger>
 								<DropdownMenu.Items>
 									{modelChoices.older.map((choice) => (
-										<MenuRow key={choice.value} label={choice.label} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />
+										<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />
 									))}
 								</DropdownMenu.Items>
 							</DropdownMenu>
@@ -128,7 +141,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 					{otherAgents?.agents.length ? <HorizontalDivider color={t.borderDefault} /> : null}
 					{otherAgents?.agents.map((agent) => {
 						const list = otherAgents.models[agent.id];
-						const row = (model: { id: string; label: string }) => <MenuRow key={model.id} label={model.label} selected={pending?.harness === agent.id && (pending.model ?? AUTOMATIC_MODEL) === model.id} width={MENU_WIDTH} onClick={() => pick(agent.id, model, list?.defaultLabel)} />;
+						const row = (model: { id: string; label: string; unavailableReason?: string }) => <MenuRow key={model.id} label={model.label} unavailableReason={model.unavailableReason} selected={pending?.harness === agent.id && (pending.model ?? AUTOMATIC_MODEL) === model.id} width={MENU_WIDTH} onClick={() => pick(agent.id, model, list?.defaultLabel)} />;
 						return (
 							<DropdownMenu key={agent.id} expanded={openMenu === `agent:${agent.id}` || openMenu === `agent-older:${agent.id}`} properties={SUBMENU} onDismissRequest={() => setOpenMenu("model")} color={t.bgElevated}>
 								<DropdownMenu.Trigger>
@@ -182,7 +195,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 							</DropdownMenu.Trigger>
 							<DropdownMenu.Items>
 								{row.choices.map((choice) => (
-									<MenuRow key={choice.value} label={choice.label} selected={choice.selected} width={MENU_WIDTH} onClick={() => choose(row, choice.value)} />
+									<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={choice.selected} width={MENU_WIDTH} onClick={() => choose(row, choice.value)} />
 								))}
 							</DropdownMenu.Items>
 						</DropdownMenu>
@@ -191,7 +204,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 			}
 			// The effort as a speedometer lit to the chosen level; a tap opens the
 			// slider over the composer.
-			effort={effort?.choices.length ? <EffortSliderGauge slider={effort.slider} choices={effort.choices} onPress={() => { close(); permissions?.slider.setOpen(false); }} disabled={off} testID="chat-effort" /> : null}
+			effort={effort && (effort.choices.length || effort.toggles) ? <EffortSliderGauge slider={effort.slider} choices={effort.choices} toggles={effort.toggles} onPress={() => { close(); permissions?.slider.setOpen(false); modelWheel?.slider.setOpen(false); }} disabled={off} testID="chat-effort" /> : null}
 			// The permission mode as its own icon, as desktop's picker leads with
 			// it; a tap opens the picker over the composer, as the effort's does.
 			// In a slot of the button's own size, so the row knows its width from
@@ -205,7 +218,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 							slider={permissions.slider}
 							choices={permissions.choices}
 							disabled={off}
-							onPress={() => { close(); effort?.slider.setOpen(false); }}
+							onPress={() => { close(); effort?.slider.setOpen(false); modelWheel?.slider.setOpen(false); }}
 							testID="chat-approval"
 						/>
 					</RNHostView>

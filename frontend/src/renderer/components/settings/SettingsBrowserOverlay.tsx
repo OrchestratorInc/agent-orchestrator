@@ -20,7 +20,7 @@ export function SettingsBrowserOverlay({ request, onClose }: {
 	const [topbarHost, setTopbarHost] = useState<HTMLDivElement | null>(null);
 	const overlayRoot = useRef<HTMLDivElement>(null);
 	const hasNativeBrowser = Boolean(window.ao?.browser);
-	const browserView = useBrowserView({ sessionId: `${SETTINGS_BROWSER_ID}:${request.id}`, active: true, poppedOut: true, terminated: false, transient: true });
+	const browserView = useBrowserView({ sessionId: `${SETTINGS_BROWSER_ID}:${request.id}`, active: true, poppedOut: true, transient: true });
 	const annotationQueue = useBrowserAnnotationQueue({});
 	useEffect(() => {
 		const root = overlayRoot.current;
