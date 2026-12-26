@@ -777,6 +777,13 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListFollowUpsResponse":            "ListFollowUpsResponse",
 	"ControllersRoutineResponse":                  "RoutineResponse",
 	"ControllersListRoutinesResponse":             "ListRoutinesResponse",
+	"ControllersSessionFolderResponse":            "SessionFolderResponse",
+	"ControllersListSessionFoldersResponse":       "ListSessionFoldersResponse",
+	"ControllersCreateSessionFolderRequest":       "CreateSessionFolderRequest",
+	"ControllersCreateSessionFolderResponse":      "CreateSessionFolderResponse",
+	"ControllersRenameSessionFolderRequest":       "RenameSessionFolderRequest",
+	"ControllersSessionFolderEnvelope":            "SessionFolderEnvelope",
+	"ControllersAssignSessionFolderRequest":       "AssignSessionFolderRequest",
 	"ControllersReportOutputResponse":             "ReportOutputResponse",
 	"ControllersReportResponse":                   "ReportResponse",
 	"ControllersListReportsResponse":              "ListReportsResponse",
@@ -1161,6 +1168,7 @@ func operations() []operation {
 	ops = append(ops, reportOperations()...)
 	ops = append(ops, followUpOperations()...)
 	ops = append(ops, routineOperations()...)
+	ops = append(ops, sessionFolderOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, pushOperations()...)
 	ops = append(ops, webhookOperations()...)
@@ -1409,6 +1417,71 @@ func reportOperations() []operation {
 		resps: []respUnit{
 			{http.StatusCreated, controllers.CreateReportResponse{}},
 			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}}
+}
+
+func sessionFolderOperations() []operation {
+	return []operation{{
+		method: http.MethodGet, path: "/api/v1/session-folders", id: "listSessionFolders", tag: "projects",
+		summary:    "List the folders that group sessions in a project's list",
+		pathParams: []any{controllers.ListSessionFoldersQuery{}},
+		resps: []respUnit{
+			{http.StatusOK, controllers.ListSessionFoldersResponse{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}, {
+		method: http.MethodPost, path: "/api/v1/projects/{id}/session-folders", id: "createSessionFolder", tag: "projects",
+		summary:    "Create a session folder, or file sessions in the one that has the name",
+		pathParams: []any{controllers.ProjectIDParam{}},
+		reqBody:    controllers.CreateSessionFolderRequest{},
+		resps: []respUnit{
+			{http.StatusOK, controllers.CreateSessionFolderResponse{}},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusForbidden, envelope.APIError{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}, {
+		method: http.MethodPost, path: "/api/v1/projects/{id}/session-folders/assign", id: "assignSessionFolder", tag: "projects",
+		summary:    "Move sessions into a folder, or out of any folder",
+		pathParams: []any{controllers.ProjectIDParam{}},
+		reqBody:    controllers.AssignSessionFolderRequest{},
+		resps: []respUnit{
+			{http.StatusNoContent, nil},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusForbidden, envelope.APIError{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}, {
+		method: http.MethodPatch, path: "/api/v1/projects/{id}/session-folders/{folderId}", id: "renameSessionFolder", tag: "projects",
+		summary:    "Rename a session folder",
+		pathParams: []any{controllers.ProjectIDParam{}, controllers.SessionFolderIDParam{}},
+		reqBody:    controllers.RenameSessionFolderRequest{},
+		resps: []respUnit{
+			{http.StatusOK, controllers.SessionFolderEnvelope{}},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusForbidden, envelope.APIError{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusConflict, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}, {
+		method: http.MethodDelete, path: "/api/v1/projects/{id}/session-folders/{folderId}", id: "deleteSessionFolder", tag: "projects",
+		summary:    "Delete a session folder; its sessions stay",
+		pathParams: []any{controllers.ProjectIDParam{}, controllers.SessionFolderIDParam{}},
+		resps: []respUnit{
+			{http.StatusNoContent, nil},
+			{http.StatusForbidden, envelope.APIError{}},
 			{http.StatusNotFound, envelope.APIError{}},
 			{http.StatusInternalServerError, envelope.APIError{}},
 			{http.StatusNotImplemented, envelope.APIError{}},

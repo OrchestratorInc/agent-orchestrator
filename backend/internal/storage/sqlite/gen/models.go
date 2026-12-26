@@ -1034,6 +1034,19 @@ type SessionCommitAttribution struct {
 	PRFooter  sql.NullInt64
 }
 
+type SessionFolder struct {
+	ID        string
+	ProjectID sql.NullString
+	Name      string
+	CreatedBy string
+	CreatedAt time.Time
+}
+
+type SessionFolderMember struct {
+	SessionID string
+	FolderID  string
+}
+
 type SessionFork struct {
 	ForkSessionID   string
 	SourceSessionID string
