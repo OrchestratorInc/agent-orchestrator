@@ -1,0 +1,80 @@
+package bridgestate
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+type handoffState struct {
+	ID       string `json:"id"`
+	Cwd      string `json:"cwd"`
+	NativeID string `json:"nativeId,omitempty"`
+}
+
+// NativeSessionID returns the provider identity stored for a bridge session.
+func NativeSessionID(stateDir, bridgeID string) (string, bool, error) {
+	state, err := readHandoffState(stateDir, bridgeID)
+	if os.IsNotExist(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	id := strings.TrimSpace(state.NativeID)
+	return id, id != "", nil
+}
+
+// PrepareNativeSession creates bridge state whose ID and provider identity are the native session ID.
+func PrepareNativeSession(stateDir, nativeID, cwd string) error {
+	if strings.TrimSpace(nativeID) == "" || strings.TrimSpace(cwd) == "" {
+		return os.ErrInvalid
+	}
+	state := handoffState{ID: nativeID, Cwd: cwd, NativeID: nativeID}
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(stateDir, "sessions", nativeID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "session.json")
+	if existing, err := os.ReadFile(path); err == nil {
+		var current handoffState
+		if json.Unmarshal(existing, &current) != nil || current.ID != nativeID || current.NativeID != nativeID {
+			return os.ErrExist
+		}
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	temp := path + ".tmp"
+	if err := os.WriteFile(temp, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(temp, path); err != nil {
+		_ = os.Remove(temp)
+		return err
+	}
+	return nil
+}
+
+func readHandoffState(stateDir, id string) (handoffState, error) {
+	if id == "" || strings.ContainsAny(id, `/\\`) || id == "." || id == ".." {
+		return handoffState{}, os.ErrNotExist
+	}
+	data, err := os.ReadFile(filepath.Join(stateDir, "sessions", id, "session.json"))
+	if err != nil {
+		return handoffState{}, err
+	}
+	var state handoffState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return handoffState{}, err
+	}
+	if state.ID != id {
+		return handoffState{}, os.ErrNotExist
+	}
+	return state, nil
+}
