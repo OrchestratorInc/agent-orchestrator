@@ -127,10 +127,16 @@ func newAutomationCommand(ctx *commandContext) *cobra.Command {
 func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 	var project, name, prompt, rrule, cron, timezone, kind, harness, model, effort, templateID, useCase, hookSecret, hookHeader, dedupeKey string
 	var filters []string
-	var disabled, whenCalled, continueSession, jsonOutput bool
+	var disabled, whenCalled, continueSession, jsonOutput, scratchpad bool
 	cmd := &cobra.Command{Use: "create", Short: "Create a recurring or called automation", Args: usageArgs(cobra.NoArgs), RunE: func(cmd *cobra.Command, _ []string) error {
-		if strings.TrimSpace(project) == "" || strings.TrimSpace(name) == "" || strings.TrimSpace(prompt) == "" {
-			return usageError{errors.New("--project, --name, and --prompt are required")}
+		if scratchpad && cmd.Flags().Changed("project") {
+			return usageError{errors.New("--project and --scratchpad cannot be used together")}
+		}
+		if !scratchpad && strings.TrimSpace(project) == "" {
+			return usageError{errors.New("either --project or --scratchpad is required")}
+		}
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(prompt) == "" {
+			return usageError{errors.New("--name and --prompt are required")}
 		}
 		trigger := ""
 		if whenCalled {
@@ -177,14 +183,15 @@ func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 	}}
 	cmd.Flags().StringVar(&templateID, "template-id", "custom", "Starter template origin")
 	cmd.Flags().StringVar(&useCase, "use-case", "unknown", "Automation purpose category")
-	cmd.Flags().StringVarP(&project, "project", "p", "", "Project id")
+	cmd.Flags().StringVarP(&project, "project", "p", "", "Project id; use --scratchpad instead to create without a project")
+	cmd.Flags().BoolVar(&scratchpad, "scratchpad", false, "Create a project-free Scratchpad worker automation (requires --harness)")
 	cmd.Flags().StringVar(&name, "name", "", "Display name")
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Session task prompt")
 	cmd.Flags().StringVar(&rrule, "rrule", "", "RFC 5545 recurrence rule")
 	cmd.Flags().StringVar(&cron, "cron", "", "Supported five-field cron expression")
 	cmd.Flags().StringVar(&timezone, "timezone", "", "IANA timezone (defaults to local zone when available)")
 	cmd.Flags().StringVar(&kind, "kind", "worker", "Session kind: worker or orchestrator")
-	cmd.Flags().StringVar(&harness, "harness", "", "Agent harness (empty uses project default)")
+	cmd.Flags().StringVar(&harness, "harness", "", "Agent harness (required with --scratchpad; otherwise empty uses project default)")
 	addModelEffortFlags(cmd, &model, &effort)
 	cmd.Flags().BoolVar(&disabled, "disabled", false, "Create disabled")
 	addHookFlags(cmd, &hookSecret, &hookHeader, &filters, &dedupeKey)
