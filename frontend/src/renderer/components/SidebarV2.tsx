@@ -879,6 +879,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		: selection.activeSessionId;
 	const expandedBots = useSidebarViewStore((state) => state.expandedBots);
 	const collapsedHostIds = useSidebarViewStore((state) => state.collapsedHostIds);
+	const setHostCollapsed = useSidebarViewStore((state) => state.setHostCollapsed);
 	const setWorkersExpanded = useSidebarViewStore((state) => state.setWorkersExpanded);
 	const sessionsOpen = useSidebarViewStore((state) => state.sessionsOpen);
 	const setSessionsOpen = useSidebarViewStore((state) => state.setSessionsOpen);
@@ -894,6 +895,8 @@ export const SidebarV2 = memo(function SidebarV2({
 			if (owner) {
 				if (changed || !expandedBots.has(owner)) setWorkersExpanded(owner, true);
 				if (changed && pinnedKeys.has(owner)) setPinnedOpen(true);
+				const ownerHost = changed && !pinnedKeys.has(owner) ? listedBots.find((project) => sessionUiKey(project.id, project.hostId) === owner)?.hostId : undefined;
+				if (ownerHost && collapsedHostIds.includes(ownerHost)) setHostCollapsed(ownerHost, false);
 			} else if (changed) {
 				if (!listEntries.some((entry) => entry.key === activeListKey)) {
 					lastSelection.current = undefined;
@@ -903,7 +906,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			}
 		}
 		lastSelection.current = activeListKey;
-	}, [activeListKey, expandedBots, nestedOwners, listEntries, pinnedKeys, setWorkersExpanded, setSessionsOpen, setPinnedOpen]);
+	}, [activeListKey, collapsedHostIds, expandedBots, listedBots, nestedOwners, listEntries, pinnedKeys, setHostCollapsed, setWorkersExpanded, setSessionsOpen, setPinnedOpen]);
 	useEffect(() => {
 		const visible: string[] = [];
 		const all: string[] = [];
