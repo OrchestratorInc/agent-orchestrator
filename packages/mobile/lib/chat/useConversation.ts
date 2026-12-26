@@ -236,6 +236,8 @@ export type MobileConversation = {
 	rename(title: string): Promise<void>;
 };
 
+const resolvingFailedSends = new Set<string>();
+
 /**
  * `verified` is the connection, used only to make requests; it is null in
  * the background and while endpoints are raced. `machine` (the store's, see
@@ -972,6 +974,17 @@ export function useMobileConversation(
 	// fails after the wait but before its delivery takes the entry over.
 	const pendingSendsRef = useRef(pendingSends);
 	pendingSendsRef.current = pendingSends;
+	const withFailedSendClaim = useCallback(async <T,>(action: () => Promise<T>): Promise<T> => {
+		if (resolvingFailedSends.has(pendingKey)) throw new Error("Wait for the previous message to finish sending.");
+		if (!pendingSendsRef.current.some((item) => item.state === "failed")) return action();
+		resolvingFailedSends.add(pendingKey);
+		try {
+			return await action();
+		} finally {
+			resolvingFailedSends.delete(pendingKey);
+		}
+	}, [pendingKey]);
+
 	const connectionForSend = useCallback(async (waiting: PendingSend): Promise<{ cfg: ServerConfig; restore: () => void }> => {
 		if (cfg) return { cfg, restore: () => {} };
 		const key = pendingKey;
@@ -1026,10 +1039,15 @@ export function useMobileConversation(
 		if (!conflict && !failed.hasAttachments) return undefined;
 		const status = await conversationMessageStatus(route, sessionId, failed.id);
 		if (status === "unknown") throw new Error(conflict ?? "Resolve the previous message before sending without its attachments.");
-		await clearPendingSend(pendingKey, failed.id);
+		const confirmedCaption = status === "received" && !conflict;
+		if (!confirmedCaption) await clearPendingSend(pendingKey, failed.id);
 		setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== failed.id));
-		return status === "received" && (!conflict || receivedAsSameMessage(failed, candidate)) ? failed.id : undefined;
-	}, [options?.reviewId, pendingKey, sessionId, setPendingSendsFor]);
+		if (confirmedCaption || (status === "received" && receivedAsSameMessage(failed, candidate))) {
+			await refresh();
+			return failed.id;
+		}
+		return undefined;
+	}, [options?.reviewId, pendingKey, sessionId, setPendingSendsFor, refresh]);
 
 	const sendUntracked = useCallback(
 		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, requestedId?: string, typed?: string, botMentions?: BotMention[]) => {
@@ -1098,13 +1116,14 @@ export function useMobileConversation(
 	// (messagesSent.ts). A Retry and an edit count where they happen below. A
 	// message to a reviewer is not one into a session, here or in Cloud.
 	const send = useCallback(
-		(...args: Parameters<typeof sendUntracked>) => options?.reviewId ? sendUntracked(...args) : trackMessageSent("chat", () => sendUntracked(...args)),
-		[options?.reviewId, sendUntracked],
+		(...args: Parameters<typeof sendUntracked>) => withFailedSendClaim(() =>
+			options?.reviewId ? sendUntracked(...args) : trackMessageSent("chat", () => sendUntracked(...args))),
+		[options?.reviewId, sendUntracked, withFailedSendClaim],
 	);
 
 	const retrySend = useCallback(
-		async (id: string) => {
-			const pending = pendingSends.find((item) => item.id === id);
+		(id: string) => withFailedSendClaim(async () => {
+			const pending = pendingSendsRef.current.find((item) => item.id === id && item.state === "failed");
 			if (pending) {
 				const key = pendingKey;
 				const stillHere = sameVisit();
@@ -1117,17 +1136,17 @@ export function useMobileConversation(
 				}
 				setCompletedRetry({ id, draftText: retriedDraft(pending), ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
 			}
-		},
-		[pendingSends, deliver, options?.reviewId, pendingKey, sameVisit],
+		}),
+		[deliver, options?.reviewId, pendingKey, sameVisit, withFailedSendClaim],
 	);
 
-	const discardSend = useCallback(async (id: string) => {
-		const discarded = pendingSends.find((item) => item.id === id);
+	const discardSend = useCallback((id: string) => withFailedSendClaim(async () => {
+		const discarded = pendingSendsRef.current.find((item) => item.id === id);
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setPendingSends((old) => old.filter((item) => item.id !== id));
 		// Plain text only: one with files or quotes cannot come back whole.
 		if (discarded && !discarded.hasAttachments && !discarded.excerpts?.length) setDiscardedSend({ id, text: retriedDraft(discarded) });
-	}, [pendingKey, pendingSends]);
+	}), [pendingKey, withFailedSendClaim]);
 	const react = useCallback(async (emoji: string, excerpt: ChatExcerpt) => {
 		await trackMessageSent("chat", () => withConnection((c) => sendConversationMessage(c, sessionId, { text: emoji, clientMessageId: clientMessageId(), excerpts: [excerpt] })));
 		await refresh().catch(() => {});
@@ -1166,8 +1185,8 @@ export function useMobileConversation(
 		return saved.id;
 	}, [connectionForSend, settleFailedSend, sameVisit, keepReserved, pendingKey, deliver]);
 	const steer = useCallback(
-		(...args: Parameters<typeof steerUntracked>) => trackMessageSent("chat", () => steerUntracked(...args)),
-		[steerUntracked],
+		(...args: Parameters<typeof steerUntracked>) => withFailedSendClaim(() => trackMessageSent("chat", () => steerUntracked(...args))),
+		[steerUntracked, withFailedSendClaim],
 	);
 	const cancelQueuedTurn = useCallback(
 		(turnId: string) => runAction("queue", () => withConnection((c) => cancelQueuedConversationTurn(c, sessionId, turnId))),
