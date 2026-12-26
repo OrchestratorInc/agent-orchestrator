@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorpolicy"
 )
 
 // eventBuffer bounds the normalized event stream. Deltas are dropped when a
@@ -1260,7 +1261,7 @@ func (c *conversation) reportAuthRefreshRequest(params json.RawMessage) error {
 // orchestratorDecision answers a V2 orchestrator's command or patch, with the
 // reason for a decline. It is empty for a request the user answers.
 func (c *conversation) orchestratorDecision(method string, params json.RawMessage) (decision, reason string) {
-	policy := localshell.Policy{WorkDir: c.workspace, Artifacts: c.writableDir}
+	policy := localshell.Policy(c.workspace, c.writableDir)
 	switch method {
 	case codexproto.MethodItemCommandExecutionRequestApproval:
 		var p approvalPayload
@@ -1285,7 +1286,7 @@ func (c *conversation) orchestratorDecision(method string, params json.RawMessag
 
 // patchBlocked says why a V2 orchestrator may not apply a patch, or "". A
 // request to write under a whole root, or one whose files are unknown, is blocked.
-func (c *conversation) patchBlocked(params json.RawMessage, policy localshell.Policy) string {
+func (c *conversation) patchBlocked(params json.RawMessage, policy orchestratorpolicy.Policy) string {
 	const unknown = "the patch doesn't say which files it changes"
 	var p codexproto.FileChangeRequestApprovalParams
 	if json.Unmarshal(params, &p) != nil || p.ItemID == "" || c.conn == nil {

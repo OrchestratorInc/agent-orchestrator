@@ -1,4 +1,4 @@
-import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
@@ -13,6 +13,7 @@ import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
 export type InputAction = "accept" | "decline" | "cancel";
 type InputValue = string | number | boolean | string[];
@@ -83,12 +84,16 @@ export function ElicitationDock({
 /** Copy (and a time) beside a question or answer bubble, shown while its row is hovered or focused. */
 export const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none";
 
+/** Request ids of the questions whose answer still waits in the queue behind the running turn. */
+export const QueuedAnswers = createContext<ReadonlySet<string>>(new Set());
+
 export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
 	const { t } = useTranslation();
 	const bubbles = useContext(BubbleReplies);
+	const queued = useContext(QueuedAnswers).has(activity.requestId ?? "");
 	const response = activity.inputResponse;
-	const answered = (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
-	const outcome = activity.status === "failed" ? "Question expired"
+	const answered = !queued && (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
+	const outcome = queued ? t("chat.input.queued") : activity.status === "failed" ? "Question expired"
 		: activity.status === "cancelled" || response?.action === "cancel" ? "Cancelled"
 			: response?.action === "decline" ? "Skipped"
 				: answered ? "Answered" : "Question closed";
@@ -276,25 +281,33 @@ function DockHeader({
 				</div>
 			</div>
 			{onToggleCollapsed ? (
-				<Pressable
-					aria-label={collapsed ? "Expand question" : "Collapse question"}
-					aria-expanded={!collapsed}
-					title={collapsed ? "Expand" : "Collapse"}
-					onClick={onToggleCollapsed}
-					className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
-				>
-					<ChevronDown aria-hidden="true" className={cn("size-icon-sm transition-transform", collapsed && "-rotate-90")} />
-				</Pressable>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Pressable
+							aria-label={collapsed ? "Expand question" : "Collapse question"}
+							aria-expanded={!collapsed}
+							onClick={onToggleCollapsed}
+							className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
+						>
+							<ChevronDown aria-hidden="true" className={cn("size-icon-sm transition-transform", collapsed && "-rotate-90")} />
+						</Pressable>
+					</TooltipTrigger>
+					<TooltipContent>{collapsed ? "Expand" : "Collapse"}</TooltipContent>
+				</Tooltip>
 			) : null}
 			{onDismiss ? (
-				<CloseButton
-					size="icon-xs"
-					aria-label="Cancel"
-					title="Cancel"
-					disabled={disabled}
-					onClick={onDismiss}
-					className="-mr-1"
-				/>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<CloseButton
+							size="icon-xs"
+							aria-label="Cancel"
+							disabled={disabled}
+							onClick={onDismiss}
+							className="-mr-1"
+						/>
+					</TooltipTrigger>
+					<TooltipContent>Cancel</TooltipContent>
+				</Tooltip>
 			) : null}
 		</div>
 	);
@@ -588,21 +601,25 @@ function FormRequest({
 				<DockFooter>
 					<div className="flex items-center gap-1">
 						{hasPreviousQuestion ? (
-							<Button
-								type="button"
-								variant="quiet"
-								size="icon-sm"
-								shape="pill"
-								aria-label="Back"
-								title="Back"
-								disabled={disabled}
-								onClick={() => {
-									setMissing(new Set());
-									setActiveQuestion((current) => current - 1);
-								}}
-							>
-								<ChevronLeft aria-hidden="true" className="size-icon-md" />
-							</Button>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										type="button"
+										variant="quiet"
+										size="icon-sm"
+										shape="pill"
+										aria-label="Back"
+										disabled={disabled}
+										onClick={() => {
+											setMissing(new Set());
+											setActiveQuestion((current) => current - 1);
+										}}
+									>
+										<ChevronLeft aria-hidden="true" className="size-icon-md" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent>Back</TooltipContent>
+							</Tooltip>
 						) : null}
 						{questionGroups && questionGroups.length > 1 ? (
 							<div className="flex items-center gap-1 px-1" aria-hidden="true">
