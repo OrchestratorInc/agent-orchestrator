@@ -820,6 +820,18 @@ func (t TurnStart) UserSent() bool {
 	return UserSentMessage(t.Origin, t.SenderSessionID, t.AuthoredByUser)
 }
 
+// SteerHold is what a running turn does with the messages the user sent into it.
+type SteerHold struct {
+	// Untaken are the turns of the messages the agent has not read yet.
+	Untaken []string
+	// Joined reports a message of the user's that it has read.
+	Joined bool
+	// Tools are the tool calls it is waiting on now.
+	Tools []string
+	// Asking reports an open approval or question.
+	Asking bool
+}
+
 // UserSentMessage reports whether a message is the user's own send rather than an agent's.
 func UserSentMessage(origin MessageOrigin, senderSessionID string, authoredByUser bool) bool {
 	return authoredByUser || (origin == MessageOriginHuman && senderSessionID == "")

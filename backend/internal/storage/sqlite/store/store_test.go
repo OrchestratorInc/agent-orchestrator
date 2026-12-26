@@ -533,7 +533,9 @@ func TestSessionPersistsResolvedEffort(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedProject(t, s, "mer")
-	created, err := s.CreateSession(ctx, sampleRecord("mer"))
+	rec := sampleRecord("mer")
+	rec.BrowserTemporary = true
+	created, err := s.CreateSession(ctx, rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,6 +549,9 @@ func TestSessionPersistsResolvedEffort(t *testing.T) {
 	}
 	if got.Metadata.Effort != "high" {
 		t.Fatalf("effort = %q, want high", got.Metadata.Effort)
+	}
+	if !got.BrowserTemporary {
+		t.Fatal("the session lost its temporary browser")
 	}
 }
 

@@ -1624,8 +1624,9 @@ export const PendingSteerDelete = createContext<{
 	deletingTurnId?: string;
 } | undefined>(undefined);
 
-/** On in a project orchestrator's bubbles chat: the subagents it starts show only in the Subagents panel. */
-export const HideSubagentLaunches = createContext(false);
+/** The user's queued messages drawn in the chat rather than the dock, by turn, with the dock's edit and delete. */
+export type QueuedPromptAction = { onEdit?: () => void; onDelete?: () => Promise<unknown>; busy: boolean };
+export const QueuedPromptActions = createContext<ReadonlyMap<string, QueuedPromptAction> | undefined>(undefined);
 
 /** On in a bot's chat: a turn shows no changed-files card, since what it writes is scratch, not code to review. */
 export const HideTurnChanges = createContext(false);
@@ -1856,6 +1857,37 @@ export function humanVisibleText(fullText: string): string {
 	return text.slice(0, reportStart);
 }
 
+function QueuedPromptButtons({ action }: { action: QueuedPromptAction }) {
+	const { t } = useTranslation();
+	const [error, setError] = useState<string>();
+	const remove = action.onDelete;
+	return (
+		<>
+			{error ? <span role="alert" className="text-xs text-destructive">{error}</span> : null}
+			{action.onEdit ? (
+				<Button type="button" variant="quiet" size="icon-sm" disabled={action.busy} onClick={action.onEdit} aria-label="Edit queued message">
+					<Pencil aria-hidden="true" className="size-icon-sm" />
+				</Button>
+			) : null}
+			{remove ? (
+				<Button
+					type="button"
+					variant="destructive-ghost"
+					size="icon-sm"
+					disabled={action.busy}
+					onClick={() => {
+						setError(undefined);
+						remove().catch((cause) => setError(apiErrorMessage(cause, "That action failed.")));
+					}}
+					aria-label={t("chat.steer.delete")}
+				>
+					<Trash2 aria-hidden="true" className="size-icon-sm" />
+				</Button>
+			) : null}
+		</>
+	);
+}
+
 export function HumanMessage({
 	message,
 	sessionId,
@@ -1963,9 +1995,11 @@ export function HumanMessage({
 	const bubbleChat = useContext(BubbleReplies);
 	// Only a turn drawn as bubbles: a bot's chat keeps the orchestrator's history above its switch line as it was.
 	const timeStamped = useTimeStamped(message.id) && bubbleChat && !queued;
+	const waiting = useContext(QueuedPromptActions)?.get(message.turnId ?? "");
 	const messageActions = (
 		<>
 			<MessageTimestamp createdAt={message.createdAt} timeOnly={bubbleChat} />
+			{waiting ? <QueuedPromptButtons action={waiting} /> : null}
 			{onEdit && onEditStart && message.turnId ? (
 				<Button
 					type="button"
@@ -2040,13 +2074,7 @@ export function HumanMessage({
 			) : (
 				<>
 					{/* Attachments sit above the text they came with, outside its bubble and fold. */}
-					{annotations.length === 1 && annotations[0].id?.startsWith(REPLY_PREFIX) && !annotations[0].comment ? (
-						<div className={cn("min-w-0 max-w-[min(78%,560px)]", animateIn && "chat-human-message-enter")}>
-							<BotReplyPreview quote={annotations[0]} onSelect={onSelectAnnotation} />
-						</div>
-					) : annotations.length > 0 ? (
-						<SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} className={cn(animateIn && "chat-human-message-enter")} />
-					) : null}
+					<SentQuote annotations={annotations} onSelect={onSelectAnnotation} className={cn(animateIn && "chat-human-message-enter")} />
 					{stripAttachments ? (
 						<AttachmentStrip className={cn(animateIn && "chat-human-message-enter")}>
 							<StagedAttachmentItems
@@ -2642,7 +2670,8 @@ const LIVE_RECONNECT_CHIP =
  * this row fades out where it is and "Worked for" opens at the top of the turn, with
  * the turn's total, so nothing appears to travel between the two.
  */
-export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, call, planStep, stepStartedAt, blocked = false, compaction, reconnect, startupPeek, children }: {
+export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, call, planStep, stepStartedAt, blocked = false, compaction,
+	typing, reconnect, startupPeek, children }: {
 	/** Names this row across remounts (windowing), so its label's entrance plays once. */
 	entranceKey?: string;
 	startedAt?: string;
@@ -2670,6 +2699,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	 * carries on under it.
 	 */
 	compaction?: ConversationActivity;
+	/** A visible reply is being written: all an Orchestrator V2 chat says of its background work. */
+	typing?: boolean;
 	/** The provider is retrying; the row says so in place of the task. */
 	reconnect?: { label: string; detail?: string };
 	/** Optional startup steps revealed when the reader clicks the single-line startup row. */
@@ -2707,7 +2738,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 		return () => window.clearInterval(timer);
 	}, []);
 	const elapsed = (from: number) => formatDuration(Math.max(0, now - from));
-	const label = startupLabel ?? reconnect?.label ?? (compacting ? t("chat.compaction.running") : task);
+	const label = startupLabel ?? reconnect?.label ?? (compacting ? t("chat.compaction.running") : typing ? t("bots.working.typing") : task);
 	const structuredStep = step && !startupLabel && !reconnect && !compacting ? liveStepParts(step) : undefined;
 	const hasStructuredTarget = Boolean(structuredStep && (structuredStep.site || structuredStep.target || structuredStep.fileChips?.length));
 	// The label is under way and shimmering (not the reconnect chip, not failed, not settled).
@@ -2716,7 +2747,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// with every tool call. Keyed by its text the label would remount, and replay its
 	// entrance, each time; keyed by kind it updates in place and crossfades only when
 	// the row changes what it is showing.
-	const labelKind = startupLabel ? "startup" : reconnect ? "reconnect" : compacting ? "compaction" : task ? "task" : undefined;
+	const labelKind = startupLabel ? "startup" : reconnect ? "reconnect" : compacting ? "compaction" : typing || task ? "task" : undefined;
 	// A row that mounts with its chat (a switch to a working session) shows the
 	// label it opened with in place; any label after that fades in.
 	const labelEnters = useChatEntrance(entranceKey ?? labelId);
@@ -2731,7 +2762,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// it" with nothing more specific, as while its reply is written above) and stays one
 	// line tall for the whole turn, following the tool call under way or just finished; while it
 	// only waits (on something, or on the reader), the face rests.
-	const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
+	const said = startupLabel ?? (compacting ? t("chat.compaction.running") : typing ? t("bots.working.typing") : undefined);
 	const callParts = call && !said && !blocked ? liveStepParts(call) : undefined;
 	const callPhrase = call && callParts ? workingPhrase({ kind: call.activityKind, icon: callParts.icon, verb: callParts.verb }, task) : undefined;
 	const heldWait = callPhrase === "waiting" && call && !stepInProgress(call);
@@ -2742,7 +2773,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
 			<div className={cn("min-w-0", labelEnters && entranceKey && "chat-bot-row-enter")} hidden={hideStartup && Boolean(startupLabel)}>
-				<BotWorkingBubble face={markOverride} label={said ?? (phrase !== "you" ? planStep?.trim() || undefined : undefined)} phrase={phrase} resting={phrase === "you" || (phrase === "waiting" && !stepSettled)} />
+				<BotWorkingBubble face={markOverride} label={said ?? (phrase !== "you" ? planStep?.trim() || undefined : undefined)} phrase={phrase} resting={typing || phrase === "you" || (phrase === "waiting" && !stepSettled)} />
 			</div>
 		);
 	}
@@ -5250,6 +5281,22 @@ function ReauthRow({ activity }: { activity: ConversationActivity }) {
 	);
 }
 
+/** A lone reply draws as the message it answers; other annotations as their chips. */
+function SentQuote({ annotations, onSelect, className }: {
+	annotations: readonly ChatAnnotationSummaryItem[];
+	onSelect?: (annotation: ChatAnnotationSummaryItem) => void;
+	className?: string;
+}) {
+	if (annotations.length === 1 && annotations[0].id?.startsWith(REPLY_PREFIX) && !annotations[0].comment) {
+		return (
+			<div className={cn("min-w-0 max-w-[min(78%,560px)]", className)}>
+				<BotReplyPreview quote={annotations[0]} onSelect={onSelect} />
+			</div>
+		);
+	}
+	return annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelect} className={className} /> : null;
+}
+
 /**
  * Guidance the user delivered into a turn that was already running.
  *
@@ -5367,7 +5414,7 @@ export function SteerMessage({
 			) : (
 				<>
 					{/* As on a sent message: attachments above the text, outside its bubble. */}
-					{annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} /> : null}
+					<SentQuote annotations={annotations} onSelect={onSelectAnnotation} />
 					{attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0 ? (
 						<AttachmentStrip>
 							<StagedAttachmentItems
@@ -5632,6 +5679,12 @@ export function ApprovalCard({
 					? "flex flex-col gap-1.5 outline-none"
 					: "cursor-chat-activity-panel rounded-lg border border-border px-3 py-2.5"
 			}
+			onKeyDownCapture={(event) => {
+				if (event.key === "Enter" && event.repeat) {
+					event.preventDefault();
+					event.stopPropagation();
+				}
+			}}
 			onKeyDown={(event) => {
 				if (busy || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
 				if (event.key === "Escape" && rejectOnceDecision) {
@@ -6042,18 +6095,17 @@ export function TurnChangedFiles({
 	// A bubbles chat names the change in one card; the files themselves are in the Files panel it opens.
 	if (bubbleReplies) {
 		return (
-			<button
-				type="button"
+			<Pressable
 				onClick={onReview}
 				disabled={!onReview}
-				className="flex w-[min(78%,560px)] min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left transition-colors hover:bg-interactive-hover"
+				className="flex w-[min(78%,560px)] min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 transition-colors hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
 				data-turn-changes=""
 			>
 				<GitCommitHorizontal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				<span className="shrink-0 text-sm text-foreground">{t("workbench.changes")}</span>
 				<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t("quickDetails.filesChanged", { count: diff.files.length })}</span>
 				{onReview ? <ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" /> : null}
-			</button>
+			</Pressable>
 		);
 	}
 

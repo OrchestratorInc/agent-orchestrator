@@ -22,6 +22,8 @@ export type SideDeliveryReceipt = {
 export type SideChatDraft = {
 	version: 1;
 	text: string;
+	followUp?: boolean;
+	failedQuestions?: string[];
 	attachments: ChatDraftAttachment[];
 	references: ChatDraftExcerptReference[];
 	pendingDelivery?: SideDeliveryReceipt;

@@ -131,6 +131,22 @@ var (
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
 )
 
+// ErrOnlyOpenCode2 means OpenCode 1 was asked for and only OpenCode 2 is installed.
+var ErrOnlyOpenCode2 = errors.New("only OpenCode 2 is installed")
+
+// OpenCodeHistoryError means an OpenCode 1 session still runs on OpenCode 1.
+// Its text is shown to people.
+type OpenCodeHistoryError string
+
+func (e OpenCodeHistoryError) Error() string { return string(e) }
+
+const (
+	// ErrOpenCodeHistoryNotMoved can be retried.
+	ErrOpenCodeHistoryNotMoved OpenCodeHistoryError = "Orchestrator could not bring this OpenCode 1 chat over to OpenCode 2. The chat was not changed. Try again, or install OpenCode 1 to open it there"
+	// ErrOpenCodeHistoryGone means the OpenCode 1 store no longer holds the session.
+	ErrOpenCodeHistoryGone OpenCodeHistoryError = "This chat's OpenCode 1 history is no longer on this computer, so OpenCode 2 cannot open it. The chat was not changed"
+)
+
 // ErrChatLaunchChanged accompanies ErrChatHostNotRunning when AO stopped the
 // provider itself because the launch it needs changed (an Orchestrator V2
 // orchestrator's fixed permissions): the session should start again rather than
@@ -607,6 +623,8 @@ type PromptSender struct {
 	SessionID       domain.SessionID
 	AutomationRunID domain.AutomationRunID
 	AutomationName  string
+	// UserTask keeps a brief SessionID wrote delivered and queued as the user's task.
+	UserTask bool
 }
 
 // MessageDeliveryOptions describes facts about the message independent of the
@@ -1098,6 +1116,8 @@ type (
 // ChatTurnRef identifies a turn the provider accepted.
 type ChatTurnRef struct {
 	ProviderTurnID string
+	// Taken reports a steer the agent had already read when the call returned, not only queued.
+	Taken bool
 }
 
 // ChatDeferredTurnStarter is implemented by protocols whose prompt call is the
@@ -1211,10 +1231,11 @@ type ChatInputResponder interface {
 }
 
 // ChatInputAnswerMessage is what ResolveInput returns for a question the agent
-// asked without waiting: its turn has ended, so the caller sends Text to the
-// agent as the next user message. The question settles once that turn starts.
+// asked without waiting. The caller reports whether the message was sent or queued.
 type ChatInputAnswerMessage struct {
-	Text string
+	Text       string
+	Attempt    int
+	FinishSend func(error)
 }
 
 func (m *ChatInputAnswerMessage) Error() string {
@@ -1225,9 +1246,13 @@ func (m *ChatInputAnswerMessage) Error() string {
 // user's next message.
 const ChatInputAnswerPrefix = "input-answer:"
 
-// UserMessage is the answer as the user's next message, once per question.
+// UserMessage is the answer as the user's next message, once per submission.
 func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
-	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: ChatInputAnswerPrefix + requestID}
+	id := ChatInputAnswerPrefix + requestID
+	if m.Attempt > 0 {
+		id = fmt.Sprintf("%sretry:%d:%s", ChatInputAnswerPrefix, m.Attempt, requestID)
+	}
+	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: id}
 }
 
 // ErrChatReplyUndelivered means the answer was committed locally but the

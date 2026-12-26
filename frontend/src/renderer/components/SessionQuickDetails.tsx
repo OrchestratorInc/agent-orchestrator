@@ -1,8 +1,9 @@
 import { useWorkerLabels } from "./WorkerLabelContext";
+import { opensInMainView, type SessionOpenOptions } from "../lib/session-panel";
 import { useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	CalendarClock,
@@ -68,6 +69,7 @@ import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { blockedSentence, prMergeMethod, usePRMerge, usePRMergeAccess, usePRStateChange } from "./PRActions";
 import { SubagentIcon } from "./icons";
+import { subagentsToList, type SubagentEntry } from "./chat/subagent-team";
 import { AgentAvatar } from "./AgentAvatar";
 import { MenuEntries, MenuKitContext, dropdownMenuKit, type MenuEntry } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
@@ -127,7 +129,10 @@ export type SessionQuickDetailsProps = {
 	 */
 	botSessions?: WorkspaceSession[];
 	/** Opens one of the bot's sessions from its row. */
-	onOpenSession?: (sessionId: string) => void;
+	onOpenSession?: (sessionId: string, options?: SessionOpenOptions) => void;
+	/** The subagents its chat started, listed under its sessions. */
+	botSubagents?: readonly SubagentEntry[];
+	onOpenSubagent?: (id: string) => void;
 	/** A bot's routines, one line each: its name, then when it runs. A row opens Summary, which says the rest. */
 	botRoutines?: readonly { id: string; name: string; scheduleText: string; paused?: boolean }[];
 };
@@ -222,6 +227,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	onOpenInspectorView,
 	onRequestArchive,
 	heading,
+	botSubagents,
+	onOpenSubagent,
 	botSessions,
 	onOpenSession,
 	botRoutines,
@@ -237,6 +244,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const [prsExpanded, setPrsExpanded] = useState(false);
 	const [artifactsExpanded, setArtifactsExpanded] = useState(false);
 	const [sessionsExpanded, setSessionsExpanded] = useState(false);
+	const [subagentsExpanded, setSubagentsExpanded] = useState(false);
+	const listedSubagents = useMemo(() => subagentsToList(botSubagents ?? []), [botSubagents]);
 	const [routinesExpanded, setRoutinesExpanded] = useState(false);
 
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
@@ -602,7 +611,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{botSessions ? null : artifactsSection}
 
 			{/* Quick Inspector links */}
-			{(botSessions || summaryGone) && (botSessions?.length ?? 0) === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
+			{(botSessions || summaryGone) && (botSessions?.length ?? 0) === 0 && listedSubagents.length === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
 			<div className="flex flex-col gap-0.5">
 				{botSessions?.length ? (
 					<>
@@ -621,24 +630,39 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									: <span aria-hidden="true" className="size-icon-sm shrink-0" />}
 								key={botSession.id}
 								label={botSession.title || botSession.id}
-								onClick={() => onOpenSession?.(botSession.id)}
+								onClick={(event) => (opensInMainView(event) ? onOpenSession?.(botSession.id, { mainView: true }) : onOpenSession?.(botSession.id))}
 								testId="quick-details-bot-session"
 							/>
 						))}
 						{botSessions.length > BOT_SESSION_LIMIT ? (
-							// A row like the sessions above it: the chevron sits in their icon column.
-							<button
-								aria-expanded={sessionsExpanded}
-								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-								data-testid="quick-details-session-overflow-toggle"
-								onClick={() => setSessionsExpanded((current) => !current)}
-								type="button"
-							>
-								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", sessionsExpanded && "rotate-180")} />
-								<span className="truncate">{sessionsExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
-							</button>
+							<QuickShowMore expanded={sessionsExpanded} onToggle={() => setSessionsExpanded((current) => !current)} testId="quick-details-session-overflow-toggle" />
 						) : null}
-						{subagentsAvailable || showReviews ? <div className="mx-2 my-1 border-t border-border" /> : null}
+						{listedSubagents.length > 0 || subagentsAvailable || showReviews ? <div className="mx-2 my-1 border-t border-border" /> : null}
+					</>
+				) : null}
+				{listedSubagents.length > 0 ? (
+					<>
+						<QuickRow
+							arrow
+							icon={<SubagentIcon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
+							label={t("inspector.subagents")}
+							muted
+							onClick={() => jumpTo("summary")}
+							testId="quick-details-link-bot-subagents"
+						/>
+						{(subagentsExpanded ? listedSubagents : listedSubagents.slice(0, BOT_SESSION_LIMIT)).map((agent) => (
+							<QuickRow
+								icon={<AgentAvatar className="size-icon-sm shrink-0" decorative provider={agent.harness ?? "claude-code"} />}
+								key={agent.id}
+								label={agent.title}
+								onClick={() => onOpenSubagent?.(agent.id)}
+								testId="quick-details-bot-subagent"
+							/>
+						))}
+						{listedSubagents.length > BOT_SESSION_LIMIT ? (
+							<QuickShowMore expanded={subagentsExpanded} onToggle={() => setSubagentsExpanded((current) => !current)} testId="quick-details-subagent-overflow-toggle" />
+						) : null}
+						{showReviews ? <div className="mx-2 my-1 border-t border-border" /> : null}
 					</>
 				) : null}
 				{showReviews ? (
@@ -692,7 +716,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							/>
 						))}
 						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
-							<button
+							<Pressable
 								aria-expanded={routinesExpanded}
 								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 								data-testid="quick-details-routine-overflow-toggle"
@@ -701,7 +725,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							>
 								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", routinesExpanded && "rotate-180")} />
 								<span className="truncate">{routinesExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
-							</button>
+							</Pressable>
 						) : null}
 					</div>
 				</>
@@ -1532,5 +1556,21 @@ export function SessionQuickDetailsTrigger({
 			</TooltipTrigger>
 			<TooltipContent side="bottom">{label}</TooltipContent>
 		</Tooltip>
+	);
+}
+
+/** The last row of a capped list, shaped like the rows above it: the chevron sits in their icon column. */
+function QuickShowMore({ expanded, onToggle, testId }: { expanded: boolean; onToggle: () => void; testId: string }) {
+	const { t } = useTranslation();
+	return (
+		<Pressable
+			aria-expanded={expanded}
+			className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+			data-testid={testId}
+			onClick={onToggle}
+		>
+			<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", expanded && "rotate-180")} />
+			<span className="truncate">{expanded ? t("shell.showLess") : t("shell.showMore")}</span>
+		</Pressable>
 	);
 }
