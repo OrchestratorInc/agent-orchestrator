@@ -4013,6 +4013,8 @@ describe("unavailable states", () => {
 		const view = render(<ChatComposer onSend={vi.fn()} onDraftInput={onDraftInput} />);
 		await typeInComposer(screen.getByLabelText("Message the agent"), "wait, do not ");
 		view.rerender(<ChatComposer onSend={vi.fn()} onDraftInput={onDraftInput} approval={approval} />);
+		await userEvent.keyboard("{Enter}{Escape}");
+		expect(onDecide).not.toHaveBeenCalled();
 		await userEvent.keyboard("delete itt{Backspace}{Enter}{Escape}");
 		expect(onDecide).not.toHaveBeenCalled();
 		expect(onDraftInput).toHaveBeenLastCalledWith("wait, do not delete it", 22);
