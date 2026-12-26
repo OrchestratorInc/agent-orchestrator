@@ -1241,6 +1241,7 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 		if endpoint := codexEndpointFingerprint(env); endpoint != "" {
 			return endpoint
 		}
+		return codexCatalogFingerprint(workingDir, env)
 	}
 	if agentID == "agy" {
 		if home := agyConfiguredGeminiHome(env); home != "" {
