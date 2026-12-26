@@ -682,6 +682,20 @@ describe("CloudSessionChatSurface", () => {
 			expect(chat().agentSwitch.pending).toBeUndefined();
 		});
 
+		it("keeps a pending agent choice out of another chat's Resume", async () => {
+			const { show } = await renderHeld();
+			act(() => chat().agentSwitch.onPendingChange({ harness: "codex" }));
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("Codex"));
+
+			const other = { ...held("claude-code", { ...hold, turnId: "turn-2", autoResume: false }), id: "another-chat" };
+			show(other);
+			expect(chat().agentSwitch.pending).toBeUndefined();
+			expect(chat().retryControl.resumeOn).toBeUndefined();
+			await act(async () => { await chat().retryControl.resumeOnPick("turn-2"); });
+			expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
+			expect(cloudMocks.resumeSessionAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org-1", other.id, "turn-2");
+		});
+
 		it("waits for the switch to finish before it resumes", async () => {
 			cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: { ...transition, phase: "draining" } });
 			await renderHeld();

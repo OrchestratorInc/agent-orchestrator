@@ -3054,13 +3054,12 @@ function ChatWorkspaceContent({
 						? (enabled) => { void Promise.resolve(retryControl.setAutoResume?.(limitedTurn.id, enabled)).catch(() => undefined); }
 						: undefined}
 					pending={retryControl.pending || retryControl.autoResumePending}
-					// Resume on a picked agent is a send, which the daemon takes behind queued messages
-					// (a failed turn holds them). Only a plain retry needs every turn closed.
-					disabled={Boolean((retryControl.resumeOnPick ? snapshot.turns.some((entry) => entry.state === "running") : durableTurn) || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming || agentSwitch?.account?.progress)}
+					// A usage limit holds follow-ups in the queue until the failed turn resumes.
+					disabled={Boolean(durableTurn?.state === "running" || configOptionPending || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming || agentSwitch?.account?.progress)}
 					error={(retryControl.turnId === limitedTurn.id ? retryControl.error : undefined) ??
 						(retryControl.autoResumeTurnId === limitedTurn.id ? retryControl.autoResumeError : undefined)}
 					// Until an agent is picked, say that picking one is a way on.
-					hint={agentSwitch && !agentSwitch.account?.progress && !agentSwitch.disabled && !agentSwitch.pending
+					hint={!retryControl.resumeOn && agentSwitch && !agentSwitch.account?.progress && !agentSwitch.disabled && !agentSwitch.pending
 						? <UsageLimitSwitchHint currentHarness={snapshot.harness} hostId={agentSwitch.hostId} agents={agentSwitch.agents} />
 						: undefined}
 				/>

@@ -5,7 +5,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatConfigOption, ChatModel, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
+import type { ChatConfigOption, ChatModel, ConversationMessage, ConversationSnapshot, TurnSettings } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { useUiStore } from "../../stores/ui-store";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -121,7 +121,8 @@ const sideMocks = vi.hoisted(() => ({
 	activeId: "existing-side" as string | undefined,
 	attach: undefined as undefined | ((excerpt: ChatDraftExcerptReference) => Promise<void>),
 	agentSwitch: undefined as AgentSwitchProps | undefined,
-	retryControl: undefined as { resumeOnPick?: (turnId: string) => Promise<unknown>; retry: (turnId: string) => unknown } | undefined,
+	chooseSettings: undefined as ((settings: TurnSettings) => void) | undefined,
+	retryControl: undefined as { resumeOn?: string; resumeOnPick?: (turnId: string) => Promise<unknown>; retry: (turnId: string) => unknown } | undefined,
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
 	shownSettings: undefined as unknown,
@@ -287,7 +288,7 @@ vi.mock("./ChatWorkspace", async () => {
 			newWorkDisabled?: boolean;
 			onLinkOpen?: (url: string) => void;
 			onRememberPermissions?: unknown;
-			onChooseSettings?: unknown;
+			onChooseSettings?: typeof sideMocks.chooseSettings;
 			onContinueTurn?: () => Promise<unknown> | void;
 			session?: WorkspaceSession;
 			configOptionError?: string;
@@ -306,6 +307,7 @@ vi.mock("./ChatWorkspace", async () => {
 			sideMocks.connectorsMenu = connectorsMenu;
 			sideMocks.attach = onAddToSideChat;
 			sideMocks.agentSwitch = agentSwitch;
+			sideMocks.chooseSettings = onChooseSettings;
 			sideMocks.retryControl = retryControl;
 			sideMocks.rollback = onRollback;
 			sideMocks.promoteQueuedTurn = onPromoteQueuedTurn;
@@ -1383,6 +1385,38 @@ describe("SessionChatSurface usage-limited chat", () => {
 			targetHarness: "claude-code", queueWhenBusy: true,
 		}));
 		expect(conversationCommandState.send).not.toHaveBeenCalled();
+	});
+
+	it("offers immediate Resume on the selected model or agent while the original model waits for reset", async () => {
+		const usageLimit = { autoResume: false, resetsAt: new Date(Date.now() + 60_000).toISOString() };
+		const held = { ...limited, model: "claude-opus-4-7", usageLimit };
+		conversationState.snapshot = {
+			...snapshotFor(session.id), harness: "claude-code", turns: [held, queued], settings: { model: held.model },
+		};
+		const client = new QueryClient();
+		const surface = () => <Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>;
+		const view = render(surface());
+		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
+		conversationState.snapshot = { ...conversationState.snapshot, settings: { model: "claude-sonnet-4-6" } };
+		view.rerender(surface());
+		expect(sideMocks.retryControl?.resumeOn).toMatch(/sonnet/i);
+		await act(async () => sideMocks.agentSwitch?.onPendingChange({ harness: "codex" }));
+		expect(sideMocks.retryControl?.resumeOn).toBe("Codex");
+	});
+
+	it("waits for the chosen model when the limited turn ran on the agent default", () => {
+		const client = new QueryClient();
+		const surface = () => <Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "codex" }} /></Wrapper>;
+		conversationState.snapshot = { ...snapshotFor(session.id), turns: [limited] };
+		const view = render(surface());
+		act(() => sideMocks.chooseSettings?.({ model: "gpt-5.4-mini" }));
+		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
+		conversationState.snapshot = { ...conversationState.snapshot, settings: { model: "gpt-5.4-mini" } };
+		view.rerender(surface());
+		expect(sideMocks.retryControl?.resumeOn).toMatch(/mini/i);
+		conversationState.snapshot = { ...conversationState.snapshot, turns: [{ ...limited, id: "another-turn" }] };
+		view.rerender(surface());
+		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
 	});
 
 	it("resumes on the picked agent, switching in the same request", async () => {
