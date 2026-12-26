@@ -32,12 +32,14 @@ ao folder delete <folder>
 
 ## When to use it
 
-- An orchestrator: when the user asks, or on your own when your list clearly
-  holds separate topics. A few sessions, or one topic, need no folder.
-- Any other session: only when the user asks.
+- Only when the user asks. Never make, fill, rename or delete folders on your
+  own.
+- An orchestrator may suggest folders, once, when the user seems to lose track
+  of their sessions: they ask which session holds something, mix sessions up,
+  or say the list is hard to follow. Make them only after the user agrees. A
+  few sessions, or one topic, need no folder.
 - Run `ao folder list` first and reuse a folder that fits.
 - Don't rename, delete or empty a folder the user made unless they ask.
-- Don't tell the user about routine filing.
 
 ## Example
 
