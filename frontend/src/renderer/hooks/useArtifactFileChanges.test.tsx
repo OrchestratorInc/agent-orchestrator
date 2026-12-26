@@ -53,7 +53,7 @@ describe("useArtifactFileChanges", () => {
 		expect(mocks.subscribeLocal).not.toHaveBeenCalled();
 
 		rerender({ on: true });
-		expect(mocks.subscribeLocal).toHaveBeenCalledWith("sess-1", client);
+		expect(mocks.subscribeLocal).toHaveBeenCalledWith("sess-1", client, undefined);
 		expect(cloudListener().enabled).toBe(false);
 
 		unmount();

@@ -574,7 +574,7 @@ func TestReviewPayloadAllowlistRejectsIdentifyingKeys(t *testing.T) {
 // would export stripped.
 func TestHarnessUpdatePayloadAllowlistCoversTheRolloutMetrics(t *testing.T) {
 	want := map[string][]string{
-		"ao.harnesses.updated":          {"harness", "level", "live_sessions", "result"},
+		"ao.harnesses.updated":          {"failure_cause", "harness", "level", "live_sessions", "result"},
 		"ao.harness.update_idle_wait":   {"harness", "sessions", "wait_ms"},
 		"ao.harnesses.version_switched": {"harness", "latency_ms", "mode", "result"},
 	}
