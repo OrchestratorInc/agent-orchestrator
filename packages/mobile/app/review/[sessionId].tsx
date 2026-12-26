@@ -2,6 +2,7 @@ import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter }
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useRefreshActions } from "../../lib/useRefreshActions";
 import { isAppActive, subscribeAppActive } from "../../lib/appStatePoll";
 import { buildReviewBlocks } from "../../../shared/review/review-comments";
 import { type DashboardSession, type PRReviewState, type PRStateAction, type SessionPRSummary, type SessionReviews } from "../../lib/api";
@@ -222,6 +223,7 @@ function ReviewDetailContent() {
 		: fileRoute(sessionId, file, routeHostId, undefined, line)), [filesPRBranch, filesPRNumber, filesPRUrl, openPage, routeHostId, sessionId]);
 	const [section, setSection] = useState<PRSection>("overview");
 	const [detailsRead, retryDetails] = usePRDetails(observedPR, backend?.loadDetails, reload);
+	const reviewRetry = useRefreshActions(load, { scope: sessionId });
 	// What the PR's state was changed to here, shown at once until whoever reads the PR agrees.
 	const [shownState, setShownState] = useState<{ url: string; state: SessionPRSummary["state"] }>();
 	useEffect(() => {
@@ -284,7 +286,7 @@ function ReviewDetailContent() {
 	if (!hostMatches) return <View style={styles.center}><EmptyState icon="git-pull-request" title="Review belongs to another machine" message="Open it from that machine's session." /></View>;
 	if (signedOut) return <View style={styles.center}><EmptyState icon="git-pull-request" title="Signed out of Orchestrator Cloud" message="Sign in from Settings to see this pull request." /></View>;
 	if (!data && !error) return <View style={styles.center}><Spinner size="large" accessibilityLabel="Loading review" /></View>;
-	if (!data || !review) return <EmptyState icon={error ? "warning" : "git-pull-request"} iconColor={error ? t.red : undefined} title={error ? "Could not load review" : "No review found"} message={error || "Orchestrator has no review state for this pull request yet."} action={<Button title="Try again" icon="refresh" onPress={() => void load()} />} />;
+	if (!data || !review) return <EmptyState icon={error ? "warning" : "git-pull-request"} iconColor={error ? t.red : undefined} title={error ? "Could not load review" : "No review found"} message={error || "Orchestrator has no review state for this pull request yet."} action={<Button title="Try again" icon="refresh" loading={reviewRetry.retrying} onPress={reviewRetry.retry} />} />;
 	// One button for the whole session, as on desktop. Automatic review does not lock it.
 	const primaryAction = reviewNowAction(data, review);
 	const openReviewer = () => {

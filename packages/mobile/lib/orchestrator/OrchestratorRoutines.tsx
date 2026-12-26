@@ -9,6 +9,7 @@ import { InlineHost } from "../native-host";
 import type { Theme } from "../theme";
 import { useThemedStyles, useThemeState } from "../ThemeProvider";
 import { radius, space, type } from "../tokens";
+import { retryDetail } from "../retryDetail";
 import { Button } from "../ui";
 import type { OrchestratorBackend } from "./backend";
 
@@ -27,22 +28,26 @@ export function OrchestratorRoutines({ backend, projectId, revision = 0, readOnl
 	const [error, setError] = useState<string>();
 	const [readError, setReadError] = useState<string>();
 	const latestRead = useRef(0);
-	const read = useCallback(() => {
+	const [retrying, setRetrying] = useState(false);
+	const read = useCallback((retry = false) => {
 		const id = ++latestRead.current;
 		const isLatest = () => id === latestRead.current;
-		setReadError(undefined);
+		if (!retry) setReadError(undefined);
+		setRetrying(retry);
 		backend.listRoutines(projectId)
-			.then((next) => { if (isLatest()) setRoutines(next); })
-			.catch((cause) => { if (isLatest()) setReadError(userFacingError(cause)); });
+			.then((next) => { if (isLatest()) { setReadError(undefined); setRoutines(next); } })
+			.catch((cause) => { if (isLatest()) setReadError(userFacingError(cause)); })
+			.finally(() => { if (isLatest()) setRetrying(false); });
 		return () => { latestRead.current += 1; };
 	}, [backend, projectId]);
 	useEffect(() => read(), [read, revision]);
 	if (routines.length === 0) {
+		const detail = retryDetail("Routines", readError, "Retry") ?? "Couldn't load routines";
 		return readError ? (
 			<>
 				<Text style={styles.section}>Routines</Text>
-				<Text accessibilityRole="alert" style={styles.error}>{readError}</Text>
-				<Button title="Retry" variant="secondary" onPress={() => { read(); }} />
+				<Text accessibilityRole="alert" style={styles.error}>{detail}</Text>
+				<Button title="Retry" variant="secondary" loading={retrying} onPress={() => { read(true); }} />
 			</>
 		) : null;
 	}

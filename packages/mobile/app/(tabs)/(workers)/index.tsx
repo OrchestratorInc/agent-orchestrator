@@ -283,6 +283,7 @@ export default function FleetScreen() {
 		else if (cloudSelected) await refreshHost(CLOUD_HOST_ID);
 		else await refreshAll();
 	}, { scope: boardIdentityKey });
+	const cloudRetry = useRefreshActions(refreshCloudSessions, { scope: boardIdentityKey });
 
 	// Unpaired only once the stored config has been read: until then an empty
 	// store means "still finding the machine", and the board shows its spinner.
@@ -343,7 +344,7 @@ export default function FleetScreen() {
 	// machine's own empty state already says that too, so it takes no line at all.
 	const freshnessLine = boardEmpty && emptyView === "machine"
 		? null
-		: <FreshnessLine hostId={boardEmpty ? undefined : lineHostId} onRetry={retry} />;
+		: <FreshnessLine hostId={boardEmpty ? undefined : lineHostId} retrying={retrying} onRetry={retry} />;
 	// Experiment: with the orchestrator strip up, the strip is the page's
 	// header and the board has no title at rest ("Workers" over the squares read
 	// as if orchestrators were workers; the tab bar already names the page). The
@@ -475,7 +476,7 @@ export default function FleetScreen() {
 							icon="cloud"
 							title="Couldn't load cloud workers"
 							message={cloudSessionsError ?? undefined}
-							action={<Button title="Retry" icon="refresh-cw" variant="secondary" onPress={() => void refreshCloudSessions()} />}
+							action={<Button title="Retry" icon="refresh-cw" variant="secondary" loading={cloudRetry.retrying} onPress={cloudRetry.retry} />}
 						/>
 					) : machineHost ? (
 						<WorkerMachineState

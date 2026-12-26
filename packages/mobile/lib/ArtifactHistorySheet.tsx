@@ -3,6 +3,7 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "
 import { AgentLogo } from "./AgentLogo";
 import { formatVersionTime, restoredNote, versionAuthor, type ArtifactVersionSummary } from "./artifactVersions";
 import { userFacingError } from "./connectionError";
+import { retryDetail } from "./retryDetail";
 import { haptics } from "./haptics";
 import { AppSymbol } from "./AppSymbol";
 import { Feather } from "./icons";
@@ -43,17 +44,17 @@ export function ArtifactHistorySheet({ sessionId, path, name, published, onSelec
 		const failed = (cause: unknown) => { if (!signal.aborted) setError(userFacingError(cause, "Couldn't load the version history.")); };
 		const sync = backend.syncVersions;
 		backend.versions(sessionId, path, signal)
-			.then((listed) => { if (!synced) setVersions(listed); })
+			.then((listed) => { if (!signal.aborted && !synced) setVersions(listed); })
 			.catch(sync ? () => {} : failed);
 		if (sync) {
 			sync(sessionId, path, signal)
-				.then((latest) => { synced = true; setVersions(latest); })
+				.then((latest) => { if (!signal.aborted) { synced = true; setVersions(latest); } })
 				.catch(failed);
 		}
 		return () => controller.abort();
 	}, [attempt, backend, path, sessionId]);
 
-	const retry = useCallback(() => setAttempt((n) => n + 1), []);
+	const retry = useCallback(() => { setError(undefined); setVersions(undefined); setAttempt((n) => n + 1); }, []);
 	const current = versions?.[0]?.version;
 	const subtitle = versions?.length ? `${name} · ${versions.length} ${versions.length === 1 ? "version" : "versions"}` : name;
 
@@ -81,10 +82,10 @@ export function ArtifactHistorySheet({ sessionId, path, name, published, onSelec
 			ListHeaderComponent={<View style={styles.header}><SheetHeader title="Version history" subtitle={subtitle} /></View>}
 			ListEmptyComponent={
 				!versions && !error ? (
-					<View style={styles.state}><ActivityIndicator color={t.accent} /></View>
+					<View style={styles.state}><ActivityIndicator accessibilityLabel="Loading version history" color={t.accent} /></View>
 				) : error ? (
 					<View style={styles.state}>
-						<Text style={styles.stateText}>{error}</Text>
+						<Text style={styles.stateText}>{retryDetail("Version history", error, "Try again") ?? "Couldn't load version history"}</Text>
 						<Button title="Try again" icon="refresh-cw" variant="ghost" onPress={retry} />
 					</View>
 				) : (

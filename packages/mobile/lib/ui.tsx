@@ -1,5 +1,5 @@
 import { Feather } from "./icons";
-import { createContext, memo, useContext, useEffect, type ReactNode } from "react";
+import { createContext, isValidElement, memo, useContext, useEffect, type ReactNode } from "react";
 import {
 	Animated,
 	Image,
@@ -19,6 +19,7 @@ import { haptics } from "./haptics";
 import { BREATHE_MS, shouldBreathe } from "./motion";
 import { useEnterTransition } from "./motionHooks";
 import { usePressFeedback, type PressTone } from "./pressFeedback";
+import { retryDetail } from "./retryDetail";
 import { Spinner } from "./Spinner";
 import { useReducedMotion } from "./useReducedMotion";
 import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "./tokens";
@@ -337,21 +338,18 @@ export function Button({
 				s.btn,
 				variant === "ghost" && s.btnGhost,
 				{ backgroundColor: fill },
-				inactive && s.btnInactive,
+				disabled && !loading && s.btnInactive,
 				pressed && feedback.pressed,
 				Platform.OS === "android" ? undefined : style,
 			]}
 		>
-			{loading ? (
-				<Spinner color={ink} />
-			) : (
-				<View style={s.btnInner}>
-					{icon ? <ChromeGlyph icon={icon} size={iconSize.md} color={ink} /> : null}
-					<Text maxFontSizeMultiplier={fontScaleCap.body} style={[s.btnText, { color: ink }]}>
-						{title}
-					</Text>
-				</View>
-			)}
+			<View style={[s.btnInner, loading && s.btnHidden]} accessibilityElementsHidden={loading} importantForAccessibility={loading ? "no-hide-descendants" : "auto"}>
+				{icon ? <ChromeGlyph icon={icon} size={iconSize.md} color={ink} /> : null}
+				<Text maxFontSizeMultiplier={fontScaleCap.body} style={[s.btnText, { color: ink }]}>
+					{title}
+				</Text>
+			</View>
+			{loading ? <Spinner style={StyleSheet.absoluteFill} color={ink} /> : null}
 		</Pressable>
 	);
 	if (Platform.OS !== "android") return button;
@@ -521,6 +519,7 @@ export function EmptyState({
 	const t = useTheme();
 	const s = useThemedStyles(makeStyles);
 	const breathing = useBreathing(pulse);
+	const detail = retryDetail(title, message, isValidElement<{ title?: string }>(action) && action.type === Button ? action.props.title : undefined);
 	// An empty state appears once per screen and then sits still, so it can afford
 	// a quiet entrance. Lists and rows stay unstaggered.
 	const enter = useEnterTransition(space.xxs);
@@ -536,9 +535,9 @@ export function EmptyState({
 			<Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleCap.body} style={s.emptyTitle}>
 				{title}
 			</Text>
-			{message ? (
+			{detail ? (
 				<Text maxFontSizeMultiplier={fontScaleCap.body} style={s.emptyMsg}>
-					{message}
+					{detail}
 				</Text>
 			) : null}
 			{action ? (
@@ -613,6 +612,7 @@ const makeStyles = (t: Theme) =>
 		// Text only: just enough inset for the press state to frame the title.
 		btnGhost: { paddingHorizontal: space.md },
 		btnInactive: { opacity: stateOpacity.disabled },
+		btnHidden: { opacity: 0 },
 		btnClip: { borderRadius: radius.pill, borderCurve: "continuous", overflow: "hidden" },
 		btnInner: { flexDirection: "row", alignItems: "center", gap: space.xs },
 		btnText: { fontFamily: "DMSans_600SemiBold", fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600", textAlign: "center" },

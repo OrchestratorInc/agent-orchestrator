@@ -124,14 +124,14 @@ function SessionArtifactsContent() {
 		}
 	}, [reload]);
 
-	if (!hostMatches) return <View style={styles.center}><EmptyState icon={{ ios: "doc.text", android: "description" }} title="These artifacts belong to another machine" message="Open them from that machine's session." action={<Button title="Open board" icon={{ ios: "square.grid.2x2", android: "dashboard" }} onPress={() => router.navigate("/")} />} /></View>;
+	if (!hostMatches) return <View style={styles.center}><EmptyState icon="fileText" title="These artifacts belong to another machine" message="Open them from that machine's session." action={<Button title="Open board" icon={{ ios: "square.grid.2x2", android: "dashboard" }} onPress={() => router.navigate("/")} />} /></View>;
 	if (unavailable) return <View style={styles.center}><EmptyState icon="cloud" title="Artifacts unavailable" message={unavailable} /></View>;
 	// Not for a connection an app switch closed: that one reconnects. A machine
 	// that refused this phone says so rather than spinning (see machineState).
 	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
 	if (machine === "offline") return <View style={styles.center}><MachineOfflineState message="Artifacts load once the app reconnects." /></View>;
 	if (!artifacts && (loading || !backend)) return <View style={styles.center}><Spinner accessibilityLabel="Loading artifacts" color={t.accent} /></View>;
-	if (!artifacts) return <View style={styles.center}><EmptyState icon="alert-triangle" title="Couldn't load artifacts" message={error} action={<Button title="Try again" icon="refresh-cw" onPress={() => void onRefresh()} />} /></View>;
+	if (!artifacts) return <View style={styles.center}><EmptyState icon="fileText" title="Couldn't load artifacts" message={error} action={<Button title="Try again" icon="refresh-cw" onPress={() => void onRefresh()} />} /></View>;
 
 	return (
 		<>
@@ -148,7 +148,7 @@ function SessionArtifactsContent() {
 				viewabilityConfig={viewabilityConfig}
 				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={t.accent} />}
 				ListHeaderComponent={title ? <Text numberOfLines={1} style={styles.caption}>{title}</Text> : undefined}
-				ListEmptyComponent={<EmptyState icon={{ ios: "doc.text", android: "description" }} title="No artifacts yet" message="Pages and documents the agent writes for this session show up here." />}
+				ListEmptyComponent={<EmptyState icon="fileText" title="No artifacts yet" message="Pages and documents the agent writes for this session show up here." />}
 				renderItem={renderArtifactCard}
 			/>
 			{menu}

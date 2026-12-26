@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Feather } from "../icons";
+import { retryDetail } from "../retryDetail";
 import { Spinner } from "../Spinner";
 import { textSelectionColors } from "../textSelection";
 import type { Theme } from "../theme";
@@ -137,7 +138,7 @@ export function GitHubRepos({ source, cloud, open, picks, taken, busyKey, disabl
 			{[...new Set(rows.flatMap((pick) => problem(pick) ?? []))].map((note) => <Text key={note} style={styles.note}>{note}</Text>)}
 			{open && source.error ? (
 				<>
-					<Text accessibilityRole="alert" style={styles.error}>{source.error}</Text>
+					<Text accessibilityRole="alert" style={styles.error}>{retryDetail("Repositories", source.error, "Try again") ?? "Couldn't load repositories"}</Text>
 					<Button title="Try again" variant="secondary" onPress={source.retry} />
 				</>
 			) : null}

@@ -261,7 +261,7 @@ function PRList() {
 			{singleMachine && !routeHostId ? <ProjectSwitcher /> : null}
 			<PRFilterControl filter={filter} counts={counts} onChange={setFilter} />
 			{/* Speaks for one machine only when every PR here is on it. */}
-			<FreshnessLine hostId={singleMachine ? hostStates[0].hostId : routeHostId ?? undefined} onRetry={retry} />
+			<FreshnessLine hostId={singleMachine ? hostStates[0].hostId : routeHostId ?? undefined} retrying={retrying} onRetry={retry} />
 		</>
 	);
 

@@ -17,6 +17,7 @@ import { userFacingError } from "../../lib/connectionError";
 import { haptics } from "../../lib/haptics";
 import { hostRouteMatches } from "../../lib/hostRoute";
 import { sourceKey, useVerifiedFor } from "../../lib/heldBackend";
+import { Spinner } from "../../lib/Spinner";
 import { HostScope, useAppSelector, useAppSnapshot } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
@@ -150,11 +151,11 @@ function ArtifactVersionContent() {
 	// A media version is read from the list, which may no longer keep it.
 	const failure = loadError ?? (mediaKind && history && !summary ? "This version is no longer kept on this machine." : undefined);
 	if (!summary && failure) {
-		const failed = <EmptyState icon="alert-triangle" title="Couldn't load this version" message={failure} action={<Button title="Try again" icon="refresh-cw" onPress={() => setAttempt((n) => n + 1)} />} />;
+		const failed = <EmptyState icon="history" title="Couldn't load this version" message={failure} action={<Button title="Try again" icon="refresh-cw" onPress={() => { setHistory(undefined); setLoadError(undefined); setAttempt((n) => n + 1); }} />} />;
 		// The switcher stays, so another version is one tap away.
 		return compare ? <View style={[styles.screen, { paddingTop: glassInset }]}>{compare}<View style={styles.center}>{failed}</View></View> : <View style={styles.center}>{failed}</View>;
 	}
-	if (!summary || !backend) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	if (!summary || !backend) return <View style={styles.center}><Spinner accessibilityLabel="Loading version" color={t.accent} /></View>;
 
 	const banner = summary.version === current ? `Viewing the current file, saved ${formatVersionTime(summary.createdAt, now)}` : `Viewing the version from ${formatVersionTime(summary.createdAt, now) || `version ${summary.version}`}`;
 	const text = mediaKind ? undefined : loaded;
@@ -206,13 +207,19 @@ function VersionMedia({ backend, sessionId, path, version, kind, label }: { back
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [failed, setFailed] = useState(false);
+	const [retrying, setRetrying] = useState(false);
 	const [attempt, setAttempt] = useState(0);
 	const source = backend.savedVersionSource?.(sessionId, path, version.version);
 	const ready = useVerifiedFor(backend, sourceKey(source));
 	if (!source) return <View style={styles.center}><EmptyState icon="history" title="This version can't be shown here" message="Its path isn't one the phone can request." /></View>;
 	if (!ready) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
-	if (failed) return <View style={styles.center}><EmptyState icon="alert-triangle" title="Couldn't load this version" message="The picture didn't load." action={<Button title="Try again" icon="refresh-cw" onPress={() => { setFailed(false); setAttempt((n) => n + 1); }} />} /></View>;
-	if (kind === "image") return <ExpoImage key={attempt} source={source} contentFit="contain" style={styles.screen} accessibilityLabel={label} onError={() => setFailed(true)} />;
+	if (failed) return <View style={styles.center}><EmptyState icon="history" title="Couldn't load this version" action={<Button title="Try again" icon="refresh-cw" onPress={() => { setFailed(false); setRetrying(true); setAttempt((n) => n + 1); }} />} /></View>;
+	if (kind === "image") return (
+		<View style={styles.screen}>
+			<ExpoImage key={attempt} source={source} contentFit="contain" style={styles.screen} accessibilityLabel={label} onLoad={() => setRetrying(false)} onError={() => setFailed(true)} />
+			{retrying ? <Spinner style={StyleSheet.absoluteFill} accessibilityLabel="Loading image" /> : null}
+		</View>
+	);
 	return <ArtifactMedia source={source} kind={kind} active name={path.split("/").pop() || path} label={artifactFormatLabel({ path, size: version.size })} renew={backend.renew} />;
 }
 

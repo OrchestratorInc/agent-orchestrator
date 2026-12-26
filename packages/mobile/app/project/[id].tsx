@@ -71,7 +71,7 @@ function SharedProjectScreenContent({ orgId }: { orgId: string }) {
 	useBoardTabBeneath("(projects)");
 	const sessions = useMemo(() => entry ? projectDetailSessions(id ?? "", entry.sessions) : [], [entry, id]);
 	const stats = useMemo(() => projectPageStats(sessions, entry?.row.link, 0), [entry?.row.link, sessions]);
-	const { refreshing, onRefresh } = useRefreshActions(refreshShared);
+	const { refreshing, onRefresh, retry, retrying } = useRefreshActions(refreshShared);
 	const openOrchestrator = useCallback(() => {
 		const link = entry?.row.link;
 		if (!entry || !link || entry.row.action !== "open") return;
@@ -86,7 +86,7 @@ function SharedProjectScreenContent({ orgId }: { orgId: string }) {
 						<Spinner color={t.accent} accessibilityLabel="Loading project" />
 					</View>
 				) : error ? (
-					<EmptyState icon="warning" title="Couldn't load shared projects" message={error} action={<Button title="Retry" icon="refresh-cw" variant="secondary" onPress={() => void refreshShared()} />} />
+					<EmptyState icon="warning" title="Couldn't load shared projects" message={error} action={<Button title="Retry" icon="refresh-cw" variant="secondary" loading={retrying} onPress={retry} />} />
 				) : (
 					<EmptyState icon="folder" title="No longer shared with you" message="Ask its owner to share it again." />
 				)
@@ -158,7 +158,7 @@ function ProjectScreenContent() {
 	// No haptic of its own: each platform's refresh control gives the feedback
 	// it gives everywhere, and the Retry banner that runs it too buzzes once.
 	// Retry never drives the pull spinner: see useRefreshActions.
-	const { refreshing, onRefresh, retry } = useRefreshActions(refresh);
+	const { refreshing, onRefresh, retry, retrying } = useRefreshActions(refresh);
 
 	const startTask = useCallback(() => {
 		if (!hostMatches) return;
@@ -266,7 +266,7 @@ function ProjectScreenContent() {
 						<>
 						{/* In the list, under the title: a line with no fill of its own
 						    can't float over rows the way the old banner did. */}
-						<FreshnessLine hostId={currentHostId} onRetry={retry} />
+						<FreshnessLine hostId={currentHostId} retrying={retrying} onRetry={retry} />
 						<ProjectPageHeader
 							row={row}
 							stats={stats}

@@ -110,8 +110,6 @@ export function useRefreshActions(refresh: () => Promise<unknown>, options: Refr
 		await finished;
 		track(key, -1);
 	}, [track]);
-	// The stale banner's Retry stays tappable while one runs, so retries can
-	// overlap: `retrying` holds until the last of them answers.
 	const retry = useCallback(async () => {
 		const key = latestScope.current;
 		track(key, 1);

@@ -2,6 +2,7 @@ import { useLocalSearchParams, useNavigation } from "expo-router";
 import { useLayoutEffect } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { useRefreshActions } from "../../lib/useRefreshActions";
 import { ReviewerComposer } from "../../lib/chat/ReviewerComposer";
 import { ChatTimeline } from "../../lib/chat/ChatTimeline";
 import { CloudReviewerScreen } from "../../lib/cloud/CloudReviewerScreen";
@@ -38,6 +39,7 @@ function ReviewerConversationContent() {
 	// The review id owns the conversation routes; the worker id owns attachment
 	// staging and SSE refresh. Never stage reviewer attachments under a review id.
 	const conversation = useMobileConversation(hostMatches ? config : null, hostMatches ? machine : "", workerSessionId, { reviewId, eventSessionId: workerSessionId, waitForConnection });
+	const conversationRetry = useRefreshActions(conversation.refresh, { scope: reviewId });
 	// The session chat's keyboard handling, so the reviewer composer sits above
 	// the keyboard the same way on both platforms.
 	const chatKeyboard = useChatKeyboard({ underHeader: SYSTEM_GLASS_HEADER });
@@ -47,11 +49,11 @@ function ReviewerConversationContent() {
 
 	if (!hostMatches) return <EmptyState icon="chat" title="Review belongs to another machine" message="Open it from that machine's session." />;
 	if (conversation.loading && !conversation.snapshot) return <View style={styles.center}><Spinner size="large" accessibilityLabel="Loading reviewer chat" /></View>;
-	if (!conversation.snapshot) return <EmptyState icon="chat" title="Reviewer chat unavailable" message={conversation.unavailable?.message || conversation.error || "The reviewer conversation has not started yet."} action={<Button title="Try again" icon="refresh" onPress={() => void conversation.refresh()} />} />;
+	if (!conversation.snapshot) return <EmptyState icon="chat" title="Reviewer chat unavailable" message={conversation.unavailable?.message || conversation.error || "The reviewer conversation has not started yet."} action={<Button title="Try again" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} />;
 
 	return <KeyboardAvoidingView style={[styles.screen, { paddingTop: glassInset }, chatKeyboard.rootStyle]} behavior={chatKeyboard.behavior} keyboardVerticalOffset={chatKeyboard.keyboardVerticalOffset}>
 		{conversation.unavailable?.message || conversation.error || conversation.actionError ? <Text accessibilityRole="alert" style={styles.error}>{conversation.unavailable?.message || conversation.error || conversation.actionError}</Text> : null}
-		{conversation.pendingSends.map((pendingSend) => pendingSend.state === "failed" ? <View key={pendingSend.id} style={styles.pending}><Text accessibilityRole="alert" style={styles.error}>{pendingSend.error || "Message delivery uncertain"}</Text><Button title={pendingSend.restored && pendingSend.hasAttachments ? "Refresh history" : "Retry"} onPress={() => void (pendingSend.restored && pendingSend.hasAttachments ? conversation.refresh() : conversation.retrySend(pendingSend.id)).catch(() => {})} /><Button title="Discard" variant="ghost" onPress={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /></View> : null)}
+		{conversation.pendingSends.map((pendingSend) => pendingSend.state === "failed" ? <View key={pendingSend.id} style={styles.pending}><Text accessibilityRole="alert" style={styles.error}>{pendingSend.error || "Message delivery uncertain"}</Text><Button title={pendingSend.restored && pendingSend.hasAttachments ? "Refresh history" : "Retry"} loading={pendingSend.restored && pendingSend.hasAttachments && conversationRetry.retrying} onPress={() => void (pendingSend.restored && pendingSend.hasAttachments ? conversationRetry.retry() : conversation.retrySend(pendingSend.id)).catch(() => {})} /><Button title="Discard" variant="ghost" onPress={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /></View> : null)}
 		<ChatTimeline snapshot={conversation.snapshot} liveReplies={conversation.liveReplies} loadingOlder={conversation.loadingOlder} olderError={conversation.olderError} onLoadOlder={() => void conversation.loadOlder()} approvalPending={conversation.pendingActions.includes("approval")} inputPending={conversation.pendingActions.includes("input")} onDecide={conversation.resolveApproval} onResolveInput={conversation.resolveInput} />
 		<ReviewerComposer attachmentKey={`reviewer.${routeHostId || currentHostId || ""}.${reviewId}`} attachmentsEnabled={Boolean(workerSessionId)} busy={conversation.snapshot.controller.state === "busy"} stopped={conversation.snapshot.controller.state === "stopped" || Boolean(conversation.unavailable)} onSend={conversation.send} onAcknowledgeSend={conversation.acknowledgeSend} completedRetry={conversation.completedRetry} onInterrupt={conversation.interrupt} restingInset={chatKeyboard.restingInset} dockRiseOverride={chatKeyboard.dockRiseOverride} />
 	</KeyboardAvoidingView>;

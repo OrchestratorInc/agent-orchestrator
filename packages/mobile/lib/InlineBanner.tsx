@@ -3,6 +3,7 @@ import { AppSymbol } from "./AppSymbol";
 import { rowDividerWidth } from "./divider";
 import { haptics } from "./haptics";
 import { usePressFeedback } from "./pressFeedback";
+import { retryDetail } from "./retryDetail";
 import { Spinner } from "./Spinner";
 import type { AppSymbolName, PlatformSymbol } from "./symbols";
 import type { Theme } from "./theme";
@@ -43,6 +44,7 @@ export type InlineBannerProps = {
 export function InlineBanner({ tone, icon, title, body, action, actionLabel, onPress, secondary, onSecondary, onDismiss, accessibilityRole, accessibilityLabel }: InlineBannerProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const detail = retryDetail(title, body, action);
 	const color = tone === "danger" ? t.red : tone === "warning" ? t.amber : t.textTertiary;
 	const fill = tone === "danger" ? t.tintRed : tone === "warning" ? t.tintAmber : t.bgSubtle;
 	return (
@@ -53,8 +55,8 @@ export function InlineBanner({ tone, icon, title, body, action, actionLabel, onP
 					: <AppSymbol name={icon} size={iconSize.sm} color={color} />}
 			</View>
 			<View style={styles.copy}>
-				<Text style={[styles.title, { color: tone === "muted" ? t.textSecondary : color }]} numberOfLines={body ? 1 : 2}>{title}</Text>
-				{body ? <Text style={styles.body} numberOfLines={2}>{body}</Text> : null}
+				<Text style={[styles.title, { color: tone === "muted" ? t.textSecondary : color }]} numberOfLines={detail ? 1 : 2}>{title}</Text>
+				{detail ? <Text style={styles.body} numberOfLines={2}>{detail}</Text> : null}
 			</View>
 			{secondary ? <BannerAction label={secondary} color={t.textSecondary} onPress={onSecondary} /> : null}
 			{action ? <BannerAction label={action} accessibilityLabel={actionLabel} color={color} onPress={onPress} /> : null}
@@ -71,7 +73,7 @@ function BannerAction({ label, accessibilityLabel, color, onPress }: { label: st
 		<Pressable
 			accessibilityRole="button"
 			accessibilityLabel={accessibilityLabel}
-			accessibilityState={{ disabled }}
+			accessibilityState={disabled && label === "Retrying…" ? { disabled, busy: true } : { disabled }}
 			disabled={disabled}
 			android_ripple={feedback.android_ripple}
 			onPress={() => { haptics.tap(); onPress?.(); }}

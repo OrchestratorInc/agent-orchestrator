@@ -2,6 +2,7 @@ import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { RefreshControl, SectionList, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useRefreshActions } from "../../../lib/useRefreshActions";
 import { AppSymbol } from "../../../lib/AppSymbol";
 import { hostRouteMatches, machineState } from "../../../lib/hostRoute";
 import { MachineOfflineState } from "../../../lib/MachineOfflineState";
@@ -92,6 +93,7 @@ function SessionFilesContent() {
 		reloadBranches();
 		await Promise.all([refreshManifest(), list.refresh()]);
 	}, [list.refresh, refreshManifest, reloadBranches]);
+	const changesRetry = useRefreshActions(refresh, { scope: id });
 	const key = reviewKey(currentHostId, id);
 	const review = useReviewSender(backend, key, id);
 	const toast = useToast();
@@ -157,7 +159,7 @@ function SessionFilesContent() {
 	// A cold start (a deep link, a notification) lands before the saved pairing
 	// loads; that is not "offline" yet.
 	if (signedOut) return <View style={styles.center}><EmptyState icon="cloud" title="Signed out of Orchestrator Cloud" message="Sign in from Settings to see this session's files." /></View>;
-	if (unreachable) return <View style={styles.center}><EmptyState icon="cloud" title="Can't reach Orchestrator Cloud" message={unreachable.message} action={<Button title="Retry" icon="refresh" onPress={unreachable.retry} />} /></View>;
+	if (unreachable) return <View style={styles.center}><EmptyState icon="cloud" title="Can't reach Orchestrator Cloud" message={unreachable.message} action={<Button title="Retry" icon="refresh" loading={unreachable.retrying} onPress={unreachable.retry} />} /></View>;
 	if (!backend && (appLoading || cloud)) return <View style={styles.center}><Spinner size="large" accessibilityLabel="Connecting" /></View>;
 	// Not for a connection an app switch closed: that one reconnects. A machine
 	// that refused this phone says so rather than spinning (see machineState).
@@ -226,7 +228,7 @@ function SessionFilesContent() {
 				ListEmptyComponent={busy ? (
 					<EmptyState busy title={viewing ? `Reading ${shownBranch}…` : "Reading the worktree…"} />
 				) : error || list.error ? (
-					<EmptyState icon="alert-triangle" title="Couldn't load changes" message={error || list.error} action={<Button title="Try again" icon="refresh-cw" onPress={() => void refresh()} />} />
+					<EmptyState icon="alert-triangle" title="Couldn't load changes" message={error || list.error} action={<Button title="Try again" icon="refresh-cw" loading={changesRetry.retrying} onPress={changesRetry.retry} />} />
 				) : selection === DEFAULT_SELECTION || (!viewing && selection.changes.kind === "all") ? (
 					<EmptyState icon="file-diff" title="No changes yet" message="When the agent edits files in this session, they show up here." action={<Button title="Browse all files" icon="list-tree" onPress={() => chooseTab("all")} />} />
 				) : (

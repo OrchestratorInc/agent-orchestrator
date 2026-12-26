@@ -22,7 +22,7 @@ import { useNow } from "./useNow";
  * Owns its clock, like the banner did, so only this line redraws as the age
  * ticks over; it renders nothing at all while the data is current.
  */
-export function FreshnessLine({ hostId, onRetry }: { hostId?: string; onRetry?: () => void }) {
+export function FreshnessLine({ hostId, onRetry, retrying = false }: { hostId?: string; retrying?: boolean; onRetry?: () => void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const app = useApp();
@@ -56,14 +56,16 @@ export function FreshnessLine({ hostId, onRetry }: { hostId?: string; onRetry?: 
 			{line.retry && onRetry ? (
 				<Pressable
 					accessibilityRole="button"
-					accessibilityLabel="Retry now"
+					accessibilityLabel={retrying ? "Retrying" : "Retry now"}
+					accessibilityState={{ busy: retrying, disabled: retrying }}
+					disabled={retrying}
 					hitSlop={12}
 					onPress={() => {
 						haptics.tap();
 						onRetry();
 					}}
 				>
-					<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.retry, { color }]}>Retry</Text>
+					<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.retry, { color }]}>{retrying ? "Retrying…" : "Retry"}</Text>
 				</Pressable>
 			) : null}
 		</View>

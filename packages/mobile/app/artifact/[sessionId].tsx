@@ -38,6 +38,7 @@ import { imageSourceForPlatform } from "../../lib/imageSource";
 import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { MermaidDiagram } from "../../lib/MermaidDiagram";
+import { Spinner } from "../../lib/Spinner";
 import { HostScope, useAppSelector } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
@@ -715,6 +716,8 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 	const [attempt, setAttempt] = useState(0);
 	// Bound to this file: a link to another file reuses this view, and a Retry
 	// still waiting must not reload (and scroll back up) that file's page.
+	const [waiting, setWaiting] = useState<Promise<void>>();
+	useEffect(() => setWaiting(undefined), [backend, file.sessionId, file.path]);
 	const retryAfterVerified = useRetryAfterVerified(backend, `${file.sessionId}\n${file.path}`);
 	// A machine's page is drawn from a folder on the phone, with the files it
 	// links copied beside it (artifactPageFolder.ts). Cloud's loads from its
@@ -799,7 +802,7 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 						backend.renew();
 						return;
 					}
-					setError(status === 404 ? (backend.cloud ? "This file is no longer in the session's artifacts." : "The worker no longer has this file.") : backend.cloud ? "This artifact didn't load. Retry." : "This artifact didn't load. Retry, or check it on that machine.");
+					setError(status === 404 ? (backend.cloud ? "This file is no longer in the session's artifacts." : "The worker no longer has this file.") : backend.cloud ? "This artifact didn't load." : "This artifact didn't load. Check it on that machine.");
 				}}
 				onError={(event) => setError(event.nativeEvent.description || "This artifact didn't load.")}
 				// The page's own process stopped (most often out of memory): say so,
@@ -816,11 +819,17 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 						// Not a reload of the address on screen: once verified, the page is
 						// built again from the address the machine answered on. The error
 						// and its Retry stay up until then, since nothing reloads before.
-						retryAfterVerified(() => {
+						const pending = retryAfterVerified(() => {
 							setError(undefined);
 							setAttempt((n) => n + 1);
 						});
-					}}><Text style={styles.retryText}>Retry</Text></Pressable>
+						if (pending) {
+							setWaiting(pending);
+							void pending.finally(() => setWaiting((current) => current === pending ? undefined : current));
+						}
+					}} accessibilityRole="button" disabled={!!waiting} accessibilityState={{ busy: !!waiting, disabled: !!waiting }}>
+						<Text style={styles.retryText}>{waiting ? "Retrying…" : "Retry"}</Text>
+					</Pressable>
 				</View>
 			) : null}
 		</View>
@@ -958,8 +967,8 @@ function ArtifactText({ backend, sessionId, artifact, kind, versionOf, onAsk }: 
 		if (backend.webSource(sessionId, artifact.path)) return <LargeArtifact backend={backend} sessionId={sessionId} artifact={artifact} />;
 	}
 	if (text === undefined) {
-		if (state?.key === key && state.error) return <Unavailable title="Couldn't load the artifact" message={state.error} action={<Button title="Try again" icon="refresh-cw" onPress={() => setAttempt((n) => n + 1)} />} />;
-		return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+		if (state?.key === key && state.error) return <Unavailable title="Couldn't load the artifact" message={state.error} action={<Button title="Try again" icon="refresh-cw" onPress={() => { setState(null); setAttempt((n) => n + 1); }} />} />;
+		return <View style={styles.center}><Spinner accessibilityLabel="Loading artifact" color={t.accent} /></View>;
 	}
 	if (looksBinary(text)) return <NoPreview artifact={artifact} cloud={backend.cloud} />;
 	// A long file shows its start: a text view is laid out whole, on Android on the UI thread.

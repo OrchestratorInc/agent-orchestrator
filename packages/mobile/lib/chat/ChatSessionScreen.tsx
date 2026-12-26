@@ -231,6 +231,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// The catalog is asked for again too if it has none of its own yet: a page
 	// cached as ready loads it before the wake, and that load can fail unseen.
 	const { refresh: refreshOnView, loadTurnOptions: loadTurnOptionsOnView } = conversation;
+	const conversationRetry = useRefreshActions(conversation.refresh, { scope: session.id });
 	const onViewing = useCallback(() => {
 		void refreshOnView();
 		void loadTurnOptionsOnView({ refresh: true, ifMissing: true }).catch(() => {});
@@ -1366,7 +1367,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		return <Failure><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />} /></Failure>;
 	}
 	if (!conversation.snapshot) {
-		return <Failure><EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error || "The machine didn't return this conversation. Try again."} action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} /></Failure>;
+		return <Failure><EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error} action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} /></Failure>;
 	}
 
 	const snapshot = conversation.snapshot;
@@ -1435,7 +1436,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				dismissed={dismissedBanners}
 				onDismiss={dismissBanner}
 			/>
-			{conversation.error ? <DismissibleBanner copy={errorBanner("load", conversation.error)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="offline" action="Retry" onPress={() => void conversation.refresh()} /> : null}
+			{conversation.error ? <DismissibleBanner copy={errorBanner("load", conversation.error)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="offline" action={conversationRetry.retrying ? "Retrying…" : "Retry"} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} /> : null}
 			{conversation.actionError && conversation.actionError !== conversation.error ? <DismissibleBanner copy={errorBanner("action", conversation.actionError)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="error" /> : null}
 			{rolledBack ? <DismissibleBanner copy={rolledBackBanner(rolledBack)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="muted" icon={{ ios: "arrow.uturn.backward", android: "undo" }} /> : null}
 			{conversation.pendingSends.map((pendingSend) => failedSendBanner(pendingSend) ? <InlineBanner key={pendingSend.id} tone="danger" icon="error" title="Message delivery uncertain" body={pendingSend.error || "Delivery failed"} action="Retry" secondary="Discard" onPress={() => void conversation.retrySend(pendingSend.id).catch(() => {})} onSecondary={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /> : null)}
@@ -1598,6 +1599,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					wakesOnSend={wakesOnSend}
 					bots={bots}
 					onReferences={isCloudHost(currentHostId) ? undefined : composerReferences}
+					retryingMachine={retryingMachine}
 					onRetryMachine={() => void retryMachine()}
 					snapshot={composerView ?? snapshot}
 					changes={composerChanges}

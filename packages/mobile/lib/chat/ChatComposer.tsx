@@ -235,6 +235,7 @@ function Composer({
 	onReferences,
 	machineState,
 	onRetryMachine,
+	retryingMachine = false,
 }: {
 	quoteRequest?: ResponseQuoteRequest;
 	onQuoteHandled?(id: string): void;
@@ -405,6 +406,7 @@ function Composer({
 	onReferences?(): ReferenceCandidates;
 	/** Checks the machine again now: the round button's face while it can't be reached. */
 	onRetryMachine?(): void;
+	retryingMachine?: boolean;
 }) {
 	const locked = lockedPlaceholder !== undefined;
 	const disabled = disabledProp || locked;
@@ -1138,8 +1140,8 @@ function Composer({
 			<FreshnessDot tone={machineState.kind === "unreachable" ? "danger" : machineState.kind === "reconnecting" ? "warning" : "muted"} />
 			<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteText}>{machineState.text}</Text>
 			{machineState.kind === "unreachable" && onRetryMachine ? (
-				<Pressable accessibilityRole="button" accessibilityLabel="Retry connection" hitSlop={12} onPress={() => { haptics.tap(); onRetryMachine(); }}>
-					<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteRetry}>Retry</Text>
+				<Pressable accessibilityRole="button" accessibilityLabel="Retry connection" disabled={retryingMachine} accessibilityState={{ busy: retryingMachine, disabled: retryingMachine }} hitSlop={12} onPress={() => { haptics.tap(); onRetryMachine(); }}>
+					<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteRetry}>{retryingMachine ? "Retrying…" : "Retry"}</Text>
 				</Pressable>
 			) : null}
 		</View>
@@ -1202,7 +1204,7 @@ function Composer({
 	// keeps its stop, so what was said still lands in the draft.
 	const retryFace = machineState?.kind === "unreachable" && onRetryMachine && primary !== "stopDictation" && primary !== "transcribing";
 	const roundButton = retryFace
-		? <Pressable accessibilityRole="button" accessibilityLabel="Retry connection" accessibilityHint={machineState.text} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onRetryMachine(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed]}><View style={[styles.roundDisc, styles.roundRetry]}><AppSymbol name="refresh" size={iconSize.sm} weight="bold" color={t.red} /></View></Pressable>
+		? <Pressable accessibilityRole="button" accessibilityLabel="Retry connection" disabled={retryingMachine} accessibilityState={{ busy: retryingMachine, disabled: retryingMachine }} accessibilityHint={machineState.text} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onRetryMachine(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed]}><View style={[styles.roundDisc, styles.roundRetry]}>{retryingMachine ? <ActivityIndicator size="small" color={t.red} /> : <AppSymbol name="refresh" size={iconSize.sm} weight="bold" color={t.red} />}</View></Pressable>
 		: primary === "stopTurn"
 		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"

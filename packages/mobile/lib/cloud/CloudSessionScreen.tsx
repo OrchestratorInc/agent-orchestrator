@@ -4,6 +4,7 @@ import * as Crypto from "expo-crypto";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
+import { useRefreshActions } from "../useRefreshActions";
 import { backOr } from "../backNavigation";
 import { CloudChatScope } from "../chat/cloudRenderSource";
 import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
@@ -157,6 +158,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const onScreen = useOnScreen();
 	const foreground = useForeground();
 	const cloud = useCloud();
+	const cloudRetry = useRefreshActions(cloud.refresh, { scope: sessionId });
 	const getAppState = useAppSnapshot();
 	const { client, org, status, sessions, projects } = cloud;
 	const where = useCloudSessionOrg(sessionId, routeOrgId);
@@ -180,6 +182,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	// The session's live state: who else has it open, who holds its composer,
 	// and the role the control plane gives this person in it right now.
 	const live = conversation.live;
+	const conversationRetry = useRefreshActions(conversation.refresh, { scope: sessionId });
 	const me = live?.you || cloud.me?.user.id || "";
 	const liveRole = live?.viewers.find((viewer) => viewer.userId === me)?.role;
 	const sharedRole = liveRole === "viewer" || liveRole === "editor" ? liveRole : where.access?.role;
@@ -938,7 +941,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	if (status === "error" && !org) {
 		return (
 			<View accessibilityRole="alert" style={[styles.center, { paddingTop: headerOverlap }]}>
-				<EmptyState icon="warning" iconColor={t.red} title="Can't reach Orchestrator Cloud" message={cloud.error ?? "Try again in a moment."} action={<Button title="Retry" icon="refresh" onPress={() => void cloud.refresh()} />} />
+				<EmptyState icon="warning" iconColor={t.red} title="Can't reach Orchestrator Cloud" message={cloud.error ?? "Try again in a moment."} action={<Button title="Retry" icon="refresh" loading={cloudRetry.retrying} onPress={cloudRetry.retry} />} />
 			</View>
 		);
 	}
@@ -946,7 +949,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		return (
 			<View accessibilityRole={conversation.error ? "alert" : undefined} style={[styles.center, { paddingTop: headerOverlap }]}>
 				{conversation.error ? (
-					<EmptyState icon="warning" iconColor={t.red} title="Couldn't open this session" message={conversation.error} action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} />
+					<EmptyState icon="warning" iconColor={t.red} title="Couldn't open this session" message={conversation.error} action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} />
 				) : <EmptyState busy title="Loading session…" />}
 			</View>
 		);
@@ -1059,7 +1062,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 					onSecondary={canSwitch ? requestSwitch : undefined}
 				/>
 			) : null}
-			{conversation.error && snapshot ? <InlineBanner tone="danger" icon="offline" title="Showing the last update" body={conversation.error} action="Retry" onPress={() => void conversation.refresh()} /> : null}
+			{conversation.error && snapshot ? <InlineBanner tone="danger" icon="offline" title="Showing the last update" body={conversation.error} action={conversationRetry.retrying ? "Retrying…" : "Retry"} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} /> : null}
 		</>
 	);
 

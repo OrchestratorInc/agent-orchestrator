@@ -205,7 +205,7 @@ export default function PairScreen() {
 				setFailure({
 					title: "Couldn't pair",
 					icon: "alert-circle",
-					message: "Something went wrong on this phone. Try again.",
+					message: "Something went wrong on this phone.",
 					showLocalNetworkHint: false,
 				});
 			}
