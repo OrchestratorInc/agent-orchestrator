@@ -277,6 +277,8 @@ type sessionLifecycle interface {
 	Reconcile(ctx context.Context) error
 	WriteProjectFiles(ctx context.Context, projectID domain.ProjectID) error
 	RefreshReposFiles(ctx context.Context) error
+	DefaultAgents(ctx context.Context, id domain.ProjectID, cfg domain.ProjectConfig) domain.DefaultAgents
+	CheckDefaultAgents(ctx context.Context, id domain.ProjectID, saved, next domain.ProjectConfig) error
 	SetOwnedRootRepairer(repairer sessionmanager.OwnedRootRepairer)
 	ReconcileStartupSafety(ctx context.Context) error
 	ReconcileBackground(ctx context.Context) error
