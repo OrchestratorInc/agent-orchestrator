@@ -737,6 +737,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	const hoverSteerSuppressTimer = useRef<number | undefined>(undefined);
 	const [handledSteerNextRequest, setHandledSteerNextRequest] = useState(steerNextRequest ?? 0);
 	const steerNextInFlight = useRef(false);
+	const [steerNextSettled, setSteerNextSettled] = useState(0);
 	const reorderSensors = useSensors(
 		useSensor(PointerSensor, {
 			activationConstraint: { distance: REORDER_ACTIVATION_DISTANCE },
@@ -870,6 +871,8 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		void runAction(next.turnId, () => onPromoteQueuedTurn(next.turnId)).finally(() => {
 			steerNextInFlight.current = false;
 			setHandledSteerNextRequest((request) => Math.max(request, handling));
+			// Wakes this effect for a shortcut pressed meanwhile, which the count above may not.
+			setSteerNextSettled((count) => count + 1);
 		});
 	}, [
 		canSteerNext,
@@ -882,6 +885,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		runAction,
 		sending,
 		steerNextRequest,
+		steerNextSettled,
 	]);
 
 	useEffect(() => {
