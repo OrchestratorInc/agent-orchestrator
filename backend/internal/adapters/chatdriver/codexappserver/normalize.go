@@ -732,16 +732,79 @@ func codexProviderFailure(turnErr codexproto.TurnError) error {
 	if strings.TrimSpace(turnErr.Message) == "" && strings.TrimSpace(detail) == "" && errors.Is(cause, errCodexUsageLimitExceeded) {
 		return ports.NewChatProviderFailure("Usage limit exceeded", "", cause)
 	}
+	reason := codexFailureReason(turnErr.CodexErrorInfo)
 	// A model the ChatGPT account cannot use: say what to do now. The
 	// conversation records the refusal for its account.
-	if _, unavailable := codexagent.ParseUnavailableModel(turnErr.Message); unavailable && strings.TrimSpace(detail) == "" {
-		detail = codexagent.UnavailableModelHint
+	if _, unavailable := codexagent.ParseUnavailableModel(turnErr.Message); unavailable {
+		reason.Code = "model_unavailable"
+		if strings.TrimSpace(detail) == "" {
+			detail = codexagent.UnavailableModelHint
+		}
 	}
-	failure := ports.NewChatProviderFailure(turnErr.Message, detail, cause)
+	failure := ports.WithChatProviderReason(ports.NewChatProviderFailure(turnErr.Message, detail, cause), reason)
 	if errors.Is(cause, errCodexUsageLimitExceeded) && domain.ParseConversationUsageLimit(failure.Error(), nil) == nil {
 		return ports.NewChatProviderFailure("Usage limit exceeded", failure.Error(), cause)
 	}
 	return failure
+}
+
+// codexFailureCodes names every codexErrorInfo kind of Codex 0.180.0.
+var codexFailureCodes = map[string]string{
+	"contextWindowExceeded":          "context_window_exceeded",
+	"sessionBudgetExceeded":          "session_budget_exceeded",
+	"usageLimitExceeded":             "usage_limit_exceeded",
+	"apiKeySpendLimitExceeded":       "api_key_spend_limit_exceeded",
+	"projectSpendLimitExceeded":      "project_spend_limit_exceeded",
+	"organizationSpendLimitExceeded": "organization_spend_limit_exceeded",
+	"gatewaySpendLimitExceeded":      "gateway_spend_limit_exceeded",
+	"rateLimitExceeded":              "rate_limit_exceeded",
+	"flexUnavailable":                "flex_unavailable",
+	"serverOverloaded":               "server_overloaded",
+	"modelNotFound":                  "model_not_found",
+	"policyCapacityUnavailable":      "policy_capacity_unavailable",
+	"inferenceHookDenied":            "inference_hook_denied",
+	"cyberPolicy":                    "cyber_policy",
+	"bioPolicy":                      "bio_policy",
+	"misalignmentPolicyViolation":    "misalignment_policy_violation",
+	"tooManyDenials":                 "too_many_denials",
+	"httpConnectionFailed":           "http_connection_failed",
+	"responseStreamConnectionFailed": "response_stream_connection_failed",
+	"internalServerError":            "internal_server_error",
+	"unauthorized":                   "unauthorized",
+	"badRequest":                     "bad_request",
+	"threadRollbackFailed":           "thread_rollback_failed",
+	"sandboxError":                   "sandbox_error",
+	"responseStreamDisconnected":     "response_stream_disconnected",
+	"responseTooManyFailedAttempts":  "response_too_many_failed_attempts",
+	"activeTurnNotSteerable":         "active_turn_not_steerable",
+	"other":                          "provider_other",
+}
+
+// codexFailureReason reads codexErrorInfo: a kind name, or an object holding one kind.
+func codexFailureReason(info *codexproto.CodexErrorInfo) ports.ChatProviderReason {
+	if info == nil {
+		return ports.ChatProviderReason{}
+	}
+	var kind string
+	var status int
+	if json.Unmarshal(*info, &kind) != nil {
+		var kinds map[string]struct {
+			HTTPStatusCode int `json:"httpStatusCode"`
+		}
+		if json.Unmarshal(*info, &kinds) == nil && len(kinds) == 1 {
+			for name, fields := range kinds {
+				kind, status = name, fields.HTTPStatusCode
+			}
+		}
+	}
+	if status < 100 || status > 599 {
+		status = 0
+	}
+	code, known := codexFailureCodes[kind]
+	if !known {
+		code = "provider_unrecognized"
+	}
+	return ports.ChatProviderReason{Code: code, HTTPStatus: status}
 }
 
 // turnIDFallback reads a top-level turnId, which some builds send instead of

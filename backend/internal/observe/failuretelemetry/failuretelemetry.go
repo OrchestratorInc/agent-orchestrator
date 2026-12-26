@@ -36,7 +36,7 @@ const (
 
 // Keys lists the properties each event may export.
 var Keys = map[string][]string{
-	ChatTurnFailed:         {"harness", "operation", "reason", "error_code"},
+	ChatTurnFailed:         {"harness", "operation", "reason", "error_code", "http_status"},
 	ACPFailed:              {"harness", "stage", "error_code", "rpc_code"},
 	LoginFailed:            {"harness", "method", "outcome", "account"},
 	CheckFailed:            {"harness", "check", "error_code"},
@@ -103,12 +103,16 @@ func install(sink ports.EventSink, suppressed func() bool, now func() time.Time)
 
 // ChatFault records a Chat failure the chat service also sends to Sentry.
 func ChatFault(ctx context.Context, harness domain.AgentHarness, operation, reason string, err error) {
-	emit(ctx, ChatTurnFailed, map[string]any{
+	payload := map[string]any{
 		"harness":    harnessValue(harness),
 		"operation":  oneOf(chatOperations, operation),
 		"reason":     optionalOneOf(chatReasons, reason),
 		"error_code": ErrorCode(err),
-	})
+	}
+	if provider, ok := ports.ChatProviderReasonOf(err); ok && provider.HTTPStatus != 0 {
+		payload["http_status"] = provider.HTTPStatus
+	}
+	emit(ctx, ChatTurnFailed, payload)
 }
 
 // ACP records a failed ACP start stage or prompt. rpcCode is the JSON-RPC
@@ -208,7 +212,7 @@ func DefaultAccount(harness domain.AgentHarness, reason string, fallback bool) b
 }
 
 // ErrorCode names why err happened from a closed vocabulary: a Chat condition,
-// an API error code, or the error's diagnostic type.
+// the provider's typed reason, an API error code, or the error's diagnostic type.
 func ErrorCode(err error) string {
 	switch {
 	case err == nil:
@@ -227,6 +231,9 @@ func ErrorCode(err error) string {
 		return "config_missing"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
+	}
+	if provider, ok := ports.ChatProviderReasonOf(err); ok {
+		return provider.Code
 	}
 	if _, code := telemetrymeta.ErrorKindAndCode(err); code != "" && isAPICode(code) {
 		return strings.ToLower(code)
