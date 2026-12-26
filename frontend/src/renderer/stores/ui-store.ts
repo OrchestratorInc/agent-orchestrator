@@ -57,6 +57,7 @@ export type GlobalSettingsSection =
 	| "notifications"
 	| "apiKeys"
 	| "secrets"
+	| "slack"
 	| "billing"
 	| "remoteHosts"
 	| "coder"
@@ -72,7 +73,7 @@ export type GlobalSettingsSection =
 	| "help";
 
 /** Project settings pages. */
-export type ProjectSettingsSection = ProjectFormSection | "environment" | "secrets" | "scripts" | "repositories" | "instructions" | "sharing";
+export type ProjectSettingsSection = ProjectFormSection | "environment" | "secrets" | "slack" | "scripts" | "repositories" | "instructions" | "sharing";
 
 /** Which failure a "Show diagnostics" shortcut is about: the job it produced,
  * if any, and the error the user saw. */

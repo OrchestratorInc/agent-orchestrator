@@ -35,6 +35,7 @@ import { GlobalToast } from "../components/GlobalToast";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
+import { SlackConnectHost } from "../components/SlackConnectHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
 import { chatDraftDialogCopy, flushAndGetWindowChatDraftRisks } from "../lib/chat-draft-boundary";
@@ -245,6 +246,7 @@ function ShellLayoutWithSettings() {
 			{/* Outside ShellLayout, so links it holds survive every route and the
 			    startup loader that replaces the shell while the daemon restarts. */}
 			<SharedArtifactLinkHost />
+			<SlackConnectHost />
 		</SettingsProvider>
 	);
 }

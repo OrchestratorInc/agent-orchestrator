@@ -40,6 +40,7 @@ const GLOBAL_SECTIONS: Record<string, GlobalSettingsSection> = {
 	coder: "coder",
 	mobile: "mobile",
 	secrets: "secrets",
+	slack: "slack",
 	shortcuts: "shortcuts",
 	"keyboard-shortcuts": "shortcuts",
 	browser: "browserProfiles",
@@ -53,7 +54,7 @@ const GLOBAL_SECTIONS: Record<string, GlobalSettingsSection> = {
 	help: "help",
 };
 
-const PROJECT_SECTIONS: readonly ProjectSettingsSection[] = ["general", "agents", "sandbox", "environment", "scripts", "repositories", "instructions", "secrets", "sharing"];
+const PROJECT_SECTIONS: readonly ProjectSettingsSection[] = ["general", "agents", "sandbox", "environment", "scripts", "repositories", "instructions", "secrets", "slack", "sharing"];
 /**
  * Project settings pages only a Cloud project has, and pages a remote host's
  * project lacks (SettingsDialog's list). Instructions can be on any project,

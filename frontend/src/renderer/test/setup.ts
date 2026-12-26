@@ -715,6 +715,8 @@ if (typeof window !== "undefined") {
 			takePendingShareLink: async () => null,
 			onOpenSharedArtifact: () => () => undefined,
 			takePendingSharedArtifact: async () => null,
+			onSlackReturn: () => () => undefined,
+			takePendingSlackReturn: async () => null,
 			openSharedArtifactWindow: async () => undefined,
 			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "not available in tests" }),
 			previewFolderUpload: async () => ({ status: "ok", source: "import", leftOut: [] }),

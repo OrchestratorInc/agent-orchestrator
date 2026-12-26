@@ -150,7 +150,7 @@ import {
 	type AppShortcutId,
 	type KeybindingOverrides,
 } from "./shared/shortcuts";
-import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeProjectDeepLink, normalizeSessionDeepLink } from "./shared/deep-links";
+import { OPEN_SESSION_DEEP_LINK_CHANNEL, isSlackDeepLink, normalizeProjectDeepLink, normalizeSessionDeepLink, parseSlackReturnLink, type SlackReturn } from "./shared/deep-links";
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
@@ -5483,6 +5483,14 @@ ipcMain.handle("cloud:openSharedArtifactWindow", (_event, viewerUrl: unknown) =>
 	if (typeof viewerUrl === "string") openSharedArtifact(viewerUrl);
 });
 
+// Slack's answer to connecting a workspace (ao-app://slack), held until the
+// renderer takes it. Any page can open that link, so one does not replace
+// another, and only the renderer knows which was asked for.
+const MAX_PENDING_SLACK_RETURNS = 5;
+const pendingSlackReturns: SlackReturn[] = [];
+
+ipcMain.handle("cloud:takePendingSlackReturn", () => pendingSlackReturns.shift() ?? null);
+
 function isShareDeepLink(raw: string): boolean {
 	try {
 		const url = new URL(raw);
@@ -5567,6 +5575,15 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		const contents = getShellWebContents();
 		if (contents && !contents.isDestroyed() && !contents.isLoading()) contents.send("cloud:openShareLink", url);
 		else pendingShareLink = url;
+		return;
+	}
+	if (isSlackDeepLink(url)) {
+		const answer = parseSlackReturnLink(url);
+		if (!answer) return;
+		pendingSlackReturns.push(answer);
+		if (pendingSlackReturns.length > MAX_PENDING_SLACK_RETURNS) pendingSlackReturns.shift();
+		const contents = getShellWebContents();
+		if (contents && !contents.isDestroyed()) contents.send("cloud:slackReturn");
 		return;
 	}
 	// Stripe Checkout and the Customer Portal return here (via the control

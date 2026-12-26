@@ -605,6 +605,8 @@ export const aoBridge: AoBridge =
 			takePendingShareLink: async () => null,
 			onOpenSharedArtifact: () => () => undefined,
 			takePendingSharedArtifact: async () => null,
+			onSlackReturn: () => () => undefined,
+			takePendingSlackReturn: async () => null,
 			openSharedArtifactWindow: async () => undefined,
 			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),
 			previewFolderUpload: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),

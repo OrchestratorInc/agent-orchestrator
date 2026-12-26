@@ -90,6 +90,20 @@ export type ServiceKeyComputer = Schemas["ServiceKeyComputer"];
 export type SetServiceKeyComputersInput = Schemas["SetServiceKeyComputersInput"];
 export type CreateServiceKeyInput = Schemas["CreateServiceKeyInput"];
 export type CreatedServiceKey = Schemas["CreatedServiceKey"];
+
+export type SlackConnection = Schemas["SlackConnection"];
+export type SlackConnectionResponse = Schemas["SlackConnectionResponse"];
+export type SlackAuthorization = Schemas["SlackAuthorization"];
+export type ConnectSlackInput = Schemas["ConnectSlackInput"];
+export type SlackBot = Schemas["SlackBot"];
+export type UpdateSlackBotInput = Schemas["UpdateSlackBotInput"];
+export type SlackBotList = Schemas["SlackBotList"];
+export type SlackChannel = Schemas["SlackChannel"];
+export type SlackChannelList = Schemas["SlackChannelList"];
+/** The orchestrator a bot belongs to: a Cloud project, or with hostId a project on that computer. */
+export type SlackBotPlace = Pick<SlackBot, "projectId" | "hostId">;
+export type SlackBotResponse = Schemas["SlackBotResponse"];
+
 export type CustomModelProtocol = Schemas["CustomModelProtocol"];
 export type CustomModelAuthStyle = Schemas["CustomModelAuthStyle"];
 export type CustomModelListStatus = Schemas["CustomModelListStatus"];

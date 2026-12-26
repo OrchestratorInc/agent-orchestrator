@@ -1,0 +1,60 @@
+import type { TFunction } from "i18next";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import type { CloudCpSlackAuthorization } from "./cloud-cp";
+import { CloudCpError } from "./cloud-cp";
+import { describeCloudError } from "./cloud-error-copy";
+
+/** Who started connecting Slack, and for which organization. */
+export type SlackAttempt = { orgId: string; userId: string; baseUrl: string };
+
+type StoredAttempt = SlackAttempt & { state: string; expiresAt: string };
+
+// In local storage because Slack's answer can open a new window.
+const STORAGE_KEY = "ao-slack-connect";
+const MAX_ATTEMPTS = 5;
+
+function readAttempts(): StoredAttempt[] {
+	try {
+		const stored: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]");
+		if (!Array.isArray(stored)) return [];
+		return (stored as Partial<StoredAttempt>[]).filter((attempt): attempt is StoredAttempt =>
+			[attempt?.state, attempt?.orgId, attempt?.userId, attempt?.baseUrl].every((value) => typeof value === "string" && value !== "") &&
+			Date.parse(attempt.expiresAt ?? "") > Date.now());
+	} catch {
+		return [];
+	}
+}
+
+/** Notes an attempt and returns Slack's page to open for it. */
+export function startSlackAttempt(authorization: CloudCpSlackAuthorization, attempt: SlackAttempt): string {
+	const page = new URL(authorization.authorizeUrl);
+	const state = page.searchParams.get("state");
+	if (page.protocol !== "https:" || page.hostname !== "slack.com" || !state) {
+		throw new AoError("SLACK_AUTHORIZE_URL_INVALID", "Orchestrator Cloud sent an unexpected Slack address.");
+	}
+	const attempts = [...readAttempts(), { ...attempt, state, expiresAt: authorization.expiresAt }].slice(-MAX_ATTEMPTS);
+	window.localStorage.setItem(STORAGE_KEY, JSON.stringify(attempts));
+	return page.toString();
+}
+
+/** The attempt Slack answered, once. Undefined when this app did not start it, or it expired. */
+export function takeSlackAttempt(state: string): SlackAttempt | undefined {
+	const attempts = readAttempts();
+	window.localStorage.setItem(STORAGE_KEY, JSON.stringify(attempts.filter((attempt) => attempt.state !== state)));
+	return attempts.find((attempt) => attempt.state === state);
+}
+
+export const slackConnectionQueryKey = ({ baseUrl, userId, orgId }: SlackAttempt) => ["cloud-slack-connection", baseUrl, userId, orgId] as const;
+
+export const slackBotsQueryKey = ({ baseUrl, userId, orgId }: SlackAttempt) => ["cloud-slack-bots", baseUrl, userId, orgId] as const;
+
+/** What went wrong, in the control plane's own words where it explains Slack's refusal. */
+export function slackErrorMessage(error: unknown, t: TFunction, fallback: string): string {
+	if (error instanceof CloudCpError && (error.code?.startsWith("SLACK_") || error.code === "COMPUTER_OFFLINE") && error.message) return error.message;
+	return error instanceof CloudCpError ? describeCloudError(error, t, fallback).summary : fallback;
+}
+
+/** Slack itself would not delete the bot's app, so forgetting the bot is all that is left. */
+export function slackKeepsApp(error: unknown): boolean {
+	return error instanceof CloudCpError && (error.code === "SLACK_REFUSED" || error.code === "SLACK_RECONNECT");
+}

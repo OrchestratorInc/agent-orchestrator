@@ -37,6 +37,7 @@ tags:
   - name: Billing
   - name: Automations
   - name: Service Keys
+  - name: Slack
   - name: Compute
 paths:
   /api/cloud/v1/me:
@@ -3967,6 +3968,358 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AutomationSubscription"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/slack:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: getSlackConnection
+      tags: [Slack]
+      description: >-
+        The caller's own Slack connection in this organization, null when they
+        have none. The Slack operations answer only while features lists
+        slack; without it they answer 404.
+      responses:
+        "200":
+          description: The caller's Slack connection.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackConnectionResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: disconnectSlack
+      tags: [Slack]
+      description: >-
+        Forgets the caller's Slack connection and revokes it at Slack. 409
+        SLACK_HAS_BOTS while they still have Slack bots in this organization.
+      responses:
+        "204":
+          description: Slack is disconnected.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/slack/authorize:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    post:
+      operationId: authorizeSlack
+      tags: [Slack]
+      description: >-
+        Starts connecting a Slack workspace, or connecting it again. The
+        caller opens authorizeUrl in a browser and picks a workspace; Slack's
+        answer then returns to the desktop app as
+        ao-app://slack?code=...&state=... (or error=...&state=...), and
+        connectSlack finishes it.
+      responses:
+        "201":
+          description: The Slack page to open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackAuthorization"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/slack/connection:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    post:
+      operationId: connectSlack
+      tags: [Slack]
+      description: >-
+        Finishes connecting Slack with the state and code Slack returned. Only
+        the person who started it can, in the same organization, once. 400
+        SLACK_LINK_EXPIRED for any other state or code, 409
+        SLACK_GRANT_INCOMPLETE when they did not allow everything asked for in
+        one workspace, 409 SLACK_HAS_BOTS when they pick another workspace or
+        Slack account while they still have bots.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectSlackInput"
+      responses:
+        "200":
+          description: The new connection.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackConnectionResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/slack/bots:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listSlackBots
+      tags: [Slack]
+      description: >-
+        Every Slack bot the caller has in this organization, those of
+        orchestrators on their own computers included, also when the computer
+        is no longer linked.
+      responses:
+        "200":
+          description: The caller's Slack bots.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: getSlackBot
+      tags: [Slack]
+      description: >-
+        The Slack bot the caller has for this project's orchestrator, null
+        when they have none.
+      responses:
+        "200":
+          description: The caller's Slack bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createSlackBot
+      tags: [Slack]
+      description: >-
+        Makes a Slack app for this project's orchestrator and installs it in
+        the caller's connected workspace, named after the orchestrator. It can
+        take a minute or two. Only the orchestrator's owner can (403
+        NOT_ORCHESTRATOR_OWNER), and only in Orchestrator V2 (409
+        SLACK_NEEDS_V2). 409 SLACK_NOT_CONNECTED, SLACK_RECONNECT,
+        SLACK_BOT_EXISTS, SLACK_ADMIN_APPROVAL, SLACK_APP_LIMIT,
+        SLACK_NAME_REFUSED and SLACK_BUSY say what to do first. 502 SLACK_CREATE_UNKNOWN when Slack did not confirm the app
+        and SLACK_REFUSED for any other refusal; both carry a message to show.
+      responses:
+        "201":
+          description: The new bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateSlackBot
+      tags: [Slack]
+      description: >-
+        Changes who the caller's bot answers and where. What is left out stays
+        as it is. 404 not_found when the caller has no bot here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSlackBotInput"
+      responses:
+        "200":
+          description: The changed bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteSlackBot
+      tags: [Slack]
+      description: >-
+        Deletes the bot's Slack app, then the bot. When Slack fails the bot
+        stays in state deleting and the control plane tries again. 409
+        SLACK_BOT_BUSY while it is still being made.
+      parameters:
+        - name: forget
+          in: query
+          description: >-
+            Also forget the bot when Slack does not let the caller delete its
+            app; the app then stays in Slack for a workspace admin to remove.
+          schema:
+            type: boolean
+      responses:
+        "204":
+          description: The bot is gone.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot/reinstall:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: reinstallSlackBot
+      tags: [Slack]
+      description: >-
+        Installs the bot's Slack app again, with the permissions this version
+        asks for. Its messages and channels stay. Refusals are those of
+        createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed,
+        SLACK_APP_GONE when Slack no longer has its app.
+      responses:
+        "200":
+          description: The reinstalled bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot/channels:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listSlackBotChannels
+      tags: [Slack]
+      description: >-
+        The Slack channels the bot was added to, by name. 409 SLACK_REINSTALL
+        when its app lacks the permission to list them.
+      responses:
+        "200":
+          description: The bot's channels.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackChannelList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/RemoteHostId"
+      - name: projectId
+        in: path
+        required: true
+        description: The project's id on that computer.
+        schema:
+          type: string
+    get:
+      operationId: getComputerSlackBot
+      tags: [Slack]
+      description: >-
+        The Slack bot of an orchestrator on the caller's own linked computer,
+        null when it has none.
+      responses:
+        "200":
+          description: The caller's Slack bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createComputerSlackBot
+      tags: [Slack]
+      description: >-
+        As createSlackBot, for an orchestrator on the caller's own computer.
+        409 COMPUTER_OFFLINE when the computer does not answer, 404 when it is
+        not linked to the caller's account or has no such project. Messages
+        sent to the bot while the computer is off wait up to a day.
+      responses:
+        "201":
+          description: The new bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateComputerSlackBot
+      tags: [Slack]
+      description: >-
+        As updateSlackBot. Only the owner can use a computer's bot, so
+        teammates true is 409 SLACK_OWNER_ONLY.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSlackBotInput"
+      responses:
+        "200":
+          description: The changed bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteComputerSlackBot
+      tags: [Slack]
+      description: >-
+        As deleteSlackBot. The computer need not be linked or on.
+      parameters:
+        - name: forget
+          in: query
+          description: >-
+            Also forget the bot when Slack does not let the caller delete its
+            app; the app then stays in Slack for a workspace admin to remove.
+          schema:
+            type: boolean
+      responses:
+        "204":
+          description: The bot is gone.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot/reinstall:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/RemoteHostId"
+      - name: projectId
+        in: path
+        required: true
+        description: The project's id on that computer.
+        schema:
+          type: string
+    post:
+      operationId: reinstallComputerSlackBot
+      tags: [Slack]
+      description: >-
+        Installs the bot's Slack app again, with the permissions this version
+        asks for. Its messages and channels stay. Refusals are those of
+        createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed,
+        SLACK_APP_GONE when Slack no longer has its app.
+      responses:
+        "200":
+          description: The reinstalled bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot/channels:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/RemoteHostId"
+      - name: projectId
+        in: path
+        required: true
+        description: The project's id on that computer.
+        schema:
+          type: string
+    get:
+      operationId: listComputerSlackBotChannels
+      tags: [Slack]
+      description: >-
+        The Slack channels the bot was added to, by name. 409 SLACK_REINSTALL
+        when its app lacks the permission to list them.
+      responses:
+        "200":
+          description: The bot's channels.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackChannelList"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/service-keys:
@@ -13864,7 +14217,10 @@ components:
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
             routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no
-            Desktop tab and doesn't poll the desktop. Empty when none apply.
+            Desktop tab and doesn't poll the desktop. slack when people can
+            connect a Slack workspace and give their own Orchestrator V2
+            orchestrators Slack bots (the Slack operations); without it a
+            client shows none of it. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -14361,6 +14717,158 @@ components:
           description: The selected computer IDs. Omission means no computers are selected.
           items:
             type: string
+    SlackConnection:
+      type: object
+      additionalProperties: false
+      required: [teamId, teamName, slackUserId, reconnect, connectedAt]
+      properties:
+        teamId:
+          type: string
+        teamName:
+          type: string
+        slackUserId:
+          type: string
+          description: The caller's own Slack account in the workspace.
+        reconnect:
+          type: boolean
+          description: Slack no longer accepts this connection, so the caller has to connect again.
+        connectedAt:
+          type: string
+          format: date-time
+    SlackConnectionResponse:
+      type: object
+      additionalProperties: false
+      required: [connection]
+      properties:
+        connection:
+          oneOf:
+            - $ref: "#/components/schemas/SlackConnection"
+            - type: "null"
+    SlackAuthorization:
+      type: object
+      additionalProperties: false
+      required: [authorizeUrl, expiresAt]
+      properties:
+        authorizeUrl:
+          type: string
+          format: uri
+        expiresAt:
+          type: string
+          format: date-time
+    ConnectSlackInput:
+      type: object
+      additionalProperties: false
+      required: [state, code]
+      properties:
+        state:
+          type: string
+        code:
+          type: string
+    SlackBot:
+      type: object
+      additionalProperties: false
+      required: [projectId, name, state, createdAt]
+      properties:
+        projectId:
+          type: string
+          description: The orchestrator's project, on the computer hostId names when that is present.
+        hostId:
+          type: string
+          description: The caller's computer the orchestrator runs on. Absent for a Cloud project.
+        name:
+          type: string
+        state:
+          type: string
+          enum: [creating, active, deleting]
+        appId:
+          type: string
+          description: The bot's Slack app. Absent until Slack made it.
+        teammates:
+          type: boolean
+          description: >-
+            People the orchestrator is shared with may use the bot too, each
+            with their own Slack connection and the access they already have.
+            Absent means false.
+        channels:
+          type: boolean
+          description: >-
+            The bot answers in channels, not only in direct messages. Absent
+            means true.
+        people:
+          type: [array, "null"]
+          description: >-
+            User ids of the only teammates who may use the bot while teammates
+            is true. Null or absent means all of them.
+          items:
+            type: string
+        channelIds:
+          type: [array, "null"]
+          description: >-
+            Slack ids of the only channels the bot answers in while channels is
+            true. Null or absent means all of them.
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+    UpdateSlackBotInput:
+      type: object
+      additionalProperties: false
+      properties:
+        teammates:
+          type: boolean
+        channels:
+          type: boolean
+        people:
+          type: [array, "null"]
+          description: Null for all teammates.
+          maxItems: 500
+          items:
+            type: string
+        channelIds:
+          type: [array, "null"]
+          description: Null for all channels.
+          maxItems: 500
+          items:
+            type: string
+    SlackChannel:
+      type: object
+      additionalProperties: false
+      required: [id, name, private]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        private:
+          type: boolean
+    SlackChannelList:
+      type: object
+      additionalProperties: false
+      required: [channels]
+      properties:
+        channels:
+          type: array
+          items:
+            $ref: "#/components/schemas/SlackChannel"
+    SlackBotResponse:
+      type: object
+      additionalProperties: false
+      required: [bot]
+      properties:
+        bot:
+          oneOf:
+            - $ref: "#/components/schemas/SlackBot"
+            - type: "null"
+    SlackBotList:
+      type: object
+      additionalProperties: false
+      required: [bots]
+      properties:
+        bots:
+          type: array
+          items:
+            $ref: "#/components/schemas/SlackBot"
     ServiceKeyList:
       type: object
       additionalProperties: false

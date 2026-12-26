@@ -715,6 +715,8 @@ export type WorkspaceSummary = {
 	cloudOrchestratorMode?: "v1" | "v2";
 	/** Who made a Cloud project (a control-plane user id); absent from control planes that do not say. */
 	cloudCreatedByUserId?: string;
+	/** A Cloud orchestrator only its owner lists, so it is the signed-in person's. */
+	cloudPrivateOrchestrator?: boolean;
 	/** The project's folder is one Orchestrator owns (a V2-made orchestrator's): it holds only Orchestrator's own files, never a repo. */
 	rootManaged?: boolean;
 	workspaceRepos?: WorkspaceRepoSummary[];
