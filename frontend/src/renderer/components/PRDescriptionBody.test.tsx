@@ -93,6 +93,12 @@ describe("PRDescriptionBody", () => {
     expect(screen.getByRole("link", { name: /Open original/ })).toHaveAttribute("href", "https://example.com/private.png");
   });
 
+  it("opens an image on this computer without the app's origin", async () => {
+    renderDescription(loaded({ description: "![local](http://127.0.0.1:3001/api/v1/shot)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Open image: local" }));
+    expect(within(screen.getByTestId("pr-image-gallery")).getByRole("img", { name: "local" })).not.toHaveAttribute("crossorigin");
+  });
+
   it("shows images full size, each opening the gallery at itself", async () => {
     renderDescription(loaded({ description: "Text.\n\n![one](https://example.com/1.png)\n\n![two](https://example.com/2.png)" }));
     const pane = within(screen.getByTestId("pr-description"));

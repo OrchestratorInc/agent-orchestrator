@@ -22,6 +22,7 @@ export function PRImageGallery({ images, index, onIndexChange }: {
 		src: image.src,
 		name: image.alt.trim() || t("pr.description.image"),
 		openOriginalUrl: image.src,
+		crossOrigin: undefined,
 		referrerPolicy: "no-referrer",
 		errorFallback: (
 			<>
