@@ -15,13 +15,12 @@
  * session chip in a message, a pull request in the sidebar) drags its
  * reference without any wiring of its own (see dragFromLink).
  */
-import { hideDropLine, showDropLine } from "@aoagents/product-ui";
 import type { DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent } from "react";
 import { setSessionPreviewDragSuppressed } from "../hooks/useSessionPreviewHover";
 import type { ArtifactRow } from "./artifacts";
 import { composerReferenceTargetFor, type ComposerDropTarget } from "./composer-drop-targets";
 import { isPullRequestLink } from "./link-preload";
-import type { PaneDropResolution } from "./pane-drag";
+import { hidePaneDrop, showPaneDrop, type PaneDropResolution } from "./pane-drag";
 import { sessionPaneTargetFor } from "./session-pane-target";
 import { artifactLink, parseSessionLink, sessionLink } from "./session-links";
 
@@ -53,10 +52,6 @@ function highlight(target: ComposerDropTarget | undefined, reference?: DraggedRe
 	if (reference) target?.previewReference?.(reference);
 }
 
-function showSplit(resolution: PaneDropResolution | undefined): void {
-	if (resolution) showDropLine(resolution.line.target, resolution.line.edge, resolution.line.axis);
-	else hideDropLine();
-}
 
 type DropTarget = { composer?: ComposerDropTarget; split?: PaneDropResolution };
 
@@ -76,7 +71,7 @@ function dropTargetAt(node: EventTarget | null, x: number, y: number, reference:
 
 function showTarget(target: DropTarget, reference: DraggedReference): void {
 	highlight(target.composer, reference);
-	showSplit(target.split);
+	showPaneDrop(target.split);
 }
 
 /** The link a reference is, for a drop outside a chat (a text field, another app). */
@@ -146,7 +141,7 @@ function routeNativeDrag(reference: DraggedReference): void {
 	const end = () => {
 		if (endRoutedDrag === end) endRoutedDrag = undefined;
 		highlight(undefined);
-		hideDropLine();
+		hidePaneDrop();
 		window.removeEventListener("dragenter", over, true);
 		window.removeEventListener("dragover", over, true);
 		window.removeEventListener("dragleave", leave, true);
@@ -230,7 +225,7 @@ export function liftReferenceFromColumn(
 		if (!lifted) return;
 		const target = release ? targetAt(release.clientX, release.clientY) : undefined;
 		highlight(undefined);
-		hideDropLine();
+		hidePaneDrop();
 		delete document.documentElement.dataset.referenceDrag;
 		// A release back over the row would click it open.
 		window.addEventListener("click", swallowClick, { capture: true, once: true });

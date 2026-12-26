@@ -8894,12 +8894,25 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 
 /* ── Split panes: tab drag, divider ──────────────────────────────────────── */
 /* A tab dragged by lib/pane-drag.ts stays in its strip, dimmed like a dragged
- * row; the cursor and the drop line (drop-line.ts) show the rest. */
+ * row. A drop that opens a pane highlights the area it will take; a drop in a
+ * strip shows the drop line (drop-line.ts). */
 [data-pane-drag-source] [data-terminal-tab-frame],
 [data-pane-drag-source] [data-pane-drag-chip],
 [data-pane-drag-source][data-pane-drag-chip],
 [data-pane-drag-source][data-terminal-tab-frame] {
 	opacity: 0.6;
+}
+
+.pane-drop-area {
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: calc(var(--z-overlay) + 1);
+	pointer-events: none;
+	border-radius: var(--radius-lg);
+	background: color-mix(in oklch, var(--primary) 7%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 32%, transparent);
+	contain: strict;
 }
 
 /* The title bar of one pane in a split: the pane's handle, name and exits. */

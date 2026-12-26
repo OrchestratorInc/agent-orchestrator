@@ -1,4 +1,5 @@
 import { hideDropLine, setRowDragCursor, showDropLine, type DropAxis, type DropEdge } from "@aoagents/product-ui";
+import type { ClientRect } from "./pane-split";
 
 /**
  * Dragging a tab out of a tab strip to split the center pane.
@@ -8,16 +9,40 @@ import { hideDropLine, setRowDragCursor, showDropLine, type DropAxis, type DropE
  * press is held still for a moment, the tab lifts out (so a held tab can also
  * be moved sideways onto another tab to merge): the strip's reorder stops, the
  * tab stays dimmed where it is, the cursor turns to grabbing (not-allowed where
- * nothing takes it) and the drop line marks where the tab would land, as every
- * reorder drag does. Nothing follows the pointer, and React renders nothing
- * until the drop commits.
+ * nothing takes it), and the area a new pane would take is highlighted (or, in
+ * a strip, the drop line marks the slot). Nothing follows the pointer, and
+ * React renders nothing until the drop commits.
  */
 
 export type PaneDropResolution = {
-	/** Where the drop line goes: the edge of the pane, tab or strip the tab lands against. */
-	line: { target: Element; edge: DropEdge; axis: DropAxis };
+	/** Where a tab lands in a strip: the drop line against a tab or the strip's end. */
+	line?: { target: Element; edge: DropEdge; axis: DropAxis };
+	/** Where a new pane opens: the part of the screen it will take, highlighted. */
+	area?: ClientRect;
 	commit: () => void;
 };
+
+let areaElement: HTMLElement | null = null;
+
+/** Shows where a drop lands: the area a new pane takes, or the drop line in a strip. */
+export function showPaneDrop(resolution: PaneDropResolution | null | undefined): void {
+	const area = resolution?.area;
+	if (area) {
+		if (!areaElement?.isConnected) areaElement = document.body.appendChild(Object.assign(document.createElement("div"), { className: "pane-drop-area" }));
+		areaElement.style.transform = `translate3d(${area.left}px, ${area.top}px, 0)`;
+		areaElement.style.width = `${area.width}px`;
+		areaElement.style.height = `${area.height}px`;
+	} else {
+		areaElement?.remove();
+		areaElement = null;
+	}
+	if (resolution?.line) showDropLine(resolution.line.target, resolution.line.edge, resolution.line.axis);
+	else hideDropLine();
+}
+
+export function hidePaneDrop(): void {
+	showPaneDrop(null);
+}
 
 export type PaneDropTarget = {
 	/** Whether this tab can leave its strip at all. */
@@ -225,13 +250,8 @@ function schedule(drag: ActiveDrag): void {
 
 function paint(drag: ActiveDrag): void {
 	const resolution = resolveDrop(drag.key, drag.x, drag.y);
-	if (resolution) {
-		showDropLine(resolution.line.target, resolution.line.edge, resolution.line.axis);
-		setRowDragCursor("grabbing");
-	} else {
-		hideDropLine();
-		setRowDragCursor("none");
-	}
+	showPaneDrop(resolution);
+	setRowDragCursor(resolution ? "grabbing" : "none");
 }
 
 function finish(drag: ActiveDrag, commit: boolean): void {
@@ -259,7 +279,7 @@ function finish(drag: ActiveDrag, commit: boolean): void {
 	// Resolve against the final pointer position, not the last painted frame.
 	const resolution = commit && !stayedPut ? resolveDrop(drag.key, drag.x, drag.y) : null;
 	drag.source.removeAttribute("data-pane-drag-source");
-	hideDropLine();
+	hidePaneDrop();
 	setRowDragCursor(null);
 	resolution?.commit();
 }

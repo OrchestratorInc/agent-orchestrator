@@ -379,6 +379,13 @@ export function edgeAt(rect: ClientRect, x: number, y: number): SplitSide | null
 	return nx < 0.5 ? "left" : "right";
 }
 
+export function halfOf(rect: ClientRect, side: SplitSide): ClientRect {
+	if (side === "left") return { ...rect, width: rect.width / 2 };
+	if (side === "right") return { ...rect, left: rect.left + rect.width / 2, width: rect.width / 2 };
+	if (side === "top") return { ...rect, height: rect.height / 2 };
+	return { ...rect, top: rect.top + rect.height / 2, height: rect.height / 2 };
+}
+
 export function containsPoint(rect: ClientRect, x: number, y: number): boolean {
 	return x >= rect.left && x <= rect.left + rect.width && y >= rect.top && y <= rect.top + rect.height;
 }

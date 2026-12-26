@@ -1,4 +1,3 @@
-import type { DropAxis, DropEdge } from "@aoagents/product-ui";
 import { WorkerLabelContext } from "./WorkerLabelContext";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -53,6 +52,7 @@ import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
 import { registerPaneDropTarget, tabDropLine, type PaneDropResolution } from "../lib/pane-drag";
 import {
 	containsPoint,
+	halfOf,
 	edgeAt,
 	expandGroupTabOrder,
 	evenOutAround,
@@ -5098,19 +5098,6 @@ type SplitDropState = {
 	};
 };
 
-const SIDE_DROP_LINE: Record<SplitSide, { edge: DropEdge; axis: DropAxis }> = {
-	left: { edge: "before", axis: "x" },
-	right: { edge: "after", axis: "x" },
-	top: { edge: "before", axis: "y" },
-	bottom: { edge: "after", axis: "y" },
-};
-
-/** The pane's content, or its title bar for a line on its top edge, so the line sits above the whole pane. */
-function paneElement(screen: HTMLElement, key: string, edge: SplitSide): HTMLElement | undefined {
-	const part = edge === "top" ? "splitPaneHeader" : "splitPane";
-	return Array.from(screen.querySelectorAll<HTMLElement>(edge === "top" ? "[data-split-pane-header]" : "[data-split-pane]")).find((element) => element.dataset[part] === key);
-}
-
 /**
  * Where a dragged tab would land. Over the screen: beside the pane under the
  * pointer, on the edge it points at (an ungrouped screen counts as one pane).
@@ -5145,7 +5132,7 @@ function resolveSplitDrop(
 		if (target === key || !state.splittableKeys.has(target)) return null;
 		const edge = edgeAt(rect, x, y);
 		if (!edge) return null;
-		return { line: { target: screen, ...SIDE_DROP_LINE[edge] }, commit: place(target, edge) };
+		return { area: halfOf(rect, edge), commit: place(target, edge) };
 	}
 	for (const [paneKey, box] of layoutBoxes(shown.root).leaves) {
 		const paneRect = toClientRect(rect, box);
@@ -5153,7 +5140,7 @@ function resolveSplitDrop(
 		if (paneKey === key) return null;
 		const edge = edgeAt(paneRect, x, y);
 		if (!edge) return null;
-		return { line: { target: paneElement(screen, paneKey, edge) ?? screen, ...SIDE_DROP_LINE[edge] }, commit: place(paneKey, edge) };
+		return { area: halfOf(paneRect, edge), commit: place(paneKey, edge) };
 	}
 	return null;
 }
