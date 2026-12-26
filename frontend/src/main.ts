@@ -580,6 +580,13 @@ let lentBrowserHostIds: string[] = [];
 let preserveAgentsOnQuit = false;
 let agentQuitCleanupComplete = false;
 let agentQuitCleanupPromise: Promise<void> | null = null;
+// Bumped on cancel so an in-flight quit cleanup can tell it no longer applies.
+let quitAttempt = 0;
+function cancelPendingQuit(): void {
+	quitAttempt += 1;
+	preserveAgentsOnQuit = false;
+	agentQuitCleanupPromise = null;
+}
 let desktopAgentShutdownAccepted = false;
 let createWindowPromise: Promise<void> | null = null;
 // Every guarded request type waits for this process, so until the first frame loads only frame loads are guarded.
@@ -603,6 +610,11 @@ const desktopQuit = createDesktopQuitController({
 	},
 	hideDock: () => app.dock?.hide(),
 	quit: () => app.quit(),
+	externalQuitStarted: () => { preserveAgentsOnQuit = true; },
+	exit: () => {
+		console.warn("AO: quit cleanup exceeded the outside-quit deadline; exiting");
+		app.exit(0);
+	},
 	hidden: () => void quitTelemetry.finish("hidden_to_tray"),
 	hideCanceled: () => void quitTelemetry.finish("cancelled"),
 });
@@ -627,7 +639,7 @@ const quitConfirm = createQuitConfirmController({
 		};
 		shell?.send(QUIT_CONFIRM_REQUEST_CHANNEL, request);
 	},
-	quit: () => app.quit(),
+	quit: () => desktopQuit.backgroundQuit(),
 });
 // First-day exit feedback (docs/telemetry.md, "Exit feedback prompt"). The
 // facts are kept ready while the app runs; a quit only reads memory.
@@ -1638,7 +1650,7 @@ async function createWindowInternal(): Promise<void> {
 		}
 		// Doing nothing honors the renderer's request to stay, so a quit's close
 		// did not happen and AO keeps its Dock icon.
-		desktopQuit.windowCloseCanceled();
+		if (desktopQuit.windowCloseCanceled()) cancelPendingQuit();
 		void quitTelemetry.finish("cancelled");
 	});
 
@@ -1673,7 +1685,7 @@ async function createWindowInternal(): Promise<void> {
 			chatDraftDialog,
 		);
 		if (preventClose) {
-			desktopQuit.windowCloseCanceled();
+			if (desktopQuit.windowCloseCanceled()) cancelPendingQuit();
 			void quitTelemetry.finish("cancelled");
 			event.preventDefault();
 			return;
@@ -3576,8 +3588,9 @@ function shouldPreserveAgentsOnQuit(): boolean {
 	return preserveAgentsOnQuit || isUpdateRestartRequested();
 }
 
-async function shutdownDaemonForDesktopQuit(): Promise<void> {
+async function shutdownDaemonForDesktopQuit(canceled: () => boolean): Promise<void> {
 	const accepted = await requestDesktopShutdown({
+		canceled,
 		keepAlive: keepDaemonAlive(process.env),
 		appRunId,
 		status: daemonStatus,
@@ -4187,7 +4200,7 @@ ipcMain.handle("menu:action", (event, action: string) => {
 		case "window.close":
 			return win.close();
 		case "app.quit":
-			return app.quit();
+			return desktopQuit.backgroundQuit();
 		case "help.shortcuts":
 			shell?.focus();
 			return shell?.send(KEYBOARD_SHORTCUTS_HELP_CHANNEL);
@@ -6096,9 +6109,10 @@ void app.whenReady().then(async () => {
 
 // Daemon teardown is now handled via the OS-native supervisor socket: the daemon
 // self-stops ~5s after the last client (this process) drops its connection.
-// Ordinary macOS Quit closes the window and leaves the Dock; the tray stays.
-// Full exit drops the supervisor socket, stopping the app-owned daemon after
-// its grace period and stopping agents. Planned updates explicitly detach.
+// On macOS with the tray, Orchestrator's own Quit backgrounds the app and an
+// outside quit exits it (see createDesktopQuitController). Full exit drops the
+// supervisor socket, stopping the app-owned daemon after its grace period and
+// stopping agents. Planned updates explicitly detach.
 setUpdateRestartFailureHandler(() => {
 	if (!browserQuitRequested && !agentQuitCleanupPromise && !agentQuitCleanupComplete) focusMainWindow();
 });
@@ -6107,11 +6121,13 @@ let updateQuitDeadlineArmed = false;
 app.on("before-quit", (event) => {
 	if (isUpdateRestartRequested()) quitTelemetry.begin("update_restart");
 	const quitTeardownActive = agentQuitCleanupComplete || agentQuitCleanupPromise !== null || browserQuitRequested;
+	// A held in-app Quit must resume as one, or it would count as an outside quit.
+	const resumeQuit = desktopQuit.isBackgroundQuit() ? () => desktopQuit.backgroundQuit() : () => app.quit();
 	if (
 		!systemSessionEnding &&
 		!chatDraftQuitConfirmed &&
 		!quitTeardownActive &&
-		chatDraftFlushGate.intercept(() => app.quit())
+		chatDraftFlushGate.intercept(resumeQuit)
 	) {
 		event.preventDefault();
 		return;
@@ -6121,7 +6137,7 @@ app.on("before-quit", (event) => {
 	// unsafe chat draft asks first, so a cancelled quit never spends the prompt;
 	// once confirmed, the re-entered quit reaches the gate.
 	const chatDraftConfirmPending = !quitTeardownActive && chatDraftRisks.length > 0 && !chatDraftQuitConfirmed;
-	if (!chatDraftConfirmPending && exitFeedbackGate.intercept(() => app.quit())) {
+	if (!chatDraftConfirmPending && !desktopQuit.isOutsideQuit() && exitFeedbackGate.intercept(resumeQuit)) {
 		event.preventDefault();
 		return;
 	}
@@ -6141,13 +6157,14 @@ app.on("before-quit", (event) => {
 			app.quit();
 		} else {
 			void quitTelemetry.finish("cancelled");
-			preserveAgentsOnQuit = false;
+			cancelPendingQuit();
 			clearUpdateRestartRequest();
 			desktopQuit.cancelQuit();
 			exitFeedbackGate.reset();
 		}
 		return;
 	}
+	desktopQuit.startCleanupDeadline();
 	if (mainWindow && !mainWindow.isDestroyed()) {
 		writeWindowState(app.getPath("userData"), captureWindowState(mainWindow));
 	}
@@ -6164,22 +6181,29 @@ app.on("before-quit", (event) => {
 			// Fail open: a crashed, hung, or taken-over daemon must never block
 			// quit or an update restart. Dropping the supervisor link and the exit
 			// handler still clean up an app-owned daemon.
+			const attempt = quitAttempt;
+			const canceled = () => attempt !== quitAttempt;
 			quitTelemetry.begin("other");
 			const quitEventSent = quitTelemetry.finish("quit");
 			// Updates and OS shutdown never wait for the quit event. Otherwise,
 			// wait for it (up to 2 s) alongside the two daemon requests (up to
 			// 3 s each), while the daemon is still available and windows are hidden.
 			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : quitEventSent;
-			agentQuitCleanupPromise = Promise.all([quitHeld, retireSideChatsOnQuit(), flushDaemonUsage()])
-				.then(() => shutdownDaemonForDesktopQuit())
+			const cleanup: Promise<void> = Promise.all([quitHeld, retireSideChatsOnQuit(), flushDaemonUsage()])
+				.then(() => shutdownDaemonForDesktopQuit(canceled))
 				.catch((error) => {
 					console.error("AO: daemon shutdown on desktop quit failed; quitting anyway", error);
 				})
 				.then(() => {
+					if (agentQuitCleanupPromise === cleanup) agentQuitCleanupPromise = null;
+					if (canceled()) {
+						lifecycleLog("daemon_quit_shutdown_canceled");
+						return;
+					}
 					agentQuitCleanupComplete = true;
-					agentQuitCleanupPromise = null;
 					app.quit();
 				});
+			agentQuitCleanupPromise = cleanup;
 		}
 		return;
 	}

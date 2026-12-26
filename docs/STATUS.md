@@ -210,7 +210,11 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   from `ao serve` or `ao service` keeps running with its agents in both cases.
   Planned updates and restarts
   preserve them. Desktop browser targets stop with the window. Updates and system
-  shutdown still exit the app. On Windows and Linux, closing the window also
+  shutdown still exit the app. On macOS, a quit from outside the app (a quit
+  Apple Event from Homebrew, `osascript` or the Dock menu, or SIGTERM) exits the
+  process within about five seconds after any unsaved-draft warning is confirmed
+  and, like an update restart, preserves agents. The first-day exit feedback
+  prompt never holds such a quit. On Windows and Linux, closing the window also
   leaves the app running in the tray.
 - Shell: sidebar (projects + sessions, add/remove project), sessions board,
   session view + inspector (including its pull requests tab), project settings,

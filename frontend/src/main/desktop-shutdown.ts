@@ -6,6 +6,7 @@ export async function requestDesktopShutdown(options: {
 	appRunId: string;
 	status: DaemonStatus;
 	preserveAgents(): boolean;
+	canceled?(): boolean;
 	readRunInfo(): Promise<RunFileInfo | null>;
 	requestShutdown(port: number, body: { stopAgents: boolean; appRunId: string }): Promise<{ ok: boolean; status: number }>;
 }): Promise<boolean> {
@@ -18,6 +19,8 @@ export async function requestDesktopShutdown(options: {
 	if (!info.appRunId || info.appRunId !== options.appRunId) {
 		throw new Error("Daemon app ownership changed before desktop quit");
 	}
+	// The quit may have been declined during the async ownership read.
+	if (options.canceled?.()) return false;
 	const response = await options.requestShutdown(info.port, {
 		stopAgents: !options.preserveAgents(),
 		appRunId: options.appRunId,
