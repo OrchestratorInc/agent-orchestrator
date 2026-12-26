@@ -100,10 +100,19 @@ export function sidebarOrchestrators(
 export type OrchestratorPlace = { key: string; kind: "local" | "cloud" | "host"; hostId?: string; label?: string; projects: BotWorkspace[]; ids: string[] };
 
 /** The sidebar's orchestrators: the Pinned section's in pin order, then the rest under where they run. */
-export function orchestratorSidebarLayout(sorted: readonly BotWorkspace[], pinnedIds: readonly string[], remoteHosts: readonly Pick<RemoteHost, "hostId" | "label">[]) {
+export function orchestratorSidebarLayout(sorted: readonly BotWorkspace[], pinnedIds: readonly string[], remoteHosts: readonly Pick<RemoteHost, "hostId" | "label">[], placeOrder: readonly string[] = []) {
 	const pins = new Set(pinnedIds);
 	const isPinned = (project: BotWorkspace) => pins.has(sessionUiKey(project.id, project.hostId));
-	return { pinned: sorted.filter(isPinned), places: groupOrchestratorsByPlace(sorted.filter((project) => !isPinned(project)), remoteHosts) };
+	return { pinned: sorted.filter(isPinned), places: orderPlaces(groupOrchestratorsByPlace(sorted.filter((project) => !isPinned(project)), remoteHosts), placeOrder) };
+}
+
+function orderPlaces(places: OrchestratorPlace[], order: readonly string[]): OrchestratorPlace[] {
+	if (!order.length) return places;
+	const rank = (place: OrchestratorPlace) => {
+		const index = order.indexOf(place.key);
+		return index === -1 ? order.length : index;
+	};
+	return [...places].sort((a, b) => rank(a) - rank(b));
 }
 
 function groupOrchestratorsByPlace(listed: readonly BotWorkspace[], remoteHosts: readonly Pick<RemoteHost, "hostId" | "label">[]): OrchestratorPlace[] {

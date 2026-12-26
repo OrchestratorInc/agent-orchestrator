@@ -39,3 +39,25 @@ for (const mode of ["light", "dark"]) {
 		}
 	});
 }
+
+test("@P0 the focus ring shows for keyboard focus and not for a click", async ({ page }) => {
+	await page.goto("/");
+	await expect(page.locator("#root")).not.toBeEmpty();
+	await page.evaluate(() => {
+		const button = document.createElement("button");
+		button.textContent = "ring fixture";
+		button.className = "outline-none";
+		button.style.cssText = "position: fixed; inset: 100px auto auto 300px; z-index: 9999";
+		document.body.append(button);
+	});
+	const button = page.getByRole("button", { name: "ring fixture" });
+	await button.click();
+	await expect(button).toBeFocused();
+	await expect(button).toHaveCSS("outline-style", "none");
+	await page.keyboard.press("Shift+Tab");
+	await page.keyboard.press("Tab");
+	await expect(button).toBeFocused();
+	await expect(button).toHaveCSS("outline-style", "solid");
+	await button.click();
+	await expect(button).toHaveCSS("outline-style", "none");
+});
