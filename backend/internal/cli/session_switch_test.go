@@ -24,6 +24,7 @@ type switchCommandCalls struct {
 	busyCode     string
 	refusedSends int
 	switchBody   string
+	restoreBody  string
 	terminated   bool
 	restores     []map[string]any
 }
@@ -48,6 +49,10 @@ func switchCommandServer(t *testing.T, status int, code string) (*httptest.Serve
 			var in map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			calls.restores = append(calls.restores, in)
+			if calls.restoreBody != "" {
+				_, _ = w.Write([]byte(calls.restoreBody))
+				return
+			}
 			_, _ = w.Write([]byte(`{"ok":true,"sessionId":"` + strings.Split(r.URL.Path, "/")[4] + `","session":{"model":"opus"}}`))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/provider-switch"):
 			var in map[string]any
@@ -396,6 +401,18 @@ func TestSessionSwitchModelOnTerminatedSessionRestoresOnIt(t *testing.T) {
 	}
 }
 
+func TestSessionSwitchUnconfirmedRestoreDoesNotSend(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	calls.terminated = true
+	calls.restoreBody = `{"ok":true,"sessionId":"another"}`
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, fakeClockDeps(), "session", "switch", "demo-1", "--model", "opus", "-m", "continue", "--json")
+	if ExitCode(err) != 1 || len(calls.sends) != 0 || !strings.Contains(out, `"outcome": "unknown"`) {
+		t.Fatalf("out=%s err=%v sends=%v", out, err, calls.sends)
+	}
+}
+
 func TestSessionSwitchAgentOnTerminatedSessionStillAsksTheDaemon(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv, calls := switchCommandServer(t, 0, "")
@@ -449,5 +466,67 @@ func TestSessionSwitchToOwnAgentWithoutPicksDoesNotRestore(t *testing.T) {
 	_, _, _ = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "switch", "demo-1", "claude-code")
 	if len(calls.restores) != 0 || len(calls.switches) != 1 {
 		t.Fatalf("switches = %v restores = %v, want the daemon's switch only", calls.switches, calls.restores)
+	}
+}
+
+func TestSessionSwitchJSONDistinguishesSwitchAndMessageFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, outcome string
+		wantSend            bool
+	}{
+		{"missing status", "{}", "unknown", false},
+		{"pending", `{"status":"ok","switchPending":true}`, "unknown", false},
+		{"message refused", `{"status":"ok","settingsUpdated":true}`, "updated", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			srv, calls := switchCommandServer(t, 0, "")
+			calls.switchBody = tc.body
+			calls.busyCode, calls.busySends = "SEND_FAILED", 1
+			writeRunFileFor(t, cfg, srv)
+			out, _, err := executeCLI(t, fakeClockDeps(), "session", "switch", "demo-1", "--model", "opus", "--message", "continue", "--json")
+			var result sessionSwitchResult
+			if ExitCode(err) != 1 || json.Unmarshal([]byte(out), &result) != nil || result.Outcome != tc.outcome || result.MessageSent || result.Error == "" || (calls.refusedSends != 0) != tc.wantSend || len(calls.sends) != 0 {
+				t.Fatalf("out=%s err=%v refused=%d sent=%v", out, err, calls.refusedSends, calls.sends)
+			}
+		})
+	}
+}
+
+func TestSessionSwitchBatchKeepsOrderAndConfirmedUpdates(t *testing.T) {
+	cfg := setConfigEnv(t)
+	second := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/sessions":
+			_, _ = w.Write([]byte(`{"sessions":[{"id":"demo-2","harness":"codex"},{"id":"demo-1","harness":"codex"}]}`))
+		case "/api/v1/sessions/demo-1/provider-switch":
+			select {
+			case <-second:
+			case <-time.After(5 * time.Second):
+				t.Error("second session did not reach send")
+			}
+			w.WriteHeader(http.StatusGatewayTimeout)
+			_, _ = w.Write([]byte(`{"message":"no reply","code":"GATEWAY_TIMEOUT","requestId":"r1"}`))
+		case "/api/v1/sessions/demo-2/provider-switch":
+			_, _ = w.Write([]byte(`{"status":"ok","settingsUpdated":true}`))
+		case "/api/v1/sessions/demo-2/send":
+			close(second)
+			w.WriteHeader(http.StatusGatewayTimeout)
+			_, _ = w.Write([]byte(`{"message":"no reply","code":"GATEWAY_TIMEOUT","requestId":"r2"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, fakeClockDeps(), "session", "switch", "--from", "codex", "--effort", "high", "-m", "continue", "--json")
+	var batch struct{ Sessions []sessionSwitchResult }
+	if ExitCode(err) != 1 || json.Unmarshal([]byte(out), &batch) != nil || len(batch.Sessions) != 2 {
+		t.Fatalf("out=%s err=%v", out, err)
+	}
+	first, last := batch.Sessions[0], batch.Sessions[1]
+	if first.SessionID != "demo-1" || first.Outcome != "unknown" || first.RequestID != "r1" || last.SessionID != "demo-2" || last.Outcome != "updated" || last.RequestID != "r2" || last.MessageSent || !strings.Contains(last.Error, "ao session history demo-2") {
+		t.Fatalf("out=%s", out)
 	}
 }

@@ -439,6 +439,15 @@ ao session switch --from <agent> [agent] [flags]
 | `-m, --message string` | Message to send to the agent after the switch, as `ao send` does | - |
 | `--model string` | Model to run | current one, or the new agent's default |
 | `--permission string` | `default` (the agent's own config), `accept-edits`, `auto`, or `bypass-permissions` | the session's current mode |
+| `--json` | Print the switch result or, with `--from`, the results in session list order | Off |
+
+After a switch attempt, check `outcome` separately from `messageSent`.
+If the switch reply is lost, `unknown` means you should check
+`ao session get <id>` before retrying. A confirmed switch keeps its outcome
+even when the follow-up message fails. If delivery is uncertain, check
+`ao session history <id>` before sending again. A switch with an uncertain
+outcome exits `1`. This command has no wait timeout and is unavailable with
+`--host cloud`.
 
 **Examples:**
 
