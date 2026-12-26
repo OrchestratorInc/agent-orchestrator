@@ -1,8 +1,8 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fixtures = vi.hoisted(() => ({ keysUp: false, keys: new Map<string, () => void>() }));
-vi.mock("react-native", () => ({ Keyboard: {
+const fixtures = vi.hoisted(() => ({ os: "ios", app: "active", keysUp: false, keys: new Map<string, () => void>() }));
+vi.mock("react-native", () => ({ AppState: { get currentState() { return fixtures.app; } }, Platform: { get OS() { return fixtures.os; } }, Keyboard: {
 	isVisible: () => fixtures.keysUp,
 	addListener: (event: string, listener: () => void) => { fixtures.keys.set(event, listener); return { remove: () => fixtures.keys.delete(event) }; },
 } }));
@@ -13,7 +13,7 @@ import { createEffortSliderSwitch } from "./useEffortSlider";
 import { keysWereAsked, useKeysWithPickers } from "./useKeysWithPickers";
 
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { fixtures.keysUp = false; setFocusTo.mockClear(); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
+beforeEach(() => { fixtures.os = "ios"; fixtures.app = "active"; fixtures.keysUp = false; setFocusTo.mockClear(); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 describe("keys with pickers", () => {
@@ -72,5 +72,33 @@ describe("keys with pickers", () => {
 		act(() => effort.setOpen(true));
 		expect(setFocusTo).toHaveBeenCalledWith("current");
 		expect(focus).not.toHaveBeenCalled();
+	});
+
+	// Android gives Back to the keyboard while it is up, under an open picker too.
+	it("takes Android's Back for the picker when it hid the keys under it, and leaves any other hide alone", () => {
+		let focused = true;
+		const field = { current: { focus: vi.fn(), isFocused: () => focused } } as never;
+		const effort = createEffortSliderSwitch();
+		function Harness() { useKeysWithPickers(field, [effort]); return null; }
+		act(() => { renderer = create(<Harness />); });
+		const hide = () => act(() => fixtures.keys.get("keyboardDidHide")!());
+		fixtures.keysUp = true;
+		act(() => effort.setOpen(true));
+		hide();
+		expect(effort.isOpen()).toBe(true);
+		fixtures.os = "android";
+		focused = false;
+		hide();
+		focused = true;
+		fixtures.app = "background";
+		hide();
+		expect(effort.isOpen()).toBe(true);
+		expect(setFocusTo).not.toHaveBeenCalled();
+		fixtures.app = "active";
+		hide();
+		expect(effort.isOpen()).toBe(false);
+		expect(setFocusTo).toHaveBeenCalledExactlyOnceWith("current");
+		hide();
+		expect(setFocusTo).toHaveBeenCalledOnce();
 	});
 });

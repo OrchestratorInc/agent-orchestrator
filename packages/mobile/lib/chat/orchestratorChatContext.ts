@@ -14,6 +14,14 @@ export type OrchestratorChat = {
 	 * steps, and every message going straight in.
 	 */
 	face?: { name: string; look: string; character: BotCharacter };
+	/** It is still on its way to its hello (useOrchestratorSetup). */
+	settingUp?: boolean;
+	/** Its turn is over, but agents it started are still at work (useWaitsOnAgents). */
+	waitsOnAgents?: boolean;
+	/** The look of another orchestrator on its machine, for the answers it brings here. */
+	lookOf?(projectId: string): string | undefined;
+	/** Shown as V1, the project has an orchestrator identity: its chat's V2 stretches keep their V2 look. */
+	hadOrchestrator?: boolean;
 };
 
 export const OrchestratorChatContext = createContext<OrchestratorChat>({ on: false, v2: false });

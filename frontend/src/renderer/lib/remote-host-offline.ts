@@ -12,7 +12,7 @@ export const RETRY_FEEDBACK_MS = 700;
 export function offlineReason(host: RemoteHost | undefined, t: TFunction): string {
 	if (host?.failureReason === "unauthorized") return t("remote.hostUnauthorized");
 	if (host?.failureReason === "incompatible") return t("remote.hostIncompatible");
-	if (host?.unreachable) return t("remote.notAnswering");
+	if (host?.unreachable || host?.missedCheck) return t("remote.notAnswering");
 	if (host?.error) return host.error;
 	return t("remote.hostOffline");
 }

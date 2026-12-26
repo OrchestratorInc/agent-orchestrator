@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
 import { sessionUiKey } from "../lib/hosts";
+import { botFaceKey, useBotFaceStore } from "../stores/bot-face-store";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
@@ -159,7 +160,7 @@ describe.each([["Sidebar", Sidebar], ["SidebarV2", SidebarV2]] as const)("%s's c
 		renderSidebar([project, noChat], { open: false, remote: [hosted], Component });
 		const faces = within(rail()!).getAllByRole("button");
 		const labels = faces.map((face) => face.getAttribute("aria-label") ?? face.textContent);
-		expect(labels).toEqual(Component === SidebarV2 ? ["Builder · Build box", "Shipper"] : ["Shipper", "Builder · Build box"]);
+		expect(labels).toEqual(["Shipper", "Builder · Build box"]);
 		expect(rail()!.closest("[inert]")).toBeNull();
 		expect(rail()!.querySelector('svg[data-bot-color="amber"]')).not.toBeNull();
 
@@ -191,7 +192,7 @@ describe.each([["Sidebar", Sidebar], ["SidebarV2", SidebarV2]] as const)("%s's c
 	});
 });
 
-it("tells the rail which orchestrators are working, here and on remote machines", () => {
+it("tells the rail an orchestrator works only while its open chat types, not from its session", () => {
 	state.mode = "v2";
 	const orchestrator: WorkspaceSession = { ...worker, id: "web-1", kind: "orchestrator", activity: { state: "active", lastActivityAt: "2026-12-09T00:00:00Z" } };
 	const remote: WorkspaceSummary = { ...project, hostId: "box", identity: { ...project.identity!, name: "Builder" }, sessions: [orchestrator] };
@@ -202,7 +203,10 @@ it("tells the rail which orchestrators are working, here and on remote machines"
 			renderOrchestrator={({ orchestrator: face, working }) => <p key={face.id}>{`${face.name}: ${working ? "working" : "idle"}`}</p>}
 		/>,
 	);
-	// A busy worker is not its orchestrator working.
 	expect(screen.getByText("Shipper: idle")).toBeInTheDocument();
+	expect(screen.getByText("Builder: idle")).toBeInTheDocument();
+	act(() => useBotFaceStore.setState({ faces: { [botFaceKey("box", "web-1")]: { 1: "working" } } }));
 	expect(screen.getByText("Builder: working")).toBeInTheDocument();
+	act(() => useBotFaceStore.setState({ faces: {} }));
+	expect(screen.getByText("Builder: idle")).toBeInTheDocument();
 });

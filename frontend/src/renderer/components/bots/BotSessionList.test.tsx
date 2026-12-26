@@ -1,4 +1,4 @@
-import { act, render as renderRaw, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as renderRaw, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
@@ -86,6 +86,10 @@ describe("BotSessionList", () => {
 		await userEvent.click(screen.getByRole("button", { name: /^Bump deps/ }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w2" } }));
 		expect(navigate).toHaveBeenCalledTimes(1);
+		openInPanel.mockClear();
+		fireEvent.click(screen.getByRole("button", { name: /^Fix login/ }), { metaKey: true, ctrlKey: true });
+		expect(openInPanel).not.toHaveBeenCalled();
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w1" } }));
 	});
 
 	it("lists five sessions, then Show more for the rest and Show less to hide them", async () => {

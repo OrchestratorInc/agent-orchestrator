@@ -35,6 +35,7 @@ import { installRendererErrorHandlers } from "../../shared/renderer-error-handle
 import { launchProperties, takeLaunchStart } from "./launch-telemetry";
 import { PERFORMANCE_EVENTS, sanitizePerformanceProperties } from "./performance-telemetry-properties";
 import { archiveOnMergeSnapshot } from "./archive-on-merge-snapshot";
+import { orchestratorModeSnapshot } from "./orchestrator-mode-snapshot";
 import { DAEMON_EXIT_REASONS } from "../../shared/daemon-exit-reason";
 import { EXIT_FEEDBACK_EVENTS, sanitizeExitFeedbackProperties } from "../../shared/exit-feedback";
 
@@ -705,7 +706,8 @@ async function heartbeatSessionStates(): Promise<Record<string, unknown>> {
 	const states = await Promise.resolve()
 		.then(() => aoBridge.telemetry.getSessionStates())
 		.catch(() => null);
-	return states && typeof states === "object" ? states : {};
+	const live = states && typeof states === "object" ? states : {};
+	return { orchestrator_mode: orchestratorModeSnapshot(), ...live };
 }
 
 // The desktop just created a session: the count it reports has moved.
@@ -1443,7 +1445,7 @@ export async function sanitizeRendererProperties(
 			if (properties?.reason === "none_installed") safe.reason = properties.reason;
 			break;
 		case "ao.setup.checked":
-			for (const key of ["git", "tmux", "gh", "gh_signed_in"] as const) {
+			for (const key of ["git", "gh", "gh_signed_in"] as const) {
 				if (typeof properties?.[key] === "boolean") safe[key] = properties[key];
 			}
 			for (const key of ["agents_installed", "agents_signed_in"] as const) {
@@ -1470,6 +1472,9 @@ export async function sanitizeRendererProperties(
 			if (projectIDHash) safe.project_id_hash = projectIDHash;
 			if ((event === "ao.tasks.create_failed" || event === "ao.tasks.created") && properties?.scope === "standalone") {
 				safe.scope = "standalone";
+			}
+			if (event === "ao.renderer.settings_save_failed" && typeof properties?.error_code === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(properties.error_code)) {
+				safe.error_code = properties.error_code;
 			}
 			break;
 		}

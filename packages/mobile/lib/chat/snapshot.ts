@@ -1,5 +1,5 @@
 import { sameJson } from "../keepUnchanged";
-import type { ConversationItem, ConversationMessage, ConversationSnapshot, ConversationTurn } from "./types";
+import type { BatchedDelivery, ConversationItem, ConversationMessage, ConversationSnapshot, ConversationTurn } from "./types";
 
 export type ConversationPage = ConversationSnapshot;
 
@@ -185,6 +185,7 @@ function withSlidRows(pages: ConversationPage[], live: ConversationPage): Conver
 		...behind,
 		items: [...behind.items, ...slid.filter((item) => !held.has(itemKey(item)))],
 		turns: [...behind.turns, ...slidTurns.filter((turn) => !heldTurns.has(turn.id))],
+		...joinedDeliveries([behind, current]),
 	}, ...history.slice(1)];
 }
 
@@ -264,6 +265,13 @@ export function olderPageFits(pages: ConversationPage[], older: ConversationPage
 	return before === undefined || pages[pages.length - 1].oldestSequence === before;
 }
 
+/** Pages oldest first: each names only the links its own rows need. */
+function joinedDeliveries(pages: ConversationPage[]): Pick<ConversationPage, "batchedDeliveries"> {
+	const links = new Map<string, BatchedDelivery>();
+	for (const page of pages) for (const link of page.batchedDeliveries ?? []) links.set(link.turnId, link);
+	return links.size ? { batchedDeliveries: [...links.values()] } : {};
+}
+
 /** Merge historical pages behind the current live page without duplicating revisions. */
 export function mergeConversationPages(pages: ConversationPage[]): ConversationSnapshot | undefined {
 	const live = pages[0];
@@ -283,5 +291,6 @@ export function mergeConversationPages(pages: ConversationPage[]): ConversationS
 		hasMoreBefore: oldest.hasMoreBefore,
 		items: [...items.values()].sort((a, b) => a.sequence - b.sequence),
 		turns: [...turns.values()].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)),
+		...joinedDeliveries([...pages].reverse()),
 	};
 }

@@ -75,6 +75,34 @@ func (h AgentHarness) ChatOnly() bool {
 	return h == HarnessUnreal || h == HarnessDockerAgent || h == HarnessPool
 }
 
+// OtherOpenCode is the other OpenCode version's harness, or "" for any other agent.
+func OtherOpenCode(h AgentHarness) AgentHarness {
+	switch h {
+	case HarnessOpenCode:
+		return HarnessOpenCodeV2
+	case HarnessOpenCodeV2:
+		return HarnessOpenCode
+	}
+	return ""
+}
+
+// SameAgent reports whether a and b are one agent to the user, who sees both OpenCode versions as OpenCode.
+func SameAgent(a, b AgentHarness) bool {
+	return a == b || (b != "" && OtherOpenCode(a) == b)
+}
+
+// ListsAgent reports whether lists of agents show h: one OpenCode version stands for both.
+func ListsAgent(h AgentHarness, installed map[AgentHarness]bool) bool {
+	onlyV1 := installed[HarnessOpenCode] && !installed[HarnessOpenCodeV2]
+	return OtherOpenCode(h) == "" || (h == HarnessOpenCode) == onlyV1
+}
+
+// BuiltInOn reports whether AO's build for goos contains h, so there is no
+// separate CLI to install.
+func (h AgentHarness) BuiltInOn(goos string) bool {
+	return h == HarnessUnreal && (goos == "darwin" || goos == "linux")
+}
+
 // IsKnown reports whether h is one of the supported harnesses.
 func (h AgentHarness) IsKnown() bool {
 	for _, k := range AllHarnesses {
