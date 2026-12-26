@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -34,6 +35,8 @@ const (
 	savingLeftAfter = time.Hour
 	savingPrefix    = ".saving-"
 	savedBuildFile  = "build.json"
+	// deletedBuildFile is what savedBuildFile is called once deleting it began.
+	deletedBuildFile = "deleting.json"
 )
 
 var (
@@ -412,7 +415,8 @@ func (s *Service) takeBuild(key buildKey, abis []string) (found savedBuild, done
 	}, true
 }
 
-// savedBuildsLocked reads every complete saved build. Callers hold s.buildsMu.
+// savedBuildsLocked reads every complete saved build. A half deleted one has no
+// fingerprint, so no session finds it. Callers hold s.buildsMu.
 func (s *Service) savedBuildsLocked() []savedBuild {
 	entries, _ := os.ReadDir(s.buildsDir())
 	var builds []savedBuild
@@ -422,11 +426,18 @@ func (s *Service) savedBuildsLocked() []savedBuild {
 		}
 		dir := filepath.Join(s.buildsDir(), entry.Name())
 		raw, err := os.ReadFile(filepath.Join(dir, savedBuildFile)) //nolint:gosec // AO's own builds folder
+		deleting := errors.Is(err, fs.ErrNotExist)
+		if deleting {
+			raw, err = os.ReadFile(filepath.Join(dir, deletedBuildFile)) //nolint:gosec // AO's own builds folder
+		}
 		build := savedBuild{}
 		if err != nil || json.Unmarshal(raw, &build) != nil || !filepath.IsLocal(build.File) || build.File != filepath.Base(build.File) {
 			continue
 		}
 		build.dir = dir
+		if deleting {
+			build.Fingerprint = ""
+		}
 		builds = append(builds, build)
 	}
 	return builds
@@ -471,10 +482,10 @@ func (s *Service) deleteBuild(id string) error {
 }
 
 // removeBuild deletes a build's app before its record, so what could not be
-// deleted stays listed. Without a fingerprint no session finds the rest.
+// deleted stays listed. It writes nothing, since the disk may be full.
 func removeBuild(b savedBuild) error {
-	b.Fingerprint = ""
-	if err := writeFileAtomic(filepath.Join(b.dir, savedBuildFile), b); err != nil {
+	err := os.Rename(filepath.Join(b.dir, savedBuildFile), filepath.Join(b.dir, deletedBuildFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if err := os.RemoveAll(filepath.Join(b.dir, b.File)); err != nil {
@@ -548,7 +559,11 @@ func (s *Service) sweepBuilds(ctx context.Context) {
 	defer s.buildsMu.Unlock()
 	for _, entry := range entries {
 		dir := filepath.Join(s.buildsDir(), entry.Name())
-		if _, err := os.Lstat(filepath.Join(dir, savedBuildFile)); err == nil && !strings.HasPrefix(entry.Name(), savingPrefix) {
+		recorded := slices.ContainsFunc([]string{savedBuildFile, deletedBuildFile}, func(name string) bool {
+			_, err := os.Lstat(filepath.Join(dir, name))
+			return err == nil
+		})
+		if recorded && !strings.HasPrefix(entry.Name(), savingPrefix) {
 			continue
 		}
 		if info, err := entry.Info(); err == nil && s.cfg.Now().Sub(info.ModTime()) > savingLeftAfter {

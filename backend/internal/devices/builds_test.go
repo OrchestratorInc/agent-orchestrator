@@ -507,6 +507,8 @@ func TestSavedBuildsAreListedAndDeleted(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A full disk: the record cannot be written again.
+	mkfile(t, filepath.Join(lab.svc.buildsDir(), id, savedBuildFile+".tmp", "full"), "")
 	for range 2 {
 		if err := lab.svc.DeleteStorage(ctx, StorageBuild, id); err != nil {
 			t.Fatal(err)
