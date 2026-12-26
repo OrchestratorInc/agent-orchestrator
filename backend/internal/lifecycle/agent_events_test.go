@@ -109,16 +109,25 @@ func TestOnlyTheTerminationAUserStopAppliesIsReported(t *testing.T) {
 
 func TestAParentTurnEndWaitsForItsChildren(t *testing.T) {
 	type step struct {
-		event, child string
-		state        domain.ActivityState
-		after        time.Duration
+		event, child           string
+		state                  domain.ActivityState
+		after                  time.Duration
+		runningSubagents       *[]string
+		runningBackgroundTasks *[]string
 	}
+	emptyIDs := []string{}
+	runningTasks := []string{"shell-1"}
 	for _, tc := range []struct {
 		name    string
 		harness domain.AgentHarness
 		steps   []step
 		want    string
 	}{
+		{name: "a parent turn end waits for its background tasks", harness: domain.HarnessClaudeCode, want: "s-1:false,s-1:false", steps: []step{
+			{event: "user-prompt-submit", state: domain.ActivityActive},
+			{event: "stop", state: domain.ActivityIdle, runningSubagents: &emptyIDs, runningBackgroundTasks: &runningTasks},
+			{event: "stop", state: domain.ActivityIdle, runningSubagents: &emptyIDs, runningBackgroundTasks: &emptyIDs},
+		}},
 		{name: "a failed parent is failed once its child stops", harness: domain.HarnessClaudeCode, want: "s-1:true", steps: []step{
 			{event: "user-prompt-submit", state: domain.ActivityActive},
 			{event: "subagent-start", child: "child-1"},
@@ -189,6 +198,7 @@ func TestAParentTurnEndWaitsForItsChildren(t *testing.T) {
 			m := New(st, nil, WithAgentEvents(events))
 			for i, step := range tc.steps {
 				if err := m.ApplyActivitySignal(ctx, "s-1", ports.ActivitySignal{Valid: step.state != "", State: step.state, Event: step.event, SubagentID: step.child,
+					RunningSubagentIDs: step.runningSubagents, RunningBackgroundTaskIDs: step.runningBackgroundTasks,
 					LaunchID: "launch", AgentSessionID: "native-root", Timestamp: start.Add(time.Duration(i+1)*time.Second + step.after)}); err != nil {
 					t.Fatal(err)
 				}

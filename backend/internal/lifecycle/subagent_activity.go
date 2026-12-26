@@ -36,6 +36,7 @@ type subagentActivityFacts struct {
 	LastChildAt     int64                        `json:"lastChildAt,omitempty"`
 	SnapshotAt      int64                        `json:"snapshotAt,omitempty"`
 	Children        map[string]subagentChildFact `json:"children,omitempty"`
+	BackgroundTasks []string                     `json:"backgroundTasks,omitempty"`
 	PendingSpawns   map[string]int64             `json:"pendingSpawns,omitempty"`
 	PendingTurnEnd  string                       `json:"pendingTurnEnd,omitempty"`
 	PendingEndAt    int64                        `json:"pendingEndAt,omitempty"`
@@ -109,6 +110,10 @@ func reduceSubagentActivity(
 	if s.Event == "terminal-idle" {
 		expireRunningChildren(&facts, at)
 		if len(facts.PendingSpawns) > 0 {
+			s.Valid = false
+			return s, stored, parentTurnEnd{}, nil
+		}
+		if len(facts.BackgroundTasks) > 0 {
 			s.Valid = false
 			return s, stored, parentTurnEnd{}, nil
 		}
@@ -219,11 +224,24 @@ func reduceSubagentActivity(
 				delete(facts.Children, id)
 			}
 		}
+		if s.RunningBackgroundTaskIDs == nil {
+			facts.BackgroundTasks = nil
+		} else {
+			tasks := make(map[string]struct{}, len(*s.RunningBackgroundTaskIDs))
+			for _, id := range *s.RunningBackgroundTaskIDs {
+				tasks[id] = struct{}{}
+			}
+			facts.BackgroundTasks = make([]string, 0, len(tasks))
+			for id := range tasks {
+				facts.BackgroundTasks = append(facts.BackgroundTasks, id)
+			}
+			sort.Strings(facts.BackgroundTasks)
+		}
 	}
 	pruneSubagentFacts(&facts, at)
 	state := facts.ParentState
 	if state != domain.ActivityExited && !state.NeedsInput() {
-		if len(facts.PendingSpawns) > 0 {
+		if len(facts.PendingSpawns) > 0 || len(facts.BackgroundTasks) > 0 {
 			state = domain.ActivityActive
 		}
 		for _, child := range facts.Children {
