@@ -297,7 +297,7 @@ function useBotChatShortcuts({ home, covered, hostId, panelOpen, onPanelOpenChan
 }) {
 	const { t } = useTranslation();
 	const hasHome = Boolean(home);
-	const composerShown = hasHome && !covered;
+	const composerShown = hasHome && !covered && !setupActive;
 	useSessionShortcut("dictate", toggleComposerDictation, composerShown);
 	useSessionShortcut("model-picker", () => {
 		const form = document.activeElement?.closest("form");
