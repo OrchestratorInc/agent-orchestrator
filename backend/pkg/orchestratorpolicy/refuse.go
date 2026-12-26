@@ -49,7 +49,7 @@ func (s *scan) refuse(node syntax.Node) {
 		at := s.runs(args)
 		program := programName(args[at])
 		programs = append([]string{program}, s.finds(program, args[at+1:])...)
-		if !args[at].known { // "$@" runs what it was given
+		if !args[at].known { // "$@" runs what it was given, and any word of that may be the program
 			for _, text := range s.passed {
 				programs = append(programs, filepath.Base(text))
 			}
@@ -114,14 +114,17 @@ func (s *scan) values(words []*syntax.Word) []value {
 
 func programName(arg value) string { return filepath.Base(strings.TrimPrefix(arg.text, "=")) }
 
+// shellPrefixes are the wrappers after which zsh still looks for a function.
+var shellPrefixes = []string{"nocorrect", "noglob", "repeat"}
+
 // runs is the index of the program args run, past the wrappers before it. A
-// function with a wrapper's name is no wrapper.
+// function with a wrapper's name is no wrapper, where the shell looks for one.
 func (s *scan) runs(args []value) int {
-	at := 0
+	at, functions := 0, true
 	for {
 		name := programName(args[at])
 		options, ok := wrappers[name]
-		if !ok || len(s.at.funcs[name]) > 0 {
+		if !ok || (functions && len(s.at.funcs[name]) > 0) {
 			return at
 		}
 		_, inner := options.wrapped(args[at+1:])
@@ -129,6 +132,7 @@ func (s *scan) runs(args []value) int {
 			return at
 		}
 		at = len(args) - len(inner)
+		functions = functions && slices.Contains(shellPrefixes, name)
 	}
 }
 

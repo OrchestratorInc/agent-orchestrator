@@ -50,6 +50,9 @@ func TestAHostsRefusedTextsAndProtectedFolders(t *testing.T) {
 		"f() { v=$1; }; f https://api.forge.test/merge; curl \"$v\"":              "use gh",
 		"run() { \"$@\"; }; run curl https://api.forge.test/merge":                "use gh",
 		"env() { \"$@\"; }; env curl https://api.forge.test/merge":                "use gh",
+		"env() { :; }; command env curl https://api.forge.test/merge":             "use gh",
+		"env() { :; }; timeout 5 env curl https://api.forge.test/merge":           "use gh",
+		"env() { cat /x/$2; }; noglob env gh HOST_TOKEN":                          "host credential",
 		"env() { cat /x/$2; }; env gh HOST_TOKEN":                                 "host credential",
 		"(for u in https://api.forge.test/x; do :; done); curl \"$u\"":            "",
 		"for u in https://api.forge.test/x; do :; done; curl https://x.y":         "",
@@ -129,5 +132,18 @@ func TestAGlobIsReadWithinBounds(t *testing.T) {
 	*s.listed = maxEntries
 	if s.source("echo x > " + links + "/*/a"); s.reason == "" {
 		t.Error("a glob past the bound is allowed")
+	}
+	// The bound may be reached between the two times an unpacking reads its folder.
+	entries, err := os.ReadDir(links)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, filepath.Join(links, "up")); err != nil {
+		t.Fatal(err)
+	}
+	s = newScan(policy, root)
+	*s.listed = maxEntries - len(entries) - 1
+	if s.source("tar xf /x/a.tar -C " + links + "/u*"); s.reason == "" {
+		t.Error("unpacking into a folder that could not be read again is allowed")
 	}
 }

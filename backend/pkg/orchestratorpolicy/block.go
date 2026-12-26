@@ -514,6 +514,9 @@ func (s *scan) expand(glob string) (paths []string, ok bool) {
 			if *s.listed > maxEntries {
 				return nil, false
 			}
+			if info, err := os.Stat(at); err != nil || !info.IsDir() {
+				continue // opening a pipe would wait for its writer
+			}
 			folder, err := os.Open(at)
 			if err != nil {
 				continue
@@ -547,7 +550,11 @@ func (s *scan) merge(target value) {
 		return
 	}
 	for _, path := range s.paths(target.text) {
-		matches, _ := s.expand(path) // write blocked one with too many
+		matches, ok := s.expand(path)
+		if !ok {
+			s.block("can't tell which folder " + path + " is; write the path out")
+			return
+		}
 		for _, at := range append(matches, path) {
 			if s.policy.holdsHost(at) {
 				s.block("an orchestrator can't copy or unpack into a folder that holds Orchestrator's own files (" + at + "); use a folder of its own")
