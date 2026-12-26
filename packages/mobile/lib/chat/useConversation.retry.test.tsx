@@ -97,6 +97,26 @@ it("sends just the caption under a fresh id when the removed photo never arrived
 	expect(message.clientMessageId).not.toBe("removed");
 });
 
+it("keeps the original Retry if the chat closes during the caption's delivery check", async () => {
+	await mountWithFailedSend({ id: "interrupted", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	let finish!: () => void;
+	const wait = new Promise<void>((resolve) => { finish = resolve; });
+	request.mockImplementationOnce(async () => {
+		await wait;
+		throw new ApiError(404, "missing", "CHAT_MESSAGE_NOT_RECEIVED");
+	});
+	let result!: Promise<string>;
+	await act(async () => { result = conversation.send("Look at this"); });
+	await act(async () => renderer!.unmount());
+	await act(async () => {
+		finish();
+		await expect(result).rejects.toThrow("conversation changed");
+	});
+	expect(posts("/messages")).toHaveLength(0);
+	await act(async () => { renderer = create(<Harness />); });
+	expect(conversation.pendingSends).toMatchObject([{ id: "interrupted", state: "failed", text: stagedText }]);
+});
+
 it.each(["send", "retry"] as const)("allows only the first of Send and Retry while checking a failed photo (%s first)", async (first) => {
 	await mountWithFailedSend({ id: "race", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
 	let finish!: () => void;
@@ -112,9 +132,10 @@ it.each(["send", "retry"] as const)("allows only the first of Send and Retry whi
 	expect(posts("/steer-or-send")).toHaveLength(1);
 	await act(async () => {
 		await expect(first === "send" ? retry() : send()).rejects.toThrow("Wait for the previous message");
-		finish();
-		await result;
 	});
+	expect(conversation.resolvingSendId).toBe("race");
+	await act(async () => { finish(); await result; });
+	expect(conversation.resolvingSendId).toBeUndefined();
 	expect(posts("/steer-or-send")).toHaveLength(1);
 	expect(posts("/messages")).toHaveLength(1);
 	expect(JSON.parse(String(posts("/messages")[0][2].body)).text).toBe(first === "send" ? "Look at this" : stagedText);

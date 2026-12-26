@@ -1390,7 +1390,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// A browser approval is not: it waits on the user either way, and times
 	// out unseen without a push, so it stays.
 	// A failed send the composer still holds has no banner; its Discard is in the composer.
-	const heldFailedSend = conversation.pendingSends.find((item) => item.state === "failed" && !failedSendBanner(item));
+	const heldFailedSend = conversation.pendingSends.find((item) => item.state === "failed" && item.id !== conversation.resolvingSendId && !failedSendBanner(item));
 	// The composer names an account move under way; the banner is for one there is something to do about.
 	const transitionBannerShown = !accountMove || interfaceSwitch.fetchFailed || (accountMove.phase === "draining" && turnActive);
 	const statusBanners = switchCardShown ? null : (
@@ -1443,7 +1443,12 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			{conversation.error ? <DismissibleBanner copy={errorBanner("load", conversation.error)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="offline" action="Retry" onPress={() => void conversation.refresh()} /> : null}
 			{conversation.actionError && conversation.actionError !== conversation.error ? <DismissibleBanner copy={errorBanner("action", conversation.actionError)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="error" /> : null}
 			{rolledBack ? <DismissibleBanner copy={rolledBackBanner(rolledBack)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="muted" icon={{ ios: "arrow.uturn.backward", android: "undo" }} /> : null}
-			{conversation.pendingSends.map((pendingSend) => failedSendBanner(pendingSend) ? <InlineBanner key={pendingSend.id} tone="danger" icon="error" title="Message delivery uncertain" body={pendingSend.error || "Delivery failed"} action="Retry" secondary="Discard" onPress={() => void conversation.retrySend(pendingSend.id).catch(() => {})} onSecondary={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /> : null)}
+			{conversation.pendingSends.map((pendingSend) => {
+				if (pendingSend.state === "failed" && pendingSend.id === conversation.resolvingSendId) {
+					return <InlineBanner key={pendingSend.id} tone="muted" icon="busy" title="Checking message delivery…" accessibilityRole="alert" />;
+				}
+				return failedSendBanner(pendingSend) ? <InlineBanner key={pendingSend.id} tone="danger" icon="error" title="Message delivery uncertain" body={pendingSend.error || "Delivery failed"} action="Retry" secondary="Discard" onPress={() => void conversation.retrySend(pendingSend.id).catch(() => {})} onSecondary={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /> : null;
+			})}
 		</>
 	);
 	const banners = statusBanners;
