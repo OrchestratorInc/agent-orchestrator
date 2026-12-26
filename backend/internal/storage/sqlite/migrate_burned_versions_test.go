@@ -360,6 +360,7 @@ var shippedMigrations = map[int64]string{
 	20261217141834809: "20261217141834809_orchestrator_digest_item_detail.sql",
 	20261217160000000: "20261217160000000_orchestrator_blocked_reports.sql",
 	20261217205044000: "20261217205044000_read_resolved_notifications.sql",
+	20261218190633118: "20261218190633118_agent_accounts_opencode.sql",
 	20261219043000000: "20261219043000000_conversation_replaced_approval_mode.sql",
 	20261219163000000: "20261219163000000_turn_finished_notifications.sql",
 	20261219170000000: "20261219170000000_notifications_revamp.sql",
@@ -377,8 +378,14 @@ var shippedMigrations = map[int64]string{
 	20261222090000782: "20261222090000782_bot_mentions.sql",
 	20261223095155257: "20261223095155257_allow_perplexity_harness.sql",
 	20261223150657288: "20261223150657288_session_search_stamp_indexes.sql",
+	20261223155716666: "20261223155716666_session_browser_temporary.sql",
 	20261224060000000: "20261224060000000_allow_freebuff_harness.sql",
 	20261224100449762: "20261224100449762_switch_continue_outcomes.sql",
+	20261224165821249: "20261224165821249_orchestrator_open_wakes.sql",
+	20261224171214639: "20261224171214639_follow_up_turns.sql",
+	20261224200401603: "20261224200401603_transition_message_sender_name.sql",
+	20261225053208824: "20261225053208824_artifact_versions_by_artifact_id.sql",
+	20261225210433599: "20261225210433599_project_default_colors.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

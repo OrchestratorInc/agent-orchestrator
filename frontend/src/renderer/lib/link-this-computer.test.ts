@@ -34,10 +34,10 @@ it("links at the fixed address when AO Cloud gives one", async () => {
 	expect(await link()).toEqual({ hostId: "h_this", added: true });
 	expect(fake.calls).toEqual(["directory", "token", "save"]);
 	// The listing carries the machine's host key, only where AO Cloud takes it.
-	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", expect.objectContaining({ hostKey: "k".repeat(43) }));
+	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", expect.objectContaining({ hostKey: "k".repeat(43) }));
 	fake.directory.hostKeys = false;
 	await link();
-	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", expect.objectContaining({ hostKey: undefined }));
+	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", expect.objectContaining({ hostKey: undefined }));
 	fake.directory.hostKeys = true;
 	// Linked again, it was already listed.
 	fake.directory.hosts = [{ hostId: "h_this" }];
@@ -81,10 +81,10 @@ it("preserves HTTP status when account-token issuance fails", async () => {
 
 it("keeps the name the account gave a listed computer, and names a new one after the computer", async () => {
 	await link();
-	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", expect.objectContaining({ label: "Mac" }));
+	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", expect.objectContaining({ label: "Mac" }));
 	fake.directory.hosts = [{ hostId: "h_this", label: "Studio Mac" }];
 	await link({ ifListed: true });
-	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", expect.objectContaining({ label: "Studio Mac" }));
+	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", expect.objectContaining({ label: "Studio Mac" }));
 });
 
 it("an aborted link moves no token and saves no listing", async () => {

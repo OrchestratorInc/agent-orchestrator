@@ -10,8 +10,8 @@ import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { useMediaGalleryItem } from "../MediaViewer";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
-import { readTextPrefix, TEXT_PREVIEW_BYTES } from "./AttachmentFilePreview";
-import { attachmentPreviewKind, attachmentTypeLabel, decodeTextBytes, formatAttachmentSize } from "./messageAttachments";
+import { AttachmentReader, readTextPrefix, TEXT_PREVIEW_BYTES } from "./AttachmentFilePreview";
+import { attachmentPreviewKind, attachmentTypeLabel, decodeTextBytes, formatAttachmentSize, showsContentsOnTile } from "./messageAttachments";
 
 const PdfPreview = lazy(() => import("../PdfPreview").then((module) => ({ default: module.PdfPreview })));
 
@@ -65,6 +65,26 @@ function useFileObjectUrl(file: File | undefined): string | undefined {
 	return url;
 }
 
+/** What the composer's reader shows: the staged copy when there is one, else the picked file. */
+export interface ComposerFileSource {
+	name: string;
+	file?: File;
+	url?: string;
+}
+
+function openAttachedFile(source: ComposerFileSource, onOpenFile?: (source: ComposerFileSource) => void): (() => void) | undefined {
+	if (!onOpenFile || !(source.file || source.url) || !attachmentPreviewKind(source.name)) return undefined;
+	return () => onOpenFile(source);
+}
+
+/** Lives in the composer rather than a tile, so it stays open while its file finishes attaching. */
+export function ComposerFileReader({ source, onClose }: { source: ComposerFileSource; onClose: () => void }) {
+	const localUrl = useFileObjectUrl(source.url ? undefined : source.file);
+	const src = source.url ?? localUrl;
+	const kind = attachmentPreviewKind(source.name);
+	return src && kind ? <AttachmentReader kind={kind} src={src} name={source.name} onOpenChange={(open) => { if (!open) onClose(); }} /> : null;
+}
+
 function formatDuration(seconds: number): string {
 	const whole = Math.max(0, Math.round(seconds));
 	const hours = Math.floor(whole / 3600);
@@ -88,6 +108,7 @@ export function ComposerAttachmentTile({
 	removeDisabled,
 	removeBusy,
 	onRemove,
+	onOpenFile,
 }: {
 	name: string;
 	bytes?: number;
@@ -101,6 +122,8 @@ export function ComposerAttachmentTile({
 	removeDisabled?: boolean;
 	removeBusy?: boolean;
 	onRemove: () => void;
+	/** Opens the file in the composer's reader, when the app can show it. */
+	onOpenFile?: (source: ComposerFileSource) => void;
 }) {
 	const remove = <ComposerTileRemove label={removeLabel} disabled={removeDisabled} busy={removeBusy} onRemove={onRemove} />;
 	const previewKind = attachmentPreviewKind(name);
@@ -114,9 +137,9 @@ export function ComposerAttachmentTile({
 	// so the tile (and its remove control) is not swapped out for a file card and back.
 	if (previewKind === "video" && (src || previewsLocally)) return <VideoTile src={src} name={name} details={details}>{remove}</VideoTile>;
 	return (
-		<FileCard name={name} bytes={bytes}>
-			{previewKind === "pdf" && src ? <PdfThumbnail key={src} src={src} name={name} /> : null}
-			{previewKind === "text" ? <TextThumbnail file={file} url={mediaUrl} /> : null}
+		<FileCard name={name} bytes={bytes} onOpen={openAttachedFile({ name, file, url: mediaUrl }, onOpenFile)}>
+			{previewKind === "pdf" && src && showsContentsOnTile(name) ? <PdfThumbnail key={src} src={src} name={name} /> : null}
+			{previewKind === "text" && showsContentsOnTile(name) ? <TextThumbnail file={file} url={mediaUrl} /> : null}
 			{remove}
 		</FileCard>
 	);
@@ -218,21 +241,37 @@ const CARD_CLASS = "flex items-center gap-2.5 p-1.25 pr-4";
  * A file card: its thumbnail, then the name and its type and size. The
  * thumbnail is the first child that draws one, else the file type's icon.
  */
-function FileCard({ name, bytes, label, status, children }: { name: string; bytes?: number; /** Said before the type, widening the card to keep the size in view. */ label?: string; status?: string; children: ReactNode }) {
+function FileCard({ name, bytes, label, status, onOpen, children }: { name: string; bytes?: number; /** Said before the type, widening the card to keep the size in view. */ label?: string; status?: string; onOpen?: () => void; children: ReactNode }) {
 	const Icon = artifactFileIcon({ kind: "file", path: name });
 	const details = [label, attachmentTypeLabel(name), bytes === undefined ? undefined : formatAttachmentSize(bytes)].filter(Boolean).join(" · ");
 	return (
-		<li title={name} role={status ? "status" : undefined} aria-label={status} className={cn(TILE_CLASS, CARD_CLASS, label ? "w-60" : "w-50")}>
+		<li title={name} role={status ? "status" : undefined} aria-label={status} className={cn(TILE_CLASS, CARD_CLASS, "group/card", label ? "w-60" : "w-50")}>
 			{/* The icon shows until a preview paints over it, or when there is none. */}
 			<span aria-hidden="true" className={cn(THUMB_CLASS, "bg-interactive-hover")}>
 				<Icon className="size-5 text-muted-foreground" />
 			</span>
 			<span className="flex min-w-0 flex-col gap-0.5 leading-tight">
 				<span className="truncate text-control text-foreground">{name}</span>
-				{details ? <span className="truncate text-label text-muted-foreground tabular-nums">{details}</span> : null}
+				{details ? <span className={cn("truncate text-label text-muted-foreground tabular-nums", onOpen && "group-hover/card:text-foreground")}>{details}</span> : null}
 			</span>
+			{onOpen ? <OpenCardButton name={name} onOpen={onOpen} /> : null}
 			{children}
 		</li>
+	);
+}
+
+function OpenCardButton({ name, onOpen }: { name: string; onOpen: () => void }) {
+	const { t } = useTranslation();
+	return (
+		<Pressable
+			aria-label={t("chat.artifact.open", { name })}
+			// Keep focus in the editor, as the remove control does.
+			onMouseDown={(event) => {
+				if (event.button === 0) event.preventDefault();
+			}}
+			onClick={onOpen}
+			className="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+		/>
 	);
 }
 
@@ -254,21 +293,10 @@ export function ComposerArtifactTile({ row, name = row.name, bytes, status, onOp
 }) {
 	const { t } = useTranslation();
 	return (
-		<FileCard name={name} bytes={bytes} label={t("chat.artifact.label")} status={status}>
+		<FileCard name={name} bytes={bytes} label={t("chat.artifact.label")} status={status} onOpen={onOpen}>
 			<ThumbnailPage>
 				<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={false} row={row} />
 			</ThumbnailPage>
-			{onOpen ? (
-				<Pressable
-					aria-label={t("chat.artifact.open", { name })}
-					// Keep focus in the editor, as the remove control does.
-					onMouseDown={(event) => {
-						if (event.button === 0) event.preventDefault();
-					}}
-					onClick={onOpen}
-					className="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-				/>
-			) : null}
 			{children}
 		</FileCard>
 	);
@@ -333,7 +361,8 @@ function TextThumbnail({ file, url }: { file?: File; url?: string }) {
  * the shape the finished tile will be, a square for an image or a video and a
  * card for any other file, so nothing changes size when the file lands.
  */
-export function ComposerPendingTile({ name, mimeType, statusLabel, cancelLabel, onCancel }: { name: string; mimeType: string; statusLabel: string; cancelLabel: string; onCancel: () => void }) {
+export function ComposerPendingTile({ name, mimeType, file, statusLabel, cancelLabel, onCancel, onOpenFile }: { name: string; mimeType: string; file?: File; statusLabel: string; cancelLabel: string; onCancel: () => void; onOpenFile?: (source: ComposerFileSource) => void }) {
+	const onOpen = openAttachedFile({ name, file }, onOpenFile);
 	const cancel = <ComposerTileRemove label={cancelLabel} onRemove={onCancel} />;
 	if (isSupportedImageAttachment(mimeType) || attachmentPreviewKind(name) === "video") {
 		return (
@@ -353,6 +382,7 @@ export function ComposerPendingTile({ name, mimeType, statusLabel, cancelLabel, 
 				</span>
 				<span className="h-2 w-12 rounded-sm bg-surface motion-safe:animate-pulse" />
 			</span>
+			{onOpen ? <OpenCardButton name={name} onOpen={onOpen} /> : null}
 			{cancel}
 		</li>
 	);
