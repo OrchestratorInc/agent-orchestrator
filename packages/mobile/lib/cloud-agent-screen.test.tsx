@@ -6,9 +6,14 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const fixtures = vi.hoisted(() => ({
 	platform: { OS: "android", Version: 36 },
 	agent: "codex",
+	account: "first",
+	org: "org",
+	loaded: true,
+	connectionsError: null as string | null,
+	refreshConnections: vi.fn(async () => {}),
 	connections: [] as unknown[],
 	chatHarnesses: ["claude-code", "codex", "cursor", "agy"],
-	client: { exchangeAgyGoogleSignIn: vi.fn(), putProviderConnection: vi.fn(), deleteProviderConnection: vi.fn() },
+	client: { getBilling: vi.fn(), deleteProviderConnection: vi.fn(), exchangeAgyGoogleSignIn: vi.fn(), putProviderConnection: vi.fn() },
 	prepare: vi.fn(),
 	cancelled: vi.fn(),
 	theme: new Proxy({}, { get: () => "#000000" }),
@@ -29,6 +34,7 @@ vi.mock("expo-router", async () => {
 			Screen: host("StackScreen"),
 			Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }),
 		}),
+		useFocusEffect: () => {},
 		useLocalSearchParams: () => ({ agent: fixtures.agent }),
 		useNavigation: () => ({ isFocused: () => true }),
 		useRouter: () => ({ back: vi.fn(), canGoBack: () => true }),
@@ -39,6 +45,7 @@ vi.mock("react-native", () => ({
 	Platform: fixtures.platform,
 	StyleSheet: { create: (styles: object) => styles },
 	View: "View",
+	Text: "Text",
 }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
@@ -49,18 +56,22 @@ vi.mock("./SettingsForm", () => ({
 	SettingsSection: "SettingsSection",
 	SettingsButtonRow: "SettingsButtonRow",
 	SettingsValueRow: "SettingsValueRow",
+	SettingsStatusRow: "SettingsStatusRow",
+	SettingsMeterRow: "SettingsMeterRow",
 }));
 vi.mock("./cloud/CloudProvider", () => ({
 	useCloud: () => ({
 		status: "ready",
 		error: null,
 		client: fixtures.client,
-		account: { id: "account-1" },
+		account: { id: fixtures.account },
+		org: { id: fixtures.org, displayName: fixtures.org },
 		savedConnections: fixtures.connections,
 		chatHarnesses: fixtures.chatHarnesses,
-		connectionsLoaded: true,
+		connectionsLoaded: fixtures.loaded,
+		connectionsError: fixtures.connectionsError,
 		refresh: vi.fn(async () => {}),
-		refreshConnections: vi.fn(async () => {}),
+		refreshConnections: fixtures.refreshConnections,
 	}),
 }));
 vi.mock("./cloud/browserSignIn", () => ({
@@ -89,19 +100,29 @@ vi.mock("./cloud/agentLogin", () => ({
 }));
 vi.mock("./cloud/components", () => ({ CloudSignIn: "CloudSignIn" }));
 vi.mock("./cloud/CredentialFieldSection", () => ({ CredentialFieldSection: "CredentialFieldSection" }));
-vi.mock("./cloud/errors", () => ({ cloudErrorMessage: (cause: unknown) => String(cause) }));
+vi.mock("./cloud/errors", async (original) => ({ ...await original<object>(), cloudErrorMessage: (cause: unknown) => String(cause) }));
+vi.mock("./AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
+vi.mock("./cloud/githubInstall", () => ({ installGitHubApp: vi.fn() }));
 vi.mock("./formFields", () => ({ FormPasswordField: "FormPasswordField", FormTextField: "FormTextField" }));
 vi.mock("./haptics", () => ({ haptics: { error: vi.fn(), select: vi.fn(), success: vi.fn(), tap: vi.fn(), warning: vi.fn() } }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
-vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme }));
+vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: () => ({}) }));
 vi.mock("./Toast", () => ({ ToastHost: "ToastHost" }));
 vi.mock("./toolbarIcon", () => ({ toolbarIcon: (name: string) => name }));
-vi.mock("./ui", () => ({ Button: "Button", EmptyState: "EmptyState" }));
+vi.mock("./ui", () => ({ SheetScreen: "SheetScreen", Button: "Button", EmptyState: "EmptyState" }));
 vi.mock("./useHeaderOverlap", () => ({ useGlassBarInset: () => 0 }));
 vi.mock("./useToast", () => ({ useToast: () => ({ show: vi.fn() }) }));
 vi.mock("./backNavigation", () => ({ backOr: vi.fn() }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 
+import { Alert, View } from "react-native";
+import { backOr } from "./backNavigation";
+import { setAppStateForPolling } from "./appStatePoll";
+import { CloudPlanSheet } from "./cloud/CloudPlanSheet";
+import { forgetCloudAccountCaches } from "./cloud/accountCaches";
+import { clearCloudPlan } from "./cloud/planStore";
+import { isAgentConnected } from "./cloud/agents";
+import CloudSettings from "../app/settings/cloud/index";
 import CloudAgentScreen from "../app/settings/cloud/agent/[agent]";
 import { BrowserSignInUnavailable } from "./cloud/browserSignIn";
 
@@ -124,6 +145,156 @@ const row = (tree: ReactTestRenderer, testID: string): ReactTestInstance => tree
 const settle = async () => {
 	for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); });
 };
+
+describe("Cloud settings and the active sign-in", () => {
+	let tree: ReactTestRenderer;
+	beforeEach(() => {
+		fixtures.client.getBilling.mockReset().mockResolvedValue({ enabled: false });
+		fixtures.client.putProviderConnection.mockReset();
+		fixtures.refreshConnections.mockClear();
+		vi.mocked(Alert.alert).mockClear();
+		vi.mocked(backOr).mockClear();
+	});
+	afterEach(() => {
+		act(() => tree?.unmount());
+		clearCloudPlan();
+		vi.useRealTimers();
+		fixtures.account = "first";
+		fixtures.org = "org";
+		fixtures.agent = "codex";
+		fixtures.connections = [];
+		fixtures.loaded = true;
+		fixtures.connectionsError = null;
+	});
+
+	const usage = (weeklyUsedMinutes: number) => ({
+		enabled: true, plan: "starter", entitled: true, limits: { plan: "starter", maxRunningSandboxes: 3 },
+		usage: { weeklyUsedMinutes, weeklyLimitMinutes: 600, runningWorkers: 0, runningOrchestrators: 0 },
+	});
+
+	it.each(["account", "org"] as const)("keeps settings and the accessible plan meter together across a late %s refresh", async (field) => {
+		vi.useFakeTimers();
+		const slow = Promise.withResolvers<unknown>();
+		const billing = fixtures.client.getBilling.mockResolvedValueOnce(usage(120)).mockReturnValueOnce(slow.promise).mockResolvedValue(usage(480));
+		const page = () => <View><CloudSettings /><CloudPlanSheet code="WEEKLY_LIMIT_REACHED" message="Previous refusal" /></View>;
+		const check = (percent: number) => {
+			expect(row(tree, "cloud-settings-plan-week").props.fraction).toBe(percent / 100);
+			const meter = tree.root.findByProps({ accessibilityLabel: "This week" });
+			expect(meter.props).toMatchObject({ accessibilityRole: "progressbar", accessibilityValue: { now: percent, text: `${percent}% used` } });
+		};
+		await act(async () => { tree = create(page()); });
+		check(20);
+		await act(async () => {
+			setAppStateForPolling("background");
+			vi.advanceTimersByTime(31_000);
+			setAppStateForPolling("active");
+		});
+		expect(billing).toHaveBeenCalledTimes(2);
+		await act(async () => {
+			fixtures[field] = "second";
+			forgetCloudAccountCaches();
+			tree.update(page());
+		});
+		check(80);
+		await act(async () => { slow.resolve(usage(300)); });
+		check(80);
+		expect(billing).toHaveBeenCalledTimes(3);
+		expect(tree.root.findAllByProps({ children: "Previous refusal" })).toHaveLength(0);
+	});
+
+	it("keeps a withdrawn Grok login visible only while it is saved", async () => {
+		fixtures.connections = [{ provider: "grok", label: "default", validationState: "valid", config: { credentialType: "api_key" } }];
+		await act(async () => { tree = create(<CloudSettings />); });
+		expect(row(tree, "cloud-settings-agent-grok").props.status).toBe("Unavailable");
+		fixtures.connections = [];
+		await act(async () => { tree.update(<CloudSettings />); });
+		expect(tree.root.findAllByProps({ testID: "cloud-settings-agent-grok" })).toHaveLength(0);
+	});
+
+	it.each(["list", "detail"])("distinguishes a failed check from loading in the %s and recovers with the picker's connection", async (screen) => {
+		const page = () => screen === "list" ? <CloudSettings /> : <CloudAgentScreen />;
+		const status = () => screen === "list" ? row(tree, "cloud-settings-agent-codex").props.status : row(tree, "cloud-agent-status").props.value;
+		fixtures.loaded = false;
+		fixtures.connectionsError = "Offline";
+		await act(async () => { tree = create(page()); });
+		expect(status()).toBe("Couldn't check");
+		if (screen === "detail") {
+			await act(async () => { row(tree, "cloud-agent-retry").props.onPress(); });
+			expect(fixtures.refreshConnections).toHaveBeenCalledOnce();
+		}
+		const key = { id: "c", createdAt: "", updatedAt: "", provider: "codex", label: "default", validationState: "valid", config: { credentialType: "api_key" } };
+		fixtures.loaded = true;
+		fixtures.connectionsError = null;
+		fixtures.connections = [key];
+		await act(async () => { tree.update(page()); });
+		expect(status()).toBe(screen === "list" ? "Connected · API key" : "Connected");
+		expect(isAgentConnected([key], "codex")).toBe(true);
+		const pending = { ...key, validationState: "pending" };
+		fixtures.connections = [pending];
+		await act(async () => { tree.update(page()); });
+		expect(status()).toBe("Checking…");
+		expect(isAgentConnected([pending], "codex")).toBe(false);
+		fixtures.connections = [{ ...key, validationState: "invalid" }];
+		await act(async () => { tree.update(page()); });
+		expect(status()).toBe("Sign in again");
+	});
+
+	it.each(["account", "agent", "org"] as const)("discards a late credential save when the %s changes", async (field) => {
+		const saved = Promise.withResolvers<unknown>();
+		fixtures.client.putProviderConnection.mockReturnValueOnce(saved.promise);
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		act(() => row(tree, "cloud-agent-method-openai-api-key").props.onPress());
+		act(() => row(tree, "cloud-agent-secret").props.onChangeText("fixture"));
+		act(() => row(tree, "cloud-agent-submit").props.onPress());
+		expect(fixtures.client.putProviderConnection).toHaveBeenCalledOnce();
+		fixtures[field] = field === "agent" ? "cursor" : "other";
+		act(() => tree.update(<CloudAgentScreen />));
+		expect(tree.root.findAllByProps({ testID: "cloud-agent-secret" })).toHaveLength(0);
+		await act(async () => { saved.resolve({ providerConnection: { validationState: "valid" } }); });
+		expect(fixtures.refreshConnections).not.toHaveBeenCalled();
+		expect(Alert.alert).not.toHaveBeenCalled();
+		expect(backOr).not.toHaveBeenCalled();
+	});
+
+	it("drops an old confirmation when another account signs in", async () => {
+		fixtures.connections = [{ provider: "codex", label: "default", validationState: "valid" }];
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		act(() => row(tree, "cloud-agent-disconnect").props.onPress());
+		const confirm = vi.mocked(Alert.alert).mock.calls[0][2]?.find((button) => button.style === "destructive");
+		expect(confirm?.onPress).toBeDefined();
+		fixtures.account = "other";
+		act(() => tree.update(<CloudAgentScreen />));
+		await act(async () => { confirm!.onPress!(); });
+		expect(fixtures.client.deleteProviderConnection).not.toHaveBeenCalled();
+	});
+
+	it("drops a late browser listener after leaving Cloud and reopening the same login", async () => {
+		const listener = Promise.withResolvers<ReturnType<typeof browserSession>>();
+		const old = browserSession();
+		fixtures.prepare.mockReturnValueOnce(listener.promise);
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		act(() => row(tree, "cloud-agent-method-codex-login").props.onPress());
+		act(() => tree.update(<View />));
+		act(() => tree.update(<CloudAgentScreen />));
+		await act(async () => { listener.resolve(old); });
+		expect(old.cancel).toHaveBeenCalledOnce();
+		expect(old.run).not.toHaveBeenCalled();
+		expect(row(tree, "cloud-agent-method-codex-login").props.disabled).toBe(false);
+		expect(fixtures.client.putProviderConnection).not.toHaveBeenCalled();
+	});
+
+	it("ends a pending browser sign-in when the harness changes", async () => {
+		const session = browserSession();
+		fixtures.prepare.mockResolvedValueOnce(session);
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		await act(async () => row(tree, "cloud-agent-method-codex-login").props.onPress());
+		fixtures.agent = "cursor";
+		await act(async () => tree.update(<CloudAgentScreen />));
+		expect(session.cancel).toHaveBeenCalledOnce();
+		expect(row(tree, "cloud-agent-method-cursor-api-key").props.disabled).toBe(false);
+		expect(fixtures.client.putProviderConnection).not.toHaveBeenCalled();
+	});
+});
 
 describe("Cloud coding agent: browser sign-in", () => {
 	let tree: ReactTestRenderer;

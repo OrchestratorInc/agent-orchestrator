@@ -2,7 +2,7 @@ import { LoadingState } from "../../../../lib/LoadingState";
 import * as Clipboard from "expo-clipboard";
 import * as Crypto from "expo-crypto";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, Platform, StyleSheet, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { backOr } from "../../../../lib/backNavigation";
@@ -36,17 +36,17 @@ import {
 	cloudCredentialMethods,
 	credentialTypeLabel,
 	isCloudAgent,
-	type AgentConnectionState,
 	type CloudCredentialMethod,
 } from "../../../../lib/cloud/agents";
 import { BrowserSignInUnavailable, canSignInWithBrowser, openSignedInBrowser, prepareBrowserSignIn, type BrowserSignIn } from "../../../../lib/cloud/browserSignIn";
 import { CloudSignIn } from "../../../../lib/cloud/components";
-import { useCloud } from "../../../../lib/cloud/CloudProvider";
+import { describeAgentStatus } from "../../../../lib/cloud/settingsStatus";
+import { useCloud, type CloudState } from "../../../../lib/cloud/CloudProvider";
 import { CredentialFieldSection } from "../../../../lib/cloud/CredentialFieldSection";
 import { cloudErrorMessage } from "../../../../lib/cloud/errors";
 import { FormPasswordField, FormTextField } from "../../../../lib/formFields";
 import { haptics } from "../../../../lib/haptics";
-import { SettingsButtonRow, SettingsForm, SettingsSection, SettingsValueRow, type SettingsTone } from "../../../../lib/SettingsForm";
+import { SettingsButtonRow, SettingsForm, SettingsSection, SettingsValueRow } from "../../../../lib/SettingsForm";
 import { Spinner } from "../../../../lib/Spinner";
 import { useTheme } from "../../../../lib/ThemeProvider";
 import { ToastHost } from "../../../../lib/Toast";
@@ -94,22 +94,6 @@ const SIGN_IN_PAGE: Readonly<Record<string, { account: string; site: string }>> 
 /** Claude and ChatGPT offer a code sign-in for a phone that can't catch the redirect; Google offers agy none. */
 const hasCodeSignIn = (agent: string) => agent === "claude-code" || agent === "codex";
 
-/** The saved credential's state, as the page's first row says it. */
-function describeState(state: AgentConnectionState | null): { value: string; tone: SettingsTone; note?: string } {
-	switch (state) {
-		case "connected":
-			return { value: "Connected", tone: "good" };
-		case "invalid":
-			return { value: "Sign in again", tone: "bad", note: "The saved credential stopped working. Connect it again below." };
-		case "pending":
-			return { value: "Checking…", tone: "default", note: "Orchestrator Cloud is checking the saved credential with the provider." };
-		case "none":
-			return { value: "Not connected", tone: "default" };
-		default:
-			return { value: "Checking…", tone: "default" };
-	}
-}
-
 /**
  * One coding agent's credential for Orchestrator Cloud: the person's own
  * subscription sign-in or API key, validated by the control plane against the
@@ -122,14 +106,19 @@ function describeState(state: AgentConnectionState | null): { value: string; ton
  * code-based sign-in (Claude's paste-back code, ChatGPT's device code).
  */
 export default function CloudAgentScreen() {
+	const { agent: raw } = useLocalSearchParams<{ agent: string }>();
+	const agent = String(raw ?? "");
+	const cloud = useCloud();
+	return <AgentForm key={JSON.stringify([cloud.account?.id, cloud.org?.id, agent])} agent={agent} cloud={cloud} />;
+}
+
+function AgentForm({ agent, cloud }: { agent: string; cloud: CloudState }) {
 	const t = useTheme();
 	const router = useRouter();
 	const navigation = useNavigation();
 	const glassInset = useGlassBarInset();
 	const toast = useToast();
-	const { agent: raw } = useLocalSearchParams<{ agent: string }>();
-	const agent = String(raw ?? "");
-	const { status, error: cloudError, client, account, chatHarnesses, savedConnections, connectionsLoaded, refresh, refreshConnections } = useCloud();
+	const { status, error: cloudError, client, chatHarnesses, savedConnections, connectionsLoaded, connectionsError, refresh, refreshConnections } = cloud;
 	// Cloud stopped offering the agent: its saved login can only be removed.
 	const withdrawn = !cloudAgentOffered(agent, chatHarnesses);
 	const [startedFlow, setFlow] = useState<Flow>(CHOOSE);
@@ -155,24 +144,12 @@ export default function CloudAgentScreen() {
 	const label = isCloudAgent(agent) ? CLOUD_AGENT_LABELS[agent] : "Coding agent";
 	// Leaving the page stops a ChatGPT code still waiting for approval, and the
 	// browser sign-in's listener.
-	useEffect(() => () => {
+	useLayoutEffect(() => () => {
 		attempt.current++;
+		submitRef.current = () => {};
 		codexAbort.current?.abort();
 		browserCancel.current?.();
 	}, []);
-	// A sign-in belongs to the Cloud account that started it: another account
-	// signing in ends it, so its credential is never saved under that one.
-	const accountId = account?.id;
-	const signedInAs = useRef(accountId);
-	useEffect(() => {
-		if (signedInAs.current === accountId) return;
-		signedInAs.current = accountId;
-		attempt.current++;
-		codexAbort.current?.abort();
-		browserCancel.current?.();
-		setBusy(false);
-		setFlow(CHOOSE);
-	}, [accountId]);
 
 	const titleScreen = useMemo(() => <Stack.Screen options={{ title: label }} />, [label]);
 
@@ -246,8 +223,11 @@ export default function CloudAgentScreen() {
 	const provider = signInPage.account;
 
 	const save = async (credentialType: string, value: string) => {
+		const mine = attempt.current;
 		const { providerConnection } = await client.putProviderConnection(agent, credentialType, value);
+		if (!owns(mine)) return;
 		await refreshConnections();
+		if (!owns(mine)) return;
 		if (providerConnection.validationState === "invalid") throw new Error(`${label} didn't accept that credential.`);
 		haptics.success();
 		Alert.alert(`${label} connected`, providerConnection.validationState === "valid"
@@ -258,17 +238,16 @@ export default function CloudAgentScreen() {
 	};
 
 	/** Runs a step of the page; a sign-in's step passes its attempt, so only the current one reports. */
-	const run = async (action: () => Promise<void>, id?: number) => {
-		const current = () => id === undefined || owns(id);
+	const run = async (action: () => Promise<void>, id = attempt.current) => {
 		setBusy(true);
 		setError(null);
 		try { await action(); }
 		catch (cause) {
-			if ((cause as { name?: string })?.name === "AbortError" || !current()) return;
+			if ((cause as { name?: string })?.name === "AbortError" || !owns(id)) return;
 			haptics.error();
 			setError(cloudErrorMessage(cause));
 		}
-		finally { if (current()) setBusy(false); }
+		finally { if (owns(id)) setBusy(false); }
 	};
 
 	const backToChoose = () => {
@@ -355,12 +334,14 @@ export default function CloudAgentScreen() {
 					const login = await startClaudeLogin(loginDeps, claudeLoopbackRedirect(session.port));
 					stillWanted();
 					const code = await (session as BrowserSignIn<ClaudeLogin>).run(login, { onReturnWithoutCallback: offerCode(login.authorizeUrl) });
+					stillWanted();
 					setFlow({ kind: "browser", method, cancel, saving: true });
 					secretValue = await exchangeClaudeCode(login, code, loginDeps);
 				} else if (agent === "agy") {
 					const login = await startAgyLogin(loginDeps, agyLoopbackRedirect(session.port));
 					stillWanted();
 					const code = await (session as BrowserSignIn<AgyLogin>).run(login, { onReturnWithoutCallback: offerCode(login.authorizeUrl) });
+					stillWanted();
 					setFlow({ kind: "browser", method, cancel, saving: true });
 					// The control plane exchanges the code with agy's client secret,
 					// which only it holds, as it does for the desktop.
@@ -369,6 +350,7 @@ export default function CloudAgentScreen() {
 					const login = await startCodexBrowserLogin(loginDeps);
 					stillWanted();
 					const code = await (session as BrowserSignIn<CodexBrowserLogin>).run(login, { onReturnWithoutCallback: offerCode(login.authorizeUrl) });
+					stillWanted();
 					setFlow({ kind: "browser", method, cancel, saving: true });
 					secretValue = await finishCodexBrowserLogin(login, code, loginDeps);
 				}
@@ -456,6 +438,7 @@ export default function CloudAgentScreen() {
 	};
 
 	const disconnect = () => {
+		const mine = attempt.current;
 		haptics.warning();
 		Alert.alert(`Disconnect ${label}?`, "New cloud sessions won't be able to run it until you connect it again, on any of your devices. Running sessions stop working.", [
 			{ text: "Cancel", style: "cancel" },
@@ -463,11 +446,13 @@ export default function CloudAgentScreen() {
 				text: "Disconnect",
 				style: "destructive",
 				onPress: () => {
+					if (!owns(mine)) return;
 					setPending("disconnect");
 					void run(async () => {
 						await client.deleteProviderConnection(agent);
+						if (!owns(mine)) return;
 						await refreshConnections();
-						haptics.success();
+						if (owns(mine)) haptics.success();
 					});
 				},
 			},
@@ -624,12 +609,13 @@ export default function CloudAgentScreen() {
 	} else {
 		const described = withdrawn && state !== null
 			? { value: "Unavailable", tone: "default" as const, note: `Orchestrator Cloud doesn't run ${label}. You can remove the saved credential.` }
-			: describeState(state);
+			: describeAgentStatus(state, connectionsError);
 		const connected = state !== null && state !== "none";
 		form = (
 			<SettingsForm testID="cloud-agent-form">
-				<SettingsSection footer={error ?? described.note}>
+				<SettingsSection footer={error ?? connectionsError ?? described.note}>
 					<SettingsValueRow icon="status" label="Status" value={described.value} tone={described.tone} testID="cloud-agent-status" />
+					{connectionsError ? <SettingsButtonRow icon="refresh" label="Check again" loading={retrying} disabled={busy} onPress={() => { setRetrying(true); void refreshConnections().finally(() => setRetrying(false)); }} testID="cloud-agent-retry" /> : null}
 					{connected && how ? <SettingsValueRow icon="credential" label="Credential" value={how} testID="cloud-agent-credential" /> : null}
 				</SettingsSection>
 				{/* One section per way to connect, each explained under its row. */}

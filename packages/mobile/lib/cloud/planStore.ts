@@ -20,7 +20,7 @@ type Entry = {
 	error?: unknown;
 	fetchedAt?: number;
 	stale: boolean;
-	pending?: Promise<void>;
+	pending?: { startedAt: number; promise: Promise<void> };
 	/** Which read is out: invalidating keeps it, so its answer still lands. */
 	read?: number;
 	/**
@@ -64,7 +64,7 @@ const NO_PLANS: CloudBillingSummary = { enabled: false, billingMode: "off", plan
 export function loadCloudPlan(client: CloudClient, orgId: string, options: { force?: boolean; now?: number } = {}): Promise<void> {
 	const now = options.now ?? Date.now();
 	const current = entries.get(orgId);
-	if (current?.pending) return current.pending;
+	if (current?.pending && now - current.pending.startedAt < FRESH_MS) return current.pending.promise;
 	if (!options.force && current?.fetchedAt !== undefined && !current.stale && now - current.fetchedAt < FRESH_MS) return Promise.resolve();
 	// This read answers any staleness so far; a refusal while it is out marks
 	// the entry stale again, and the screen reads once more after it.
@@ -95,7 +95,7 @@ export function loadCloudPlan(client: CloudClient, orgId: string, options: { for
 			emit();
 		},
 	);
-	next.pending = pending;
+	next.pending = { startedAt: now, promise: pending };
 	entries.set(orgId, next);
 	emit();
 	return pending;
@@ -135,7 +135,7 @@ export function clearCloudPlan(): void {
 	emit();
 }
 
-function clearCount(): number {
+export function cloudPlanGeneration(): number {
 	return clears;
 }
 
@@ -157,21 +157,19 @@ export type CloudPlanState = {
 export function useCloudPlan(client: CloudClient, orgId: string | undefined): CloudPlanState | undefined {
 	const read = useCallback(() => (orgId ? entries.get(orgId) : undefined), [orgId]);
 	const own = useSyncExternalStore(subscribe, read, read);
-	const cleared = useSyncExternalStore(subscribe, clearCount, clearCount);
-	const needsRead = Boolean(orgId) && (!own || own.stale);
-	// The read out, if any: when it ends stale (a refusal came while it was
-	// out), the plan is read once more.
-	const reading = own?.read;
-	useEffect(() => {
-		if (orgId && needsRead) void loadCloudPlan(client, orgId);
-	}, [client, cleared, needsRead, orgId, reading]);
+	const cleared = useSyncExternalStore(subscribe, cloudPlanGeneration, cloudPlanGeneration);
 	const reload = useCallback(async () => {
 		if (orgId) await loadCloudPlan(client, orgId);
 	}, [client, orgId]);
 	useEffect(() => {
 		if (!orgId) return;
+		void reload();
 		return subscribeAppActive((active) => { if (active) void reload(); });
-	}, [orgId, reload]);
+	}, [cleared, orgId, reload]);
+	const stale = own?.stale && !own.pending;
+	useEffect(() => {
+		if (stale) void reload();
+	}, [reload, stale]);
 	if (!orgId) return undefined;
 	if (own?.summary) return { status: "ready", summary: own.summary, ...(own.error ? { error: own.error } : {}), reload };
 	if (own?.error && !own.pending) return { status: "failed", error: own.error, reload };

@@ -78,7 +78,7 @@ export function agentConnection(connections: readonly CloudProviderConnection[],
 
 /** Session create requires a valid personal credential for the harness. */
 export function isAgentConnected(connections: readonly CloudProviderConnection[], agent: string): boolean {
-	return agentConnection(connections, agent)?.validationState === "valid";
+	return agentConnectionState(connections, agent) === "connected";
 }
 
 export type AgentConnectionState = "connected" | "invalid" | "pending" | "none";

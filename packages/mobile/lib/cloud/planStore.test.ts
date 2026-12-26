@@ -55,6 +55,47 @@ describe("cloud plan store", () => {
 		expect(getBilling).toHaveBeenCalledTimes(2);
 	});
 
+	it("rechecks expired usage on switching back from paired to cloud without another app resume", async () => {
+		vi.useFakeTimers();
+		try {
+			const { client, getBilling } = clientWith(async () => starter);
+			const screen = renderPlan(client, "o");
+			await act(flush);
+			screen.rerender(undefined);
+			getBilling.mockResolvedValueOnce(free);
+			vi.advanceTimersByTime(31_000);
+			screen.rerender("o");
+			await act(flush);
+			expect(screen.latest()?.summary).toEqual(free);
+			expect(getBilling).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("rechecks a read older than the freshness window on resume, once for all screens", async () => {
+		vi.useFakeTimers();
+		try {
+			const old = deferred<CloudBillingSummary>();
+			const { client, getBilling } = clientWith(async () => free);
+			getBilling.mockReturnValueOnce(old.promise);
+			const one = renderPlan(client, "o");
+			const two = renderPlan(client, "o");
+			await act(async () => {
+				setAppStateForPolling("background");
+				vi.advanceTimersByTime(31_000);
+				setAppStateForPolling("active");
+				old.resolve(starter);
+				await flush();
+			});
+			expect(getBilling).toHaveBeenCalledTimes(2);
+			expect(one.latest()?.summary).toEqual(free);
+			expect(two.latest()?.summary).toEqual(free);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("keeps the last usage on a failed resume and refreshes it on the next return", async () => {
 		vi.useFakeTimers();
 		const { client, getBilling } = clientWith(async () => starter);
