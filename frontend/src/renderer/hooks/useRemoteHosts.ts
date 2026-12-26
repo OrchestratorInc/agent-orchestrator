@@ -92,9 +92,9 @@ let renames = 0;
 const latestRename = new Map<string, number>();
 const unsettledRenames = new Map<string, { id: number; label: string }[]>();
 const renamesSettledListeners = new Set<() => void>();
-const renameOrigins = new Map<string, string>();
-/** Saved renames by host id, with the name the machine had before: the next list without that name ends the shown one. */
-const savedRenames = new Map<string, string>();
+const renameChains = new Map<string, Set<string>>();
+/** Saved renames by host id, with the names the machine had along the way: the next list showing none of them ends the shown one. */
+const savedRenames = new Map<string, ReadonlySet<string>>();
 
 /**
  * Renames a machine as Settings does: on the account when it is listed there,
@@ -106,8 +106,9 @@ export async function renameRemoteHost(host: Pick<RemoteHost, "hostId" | "label"
 	if (!label || label === host.label) return false;
 	const id = ++renames;
 	latestRename.set(host.hostId, id);
-	if (!unsettledRenames.has(host.hostId)) renameOrigins.set(host.hostId, host.label);
-	const origin = renameOrigins.get(host.hostId) ?? host.label;
+	if (!unsettledRenames.has(host.hostId)) renameChains.set(host.hostId, new Set([host.label]));
+	const chain = renameChains.get(host.hostId) ?? new Set([host.label]);
+	chain.add(label);
 	unsettledRenames.set(host.hostId, [...unsettledRenames.get(host.hostId) ?? [], { id, label }]);
 	savedRenames.delete(host.hostId);
 	showHostLabel(host.hostId, label);
@@ -116,7 +117,7 @@ export async function renameRemoteHost(host: Pick<RemoteHost, "hostId" | "label"
 		if (rest.length) unsettledRenames.set(host.hostId, rest);
 		else {
 			unsettledRenames.delete(host.hostId);
-			renameOrigins.delete(host.hostId);
+			renameChains.delete(host.hostId);
 			for (const listener of renamesSettledListeners) listener();
 		}
 		return rest.at(-1);
@@ -128,7 +129,7 @@ export async function renameRemoteHost(host: Pick<RemoteHost, "hostId" | "label"
 			await disconnectHost(host.hostId);
 		}
 		settle();
-		if (latestRename.get(host.hostId) === id) savedRenames.set(host.hostId, origin);
+		if (latestRename.get(host.hostId) === id) savedRenames.set(host.hostId, new Set([...chain].filter((name) => name !== label)));
 		requestRemoteHostsRefresh();
 		return true;
 	} catch (error) {
@@ -373,8 +374,8 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 	useEffect(() => {
 		for (const host of hosts) {
 			if (unsettledRenames.has(host.hostId)) continue;
-			const before = savedRenames.get(host.hostId);
-			if (shownLabels.get(host.hostId) !== host.label && (before === undefined || before === host.label)) continue;
+			const stale = savedRenames.get(host.hostId);
+			if (shownLabels.get(host.hostId) !== host.label && (stale === undefined || stale.has(host.label))) continue;
 			savedRenames.delete(host.hostId);
 			adoptHostLabel(host.hostId, host.label);
 		}
