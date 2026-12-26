@@ -89,6 +89,7 @@ function searchText(value: string): string {
 		.replace(/\+\+/g, " plus ")
 		.replace(/^\+|(?<=\s)\+|\+(?=\s|$)/g, " plus ")
 		.replace(/\+/g, " ")
+		.replace(/(^|[\s⌘⌃⌥⇧])[−-](?=\s|$)/g, "$1 minus ")
 		.replace(/command|cmd|⌘/g, " meta ").replace(/control|ctrl|⌃/g, " ctrl ")
 		.replace(/option|opt|alt|⌥/g, " alt ").replace(/shift|⇧/g, " shift ")
 		.trim();
