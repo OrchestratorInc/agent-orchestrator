@@ -3,10 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -14,7 +14,7 @@ import (
 func (s *Store) ListAutoSpawnStreaks(ctx context.Context) ([]domain.AutoSpawnStreak, error) {
 	rows, err := s.qr.ListAutoSpawnStreaks(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list auto spawn streaks: %w", err)
+		return nil, errors.Errorf("list auto spawn streaks: %w", err)
 	}
 	out := make([]domain.AutoSpawnStreak, 0, len(rows))
 	for _, row := range rows {
@@ -64,7 +64,7 @@ func (s *Store) SaveAutoSpawnStreak(ctx context.Context, streak domain.AutoSpawn
 		FailedAtMs:   streak.FailedAt.UnixMilli(),
 		PausedAtMs:   pausedAt,
 	}); err != nil {
-		return fmt.Errorf("save auto spawn streak for %s: %w", streak.ProjectID, err)
+		return errors.Errorf("save auto spawn streak for %s: %w", streak.ProjectID, err)
 	}
 	return nil
 }
@@ -84,7 +84,7 @@ func (s *Store) DeleteAutoSpawnStreak(ctx context.Context, streak domain.AutoSpa
 		Effort:       streak.Effort,
 		Kind:         string(streak.Kind),
 	}); err != nil {
-		return fmt.Errorf("delete auto spawn streak for %s: %w", streak.ProjectID, err)
+		return errors.Errorf("delete auto spawn streak for %s: %w", streak.ProjectID, err)
 	}
 	return nil
 }
@@ -100,7 +100,7 @@ func (s *Store) PruneAutoSpawnStreaks(ctx context.Context, failedBefore, pausedB
 		FailedBeforeMs: failedBefore.UnixMilli(),
 		PausedBeforeMs: sql.NullInt64{Int64: pausedBefore.UnixMilli(), Valid: true},
 	}); err != nil {
-		return fmt.Errorf("prune auto spawn streaks: %w", err)
+		return errors.Errorf("prune auto spawn streaks: %w", err)
 	}
 	return nil
 }

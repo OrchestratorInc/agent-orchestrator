@@ -364,3 +364,110 @@ func TestAgentSpawnPauseDoesNotReplaceStoredIntakeStreak(t *testing.T) {
 		t.Fatalf("intake after restart = %v, want retained streak to pause launch", err)
 	}
 }
+
+// outageStore fails the streak calls that are switched on, as a store that
+// is briefly unwritable would, and recovers when they are switched off.
+type outageStore struct {
+	*sqlitestore.Store
+	failList, failSave, failDelete bool
+}
+
+func (s *outageStore) ListAutoSpawnStreaks(ctx context.Context) ([]domain.AutoSpawnStreak, error) {
+	if s.failList {
+		s.failList = false
+		return nil, errors.New("database is locked")
+	}
+	return s.Store.ListAutoSpawnStreaks(ctx)
+}
+
+func (s *outageStore) SaveAutoSpawnStreak(ctx context.Context, streak domain.AutoSpawnStreak) error {
+	if s.failSave {
+		return errors.New("database is locked")
+	}
+	return s.Store.SaveAutoSpawnStreak(ctx, streak)
+}
+
+func (s *outageStore) DeleteAutoSpawnStreak(ctx context.Context, streak domain.AutoSpawnStreak) error {
+	if s.failDelete {
+		return errors.New("database is locked")
+	}
+	return s.Store.DeleteAutoSpawnStreak(ctx, streak)
+}
+
+func (lab *restartLab) daemonOver(store *outageStore) *Service {
+	return NewWithDeps(Deps{Manager: lab.fc, Store: store, Clock: func() time.Time { return lab.now }})
+}
+
+func (lab *restartLab) pause(t *testing.T) {
+	t.Helper()
+	svc := lab.daemon()
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_ = lab.start(t, svc)
+	}
+}
+
+func (lab *restartLab) storedStreaks(t *testing.T) []domain.AutoSpawnStreak {
+	t.Helper()
+	rows, err := lab.store.ListAutoSpawnStreaks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// A start admitted while the first store read failed is still pending when a
+// later read succeeds. Its success must still delete the stored pause.
+func TestAutoSpawnPendingStartAcrossLoadClearsStoredPause(t *testing.T) {
+	lab := newRestartLab(t)
+	lab.pause(t)
+	svc := lab.daemonOver(&outageStore{Store: lab.store, failList: true})
+	attempt := openBreakerAttempt(t, svc, intakeStart)
+	svc.AutoSpawnPauses(t.Context(), lab.project(t)) // this read succeeds
+	svc.settleAutoSpawn(attempt, true, nil)
+	if rows := lab.storedStreaks(t); len(rows) != 0 {
+		t.Fatalf("stored streaks after the pending start succeeded = %+v, want none", rows)
+	}
+}
+
+// A probe whose save failed must be saved once the store recovers, so a
+// restart during it waits a full cooldown instead of probing at once.
+func TestAutoSpawnFailedProbeSaveIsRetried(t *testing.T) {
+	lab := newRestartLab(t)
+	lab.pause(t)
+	lab.now = lab.now.Add(autoSpawnCooldown)
+	store := &outageStore{Store: lab.store}
+	svc := lab.daemonOver(store)
+	svc.AutoSpawnPauses(t.Context(), lab.project(t)) // read the store first
+	store.failSave = true
+	_ = openBreakerAttempt(t, svc, intakeStart) // the probe; its save fails
+	store.failSave = false
+	lab.now = lab.now.Add(time.Minute)
+	if pauses := svc.AutoSpawnPauses(t.Context(), lab.project(t)); len(pauses) != 1 {
+		t.Fatalf("pauses during the probe = %+v, want one", pauses)
+	}
+	// The daemon restarts while the probe is still starting.
+	if err := lab.start(t, lab.daemon()); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("start after a restart mid-probe = %v, want AUTO_SPAWN_PAUSED", err)
+	}
+}
+
+// A clear whose delete failed must be deleted once the store recovers, so a
+// restart does not bring the pause back.
+func TestAutoSpawnFailedDeleteIsRetried(t *testing.T) {
+	lab := newRestartLab(t)
+	lab.pause(t)
+	store := &outageStore{Store: lab.store}
+	svc := lab.daemonOver(store)
+	svc.AutoSpawnPauses(t.Context(), lab.project(t)) // read the store first
+	store.failDelete = true
+	lab.fc.spawnErr = nil
+	if _, _, _, err := svc.Spawn(t.Context(), manualStart); err != nil {
+		t.Fatalf("manual start = %v", err)
+	}
+	store.failDelete = false
+	lab.now = lab.now.Add(time.Minute)
+	svc.AutoSpawnPauses(t.Context(), lab.project(t))
+	if rows := lab.storedStreaks(t); len(rows) != 0 {
+		t.Fatalf("stored streaks after the store recovered = %+v, want none", rows)
+	}
+}

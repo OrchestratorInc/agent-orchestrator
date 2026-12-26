@@ -42,6 +42,10 @@ const autoSpawnStaleAfter = 24 * time.Hour
 // daemon's shutdown, so a start that shutdown cancels still clears its row.
 const autoSpawnStoreTimeout = 5 * time.Second
 
+// autoSpawnStoreRetry is the least time between two retries of store writes
+// that failed, so a store that stays down cannot stall every spawn.
+const autoSpawnStoreRetry = 10 * time.Second
+
 // autoSpawnTime is now at the store's precision. The breaker stamps and
 // compares only this, so a failure or pause read back after a restart is the
 // same instant the daemon served before it: the desktop keys a pause's
@@ -128,9 +132,14 @@ type autoSpawnBreaker struct {
 	ctx     context.Context
 	logger  *slog.Logger
 	loaded  bool
-	// cleared holds streaks ended before the store could be read, so the
-	// first successful read neither restores them nor keeps their rows.
-	cleared map[autoSpawnKey]bool
+	// unsaved holds streaks whose last save failed, and undeleted the keys
+	// whose row may still exist after a failed delete. Both are retried on
+	// later breaker activity, at most once per autoSpawnStoreRetry, so the
+	// store catches up with memory once it recovers. Starts are never refused
+	// because the store is down.
+	unsaved   map[autoSpawnKey]*autoSpawnStreak
+	undeleted map[autoSpawnKey]bool
+	retryAt   time.Time
 }
 
 // load reads the stored streaks once, after forgetting stale ones. A failed
@@ -153,20 +162,36 @@ func (b *autoSpawnBreaker) load(now time.Time) {
 		return
 	}
 	b.loaded = true
-	cleared := b.cleared
-	b.cleared = nil
 	for _, row := range rows {
 		key := autoSpawnKey{project: row.ProjectID, automation: row.AutomationID, harness: row.Harness, model: row.Model, effort: row.Effort, kind: row.Kind}
-		if _, ok := b.streaks[key]; ok {
-			continue // changed in memory while the store was unreadable
-		}
-		streak := &autoSpawnStreak{stored: true}
-		if cleared[key] {
-			b.forget(key, streak) // ended while the store was unreadable
+		if live, ok := b.streaks[key]; ok {
+			// Changed in memory while the store was unreadable. Memory wins, and
+			// its row exists, so ending the live streak deletes that row.
+			live.stored = true
 			continue
 		}
-		streak.code, streak.message, streak.count, streak.failedAt, streak.settings, streak.pausedAt = row.ErrorCode, row.Message, row.Failures, row.FailedAt, row.Settings, row.PausedAt
-		b.streaks[key] = streak
+		if b.undeleted[key] {
+			continue // ended while its row could not be deleted; retry does it
+		}
+		b.streaks[key] = &autoSpawnStreak{code: row.ErrorCode, message: row.Message, count: row.Failures, failedAt: row.FailedAt, settings: row.Settings, pausedAt: row.PausedAt, stored: true}
+	}
+}
+
+// retry repeats store writes that failed, if any are due.
+func (b *autoSpawnBreaker) retry(now time.Time) {
+	if b.store == nil || len(b.unsaved)+len(b.undeleted) == 0 || now.Before(b.retryAt) {
+		return
+	}
+	b.retryAt = now.Add(autoSpawnStoreRetry)
+	for key := range b.undeleted {
+		b.delete(key)
+	}
+	for key, streak := range b.unsaved {
+		if b.streaks[key] == streak {
+			b.save(key, streak) // the latest live state
+		} else {
+			delete(b.unsaved, key) // replaced or ended since
+		}
 	}
 }
 
@@ -180,7 +205,6 @@ func (b *autoSpawnBreaker) save(key autoSpawnKey, streak *autoSpawnStreak) {
 		return
 	}
 	streak.stored = true
-	delete(b.cleared, key)
 	ctx, cancel := b.storeContext()
 	defer cancel()
 	if err := b.store.SaveAutoSpawnStreak(ctx, domain.AutoSpawnStreak{
@@ -188,7 +212,15 @@ func (b *autoSpawnBreaker) save(key autoSpawnKey, streak *autoSpawnStreak) {
 		Settings: streak.settings, ErrorCode: streak.code, Message: streak.message, Failures: streak.count, FailedAt: streak.failedAt, PausedAt: streak.pausedAt,
 	}); err != nil {
 		b.warn("save", err)
+		if b.unsaved == nil {
+			b.unsaved = map[autoSpawnKey]*autoSpawnStreak{}
+		}
+		b.unsaved[key] = streak
+		return
 	}
+	// The row now holds this streak, so an older pending delete is moot.
+	delete(b.unsaved, key)
+	delete(b.undeleted, key)
 }
 
 // forget drops key's streak, from the store too when it was written there or
@@ -200,19 +232,28 @@ func (b *autoSpawnBreaker) forget(key autoSpawnKey, streak *autoSpawnStreak) {
 	if b.store == nil || key.agent {
 		return
 	}
-	if !b.loaded {
-		if b.cleared == nil {
-			b.cleared = map[autoSpawnKey]bool{}
-		}
-		b.cleared[key] = true
-	} else if !streak.stored {
+	delete(b.unsaved, key)
+	// Before the store is read, a row may exist for any key.
+	if b.loaded && !streak.stored {
 		return
 	}
+	b.delete(key)
+}
+
+// delete removes key's row, keeping it in undeleted until a delete succeeds
+// or a later save replaces the row.
+func (b *autoSpawnBreaker) delete(key autoSpawnKey) {
 	ctx, cancel := b.storeContext()
 	defer cancel()
 	if err := b.store.DeleteAutoSpawnStreak(ctx, domain.AutoSpawnStreak{ProjectID: key.project, AutomationID: key.automation, Harness: key.harness, Model: key.model, Effort: key.effort, Kind: key.kind}); err != nil {
 		b.warn("delete", err)
+		if b.undeleted == nil {
+			b.undeleted = map[autoSpawnKey]bool{}
+		}
+		b.undeleted[key] = true
+		return
 	}
+	delete(b.undeleted, key)
 }
 
 // storeContext keeps the daemon context's values but not its cancellation.
@@ -265,6 +306,7 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.load(now)
+	b.retry(now)
 	if !automatic {
 		attempt := &autoSpawnAttempt{key: key, clears: map[autoSpawnKey]*autoSpawnStreak{}}
 		for other := range b.streaks {
@@ -308,6 +350,7 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 		return false
 	}
 	attempt.settled = true
+	b.retry(now)
 	if !attempt.automatic {
 		// A manual success proves the launch configuration works, so it ends the
 		// pauses of tracker intake and every automation that shares it. Manual
@@ -364,6 +407,7 @@ func (b *autoSpawnBreaker) pauses(project domain.ProjectID, settings string, now
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.load(now)
+	b.retry(now)
 	var out []domain.AutoSpawnPause
 	for key := range b.streaks {
 		if key.project != project {
