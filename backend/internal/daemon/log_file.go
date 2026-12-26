@@ -27,6 +27,7 @@ type rotatingLogFile struct {
 	maxBytes int64
 	file     *os.File
 	size     int64
+	closed   bool
 }
 
 func openRotatingLogFile(path string, maxBytes int64) (*rotatingLogFile, error) {
@@ -55,9 +56,26 @@ func (l *rotatingLogFile) open(truncate bool) error {
 	return nil
 }
 
+// Close releases the log file. It is safe to call more than once. A later
+// Write returns os.ErrClosed and does not open the file again.
+func (l *rotatingLogFile) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
+	if l.file == nil {
+		return nil
+	}
+	err := l.file.Close()
+	l.file = nil
+	return err
+}
+
 func (l *rotatingLogFile) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.closed {
+		return 0, os.ErrClosed
+	}
 	// One record never holds more than the cap: an oversized one keeps its
 	// start and ends with a newline. The whole record still counts as written.
 	record := p
@@ -111,6 +129,19 @@ func (d *deferredLogFile) attach(file io.Writer) {
 	d.mu.Lock()
 	d.file = file
 	d.mu.Unlock()
+}
+
+// Close detaches the file and closes it. Later writes are dropped, so the log
+// keeps going to stderr only. It is safe to call more than once.
+func (d *deferredLogFile) Close() error {
+	d.mu.Lock()
+	file := d.file
+	d.file = nil
+	d.mu.Unlock()
+	if closer, ok := file.(io.Closer); ok {
+		return closer.Close()
+	}
+	return nil
 }
 
 // teeLogWriter writes every record to stderr and the log file. A failing file

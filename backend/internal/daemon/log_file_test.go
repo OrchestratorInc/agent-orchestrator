@@ -23,7 +23,8 @@ func readLog(t *testing.T, path string) string {
 // log must land in its data dir and survive the process.
 func TestNewLoggerPersistsToDataDir(t *testing.T) {
 	dataDir := t.TempDir()
-	log, openFile := newDaemonLogger()
+	log, openFile, closeFile := newDaemonLogger()
+	t.Cleanup(func() { _ = closeFile() })
 	log.Info("waiting for another AO process to release the data dir")
 	openFile(dataDir)
 	log.Error("reconcile: live pass failed, skipping", "sessionID", "mer-1")
@@ -44,6 +45,7 @@ func TestRotatingLogFileBoundsAnOversizedRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = file.Close() })
 	for _, record := range []string{"aaaaaaaaaaaaaaaaaaaa\n", "bbbbbbbbbbbbbbbbbbbb\n"} {
 		if n, err := file.Write([]byte(record)); err != nil || n != len(record) {
 			t.Fatalf("Write = %d, %v; want %d, nil", n, err, len(record))
@@ -80,6 +82,7 @@ func TestRotatingLogFileKeepsOnePreviousFileWithinCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = file.Close() })
 	for _, line := range []string{"aaaaaaaa\n", "bbbbbbbb\n", "cccccccc\n"} {
 		if _, err := file.Write([]byte(line)); err != nil {
 			t.Fatal(err)
@@ -93,6 +96,51 @@ func TestRotatingLogFileKeepsOnePreviousFileWithinCap(t *testing.T) {
 	}
 	if _, err := os.Stat(path + ".2"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("daemon.log.2 exists (err=%v); rotation must keep a single previous file", err)
+	}
+}
+
+func TestRotatingLogFileCloseReleasesTheFileAndRejectsWrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), daemonLogName)
+	file, err := openRotatingLogFile(path, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte("kept\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	if _, err := file.Write([]byte("late\n")); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("Write after Close error = %v, want os.ErrClosed", err)
+	}
+	if got := readLog(t, path); got != "kept\n" {
+		t.Fatalf("daemon.log = %q, want only the record before Close", got)
+	}
+	// The file is free: Windows cannot remove a file that is still open.
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("remove closed log: %v", err)
+	}
+}
+
+func TestDaemonLoggerCloseStopsFileWritesAndKeepsStderr(t *testing.T) {
+	dataDir := t.TempDir()
+	log, openFile, closeFile := newDaemonLogger()
+	openFile(dataDir)
+	log.Info("before close")
+	if err := closeFile(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := closeFile(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	log.Info("after close")
+	got := readLog(t, filepath.Join(dataDir, daemonLogName))
+	if !strings.Contains(got, "before close") || strings.Contains(got, "after close") {
+		t.Fatalf("daemon.log = %q, want only the record before Close", got)
 	}
 }
 
