@@ -62,7 +62,7 @@ export const tabWideActionTitleClassName =
  * the enlarged hit area, kept behind the glyph, and wears the focus ring.
  */
 export const terminalTabActionClassName =
-	"relative isolate grid size-icon-md place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12 data-keyboard-focus:outline-none! data-keyboard-focus:before:outline-2 data-keyboard-focus:before:-outline-offset-2 data-keyboard-focus:before:outline-ring";
+	"relative isolate grid size-icon-md place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12 data-keyboard-focus:outline-none! data-keyboard-focus:focus-visible:before:outline-2 data-keyboard-focus:focus-visible:before:-outline-offset-2 data-keyboard-focus:focus-visible:before:outline-ring";
 
 // Laid over the label's own box, growing outward by its padding so the text
 // stays exactly where the label drew it. The ring takes no layout space.
