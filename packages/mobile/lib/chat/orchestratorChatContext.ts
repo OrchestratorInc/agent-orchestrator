@@ -2,10 +2,12 @@ import { createContext, useContext } from "react";
 import type { BotCharacter } from "../../../shared/orchestrator/bot-look";
 
 export type OrchestratorChat = {
-	/** The Orchestrator V2 experiment is on: the lines V2 writes into a chat draw as its messages. */
+	/** The lines V2 writes into a chat draw as its messages: the Orchestrator V2 experiment is on, or the chat hides wakes. */
 	on: boolean;
-	/** The chat is a V2 orchestrator's: wake turns are hidden and its messages draw as replies. */
+	/** The chat is shown as a V2 orchestrator's. */
 	v2: boolean;
+	/** The orchestrator's machine runs V2, whatever the experiment says: wake turns and [digest] replies are hidden. */
+	hidesWakes?: boolean;
 	/** The person's bubble colour in its chat (the orchestrator's, darkened for white text), when it has one. */
 	tint?: string;
 	/**

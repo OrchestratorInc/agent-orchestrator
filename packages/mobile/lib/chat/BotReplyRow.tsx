@@ -20,14 +20,15 @@ export function BotReplyRow({ reply, createdAt }: { reply: BotReply; createdAt: 
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const open = useOpenChatLink();
-	const { lookOf } = useOrchestratorChat();
+	const { lookOf, hidesWakes, v2 } = useOrchestratorChat();
+	const plain = Boolean(hidesWakes) && !v2;
 	const look = lookOf?.(reply.projectId) ?? "";
 	const openChat = () => open(`ao://sessions/${encodeURIComponent(reply.projectId)}/${encodeURIComponent(reply.sessionId)}`);
 	if (reply.status === "failed") {
 		const action = reply.reason ? "Check chat" : "Open chat";
 		return (
 			<View style={styles.failed} testID="bot-reply-failed">
-				<OrchestratorFace look={look} size={FACE} />
+				{plain ? null : <OrchestratorFace look={look} size={FACE} />}
 				<Text style={styles.failedText}>{failedLine(reply)}</Text>
 				<Pressable accessibilityRole="button" accessibilityLabel={`${action} with ${reply.name}`} hitSlop={space.md} onPress={openChat}>
 					<Text style={styles.action}>{action}</Text>
@@ -38,7 +39,7 @@ export function BotReplyRow({ reply, createdAt }: { reply: BotReply; createdAt: 
 	const working = reply.status === "working";
 	const needsInput = reply.status === "needs_input";
 	return (
-		<OrchestratorBubble testID="bot-reply" look={look} name={reply.name} note={needsInput ? "Needs your answer" : working ? undefined : formatReplyTime(createdAt)} urgent={needsInput} onOpen={openChat}>
+		<OrchestratorBubble testID="bot-reply" plain={plain} look={look} name={reply.name} note={needsInput ? "Needs your answer" : working ? undefined : formatReplyTime(createdAt)} urgent={needsInput} onOpen={openChat}>
 			{working
 				? <ShimmerText text="Working on it…" style={styles.working} color={t.textTertiary} highlight={t.textPrimary} active />
 				: <ChatMarkdown text={reply.text} fitsText />}
