@@ -199,7 +199,10 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 		}
 		if dirty {
 			w.undiscard(discarded, path)
-			return true, errors.Errorf("gitworktree: refusing to remove %q: %w (%s)", path, ports.ErrWorkspaceDirty, reason)
+			return true, &ports.WorkspaceDirtyError{
+				Reason: reason,
+				Err:    errors.Errorf("gitworktree: refusing to remove %q: %w (%s)", path, ports.ErrWorkspaceDirty, reason),
+			}
 		}
 	}
 	if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {

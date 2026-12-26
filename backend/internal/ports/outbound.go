@@ -700,6 +700,30 @@ func (e *WorkspaceNotARepoError) Unwrap() []error {
 	return []error{ErrWorkspaceNotARepo, e.Err}
 }
 
+// WorkspaceDirtyError carries a path-free reason explaining why a workspace
+// was refused as dirty, wrapping ErrWorkspaceDirty.
+type WorkspaceDirtyError struct {
+	Reason string
+	Err    error
+}
+
+func (e *WorkspaceDirtyError) Error() string {
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	if e.Reason != "" {
+		return fmt.Sprintf("%s (%s)", ErrWorkspaceDirty, e.Reason)
+	}
+	return ErrWorkspaceDirty.Error()
+}
+
+func (e *WorkspaceDirtyError) Unwrap() []error {
+	if e.Err != nil {
+		return []error{ErrWorkspaceDirty, e.Err}
+	}
+	return []error{ErrWorkspaceDirty}
+}
+
 // WorkspaceTaskNamer renames a launched task's temporary branch. The checkout
 // never moves, so the returned info differs only in branch names, and on error
 // it still describes the branches Git holds, which may differ per repository.

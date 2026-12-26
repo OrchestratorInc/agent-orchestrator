@@ -7536,11 +7536,14 @@ func (m *Manager) cleanupOne(ctx context.Context, rec domain.SessionRecord, ws p
 // embed internal filesystem paths.
 func cleanupRefusalFor(err error) cleanupRefusal {
 	var step *cleanupStepError
+	var dirty *ports.WorkspaceDirtyError
 	switch {
 	case errors.As(err, &step):
 		return cleanupRefusal{domain.CleanupSkipScriptFailed, step.Error()}
 	case errors.Is(err, ErrCleanupScript):
 		return cleanupRefusal{domain.CleanupSkipScriptFailed, "workspace cleanup script failed"}
+	case errors.As(err, &dirty) && dirty.Reason != "":
+		return cleanupRefusal{domain.CleanupSkipDirty, dirty.Reason}
 	case errors.Is(err, ports.ErrWorkspaceDirty):
 		return refusedDirty
 	case errors.Is(err, ports.ErrWorkspaceDeferred):
