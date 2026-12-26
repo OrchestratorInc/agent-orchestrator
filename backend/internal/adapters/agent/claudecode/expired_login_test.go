@@ -293,6 +293,19 @@ func TestProviderCatalogFingerprintFollowsTheAccountNotItsToken(t *testing.T) {
 			}
 		})
 	}
+	t.Run("config briefly unreadable", func(t *testing.T) {
+		dir := t.TempDir()
+		base := fingerprint(t, dir, dir, "account-1", "org-1", "token-1", current)
+		if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"oauthAcc`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := ProviderCatalogFingerprint(context.Background(), "claude", "", map[string]string{"CLAUDE_CONFIG_DIR": dir}); got != base {
+			t.Fatalf("fingerprint %q -> %q while the config was unreadable, want it kept", base, got)
+		}
+		if got := fingerprint(t, dir, dir, "account-2", "org-1", "token-2", current); got == base {
+			t.Fatal("another account kept the fingerprint once the config was readable")
+		}
+	})
 	t.Run("another credential store", func(t *testing.T) {
 		dir := t.TempDir()
 		base := fingerprint(t, dir, dir, "account-1", "org-1", "token-1", current)

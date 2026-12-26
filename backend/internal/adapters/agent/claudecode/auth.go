@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
@@ -639,9 +640,22 @@ func catalogCredentialFingerprint(resolved claudeProviderContext, workingDir str
 	if err != nil {
 		return credential.Fingerprint()
 	}
-	data, err := os.ReadFile(configPath)
-	if err != nil {
+	account := claudeCatalogAccount(configPath)
+	if account == "" {
 		return credential.Fingerprint()
+	}
+	credential.Secret = account + "\x00" + resolved.opts.Env("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+	return credential.Fingerprint()
+}
+
+var claudeCatalogAccounts sync.Map
+
+// claudeCatalogAccount returns the account configPath names, or the last one it named while Claude Code leaves the file unreadable.
+func claudeCatalogAccount(configPath string) string {
+	data, err := os.ReadFile(configPath)
+	if os.IsNotExist(err) {
+		claudeCatalogAccounts.Delete(configPath)
+		return ""
 	}
 	var config struct {
 		OAuthAccount struct {
@@ -649,14 +663,17 @@ func catalogCredentialFingerprint(resolved claudeProviderContext, workingDir str
 			OrganizationUUID string `json:"organizationUuid"`
 		} `json:"oauthAccount"`
 	}
-	if json.Unmarshal(data, &config) != nil || strings.TrimSpace(config.OAuthAccount.AccountUUID) == "" {
-		return credential.Fingerprint()
+	if err != nil || json.Unmarshal(data, &config) != nil {
+		last, _ := claudeCatalogAccounts.Load(configPath)
+		account, _ := last.(string)
+		return account
 	}
-	credential.Secret = strings.Join([]string{
-		config.OAuthAccount.AccountUUID, config.OAuthAccount.OrganizationUUID,
-		resolved.opts.Env("CLAUDE_SECURESTORAGE_CONFIG_DIR"),
-	}, "\x00")
-	return credential.Fingerprint()
+	account := ""
+	if strings.TrimSpace(config.OAuthAccount.AccountUUID) != "" {
+		account = config.OAuthAccount.AccountUUID + "\x00" + config.OAuthAccount.OrganizationUUID
+	}
+	claudeCatalogAccounts.Store(configPath, account)
+	return account
 }
 
 // ProviderModels returns the Claude model IDs the configured provider actually
