@@ -1125,6 +1125,7 @@ func (s *Service) restoreClosedSourceController(
 	replacement.telemetry = source.telemetry
 	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
 	replacement.onTurnFinished = source.onTurnFinished
+	replacement.userFirst, replacement.userHold = source.userFirst, source.userHold
 	replacement.onChatDelta = func(delta domain.ChatDeltaEvent) { s.notifyChatDelta(replacement, delta) }
 	replacement.onUrgentWrite = s.notifyUrgentWrite
 	if err := s.store.ActivateConversationBranch(recoveryCtx, id, conversation.ID, branch.ID,

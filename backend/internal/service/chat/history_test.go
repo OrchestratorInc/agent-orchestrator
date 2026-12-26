@@ -39,6 +39,10 @@ type historyRecorder struct {
 	echoRenameTo string
 }
 
+func (h *historyRecorder) Steer(_ context.Context, providerTurnID string, _ ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	return ports.ChatTurnRef{ProviderTurnID: providerTurnID}, nil
+}
+
 func newHistoryRecorder() *historyRecorder {
 	return &historyRecorder{fakeConversation: newFakeConversation(), forkedTo: "thread-forked"}
 }
@@ -742,6 +746,7 @@ func newEditHarnessWithOptions(
 
 	clock := time.Date(2026, 8, 9, 15, 0, 0, 0, time.UTC)
 	activity := &recordingActivity{}
+	h := &harness{}
 	var idMu sync.Mutex
 	nextID := 0
 	reader := chatsvc.SnapshotReaderFunc(func(ctx context.Context, conversationID string) (chatsvc.ConversationRows, error) {
@@ -769,7 +774,8 @@ func newEditHarnessWithOptions(
 			nextID++
 			return fmt.Sprintf("edit-id-%d", nextID)
 		},
-		Now: func() time.Time { return clock },
+		Now:            func() time.Time { return clock },
+		V2Orchestrator: func(context.Context, domain.SessionRecord) bool { return h.v2.Load() },
 	})
 	workspace := t.TempDir()
 	ctrl, err := svc.Start(context.Background(), chatsvc.StartConfig{
@@ -792,10 +798,8 @@ func newEditHarnessWithOptions(
 		t.Fatalf("UpdateSession provider controller: %v", err)
 	}
 	t.Cleanup(func() { _ = svc.Stop(context.Background(), testSession) })
-	return &harness{
-		svc: svc, st: st, conv: source.fakeConversation, ctrl: ctrl,
-		activity: activity, clock: clock,
-	}, source, state
+	h.svc, h.st, h.conv, h.ctrl, h.activity, h.clock = svc, st, source.fakeConversation, ctrl, activity, clock
+	return h, source, state
 }
 
 func TestEditAndBranchActivationRotateControllerCredentialsAfterStoppingSource(t *testing.T) {
