@@ -143,7 +143,7 @@ export type ComposerEditorHandle = {
 	/** Inserts a file reference chip at the caret (or the end) that sends `wire`. */
 	insertReference(path: string, display: string, wire: string): void;
 	/** Inserts a session or pull request chip at the caret (or the end), as the `@` menu would. */
-	insertChip(reference: ComposerReference): void;
+	insertChip(reference: ComposerReference | ComposerMention): void;
 	/** Types text at the caret (or the end), as if the person had: `@` opens the mention menu. */
 	insertText(text: string): void;
 	/**
@@ -522,7 +522,7 @@ function $insertComposerReference(path: string, display: string, wire: string): 
 	selection.insertNodes([new ComposerTokenNode("file", path, display, wire), $createTextNode(" ")]);
 }
 
-function $insertComposerChip(reference: ComposerReference): void {
+function $insertComposerChip(reference: ComposerReference | ComposerMention): void {
 	let selection = $getSelection();
 	if (!$isRangeSelection(selection)) {
 		$getRoot().selectEnd();

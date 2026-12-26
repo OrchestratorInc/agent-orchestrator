@@ -4206,6 +4206,9 @@ type ConversationBotMentionRequest struct {
 	ProjectID domain.ProjectID `json:"projectId"`
 	// Name is what the composer showed, used to say which orchestrator was removed.
 	Name string `json:"name,omitempty"`
+	// Host is the name of the user's other machine the orchestrator runs on.
+	// The desktop delivers to it; the daemon only tells this chat's orchestrator.
+	Host string `json:"host,omitempty" maxLength:"200"`
 }
 
 // ResolveFileReferenceResponse describes the current availability of captured source.

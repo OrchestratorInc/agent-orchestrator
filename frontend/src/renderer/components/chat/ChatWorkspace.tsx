@@ -3056,7 +3056,8 @@ function ChatWorkspaceContent({
 		};
 	}, [pendingReaction, stableReactions, removedReactions, removedReactionKey]);
 	const translateBotError = useChatDraftTranslation();
-	const botActionsEnabled = Boolean(bot && onSend && excerptsEnabled && draftPersistenceAvailable &&
+	const v1BotEra = Boolean(useContext(BotEraLook));
+	const botActionsEnabled = Boolean(bot && !v1BotEra && onSend && excerptsEnabled && draftPersistenceAvailable &&
 		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && !sendBlockedReason);
 	const actOnBotMessage = useStableCallback(async ({ message, text, start }: BotMessageTarget, emoji?: string) => {
 		if (!botActionsEnabled || !onSend || message.streaming || !text.trim()) return;

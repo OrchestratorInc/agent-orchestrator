@@ -31570,6 +31570,9 @@ components:
       type: object
     ConversationBotMentionRequest:
       properties:
+        host:
+          maxLength: 200
+          type: string
         name:
           type: string
         projectId:

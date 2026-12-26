@@ -12,7 +12,7 @@ export function CliShadowSettingsRow() {
 	if (status?.kind !== "shadowed" || status.relation === "same") return null;
 	return (
 		<div className="flex w-full flex-col">
-			<SettingsRow label={title} description={t("cliShadow.scope")}>
+			<SettingsRow label={title} description={t("cliShadow.scope")} activatesControl={false}>
 				<CliShadowActions status={status} />
 			</SettingsRow>
 			<CliShadowDetails status={status} className="px-(--settings-row-inset) pb-2 text-muted-foreground" />
