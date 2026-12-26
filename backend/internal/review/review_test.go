@@ -1834,7 +1834,7 @@ func TestUsageLimitedReviewMovesAccountAndRetriesOnce(t *testing.T) {
 	hitLimit()
 	handoff("retry hit the limit too", 2)
 
-	restore := func(refusal error) (string, error) {
+	restore := func(refusal error) (string, bool, error) {
 		t.Helper()
 		launcher.alive, launcher.spawned, launcher.restored = false, false, false
 		accounts.refused, accounts.refusal = "personal", refusal
@@ -1842,16 +1842,16 @@ func TestUsageLimitedReviewMovesAccountAndRetriesOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, restoreErr := eng.restoreRecoverableChatReviewer(ctx, row)
+		result, restoreErr := eng.restoreRecoverableChatReviewer(ctx, row)
 		if row, _, err = st.GetReviewBySessionAndHarness(ctx, worker.ID, domain.ReviewerCodex); err != nil {
 			t.Fatal(err)
 		}
-		return row.AccountID, restoreErr
+		return row.AccountID, result.Restored, restoreErr
 	}
-	if account, err := restore(errors.New("busy")); err == nil || account != "personal" {
+	if account, restored, err := restore(errors.New("busy")); err == nil || restored || account != "personal" {
 		t.Fatalf("restore with its account unreadable = %q, %v, want it to stay and fail", account, err)
 	}
-	if account, err := restore(ports.ErrAgentAccountChanged); err != nil || account != "work" {
+	if account, restored, err := restore(ports.ErrAgentAccountChanged); err != nil || !restored || account != "work" {
 		t.Fatalf("restore with its account being removed = %q, %v, want the session's", account, err)
 	}
 }
