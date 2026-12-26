@@ -85,8 +85,7 @@ function commandRow(command: ChatSkill, provider: string | undefined): Suggestio
 
 export function slashMenu(source: SlashMenuSource, level: MenuLevel, query: string, labels: SlashMenuLabels): Suggestion[] {
 	if (query.trim() !== "") {
-		// The agent's commands and skills first, ranked as before, then Orchestrator's
-		// features: `/rev` still means the agent's own review skill.
+		const needle = query.trim().toLowerCase();
 		const featureSkills: ChatSkill[] = source.features.map((feature) => ({
 			name: feature.id,
 			displayName: feature.label,
@@ -104,9 +103,16 @@ export function slashMenu(source: SlashMenuSource, level: MenuLevel, query: stri
 			if (command && commandNames.has(match.value)) return commandRow(command, source.provider);
 			return { ...match, badge: undefined, icon: { kind: "skill" as const } };
 		});
-		// The cap keeps room for every matching feature, after the skills it keeps.
 		const shown = features.slice(0, MAX_SUGGESTIONS);
-		return [...rest.slice(0, MAX_SUGGESTIONS - shown.length), ...shown];
+		const rows = [...rest.slice(0, MAX_SUGGESTIONS - shown.length), ...shown];
+		const priority = (row: Suggestion) => {
+			const id = row.feature?.id.toLowerCase();
+			if (id === needle) return 0;
+			if (row.value.toLowerCase() === needle) return 1;
+			if (id?.startsWith(needle)) return 2;
+			return 3;
+		};
+		return rows.sort((a, b) => priority(a) - priority(b));
 	}
 
 	const [group, plugin] = level;
@@ -194,6 +200,8 @@ export type MentionTreeSource = {
 	artifacts: readonly ComposerArtifactCandidate[];
 	/** People and teams, in a Cloud session; empty elsewhere. */
 	people: readonly Suggestion[];
+	/** The other orchestrators an orchestrator chat can mention, listed at the top level. */
+	bots?: readonly Suggestion[];
 };
 
 /**
@@ -227,6 +235,7 @@ export function mentionTree(source: MentionTreeSource, level: MenuLevel, labels:
 	const rows: Suggestion[] = [];
 	const top = (id: string, label: string, groupIcon: Extract<SuggestionIcon, { kind: "group" }>["group"], detail?: string) =>
 		rows.push({ value: openValue([id]), label, detail, opens: [id], icon: { kind: "group", group: groupIcon } });
+	rows.push(...(source.bots ?? []));
 	if (source.people.length > 0) top(PEOPLE_GROUP, labels.people, "people");
 	if (source.filePaths.length > 0) top(FILES_GROUP, labels.files, "files", labels.filesDetail);
 	if (source.sessions.length > 0) top(SESSIONS_GROUP, labels.sessions, "sessions", labels.sessionCount(source.sessions.length));

@@ -31,17 +31,17 @@ export function LazyChunkErrorPanel({ reset }: { reset?: () => void }) {
 }
 
 class LazyChunkErrorBoundary extends React.Component<Props, State> {
-	state: State = { hasError: false };
+	override state: State = { hasError: false };
 
 	static getDerivedStateFromError(): State {
 		return { hasError: true };
 	}
 
-	componentDidCatch(error: Error) {
+	override componentDidCatch(error: Error) {
 		void captureRendererException(error, { source: "react-error-boundary", operation: "lazy_chunk" });
 	}
 
-	render() {
+	override render() {
 		if (!this.state.hasError) return this.props.children;
 		return <LazyChunkErrorPanel />;
 	}

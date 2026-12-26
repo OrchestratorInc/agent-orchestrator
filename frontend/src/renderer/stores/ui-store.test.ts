@@ -671,23 +671,19 @@ describe("open orchestrator on project click", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
 		vi.resetModules();
-		useUiStore.setState({ openOrchestratorOnProjectClick: false, projectClickOrchestratorNoticeSeen: false });
+		useUiStore.setState({ openOrchestratorOnProjectClick: false });
 	});
 
 	it("is on by default and persists changes across restarts", async () => {
 		let store = await bootStore();
 		expect(store.getState().openOrchestratorOnProjectClick).toBe(true);
-		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(false);
 
 		store.getState().setOpenOrchestratorOnProjectClick(false);
-		store.getState().markProjectClickOrchestratorNoticeSeen();
 		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
-		expect(window.localStorage.getItem("ao.projectClickOrchestratorNoticeSeen")).toBe("true");
 
 		vi.resetModules();
 		store = await bootStore();
 		expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
-		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
 	});
 
 	it("still updates in-memory state when localStorage.setItem throws", async () => {
@@ -697,28 +693,24 @@ describe("open orchestrator on project click", () => {
 		});
 		try {
 			expect(() => store.getState().setOpenOrchestratorOnProjectClick(false)).not.toThrow();
-			expect(() => store.getState().markProjectClickOrchestratorNoticeSeen()).not.toThrow();
+			expect(() => store.getState().markArchiveOnMergeNoticeSeen()).not.toThrow();
 			expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
-			expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
+			expect(store.getState().archiveOnMergeNoticeSeen).toBe(true);
 		} finally {
 			setItemSpy.mockRestore();
 		}
 	});
-});
 
-describe("left sidebar v2 switch", () => {
-	it("still switches when localStorage.setItem throws", () => {
-		useUiStore.setState({ leftSidebarV2: false });
-		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-			throw new DOMException("QuotaExceededError");
-		});
-		try {
-			expect(() => useUiStore.getState().setLeftSidebarV2(true)).not.toThrow();
-			expect(useUiStore.getState().leftSidebarV2).toBe(true);
-		} finally {
-			setItemSpy.mockRestore();
-			useUiStore.setState({ leftSidebarV2: false });
-		}
+	it("persists archive-on-merge notice acknowledgement across restarts", async () => {
+		let store = await bootStore();
+		expect(store.getState().archiveOnMergeNoticeSeen).toBe(false);
+
+		store.getState().markArchiveOnMergeNoticeSeen();
+		expect(window.localStorage.getItem("ao.archiveOnMergeNoticeSeen")).toBe("true");
+
+		vi.resetModules();
+		store = await bootStore();
+		expect(store.getState().archiveOnMergeNoticeSeen).toBe(true);
 	});
 });
 
@@ -902,35 +894,6 @@ describe("palette search requests", () => {
 		expect(useUiStore.getState().chatMessageFocusRequest).not.toBeNull();
 		useUiStore.getState().clearChatMessageFocusRequest(request!.nonce);
 		expect(useUiStore.getState().chatMessageFocusRequest).toBeNull();
-	});
-});
-
-describe("Modular sidebar default", () => {
-	beforeEach(() => {
-		window.localStorage.clear();
-		vi.resetModules();
-	});
-
-	it("is on in Developer mode for someone who never touched the switch", async () => {
-		window.localStorage.setItem("ao.developerMode", "true");
-		const { modularSidebarEnabled } = await import("../lib/modular-sidebar");
-
-		expect(modularSidebarEnabled((await bootStore()).getState())).toBe(true);
-	});
-
-	it("stays off outside Developer mode", async () => {
-		window.localStorage.setItem("ao.developerMode", "false");
-		const { modularSidebarEnabled } = await import("../lib/modular-sidebar");
-
-		expect(modularSidebarEnabled((await bootStore()).getState())).toBe(false);
-	});
-
-	it("stays off for someone who explicitly switched it off", async () => {
-		window.localStorage.setItem("ao.developerMode", "true");
-		window.localStorage.setItem("ao.modularSidebar", "false");
-		const { modularSidebarEnabled } = await import("../lib/modular-sidebar");
-
-		expect(modularSidebarEnabled((await bootStore()).getState())).toBe(false);
 	});
 });
 

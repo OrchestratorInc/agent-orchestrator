@@ -35,7 +35,8 @@ func newAccountServer(t *testing.T, final string) (*httptest.Server, *accountSer
 		`{"id":"device-claude","provider":"claude","device":true,"email":"me@example.com","plan":"max","default":true,"signedIn":true,"loggedIn":true},` +
 		`{"id":"work","provider":"claude","device":false,"email":"work@example.com","plan":"team","default":false,"signedIn":true,"loggedIn":true,"orgId":"org-team-1","orgName":"Team"},` +
 		`{"id":"device-codex","provider":"codex","device":true,"default":true,"signedIn":false,"loggedIn":false},` +
-		`{"id":"device-agy","provider":"agy","device":true,"default":false,"signedIn":true,"loggedIn":true}]}`
+		`{"id":"device-agy","provider":"agy","device":true,"default":false,"signedIn":true,"loggedIn":true},` +
+		`{"id":"device-opencode","provider":"opencode","device":true,"plan":"OpenCode Go","default":true,"signedIn":true,"loggedIn":true}]}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/internal/telemetry/cli-invoked" {
 			w.WriteHeader(http.StatusNoContent)
@@ -54,7 +55,7 @@ func newAccountServer(t *testing.T, final string) (*httptest.Server, *accountSer
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"error":"not_found","code":"SESSION_NOT_FOUND","message":"Unknown session"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/agents/accounts/sessions/demo-1":
-			_, _ = io.WriteString(w, `{"claude":"work","codex":"device-codex"}`)
+			_, _ = io.WriteString(w, `{"claude":"work","codex":"device-codex","opencode":"device-opencode"}`)
 		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/agents/accounts/sessions/demo-1":
 			var req switchSessionAccountRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -108,15 +109,29 @@ func TestAccountListFiltersByAgent(t *testing.T) {
 			t.Fatalf("output missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "device-codex") || strings.Contains(out, "device-agy") {
+	if strings.Contains(out, "device-codex") || strings.Contains(out, "device-agy") || strings.Contains(out, "device-opencode") {
 		t.Fatalf("non-claude account listed under --agent claude-code:\n%s", out)
 	}
 	agyOut, _, err := runAccountCLI(t, "completed", "account", "ls", "--agent", "agy")
 	if err != nil {
 		t.Fatalf("account ls --agent agy: %v", err)
 	}
-	if !strings.Contains(agyOut, "device-agy") || strings.Contains(agyOut, "device-claude") || strings.Contains(agyOut, "device-codex") {
+	if !strings.Contains(agyOut, "device-agy") || strings.Contains(agyOut, "device-claude") || strings.Contains(agyOut, "device-codex") || strings.Contains(agyOut, "device-opencode") {
 		t.Fatalf("unexpected --agent agy output:\n%s", agyOut)
+	}
+	for _, agent := range []string{"opencode", "opencode-v2"} {
+		opencodeOut, _, err := runAccountCLI(t, "completed", "account", "ls", "--agent", agent)
+		if err != nil {
+			t.Fatalf("account ls --agent %s: %v", agent, err)
+		}
+		if !strings.Contains(opencodeOut, "device-opencode") || !strings.Contains(opencodeOut, "OpenCode Go") {
+			t.Fatalf("--agent %s output missing the OpenCode account:\n%s", agent, opencodeOut)
+		}
+		for _, other := range []string{"device-claude", "device-codex", "device-agy"} {
+			if strings.Contains(opencodeOut, other) {
+				t.Fatalf("--agent %s listed %s:\n%s", agent, other, opencodeOut)
+			}
+		}
 	}
 }
 
@@ -172,6 +187,25 @@ func TestAccountListRejectsUnknownAgent(t *testing.T) {
 	}
 }
 
+func TestAccountListAcceptsOpenCodeAgent(t *testing.T) {
+	out, _, err := runAccountCLI(t, "completed", "account", "ls", "--agent", "opencode")
+	if err != nil {
+		t.Fatalf("account ls --agent opencode: %v", err)
+	}
+	if !strings.Contains(out, "device-opencode") {
+		t.Fatalf("account ls --agent opencode did not list the OpenCode account:\n%s", out)
+	}
+	if _, err := accountProvider("opencode-v2"); err != nil {
+		t.Fatalf("accountProvider(opencode-v2) = %v, want the shared opencode provider", err)
+	}
+	if got, err := accountProvider("opencode"); err != nil || got != "opencode" {
+		t.Fatalf("accountProvider(opencode) = %q, %v, want opencode", got, err)
+	}
+	if _, err := accountProvider("aider"); err == nil || !strings.Contains(err.Error(), "claude-code, codex, agy, or opencode") {
+		t.Fatalf("accountProvider(aider) err = %v, want the accepted agents listed", err)
+	}
+}
+
 func TestAccountDefault(t *testing.T) {
 	out, state, err := runAccountCLI(t, "completed", "account", "default", "work")
 	if err != nil {
@@ -191,7 +225,7 @@ func TestAccountShowDefaultsToThisSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account show: %v", err)
 	}
-	if out != "claude-code: work\ncodex: device-codex\nagy: -\n" {
+	if out != "claude-code: work\ncodex: device-codex\nagy: -\nopencode: device-opencode\n" {
 		t.Fatalf("unexpected output:\n%q", out)
 	}
 }

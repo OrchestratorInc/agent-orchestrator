@@ -22,13 +22,14 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
 	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
-	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type doctorLevel string
@@ -121,6 +122,7 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 	// is the built-in shell; the full name resolves on every platform.
 	"memcode":      {BinaryName: "memcode", VersionArg: "--version"},
 	"mastra-code":  {BinaryName: "mastracode"},
+	"freebuff":     {BinaryName: "freebuff", VersionArg: "--version"},
 	"command-code": {BinaryName: "command-code", VersionArg: "--version"},
 	"hermes":       {BinaryName: "hermes", VersionArg: "--version"},
 	"stakpak":      {BinaryName: "stakpak", VersionArg: "--version"},
@@ -130,6 +132,7 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 	// CLI also installs `interpreter`, so the version line must identify it.
 	"open-interpreter": {BinaryName: "interpreter", VersionArg: "--version", ExpectedVersionPrefix: "interpreter 0.0.56"},
 	"tau":              {BinaryName: "tau", VersionArg: "--version", VersionCheck: tau.CheckVersion},
+	"perplexity":       {BinaryName: "perplexity", VersionArg: "--version", ExpectedVersionPrefix: "perplexity "},
 }
 
 func newDoctorCommand(ctx *commandContext) *cobra.Command {
@@ -165,7 +168,7 @@ func newDoctorCommand(ctx *commandContext) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output health checks as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "List every agent harness, including the ones that are not installed")
 	return cmd
 }
@@ -295,11 +298,16 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 		checks = append(checks, doctorCheck{Level: level, Section: doctorSectionCore, Name: "daemon", Message: msg})
 	}
 
-	checks = append(checks,
-		c.checkGit(ctx),
-		c.checkTerminalRuntime(ctx),
-		c.checkAOBinary(daemonExe),
-	)
+	checks = append(checks, c.checkGit(ctx))
+	if runtime.GOOS == "windows" {
+		checks = append(checks, doctorCheck{
+			Level:   doctorPass,
+			Section: doctorSectionTools,
+			Name:    "conpty",
+			Message: "ConPTY (built-in): no external terminal multiplexer required on Windows",
+		})
+	}
+	checks = append(checks, c.checkAOBinary(daemonExe))
 	if check, ok := c.checkAOLoginShell(ctx, daemonExe, cfg.DataDir); ok {
 		checks = append(checks, check)
 	}
@@ -342,6 +350,10 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 		})
 		check.pathOnly = check.notInstalled && !inventoryRead
 		checks = append(checks, check)
+	}
+	if cfg.ManagedHarnessInstalls {
+		binaryutil.SetManagedBinDir(filepath.Join(cfg.DataDir, "harnesses", "bin"))
+		defer binaryutil.SetManagedBinDir("")
 	}
 	checks = append(checks, c.checkCodexLaunchFlags(ctx), c.checkGitHubToken(ctx))
 	checks = append(checks, c.checkGitLabTokens(ctx, cfg.GitLab)...)
@@ -585,38 +597,6 @@ func (c *commandContext) checkGit(ctx context.Context) doctorCheck {
 	return doctorCheck{Level: doctorPass, Section: doctorSectionTools, Name: "git", Message: fmt.Sprintf("%s (version %s; supports worktrees)", path, version)}
 }
 
-// checkTerminalRuntime checks the runtime multiplexer used on this platform:
-// tmux on Darwin/Linux, ConPTY (built-in) on Windows.
-func (c *commandContext) checkTerminalRuntime(ctx context.Context) doctorCheck {
-	if runtime.GOOS == "windows" {
-		return doctorCheck{
-			Level:   doctorPass,
-			Section: doctorSectionTools,
-			Name:    "conpty",
-			Message: "ConPTY (built-in): no external terminal multiplexer required on Windows",
-		}
-	}
-	return c.checkTmux(ctx)
-}
-
-func (c *commandContext) checkTmux(ctx context.Context) doctorCheck {
-	resolution, err := tmuxbin.ResolveWith(os.Getenv("AO_TMUX_BINARY"), c.deps.Executable, c.deps.LookPath)
-	if err != nil || resolution.Path == "" {
-		return doctorCheck{Level: doctorWarn, Section: doctorSectionTools, Name: "tmux", Message: "no configured, bundled, or system tmux found for this ao process; required on macOS/Linux to start sessions"}
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	out, err := c.deps.CommandOutput(reqCtx, resolution.Path, "-V")
-	if err != nil {
-		return doctorCheck{Level: doctorFail, Section: doctorSectionTools, Name: "tmux", Message: fmt.Sprintf("%s (%s for this ao process): %v", resolution.Path, resolution.Source, err)}
-	}
-	version := firstOutputLine(out)
-	if version == "" {
-		version = "version unknown"
-	}
-	return doctorCheck{Level: doctorPass, Section: doctorSectionTools, Name: "tmux", Message: fmt.Sprintf("%s (%s for this ao process; %s)", resolution.Path, resolution.Source, version)}
-}
-
 // checkHooksLog surfaces recent agent hook delivery failures. `ao hooks`
 // callbacks deliberately swallow errors (a hook must never break the user's
 // agent), so $AO_DATA_DIR/hooks.log is the only place a dead activity feed
@@ -714,11 +694,32 @@ func (c *commandContext) checkHarness(ctx context.Context, harness harnessProbe)
 // can silently break activity tracking; this canary turns that breakage into
 // a doctor warning. The probes come from the codex adapter itself so they
 // cannot drift from the real spawn argv.
+//
+// The binary must be resolved exactly the way a spawn resolves it. A bare PATH
+// lookup is not equivalent on Windows: `codex` on PATH is the npm shim
+// (codex.cmd), and Windows runs a .cmd through cmd.exe, which
+// re-parses the command line and corrupts Orchestrator's `-c hooks.*=` value. Codex then
+// exits 255 with `failed to load bootstrap configuration` and the canary
+// reports a config regression that does not exist when the real launch uses the
+// npm package's own codex.exe and passes argv directly (#6443). If only the shim
+// is found, real launches are affected too; report that cause without probing it.
 func (c *commandContext) checkCodexLaunchFlags(ctx context.Context) doctorCheck {
 	const name = "codex-launch-flags"
-	path, err := c.deps.LookPath("codex")
-	if err != nil || path == "" {
-		return doctorCheck{Level: doctorPass, Section: doctorSectionAgents, Name: name, Message: "skipped: codex not found in PATH"}
+	path, err := c.deps.ResolveAgentBinary(ctx, "codex")
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return doctorCheck{Level: doctorPass, Section: doctorSectionAgents, Name: name, Message: "skipped: codex binary resolution canceled"}
+		}
+		if errors.Is(err, ports.ErrAgentBinaryNotFound) {
+			return doctorCheck{Level: doctorPass, Section: doctorSectionAgents, Name: name, Message: "skipped: codex binary not found"}
+		}
+		return doctorCheck{Level: doctorWarn, Section: doctorSectionAgents, Name: name, Message: fmt.Sprintf("skipped codex launch-flag probe: could not resolve codex binary: %v", err)}
+	}
+	if ext := strings.ToLower(filepath.Ext(path)); runtime.GOOS == "windows" && (ext == ".cmd" || ext == ".bat") {
+		return doctorCheck{
+			Level: doctorWarn, Section: doctorSectionAgents, Name: name,
+			Message: fmt.Sprintf("codex resolves to the shim %s. Windows runs it through cmd.exe, which can corrupt Orchestrator's -c hook flags, so Codex sessions may fail to start. Make a native codex.exe available to Orchestrator.", path),
+		}
 	}
 	for _, probe := range codex.DoctorLaunchProbes() {
 		reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)

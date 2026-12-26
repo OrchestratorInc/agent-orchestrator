@@ -14,6 +14,8 @@ export function UnsentMessageStrip(props:
 		discarded?: false;
 		text: string;
 		attachmentCount: number;
+		/** What it holds when nothing was typed (its notes, say); its attachments are counted apart. */
+		emptyText?: string;
 		/** The retry is in flight. */
 		sending: boolean;
 		retryDisabled: boolean;
@@ -37,8 +39,9 @@ export function UnsentMessageStrip(props:
 		);
 	}
 
-	const { text, attachmentCount, sending, retryDisabled, onRetry, onDiscard } = props;
-	const preview = text.replace(/\s+/g, " ").trim() || t("chat.unsent.attachmentsOnly");
+	const { text, attachmentCount, emptyText, sending, retryDisabled, onRetry, onDiscard } = props;
+	const hasText = Boolean(text.trim());
+	const preview = text.replace(/\s+/g, " ").trim() || emptyText || t("chat.unsent.attachmentsOnly");
 	return (
 		<div className="overflow-hidden rounded-[var(--radius-chat-composer)] border border-border bg-surface" data-testid="unsent-message-strip">
 			<div className="flex h-10 w-full min-w-0 items-center gap-2.5 overflow-hidden pl-3 pr-1.5">
@@ -85,13 +88,18 @@ export function UnsentMessageStrip(props:
 			</div>
 			{expanded && !sending ? (
 				<div className="border-t border-border">
-					<pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-xs leading-relaxed text-muted-foreground">{text}</pre>
+					{/* A message with nothing typed (notes alone) says what it holds instead. */}
+					{hasText
+						? <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-xs leading-relaxed text-muted-foreground">{text}</pre>
+						: <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">{preview}</p>}
 					<div className="flex items-center justify-between px-3 pb-2 text-xs text-muted-foreground">
 						<span>{attachmentCount > 0 ? t("chat.unsent.attachments", { count: attachmentCount }) : null}</span>
-						<Button type="button" variant="quiet" size="sm" onClick={() => void navigator.clipboard?.writeText(text)} className="gap-1.5">
-							<Copy aria-hidden="true" className="size-icon-sm shrink-0" />
-							{t("chat.unsent.copy")}
-						</Button>
+						{hasText ? (
+							<Button type="button" variant="quiet" size="sm" onClick={() => void navigator.clipboard?.writeText(text)} className="gap-1.5">
+								<Copy aria-hidden="true" className="size-icon-sm shrink-0" />
+								{t("chat.unsent.copy")}
+							</Button>
+						) : null}
 					</div>
 				</div>
 			) : null}

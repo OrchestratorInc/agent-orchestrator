@@ -6,10 +6,10 @@
  * the person turned tips off) is the ledger's (ledger.ts).
  */
 
-import type { CloudCpBillingSummary, CloudCpPlanLimits, CloudCpPlanOffer } from "../cloud-cp/types";
+import type { CloudCpBillingSummary, CloudCpPlanOffer } from "../cloud-cp/types";
+import { runningSlots, usageLimitReached, windowApplies } from "../plan-usage";
 import type { NudgesConfig } from "./config";
 
-const DAY_MS = 24 * 60 * 60_000;
 
 export type NearLimitLevel = "warn" | "urgent" | "full";
 export type NearLimitScope = "window" | "week";
@@ -45,25 +45,18 @@ export interface UpgradeNudge {
 	key: string;
 }
 
-export interface ReengageNudge {
-	kind: "reengage";
-	plan: string;
-	/** Whole days since the org's last cloud session; absent when it never ran one. */
-	idleDays?: number;
-	/** The plan's cloud hours a week; absent when unknown. */
-	weeklyHours?: number;
-	/** When the subscription renews; absent when unknown. */
-	renewsAt?: string;
-	key: string;
-}
-
 export interface TryCloudNudge {
 	kind: "try_cloud";
 	key: "try_cloud";
 }
 
-export type Nudge = NearLimitNudge | UpgradeNudge | ReengageNudge | TryCloudNudge;
-export type NudgeKind = Nudge["kind"];
+/** The one-time coachmark on a chat's agent selector (lib/agent-switch-coachmark.ts). */
+export interface AgentSwitchNudge {
+	kind: "agent_switch";
+	key: "agent_switch";
+}
+
+export type Nudge = NearLimitNudge | UpgradeNudge | TryCloudNudge | AgentSwitchNudge;
 
 /** The plan the org pays for, or "free" (also while on the free first hour). */
 export function currentPlan(summary: CloudCpBillingSummary): string {
@@ -84,11 +77,6 @@ export function paysSelfServe(summary: CloudCpBillingSummary | undefined): summa
 /** The subscription is in trouble or ending: Settings already says what to do, so nothing promotes. */
 function settling(summary: CloudCpBillingSummary): boolean {
 	return summary.subscriptionStatus === "past_due" || summary.subscriptionStatus === "unpaid" || Boolean(summary.cancelAt);
-}
-
-function runningSlots(limits: CloudCpPlanLimits | undefined): number {
-	if (!limits) return 0;
-	return limits.maxRunningSandboxes && limits.maxRunningSandboxes > 0 ? limits.maxRunningSandboxes : limits.maxActiveSandboxes;
 }
 
 function future(iso: string | undefined, now: number): boolean {
@@ -119,7 +107,7 @@ export function nearLimitNudge(summary: CloudCpBillingSummary | undefined, confi
 	const windowHours = usage.windowHours || summary.limits?.windowHours || 0;
 	const onCredits = runsOnCredits(summary);
 	const candidates = [
-		{ scope: "window" as const, used: usage.windowUsedMinutes, limit: usage.windowLimitMinutes, resetsAt: usage.windowResetsAt },
+		...(windowApplies(usage) ? [{ scope: "window" as const, used: usage.windowUsedMinutes, limit: usage.windowLimitMinutes, resetsAt: usage.windowResetsAt }] : []),
 		{ scope: "week" as const, used: usage.weeklyUsedMinutes, limit: usage.weeklyLimitMinutes, resetsAt: usage.weeklyResetsAt },
 	].flatMap((window) => {
 		if (!(window.limit > 0) || !Number.isFinite(window.used) || !future(window.resetsAt, now)) return [];
@@ -152,6 +140,41 @@ export function nearLimitNudge(summary: CloudCpBillingSummary | undefined, confi
 }
 
 /**
+ * The limit-reached nudge for a Cloud session the control plane paused for
+ * the plan's usage window or week (lib/cloud-plan-pause): the same nudge as a
+ * full window, from what the session says rather than the usage read, so it
+ * shows for every paused session whether or not near-limit warnings are on.
+ */
+export function planPausedNudge(
+	pause: { scope: NearLimitScope; resetsAt?: string },
+	summary: CloudCpBillingSummary | undefined,
+): NearLimitNudge {
+	return {
+		kind: "near_limit",
+		level: "full",
+		scope: pause.scope,
+		percent: 100,
+		leftMinutes: 0,
+		windowHours: summary?.usage?.windowHours || summary?.limits?.windowHours || 0,
+		...(pause.resetsAt ? { resetsAt: pause.resetsAt } : {}),
+		plan: summary ? currentPlan(summary) : "other",
+		key: `${pause.scope}:paused:${resetKey(pause.resetsAt)}`,
+	};
+}
+
+/**
+ * The pause as the plan's limits read: a plan whose usage window is no limit
+ * of its own (windowApplies) is only ever stopped by its week, also when the
+ * control plane names the window because both ran out together. Once the week
+ * has room again, the pause keeps its own reset time.
+ */
+export function shownPlanPause<P extends { scope: NearLimitScope; resetsAt?: string }>(pause: P, summary: CloudCpBillingSummary | undefined): P {
+	const usage = summary?.usage;
+	if (pause.scope !== "window" || !usage || windowApplies(usage)) return pause;
+	return { ...pause, scope: "week", resetsAt: (usageLimitReached(usage) ? usage.weeklyResetsAt : undefined) ?? pause.resetsAt };
+}
+
+/**
  * A window's reset time as its warning's id names it: to the minute, so the
  * same window read again (another rendering of the time) keeps its id and a
  * dismissal holds.
@@ -176,8 +199,8 @@ export function planGain(summary: CloudCpBillingSummary, next: CloudCpPlanOffer)
 	const from = current?.weeklySessionHours ?? 0;
 	const to = next.limits?.weeklySessionHours ?? 0;
 	if (from > 0 && to > from) gain.hoursFactor = Math.round((to / from) * 10) / 10;
-	const agents = runningSlots(next.limits);
-	if (agents > runningSlots(current)) gain.agents = agents;
+	const agents = next.limits ? runningSlots(next.limits) : 0;
+	if (agents > (current ? runningSlots(current) : 0)) gain.agents = agents;
 	return gain;
 }
 
@@ -207,10 +230,6 @@ export function upgradeNudge(summary: CloudCpBillingSummary | undefined, config:
 }
 
 /**
- * A reminder for a paying org whose cloud went quiet: no session started,
- * written to or working for reengageDays (or never one at all).
- */
-/**
  * Whether a usage-limit nudge offers Continue on credits: the control plane
  * meters credits, the account has not turned running on credits past the
  * plan's limits on yet, and it has credits to run on. Admission still checks
@@ -225,28 +244,6 @@ export function runsOnCredits(summary: CloudCpBillingSummary | undefined): boole
 export function canContinueOnCredits(summary: CloudCpBillingSummary | undefined): boolean {
 	const credits = summary?.credits;
 	return Boolean(credits?.enabled && !credits.overflowEnabled && credits.balanceMinutes > 0);
-}
-
-export function reengageNudge(summary: CloudCpBillingSummary | undefined, config: NudgesConfig | null, now = Date.now()): ReengageNudge | null {
-	if (!config?.reengage || !paysSelfServe(summary) || settling(summary)) return null;
-	const signals = summary.nudgeSignals;
-	if (!signals) return null;
-	const plan = currentPlan(summary);
-	const last = signals.lastSessionAt ? Date.parse(signals.lastSessionAt) : NaN;
-	let idleDays: number | undefined;
-	if (Number.isFinite(last)) {
-		idleDays = Math.max(0, Math.floor((now - last) / DAY_MS));
-		if (idleDays < config.reengageDays) return null;
-	}
-	const weeklyHours = summary.limits?.weeklySessionHours;
-	return {
-		kind: "reengage",
-		plan,
-		...(idleDays === undefined ? {} : { idleDays }),
-		...(weeklyHours && weeklyHours > 0 ? { weeklyHours } : {}),
-		...(summary.currentPeriodEnd ? { renewsAt: summary.currentPeriodEnd } : {}),
-		key: plan,
-	};
 }
 
 export interface TryCloudInput {

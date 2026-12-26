@@ -1,4 +1,4 @@
-import { FieldGroup, Host, ListItem } from "@expo/ui";
+import { FieldGroup, ListItem } from "@expo/ui";
 import { Gauge, Image, RNHostView, Text } from "@expo/ui/swift-ui";
 import { accessibilityAddTraits, accessibilityHidden, background, buttonStyle, disabled as disabledModifier, font, foregroundStyle, frame, gaugeStyle, listRowBackground, scaleEffect, scrollContentBackground, tint } from "@expo/ui/swift-ui/modifiers";
 import { Image as RNImage, StyleSheet, View } from "react-native";
@@ -8,6 +8,7 @@ import { useTheme, useThemeState } from "../ThemeProvider";
 import { iconSize, rowIconWidth, space } from "../tokens";
 import type { ConversationMenuItem } from "./conversationMenuModel";
 import type { ConversationActionsPageProps } from "./ConversationActionsPage.types";
+import { ScreenHost } from "../native-host";
 
 export type { ConversationActionsPageProps } from "./ConversationActionsPage.types";
 
@@ -24,7 +25,7 @@ export function ConversationActionsPage({ groups, onSelect }: ConversationAction
 	return (
 		// The sheet has no title bar, so the first section keeps a gap under the grabber.
 		<View style={[styles.fill, styles.page, { backgroundColor: t.bgBase }]}>
-			<Host style={[styles.fill, { backgroundColor: t.bgBase }]} colorScheme={scheme}>
+			<ScreenHost style={[styles.fill, { backgroundColor: t.bgBase }]} colorScheme={scheme}>
 				<FieldGroup testID="conversation-actions" modifiers={[scrollContentBackground("hidden"), background(t.bgBase), appFont("body"), foregroundStyle(t.textPrimary)]}>
 					{groups.map((group) => (
 						<FieldGroup.Section key={group.title}>
@@ -35,7 +36,7 @@ export function ConversationActionsPage({ groups, onSelect }: ConversationAction
 						</FieldGroup.Section>
 					))}
 				</FieldGroup>
-			</Host>
+			</ScreenHost>
 		</View>
 	);
 }

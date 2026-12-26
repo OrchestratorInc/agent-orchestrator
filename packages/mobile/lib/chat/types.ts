@@ -1,3 +1,4 @@
+import type { BotReply } from "./botMentions";
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
 import type { PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import type { SessionMode } from "../api";
@@ -25,7 +26,20 @@ export type ActivityKind =
 	| "ao_action";
 
 export type ApprovalMode = "default" | "accept-edits" | "auto" | "bypass-permissions";
-export type TurnSettings = { model?: string; reasoningEffort?: string; approvalMode?: ApprovalMode };
+export type TurnSettings = {
+	model?: string;
+	reasoningEffort?: string;
+	approvalMode?: ApprovalMode;
+	/** The agent runs the model in its fast mode, where the model offers one (`ChatModel.supportsFast`). */
+	fastMode?: boolean;
+	/**
+	 * Settings the phone does not show but must carry: the daemon replaces the
+	 * whole set on each save, so leaving them out of a save turned desktop's
+	 * Plan mode off and reset its auto-compact window.
+	 */
+	planMode?: boolean;
+	autoCompactWindow?: string;
+};
 
 export type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
 export type ConversationPlan = {
@@ -63,10 +77,14 @@ export type ConversationTurn = {
 	plan?: ConversationPlan;
 	/** Set when the provider refused the turn for a usage limit. */
 	usageLimit?: ConversationUsageLimit;
+	/** Why a failed turn failed, when the daemon names it (`auth_required`). */
+	failureCode?: string;
 	/** The failed turn this one sends again. */
 	retryOfTurnId?: string;
 	/** A retry of this turn has been asked for, even if it has no turn yet. */
 	hasRetryAttempt?: boolean;
+	/** A queued message being steered into the running turn, until the agent answers. */
+	steering?: boolean;
 	/** The turn answers a person's prompt, not an automation's. */
 	hasHumanPrompt?: boolean;
 	hasEventPrompt?: boolean;
@@ -90,8 +108,11 @@ export type ConversationUsageLimit = {
 };
 
 export type DeliveryState ="queued" | "sending" | "accepted" | "uncertain" | "failed";
-export type ChatExcerpt = { conversationId: string; messageId: string; revision: number; text: string };
-export type ConversationContentSummary = { type: string; text?: string; sourceMessageId?: string; sourceRevision?: number };
+/** The quoted text as it was when quoted, and where in its message it sits. */
+export type ExcerptSnapshot = { version: 1; referenceFormat?: "numbered-v1"; captureMode: "exact" | "block" | "legacy"; rawText: string; sourceTurnId?: string; sourceRange?: { start: number; end: number; offsetUnit: "utf-16" } };
+/** `id` and `order` are set on a reaction or a reply (messageReactions.ts). */
+export type ChatExcerpt = { id?: string; order?: number; conversationId: string; messageId: string; revision: number; text: string; snapshot?: ExcerptSnapshot };
+export type ConversationContentSummary = { type: string; text?: string; comment?: string; annotationId?: string; annotationOrder?: number; sourceConversationId?: string; sourceMessageId?: string; sourceRevision?: number; snapshot?: ExcerptSnapshot };
 /** A file a message carries as an upload (a cloud session's attachment), not as a worktree path in its text. */
 export type MessageFile = { id: string; name: string; mimeType: string; size: number };
 export type ConversationMessage = {
@@ -121,6 +142,10 @@ export type ConversationMessage = {
 	editAvailable?: boolean;
 	/** The idempotency key the sender gave a human message. */
 	clientMessageId?: string;
+	/** The user's own words AO delivered as automation (a Browser-panel note, say): still the user's message. */
+	authoredByUser?: boolean;
+	/** The user's one-click "continue" after stopping a turn. */
+	continuation?: boolean;
 	createdAt: string;
 };
 
@@ -142,7 +167,11 @@ export type InputProperty = {
 	maximum?: number;
 	minLength?: number;
 	maxLength?: number;
+	_meta?: Record<string, unknown>;
 };
+
+/** How a request for input was answered. */
+export type InputResponse = { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> };
 
 /**
  * Provider-neutral activity payload. Every field is optional because providers
@@ -168,6 +197,12 @@ export type ActivityDetail = {
 	parentProviderItemId?: string;
 	nestedAgent?: boolean;
 	providerToolName?: string;
+	/** ACP's own category for a built-in tool (read, search, fetch, execute, edit…). */
+	toolKind?: string;
+	/** ACP keeps a tool call's arguments here; Codex and Hermes send `arguments`. */
+	input?: unknown;
+	/** Codex records a web search as a command carrying only its query. */
+	query?: string;
 	providerTitle?: string;
 	subagentType?: string;
 	terminalId?: string;
@@ -194,6 +229,8 @@ export type ActivityDetail = {
 	userAuthorization?: string;
 	host?: string;
 	commandSource?: string;
+	/** bot_reply: how an orchestrator mentioned in this chat answered. */
+	botReply?: BotReply;
 	event?: "compaction" | "model.rerouted" | "auth.reauth_required" | "steer" | "plan" | string;
 	/** provider.failure: the kind of failure ("limit", "connection") and how serious. */
 	category?: string;
@@ -205,12 +242,18 @@ export type ActivityDetail = {
 	targetModel?: string;
 	targetEffort?: string;
 	targetAutoCompactWindow?: string;
+	/** provider_switch: the mode the target started in, and the chat's own it restores on a switch back. */
+	permissionMode?: ApprovalMode;
+	chatPermissionMode?: ApprovalMode;
 	/** steer: the AO session that sent it, when another agent did. */
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
+	providerInputSourceTurnIds?: string[];
+	/** steer: files it brought to an AO Cloud agent. */
+	attachedFiles?: MessageFile[];
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	fromModel?: string;
@@ -255,6 +298,7 @@ export type ConversationActivity = {
 	requestId?: string;
 	providerItemId?: string;
 	decisions?: DecisionOption[];
+	inputResponse?: InputResponse;
 	createdAt: string;
 };
 
@@ -290,6 +334,8 @@ export type ConversationThreadState = {
 };
 export type McpServer = { name: string; status: string; error?: string; failureReason?: string };
 
+export type BatchedDelivery = { turnId: string; deliveredWithTurnId: string; steerActivityId?: string };
+
 export type ConversationSnapshot = {
 	/** Daemon-owned source verification; absent on older hosts. */
 	supportsExcerpts?: boolean;
@@ -303,6 +349,8 @@ export type ConversationSnapshot = {
 	hasMoreBefore: boolean;
 	turns: ConversationTurn[];
 	items: ConversationItem[];
+	/** Absent on older hosts. */
+	batchedDeliveries?: BatchedDelivery[];
 	settings: TurnSettings;
 	title?: string;
 	usage?: ConversationUsage;
@@ -320,12 +368,15 @@ export type ConversationSnapshot = {
 };
 
 export type ChatModel = {
+	unavailableReason?: string;
 	id: string;
 	displayName: string;
 	description?: string;
 	default: boolean;
 	efforts?: string[];
 	defaultEffort?: string;
+	/** The model has a fast mode the chat can turn on (`TurnSettings.fastMode`). */
+	supportsFast?: boolean;
 };
 export type ChatConfigChoice = {
 	value: string;
@@ -409,8 +460,4 @@ export function pendingInput(snapshot: ConversationSnapshot): ConversationActivi
 
 export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
 	return (snapshot.mcpServers ?? []).filter((server) => server.status === "failed" || server.status === "cancelled");
-}
-
-export function turnForItem(snapshot: ConversationSnapshot, item: ConversationItem): ConversationTurn | undefined {
-	return item.turnId ? snapshot.turns.find((turn) => turn.id === item.turnId) : undefined;
 }

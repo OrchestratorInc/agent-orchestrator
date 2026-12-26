@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -14,7 +14,12 @@ import { ChatHostId, liveTaskLabel } from "./ChatTimelineItems";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { SubagentPanel } from "./SubagentPanel";
-import { partitionSubagentSteps, withSpawnedSessions, type SubagentRef } from "./subagent-team";
+import { partitionSubagentSteps, unloadedSubagents, withSpawnedSessions, type SubagentRef, type SubagentSession } from "./subagent-team";
+import { toSnapshot } from "./CloudSessionChatSurface";
+import { SubagentSourceContext } from "../../hooks/subagent-source";
+import { cloudSubagentSession, useCloudSubagents, type CloudSubagentClient } from "../../hooks/useCloudSubagents";
+import type { CloudCpSubagent } from "../../lib/cloud-cp/types";
+import type { WorkspaceSession } from "../../types/workspace";
 
 const child = vi.hoisted(() => ({
 	calls: [] as unknown[][],
@@ -187,6 +192,17 @@ describe("SubagentPanel", () => {
 		expect(screen.queryByText("Report")).not.toBeInTheDocument();
 	});
 
+	it("times the step a working child is on, not the whole run", () => {
+		const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+		const timed: SubagentRef = {
+			...working,
+			launch: { ...working.launch, createdAt: ago(10) },
+			steps: [{ ...working.steps[0]!, createdAt: ago(2) }],
+		};
+		panel({ subagents: [finished, timed, failed], openId: "b" });
+		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^2m$/);
+	});
+
 	it("folds a long prompt until the reader asks for all of it", async () => {
 		const user = userEvent.setup();
 		const long: SubagentRef = {
@@ -262,10 +278,10 @@ describe("SubagentPanel", () => {
 			activityKind: "ao_action",
 			status: "completed",
 			summary: "Spawned an agent",
-			detail: { action: "session.spawned", targetSessionId: "kid", displayName: "kid-helper", harness: "codex" },
+			detail: { action: "session.spawned", subagent: true, targetSessionId: "kid", displayName: "kid-helper", harness: "codex" },
 			createdAt: "2026-12-08T10:00:00.000Z",
 		};
-		const items = withSpawnedSessions([spawn], new Set(["kid"]), new Map());
+		const items = withSpawnedSessions([spawn], new Map());
 		const launchItem = items.find((item) => item.id === "act-kid")!;
 		const ref: SubagentRef = { launch: launchItem, steps: partitionSubagentSteps(items).steps.get("act-kid") ?? [], live: true } as SubagentRef;
 		const said = (id: string, text: string, sequence: number, role: "user" | "assistant" = "user", turnId?: string): ConversationItem => ({
@@ -280,13 +296,14 @@ describe("SubagentPanel", () => {
 			streaming: false,
 			createdAt: "2026-12-08T10:00:00.000Z",
 		});
+		const sessions = new Map([["kid", { id: "kid", isTerminated: true, workspacePublished: true } as SubagentSession]]);
 		const loadOlder = vi.fn();
 		Object.assign(child, { calls: [], items: [said("late", "A later note", 90), said("reply", "Adding them now. ![chart](chart.png)", 91, "assistant"), said("links", "See [my change](src/app.ts) and [docs](https://example.com).", 92, "assistant")], hasOlder: true, loadOlder });
 		const view = () => (
 			<ChatImageSourceProvider sessionId="parent-1" assetBaseUrl="http://127.0.0.1:3001">
 				<ChatLinkProvider sessionId="parent-1" onFileOpen={vi.fn()} onLinkOpen={vi.fn()} workspacePaths={["src/app.ts"]}>
 					<ChatHostId.Provider value="h_b">
-						<SubagentPanel subagents={[ref]} openId="act-kid" onOpen={vi.fn()} onBack={vi.fn()} harness="claude-code" />
+						<SubagentPanel subagents={[ref]} sessions={sessions} openId="act-kid" onOpen={vi.fn()} onBack={vi.fn()} harness="claude-code" />
 					</ChatHostId.Provider>
 				</ChatLinkProvider>
 			</ChatImageSourceProvider>
@@ -320,12 +337,111 @@ describe("SubagentPanel", () => {
 		rerender(view());
 		expect(screen.getByTestId("subagent-prompt")).toHaveTextContent("Add the two numbers");
 		expect(screen.getAllByTestId("subagent-follow-up").map((bubble) => bubble.textContent)).toEqual(["A later note"]);
-		expect(screen.getByText("Spawned an agent")).toBeInTheDocument();
+		expect(screen.getByTestId("spawned-agent")).toHaveTextContent("gk-helper");
 		expect(screen.queryByText("Rolled back ask")).not.toBeInTheDocument();
 
 		Object.assign(child, { items: undefined, unavailable: { code: "SESSION_MODE_MISMATCH", message: "This session runs in a terminal." } });
 		rerender(view());
 		expect(screen.getByText("This session runs in a terminal.")).toBeInTheDocument();
 		Object.assign(child, { unavailable: undefined, turns: [] });
+	});
+
+	describe("on a Cloud session", () => {
+		const at = "2026-12-08T10:00:00.000Z";
+		const cloudSession = {
+			id: "root", workspaceId: "p1", workspaceName: "project", title: "Cloud session", provider: "claude-code", kind: "worker",
+			mode: "chat", status: "working", runtimeConnected: true, updatedAt: at, prs: [], cloud: { orgId: "org" },
+		} as unknown as WorkspaceSession;
+		const kid: CloudCpSubagent = { id: "kid", sessionId: "root", name: "Audit", agent: "codex", model: "gpt-5.5", state: "needs_input", startedByAgent: true, createdAt: at, updatedAt: at };
+		const nested: CloudCpSubagent = { ...kid, id: "gk", parentId: "kid", name: "Check tests", state: "working" };
+		const events = (list: [string, Record<string, unknown>][]) => list.map(([type, payload], index) => ({
+			sessionId: "root", sequence: index + 1, type: `side_chat.${type}`, payload: { sideTurnId: "t1", ...payload }, createdAt: at,
+		}));
+		const spawnOf = (target: string, name: string) => ({
+			activity: { id: `ao-action:session.spawned:${target}`, kind: "ao_action", status: "completed", summary: "Spawned an agent",
+				detail: { action: "session.spawned", subagent: true, targetSessionId: target, displayName: name, harness: "codex" } },
+		});
+
+		function cloudPanel(list: ReturnType<typeof events>, viewOnly = false) {
+			const client = {
+				listSubagents: vi.fn(async () => ({ subagents: [kid, nested] })),
+				listSideChatEvents: vi.fn(async (_org: string, _session: string, id: string, query?: { after?: number }) => {
+					const page = id === "kid" ? list.filter((event) => event.sequence > (query?.after ?? 0)) : [];
+					return { events: page, hasMore: false, nextAfter: page.at(-1)?.sequence ?? 0 };
+				}),
+				sendSideChatMessage: vi.fn(async () => ({})),
+				interruptSideChat: vi.fn(async () => undefined),
+				decideSideChatApproval: vi.fn(async () => undefined),
+				resolveSideChatInput: vi.fn(async () => undefined),
+			};
+			const [ref] = unloadedSubagents([], new Map(), new Map([["kid", cloudSubagentSession(kid)]]));
+			function Panel() {
+				const source = useCloudSubagents(client as unknown as CloudSubagentClient, cloudSession, true, viewOnly, toSnapshot);
+				return (
+					<SubagentSourceContext.Provider value={source}>
+						<SubagentPanel subagents={[ref]} sessions={source.useSessions("root")} openId="kid" onOpen={vi.fn()} onBack={vi.fn()} harness="claude-code" />
+					</SubagentSourceContext.Provider>
+				);
+			}
+			render(<Panel />);
+			return client;
+		}
+
+		it("draws a subagent as a local one: its brief, steps, own subagents and question, answered and stopped in place", async () => {
+			const user = userEvent.setup();
+			Object.assign(child, { calls: [] });
+			const client = cloudPanel(events([
+				["user_message", { text: "Audit the checkout", fromAgent: true }],
+				["turn_started", { attempt: 1 }],
+				["assistant_delta", { text: "Reading the form.", itemId: "m1" }],
+				["activity", spawnOf("gk", "Check tests")],
+				["input_requested", { requestId: "q1", mode: "form", message: "Which database?",
+					schema: { type: "object", properties: { question_1: { type: "string", title: "Which database?", enum: ["Postgres", "SQLite"] } }, required: ["question_1"] } }],
+			]));
+
+			expect(await screen.findByTestId("subagent-prompt")).toHaveTextContent("Audit the checkout");
+			expect(screen.getByText("Reading the form.")).toBeInTheDocument();
+			const team = await screen.findByRole("button", { name: /1 subagent/ });
+			expect(screen.getByText("gpt-5.5")).toBeInTheDocument();
+			expect(child.calls).toEqual([]);
+
+			await user.click(within(screen.getByTestId("elicitation-dock")).getByText("Postgres"));
+			await user.click(screen.getByRole("button", { name: "Continue" }));
+			await waitFor(() => expect(client.resolveSideChatInput).toHaveBeenCalledWith("org", "root", "kid", "q1", { action: "accept", content: { question_1: "Postgres" } }));
+
+			await user.click(screen.getByRole("button", { name: "Stop turn" }));
+			await waitFor(() => expect(client.interruptSideChat).toHaveBeenCalledWith("org", "root", "kid"));
+
+			await user.click(team);
+			await user.click(screen.getByRole("button", { name: /Check tests/ }));
+			expect(await screen.findByRole("button", { name: "Audit" })).toBeInTheDocument();
+			expect(client.listSideChatEvents).toHaveBeenCalledWith("org", "root", "gk", expect.anything(), expect.anything());
+		});
+
+		it("sends a subagent's approval to the control plane", async () => {
+			const user = userEvent.setup();
+			const client = cloudPanel(events([
+				["user_message", { text: "Audit the checkout", fromAgent: true }],
+				["turn_started", { attempt: 1 }],
+				["approval_requested", { requestId: "a1", summary: "Run npm test", decisions: [{ id: "yes", label: "Allow", kind: "allow_once" }, { id: "no", label: "Reject", kind: "reject_once" }] }],
+			]));
+			await user.click(await screen.findByRole("button", { name: /^Allow/ }));
+			await waitFor(() => expect(client.decideSideChatApproval).toHaveBeenCalledWith("org", "root", "kid", "a1", "yes"));
+		});
+
+		it("shows a viewer the conversation without a way to write to it", async () => {
+			cloudPanel(events([["user_message", { text: "Audit the checkout", fromAgent: true }], ["turn_started", { attempt: 1 }]]), true);
+			expect(await screen.findByTestId("subagent-prompt")).toHaveTextContent("Audit the checkout");
+			expect(screen.getByText("You can view this session but not write to the agent")).toBeInTheDocument();
+			expect(screen.queryByTestId("subagent-composer")).toBeNull();
+		});
+
+		it("reads what the control plane says of a subagent as local reads its session", () => {
+			const states = (["working", "needs_input", "done", "stopped", "failed", "paused"] as CloudCpSubagent["state"][]).map((state) => {
+				const [ref] = unloadedSubagents([], new Map(), new Map([["kid", cloudSubagentSession({ ...kid, state })]]));
+				return ref.launch.status === "cancelled" ? "stopped" : ref.steps.find((step) => step.id.endsWith(":run"))?.status;
+			});
+			expect(states).toEqual(["running", "pending", "completed", "stopped", "stopped", "stopped"]);
+		});
 	});
 });

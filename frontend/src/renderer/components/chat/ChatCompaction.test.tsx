@@ -133,6 +133,14 @@ describe("compaction in the timeline", () => {
 		expect(row).not.toHaveClass("text-destructive");
 	});
 
+	it("says when Claude compacted the chat while it sat idle", () => {
+		render(<ChatWorkspace snapshot={snapshot([assistantSaid, compaction({ detail: { ...compaction().detail, idle: true } })])} />);
+
+		const row = screen.getByTestId("compaction-row");
+		expect(within(row).getByText("Compacted using a summary written while you were away")).toBeInTheDocument();
+		expect(within(row).getByText("−11.0k · 2% full")).toBeInTheDocument();
+	});
+
 	it("says a stopped compaction stopped", () => {
 		render(<ChatWorkspace snapshot={snapshot([assistantSaid, compaction({ status: "cancelled", detail: { event: "compaction" } })])} />);
 
