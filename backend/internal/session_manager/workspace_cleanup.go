@@ -638,7 +638,7 @@ func (m *Manager) deleteSubagents(ctx context.Context, rec domain.SessionRecord,
 	if err := m.EndSubagents(ctx, rec.ID); err != nil {
 		return err
 	}
-	subagents, err := m.subagentsOf(ctx, rec)
+	subagents, err := m.store.ListSubagentSessions(ctx, rec.ID)
 	if err != nil {
 		return err
 	}

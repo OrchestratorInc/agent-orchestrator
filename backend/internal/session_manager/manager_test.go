@@ -519,6 +519,12 @@ func (f *fakeStore) ListLiveSessions(ctx context.Context) ([]domain.SessionRecor
 	records, err := f.ListAllSessions(ctx)
 	return slices.DeleteFunc(records, func(rec domain.SessionRecord) bool { return rec.IsTerminated }), err
 }
+func (f *fakeStore) ListSubagentSessions(ctx context.Context, parent domain.SessionID) ([]domain.SessionRecord, error) {
+	records, err := f.ListAllSessions(ctx)
+	return slices.DeleteFunc(records, func(rec domain.SessionRecord) bool {
+		return rec.Kind != domain.KindSubagent || rec.ParentSessionID != parent
+	}), err
+}
 func (f *fakeStore) ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error) {
 	records, err := f.ListAllSessions(ctx)
 	if err != nil {
