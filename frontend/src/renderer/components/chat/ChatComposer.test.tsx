@@ -19,6 +19,7 @@ import {
 	pendingDraftFlushCountForTest,
 	type ChatComposerHandle,
 } from "./ChatComposer";
+import { ApprovalCard } from "./ChatTimelineItems";
 import { SendsDirectly } from "./chatBubble";
 import { captureFileReference } from "../../../shared/chat-file-reference";
 import { sendDesktopAnnotationToChat, sendReferenceToChat } from "../../lib/chat-context-bus";
@@ -3977,6 +3978,43 @@ describe("unavailable states", () => {
 		expect(notice.parentElement?.nextElementSibling?.tagName).toBe("FORM");
 		await userEvent.click(screen.getByRole("button", { name: "Approve command" }));
 		expect(approve).toHaveBeenCalledOnce();
+	});
+
+	it("never answers an approval with keys typed into the message it interrupted", async () => {
+		const onDecide = vi.fn();
+		const approval = (
+			<ApprovalCard
+				embedded
+				onDecide={onDecide}
+				activity={{ kind: "activity", id: "approval", sequence: 1, revision: 1, activityKind: "approval", status: "pending", summary: "rm -r notes", requestId: "request", createdAt: "2026-12-26T00:00:00Z", decisions: [
+					{ id: "no", label: "Reject", kind: "reject_once" },
+					{ id: "yes", label: "Allow", kind: "allow_once" },
+				] }}
+			/>
+		);
+		const onDraftInput = vi.fn();
+		const view = render(<ChatComposer onSend={vi.fn()} onDraftInput={onDraftInput} />);
+		await typeInComposer(screen.getByLabelText("Message the agent"), "wait, do not ");
+		view.rerender(<ChatComposer onSend={vi.fn()} onDraftInput={onDraftInput} approval={approval} />);
+		await userEvent.keyboard("{Enter}{Escape}");
+		expect(onDecide).not.toHaveBeenCalled();
+		await userEvent.keyboard("delete itt{Backspace}{Enter}{Escape}");
+		expect(onDecide).not.toHaveBeenCalled();
+		expect(onDraftInput).toHaveBeenLastCalledWith("wait, do not delete it", 22);
+
+		act(() => screen.getByRole("button", { name: /Deny/ }).focus());
+		await userEvent.keyboard("{Escape}");
+		expect(onDecide).toHaveBeenCalledExactlyOnceWith("request", "no");
+		view.rerender(<ChatComposer onSend={vi.fn()} />);
+		expect(screen.getByLabelText("Message the agent")).toHaveTextContent("wait, do not delete it");
+
+		cleanup();
+		onDecide.mockClear();
+		const idle = render(<ChatComposer onSend={vi.fn()} />);
+		screen.getByLabelText("Message the agent").focus();
+		idle.rerender(<ChatComposer onSend={vi.fn()} approval={approval} />);
+		await userEvent.keyboard("{Enter}");
+		expect(onDecide).toHaveBeenCalledExactlyOnceWith("request", "yes");
 	});
 
 	it("explains a stopped controller and refuses to send", async () => {
