@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { net } from "electron";
+import type { BrowserCookieTarget } from "../shared/browser-profiles";
 import {
 	type BrowserNavState,
 	type BrowserRect,
@@ -1282,6 +1283,7 @@ function setupTabHost(
 			setBackgroundThrottling: ReturnType<typeof vi.fn>;
 			setAudible: (audible: boolean) => void;
 				session: {
+					clearData: ReturnType<typeof vi.fn>;
 					fetch: ReturnType<typeof vi.fn>;
 					setPermissionCheckHandler: ReturnType<typeof vi.fn>;
 				setPermissionRequestHandler: ReturnType<typeof vi.fn>;
@@ -1304,6 +1306,7 @@ function setupTabHost(
 	// localhost dev server — every view's loadURL checks this shared set.
 	const failNavigationTo = new Set<string>();
 	const makeElectronSession = () => ({
+		clearData: vi.fn(async () => undefined),
 		fetch: vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: false } as Response)),
 		setPermissionCheckHandler: vi.fn(),
 		setPermissionRequestHandler: vi.fn(),
@@ -9024,6 +9027,25 @@ describe("sites that refuse the Browser panel", () => {
 	}
 
 	afterEach(() => vi.useRealTimers());
+
+	it("clears only the confirmed site's cookies and rejects stale confirmations", async () => {
+		const { invoke, viewId, view } = await setup();
+		await invoke("browser:navigate", { viewId, url: "https://mail.google.com/mail/u/2/" });
+		const target = await invoke("browser:cookieTarget", viewId) as BrowserCookieTarget;
+		expect(target.site).toBe("google.com");
+		const clear = (input: BrowserCookieTarget) => invoke("browser:clearSiteCookies", input);
+		await clear(target);
+		const { clearData } = view.webContents.session;
+		expect(clearData).toHaveBeenCalledWith({
+			dataTypes: ["cookies"], origins: ["https://mail.google.com"], originMatchingMode: "origin-in-all-contexts",
+		});
+		await expect(clear({ ...target, profileId: "other" })).rejects.toThrow();
+		await expect(clear({ ...target, tabId: "t2" })).rejects.toThrow();
+		await invoke("browser:navigate", { viewId, url: "https://other.github.io/" });
+		expect(await invoke("browser:cookieTarget", viewId)).toMatchObject({ site: "other.github.io" });
+		await expect(clear(target)).rejects.toThrow();
+		expect(clearData).toHaveBeenCalledOnce();
+	});
 
 	it("gives a Cloudflare check time to pass by itself", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });

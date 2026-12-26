@@ -4,6 +4,7 @@ import type {
   Session,
   WebContents,
 } from "electron";
+import { getDomain } from "tldts";
 import type {
   BrowserAnnotationActionInput,
   BrowserAnnotationCompleteInput,
@@ -14,6 +15,7 @@ import type {
   BrowserAnnotationSession,
 } from "../../shared/browser-annotations";
 import type { BrowserDownloadActionInput } from "../../shared/browser-downloads";
+import type { BrowserCookieTarget } from "../../shared/browser-profiles";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import type { UserBrowser } from "../user-browser";
 import type {
@@ -301,6 +303,31 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       ? invokeNav(viewId, "stop", true)
       : emptyNavState(viewId),
   );
+  function cookieTarget(event: IpcMainInvokeEvent, viewId: string) {
+    const session = isRendererOwned(event, viewId) ? entries.get(viewId) : undefined;
+    const tab = session?.tabs.get(session.activeTabId);
+    const contents = tab?.view.webContents;
+    const origin = originOf(contents?.getURL() ?? "");
+    if (!session || !tab || tab.agentTab !== undefined || !contents?.session ||
+        session.profileSwitching || session.agentBrowserCommands || !origin || !canOpenInUserBrowser(origin)) {
+      throw browserError("BROWSER_URL_FORBIDDEN", "Cannot clear cookies for this tab.");
+    }
+    const host = new URL(origin).hostname;
+    const site = getDomain(host, { allowPrivateDomains: true }) ?? host;
+    const target: BrowserCookieTarget = { viewId, instanceId: session.instanceId, tabId: tab.tabId, profileId: session.profileId, site };
+    return { target, session, partition: contents.session, origin };
+  }
+  handle("browser:cookieTarget", (event, viewId: string) => cookieTarget(event, viewId).target);
+  handle("browser:clearSiteCookies", async (event, input: BrowserCookieTarget) => {
+    const { target, session, partition, origin } = cookieTarget(event, input.viewId);
+    if (target.instanceId !== input.instanceId || target.tabId !== input.tabId ||
+        target.profileId !== input.profileId || target.site !== input.site) {
+      throw browserError("BROWSER_URL_FORBIDDEN", "The browser tab, site or profile changed.");
+    }
+    return withBrowserOperation(session, () => partition.clearData({
+      dataTypes: ["cookies"], origins: [origin], originMatchingMode: "origin-in-all-contexts",
+    }));
+  });
   handle("browser:userBrowser", async () => (await options.describeUserBrowser?.()) ?? null);
   // The page comes from the tab itself, never from the renderer.
   handle("browser:openInUserBrowser", async (event, viewId: string): Promise<UserBrowser> => {

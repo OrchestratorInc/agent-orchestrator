@@ -82,7 +82,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
-import type { BrowserProfile } from "../../shared/browser-profiles";
+import type { BrowserCookieTarget, BrowserProfile } from "../../shared/browser-profiles";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { Button } from "./ui/button";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -530,6 +530,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const [customDeviceWidth, setCustomDeviceWidth] = useState("390");
 	const customWidthInputRef = useRef<HTMLInputElement>(null);
 	const [controlsView, setControlsView] = useState<"root" | "devices" | "profiles">("root");
+	const [cookieTarget, setCookieTarget] = useState<BrowserCookieTarget | null>(null);
 	const [controlsOpen, setControlsOpen] = useState(false);
 	const [runtimeReconnectPending, setRuntimeReconnectPending] = useState(false);
 	const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
@@ -647,6 +648,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	}, [showProfileSwitchFailure, t, viewId]);
 	// A different session's browser has its own view; never carry a prompt over.
 	useEffect(() => setPendingProfileSwitch(null), [viewId]);
+	useEffect(() => setCookieTarget(null), [activeTabId, navState.url, profileState.profileId, viewId]);
 
 	useEffect(() => {
 		if (!viewId) return;
@@ -815,6 +817,25 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			showGlobalToast(t("browser.screenshotFailed"), undefined, "top-center");
 		}
 	}, [showGlobalToast, t, viewId]);
+
+	const requestCookieClear = async () => {
+		try {
+			const target = await window.ao!.browser.cookieTarget(viewId);
+			setCookieTarget(target);
+		} catch {
+			showGlobalToast(t("browser.cookies.failed"), undefined, "top-center");
+		}
+	};
+	const clearSiteCookies = async () => {
+		if (!cookieTarget) return;
+		setCookieTarget(null);
+		try {
+			await window.ao!.browser.clearSiteCookies(cookieTarget);
+			showGlobalToast(t("browser.cookies.cleared", { site: cookieTarget.site }), undefined, "top-center");
+		} catch {
+			showGlobalToast(t("browser.cookies.failed"), undefined, "top-center");
+		}
+	};
 
 	// The browser menu's way out, for any page detection did not catch.
 	const openPageElsewhere = useCallback(async () => {
@@ -1806,6 +1827,12 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									<Download aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t("browser.downloads.title")}</span>
 								</DropdownMenuItem>
+								{hasNativeBrowser && viewId && !onAgentTab && canOpenElsewhere ? (
+									<DropdownMenuItem disabled={agentBrowserActive} onSelect={() => void requestCookieClear()}>
+										<Cookie aria-hidden="true" className="size-icon-md shrink-0" />
+										<span className="flex-1">{t("browser.cookies.clear")}</span>
+									</DropdownMenuItem>
+								) : null}
 								{signinsTarget ? (
 									<>
 										<DropdownMenuItem className="gap-2" onSelect={() => setSigninsOpen(true)}>
@@ -2083,6 +2110,18 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					) : null}
 				</div>
 			</div>
+			{cookieTarget && cookieTarget.viewId === viewId && cookieTarget.tabId === activeTabId && cookieTarget.profileId === profileState.profileId ? (
+				<ConfirmDialog
+					open
+					destructive
+					initialFocus="cancel"
+					title={t("browser.cookies.title", { site: cookieTarget.site })}
+					description={t("browser.cookies.description", { profile: profileState.profileName ?? t("browser.profile.temporary") })}
+					confirmLabel={t("browser.cookies.clear")}
+					onConfirm={() => void clearSiteCookies()}
+					onOpenChange={(open) => { if (!open) setCookieTarget(null); }}
+				/>
+			) : null}
 			<ConfirmDialog
 				open={pendingProfileSwitch !== null}
 				title={t("browser.profile.switchTitle")}
