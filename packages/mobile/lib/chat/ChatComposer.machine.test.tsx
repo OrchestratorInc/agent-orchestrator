@@ -248,3 +248,17 @@ describe("over a connector card", () => {
 		expect(card().map((node) => node.props.model)).toEqual([ready]);
 	});
 });
+
+it("keeps a long paste as text until the draft is read back, then attaches the next one", async () => {
+	let finish = (_value: string | null) => {};
+	storage.getItem.mockImplementationOnce(() => new Promise<string | null>((resolve) => { finish = resolve; }));
+	const base = props("completed");
+	const long = "line of the log\n".repeat(400);
+	await act(async () => { renderer = create(<ChatComposer {...base} sessionId="early-paste" machine="host.m" snapshot={{ ...base.snapshot, capabilities: ["embedded_context"] }} />); });
+	await act(async () => { field().props.onChangeText(long); });
+	expect(field().props.value).toBe(long);
+	await act(async () => { finish(null); });
+	await act(async () => { field().props.onChangeText(""); });
+	await act(async () => { field().props.onChangeText(long); });
+	expect(field().props.value).toBe("");
+});

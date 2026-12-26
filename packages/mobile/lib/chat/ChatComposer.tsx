@@ -851,7 +851,8 @@ function Composer({
 	// The full-screen editor is where long text is worked on, so there it stays text.
 	const takeTyped = (value: string) => {
 		watchFieldBriefly();
-		const paste = attachOff || !(canEmbedFiles || fileUploads) ? undefined : longPasteIn(latestText.current, value, fieldSelection.current);
+		// Before the draft is read back its files are not counted, so a long paste stays text.
+		const paste = attachOff || (draftKey && !draftLoaded) || !(canEmbedFiles || fileUploads) ? undefined : longPasteIn(latestText.current, value, fieldSelection.current);
 		const file = paste && pastedTextAttachment(paste.pasted, readComposerAttachments(attachmentKey).items, fileUploads?.maxBytes ?? MAX_EMBEDDED_FILE_BYTES);
 		const next = paste && file ? paste.rest : value;
 		if (file) {
