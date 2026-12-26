@@ -16,7 +16,7 @@ import type {
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { CloudCpError, joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, workspaceRepositoryOf } from "../lib/cloud-cp";
 import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference, type FileAnnotationResolution } from "../../shared/chat-file-reference";
-import { cloudWorkerReadRetry, cloudWorkerRequest, isCloudWorkerTimeout, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
+import { cloudWorkerReadRetry, cloudWorkerRequest, isCloudWorkerTimeout, recordCloudWorkspaceStartupEvent, WORKSPACE_STARTUP_EVENT_TYPES } from "../lib/cloud-worker-starting";
 import { workspaceSelectionKey } from "../lib/files-review-selection";
 import { cloudWorkspaceImageQueryKey } from "../components/chat/chat-image-source";
 import { useCloudSessionEventListener } from "./useCloudSessionEvents";
@@ -581,7 +581,7 @@ export async function invalidateCloudWorkspaceReviewEvent(
  * unavailable). A read still running started before the event, so it is
  * replaced by one that starts after it.
  */
-export async function invalidateCloudFileReferences(queryClient: QueryClient, baseUrl: string, orgId: string, sessionId: string, event: CloudCpClientEvent, unsupported?: { current: boolean }): Promise<void> {
+export async function invalidateCloudFileReferences(queryClient: QueryClient, baseUrl: string, orgId: string, sessionId: string, event: Pick<CloudCpClientEvent, "type"> & Partial<CloudCpClientEvent>, unsupported?: { current: boolean }): Promise<void> {
 	if (event.type !== "workspace.changed" && event.type !== "worker.connected" && event.type !== "worker.ready") return;
 	// A replacement worker may resolve chips the one before it refused.
 	if (unsupported && event.type !== "workspace.changed") unsupported.current = false;
@@ -596,6 +596,8 @@ export async function invalidateCloudFileReferences(queryClient: QueryClient, ba
 	}
 }
 
+const FILE_REFERENCE_EVENT_TYPES: readonly string[] = ["workspace.changed", "worker.connected", "worker.ready"];
+
 /** Keeps a Cloud chat's chips current (invalidateCloudFileReferences). */
 export function useCloudFileReferenceEvents(args: { baseUrl: string; orgId?: string; sessionId: string; enabled: boolean; unsupported?: { current: boolean } }): void {
 	const queryClient = useQueryClient();
@@ -607,8 +609,16 @@ export function useCloudFileReferenceEvents(args: { baseUrl: string; orgId?: str
 		onEvent: (event) => {
 			if (args.orgId) void invalidateCloudFileReferences(queryClient, args.baseUrl, args.orgId, args.sessionId, event, args.unsupported);
 		},
+		types: FILE_REFERENCE_EVENT_TYPES,
+		onSkip: () => {
+			// A replacement worker's connect may be among the events skipped.
+			if (args.unsupported) args.unsupported.current = false;
+			if (args.orgId) void invalidateCloudFileReferences(queryClient, args.baseUrl, args.orgId, args.sessionId, { type: "workspace.changed" });
+		},
 	});
 }
+
+const WORKSPACE_REVIEW_EVENT_TYPES: readonly string[] = ["workspace.changed", ...WORKSPACE_STARTUP_EVENT_TYPES];
 
 export function useCloudWorkspaceReviewEvents(args: {
 	baseUrl: string;
@@ -626,6 +636,10 @@ export function useCloudWorkspaceReviewEvents(args: {
 			if (!args.orgId) return;
 			recordCloudWorkspaceStartupEvent(args.orgId, args.sessionId, event);
 			void invalidateCloudWorkspaceReviewEvent(queryClient, cloudWorkspaceReviewQueryKey(args.baseUrl, args.orgId, args.sessionId), event);
+		},
+		types: WORKSPACE_REVIEW_EVENT_TYPES,
+		onSkip: () => {
+			if (args.orgId) void queryClient.invalidateQueries({ queryKey: cloudWorkspaceReviewQueryKey(args.baseUrl, args.orgId, args.sessionId) });
 		},
 	});
 }

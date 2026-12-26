@@ -194,11 +194,11 @@ import { withOptimisticSessionTitle } from "../hooks/optimistic-session-titles";
 import { subscribeChatReveal } from "../lib/chat-context-bus";
 import { cloudCheckoutOnOpen } from "../../../../packages/shared/cloud/session-lifecycle";
 import { cloudChatStartingInPlace, cloudLifecycleStage, cloudSessionFacts, cloudStartupProblem, cloudWaitingOnProvider, isCloudPausedStage, isWorkspaceFailure, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
-import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
+import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent, WORKSPACE_STARTUP_EVENT_TYPES } from "../lib/cloud-worker-starting";
 import { CLOUD_DESKTOP_FEATURE, SHARE_FEATURE, startsInPlace } from "../lib/cloud-offering";
 import { takeCloudPaneSplit } from "../lib/cloud-pane";
 import { useCloudSessionEventListener, useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
-import { latestScriptRun } from "../lib/cloud-script-runs";
+import { latestScriptRun, SCRIPT_RUN_END_EVENTS, SCRIPT_STEP_EVENT } from "../lib/cloud-script-runs";
 import { cloudChatEventsQueryKey, recordCloudScriptStepEvents, useCachedQueryData, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useSessionSwitchStore } from "../stores/session-switch-store";
@@ -589,7 +589,10 @@ function startupEventProgress(events: readonly CloudCpClientEvent[], cutoff: num
 	return latest;
 }
 
-function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedState, workerConnected, terminalOnly, completed = false, startupNote, coderWorkspaceUrl, eventsFromChat = false, queuedMessage, onArchive }: {
+const STARTUP_EVENT_TYPES: readonly string[] = [...new Set([...WORKSPACE_STARTUP_EVENT_TYPES, SCRIPT_STEP_EVENT, ...SCRIPT_RUN_END_EVENTS])];
+const PANE_SPLIT_EVENT_TYPES: readonly string[] = ["pane.split"];
+
+function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedState, workerConnected, terminalOnly, completed = false, startupNote, coderWorkspaceUrl, eventsFromChat = false, resolving = false, queuedMessage, onArchive }: {
 	sessionId: string; orgId: string; createdAt?: string; observedState?: string; workerConnected: boolean; terminalOnly: boolean; completed?: boolean; startupNote?: string; coderWorkspaceUrl?: string; queuedMessage?: string;
 	/** Archives the session: the way out of a start that does not finish. */
 	onArchive?: () => void;
@@ -600,6 +603,8 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 	 * be one. The steps then follow the chat's list rather than a poll here.
 	 */
 	eventsFromChat?: boolean;
+	/** The session has not resolved, so no chat is mounted to read its events yet. */
+	resolving?: boolean;
 }) {
 	const { baseUrl, client } = useCloudCp();
 	const queryClient = useQueryClient();
@@ -622,14 +627,19 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 	// The loader's own poll learns the workspace link as soon as the workspace
 	// exists, ahead of the session list's slower refresh.
 	const [polledWorkspaceUrl, setPolledWorkspaceUrl] = useState<string>();
+	// Under a Chat session the steps follow the chat's own list of the events.
+	const chatEventsKey = cloudChatEventsQueryKey(orgId, sessionId);
+	const chatEvents = useCachedQueryData<CloudCpClientEvent[]>(chatEventsKey, Boolean(orgId) && !terminalOnly && eventsFromChat);
 	// The session's shared event stream, from its start: the Setup log and the
-	// stages need every event.
+	// stages need every one of their events. Once a mounted chat has its list they
+	// follow that, and asking from the start would replay the conversation to it.
 	const streamOpen = useCloudSessionEventStream({
 		baseUrl,
 		orgId,
 		sessionId,
-		enabled: !terminalOnly,
-		resumeAfter: () => 0,
+		enabled: !terminalOnly && (!eventsFromChat || resolving || !chatEvents),
+		types: STARTUP_EVENT_TYPES,
+		resumeAfter: () => (eventsFromChat ? queryClient.getQueryData<CloudCpClientEvent[]>(chatEventsKey)?.at(-1)?.sequence : undefined) ?? 0,
 		onEvent: (event) => {
 			if (event.sessionId === sessionId) recordCloudScriptStepEvents(queryClient, orgId, sessionId, [event]);
 			if (orgId) recordCloudWorkspaceStartupEvent(orgId, sessionId, event);
@@ -674,8 +684,6 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 			if (timer !== undefined) window.clearTimeout(timer);
 		};
 	}, [baseUrl, client, orgId, queryClient, sessionId, terminalOnly]);
-	// Under a Chat session the steps follow the chat's own list of the events.
-	const chatEvents = useCachedQueryData<CloudCpClientEvent[]>(cloudChatEventsQueryKey(orgId, sessionId), Boolean(orgId) && !terminalOnly && eventsFromChat);
 	useEffect(() => {
 		const latest = chatEvents && startupEventProgress(chatEvents, replayCutoff.current);
 		if (latest) setProgress((current) => latest.index > current.index ? latest : current);
@@ -3126,6 +3134,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		orgId: session?.cloud?.orgId,
 		sessionId,
 		enabled: cloudSplitEnabled,
+		types: PANE_SPLIT_EVENT_TYPES,
 		onEvent: (event) => {
 			const split = takeCloudPaneSplit(event, sessionId, cloudSplitVisible && !document.hidden);
 			if (!split) return;
@@ -4891,6 +4900,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						completed={showCompletedLoader}
 						startupNote={waitingOnProvider ? t("cloud.startupError.providerWaiting") : startupProblem?.phase === "retrying" ? startupProblem.message : undefined}
 						coderWorkspaceUrl={session?.cloud?.coderWorkspaceUrl}
+						resolving={!session}
 						eventsFromChat={!session || Boolean(showChatSurface && session.cloud)}
 						queuedMessage={startupQueuedMessage}
 						onArchive={session && !browserOnly && canArchiveWorkerSession(session) ? () => setQuickDetailsArchiveOpen(true) : undefined}

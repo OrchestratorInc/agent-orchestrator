@@ -747,6 +747,10 @@ export function appendCloudEvents(existing: CloudCpClientEvent[], incoming: Clou
 // How long the stream gathers events before the chat redraws: one frame's
 // worth, so a burst of deltas is one snapshot rebuild, not one per token.
 const STREAM_FLUSH_MS = 32;
+/** How often held stream events look again for the history read they wait on. */
+const STREAM_HOLD_STEP_MS = 100;
+/** How long a cached chat holds stream events for that read, so a hung one cannot freeze it. */
+const STREAM_CATCH_UP_MAX_MS = 15_000;
 /** How often the chat's events are read while its stream is up: a safety net. */
 export const CHAT_EVENTS_SAFETY_POLL_MS = 10_000;
 /** How often they are read while the stream is down or still opening. */
@@ -760,32 +764,46 @@ export { CHAT_EVENTS_CACHE_MS };
  * streams in as it is written instead of a second at a time. The stream
  * starts after the newest event the poll already loaded (it waits for the
  * poll's first page rather than replaying the history) and reconnects with
- * backoff. Returns whether the stream is up, from the moment it opens: an idle
- * chat receives no event to prove it, and the chat polls quickly only while
- * the stream is down.
+ * backoff. What it sends while the chat opens or reconnects is held until the
+ * history read lands: the stream can replay from the session's start, and a
+ * long chat would otherwise draw itself from the top. Returns whether the
+ * stream is up, from the moment it opens: an idle chat receives no event to
+ * prove it, and the chat polls quickly only while the stream is down.
  */
 function useCloudChatEventStream(orgId: string | undefined, sessionId: string, enabled: boolean): boolean {
 	const { baseUrl } = useCloudCp();
 	const queryClient = useQueryClient();
 	const batch = useRef<{ key: string; events: CloudCpClientEvent[]; timer?: number }>({ key: "", events: [] });
+	const catchUpUntil = useRef(0);
 	const streamKey = `${orgId ?? ""}|${sessionId}`;
-	useEffect(() => () => {
-		if (batch.current.timer !== undefined) window.clearTimeout(batch.current.timer);
-		batch.current = { key: "", events: [] };
-	}, [streamKey]);
+	useEffect(() => {
+		catchUpUntil.current = Date.now() + STREAM_CATCH_UP_MAX_MS;
+		return () => {
+			if (batch.current.timer !== undefined) window.clearTimeout(batch.current.timer);
+			batch.current = { key: "", events: [] };
+		};
+	}, [enabled, streamKey]);
 	const onEvent = useCallback((event: CloudCpClientEvent) => {
 		if (!orgId || event.sessionId !== sessionId || typeof event.sequence !== "number") return;
 		if (batch.current.key !== streamKey) batch.current = { key: streamKey, events: [] };
 		const pending = batch.current;
 		pending.events.push(event);
-		pending.timer ??= window.setTimeout(() => {
+		const flush = () => {
 			pending.timer = undefined;
+			if (!pending.events.length || batch.current !== pending) return;
+			const queryKey = ["cloud-chat-events", orgId, sessionId];
+			const read = queryClient.getQueryState<CloudCpClientEvent[]>(queryKey);
+			if (read?.data === undefined || (read.fetchStatus === "fetching" && Date.now() < catchUpUntil.current)) {
+				pending.timer = window.setTimeout(flush, STREAM_HOLD_STEP_MS);
+				return;
+			}
+			catchUpUntil.current = 0;
 			const events = pending.events;
 			pending.events = [];
-			if (!events.length || batch.current !== pending) return;
-			queryClient.setQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId, sessionId], (current) =>
+			queryClient.setQueryData<CloudCpClientEvent[]>(queryKey, (current) =>
 				mergeCloudEvents(current ?? [], streamedCloudChatEvents(queryClient, orgId, sessionId, current ?? [], events)));
-		}, STREAM_FLUSH_MS);
+		};
+		pending.timer ??= window.setTimeout(flush, STREAM_FLUSH_MS);
 	}, [orgId, queryClient, sessionId, streamKey]);
 	// Before the poll's first page there is nothing to resume from, and the
 	// poll loads the history: the stream waits for it.
@@ -798,7 +816,10 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 	const openedFor = useRef<string>(undefined);
 	useEffect(() => {
 		if (!open || !orgId) return;
-		if (openedFor.current === streamKey) void queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", orgId, sessionId] });
+		if (openedFor.current === streamKey) {
+			catchUpUntil.current = Date.now() + STREAM_CATCH_UP_MAX_MS;
+			void queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", orgId, sessionId] });
+		}
 		openedFor.current = streamKey;
 	}, [open, orgId, queryClient, sessionId, streamKey]);
 	return open;
@@ -2684,7 +2705,9 @@ export function CloudSessionChatSurface({
 		// The event stream delivers events as they are committed; the poll only
 		// catches what a dropped or not-yet-open stream missed. An open stream
 		// counts from the moment it opens, so an idle chat slows down at once.
-		refetchInterval: streaming ? CHAT_EVENTS_SAFETY_POLL_MS : CHAT_EVENTS_FALLBACK_POLL_MS,
+		// A chat with no history yet takes nothing from the stream, so a failed
+		// first read is tried again soon.
+		refetchInterval: (query) => streaming && query.state.data !== undefined ? CHAT_EVENTS_SAFETY_POLL_MS : CHAT_EVENTS_FALLBACK_POLL_MS,
 		// The newest page first, then only what came after the newest event held.
 		queryFn: async () => cloud ? loadCloudChatHistory(queryClient, client, cloud.orgId, session.id) : [] as CloudCpClientEvent[],
 	});

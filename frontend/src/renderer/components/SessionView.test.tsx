@@ -2810,14 +2810,21 @@ describe("SessionView", () => {
 		expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
 	});
 
-	it("keeps the startup screen for a new Coder Chat session", () => {
+	it.each([false, true])("follows only startup events for a Chat session's startup screen until its chat has loaded (loaded: %s)", async (loaded) => {
 		const session = workerSession("sess-2");
 		session.mode = "chat";
 		session.runtimeConnected = false;
 		session.cloud = { orgId: "cloud-org", sandboxProvider: "coder", desiredState: "running", observedState: "provisioning" };
 
-		render(<SessionView sessionId="sess-2" />);
+		const view = render(<SessionView sessionId="sess-2" />);
 		expect(screen.getByTestId("cloud-session-loader-screen")).toBeInTheDocument();
+		if (loaded) act(() => view.client.setQueryData(["cloud-chat-events", "cloud-org", "sess-2"], []));
+		await waitFor(() => expect(cloudGetSessionMock).toHaveBeenCalled());
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		const fromStart = (subscribeSessionEventsMock.mock.calls as unknown as [{ after?: number; types?: string[] }][]).filter(([options]) => options.after === 0);
+		if (loaded) expect(fromStart).toEqual([]);
+		else expect(fromStart[0][0].types).toContain("workspace.script.step");
+		for (const [options] of fromStart) expect(options.types ?? ["chat.assistant_delta"]).not.toContain("chat.assistant_delta");
 	});
 
 	describe("the first message of a session starting behind the startup screen", () => {

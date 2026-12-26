@@ -228,6 +228,9 @@ const FRESH_CONNECT_MS = 2 * 60_000;
  */
 const WORKSPACE_READY_EVENTS: ReadonlySet<string> = new Set(["workspace.setup", "workspace.script.step", "agent.ready", "chat.turn_started"]);
 
+/** The event types recordCloudWorkspaceStartupEvent reads. */
+export const WORKSPACE_STARTUP_EVENT_TYPES: readonly string[] = ["worker.connected", "worker.ready", ...WORKSPACE_READY_EVENTS];
+
 /**
  * Follows a session's startup in its event stream: a worker that has just
  * connected is preparing its workspace, so its reads wait one window before
