@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -119,7 +120,7 @@ func (b blobStore) stillHolds(relPath, sum string, size int64, ifUnreadable bool
 	if info, err := os.Lstat(filepath.Join(b.root.Name(), blobPath(sum))); errors.Is(err, fs.ErrNotExist) || err == nil && info.Size() != size {
 		return false
 	}
-	f, err := b.root.Open(filepath.FromSlash(relPath))
+	f, _, _, err := previewutil.OpenWorkspaceFile(b.root.Name(), relPath)
 	if err != nil {
 		return ifUnreadable
 	}
