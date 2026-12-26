@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useTranslation } from "react-i18next";
 import { useResizable } from "../hooks/useResizable";
 import { INSPECTOR_SEPARATOR_RESERVE_PX, inspectorMaxWidthPx } from "../lib/inspector-width";
 import { isMacPlatform } from "../lib/platform";
@@ -70,6 +71,7 @@ export function SessionInspectorRail({
 	settledClosed: boolean;
 	splitRef: RefObject<HTMLDivElement | null>;
 }) {
+	const { t } = useTranslation();
 	const gapRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
 	// The element that paints the line between the session and the inspector,
@@ -115,7 +117,7 @@ export function SessionInspectorRail({
 		return inspectorMaxWidthPx(available, sizing.maxPercent, sizing.chatMinWidth) ?? sizing.defaultWidth;
 	}, [sizing.chatMinWidth, sizing.defaultWidth, sizing.maxPercent, splitRef]);
 	const getResizeTargets = useCallback(() => [gapRef.current, panelRef.current], []);
-	const { onPointerDown, onDoubleClick } = useResizable({
+	const { onPointerDown, onDoubleClick, onKeyDown, widthRange } = useResizable({
 		cssVar: inspectorWidthVar,
 		getCssTargets: getResizeTargets,
 		storageKey: sizing.storageKey,
@@ -214,7 +216,7 @@ export function SessionInspectorRail({
 			{/* After the content: the handle reaches into the inspector's header,
 			    which is a macOS window-drag region, and Electron applies drag and
 			    no-drag in document order, so only a later no-drag punches through. */}
-			<ResizeHandle className={!isOpen ? "hidden" : undefined} data-testid="inspector-resize-handle" edge={inspectorEdge} lineCenter={inspectorLineCenter} span={inspectorSpan} onDoubleClick={onDoubleClick} onPointerDown={onPointerDown} side="left" style={noDragStyle} />
+			<ResizeHandle aria-label={t("inspector.aria")} className={!isOpen ? "hidden" : undefined} data-testid="inspector-resize-handle" edge={inspectorEdge} lineCenter={inspectorLineCenter} span={inspectorSpan} onDoubleClick={onDoubleClick} onKeyDown={onKeyDown} onPointerDown={onPointerDown} side="left" style={noDragStyle} widthRange={widthRange} />
 		</div>
 	</>;
 }

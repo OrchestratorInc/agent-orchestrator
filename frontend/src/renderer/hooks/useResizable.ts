@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
+/** Same step as the sidebar's section divider. */
+const KEYBOARD_STEP_PX = 24;
+
 type ResizableConstraint = number | (() => number);
 
 interface UseResizableOptions {
@@ -287,6 +290,29 @@ export function useResizable({
 		[applyOnFrame, edge, expandDragThreshold, flushPending, minValue, onExpand, reclamp, storageKey],
 	);
 
+	const widthRange = useCallback(() => {
+		const floor = minValue();
+		const ceiling = maxValue();
+		const now = Math.min(ceiling, Math.max(floor, widthRef.current));
+		return { now: Math.round(now), min: Math.round(floor), max: Number.isFinite(ceiling) ? Math.round(ceiling) : Math.round(now) };
+	}, [maxValue, minValue]);
+
+	const onKeyDown = useCallback(
+		(event: React.KeyboardEvent<HTMLElement>) => {
+			if (event.altKey || event.ctrlKey || event.metaKey) return;
+			const { now, min: floor, max: ceiling } = widthRange();
+			const towardWider = edge === "right" ? KEYBOARD_STEP_PX : -KEYBOARD_STEP_PX;
+			const targets: Record<string, number> = { ArrowLeft: now - towardWider, ArrowRight: now + towardWider, Home: floor, End: ceiling };
+			const next = targets[event.key];
+			if (next === undefined) return;
+			event.preventDefault();
+			apply(next);
+			preferredWidthRef.current = widthRef.current;
+			window.localStorage.setItem(storageKey, String(widthRef.current));
+		},
+		[apply, edge, storageKey, widthRange],
+	);
+
 	/** Double-click the handle to reset to the default width. */
 	const onDoubleClick = useCallback(() => {
 		preferredWidthRef.current = defaultWidth;
@@ -294,5 +320,5 @@ export function useResizable({
 		window.localStorage.setItem(storageKey, String(defaultWidth));
 	}, [apply, defaultWidth, storageKey]);
 
-	return { onPointerDown, onCollapsedPointerDown, onDoubleClick, reclamp };
+	return { onPointerDown, onCollapsedPointerDown, onDoubleClick, onKeyDown, reclamp, widthRange };
 }

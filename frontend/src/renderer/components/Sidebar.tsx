@@ -974,6 +974,8 @@ export const Sidebar = memo(function Sidebar({
 		onPointerDown: onResizePointerDown,
 		onCollapsedPointerDown: onCollapsedResizePointerDown,
 		onDoubleClick: onResizeDoubleClick,
+		onKeyDown: onResizeKeyDown,
+		widthRange,
 	} = useResizable({
 		cssVar: "--ao-sidebar-w",
 		getCssTargets: getResizeTargets,
@@ -1687,12 +1689,15 @@ export const Sidebar = memo(function Sidebar({
 
 			{/* useResizable owns clamp. */}
 			<ResizeHandle
+				aria-label={t("common.sidebar")}
 				className="group-data-[state=collapsed]:hidden"
 				edge={centerPanelEdge}
 				onDoubleClick={onResizeDoubleClick}
+				onKeyDown={onResizeKeyDown}
 				onPointerDown={onResizePointerDown}
 				side="right"
 				style={noDragStyle}
+				widthRange={widthRange}
 			/>
 			<SidebarRail
 				data-telemetry-id="sidebar.collapse"

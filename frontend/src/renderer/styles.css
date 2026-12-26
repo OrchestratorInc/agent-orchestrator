@@ -3679,8 +3679,8 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 
 /* Sidebar rows wash on keyboard focus, under the ring.
    Opt out elements that own their own fill (icon actions, brand, folder toggle,
-   NavRowHighlight hosts) so each new control does not need another !important. */
-.sidebar-focusless :focus-visible:not(.sidebar-icon-action):not(.group\/button):not([data-sidebar-brand]):not([data-project-folder]) {
+   NavRowHighlight hosts, resize handle) so each new control does not need another !important. */
+.sidebar-focusless :focus-visible:not(.sidebar-icon-action):not(.group\/button):not([data-sidebar-brand]):not([data-project-folder]):where(:not([data-slot="resize-handle"])) {
 	background-color: var(--color-interactive-hover) !important;
 	box-shadow: none !important;
 }
@@ -3921,6 +3921,13 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	[tabindex="-1"]:not(a, button, summary, select, input, [role="button"], [role="link"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="option"], [role^="menuitem"], [role="treeitem"], [role="row"], [role="gridcell"], [role="slider"], [role="separator"])
 ) {
 	outline: none;
+}
+/* The resize handle marks focus with its own line, not a box around the strip. */
+[data-slot="resize-handle"]:focus-visible {
+	outline: none;
+}
+[data-slot="resize-handle"]:focus-visible [data-resize-line] {
+	--resize-line: var(--color-ring);
 }
 .pr-tab-scroll:focus-visible {
 	outline: 2px solid var(--color-ring) !important;
