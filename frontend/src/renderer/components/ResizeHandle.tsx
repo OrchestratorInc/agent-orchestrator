@@ -68,7 +68,19 @@ export function ResizeHandle({ className, side, edge, span: panelSpan, lineCente
 		const next = widthRange?.();
 		if (next) setRange((current) => (current.now === next.now && current.min === next.min && current.max === next.max ? current : next));
 	}, [widthRange]);
-	useEffect(syncRange, [syncRange]);
+	useEffect(() => {
+		syncRange();
+		let panel = lineRef.current?.parentElement?.parentElement;
+		while (panel && getComputedStyle(panel).display === "contents") panel = panel.parentElement;
+		if (!panel) return;
+		// Follows a window resize or a reset; a drag reports once, when it ends.
+		const observer = new ResizeObserver(() => {
+			if (!document.body.classList.contains("is-resizing-x")) syncRange();
+		});
+		observer.observe(panel);
+		observer.observe(document.documentElement);
+		return () => observer.disconnect();
+	}, [syncRange]);
 	const placeLine = (strip: HTMLElement) => {
 		// Measured as the line appears, so it follows the edge wherever layout put it.
 		const target = edge?.();

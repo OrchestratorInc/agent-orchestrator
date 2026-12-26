@@ -10484,8 +10484,8 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 
 /* The gap between the two panels already marks where they divide, so the
  * resize strip in it shows no hover line. It still resizes, with the
- * col-resize cursor. */
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-testid="inspector-resize-handle"] [data-resize-line] {
+ * col-resize cursor, and still marks keyboard focus. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-testid="inspector-resize-handle"]:not(:focus-visible) [data-resize-line] {
 	display: none;
 }
 
