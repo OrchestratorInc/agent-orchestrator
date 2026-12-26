@@ -140,7 +140,7 @@
 		"i18next": "^26.3.6",
 		"ipaddr.js": "^2.5.0",
 		"jszip": "3.10.1",
-		"katex": "^0.16.47",
+		"katex": "^0.18.2",
 		"lexical": "^0.49.0",
 		"lucide-react": "^1.17.0",
 		"mdast-util-math": "^3.0.0",
