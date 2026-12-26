@@ -90,7 +90,7 @@ func New(plugins ports.CodexPluginClientFactory) *Service {
 
 // Overview lists the installed plugins and the marketplaces.
 func (s *Service) Overview(ctx context.Context, refresh bool) (Overview, error) {
-	catalog, err := s.read(ctx, refresh)
+	catalog, err := s.read(ctx, refresh, false)
 	if err != nil {
 		return Overview{}, err
 	}
@@ -123,7 +123,7 @@ func (s *Service) Search(ctx context.Context, query, marketplace string, limit i
 		limit = DefaultSearchLimit
 	}
 	limit = min(limit, MaxSearchLimit)
-	catalog, err := s.read(ctx, false)
+	catalog, err := s.read(ctx, false, false)
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -184,7 +184,7 @@ func (s *Service) Detail(ctx context.Context, id string) (ports.CodexPluginDetai
 
 // Install installs a plugin and names the apps that still need a sign-in.
 func (s *Service) Install(ctx context.Context, id string) ([]ports.CodexPluginApp, error) {
-	ref, err := s.ref(ctx, id)
+	ref, err := s.refBeforeChange(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +200,7 @@ func (s *Service) Install(ctx context.Context, id string) ([]ports.CodexPluginAp
 // Uninstall removes an installed plugin. Codex uninstalls a plugin from
 // OpenAI's remote catalog by its remote identifier and any other by its ID.
 func (s *Service) Uninstall(ctx context.Context, id string) error {
-	ref, err := s.ref(ctx, id)
+	ref, err := s.refBeforeChange(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -252,14 +252,14 @@ func (s *Service) UpgradeMarketplaces(ctx context.Context, name string) (ports.C
 
 // read returns the catalog, reading it again when it is older than catalogTTL
 // or refresh is set.
-func (s *Service) read(ctx context.Context, refresh bool) (ports.CodexPluginCatalog, error) {
+func (s *Service) read(ctx context.Context, refresh, waitForRefresh bool) (ports.CodexPluginCatalog, error) {
 	var generation uint64
 	for {
 		if err := ctx.Err(); err != nil {
 			return ports.CodexPluginCatalog{}, err
 		}
 		s.mu.Lock()
-		if s.catalog != nil && !refresh && s.now().Sub(s.catalogAt) < catalogTTL {
+		if s.catalog != nil && !refresh && (!waitForRefresh || s.reading == nil) && s.now().Sub(s.catalogAt) < catalogTTL {
 			cached := *s.catalog
 			s.mu.Unlock()
 			return cached, nil
@@ -325,12 +325,21 @@ func (s *Service) change(ctx context.Context, do func(context.Context, ports.Cod
 
 // ref finds the marketplace a plugin ID belongs to, which Codex needs to read
 // or install it.
+func (s *Service) refBeforeChange(ctx context.Context, id string) (ports.CodexPluginRef, error) {
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) > changeTimeout {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-changeTimeout))
+		defer cancel()
+	}
+	return s.ref(ctx, id)
+}
+
 func (s *Service) ref(ctx context.Context, id string) (ports.CodexPluginRef, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return ports.CodexPluginRef{}, errors.Join(ErrInvalid, errors.New("a plugin id is required"))
 	}
-	catalog, err := s.read(ctx, false)
+	catalog, err := s.read(ctx, false, true)
 	if err != nil {
 		return ports.CodexPluginRef{}, err
 	}

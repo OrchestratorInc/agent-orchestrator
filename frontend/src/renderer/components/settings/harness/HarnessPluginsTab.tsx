@@ -212,8 +212,15 @@ export function HarnessPluginsTab() {
 			{search.data && search.data.total > search.data.plugins.length ? (
 				<HarnessDetailRow label={<span className="text-xs text-settings-muted">{t("settings.codexPlugins.more", { shown: search.data.plugins.length, total: search.data.total })}</span>} />
 			) : null}
+			{search.error ? (
+				<HarnessDetailRow label={<ErrorLine error={search.error} />}>
+					<Button type="button" variant="secondary" size="sm" disabled={search.isFetching} onClick={() => void search.refetch()}>
+						{t("settings.codexPlugins.retry")}
+					</Button>
+				</HarnessDetailRow>
+			) : null}
 		</HarnessDetailGroup>
-		<ErrorLine error={install.error ?? search.error} />
+		<ErrorLine error={install.error} />
 
 		<HarnessDetailGroup
 			title={t("settings.codexPlugins.marketplaces")}
