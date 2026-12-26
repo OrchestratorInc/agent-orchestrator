@@ -65,20 +65,47 @@ func TestShutdownEndsTheHostWhenAProviderHelperEscapesItsGroup(t *testing.T) {
 	}
 }
 
-// TestEscapingProviderHelper is the provider for the test above: it ignores
-// stdin, starts a helper in a new session holding its stdout and stderr, and
-// waits to be killed.
+func TestRunTreatsACleanExitAsSuccessWhenAnEscapedHelperHoldsStderr(t *testing.T) {
+	pidFile := t.TempDir() + "/escaped.pid"
+	t.Cleanup(func() {
+		if data, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	dataDir := t.TempDir()
+	err := Run(context.Background(), Config{
+		SessionID: "escaped-stderr", DataDir: dataDir, Workdir: dataDir, Protocol: ProtocolRaw,
+		Env:  append(os.Environ(), "AO_CHAT_HOST_ESCAPING_HELPER=stderr", "AO_CHAT_HOST_ESCAPED_PID_FILE="+pidFile),
+		Argv: []string{os.Args[0], "-test.run=^TestEscapingProviderHelper$"},
+	})
+	if err != nil {
+		t.Fatalf("Run error = %v, want nil for a provider that exited 0", err)
+	}
+}
+
+// TestEscapingProviderHelper is the provider for the tests above: it starts a
+// helper in a new session holding its output, then waits to be killed, or
+// exits 0 at once in "stderr" mode, where the helper holds only stderr.
 func TestEscapingProviderHelper(t *testing.T) {
-	if os.Getenv("AO_CHAT_HOST_ESCAPING_HELPER") != "1" {
+	mode := os.Getenv("AO_CHAT_HOST_ESCAPING_HELPER")
+	if mode == "" {
 		return
 	}
 	helper := exec.Command("sleep", "300")
-	helper.Stdout, helper.Stderr = os.Stdout, os.Stderr
+	helper.Stderr = os.Stderr
+	if mode != "stderr" {
+		helper.Stdout = os.Stdout
+	}
 	helper.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := helper.Start(); err != nil {
 		os.Exit(3)
 	}
 	_ = os.WriteFile(os.Getenv("AO_CHAT_HOST_ESCAPED_PID_FILE"), []byte(strconv.Itoa(helper.Process.Pid)), 0o600)
+	if mode == "stderr" {
+		os.Exit(0)
+	}
 	// A pending timer keeps the runtime from reporting a deadlock and exiting.
 	time.Sleep(300 * time.Second)
 }

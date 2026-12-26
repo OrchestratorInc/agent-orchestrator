@@ -36,22 +36,23 @@ const FENCE = /^ {0,3}(?:(`{3,})[^`\n]*(?=\n)(?:(?:\n[\s\S]*?)??\n {0,3}\1`*[ \t
 // A whole backtick run, then the first run of exactly that length (CommonMark): `` `<details>` `` is one span.
 // A span may wrap a line but not past a blank line or a line that opens a fence (the
 // same opener FENCE takes), which end the paragraph; ```example` opens none.
-const CODE_SPAN = /(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n|\n {0,3}(?:`{3,}[^`\n]*|~{3,}[^\n]*)\n)[\s\S])*?[^`])\1(?!`)/g;
+export const CODE_SPAN = /(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n|\n {0,3}(?:`{3,}[^`\n]*|~{3,}[^\n]*)\n)[\s\S])*?[^`])\1(?!`)/g;
 // An unterminated comment hides the rest of the text, as it does on GitHub.
 const COMMENT = /<!--[\s\S]*?(?:-->|(?![\s\S]))/g;
 // A backslash before ASCII punctuation (CommonMark): `\<details\>` names the tag and opens nothing.
 const ESCAPE = /\\[!-/:-@[-`{-~]/g;
+const ATTRIBUTES = /(?:"[^"<]*"|'[^'<]*'|[^'"<>])*/.source;
 // HTML code: an opener, then the first closing tag of its name, found by the reader below.
-const HTML_CODE_OPEN = /<(pre|code)(?![\w-])(?:"[^"<]*"|'[^'<]*'|[^'"<>])*>/gi;
+const HTML_CODE_OPEN = new RegExp(String.raw`<(pre|code)(?![\w-])${ATTRIBUTES}>`, "gi");
 const HTML_CODE_CLOSE = { pre: /<\/pre\s*>/gi, code: /<\/code\s*>/gi };
 // No part of a tag holds `<`, so a tag that never closes is given up at the next `<`, not the end of the body.
-const DETAILS = /<details(?![\w-])[^<>]*>|<\/details\s*>/gi;
-const SUMMARY = /^\s*<summary(?![\w-])[^<>]*>([\s\S]*?)<\/summary\s*>/i;
+const DETAILS = new RegExp(String.raw`<details(?![\w-])${ATTRIBUTES}>|</details\s*>`, "gi");
+const SUMMARY = new RegExp(String.raw`^\s*<summary(?![\w-])${ATTRIBUTES}>([\s\S]*?)</summary\s*>`, "i");
 
 // GitHub's comment allowlist, plus the `<picture>`/`<source>` wrappers it unwraps.
 const TAGS = "a|abbr|b|bdo|blockquote|br|caption|center|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|g-emoji|h[1-6]|hr|i|img|input|ins|kbd|li|mark|ol|p|picture|pre|q|rp|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|u|ul|var|wbr";
 // One allowlisted tag: closing slash, name, attributes. A quoted value may hold `>`.
-const TAG = new RegExp(String.raw`<(\/?)(${TAGS})(?![\w-])((?:"[^"<]*"|'[^'<]*'|[^'"<>])*)>`, "gi");
+const TAG = new RegExp(String.raw`<(\/?)(${TAGS})(?![\w-])(${ATTRIBUTES})>`, "gi");
 const BLOCK_TAGS = new Set(["p", "div", "dl", "dd", "dt", "blockquote", "table", "thead", "tbody", "tfoot", "tr", "section", "figure", "figcaption", "center", "caption"]);
 const PAIRED_TAGS = /^(?:a|b|strong|i|em|h[1-6])$/;
 // Deeper nesting than this reads as text: it keeps each closing tag's work bounded.
@@ -82,6 +83,9 @@ export function isDecorativeIcon(alt: string | undefined, width: string | undefi
 	const sizes = [width, height].map((value) => Number.parseInt(value ?? "", 10)).filter(Number.isFinite);
 	return sizes.length > 0 && sizes.every((value) => value <= 32);
 }
+
+/** Which `<img>` to keep as a Markdown image. `linked` is one inside an `<a>`. */
+export type KeepImage = (src: string, linked: boolean) => boolean;
 
 /** Code set aside behind a placeholder, so nothing below reads into it. */
 type Shelf = string[];
@@ -210,6 +214,11 @@ function eachParagraph(text: string, mark: string): string {
 // Characters that would end a Markdown link target early, written as escapes the URL means the same with.
 const encodeHref = (href: string) => href.replace(/[ \t\n\r\f\v()<>[\]]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
 
+/** Alt text as a Markdown image's label: nothing in it that would end the label, its table cell or its line. */
+const imageAlt = (alt = "") => alt.replace(/[[\]|`\\\s]+/g, " ").trim();
+/** An image's address as its Markdown target, with nothing in it that would end its table cell or open code. */
+const imageHref = (src: string) => encodeHref(src).replace(/[|`]/g, (char) => char === "|" ? "%7C" : "%60");
+
 /** A closed `<a>`, `<b>`, `<i>`, `<h1>`… pair around content already converted. */
 function pair(name: string, attributes: string, content: string, summary: boolean): string {
 	if (name === "a") {
@@ -233,7 +242,7 @@ function pair(name: string, attributes: string, content: string, summary: boolea
  * arrives; an opener never closed drops its tag and keeps its words, and a stray
  * closing tag is dropped. `summary` reads it as one line, for a section's summary.
  */
-function toMarkdown(html: string, summary = false): string {
+function toMarkdown(html: string, { summary = false, keepImage }: { summary?: boolean; keepImage?: KeepImage } = {}): string {
 	const out: string[] = [];
 	const open: Array<{ name: string; attributes: string; start: number }> = [];
 	const lists: Array<{ ordered: boolean; next: number }> = [];
@@ -246,8 +255,12 @@ function toMarkdown(html: string, summary = false): string {
 		dropSpace = false;
 	};
 	let at = 0;
+	let lineStart = 0;
 	for (const tag of html.matchAll(TAG)) {
-		text(html.slice(at, tag.index));
+		const words = html.slice(at, tag.index);
+		const newline = words.lastIndexOf("\n");
+		if (newline >= 0) lineStart = at + newline + 1;
+		text(words);
 		at = tag.index! + tag[0].length;
 		const closing = tag[1] === "/";
 		const name = tag[2]!.toLowerCase();
@@ -269,12 +282,16 @@ function toMarkdown(html: string, summary = false): string {
 		switch (name) {
 			case "img": {
 				const alt = closing ? undefined : attribute(attributes, "alt")?.trim();
-				if (alt && !isDecorativeIcon(alt, attribute(attributes, "width"), attribute(attributes, "height"))) out.push(alt);
+				const src = closing || !keepImage ? undefined : attribute(attributes, "src")?.trim();
+				const icon = [attribute(attributes, "width"), attribute(attributes, "height")].some((size) => !size?.includes("%") && Number.parseInt(size ?? "", 10) <= 32);
+				if (src && !icon && keepImage!(src, open.some((frame) => frame.name === "a"))) out.push(`![${imageAlt(alt)}](${imageHref(src)})`);
+				else if (alt && !isDecorativeIcon(alt, attribute(attributes, "width"), attribute(attributes, "height"))) out.push(alt);
 				else if (!closing) dropSpace = true;
 				break;
 			}
 			case "br":
-				out.push(summary ? " " : "\n");
+				// A Markdown table row is one line: a break inside a cell must not end it.
+				out.push(summary || /^ {0,3}\|/.test(html.slice(lineStart, lineStart + 4)) ? " " : "\n");
 				break;
 			case "hr":
 				out.push("\n\n---\n\n");
@@ -304,27 +321,27 @@ function toMarkdown(html: string, summary = false): string {
 
 type Frame = { parts: Array<string | GitHubSegment> };
 
-function closeFrame(frame: Frame, shelf: Shelf): GitHubSegment {
+function closeFrame(frame: Frame, shelf: Shelf, keepImage?: KeepImage): GitHubSegment {
 	let summary = "Details";
 	const first = frame.parts[0];
 	if (typeof first === "string") {
 		const match = SUMMARY.exec(first);
 		if (match) {
-			summary = unshelve(shelf, toMarkdown(match[1]!, true)).replace(/\s+/g, " ").trim() || summary;
+			summary = unshelve(shelf, toMarkdown(match[1]!, { summary: true })).replace(/\s+/g, " ").trim() || summary;
 			frame.parts[0] = first.slice(match[0].length);
 		}
 	}
-	return { kind: "details", summary, body: segmentsOf(frame.parts, shelf) };
+	return { kind: "details", summary, body: segmentsOf(frame.parts, shelf, keepImage) };
 }
 
-function segmentsOf(parts: ReadonlyArray<string | GitHubSegment>, shelf: Shelf): GitHubSegment[] {
+function segmentsOf(parts: ReadonlyArray<string | GitHubSegment>, shelf: Shelf, keepImage?: KeepImage): GitHubSegment[] {
 	const segments: GitHubSegment[] = [];
 	for (const part of parts) {
 		if (typeof part !== "string") {
 			segments.push(part);
 			continue;
 		}
-		const text = unshelve(shelf, toMarkdown(part));
+		const text = unshelve(shelf, toMarkdown(part, { keepImage }));
 		if (!text) continue;
 		const last = segments.at(-1);
 		if (last?.kind === "markdown") last.text = `${last.text}\n\n${text}`;
@@ -333,8 +350,11 @@ function segmentsOf(parts: ReadonlyArray<string | GitHubSegment>, shelf: Shelf):
 	return segments;
 }
 
-/** A GitHub comment's body as Markdown runs and the `<details>` sections between them. */
-export function githubSegments(body: string): GitHubSegment[] {
+/**
+ * A GitHub comment's body as Markdown runs and the `<details>` sections between
+ * them. An `<img>` becomes its alt text unless `keepImage` asks for it.
+ */
+export function githubSegments(body: string, keepImage?: KeepImage): GitHubSegment[] {
 	const shelf: Shelf = [];
 	const text = setAside(body.replace(/\r\n?/g, "\n").replace(/\u0000/g, ""), shelf);
 	const stack: Frame[] = [{ parts: [] }];
@@ -346,14 +366,14 @@ export function githubSegments(body: string): GitHubSegment[] {
 		// A stray closing tag outside any section is dropped, as a browser drops it.
 		else if (stack.length > 1) {
 			const frame = stack.pop()!;
-			stack.at(-1)!.parts.push(closeFrame(frame, shelf));
+			stack.at(-1)!.parts.push(closeFrame(frame, shelf, keepImage));
 		}
 	}
 	stack.at(-1)!.parts.push(text.slice(at));
 	// Sections left open close at the end of the body.
 	while (stack.length > 1) {
 		const frame = stack.pop()!;
-		stack.at(-1)!.parts.push(closeFrame(frame, shelf));
+		stack.at(-1)!.parts.push(closeFrame(frame, shelf, keepImage));
 	}
-	return segmentsOf(stack[0]!.parts, shelf);
+	return segmentsOf(stack[0]!.parts, shelf, keepImage);
 }

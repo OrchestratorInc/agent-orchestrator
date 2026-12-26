@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -178,11 +179,11 @@ func TestBuildProjectConfigPausedKeepsRoutines(t *testing.T) {
 	}
 }
 
-func TestBuildProjectConfigDigestKeepsLimits(t *testing.T) {
+func TestBuildProjectConfigDigestOnOff(t *testing.T) {
 	changed := func(name string) bool { return name == "digest" }
-	current := func() (projectConfig, error) { return projectConfig{Digest: &digestConfig{MaxItems: 5}}, nil }
+	current := func() (projectConfig, error) { return projectConfig{}, nil }
 	got, err := buildProjectConfig(projectSetConfigOptions{digest: "on"}, changed, current)
-	if err != nil || got.Digest == nil || !got.Digest.Enabled || got.Digest.MaxItems != 5 {
+	if err != nil || got.Digest == nil || !got.Digest.Enabled {
 		t.Fatalf("--digest on = %#v, %v", got.Digest, err)
 	}
 	if got, err = buildProjectConfig(projectSetConfigOptions{digest: "off"}, changed, current); err != nil || got.Digest.Enabled {
@@ -265,6 +266,7 @@ const storedProjectConfig = `{"sessionPrefix":"old","env":{"KEEP":"1"},"preRemov
 type projectConfigCapture struct {
 	requests []string
 	putBody  []byte
+	putReply string
 }
 
 // projectConfigServer serves getBody for GET /api/v1/projects/demo and records
@@ -286,7 +288,7 @@ func projectConfigServer(t *testing.T, getBody string) (*httptest.Server, *proje
 				t.Errorf("read request body: %v", err)
 			}
 			capture.putBody = data
-			_, _ = io.WriteString(w, `{"project":{"id":"demo"}}`)
+			_, _ = io.WriteString(w, cmp.Or(capture.putReply, `{"project":{"id":"demo"}}`))
 		default:
 			http.NotFound(w, r)
 		}

@@ -60,9 +60,10 @@ const STARTED_IN_BACKGROUND = /^Agent started in background with agent_id:/;
 export type SubagentState = "working" | "waiting" | "done" | "failed" | "stopped" | "unknown";
 
 /** A subagent Orchestrator runs as a hidden session of its own. */
-export type SubagentSession = components["schemas"]["ControllersSessionView"];
+export type SubagentSession = Pick<components["schemas"]["ControllersSessionView"],
+	"id" | "createdAt" | "displayName" | "harness" | "model" | "isTerminated" | "workspacePublished" | "displayStatus" | "status" | "activity" | "provisionState">;
 
-export function isUnfinished(agent: Subagent): boolean {
+export function isUnfinished(agent: Pick<Subagent, "state">): boolean {
 	return agent.state === "working" || agent.state === "waiting";
 }
 
@@ -95,6 +96,33 @@ export type Subagent = {
 	/** Unset while the child works, so the elapsed time can keep counting. */
 	endedAt?: number;
 };
+
+/** A subagent as the right sidebar lists it. `id` is its session where it has one, else its launch. */
+export type SubagentEntry = Pick<Subagent, "title" | "harness" | "agentType" | "state" | "startedAt" | "endedAt"> & { id: string };
+
+export function subagentEntryId(launch: ConversationActivity): string {
+	return launchedSession(launch) ?? launch.id;
+}
+
+export function subagentEntries(subagents: readonly SubagentRef[], harness?: string): SubagentEntry[] {
+	return subagents.map((ref) => {
+		const agent = readSubagent(ref.launch, ref.steps, ref.live, ref.stopped);
+		return {
+			id: subagentEntryId(ref.launch),
+			title: agent.title,
+			harness: agent.harness ?? harness,
+			agentType: agent.agentType,
+			state: agent.state,
+			startedAt: agent.startedAt,
+			endedAt: agent.endedAt,
+		};
+	});
+}
+
+/** Those still at work first, then the newest. */
+export function subagentsToList(subagents: readonly SubagentEntry[]): SubagentEntry[] {
+	return [...subagents].sort((a, b) => Number(isUnfinished(b)) - Number(isUnfinished(a)) || b.startedAt - a.startedAt);
+}
 
 export function isSubagentLaunch(item: ConversationItem | undefined): item is ConversationActivity {
 	if (item?.kind !== "activity") return false;
@@ -280,14 +308,9 @@ function sessionState(session: SubagentSession): Exclude<SubagentState, "failed"
 	return session.provisionState === "provisioning" || session.activity.state === "active" ? "working" : "done";
 }
 
-/**
- * Draw each session this chat spawned as one of its subagents. `working` holds the
- * workers that are busy and `subagents` the hidden subagent sessions. An orchestrator
- * lists its workers elsewhere, so it passes no `working` and only subagents are drawn.
- */
+/** Draw each subagent session this chat started as one of its subagents; a worker it spawned stays a worker. */
 export function withSpawnedSessions(
 	items: ConversationItem[],
-	working: ReadonlySet<string> | undefined,
 	reports: ReadonlyMap<string, SessionReport>,
 	subagents: ReadonlyMap<string, SubagentSession> = new Map(),
 ): ConversationItem[] {
@@ -295,11 +318,11 @@ export function withSpawnedSessions(
 	return items.flatMap((item): ConversationItem[] => {
 		if (isStartCall(item)) return [];
 		const child = spawnedChild(item);
-		if (!child || item.kind !== "activity" || (!working && !isSubagentSpawn(item))) return [item];
+		if (!child || !isSubagentSpawn(item)) return [item];
 		const session = subagents.get(child);
 		const report = reports.get(child);
 		const reported = report?.state === "done" || report?.state === "stuck";
-		const state = session ? sessionState(session) : working?.has(child) ? "working" : undefined;
+		const state = session ? sessionState(session) : undefined;
 		const parent = item.providerItemId ?? item.id;
 		const harness = item.detail?.harness;
 		const launch: ConversationActivity = {
@@ -363,7 +386,7 @@ export function withLaunchHarness(items: ConversationItem[], gapBeforeSequence?:
 			left = undefined;
 		}
 		if (item.kind !== "activity") continue;
-		if (item.detail?.event === "provider_switch") {
+		if (item.detail?.event === "provider_switch" || item.detail?.event === "context_reset") {
 			left = stringOf(item.detail.sourceHarness) ?? left;
 			continue;
 		}
@@ -399,7 +422,7 @@ export function nestedSubagents(
 	subagents: ReadonlyMap<string, SubagentSession>,
 	running: boolean,
 ): NestedSubagents {
-	const team = partitionSubagentSteps(withSpawnedSessions(items, undefined, reports, subagents));
+	const team = partitionSubagentSteps(withSpawnedSessions(items, reports, subagents));
 	const launches = team.items.filter(isSubagentLaunch);
 	return { launches, steps: team.steps, live: new Set(running ? launches.map((launch) => launch.id) : []) };
 }

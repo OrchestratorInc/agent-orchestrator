@@ -743,3 +743,12 @@ describe("cloud control-plane proxy", () => {
 		expect(fetchImpl).toHaveBeenCalledTimes(2);
 	});
 });
+
+it("rethrows a Chromium network failure from the share request that made it", async () => {
+	const original = new Error("net::ERR_CONNECTION_CLOSED");
+	original.stack = "Error: net::ERR_CONNECTION_CLOSED\n    at node:electron/js2c/browser_init:2:113";
+	const api: CloudShareApi = { getToken: async () => "token-1", fetch: async () => { throw original; } };
+	const thrown = await listShareLinks(api, "https://cp.test").catch((error: unknown) => error);
+	expect(thrown).toMatchObject({ name: "Error", message: original.message, cause: original });
+	expect((thrown as Error).stack).toContain("cloud-share");
+});

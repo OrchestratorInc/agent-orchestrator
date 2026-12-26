@@ -4,21 +4,15 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
-	ArrowUp,
 	Check,
 	ChevronRight,
 	CircleDashed,
 	Clock,
-	ExternalLink,
 	GitMerge,
 	GitPullRequest,
 	GitPullRequestClosed,
 	GitPullRequestDraft,
-	ListFilter,
-	MessageSquare,
-	MoreHorizontal,
 	Search,
-	SlidersHorizontal,
 	X,
 } from "@/components/app-icons";
 import { useOrchestratorChildren, type OrchestratorChildView } from "../hooks/useOrchestratorChildren";
@@ -54,25 +48,13 @@ import { useUiStore } from "../stores/ui-store";
 import type { PullRequestFacts, WorkspaceSession } from "../types/workspace";
 import { AgentAvatar } from "./AgentAvatar";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { useCopyToClipboard } from "./SessionContextMenuItems";
 import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { Button } from "./ui/button";
-import {
-	DropdownMenu,
-	DropdownMenuCheckboxItem,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuRadioGroup,
-	DropdownMenuRadioItem,
-	DropdownMenuSeparator,
-	DropdownMenuShortcut,
-	DropdownMenuTrigger,
-} from "./ui/dropdown-menu";
 import { Input } from "./ui/input";
 import { Pressable } from "./ui/pressable";
 import { Skeleton } from "./ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { WorkerFilterMenu, WorkerFilterPills, WorkerMessageForm, WorkerRowActions, WorkerViewMenu } from "./WorkerListControls";
 
 const ROW_SELECTOR = "[data-worker-row]";
 
@@ -111,6 +93,8 @@ export function OrchestratorChildrenSection({ session }: { session: WorkspaceSes
 	const [filters, setFilters] = useState<WorkerFilters>(NO_WORKER_FILTERS);
 	const [focusedId, setFocusedId] = useState<string | null>(null);
 	const [composeFor, setComposeFor] = useState<string | null>(null);
+	// Polling can move a worker to a different group and remount its row.
+	const [drafts, setDrafts] = useState(() => new Map<string, string>());
 	const [killTarget, setKillTarget] = useState<OrchestratorChildView | null>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
@@ -193,12 +177,18 @@ export function OrchestratorChildrenSection({ session }: { session: WorkspaceSes
 		searchRef.current?.focus();
 	};
 
-	const sendMessage = (worker: OrchestratorChildView, text: string) => {
+	const sendMessage = (worker: OrchestratorChildView, draft: string) => {
 		actions.sendMessage.mutate(
-			{ worker, text },
+			{ worker, text: draft.trim() },
 			{
 				onSuccess: () => {
-					setComposeFor(null);
+					setDrafts((current) => {
+						if (current.get(worker.id) !== draft) return current;
+						const next = new Map(current);
+						next.delete(worker.id);
+						return next;
+					});
+					setComposeFor((current) => (current === worker.id ? null : current));
 					showGlobalToast(t("inspector.workersMessageSent", { name: worker.title }), undefined, "success");
 				},
 				onError: () => showGlobalToast(t("inspector.workersMessageFailed", { name: worker.title }), undefined, "error"),
@@ -295,13 +285,15 @@ export function OrchestratorChildrenSection({ session }: { session: WorkspaceSes
 											composing={composeFor === worker.child.id}
 											density={options.density}
 											divider={index > 0}
+										draft={drafts.get(worker.child.id) ?? ""}
 											key={worker.child.id}
 											now={now}
 											onCompose={(on) => setComposeFor(on ? worker.child.id : null)}
+										onDraftChange={(draft) => setDrafts((current) => new Map(current).set(worker.child.id, draft))}
 											onFocus={() => setFocusedId(worker.child.id)}
 											onKill={() => setKillTarget(worker.child)}
 											onOpen={() => openWorker(worker.child)}
-											onSend={(text) => sendMessage(worker.child, text)}
+										onSend={(draft) => sendMessage(worker.child, draft)}
 											sending={actions.sendMessage.isPending}
 											showRepository={showRepository}
 											worker={worker}
@@ -330,39 +322,7 @@ export function OrchestratorChildrenSection({ session }: { session: WorkspaceSes
 						sort={options.sort}
 					/>
 				) : null}
-				{filters.repositories.length > 0 || filters.hasPullRequest ? (
-					<div className="flex flex-wrap items-center gap-1">
-						{filters.repositories.map((repository) => (
-							<Button
-								aria-label={t("inspector.workersRemoveFilter", { name: repository })}
-								key={repository}
-								onClick={() => setFilters((current) => ({ ...current, repositories: current.repositories.filter((item) => item !== repository) }))}
-								shape="pill"
-								size="xs"
-								variant="secondary"
-							>
-								{repository.split("/")[1] ?? repository}
-								<X aria-hidden="true" className="size-icon-xs text-muted-foreground" />
-							</Button>
-						))}
-						{filters.hasPullRequest ? (
-							<Button
-								aria-label={t("inspector.workersRemoveFilter", { name: t("inspector.workersFilterHasPrChip") })}
-								onClick={() => setFilters((current) => ({ ...current, hasPullRequest: false }))}
-								shape="pill"
-								size="xs"
-								variant="secondary"
-							>
-								{t("inspector.workersFilterHasPrChip")}
-								<X aria-hidden="true" className="size-icon-xs text-muted-foreground" />
-							</Button>
-						) : null}
-						<Button onClick={() => setFilters((current) => ({ ...current, repositories: [], hasPullRequest: false }))} size="xs" variant="link">
-							{t("inspector.workersClearFilters")}
-						</Button>
-						<span className="ml-auto text-xs tabular-nums text-passive">{t("inspector.workersShown", { shown: matching.length, total: children.length })}</span>
-					</div>
-				) : null}
+				<WorkerFilterPills filters={filters} onFilters={setFilters} shown={matching.length} total={children.length} />
 				{body}
 			</div>
 			<ConfirmDialog
@@ -400,7 +360,6 @@ function WorkersToolbar({
 	sort: WorkerSort;
 }) {
 	const { t } = useTranslation();
-	const filterActive = filters.repositories.length > 0 || filters.hasPullRequest;
 	return (
 		<div className="flex items-center gap-1">
 			<div className="relative min-w-0 flex-1">
@@ -442,74 +401,8 @@ function WorkersToolbar({
 					</Button>
 				) : null}
 			</div>
-			<DropdownMenu>
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<DropdownMenuTrigger asChild>
-							<Button aria-label={t("inspector.workersFilter")} data-active={filterActive ? "true" : undefined} size="icon-sm" variant="quiet">
-								<ListFilter aria-hidden="true" className="size-icon-md" />
-							</Button>
-						</DropdownMenuTrigger>
-					</TooltipTrigger>
-					<TooltipContent>{t("inspector.workersFilter")}</TooltipContent>
-				</Tooltip>
-				<DropdownMenuContent align="end" className="w-56">
-					{repositories.length > 0 ? (
-						<>
-							<DropdownMenuLabel>{t("inspector.workersFilterRepository")}</DropdownMenuLabel>
-							{repositories.map((repository) => (
-								<DropdownMenuCheckboxItem
-									checked={filters.repositories.includes(repository)}
-									key={repository}
-									onCheckedChange={(checked) =>
-										onFilters((current) => ({
-											...current,
-											repositories: checked ? [...current.repositories, repository] : current.repositories.filter((item) => item !== repository),
-										}))
-									}
-									onSelect={(event) => event.preventDefault()}
-								>
-									{repository.split("/")[1] ?? repository}
-								</DropdownMenuCheckboxItem>
-							))}
-							<DropdownMenuSeparator />
-						</>
-					) : null}
-					<DropdownMenuCheckboxItem
-						checked={filters.hasPullRequest}
-						onCheckedChange={(checked) => onFilters((current) => ({ ...current, hasPullRequest: checked === true }))}
-						onSelect={(event) => event.preventDefault()}
-					>
-						{t("inspector.workersFilterHasPr")}
-					</DropdownMenuCheckboxItem>
-				</DropdownMenuContent>
-			</DropdownMenu>
-			<DropdownMenu>
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<DropdownMenuTrigger asChild>
-							<Button aria-label={t("inspector.workersView")} size="icon-sm" variant="quiet">
-								<SlidersHorizontal aria-hidden="true" className="size-icon-md" />
-							</Button>
-						</DropdownMenuTrigger>
-					</TooltipTrigger>
-					<TooltipContent>{t("inspector.workersView")}</TooltipContent>
-				</Tooltip>
-				<DropdownMenuContent align="end" className="w-52">
-					<DropdownMenuLabel>{t("inspector.workersSortLabel")}</DropdownMenuLabel>
-					<DropdownMenuRadioGroup onValueChange={(value) => setWorkerListSort(value as WorkerSort)} value={sort}>
-						<DropdownMenuRadioItem value="urgency">{t("inspector.workersSort.urgency")}</DropdownMenuRadioItem>
-						<DropdownMenuRadioItem value="recent">{t("inspector.workersSort.recent")}</DropdownMenuRadioItem>
-						<DropdownMenuRadioItem value="name">{t("inspector.workersSort.name")}</DropdownMenuRadioItem>
-					</DropdownMenuRadioGroup>
-					<DropdownMenuSeparator />
-					<DropdownMenuLabel>{t("inspector.workersDensityLabel")}</DropdownMenuLabel>
-					<DropdownMenuRadioGroup onValueChange={(value) => setWorkerListDensity(value as WorkerListDensity)} value={density}>
-						<DropdownMenuRadioItem value="comfortable">{t("inspector.workersDensity.comfortable")}</DropdownMenuRadioItem>
-						<DropdownMenuRadioItem value="compact">{t("inspector.workersDensity.compact")}</DropdownMenuRadioItem>
-					</DropdownMenuRadioGroup>
-				</DropdownMenuContent>
-			</DropdownMenu>
+			<WorkerFilterMenu filters={filters} onFilters={onFilters} repositories={repositories} />
+			<WorkerViewMenu density={density} onDensity={setWorkerListDensity} onSort={setWorkerListSort} sort={sort} sortLabel={t("inspector.workersSortLabel")} />
 		</div>
 	);
 }
@@ -584,10 +477,12 @@ function WorkerRow({
 	composing,
 	density,
 	divider,
+	draft,
 	now,
 	sending,
 	showRepository,
 	onCompose,
+	onDraftChange,
 	onFocus,
 	onKill,
 	onOpen,
@@ -598,19 +493,19 @@ function WorkerRow({
 	composing: boolean;
 	density: WorkerListDensity;
 	divider: boolean;
+	draft: string;
 	now: number;
 	sending: boolean;
 	showRepository: boolean;
 	onCompose: (on: boolean) => void;
+	onDraftChange: (draft: string) => void;
 	onFocus: () => void;
 	onKill: () => void;
 	onOpen: () => void;
-	onSend: (text: string) => void;
+	onSend: (draft: string) => void;
 }) {
 	const { t } = useTranslation();
-	const copy = useCopyToClipboard();
 	const [menuOpen, setMenuOpen] = useState(false);
-	const [draft, setDraft] = useState("");
 	const { child, glyph, reason, group, since } = worker;
 	const compact = density === "compact";
 	const state = stateText(worker, t);
@@ -702,100 +597,17 @@ function WorkerRow({
 				</span>
 			</Pressable>
 			{/* One fixed action slot over the time, so the title never moves. */}
-			<div
-				className={cn(
-					"absolute right-1.5 flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100",
-					compact ? "top-1/2 -translate-y-1/2" : "top-1.5",
-					menuOpen && "opacity-100",
-				)}
-				data-worker-actions=""
-			>
-				{child.isTerminated ? null : (
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button aria-label={t("inspector.workersSendMessageTo", { name: child.title })} onClick={() => onCompose(true)} size="icon-xs" tabIndex={actionTab} variant="quiet">
-								<MessageSquare aria-hidden="true" className="size-icon-sm" />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent>{t("inspector.workersSendMessage")}</TooltipContent>
-					</Tooltip>
-				)}
-				{openPr ? (
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button asChild size="icon-xs" tabIndex={actionTab} variant="quiet">
-								<a aria-label={t("inspector.openPR", { number: openPr.number })} href={openPr.url} rel="noreferrer" target="_blank">
-									<ExternalLink aria-hidden="true" className="size-icon-sm" />
-								</a>
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent>{t("inspector.openPR", { number: openPr.number })}</TooltipContent>
-					</Tooltip>
-				) : null}
-				<DropdownMenu onOpenChange={setMenuOpen} open={menuOpen}>
-					<DropdownMenuTrigger asChild>
-						<Button aria-label={t("inspector.workersActions", { name: child.title })} size="icon-xs" tabIndex={actionTab} variant="quiet">
-							<MoreHorizontal aria-hidden="true" className="size-icon-sm" />
-						</Button>
-					</DropdownMenuTrigger>
-					<DropdownMenuContent align="end" className="w-52">
-						<DropdownMenuItem onSelect={onOpen}>
-							{t("inspector.workersOpenSession")}
-							<DropdownMenuShortcut>↵</DropdownMenuShortcut>
-						</DropdownMenuItem>
-						{child.isTerminated ? null : (
-							<DropdownMenuItem onSelect={() => onCompose(true)}>
-								{t("inspector.workersSendMessage")}
-								<DropdownMenuShortcut>M</DropdownMenuShortcut>
-							</DropdownMenuItem>
-						)}
-						{openPr ? (
-							<DropdownMenuItem onSelect={() => window.open(openPr.url, "_blank", "noopener,noreferrer")}>
-								{t("inspector.openPR", { number: openPr.number })}
-								<DropdownMenuShortcut>O</DropdownMenuShortcut>
-							</DropdownMenuItem>
-						) : null}
-						{child.branch ? <DropdownMenuItem onSelect={() => copy(child.branch)}>{t("inspector.workersCopyBranch")}</DropdownMenuItem> : null}
-						{child.isTerminated ? null : (
-							<>
-								<DropdownMenuSeparator />
-								<DropdownMenuItem onSelect={onKill} variant="destructive">
-									{t("inspector.workersKill")}
-								</DropdownMenuItem>
-							</>
-						)}
-					</DropdownMenuContent>
-				</DropdownMenu>
-			</div>
-			{composing ? (
-				<form
-					className="flex items-center gap-1 px-2.5 pb-2 pl-7"
-					onSubmit={(event) => {
-						event.preventDefault();
-						if (draft.trim()) onSend(draft.trim());
-					}}
-				>
-					<Input
-						aria-label={t("inspector.workersMessagePlaceholder", { name: child.title })}
-						autoFocus
-						className="h-control-md min-w-0 flex-1"
-						data-field="compact"
-						disabled={sending}
-						onChange={(event) => setDraft(event.target.value)}
-						onKeyDown={(event) => {
-							if (event.key === "Escape") {
-								event.preventDefault();
-								onCompose(false);
-							}
-						}}
-						placeholder={t("inspector.workersMessagePlaceholder", { name: child.title })}
-						value={draft}
-					/>
-					<Button aria-label={t("inspector.workersMessageSend")} disabled={sending || !draft.trim()} size="icon-sm" type="submit" variant="primary">
-						<ArrowUp aria-hidden="true" className="size-icon-md" />
-					</Button>
-				</form>
-			) : null}
+			<WorkerRowActions
+				child={child}
+				className={cn("opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100", compact ? "top-1/2 -translate-y-1/2" : "top-1.5", menuOpen && "opacity-100")}
+				menuOpen={menuOpen}
+				onCompose={() => onCompose(true)}
+				onKill={onKill}
+				onMenuOpenChange={setMenuOpen}
+				onOpen={onOpen}
+				tabIndex={actionTab}
+			/>
+			{composing ? <WorkerMessageForm child={child} className="px-2.5 pl-7" draft={draft} onClose={() => onCompose(false)} onDraftChange={onDraftChange} onSend={onSend} sending={sending} /> : null}
 		</li>
 	);
 }

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import { CloudCpError } from "../../lib/cloud-cp";
 import type { UseCoderTemplatesResult } from "../../hooks/useCoderTemplates";
+import { TooltipProvider } from "../ui/tooltip";
 import { CoderSettingsSection } from "./CoderSettingsSection";
 
 // Mutable mock state so each test drives the loaded config and the template list
@@ -28,6 +29,7 @@ vi.mock("../../hooks/useCloudCp", () => ({
 	}),
 }));
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: mocks.org.value }) }));
+vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: [] }) }));
 vi.mock("../../hooks/useOrgCoderConfig", () => ({
 	orgCoderConfigQueryKey: ["cloud-org-coder-config"],
 	useOrgCoderConfig: () => mocks.config,
@@ -45,6 +47,7 @@ function renderSection(queryClient = new QueryClient()) {
 		<QueryClientProvider client={queryClient}>
 			<CoderSettingsSection />
 		</QueryClientProvider>,
+		{ wrapper: TooltipProvider },
 	);
 }
 
@@ -327,7 +330,7 @@ describe("CoderSettingsSection dev environment", () => {
 		mocks.config.data = undefined;
 		const user = userEvent.setup();
 		renderSection();
-		await user.type(screen.getByLabelText("Coder URL or IP *"), "https://coder.test");
+		await user.type(screen.getByLabelText("Coder URL *"), "https://coder.test");
 		await user.type(screen.getByLabelText("API token *"), "secret");
 		await user.click(screen.getByRole("button", { name: "Save and fetch templates" }));
 		await waitFor(() => expect(mocks.putOrgCoderConfig).toHaveBeenCalledTimes(1));
@@ -352,7 +355,7 @@ describe("CoderSettingsSection removing the connection", () => {
 		renderSection(queryClient);
 		await user.click(screen.getByRole("button", { name: "Remove connection" }));
 		const dialog = await screen.findByRole("dialog");
-		expect(within(dialog).getByText(/New Coder sessions will run on Orchestrator's managed Coder/)).toBeInTheDocument();
+		expect(within(dialog).getByText(/Projects that run on Coder can't start new sessions until a Coder is connected again/)).toBeInTheDocument();
 		expect(mocks.deleteOrgCoderConfig).not.toHaveBeenCalled();
 		await user.click(within(dialog).getByRole("button", { name: "Remove" }));
 		await waitFor(() => expect(mocks.deleteOrgCoderConfig).toHaveBeenCalledWith("org-1"));
@@ -387,7 +390,7 @@ describe("CoderSettingsSection removing the connection", () => {
 			"Sessions still run on this Coder connection. Remove their projects or sessions first.",
 		);
 		// The connection stays on the page.
-		expect(screen.getByLabelText("Coder URL or IP *")).toHaveValue("https://coder.test");
+		expect(screen.getByLabelText("Coder URL *")).toHaveValue("https://coder.test");
 	});
 
 	it("offers no removal without a stored connection", () => {
@@ -407,7 +410,7 @@ describe("CoderSettingsSection removing the connection", () => {
 		mocks.config.data = { ...currentConfig, editable: true };
 		renderSection();
 		expect(screen.queryByText(/can no longer connect its own Coder/)).toBeNull();
-		expect(screen.getByLabelText("Coder URL or IP *")).toBeEnabled();
+		expect(screen.getByLabelText("Coder URL *")).toBeEnabled();
 		expect(screen.getByRole("button", { name: "Save and fetch templates" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Remove connection" })).toBeInTheDocument();
 	});
@@ -416,7 +419,7 @@ describe("CoderSettingsSection removing the connection", () => {
 		mocks.config.data = { ...currentConfig, editable: false, workerUser: "workspace" };
 		renderSection();
 		expect(screen.getByText("Your organization can no longer connect its own Coder. You can remove this connection.")).toBeInTheDocument();
-		expect(screen.getByLabelText("Coder URL or IP *")).toBeDisabled();
+		expect(screen.getByLabelText("Coder URL *")).toBeDisabled();
 		expect(screen.getByLabelText("API token *")).toBeDisabled();
 		expect(screen.getByRole("switch", { name: "Run the agent as the workspace user" })).toBeDisabled();
 		expect(screen.queryByRole("button", { name: "Save and fetch templates" })).toBeNull();

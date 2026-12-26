@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -50,6 +51,9 @@ func (s *Service) watchBackgroundTasks(c *Controller) {
 		watcher.SetBackgroundTasksChanged(func() {
 			c.invalidateBackgroundTasks()
 			s.notifyBackgroundTasksChanged(c)
+			if c.needsEndpointRefresh() {
+				c.tryTriggerEndpointRefresh()
+			}
 		})
 	}
 }
@@ -73,6 +77,57 @@ func (s *Service) publishBackgroundTasksChanged(id domain.SessionID) {
 			// Clients do not poll, so a dropped change would leave a stale reading.
 			delete(s.taskSubscribers, changes)
 			close(changes)
+		}
+	}
+}
+
+// SetUrgentWriteNotifier registers a callback fired after urgent conversation writes.
+func (s *Service) SetUrgentWriteNotifier(fn func()) {
+	s.deltaMu.Lock()
+	s.onUrgentWrite = fn
+	s.deltaMu.Unlock()
+}
+
+func (s *Service) notifyUrgentWrite() {
+	s.deltaMu.Lock()
+	fn := s.onUrgentWrite
+	s.deltaMu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// SubscribeChatDeltas returns a channel of live committed assistant deltas and an unsubscribe function.
+func (s *Service) SubscribeChatDeltas() (<-chan domain.ChatDeltaEvent, func()) {
+	deltas := make(chan domain.ChatDeltaEvent, 256)
+	s.deltaMu.Lock()
+	if s.deltaSubscribers == nil {
+		s.deltaSubscribers = make(map[chan domain.ChatDeltaEvent]struct{})
+	}
+	s.deltaSubscribers[deltas] = struct{}{}
+	s.deltaMu.Unlock()
+	return deltas, func() {
+		s.deltaMu.Lock()
+		delete(s.deltaSubscribers, deltas)
+		s.deltaMu.Unlock()
+	}
+}
+
+func (s *Service) notifyChatDelta(c *Controller, delta domain.ChatDeltaEvent) {
+	s.mu.RLock()
+	current := s.controllers[c.sessionID] == c
+	s.mu.RUnlock()
+	if !current {
+		return
+	}
+	s.deltaMu.Lock()
+	defer s.deltaMu.Unlock()
+	for ch := range s.deltaSubscribers {
+		select {
+		case ch <- delta:
+		default:
+			delete(s.deltaSubscribers, ch)
+			close(ch)
 		}
 	}
 }
@@ -109,6 +164,7 @@ func (s *Service) BackgroundTasks(ctx context.Context, id domain.SessionID) (Bac
 	var tasks []ports.ChatBackgroundTask
 	var sampledAt time.Time
 	var partial bool
+	var providerErr error
 	watcher, _ := controller.conv.(ports.ChatBackgroundTaskWatcher)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -117,22 +173,23 @@ func (s *Service) BackgroundTasks(ctx context.Context, id domain.SessionID) (Bac
 		controller.backgroundMu.Lock()
 		out.Watching = watcher != nil && watcher.WatchesBackgroundTasks()
 		cacheFor := time.Second
-		if controller.backgroundErr != nil {
+		switch {
+		case controller.backgroundErr != nil:
 			cacheFor = 5 * time.Second
+		case out.Watching:
+			// Changes drop the sample. Shorter than the app's one-minute check, so that
+			// check reaches the provider and corrects a change nobody reported.
+			cacheFor = 45 * time.Second
 		}
 		unsupported := errors.Is(controller.backgroundErr, ports.ErrBackgroundTasksUnsupported)
-		// A watched sample stays current until the provider reports a change.
-		current := unsupported || (out.Watching && controller.backgroundErr == nil) || s.now().Sub(controller.backgroundSampledAt) < cacheFor
+		current := unsupported || s.now().Sub(controller.backgroundSampledAt) < cacheFor
 		if !controller.backgroundSampledAt.IsZero() && current {
-			readErr := controller.backgroundErr
+			providerErr = controller.backgroundErr
 			tasks = append([]ports.ChatBackgroundTask(nil), controller.backgroundTasks...)
 			sampledAt, partial = controller.backgroundSampledAt, controller.backgroundPartial
 			controller.backgroundMu.Unlock()
 			if unsupported {
 				return out, nil
-			}
-			if readErr != nil {
-				return out, readErr
 			}
 			break
 		}
@@ -190,6 +247,11 @@ func (s *Service) BackgroundTasks(ctx context.Context, id domain.SessionID) (Bac
 		fresh.Metadata.ControllerGeneration != out.Generation || current != controller || controller.State() == ports.ChatControllerStopped {
 		return out, nil
 	}
+	if providerErr != nil {
+		unavailable := apierr.Unavailable("BACKGROUND_TASKS_UNAVAILABLE", "the agent did not report its background tasks")
+		unavailable.Cause = providerErr
+		return out, unavailable
+	}
 	out.Availability = "ready"
 	if partial {
 		out.Availability = "partial"
@@ -229,13 +291,11 @@ func (s *Service) StopBackgroundTask(ctx context.Context, id domain.SessionID, t
 	}
 	stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := stopper.StopBackgroundTask(stopCtx, taskID); err != nil {
-		return err
-	}
-	// The next reading must ask the provider again, not reuse the sample
-	// taken before the stop.
+	err = stopper.StopBackgroundTask(stopCtx, taskID)
+	// The next reading must ask the provider again, not reuse the sample taken
+	// before the stop. A failed stop can mean the task is already gone.
 	controller.invalidateBackgroundTasks()
-	return nil
+	return err
 }
 
 func (c *Controller) invalidateBackgroundTasks() {

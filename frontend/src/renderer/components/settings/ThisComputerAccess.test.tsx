@@ -27,11 +27,13 @@ const fake = vi.hoisted(() => {
 		readsUntilTunnel: 0,
 		passwordsIssued: 0,
 		linked: false,
+		// The account the token was issued to, as AccountTokenOwner.
+		owner: "",
 		// Status reads left while the daemon downloads its own cloudflared.
 		downloadReads: 0,
 	};
 	const cloud = {
-		hosts: new Map<string, { label: string; url: string; token: string; cloudSessions?: boolean }>(),
+		hosts: new Map<string, { label: string; url: string; token: string; cloudAccess?: string }>(),
 		failPut: false,
 		failCloudSessions: false,
 		failDelete: false,
@@ -44,6 +46,8 @@ const fake = vi.hoisted(() => {
 		const ready = daemon.enabled && daemon.tunnelHost !== "";
 		return {
 			enabled: daemon.enabled,
+			accountLinked: daemon.linked,
+			...(daemon.linked && daemon.owner ? { accountOwner: daemon.owner } : {}),
 			loopbackOnly: false,
 			noPublicTunnel: daemon.noPublicTunnel,
 			useTailscale: daemon.useTailscale,
@@ -117,6 +121,7 @@ const fake = vi.hoisted(() => {
 					return { error: { error: { code: "forbidden", message: "connection password required" } } };
 				}
 				daemon.linked = true;
+				daemon.owner = init?.headers?.["X-AO-Account-ID"] ?? "";
 				return { data: { hostId: HOST_ID, token: TOKEN, hostKey: "k".repeat(43) } };
 			}
 			default:
@@ -140,7 +145,7 @@ const fake = vi.hoisted(() => {
 			const host = cloud.hosts.get(hostId);
 			if (!host) return reply(404);
 			if (cloud.failCloudSessions) return reply(503);
-			host.cloudSessions = (JSON.parse(body ?? "{}") as { on: boolean }).on;
+			host.cloudAccess = (JSON.parse(body ?? "{}") as { level: string }).level;
 			return reply(204);
 		}
 		if (method === "PUT") {
@@ -164,7 +169,7 @@ const fake = vi.hoisted(() => {
 		}
 		return reply(405);
 	};
-	return { HOST_ID, TOKEN, TUNNEL, FIXED, TAILNET, daemon, cloud, log, tokenRequests, readStatus, post, cloudRequest, computerName: "Dhruv’s Mac mini" };
+	return { HOST_ID, TOKEN, TUNNEL, FIXED, TAILNET, daemon, cloud, log, tokenRequests, readStatus, post, cloudRequest, computerName: "Dhruv’s Mac mini", account: new AbortController() };
 });
 
 vi.mock("../../lib/api-client", () => ({
@@ -181,6 +186,7 @@ vi.mock("../../lib/api-client", () => ({
 vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes: { computerName: async () => fake.computerName } } }));
 vi.mock("../../lib/cloud-session", () => ({
 	useCloudSession: () => ({ status: "authenticated", session: { user: { id: "user_01JAO" } }, signIn: vi.fn() }),
+	watchSignedInAccount: () => ({ signal: fake.account.signal, stop: vi.fn() }),
 }));
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "https://cp.example.test" } }) }));
 
@@ -188,7 +194,9 @@ import { TooltipProvider } from "../ui/tooltip";
 import { ThisComputerAccess } from "./ThisComputerAccess";
 
 const SWITCH = { name: "Allow access from your devices" };
-const CLOUD_SESSIONS = { name: "Let Cloud sessions start work here" };
+const OFF = { name: /^Off/ };
+const START = { name: /^Start sessions/ };
+const FULL = { name: /^Full access/ };
 type CloudBridge = { cloudCp: { request: typeof fake.cloudRequest } };
 const cloudBridge = () => (window as unknown as { ao: CloudBridge }).ao.cloudCp;
 const originalCloudRequest = cloudBridge().request;
@@ -215,8 +223,9 @@ beforeEach(() => {
 afterEach(() => {
 	vi.useRealTimers();
 	cloudBridge().request = originalCloudRequest;
-	Object.assign(fake.daemon, { enabled: false, password: "", noPublicTunnel: false, useTailscale: false, connector: true, tunnelHost: "", tunnelError: "", readsUntilTunnel: 0, passwordsIssued: 0, linked: false, downloadReads: 0 });
+	Object.assign(fake.daemon, { enabled: false, password: "", noPublicTunnel: false, useTailscale: false, connector: true, tunnelHost: "", tunnelError: "", readsUntilTunnel: 0, passwordsIssued: 0, linked: false, owner: "", downloadReads: 0 });
 	fake.cloud.hosts.clear();
+	window.localStorage.clear();
 	fake.cloud.failPut = false;
 	fake.cloud.failCloudSessions = false;
 	fake.cloud.failDelete = false;
@@ -225,6 +234,36 @@ afterEach(() => {
 	fake.log.length = 0;
 	fake.tokenRequests.length = 0;
 	fake.computerName = "Dhruv’s Mac mini";
+	fake.account = new AbortController();
+});
+
+it("is off while another account holds this computer, and turning it on moves it back to this account", async () => {
+	// Signed in to another account, linked there, then signed back in here:
+	// this account still lists the computer, under a token it refuses.
+	Object.assign(fake.daemon, { enabled: true, password: "pw-1", linked: true, owner: "user_other", tunnelHost: fake.FIXED });
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
+	renderAccess();
+	const access = await readySwitch();
+	expect(access).toHaveAttribute("aria-checked", "false");
+	expect(screen.getByRole("status")).toHaveTextContent("Another Orchestrator account holds this computer, so your devices see it offline.");
+
+	fireEvent.click(access);
+	await waitFor(() => expect(access).toHaveAttribute("aria-checked", "true"));
+	expect(fake.tokenRequests).toEqual([{ authorization: "Bearer pw-1", account: "user_01JAO" }]);
+	expect(fake.daemon.owner).toBe("user_01JAO");
+	// Linked again under the same listing: nothing was removed first, and the connector was asked to move.
+	expect(fake.log).toContain(`cloud PUT ${fake.HOST_ID}`);
+	expect(fake.log).not.toContain(`cloud DELETE ${fake.HOST_ID}`);
+	expect(fake.log).toContain("/api/v1/mobile/remote-access");
+	expect(screen.getByRole("status")).toHaveTextContent("Reachable from anywhere as Dhruv’s Mac mini.");
+});
+
+it("is on while this account holds this computer", async () => {
+	Object.assign(fake.daemon, { enabled: true, password: "pw-1", linked: true, owner: "user_01JAO", tunnelHost: fake.FIXED });
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
+	renderAccess();
+	const access = await readySwitch();
+	await waitFor(() => expect(access).toHaveAttribute("aria-checked", "true"));
 });
 
 it("shows the same Use Tailscale switch, and turning it on keeps access from your devices on", async () => {
@@ -369,6 +408,82 @@ it("turns off by cutting access and removing this computer from the account", as
 	await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
 });
 
+it("renames this computer on the account, leaving its address, and keeps the name when it is turned off and on", async () => {
+	fake.post("/api/v1/mobile/enable");
+	fake.log.length = 0;
+	Object.assign(fake.daemon, { linked: true, owner: "user_01JAO", tunnelHost: fake.FIXED });
+	fake.cloud.fixedAddresses = false;
+	const url = `https://${fake.TAILNET}`;
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url, token: fake.TOKEN });
+	renderAccess();
+	const toggle = await readySwitch();
+	const typeName = async (name: string) => {
+		fireEvent.click(await screen.findByRole("button", { name: "Edit Name" }));
+		const input = screen.getByRole("textbox", { name: "Name" });
+		fireEvent.change(input, { target: { value: name } });
+		fireEvent.keyDown(input, { key: "Enter" });
+	};
+	await typeName("  ");
+	expect(fake.log).toEqual([]);
+
+	await typeName(" Studio ");
+	expect(await screen.findByText("Reachable from anywhere as Studio.")).toBeVisible();
+	expect(fake.cloud.hosts.get(fake.HOST_ID)).toEqual({ label: "Studio", url, token: fake.TOKEN });
+
+	fake.cloud.failPut = true;
+	await typeName("Attic");
+	expect(await screen.findByRole("alert")).toHaveTextContent("Could not rename this computer.");
+	expect(screen.getByRole("button", { name: "Edit Name" })).toHaveTextContent("Studio");
+	fake.cloud.failPut = false;
+
+	fake.cloud.hosts.get(fake.HOST_ID)!.label = "Renamed on a phone";
+	fireEvent.click(toggle);
+	await waitFor(() => expect(fake.cloud.hosts.size).toBe(0));
+	await waitFor(() => expect(toggle).toBeEnabled());
+	fireEvent.click(toggle);
+	await waitFor(() => expect(fake.cloud.hosts.get(fake.HOST_ID)?.label).toBe("Renamed on a phone"));
+});
+
+it("saves names committed during a save in order, keeps one being typed, and drops a rename once another account signs in", async () => {
+	fake.post("/api/v1/mobile/enable");
+	Object.assign(fake.daemon, { linked: true, owner: "user_01JAO", tunnelHost: fake.FIXED });
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
+	let finishSave = () => {};
+	let puts = 0;
+	cloudBridge().request = async (input) => {
+		if (input.method === "PUT") await new Promise<void>((resolve) => { puts++; finishSave = resolve; });
+		return fake.cloudRequest(input);
+	};
+	renderAccess();
+	await readySwitch();
+	const typeName = async (name: string) => {
+		fireEvent.click(await screen.findByRole("button", { name: "Edit Name" }));
+		const input = screen.getByRole("textbox", { name: "Name" });
+		fireEvent.change(input, { target: { value: name } });
+		return input;
+	};
+	fireEvent.keyDown(await typeName("Studio"), { key: "Enter" });
+	await waitFor(() => expect(fake.tokenRequests).toHaveLength(1));
+	fireEvent.keyDown(await typeName("Garage"), { key: "Enter" });
+	fireEvent.keyDown(await typeName("Den"), { key: "Enter" });
+	const input = await typeName("Attic");
+	expect(fake.tokenRequests).toHaveLength(1);
+	finishSave();
+	await waitFor(() => expect(fake.tokenRequests).toHaveLength(2));
+	expect(fake.cloud.hosts.get(fake.HOST_ID)?.label).toBe("Studio");
+	await waitFor(() => expect(puts).toBe(2));
+	finishSave();
+	expect(await screen.findByText("Reachable from anywhere as Den.")).toBeVisible();
+	expect(input).toHaveValue("Attic");
+
+	fake.account.abort();
+	fireEvent.keyDown(input, { key: "Enter" });
+	expect(await screen.findByRole("button", { name: "Edit Name" })).toBeVisible();
+	await waitFor(() => expect(screen.getByRole("button", { name: "Edit Name" })).toHaveTextContent("Den"));
+	expect(fake.tokenRequests).toHaveLength(2);
+	expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("still cuts access when AO Cloud cannot remove this computer", async () => {
 	Object.assign(fake.daemon, { enabled: true, password: "pw-1", tunnelHost: fake.TUNNEL });
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: "https://quiet-river.trycloudflare.com:443", token: fake.TOKEN });
@@ -495,42 +610,52 @@ it("waits for the daemon's own cloudflared download, however long it takes", asy
 	expect(fake.daemon.tunnelHost).toBe(fake.FIXED);
 });
 
-it("lets Cloud sessions start work here once access is on, off until the owner turns it on", async () => {
+it("picks what Cloud agents may do here once access is on, Off until the owner picks another level", async () => {
 	Object.assign(fake.daemon, { enabled: true, password: "pw-1", tunnelHost: fake.FIXED, linked: true });
-	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN, cloudSessions: false });
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN, cloudAccess: "off" });
 	renderAccess();
-	const cloudSessions = await screen.findByRole("switch", CLOUD_SESSIONS);
-	expect(cloudSessions).toHaveAttribute("aria-checked", "false");
+	const off = await screen.findByRole("radio", OFF);
+	const start = screen.getByRole("radio", START);
+	expect(off).toHaveAttribute("aria-checked", "true");
+	expect(screen.getByText("Acts as you: a tricked Cloud agent could read your files and passwords.")).toBeVisible();
 
-	fireEvent.click(cloudSessions);
+	fireEvent.click(start);
 
-	await waitFor(() => expect(cloudSessions).toHaveAttribute("aria-checked", "true"));
-	expect(fake.cloud.hosts.get(fake.HOST_ID)?.cloudSessions).toBe(true);
+	await waitFor(() => expect(start).toHaveAttribute("aria-checked", "true"));
+	expect(fake.cloud.hosts.get(fake.HOST_ID)?.cloudAccess).toBe("start");
 	expect(fake.log).toContain(`cloud PUT ${fake.HOST_ID}/cloud-sessions`);
 
 	fireEvent.click(await readySwitch());
 
 	await waitFor(() => expect(fake.cloud.hosts.size).toBe(0));
-	await waitFor(() => expect(screen.queryByRole("switch", CLOUD_SESSIONS)).toBeNull());
+	await waitFor(() => expect(screen.queryByRole("radio", START)).toBeNull());
 });
 
-it("hides the Cloud sessions switch while access from your devices is off", async () => {
-	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN, cloudSessions: true });
+it("hides the Cloud agents choice when Cloud lists no level for this computer", async () => {
+	Object.assign(fake.daemon, { enabled: true, password: "pw-1", tunnelHost: fake.FIXED, linked: true });
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
+	renderAccess();
+	await waitFor(() => expect(screen.getByRole("switch", SWITCH)).toHaveAttribute("aria-checked", "true"));
+	expect(screen.queryByRole("radio", START)).toBeNull();
+});
+
+it("hides the Cloud agents choice while access from your devices is off", async () => {
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN, cloudAccess: "start" });
 	renderAccess();
 	await waitFor(() => expect(screen.getByRole("switch", SWITCH)).toHaveAttribute("aria-checked", "false"));
-	expect(screen.queryByRole("switch", CLOUD_SESSIONS)).toBeNull();
+	expect(screen.queryByRole("radio", START)).toBeNull();
 });
 
-it("says so and stays off when the Cloud sessions switch cannot be saved", async () => {
+it("says so and keeps the level when the Cloud agents choice cannot be saved", async () => {
 	Object.assign(fake.daemon, { enabled: true, password: "pw-1", tunnelHost: fake.FIXED, linked: true });
-	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN, cloudSessions: false });
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN, cloudAccess: "off" });
 	fake.cloud.failCloudSessions = true;
 	renderAccess();
-	const cloudSessions = await screen.findByRole("switch", CLOUD_SESSIONS);
+	const full = await screen.findByRole("radio", FULL);
 
-	fireEvent.click(cloudSessions);
+	fireEvent.click(full);
 
-	expect(await screen.findByText("Could not change whether Cloud sessions can start work here.")).toBeVisible();
-	await waitFor(() => expect(cloudSessions).toHaveAttribute("aria-checked", "false"));
-	expect(fake.cloud.hosts.get(fake.HOST_ID)?.cloudSessions).toBe(false);
+	expect(await screen.findByText("Could not change what Cloud agents can do on this computer.")).toBeVisible();
+	await waitFor(() => expect(screen.getByRole("radio", OFF)).toHaveAttribute("aria-checked", "true"));
+	expect(fake.cloud.hosts.get(fake.HOST_ID)?.cloudAccess).toBe("off");
 });

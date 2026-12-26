@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -132,6 +133,20 @@ func (s *Service) resumeSwitchMessage(ctx context.Context, id domain.SessionID, 
 		caps, err = s.driverCapabilities(ctx, request.TargetHarness, driver)
 		if err != nil {
 			return refuse("cannot check whether the selected agent accepts the saved request", err)
+		}
+		// A queued switch can move the chat again before Resume runs. Carry
+		// the selected destination with the message. Switching back is a
+		// separate operation from the initial handoff and needs its own ID.
+		queued, err := s.store.ListQueuedBatch(ctx, conversation.ID, 0)
+		if err != nil && !errors.Is(err, domain.ErrNoQueuedTurn) {
+			return msg, err
+		}
+		if slices.ContainsFunc(queued, func(turn domain.QueuedTurn) bool { return turn.ProviderSwitchJSON != "" }) {
+			request.IdempotencyKey = s.newID()
+			msg.QueuedProviderSwitch, err = encodeQueuedProviderSwitch(request)
+			if err != nil {
+				return msg, err
+			}
 		}
 	}
 	content, err := retryPromptContent(prompt.DeliveryContentJSON, caps)

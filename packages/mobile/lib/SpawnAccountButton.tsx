@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Circle } from "@expo/ui/swift-ui";
 import { foregroundStyle, frame } from "@expo/ui/swift-ui/modifiers";
 import { Stack } from "expo-router";
@@ -11,6 +10,7 @@ import { haptics } from "./haptics";
 import { HEADER_PILL_SIZE, HeaderPillButton, PillHeaderRight } from "./headerPill";
 import { useThemeState } from "./ThemeProvider";
 import { touchTarget } from "./tokens";
+import { InlineHost } from "./native-host";
 
 // The back button's glass circle (`GLASS_CIRCLE_SIZE` in native-header-button.ios).
 const GLASS_CIRCLE_SIZE = touchTarget;
@@ -61,9 +61,9 @@ function GlassAvatarButton({ account, label, onPress }: { account?: AgentAccount
 			style={({ pressed }) => [styles.circle, pressed && styles.pressed]}
 		>
 			<View pointerEvents="none" style={StyleSheet.absoluteFill} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-				<Host style={styles.circle} colorScheme={scheme}>
+				<InlineHost style={styles.circle} colorScheme={scheme}>
 					<Circle modifiers={[frame({ width: GLASS_CIRCLE_SIZE, height: GLASS_CIRCLE_SIZE }), foregroundStyle("transparent"), glassCircle(undefined, false)]} />
-				</Host>
+				</InlineHost>
 			</View>
 			<AccountUsageAvatar account={account} size={GLASS_CIRCLE_SIZE} disc={false} />
 		</Pressable>

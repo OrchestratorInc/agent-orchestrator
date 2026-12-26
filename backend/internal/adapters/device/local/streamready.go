@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -92,6 +93,30 @@ func (p *Provider) awaitLiveStream(ctx context.Context, device ports.DeviceInfo)
 		}
 		if readErr != nil {
 			return
+		}
+	}
+}
+
+// androidReadyTimeout bounds the wait for Android to finish starting.
+const androidReadyTimeout = 2 * time.Minute
+
+// awaitAndroid waits until Android has started. The hub reports an emulator
+// booted once adb sees it, but on its first start, with no snapshot to resume,
+// installs and launches fail for some 20 seconds more. Best effort: one that
+// never says so is handed over as it is.
+func (p *Provider) awaitAndroid(ctx context.Context, serial string) {
+	ctx, cancel := context.WithTimeout(ctx, androidReadyTimeout)
+	defer cancel()
+	for {
+		out, err := p.run(ctx, adbPath(), "-s", serial, "shell", "getprop", "sys.boot_completed")
+		if err == nil && strings.TrimSpace(string(out)) == "1" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			p.log.Warn("an emulator did not say that Android finished starting", "device", serial)
+			return
+		case <-time.After(500 * time.Millisecond):
 		}
 	}
 }

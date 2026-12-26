@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // HostMoveRequest starts a move to another computer that this daemon runs.
@@ -173,7 +174,7 @@ func (s *Service) CancelHostMove(ctx context.Context, id domain.SessionID) error
 	run.mu.Lock()
 	run.pendingHost = hostcall.Host{}
 	run.mu.Unlock()
-	if _, err := s.ResumeAgent(ctx, id); err != nil && apiCode(err) != "AGENT_NOT_EXITED" {
+	if _, err := s.ResumeAgentQuietly(ctx, id); err != nil && apiCode(err) != "AGENT_NOT_EXITED" {
 		return err
 	}
 	return nil
@@ -200,7 +201,13 @@ func runHostMove(ctx context.Context, s moveSource, logger *slog.Logger, id doma
 			if !m.waitForTurn(ctx) {
 				return
 			}
-			run.set(func(st *HostMoveStatus) { st.State, st.Step = "moving", "prepare" })
+			run.mu.Lock()
+			if run.status.Code == "MOVE_CANCELLED" {
+				run.mu.Unlock()
+				return
+			}
+			run.status.State, run.status.Step = "moving", "prepare"
+			run.mu.Unlock()
 		}
 		err := m.move(ctx)
 		// The user started another turn while this one waited: wait for that too.
@@ -222,7 +229,7 @@ type moveSource interface {
 	PrepareTransfer(ctx context.Context, id domain.SessionID, transferID, sourceLabel string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error)
 	TransferArchivePath(id domain.SessionID, transferID string) (string, error)
 	CancelTransfer(ctx context.Context, id domain.SessionID, transferID string) error
-	ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error)
+	ResumeAgentQuietly(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error)
 	CommitTransfer(ctx context.Context, id domain.SessionID, transferID string, dest domain.SessionTransferDestination) (domain.SessionMovedTo, error)
 }
 
@@ -275,6 +282,9 @@ func (m *hostMover) move(ctx context.Context) error {
 	}
 	t, err := m.s.PrepareTransfer(ctx, m.id, m.in.TransferID, "", dest, m.in.StopTurn)
 	if err != nil {
+		if errors.Is(err, sessionmanager.ErrTransferDestinationConflict) {
+			return err
+		}
 		return m.cancelAndResume(ctx, m.in.TransferID, err)
 	}
 	// An unfinished earlier move to this computer comes back instead of a new one.
@@ -352,7 +362,7 @@ func (m *hostMover) cancelAndResume(ctx context.Context, transferID string, caus
 	if err := m.s.CancelTransfer(ctx, m.id, transferID); err != nil {
 		return apierr.Unavailable("RECEIVE_UNCONFIRMED", err.Error())
 	}
-	_, err := m.s.ResumeAgent(ctx, m.id)
+	_, err := m.s.ResumeAgentQuietly(ctx, m.id)
 	running := err == nil || apiCode(err) == "AGENT_NOT_EXITED"
 	m.run.set(func(st *HostMoveStatus) { st.SourceRunning = running })
 	return cause

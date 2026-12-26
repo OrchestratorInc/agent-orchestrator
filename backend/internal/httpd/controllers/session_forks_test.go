@@ -81,7 +81,7 @@ func TestForkRouteMapsRefusals(t *testing.T) {
 	svc := &fakeForkService{enabled: true, err: &sessionfork.Refusal{Code: sessionfork.CodeSourceBusy, Message: "Wait for the agent to go idle to fork this session."}}
 	rec := httptest.NewRecorder()
 	forkRouter(svc).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sessions/p-1/fork", strings.NewReader(`{"clientRequestId":"r1"}`)))
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "FORK_SOURCE_BUSY") {
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "FORK_SOURCE_BUSY") || !strings.Contains(rec.Body.String(), "Wait for the agent to go idle") {
 		t.Fatalf("code = %d %s", rec.Code, rec.Body)
 	}
 	svc = &fakeForkService{enabled: true, opts: sessionfork.Options{Refusal: &sessionfork.Refusal{Code: sessionfork.CodeOrchestrator, Message: "Orchestrators can't be forked."}}}

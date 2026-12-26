@@ -308,7 +308,7 @@ func (d Deps) withDefaults() Deps {
 }
 
 var hostCommands = map[string]bool{
-	"task": true, "session": true, "subagent": true, "project": true, "send": true, "orchestrator": true,
+	"agent": true, "task": true, "spawn": true, "session": true, "subagent": true, "project": true, "send": true, "orchestrator": true,
 	"pr": true, "review": true, "automation": true, "search": true, "artifact": true, "call": true, "actions": true,
 }
 
@@ -397,17 +397,18 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newTaskCommand(ctx))
 	root.AddCommand(newReportCommand(ctx))
 	root.AddCommand(newFollowUpCommand(ctx))
-	root.AddCommand(newWakeCommand(ctx))
 	root.AddCommand(newRoutineCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))
-	root.AddCommand(newAppCommand(ctx))
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newCloudCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
 	root.AddCommand(newMediaCommand(ctx))
 	root.AddCommand(newMCPCommand(ctx))
-	root.AddCommand(newSkillsCommand())
+	root.AddCommand(newSkillsCommand(ctx))
+	root.AddCommand(newSecretsCommand(ctx))
+	root.AddCommand(newRepoRequestCommand(ctx))
+	root.AddCommand(newWorkerCommand(ctx))
 	root.AddCommand(newBrowserCommand(ctx))
 	root.AddCommand(newComputerCommand(ctx))
 	root.AddCommand(newBrowserHostCommand())
@@ -431,7 +432,6 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newPRCommand(ctx))
 	root.AddCommand(newReviewCommand(ctx))
 	root.AddCommand(newAutomationCommand(ctx))
-	root.AddCommand(newBotCommand(ctx))
 	root.AddCommand(newConnectorCommand(ctx))
 	root.AddCommand(newSearchCommand(ctx))
 	root.AddCommand(newTokenCommand(ctx))

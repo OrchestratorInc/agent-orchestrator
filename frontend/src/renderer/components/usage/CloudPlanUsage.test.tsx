@@ -9,6 +9,8 @@ import { CloudPlanUsage } from "./CloudPlanUsage";
 const mocks = vi.hoisted(() => ({
 	summary: undefined as CloudCpBillingSummary | undefined,
 	selfServe: true,
+	billingFailed: false,
+	refetchBilling: vi.fn(),
 	canManage: true,
 	days: [] as Array<{ date: string; sessionHours: number }>,
 	dailyEnabled: [] as boolean[],
@@ -22,6 +24,9 @@ vi.mock("../../hooks/useCloudBilling", () => ({
 	cloudBillingQueryKey: ["cloud-billing"],
 	useCloudBilling: () => ({
 		data: mocks.summary,
+		isError: mocks.billingFailed,
+		isLoading: false,
+		refetch: mocks.refetchBilling,
 		orgId: "org-1",
 		offering: { selfServeBilling: mocks.selfServe, canManageBilling: mocks.canManage },
 	}),
@@ -72,6 +77,7 @@ describe("CloudPlanUsage", () => {
 		window.localStorage.clear();
 		mocks.summary = summary();
 		mocks.selfServe = true;
+		mocks.billingFailed = false;
 		mocks.canManage = true;
 		mocks.days = [16, 24, 20, 30, 25, 20, 8].map((sessionHours, index) => ({
 			date: new Date(Date.UTC(2026, 10, 28 + index)).toISOString().slice(0, 10),
@@ -90,9 +96,9 @@ describe("CloudPlanUsage", () => {
 		expect(screen.getByText(/^Pro · Yearly · renews /)).toBeInTheDocument();
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
-		// Usage owns the session meters; credit purchases remain in Billing.
-		expect(screen.queryByRole("heading", { name: "Usage credits", level: 2 })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Top up" })).not.toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Usage credits", level: 2 })).toBeInTheDocument();
+		expect(screen.getByText("10 credits")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Top up" })).toBeInTheDocument();
 		const window = screen.getByRole("meter", { name: "Last 6 hours" });
 		expect(window).toHaveAttribute("aria-valuenow", String(31 * 60));
 		expect(screen.getByRole("meter", { name: "This week" })).toHaveAttribute("aria-valuenow", String(100 * 60));
@@ -104,43 +110,75 @@ describe("CloudPlanUsage", () => {
 		expect(screen.getByText("24.3 h/day budget")).toBeInTheDocument();
 		expect(screen.getAllByTestId("plan-day").filter((day) => day.dataset.over === "true")).toHaveLength(2);
 		expect(screen.getByText("Today")).toBeInTheDocument();
+		expect(screen.getByRole("meter", { name: "Sessions at once" })).toHaveAttribute("aria-valuenow", "12");
 		expect(screen.getByText("12 / 50")).toBeInTheDocument();
-		expect(screen.getByText("Orchestrator 3/20 · Workers 9/30")).toBeInTheDocument();
-		expect(screen.getByText("Running + paused · 31 free")).toBeInTheDocument();
+		expect(screen.getByText("38 free · paused sessions don't count")).toBeInTheDocument();
+		expect(screen.queryByText(/Total sessions|Orchestrator|Workers/)).toBeNull();
 		await user.click(screen.getByRole("button", { name: "Upgrade" }));
 		expect(mocks.openSettings).toHaveBeenCalledWith("billing");
 	});
 
-	it("warns in amber near the weekly limit, offers a filled Upgrade, and stays dismissed until the reset", async () => {
-		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 143 * 60 }) });
-		const user = userEvent.setup();
-		const view = renderUsage();
-		const banner = screen.getByRole("status");
-		expect(banner).toHaveTextContent(/^You've used 84% of this week's hours\. (At this pace you'll hit the limit around|Resets) /);
-		expect(within(banner).getByRole("button", { name: "Upgrade" }).className).toContain("bg-caution");
-		// One Upgrade at a time: the header's is hidden while the banner shows.
-		expect(screen.getAllByRole("button", { name: "Upgrade" })).toHaveLength(1);
-		await user.click(within(banner).getByRole("button", { name: "Dismiss" }));
-		expect(screen.queryByRole("status")).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Upgrade" }).className).not.toContain("bg-caution");
-		view.unmount();
+	it("shows only the week and the sessions at once on a plan whose window is no limit of its own", () => {
+		mocks.summary = summary({
+			plan: "scale",
+			limits: { ...limits, plan: "scale", maxActiveSandboxes: 10000, maxRunningSandboxes: 100, orchestratorSlots: 0, windowHours: 5, windowSessionHours: 400, weeklySessionHours: 400 },
+			usage: usage({ windowUsedMinutes: 400 * 60, windowLimitMinutes: 400 * 60, windowHours: 5, weeklyUsedMinutes: 100 * 60, weeklyLimitMinutes: 400 * 60 }),
+		});
 		renderUsage();
+		expect(screen.queryByRole("meter", { name: "Last 5 hours" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
-		// A new week brings it back.
-		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 143 * 60, weeklyResetsAt: "2099-01-12T21:57:00Z" }) });
-		renderUsage();
-		expect(screen.getByRole("status")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.getByText("100 / 400 h")).toBeInTheDocument();
+		expect(screen.getByText("12 / 100")).toBeInTheDocument();
+		expect(screen.getByRole("meter", { name: "Sessions at once" })).toHaveAttribute("aria-valuemax", "100");
 	});
 
-	it("says sessions are paused at the weekly limit, offers a reset to admins, and greys the slots", async () => {
+	it("shows no banner near the weekly limit: the near-limit nudge above the page says it", () => {
+		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 143 * 60 }) });
+		renderUsage();
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.queryByText(/of this week's hours/)).not.toBeInTheDocument();
+		// The header's Upgrade stays.
+		expect(screen.getAllByRole("button", { name: "Upgrade" })).toHaveLength(1);
+	});
+
+	it("offers admins a reset in the header whenever resets are left, behind a confirmation", async () => {
+		mocks.summary = summary({ usage: usage() });
+		mocks.client.resetBillingUsage.mockResolvedValue(summary({ usage: usage({ weeklyUsedMinutes: 0, windowUsedMinutes: 0, manualResetsUsed: 1 }) }));
+		const user = userEvent.setup();
+		renderUsage();
+		await user.click(screen.getByRole("button", { name: "Reset now · 1 left" }));
+		expect(mocks.client.resetBillingUsage).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Reset" }));
+		await waitFor(() => expect(mocks.client.resetBillingUsage).toHaveBeenCalledWith("org-1"));
+	});
+
+	it("has no header reset for members, with no resets left, or with nothing to clear", () => {
+		mocks.canManage = false;
+		mocks.summary = summary({ usage: usage() });
+		const view = renderUsage();
+		expect(screen.queryByRole("button", { name: /^Reset now/ })).not.toBeInTheDocument();
+		view.unmount();
+		mocks.canManage = true;
+		mocks.summary = summary({ usage: usage({ manualResetsUsed: 1 }) });
+		const spent = renderUsage();
+		expect(screen.queryByRole("button", { name: /^Reset now/ })).not.toBeInTheDocument();
+		spent.unmount();
+		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 0, windowUsedMinutes: 0 }) });
+		renderUsage();
+		expect(screen.queryByRole("button", { name: /^Reset now/ })).not.toBeInTheDocument();
+	});
+
+	it("says sessions are paused at the weekly limit, and offers a reset to admins", async () => {
 		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 170 * 60, runningOrchestrators: 0, runningWorkers: 0 }) });
 		mocks.client.resetBillingUsage.mockResolvedValue(summary({ usage: usage({ weeklyUsedMinutes: 0, manualResetsUsed: 1 }) }));
 		const user = userEvent.setup();
 		renderUsage();
 		const banner = screen.getByRole("alert");
 		expect(within(banner).getByText(/^Weekly limit reached\. Your sessions are paused until .+\.$/)).toBeInTheDocument();
+		// One reset at a time: the banner's, not the header's too.
+		expect(screen.getAllByRole("button", { name: /^Reset now/ })).toHaveLength(1);
 		expect(within(banner).queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
-		expect(screen.getByText("19 paused · resume after reset")).toBeInTheDocument();
 		await user.click(within(banner).getByRole("button", { name: "Reset now · 1 left" }));
 		expect(mocks.client.resetBillingUsage).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("button", { name: "Reset" }));
@@ -166,12 +204,12 @@ describe("CloudPlanUsage", () => {
 		await waitFor(() => expect(mocks.openExternal).toHaveBeenCalledWith("https://billing.stripe.test/p"));
 	});
 
-	it("points to archiving when every session slot is taken", async () => {
-		mocks.summary = summary({ usage: usage({ activeWorkers: 47 }) });
+	it("points to archiving when the plan runs no more sessions at once", async () => {
+		mocks.summary = summary({ usage: usage({ runningWorkers: 47, activeWorkers: 80 }) });
 		const user = userEvent.setup();
 		renderUsage();
 		const banner = screen.getByRole("status");
-		expect(banner).toHaveTextContent("All 50 session slots are in use. Archive one to start another.");
+		expect(banner).toHaveTextContent("All 50 sessions your plan runs at once are in use. Pause or archive one to start another.");
 		await user.click(within(banner).getByRole("button", { name: "Archive" }));
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/sessions" });
 	});
@@ -180,7 +218,7 @@ describe("CloudPlanUsage", () => {
 		mocks.summary = summary({ plan: "free", entitled: false, subscriptionStatus: undefined, limits: undefined, usage: undefined });
 		const view = renderUsage();
 		expect(screen.getByText("Free")).toBeInTheDocument();
-		expect(screen.getByText("AO Cloud sessions need a paid plan.")).toBeInTheDocument();
+		expect(screen.getByText("Cloud sessions need a paid plan.")).toBeInTheDocument();
 		expect(screen.queryByRole("meter")).not.toBeInTheDocument();
 		expect(mocks.dailyEnabled.every((enabled) => !enabled)).toBe(true);
 		view.unmount();
@@ -188,5 +226,15 @@ describe("CloudPlanUsage", () => {
 		mocks.selfServe = false;
 		const { container } = renderUsage();
 		expect(container).toBeEmptyDOMElement();
+	});
+
+	it("says the plan and credits failed to load, and retries", async () => {
+		mocks.summary = undefined;
+		mocks.billingFailed = true;
+		const user = userEvent.setup();
+		renderUsage();
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load billing.");
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(mocks.refetchBilling).toHaveBeenCalled();
 	});
 });

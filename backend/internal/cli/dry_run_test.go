@@ -97,6 +97,14 @@ func TestDryRunAsksOnlyForAVerdict(t *testing.T) {
 		}
 	}
 
+	verdict = `{"action":"session.spawn","level":"operate","grant":"read","target":{"project":"notes-app"},"allowed":false,"reason":"level","message":"this grant is read, and session.spawn needs operate"}`
+	out, err = run("spawn", "--name", "w", "--project", "notes-app", "--prompt", "fix it", "--dry-run")
+	changing := slices.DeleteFunc(slices.Clone(requests), func(request string) bool { return strings.HasPrefix(request, "GET ") })
+	if ExitCode(err) != exitRefused || len(changing) != 1 || checked.Path != "/api/v1/sessions" ||
+		out != "Would run session.spawn\n  project  notes-app\n  needs    operate\n  you have read\nRefused. Nothing was changed.\n" {
+		t.Errorf("spawn: exit %d, %v, check %q, changing %q\n%s", ExitCode(err), err, checked.Path, changing, out)
+	}
+
 	probeVerdict = `{"grant":"operate","allowed":false,"reason":"catalog","message":"the action catalog has no entry for the probe"}`
 	out, err = run("task", "start", "tidy the readme", "--project", "notes-app", "--dry-run")
 	if ExitCode(err) != exitRefused || err.Error() != "the action catalog has no entry for the probe" || checked.Path != "/api/v1/agents/codex/probe" ||

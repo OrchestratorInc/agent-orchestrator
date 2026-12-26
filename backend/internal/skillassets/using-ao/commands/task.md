@@ -26,7 +26,7 @@ ao task wait <task-id> [--until started|done] [--timeout <duration>] [--json]
 | `--base string` | Base branch for the worker (only with `--worker`) | The project's default branch |
 | `--wait` | Wait until the task has started, failed, or needs the user | Off |
 | `--timeout duration` | How long `--wait` waits | `120s` |
-| `--json` | Print `{status, taskId, sessionIds, reason, fix}`, plus `agent`, `model` and `effort` once the session is read | Off |
+| `--json` | Print `{status, taskId, sessionIds, url, reason, fix}`, plus `agent`, `model` and `effort` once the session is read | Off |
 
 Without `--worker`, `--agent` and `--base` are a usage error (exit `2`): the
 orchestrator chooses agents and branches for the workers it starts. Set the
@@ -49,7 +49,7 @@ empty when no setting matches, and an empty `value` has the source
 |---|---|
 | `0` | With `--wait` or `ao task wait`: the task started (`running` or `done`). A one-shot read (`ao task status`, or `start` without `--wait`) also exits `0` while the task is `starting` or `queued`, so read `status` before treating it as started. |
 | `1` | The task failed: the session could not start, or the agent's turn failed. Also a lookup that cannot succeed (for example a 404 for the session, during `ao task wait` too), or a status read that failed outside a wait; the output keeps the `taskId`. A transient read error (5xx, daemon briefly unreachable) does not end a wait: it polls again within `--timeout`. A failed status read does not mean the task failed or never started: check the id with `ao task status <task-id>` before submitting again. |
-| `2` | Usage error: fix the command (for example pass `--project`). Prints no JSON. |
+| `2` | Usage error: fix the command (for example pass `--project`). Prints nothing on stdout; with `--json` the error is the usual `{"error": ...}` line on stderr. |
 | `3` | The task is waiting on the user, such as for an approval, or a terminal agent stopped without replying (its turn likely ended on an error such as a usage limit). Ask the user; do not start the task again. |
 | `4` | The task was submitted but the wait ended before it was confirmed: `--timeout` ran out (still queued, still starting, workspace setup unfinished, or running for under 5 seconds), or the wait was interrupted (Ctrl-C, SIGTERM, a calling agent's tool timeout). The JSON still has the `taskId`. Do not start it again; follow it with `ao task wait <task-id>`. If `fix` says the brief was typed into a terminal orchestrator but not submitted, submit it in that session first: waiting does not submit it. |
 | `5` | Refused by the grant or the agent token: `reason` has `GRANT_REFUSED`, `AGENT_TOKEN_INVALID`, `SERVICE_KEY_FORBIDDEN` or `AO_TOKEN is not an agent token`. Do not retry; tell the user what was refused (`ao whoami` shows the grant). When the JSON has a `taskId` (always for `status` and `wait`; for `start` when the refusal came after the task was submitted), the task was submitted and may still be running. A refused `--dry-run` prints its `Refused.` verdict instead of a task. |
@@ -176,6 +176,8 @@ that worker with `ao session get <id>`.
 - If the reason says delivery could not be confirmed, check `ao session ls` or
   `ao session history <id>` before starting the task again, so it does not run
   twice.
+- For the PR a worker opened, run `ao session get <id> --json` on the ids in
+  `sessionIds` and read `session.prs[].url`.
 
 ## Examples
 

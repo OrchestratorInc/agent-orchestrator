@@ -1,9 +1,10 @@
 import { AoError } from "../../../shared/telemetry/ao-error";
+import type { InputResponse } from "../chat/types";
 import { noteRequestAnswered } from "../answeredRequests";
-import type { ApprovalDecision, CloudApproval } from "../approvals/types";
 import { isTimeoutError, request } from "../request";
 import { CLOUD_API_PREFIX, cloudAddressIsSafe, cloudWebSocketBase } from "./config";
 import { CloudAuthError, CloudError, isPlanRefusal } from "./errors";
+import { FREE_HOUR_USED_CODE, FREE_HOUR_USED_MESSAGE } from "./plan";
 import type {
 	CloudArtifact,
 	CloudArtifactAccess,
@@ -33,6 +34,8 @@ import type {
 	CloudPage,
 	CloudProject,
 	CloudProjectConfig,
+	CloudProjectRepository,
+	CloudProjectRoutine,
 	CloudProviderConnection,
 	CloudSendMessageInput,
 	CloudSession,
@@ -73,9 +76,24 @@ type SendOptions = {
 	query?: Query;
 	body?: unknown;
 	idempotencyKey?: string;
+	/** The sender's zone, which an orchestrator's new routines run in. */
+	timeZone?: string;
 	signal?: AbortSignal;
 	timeoutMs?: number;
+	/**
+	 * A 403 here is this route's own answer (an action only owners and admins
+	 * may take), not a sign the organization is stale: the owner isn't told.
+	 */
+	resourceForbidden?: boolean;
 };
+
+function deviceTimeZone(): string | undefined {
+	try {
+		return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+	} catch {
+		return undefined;
+	}
+}
 
 export type CloudClientOptions = {
 	baseUrl: string;
@@ -187,6 +205,9 @@ async function errorFromResponse(response: Response): Promise<CloudError> {
 	} catch {
 		// Not JSON: keep the status message.
 	}
+	// Cloud's words for a used free hour ask to start a trial, which the phone
+	// may not do (see plan.ts): it says the same thing without the ask.
+	if (code === FREE_HOUR_USED_CODE) message = FREE_HOUR_USED_MESSAGE;
 	if (response.status === 401) return new CloudAuthError(message, { status: 401, code, requestId });
 	return new CloudError(message, { status: response.status, code, requestId, details, resetsAt, retryAfterMs: retryAfterMs(response.headers.get("retry-after")) });
 }
@@ -228,6 +249,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
 		if (init.body !== undefined) headers["Content-Type"] = "application/json";
 		if (init.idempotencyKey !== undefined) headers["Idempotency-Key"] = init.idempotencyKey;
+		if (init.timeZone) headers["X-AO-Timezone"] = init.timeZone;
 		const startedAt = Date.now();
 		let answered = false;
 		let answer: Response | undefined;
@@ -244,7 +266,7 @@ export function createCloudClient(options: CloudClientOptions) {
 				answered = true;
 				answer = response;
 				noteRequestAnswered(startedAt);
-				if (!response.ok) throw await refusal(response, url);
+				if (!response.ok) throw await refusal(response, url, init.resourceForbidden);
 				return read ? read(response) : response as unknown as T;
 			});
 		} catch (cause) {
@@ -258,8 +280,8 @@ export function createCloudClient(options: CloudClientOptions) {
 	}
 
 	/** A refused request's error, once the owner has heard of the refusals it acts on. */
-	async function refusal(response: Response, url: string): Promise<CloudError> {
-		if (response.status === 403) options.onForbidden?.(url);
+	async function refusal(response: Response, url: string, resourceForbidden = false): Promise<CloudError> {
+		if (response.status === 403 && !resourceForbidden) options.onForbidden?.(url);
 		const error = await errorFromResponse(response);
 		if (isPlanRefusal(error)) options.onPlanRefused?.(error, url);
 		return error;
@@ -297,6 +319,27 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<{ project: CloudProject }>("POST", `${org(orgId)}/projects/standalone`, { body: input, idempotencyKey }),
 		createGitHubProject: (orgId: string, input: { githubRepositoryId: string; displayName?: string; config?: CloudProjectConfig }, idempotencyKey = options.newKey()) =>
 			json<{ project: CloudProject }>("POST", `${org(orgId)}/github/projects`, { body: input, idempotencyKey }),
+		/** Offering orchestrators. A project with no repository yet, the caller's own, named and in its look. */
+		createOrchestrator: (orgId: string, input: { name: string; color: string; objective?: string; objectiveTemplate?: string }, idempotencyKey = options.newKey()) =>
+			json<{ project: CloudProject }>("POST", `${org(orgId)}/orchestrators`, { body: input, idempotencyKey }),
+		setOrchestratorIdentity: (orgId: string, projectId: string, input: { name?: string; color?: string; objective?: string; objectiveRules?: string }) =>
+			json<{ project: CloudProject }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/identity`, { body: input }),
+		/** Which orchestrator the project runs, for everyone in it. Its creator's to choose, or an organization owner's or admin's. */
+		setOrchestratorMode: (orgId: string, projectId: string, mode: "v1" | "v2") =>
+			json<{ project: CloudProject }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/orchestrator-mode`, { body: { mode }, resourceForbidden: true }),
+		/** Starts the orchestrator in Chat, or switches it there; asked again until it is ready. */
+		ensureChatOrchestrator: (orgId: string, projectId: string, input: { harness?: string } = {}) =>
+			json<unknown>("POST", `${org(orgId)}/projects/${seg(projectId)}/orchestrator/ensure-chat`, { body: input }),
+		listProjectRepositories: (orgId: string, projectId: string) =>
+			json<{ repositories: CloudProjectRepository[] }>("GET", `${org(orgId)}/projects/${seg(projectId)}/repos`),
+		addProjectRepository: (orgId: string, projectId: string, githubRepositoryId: string) =>
+			json<unknown>("POST", `${org(orgId)}/projects/${seg(projectId)}/repos`, { body: { githubRepositoryId } }),
+		removeProjectRepository: (orgId: string, projectId: string, name: string) =>
+			json<unknown>("DELETE", `${org(orgId)}/projects/${seg(projectId)}/repos/${seg(name)}`),
+		listProjectRoutines: (orgId: string, projectId: string) =>
+			json<{ routines: CloudProjectRoutine[] }>("GET", `${org(orgId)}/projects/${seg(projectId)}/routines`),
+		pauseProjectRoutine: (orgId: string, projectId: string, routineId: string, paused: boolean) =>
+			json<unknown>("POST", `${org(orgId)}/projects/${seg(projectId)}/routines/${seg(routineId)}/pause`, { body: { paused } }),
 		deleteProject: (orgId: string, projectId: string) =>
 			json<{ project: { id: string; deleted: boolean } }>("DELETE", `${org(orgId)}/projects/${seg(projectId)}`),
 
@@ -304,6 +347,13 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** The organization's plan, its limits and usage. Any member may read it. */
 		getBilling: (orgId: string, signal?: AbortSignal) =>
 			json<CloudBillingSummary>("GET", `${org(orgId)}/billing`, { signal }),
+		/**
+		 * Turns running on credits past the plan's usage limits on or off. Owners
+		 * and admins only (403 ORG_ADMIN_REQUIRED otherwise); 404 CREDITS_DISABLED
+		 * where the control plane doesn't meter credits.
+		 */
+		setCreditOverflow: (orgId: string, enabled: boolean) =>
+			json<{ enabled: boolean }>("PUT", `${org(orgId)}/billing/credits/overflow`, { body: { enabled }, resourceForbidden: true }),
 
 		// ---- GitHub App
 		listGitHubInstallations: (orgId: string) =>
@@ -535,10 +585,10 @@ export function createCloudClient(options: CloudClientOptions) {
 		 * the newest below it (see chatHistory.ts); `since` narrows a `before`
 		 * read to events created at or after a time.
 		 */
-		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; signal?: AbortSignal }) =>
-			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500 }, signal: query.signal }),
+		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; types?: string; signal?: AbortSignal }) =>
+			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500, types: query.types }, signal: query.signal }),
 		sendMessage: (orgId: string, sessionId: string, input: CloudSendMessageInput, idempotencyKey = options.newKey()) =>
-			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { body: input, idempotencyKey }),
+			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { body: input, idempotencyKey, timeZone: deviceTimeZone() }),
 		/** Stop or turn back on the run, at its reset, of a turn its agent's own usage limit holds. */
 		setAgentUsageLimitAutoResume: (orgId: string, sessionId: string, turnId: string, enabled: boolean) =>
 			json<{ sessionId: string }>("PUT", `${session(orgId, sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled } }),
@@ -557,11 +607,9 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<{ ok: boolean; pending?: boolean }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/delete`),
 		decideApproval: (orgId: string, sessionId: string, requestId: string, decisionId: string) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/approvals/${seg(requestId)}/decide`, { body: { decisionId } }),
-		/** Agent browser actions waiting for a person's approval (#8601). */
-		listBrowserApprovals: (orgId: string, sessionId: string) =>
-			json<{ pending: CloudApproval[] }>("GET", `${session(orgId, sessionId)}/browser-approvals`),
-		decideBrowserApproval: (orgId: string, sessionId: string, approvalId: string, decision: ApprovalDecision) =>
-			json<{ id: string; decision: string }>("POST", `${session(orgId, sessionId)}/browser-approvals/${seg(approvalId)}/decide`, { body: { decision }, idempotencyKey: options.newKey() }),
+		/** Answers a question the agent asked in its turn; chat.input_resolved follows. */
+		resolveChatInput: (orgId: string, sessionId: string, requestId: string, answer: InputResponse) =>
+			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/inputs/${seg(requestId)}/resolve`, { body: answer }),
 		listChatModels: (orgId: string, sessionId: string) =>
 			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS }),
 		/** The models a new task can pick for an agent, before any session exists. */

@@ -1,13 +1,13 @@
 ---
 name: pr-description
-description: Write and maintain pull request descriptions in this repository, including the required change-count header, the before-and-after section, and screenshots or recordings for visible changes.
+description: Write and maintain pull request descriptions in this repository, including the required change-count header, the impact line, the before-and-after section, and screenshots or recordings for visible changes.
 ---
 
 # PR description
 
 Use the section order in `.github/pull_request_template.md`: change-count header,
-What, Why, Before / After, How, Testing, Checklist. Preserve the rest of an existing
-PR description when updating it.
+Impact, What, Why, Before / After, How, Testing, Checklist. Preserve the rest of an
+existing PR description when updating it.
 
 ## Change-count header
 
@@ -37,6 +37,24 @@ Show `+0 -0` for empty categories. Binary files have no line count; mention thei
 count separately when present. Add a brief qualifier when useful, such as
 `Others: +11 -0 (generated sqlc)`.
 
+## Impact
+
+Right after the counts, say in one to three sentences what gets better, by how
+much, and what it costs. A reader who stops there should know whether the PR is
+worth merging.
+
+```markdown
+**Impact:** Settings opens in 0.2 s instead of 1.5 s with 500 sessions. It uses 3 MB more memory.
+```
+
+- Give the result, not the method: "Settings opens in 0.2 s", not "caches the
+  session list".
+- Use measured numbers with units, before and after. If nobody measured it, say
+  what changes for people without a number, and never estimate one silently.
+- Name the cost or risk when there is one: money, memory, slower paths, manual steps.
+- For a fix, say who hit the problem and what happens now. With no user-visible
+  effect, say so and give the reason for the change in a few words.
+
 ## Before / After
 
 Every PR has a `## Before / After` section with a two-column table, one row per
@@ -56,9 +74,7 @@ behavior that changed:
 - **No user-visible change:** write `No user-visible change` and one line saying why,
   such as an internal refactor or a test-only change.
 
-Capture both sides from the real app with the same screen, window size, and data,
-so they compare directly. Take the before capture from the PR's base branch. The
-`ao-desktop-dev` skill launches the desktop app from a checkout.
+Capture both sides with the same screen, viewport, theme, and data so they compare directly. Take the before capture from the PR's base branch. For renderer UI changes, use `npm run web:capture` in `frontend/` by default (auto-picks a free port, applies the Rosé Pine dark theme at `1440x900`, and supports PNG screenshots and CDP-screencast GIFs without launching Electron). Fall back to the `ao-desktop-dev` skill only when the change needs real Electron, native OS chrome, `WebContentsView`, a live PTY, or live daemon mutations.
 
 Screenshots and GIFs go in the table. GitHub renders a video player only for a
 bare attachment URL on its own line, so put MP4 or MOV recordings on their own
@@ -74,4 +90,5 @@ secrets, tokens, and personal data from every capture.
 After creating or updating the PR, read the published description and verify that:
 
 - its opening lines match the current GitHub diff counts and required order;
+- the impact line still matches the final change and the numbers below it;
 - every image and recording in Before / After, or in a PR comment, loads.

@@ -3,6 +3,7 @@ package sentryobs
 import (
 	"context"
 	"runtime"
+	"strconv"
 
 	"github.com/getsentry/sentry-go"
 
@@ -53,6 +54,9 @@ func CaptureHelperRecord(ctx context.Context, rec helpererrors.Record) {
 		"operation":  operation,
 		"error_kind": "internal",
 		"error_type": rec.ErrorType,
+	}
+	if rec.ExitCode != nil {
+		tags["exit_code"] = strconv.Itoa(*rec.ExitCode)
 	}
 	fingerprint := telemetrymeta.Fingerprint("helper", rec.Process, operation, rec.ErrorType, top)
 	captureAsync(ctx, &helperError{stack: &sentry.Stacktrace{Frames: frames}}, tags, fingerprint, telemetrymeta.SafeRoute{}, telemetrymeta.FailureSite{}, operation)
