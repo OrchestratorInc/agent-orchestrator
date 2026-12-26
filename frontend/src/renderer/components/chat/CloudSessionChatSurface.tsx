@@ -1492,6 +1492,8 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	const turns = new Map<string, ConversationTurn>();
 	const turnEnds = new Map<string, number>();
 	const assistant = new Map<string, ConversationMessage>();
+	// Replies that only restate the failure their attempt ended in, by turn, oldest first.
+	const restatedFailures = new Map<string, ConversationMessage[]>();
 	const approvals = new Map<string, ConversationActivity>();
 	const inputs = new Map<string, ConversationActivity>();
 	const retries = new Map<ConversationActivity, number>();
@@ -1715,6 +1717,13 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				// Any other failed ACP prompt shows the agent's own words, never the
 				// worker's JSON-RPC envelope or the adapter's stderr.
 				turn.errorMessage = cloudTurnFailureMessage(turn.errorMessage) || undefined;
+			}
+			if (turn.state === "failed" && turn.errorMessage) {
+				const restated = restatedFailures.get(turnID) ?? [];
+				for (const message of assistant.values()) {
+					if (message.turnId === turnID && !restated.includes(message) && sameSentence(message.text, turn.errorMessage)) restated.push(message);
+				}
+				restatedFailures.set(turnID, restated);
 			}
 			// No agent started on it: its prompt is loaded with no start after it
 			// (a turn starts after its prompt), or it ended at attempt 0, never
@@ -2062,8 +2071,10 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		if (!text || event.type !== "chat.assistant_delta") continue;
 		// Older Cloud workers persisted this Codex CLI status as assistant text.
 		if (session.provider === "codex" && text.trim() === "Reading additional input from stdin...") continue;
-		const itemID = eventPayload(event).itemId;
-		const assistantKey = `${turnID ?? `event-${event.sequence}`}:${typeof itemID === "string" ? itemID : "reply"}`;
+		const { itemId: itemID, attempt } = eventPayload(event);
+		// A worker may name its reply items the same on every attempt of a turn, and each attempt's reply is its own.
+		const laterAttempt = typeof attempt === "number" && attempt > 1 ? `:${attempt}` : "";
+		const assistantKey = `${turnID ?? `event-${event.sequence}`}:${typeof itemID === "string" ? itemID : "reply"}${laterAttempt}`;
 		const previous = assistant.get(assistantKey);
 		if (previous) {
 			previous.text += text;
@@ -2236,9 +2247,11 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		const turn = turns.get(item.turnId);
 		return Boolean(turn && (turn.usageLimit || turn.state === "failed") && turn.errorMessage && sameSentence(item.text, turn.errorMessage));
 	};
+	// Attempts that each ended in the same refusal say it once, for the latest.
+	const repeatedFailures = new Set<ConversationItem>([...restatedFailures.values()].flatMap((restated) => restated.slice(0, -1)));
 	return {
 		conversationId: `cloud:${session.id}`, sessionId: session.id, harness: session.provider, mode: "chat",
-		controller: { state: hasRunningTurn ? "busy" : "ready" }, turns: orderedTurns, items: shownItems.filter((item) => !echoesLimit(item)),
+		controller: { state: hasRunningTurn ? "busy" : "ready" }, turns: orderedTurns, items: shownItems.filter((item) => !repeatedFailures.has(item) && !echoesLimit(item)),
 		latestSequence: lastSequence, oldestSequence: events[0]?.sequence ?? 1,
 		hasMoreBefore: partial, settings: {},
 		// A Cloud edit starts the agent afresh from a record of the turns before it.
