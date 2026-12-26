@@ -2244,7 +2244,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									<span className={cn("flex min-w-0 items-center gap-1.5", detailed && "pb-4")}>
 										<span className={cn("truncate", unreadCount > 0 && "font-medium")}>{bot.name}</span>
 										{cloud && !grouped ? <CloudMark /> : null}
-										{hostLabel && !grouped ? <Badge variant="outline" className="h-4 min-w-0 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
+										{hostLabel && !grouped ? <HostPill capped={false} label={hostLabel} /> : null}
 									</span>
 									{detailed ? (
 										<span className={cn("absolute bottom-1.5 left-13 right-10 truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
@@ -2383,6 +2383,15 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		</div>
 	);
 });
+
+// Uncapped where the line is sized by its own content, since half of that truncates the name.
+function HostPill({ label, capped = true }: { label: string; capped?: boolean }) {
+	return (
+		<Badge variant="outline" className={cn("h-4 min-w-0 shrink justify-start px-1.5 text-caption", capped && "max-w-1/2")}>
+			<span className="truncate">{label}</span>
+		</Badge>
+	);
+}
 
 /** Workers listed in an orchestrator's hover card before "N more". */
 const ORCHESTRATOR_PREVIEW_WORKERS = 3;
@@ -3156,7 +3165,7 @@ const SessionRow = memo(function SessionRow({
 				</span>
 				{naming ? <span aria-hidden="true" className="sidebar-title-shimmer" ref={observeWorkingRow}><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
 			</span>
-			{hostLabel && !detailed ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
+			{hostLabel && !detailed ? <HostPill label={hostLabel} /> : null}
 			{cloud && !detailed ? <CloudMark /> : null}
 			</>
 	);
