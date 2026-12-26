@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
-import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { cachedSessionPRSummaries, sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { sessionUiKey } from "./hosts";
 import { useNavigateToSession } from "./navigate-to-session";
@@ -14,7 +14,7 @@ import { openPR } from "./pr-tabs";
  * chat's own session first (its PRs as its Summary card lists them, the SCM
  * summary's included), then any other on the same host, switching to it.
  * Answers false for a PR no local session owns, which the link then opens like
- * any other. A Cloud chat has none. A bot's chat has its own right sidebar:
+ * any other. A Cloud chat opens only its own session's PRs. A bot's chat has its own right sidebar:
  * a PR one of `panelSessions` (its workers) owns opens there, without leaving the chat.
  */
 export function usePullRequestLinkOpen(session: WorkspaceSession, hostId?: string, panelSessions?: readonly WorkspaceSession[]): ((url: string) => boolean) | undefined {
@@ -22,8 +22,11 @@ export function usePullRequestLinkOpen(session: WorkspaceSession, hostId?: strin
 	const navigateToSession = useNavigateToSession();
 	const open = useCallback((url: string) => {
 		const owned = (candidate: WorkspaceSession) => candidate.prs.find((pr) => samePRUrl(pr.url, url));
-		const summary = queryClient.getQueryData<{ prs?: SessionPRSummary[] }>(sessionScmSummaryQueryKey(session.id, hostId));
-		const ownPR = sessionPRDisplaySummaries(session, summary?.prs).find((pr) => Boolean(pr.url) && (samePRUrl(pr.url, url) || samePRUrl(pr.htmlUrl, url)));
+		const summaryPRs = session.cloud
+			? cachedSessionPRSummaries(queryClient, session)
+			: queryClient.getQueryData<{ prs?: SessionPRSummary[] }>(sessionScmSummaryQueryKey(session.id, hostId))?.prs;
+		const ownPR = sessionPRDisplaySummaries(session, summaryPRs).find((pr) => Boolean(pr.url) && (samePRUrl(pr.url, url) || samePRUrl(pr.htmlUrl, url)));
+		if (session.cloud && !ownPR) return false;
 		const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId)) ?? [];
 		const owner = ownPR
 			? session
@@ -37,5 +40,5 @@ export function usePullRequestLinkOpen(session: WorkspaceSession, hostId?: strin
 		if (!inOwnPanel) navigateToSession(owner.workspaceId, owner.id, hostId);
 		return true;
 	}, [hostId, navigateToSession, panelSessions, queryClient, session]);
-	return session.cloud ? undefined : open;
+	return open;
 }

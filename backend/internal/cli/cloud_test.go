@@ -474,6 +474,16 @@ func withLiveWorkers(billing string, n int) string {
 	return strings.Replace(billing, `"activeWorkers":1`, fmt.Sprintf(`"activeWorkers":%d`, n), 1)
 }
 
+// withRunning sets the entitled reply's running slots, its orchestrator slots, and what runs now.
+func withRunning(slots, orchestratorSlots, orchestrators, workers int) string {
+	return strings.NewReplacer(
+		`"maxRunningSandboxes":6`, fmt.Sprintf(`"maxRunningSandboxes":%d`, slots),
+		`"orchestratorSlots":1`, fmt.Sprintf(`"orchestratorSlots":%d`, orchestratorSlots),
+		`"runningOrchestrators":1`, fmt.Sprintf(`"runningOrchestrators":%d`, orchestrators),
+		`"runningWorkers":1`, fmt.Sprintf(`"runningWorkers":%d`, workers),
+	).Replace(entitledBilling)
+}
+
 func TestCloudAdviseOffloadBlock(t *testing.T) {
 	withWorkers := func(n int) string { return withLiveWorkers(entitledBilling, n) }
 	for _, tc := range []struct {
@@ -533,6 +543,11 @@ func TestCloudAdviseOffloadBlock(t *testing.T) {
 			billing: strings.Replace(entitledBilling, `"runningWorkers":1`, `"runningWorkers":5`, 1),
 		},
 		{name: "the plan's room by default", settings: offloadSettings(true, true, 0), billing: entitledBilling, wantLeft: 4, wantCloud: true},
+		// Orchestrators and workers share the running slots; orchestratorSlots is no limit of its own.
+		{name: "one slot and nothing running", settings: offloadSettings(true, true, 0), billing: withRunning(1, 1, 0, 0), wantLeft: 1, wantCloud: true},
+		{name: "one slot, taken by an orchestrator", settings: offloadSettings(true, true, 0), billing: withRunning(1, 1, 1, 0), wantReason: offloadPlanFull, wantCloud: true},
+		{name: "a plan that still sends orchestrator slots", settings: offloadSettings(true, true, 0), billing: withRunning(6, 3, 1, 1), wantLeft: 4, wantCloud: true},
+		{name: "more orchestrators running than orchestrator slots", settings: offloadSettings(true, true, 0), billing: withRunning(6, 1, 3, 3), wantReason: offloadPlanFull, wantCloud: true},
 		{name: "the plan's room under a higher limit", settings: offloadSettings(true, true, 20), billing: entitledBilling, wantLeft: 4, wantCloud: true},
 		{name: "no plan limits and none of the person's own", settings: offloadSettings(true, true, 0), billing: unbilledBilling, unlimited: true, wantCloud: true},
 		{name: "a control plane without billing", settings: offloadSettings(true, true, 0), billing: noBilling, unlimited: true, wantCloud: true},

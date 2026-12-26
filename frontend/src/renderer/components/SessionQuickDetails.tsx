@@ -40,8 +40,9 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
+import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
+import { useCloudPRAccess } from "../hooks/useCloudPRDetails";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
@@ -279,6 +280,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		session.cloud ? session.autoInjectCI === true : false,
 		hostId,
 	);
+	const prWrites = useCloudPRAccess(session).writes;
 	const prSummary = (pr: PullRequestFacts) => {
 		const summaries = scmSummary.data?.prs;
 		if (!summaries || summaries.length === 0) return undefined;
@@ -598,9 +600,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							};
 							const links = prLinkEntries(pr.url, summary);
 							const copies = prCopyEntries(pr.url, summary);
-							// A Cloud PR merges through the control plane, from its card on the provider.
-							return summary && !session.cloud
-								? <QuickPRRow copies={copies} facts={pr} hostId={hostId} key={pr.url || pr.number} links={links} pr={summary} row={row} sessionId={session.id} />
+							return summary && prWrites
+								? <QuickPRRow cloud={session.cloud} copies={copies} facts={pr} hostId={hostId} key={pr.url || pr.number} links={links} pr={summary} row={row} sessionId={session.id} />
 								: <QuickRow {...row} key={pr.url || pr.number} menuEntries={[...links, { kind: "separator", id: "pr-copy-sep" }, ...copies]} />;
 						})}
 						{limitedPrs.hiddenCount > 0 ? (
@@ -1133,7 +1134,8 @@ function QuickChecksRing({ fraction }: { fraction: number }) {
  * Close sits at the end and confirms too. A queued PR is on its way and a
  * stacked layer merges with its stack from the PR tab, so neither shows Merge.
  */
-function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
+function QuickPRRow({ cloud, copies, facts, hostId, links, pr, row, sessionId }: {
+	cloud?: WorkspaceSession["cloud"];
 	copies: MenuEntry[];
 	facts: PullRequestFacts;
 	hostId?: string;
@@ -1146,17 +1148,17 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [confirm, setConfirm] = useState<{ kind: "admin"; expectedHeadSha: string } | { kind: "close" } | null>(null);
 	const closeConfirm = () => setConfirm(null);
-	const merge = usePRMerge(pr, sessionId, hostId, closeConfirm);
-	const { change } = usePRStateChange(pr, sessionId, hostId, closeConfirm);
+	const merge = usePRMerge(pr, sessionId, hostId, closeConfirm, cloud);
+	const { change } = usePRStateChange(pr, sessionId, hostId, closeConfirm, cloud);
 	const busy = merge.isPending || change.isPending;
 	const toastError = (title: string) => (error: unknown) => showGlobalToast(title, error instanceof Error ? error.message : undefined, "error");
-	const mergeable = pr.state === "open" && facts.stackParent === undefined && !prMergeQueueEntry(pr);
+	const mergeable = pr.state === "open" && facts.stackParent === undefined && !prMergeQueueEntry(pr) && (!cloud || prMergeRoute(pr) === "ao");
 	// Read only for a PR the row could merge.
 	const canMerge = mergeable && prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
 	const blockReason = mergeable && !canMerge ? prSummaryBlockReason(pr) : undefined;
 	// Asked only for a blocked GitHub PR, when the row shows, so the menu opens on its final rows.
 	// Bypassing skips checks and reviews, not conflicts, so a conflicting PR never offers it.
-	const { canBypass, loading } = usePRMergeAccess(pr, hostId, mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));
+	const { canBypass, loading } = usePRMergeAccess(pr, hostId, !cloud && mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));
 	const stateChange = (action: "ready" | "reopen") => () => change.mutate(action, { onError: toastError(t(`pr.state.failed.${action}`, { number: pr.number })) });
 	const actions: MenuEntry[] = [];
 	// Each merge reads the method last picked for the repository in the PR tab

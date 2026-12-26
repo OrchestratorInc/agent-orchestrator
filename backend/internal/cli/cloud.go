@@ -159,16 +159,16 @@ type cloudBillingWire struct {
 	Limits      *struct {
 		MaxActiveSandboxes  int `json:"maxActiveSandboxes"`
 		MaxRunningSandboxes int `json:"maxRunningSandboxes"`
-		OrchestratorSlots   int `json:"orchestratorSlots"`
 	} `json:"limits"`
 	Usage *struct {
-		WindowUsedMinutes   int `json:"windowUsedMinutes"`
-		WindowLimitMinutes  int `json:"windowLimitMinutes"`
-		WeeklyUsedMinutes   int `json:"weeklyUsedMinutes"`
-		WeeklyLimitMinutes  int `json:"weeklyLimitMinutes"`
-		ActiveOrchestrators int `json:"activeOrchestrators"`
-		ActiveWorkers       int `json:"activeWorkers"`
-		RunningWorkers      int `json:"runningWorkers"`
+		WindowUsedMinutes    int `json:"windowUsedMinutes"`
+		WindowLimitMinutes   int `json:"windowLimitMinutes"`
+		WeeklyUsedMinutes    int `json:"weeklyUsedMinutes"`
+		WeeklyLimitMinutes   int `json:"weeklyLimitMinutes"`
+		ActiveOrchestrators  int `json:"activeOrchestrators"`
+		ActiveWorkers        int `json:"activeWorkers"`
+		RunningOrchestrators int `json:"runningOrchestrators"`
+		RunningWorkers       int `json:"runningWorkers"`
 		// AllActiveWorkers counts workers the plan does not bill too (own
 		// Coder, BYO compute); an older control plane does not send it.
 		AllActiveWorkers *int `json:"allActiveWorkers"`
@@ -225,7 +225,8 @@ func (b cloudBillingWire) workersLeft() (int, bool) {
 		slots = limits.MaxActiveSandboxes
 	}
 	if slots > 0 {
-		take(slots - limits.OrchestratorSlots - usage.RunningWorkers)
+		// Orchestrators and workers share the running slots.
+		take(slots - usage.RunningOrchestrators - usage.RunningWorkers)
 	}
 	return max(left, 0), limited
 }

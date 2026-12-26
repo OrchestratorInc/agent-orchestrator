@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionInterfaceTransition } from "../test/interface-transition-fixtures";
 import type { WorkspaceSession } from "../types/workspace";
-import { canResumeAgent, resumeAgentError, resumeAgentErrorMessage, resumeOpenElsewhere } from "./useCanResumeAgent";
+import { canResumeAgent, resumeAgentError, resumeAgentErrorMessage, resumeOpenElsewhere, warmUpStoppedAgent } from "./useCanResumeAgent";
+
+const { getMock, postMock, clientForSessionHostMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn(), clientForSessionHostMock: vi.fn() }));
+vi.mock("../lib/api-client", async (importOriginal) => ({ ...(await importOriginal<object>()), apiClient: { GET: getMock } }));
+vi.mock("../lib/host-clients", async (importOriginal) => ({ ...(await importOriginal<object>()), clientForSessionHost: clientForSessionHostMock }));
 
 const exitedSession: WorkspaceSession = {
 	id: "session-1",
@@ -47,5 +52,31 @@ describe("resumeOpenElsewhere", () => {
 		expect(resumeOpenElsewhere(resumeAgentError({ code: "SESSION_OPEN_ELSEWHERE", message: "Reworded" }, 409))).toBe(true);
 		expect(resumeOpenElsewhere({ code: "AGENT_RESUME_FAILED", message: "this is open elsewhere" })).toBe(false);
 		expect(resumeOpenElsewhere(null)).toBe(false);
+	});
+});
+
+describe("warmUpStoppedAgent", () => {
+	beforeEach(() => {
+		getMock.mockReset().mockResolvedValue({ data: { stops: [{ sessionId: "session-1", cause: "out_of_disk", stoppedAt: "2026-12-22T10:00:00Z" }] } });
+		postMock.mockReset().mockResolvedValue({ response: { status: 200 } });
+		clientForSessionHostMock.mockReset().mockReturnValue({ POST: postMock });
+	});
+
+	it("leaves an agent stopped that ran out of disk space on this computer", async () => {
+		await warmUpStoppedAgent(new QueryClient(), "session-1");
+		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it("starts another agent of this computer", async () => {
+		await warmUpStoppedAgent(new QueryClient(), "session-2");
+		expect(clientForSessionHostMock).toHaveBeenCalledWith(undefined);
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/resume-agent", { params: { path: { sessionId: "session-2" } } });
+	});
+
+	it("starts another machine's agent there, without asking this computer about it", async () => {
+		await warmUpStoppedAgent(new QueryClient(), "session-1", "host-1");
+		expect(getMock).not.toHaveBeenCalled();
+		expect(clientForSessionHostMock).toHaveBeenCalledWith("host-1");
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/resume-agent", { params: { path: { sessionId: "session-1" } } });
 	});
 });

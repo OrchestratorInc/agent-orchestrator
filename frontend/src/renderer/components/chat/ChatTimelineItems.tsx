@@ -146,6 +146,7 @@ const activityIcon: Record<ActivityKind, typeof SquareTerminal> = {
 	user_input: Keyboard,
 	ao_action: Bot,
 };
+import { opensInMainView } from "../../lib/session-panel";
 import { cn } from "../../lib/utils";
 import { caretNotation, stripAnsi } from "../../lib/ansi";
 import { apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
@@ -5461,22 +5462,26 @@ export function SteerMessage({
 					? "Steered: the agent took it before your delete could stop it"
 					: activity.detail?.pending ? t(deleting ? "deleteSession.deleting" : "chat.steer.pending") : "Steered"}
 				{deletableTurnId ? (
-					<Button
-						type="button"
-						variant="destructive-ghost"
-						size="icon-xs"
-						// The row keeps its height when the agent takes the steer.
-						className="-my-1"
-						disabled={deleting}
-						onClick={() => {
-							setDeleteError(undefined);
-							steerDelete?.onDelete(deletableTurnId).catch((error: unknown) => setDeleteError(apiErrorMessage(error, t("chat.steer.deleteFailed"))));
-						}}
-						aria-label={t("chat.steer.delete")}
-						title={t("chat.steer.delete")}
-					>
-						<Trash2 aria-hidden="true" className="size-icon-xs" />
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="destructive-ghost"
+								size="icon-xs"
+								// The row keeps its height when the agent takes the steer.
+								className="-my-1"
+								disabled={deleting}
+								onClick={() => {
+									setDeleteError(undefined);
+									steerDelete?.onDelete(deletableTurnId).catch((error: unknown) => setDeleteError(apiErrorMessage(error, t("chat.steer.deleteFailed"))));
+								}}
+								aria-label={t("chat.steer.delete")}
+							>
+								<Trash2 aria-hidden="true" className="size-icon-xs" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>{t("chat.steer.delete")}</TooltipContent>
+					</Tooltip>
 				) : null}
 			</span>
 			)}
@@ -5964,7 +5969,7 @@ export function TurnResults({
 	onReview?: () => void;
 	onOpenFile?: (path: string, line?: number) => void;
 	/** Opens an artifact in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 }) {
 	const source = useChatArtifactFiles();
 	const hideChanges = useContext(HideTurnChanges);
@@ -6003,7 +6008,7 @@ export function TurnArtifacts({
 	 * cloud chat resolves that against workspace files, which never holds the
 	 * artifact, so a card would open the wrong file or none.
 	 */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 }) {
 	return (
 		<section aria-label={artifacts.length === 1 ? "Artifact" : `${artifacts.length} Artifacts`} className="flex min-w-0 flex-col gap-2">
@@ -6032,7 +6037,12 @@ export function TurnArtifacts({
 								<Pressable
 									aria-label={`Open ${artifact.name}, ${verb.toLowerCase()} in this turn`}
 									className={tileClass}
-									onClick={() => onOpenArtifact({ path: artifact.path })}
+									onClick={(event) => onOpenArtifact(opensInMainView(event) ? { fullscreen: true, path: artifact.path } : { path: artifact.path })}
+									onKeyDown={(event) => {
+										if (event.key !== "Enter" || !opensInMainView(event)) return;
+										event.preventDefault();
+										onOpenArtifact({ fullscreen: true, path: artifact.path });
+									}}
 									title={artifact.path}
 									{...artifactDragProps(row)}
 								>

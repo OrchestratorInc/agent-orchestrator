@@ -59,6 +59,7 @@ import { cn } from "../../lib/utils";
 import { useLatestCallback } from "../../hooks/useStable";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { isHostLocalWebLink } from "../../lib/loopback";
 import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-highlight";
 import { fenceOf, textOf } from "../../lib/markdown-fence";
@@ -533,21 +534,25 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 				extra={
 					// Always shown, like every box's copy.
 					<div className="flex items-center gap-0.5">
-						<Button
-							type="button"
-							variant="quiet"
-							size="icon-xs"
-							onClick={() => {
-								preferredWrap = !wrap;
-								setWrap(!wrap);
-							}}
-							aria-pressed={wrap}
-							aria-label="Wrap long lines"
-							title="Wrap long lines"
-							className="[&_svg]:size-icon-sm"
-						>
-							<WrapText aria-hidden="true" />
-						</Button>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									type="button"
+									variant="quiet"
+									size="icon-xs"
+									onClick={() => {
+										preferredWrap = !wrap;
+										setWrap(!wrap);
+									}}
+									aria-pressed={wrap}
+									aria-label="Wrap long lines"
+									className="[&_svg]:size-icon-sm"
+								>
+									<WrapText aria-hidden="true" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent side="bottom">Wrap long lines</TooltipContent>
+						</Tooltip>
 						<CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-icon-sm" />
 					</div>
 				}

@@ -59,9 +59,13 @@ export function resumeAgentOnOpen(sessionId: string, hostId?: string): Promise<v
 	});
 }
 
-/** Start this computer's stopped agent before anyone asks for it, unless it stopped for lack of disk space or memory. */
-export async function warmUpStoppedAgent(queryClient: QueryClient, sessionId: string): Promise<void> {
-	if (!(await stoppedForResource(queryClient, sessionId))) await resumeAgentOnOpen(sessionId);
+/**
+ * Start a stopped agent before anyone asks for it. One that stopped on this
+ * computer for lack of disk space or memory stays stopped until someone does;
+ * another machine's reasons are not known here.
+ */
+export async function warmUpStoppedAgent(queryClient: QueryClient, sessionId: string, hostId?: string): Promise<void> {
+	if (hostId || !(await stoppedForResource(queryClient, sessionId))) await resumeAgentOnOpen(sessionId, hostId);
 }
 
 export function resumeInFlight(key: string): Promise<void> | undefined {
