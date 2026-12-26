@@ -46,4 +46,53 @@ describe("MarkdownEditor", () => {
 
 		expect(onChange).toHaveBeenLastCalledWith("!# Hello\r\n\r\nWorld");
 	});
+
+	it("keeps a leading UTF-8 BOM outside the document across first-character insert, undo, and clearing", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const { container } = render(<MarkdownEditor filePath="README.md" onChange={onChange} value={"\uFEFF# Title"} />);
+		const content = container.querySelector(".cm-content")!;
+		expect(content.textContent).toBe("# Title");
+
+		await user.click(content);
+		await user.keyboard("Z");
+		expect(content.textContent).toBe("Z# Title");
+		expect(onChange).toHaveBeenLastCalledWith("\uFEFFZ# Title");
+
+		await user.keyboard("{Control>}z{/Control}");
+		expect(onChange).toHaveBeenLastCalledWith("\uFEFF# Title");
+
+		await user.keyboard("{Control>}a{/Control}{Backspace}");
+		expect(onChange).toHaveBeenLastCalledWith("");
+	});
+
+	it("updates the tracked BOM on external reload without putting it into the document", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const { container, rerender } = render(<MarkdownEditor filePath="README.md" onChange={onChange} value="# Hello" />);
+		const content = container.querySelector(".cm-content")!;
+
+		rerender(<MarkdownEditor filePath="README.md" onChange={onChange} value={"\uFEFF# Reloaded"} />);
+		expect(content.textContent).toBe("# Reloaded");
+		expect(onChange).not.toHaveBeenCalled();
+
+		await user.click(content);
+		await user.keyboard("!");
+		expect(onChange).toHaveBeenLastCalledWith("\uFEFF!# Reloaded");
+	});
+
+	it("drops a removed BOM when an external reload strips it", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const { container, rerender } = render(<MarkdownEditor filePath="README.md" onChange={onChange} value={"\uFEFF# Hello"} />);
+		const content = container.querySelector(".cm-content")!;
+
+		rerender(<MarkdownEditor filePath="README.md" onChange={onChange} value="# Hello" />);
+		expect(content.textContent).toBe("# Hello");
+		expect(onChange).not.toHaveBeenCalled();
+
+		await user.click(content);
+		await user.keyboard("!");
+		expect(onChange).toHaveBeenLastCalledWith("!# Hello");
+	});
 });
