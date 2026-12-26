@@ -17,7 +17,7 @@ describe("connected remote hosts", () => {
 			base: "http://127.0.0.1:7654/token",
 			previewUrl: (_sessionId, sourceUrl) => sourceUrl,
 			resolvePreviewUrl: (_sessionId, viewedUrl) => viewedUrl,
-			agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, externalUrl: (url) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false,
+			agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, isArtifactUrl: () => false, externalUrl: (url) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false,
 			close: async () => { closed++; },
 		}));
 		await registry.connect(workbox);
@@ -36,7 +36,7 @@ describe("connected remote hosts", () => {
 			base: `http://127.0.0.1:7654/${entry.hostId}`,
 			previewUrl: (_sessionId, sourceUrl) => sourceUrl,
 			resolvePreviewUrl: (_sessionId, viewedUrl) => viewedUrl,
-			agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, externalUrl: (url) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false,
+			agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, isArtifactUrl: () => false, externalUrl: (url) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false,
 			close: async () => { closed.push(entry.url); },
 		}));
 		await registry.connect(workbox);
@@ -57,7 +57,7 @@ describe("connected remote hosts", () => {
 			base: "http://127.0.0.1:7654/token",
 			previewUrl: (_sessionId, sourceUrl) => sourceUrl,
 			resolvePreviewUrl: (_sessionId, viewedUrl) => viewedUrl,
-			agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, externalUrl: (url) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false,
+			agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, isArtifactUrl: () => false, externalUrl: (url) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false,
 			close: async () => { closeCount++; },
 		});
 		await Promise.all([connecting, shutdown]);
@@ -71,7 +71,7 @@ describe("connected remote hosts", () => {
 			base: `http://127.0.0.1:7654/${entry.url.includes("https") ? "tailscale" : "lan"}`,
 			previewUrl: (_sessionId, sourceUrl) => sourceUrl,
 			resolvePreviewUrl: (_sessionId, viewedUrl) => viewedUrl,
-			agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, externalUrl: (url) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false,
+			agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, isArtifactUrl: () => false, externalUrl: (url) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false,
 			close: async () => { closed.push(entry.url); },
 		}));
 		await registry.connect(workbox);
@@ -104,11 +104,28 @@ describe("connected remote hosts", () => {
 			base: "http://127.0.0.1:7654/token",
 			previewUrl: (_sessionId, sourceUrl) => sourceUrl,
 			resolvePreviewUrl: (_sessionId, viewedUrl) => viewedUrl,
-			agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, externalUrl: (url) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false,
+			agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, isArtifactUrl: () => false, externalUrl: (url) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false,
 			close: async () => { closeCount++; },
 		});
 		await Promise.all([first, second, disconnect]);
 		expect(startCount).toBe(1);
 		expect(closeCount).toBe(1);
+	});
+
+	it("still recognises a host's open pages after it disconnects", async () => {
+		const page = "http://ao-preview-0123.localhost:4000/q3/report.html";
+		const registry = new RemoteRegistry(async () => ({
+			base: "http://127.0.0.1:4000/token",
+			previewUrl: (_sessionId, sourceUrl) => sourceUrl,
+			resolvePreviewUrl: (_sessionId, viewedUrl) => viewedUrl,
+			agentBrowserUrl: async () => "", isAgentBrowserUrl: () => false, isRenderUrl: () => false, isArtifactUrl: (url) => url.startsWith("http://ao-preview-0123."), externalUrl: (url) => url, openLoopbackTunnel: async () => { throw new Error("no tunnel"); }, loopbackReach: async () => false,
+			close: async () => undefined,
+		}));
+		await registry.connect(workbox);
+		expect(registry.isArtifactUrl(page)).toBe(true);
+		await registry.disconnect(workbox.url);
+		expect(registry.isArtifactUrl(page)).toBe(true);
+		expect(registry.isRenderUrl(page)).toBe(false);
+		expect(registry.isArtifactUrl("http://ao-preview-4567.localhost:4000/q3/report.html")).toBe(false);
 	});
 });

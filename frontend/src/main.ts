@@ -84,8 +84,8 @@ import { createLaunchTiming } from "./main/launch-timing";
 import { createResourceSampler } from "./main/resource-sampler";
 import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
 import { readNativeAppIcon } from "./main/native-app-icon";
-import { blocksRenderFrameNavigation, cloudArtifactPrefix, createCloudArtifactFrameRegistry } from "./main/render-frame-guard";
-import { agentPageRequestAllowed, nearestAgentPage } from "./main/render-frame-network";
+import { cloudArtifactPrefix, createCloudArtifactFrameRegistry, guardFrameNavigation } from "./main/render-frame-guard";
+import { agentPageRequestAllowed, requestingAgentPage } from "./main/render-frame-network";
 import { isAgentPageUrl } from "./shared/agent-page-url";
 import {
 	decideRelocation,
@@ -1547,17 +1547,7 @@ async function createWindowInternal(): Promise<void> {
 	shellWebContents.on("did-navigate", () => cloudArtifactFrames.clear());
 	shellWebContents.once("destroyed", () => cloudArtifactFrames.clear());
 
-	shellWebContents.on("will-frame-navigate", (event) => {
-		if (event.isMainFrame || !event.frame) return;
-		// The app moving its own frame (to the daemon's new port, or to an
-		// artifact's inline origin) is not the page navigating away.
-		const app = shellWebContents.mainFrame;
-		if (event.initiator?.processId === app.processId && event.initiator.routingId === app.routingId) {
-			cloudArtifactFrames.pin(event.frame.frameTreeNodeId, event.frame.name);
-			return;
-		}
-		if (blocksRenderFrameNavigation(event.frame.url, event.url, (url) => remoteRegistry.isRenderUrl(url))) event.preventDefault();
-	});
+	guardFrameNavigation(shellWebContents, remoteRegistry, (frame) => cloudArtifactFrames.pin(frame.frameTreeNodeId, frame.name));
 
 	// A cloud artifact frame's page can open another file of its session; the
 	// renderer follows it (the file's name, a refused link) by its URL.
@@ -1582,21 +1572,24 @@ async function createWindowInternal(): Promise<void> {
 	// cannot start workers (their CSP has worker-src 'none'), whose requests
 	// carry no frame.
 	const blockedPageHosts = new Set<string>();
+	const isRemoteRender = (url: string) => remoteRegistry.isRenderUrl(url);
+	const isRemoteArtifact = (url: string) => remoteRegistry.isArtifactUrl(url);
 	const guardAgentPageRequest = (details: Electron.OnBeforeRequestListenerDetails, callback: (response: Electron.CallbackResponse) => void): void => {
 		// Loading an agent page into a frame is always allowed: the page's own
 		// CSP sandboxes it, and it is judged by its own rule from then on. Not a
 		// cloud render page: that route is matched on any origin, so a page
 		// framing one is still judged by its own rule (the chat itself frames it
-		// from the app, outside any agent page).
-		if (details.resourceType === "subFrame" && (isAgentPageUrl(details.url) || remoteRegistry.isRenderUrl(details.url))) return callback({});
+		// from the app, outside any agent page). Nor a remote host's artifact,
+		// which requestingAgentPage judges by the page around the frame.
+		if (details.resourceType === "subFrame" && (isAgentPageUrl(details.url) || isRemoteRender(details.url))) return callback({});
 		let pageUrl: string | undefined;
 		try {
-			pageUrl = nearestAgentPage(details.frame, (url) => remoteRegistry.isRenderUrl(url));
+			pageUrl = requestingAgentPage(details, isRemoteRender, isRemoteArtifact);
 		} catch {
 			// The frame went away mid-request; nothing of its page is left to load.
 		}
 		if (!pageUrl) return callback({});
-		void agentPageRequestAllowed(details.url, pageUrl).then(
+		void agentPageRequestAllowed(details.url, pageUrl, undefined, isRemoteArtifact).then(
 			(allowed) => {
 				if (!allowed) {
 					const host = URL.canParse(details.url) ? new URL(details.url).host : details.url.slice(0, 80);
@@ -4813,6 +4806,7 @@ const artifactSnapshotRenderer = createArtifactSnapshotRenderer({
 	BrowserWindow,
 	preload: preloadPath(),
 	pageUrl: () => new URL("artifact-snapshot.html", rendererUrl()).href,
+	remotePages: remoteRegistry,
 	// Never open the hidden window without the shell: the app stays alive on macOS after the shell closes.
 	shellOpen: () => {
 		const contents = getShellWebContents();
