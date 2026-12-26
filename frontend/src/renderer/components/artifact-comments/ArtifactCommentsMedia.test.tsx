@@ -215,4 +215,64 @@ describe("artifact video playback, like the app's VideoPlayer", () => {
 		// Loaded and not playing: the play mark instead.
 		expect(document.querySelector('[data-video-status="paused"]')).toBeInTheDocument();
 	});
+
+	it("pauses and seeks back to the original timestamp when clicking the same timeline badge again", () => {
+		const state = stubVideo(100);
+		vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(4);
+		const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {
+			state.paused = true;
+		});
+		const threads = [{
+			id: "t-1",
+			status: "open",
+			anchor: { kind: "video", path: "time:12.5", time: 12.5, x: 0.5, y: 0.5 },
+			comments: [{ id: "c-1", body: "Check frame" }],
+		}] as unknown as Parameters<typeof ArtifactCommentsMedia>[0]["threads"];
+
+		let selected: string | null = null;
+		const view = render(
+			<ArtifactCommentsMedia
+				kind="video"
+				onSelect={(path) => {
+					selected = path;
+				}}
+				onSelection={() => undefined}
+				picked={null}
+				selected={selected}
+				src="https://share.test/review.mp4"
+				threads={threads}
+				title="review.mp4"
+			/>,
+		);
+		const video = screen.getByLabelText<HTMLVideoElement>("review.mp4");
+		fireEvent.loadedMetadata(video);
+
+		const badge = screen.getByTestId("artifact-comments-timeline-point");
+		fireEvent.click(badge);
+		view.rerender(
+			<ArtifactCommentsMedia
+				kind="video"
+				onSelect={(path) => {
+					selected = path;
+				}}
+				onSelection={() => undefined}
+				picked={null}
+				selected={selected}
+				src="https://share.test/review.mp4"
+				threads={threads}
+				title="review.mp4"
+			/>,
+		);
+		expect(pause).toHaveBeenCalled();
+		expect(video.currentTime).toBe(12.5);
+
+		pause.mockClear();
+		state.paused = false;
+		video.currentTime = 48;
+		fireEvent.timeUpdate(video);
+
+		fireEvent.click(badge);
+		expect(pause).toHaveBeenCalledTimes(1);
+		expect(video.currentTime).toBe(12.5);
+	});
 });
