@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { isAgentPageUrl, isCloudRenderPageUrl } from "../shared/agent-page-url";
-import { agentPageRequestAllowed, nearestAgentPage, requestingAgentPage, type GuardedFrame } from "./render-frame-network";
+import { agentPageRequestAllowed, isOtherPagesFramelessRequest, nearestAgentPage, requestingAgentPage, type GuardedFrame } from "./render-frame-network";
 
 const render = "http://127.0.0.1:3042/api/v1/sessions/p-1/renders/r1";
 const artifact = "http://127.0.0.1:3042/api/v1/sessions/p-1/artifact-files/q3/report.html";
@@ -135,5 +135,15 @@ describe("a remote host's artifact page", () => {
 		expect(framedIn({ url: "https://docs.example/", parent: page }, other)).toBe(remote);
 		expect(await agentPageRequestAllowed(other, remote, undefined, isRemote)).toBe(false);
 		expect(await agentPageRequestAllowed("http://ao-preview-0123.localhost:4000/q3/appendix.html", remote, undefined, isRemote)).toBe(true);
+	});
+});
+
+describe("isOtherPagesFramelessRequest", () => {
+	it("tells another page's worker from the app's own requests", () => {
+		for (const app of ["app://renderer", "http://localhost:5173"]) {
+			expect(isOtherPagesFramelessRequest(app, app)).toBe(false);
+			expect(isOtherPagesFramelessRequest(undefined, app)).toBe(false);
+			for (const other of ["https://docs.example", "http://localhost:3000", "null"]) expect(isOtherPagesFramelessRequest(other, app), other).toBe(true);
+		}
 	});
 });

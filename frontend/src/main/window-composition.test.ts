@@ -63,6 +63,11 @@ describe("createWindowComposition", () => {
 		});
 	});
 
+	it("keeps shared workers, whose requests the app cannot judge, out of the shell", () => {
+		const { FakeWebContentsView } = setup();
+		expect(FakeWebContentsView).toHaveBeenCalledWith({ webPreferences: expect.objectContaining({ disableBlinkFeatures: "SharedWorker" }) });
+	});
+
 	it("creates a transparent shell at window bounds and reorders it for overlays", () => {
 		const { addChildView, composition, view } = setup();
 

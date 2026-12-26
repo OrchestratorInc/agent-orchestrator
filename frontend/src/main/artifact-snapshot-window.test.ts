@@ -53,8 +53,8 @@ describe("the snapshot renderer without the app window", () => {
 					stopPainting: () => undefined,
 					executeJavaScript: () => Promise.reject(new Error("the window is gone")),
 				};
-				constructor() {
-					created();
+				constructor(options: object) {
+					created(options);
 				}
 				once() {}
 				isDestroyed() {
@@ -70,6 +70,7 @@ describe("the snapshot renderer without the app window", () => {
 			const preventDefault = vi.fn();
 			handlers.get("will-frame-navigate")?.({ isMainFrame: false, frame: { url: "http://ao-preview-0123.localhost:4000/a.html" }, initiator: { processId: 2, routingId: 1 }, url: "https://docs.example/", preventDefault });
 			expect(preventDefault).toHaveBeenCalledOnce();
+			expect(created).toHaveBeenCalledWith(expect.objectContaining({ webPreferences: expect.objectContaining({ disableBlinkFeatures: "SharedWorker" }) }));
 			const queued = [1, 2, 3].map((n) => store.request(job(`queued-${n}.html`)));
 			// A request reads the disk cache before it joins the queue; let all three get there.
 			await new Promise((resolve) => setTimeout(resolve, 50));

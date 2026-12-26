@@ -1,4 +1,5 @@
 import type { BaseWindow, WebContents, WebContentsView } from "electron";
+import { UNGUARDED_BLINK_FEATURES } from "./render-frame-network";
 
 type MainWindowHost = Pick<BaseWindow, "contentView" | "isDestroyed">;
 
@@ -44,6 +45,7 @@ export function createWindowComposition(options: {
 			contextIsolation: true,
 			nodeIntegration: false,
 			sandbox: true,
+			disableBlinkFeatures: UNGUARDED_BLINK_FEATURES,
 			transparent: true,
 		},
 	});
