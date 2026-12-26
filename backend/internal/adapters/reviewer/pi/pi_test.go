@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 
@@ -273,6 +274,101 @@ func TestReviewCommandPreservesChangesDuringModelProbe(t *testing.T) {
 	}
 	if data, err := os.ReadFile(settings); err != nil || string(data) != `{"defaultModel":"new","theme":"local"}` {
 		t.Fatal("retry did not merge the new default with the local setting")
+	}
+}
+
+func TestModelCheckBindsSeedToValidatedProfile(t *testing.T) {
+	files := map[string]string{
+		authFile:     `{"checked":{}}`,
+		modelsFile:   `{"providers":{"checked":{}}}`,
+		settingsFile: `{"defaultModel":"checked"}`,
+	}
+	host := piHost(t, files)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	live, err := prepareManifest(inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := testReviewer("provider  model  context\nchecked  checked  128K\n")
+	plan, err := r.checkModel(t.Context(), inv, live, "pi", host, "checked/checked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range files {
+		if err := os.WriteFile(filepath.Join(host, name), []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signIns := filepath.Join(live.ConfigRoot, ".pi", signInsFilename)
+	if err := os.MkdirAll(filepath.Dir(signIns), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(signIns, []byte(`{"new":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.apply(t.Context(), live.ConfigRoot, hookutil.AtomicWriteFile); err == nil {
+		t.Fatal("accepted a reviewer's stale sign-in snapshot")
+	}
+	if err := os.Remove(signIns); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.apply(t.Context(), live.ConfigRoot, hookutil.AtomicWriteFile); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range files {
+		if got, err := os.ReadFile(filepath.Join(live.ConfigRoot, ".pi", "agent", name)); err != nil || string(got) != want {
+			t.Errorf("late host edit changed the validated %s", name)
+		}
+	}
+}
+
+func TestReviewCommandReclaimsOnlyAbandonedProbes(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", piHost(t, nil))
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	live, err := prepareManifest(inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(live.TempRoot, probePrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe, err := reviewgateway.PrepareHostTrustedEnvironment(dir, inv.ReviewerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := filepath.Join(probe.ConfigRoot, ".pi", "agent")
+	if err := os.MkdirAll(agent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	auth := filepath.Join(agent, authFile)
+	if err := os.WriteFile(auth, []byte(`{"old":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unrelated, err := os.MkdirTemp(live.TempRoot, probePrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := datadirlock.AcquireNamed(t.Context(), live.Root, profileLockFilename, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := testReviewer("")
+	_, busy := r.ReviewCommand(t.Context(), inv)
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(auth); err != nil || !errors.Is(busy, datadirlock.ErrLocked) {
+		t.Fatalf("active probe was not protected: %v, %v", err, busy)
+	}
+	if _, err := r.ReviewCommand(t.Context(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("abandoned probe survived the next launch")
+	}
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Fatal("removed an unrelated temporary directory")
 	}
 }
 
@@ -917,6 +1013,13 @@ func TestReviewCommandKeepsReviewerSignInOverInheritedProvider(t *testing.T) {
 }
 
 func TestSeedHostConfigKeepsProvenanceWhenAnyWriteFails(t *testing.T) {
+	seedHostConfig := func(ctx context.Context, root, host string, write func(string, []byte, os.FileMode) error) error {
+		plan, err := planHostConfig(ctx, root, host)
+		if err != nil {
+			return err
+		}
+		return plan.apply(ctx, root, write)
+	}
 	seededHost := map[string]string{
 		"auth.json":     `{"p":{"type":"oauth","access":"a2","refresh":"r2"},"k":{"type":"api_key","key":"new"}}`,
 		"models.json":   `{"providers":{"new":{}}}`,
