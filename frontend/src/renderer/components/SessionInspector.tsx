@@ -3576,9 +3576,9 @@ function cloudReviewStartState(data: CloudCpSessionReviewState | undefined): str
 const CLOUD_REVIEW_WAIT_KEYS = {
 	waking: "inspector.review.wait.waking",
 	starting: "inspector.review.wait.starting",
-	waiting_capacity: "inspector.review.wait.capacity",
-	waiting_provider: "inspector.review.wait.provider",
-	queued: "inspector.review.wait.queued",
+	waiting_capacity: "inspector.review.wait.vm",
+	waiting_provider: "inspector.review.wait.vm",
+	queued: "inspector.review.starting",
 } as const;
 
 const CLOUD_REVIEW_FAILURE_KEYS = {
@@ -4232,22 +4232,15 @@ function ReviewStatusLine({
 		const facts = [
 			// Name the agent when it is not the one picked above (an agent asked for another).
 			phase === "waiting_input" || activeHarness !== selectedHarness ? agentLabel(activeHarness) : "",
-			runningRun?.targetSha ? runningRun.targetSha.slice(0, 7) : "",
+			runningRun?.targetSha && !waitKey ? runningRun.targetSha.slice(0, 7) : "",
 			startedAt ? formatElapsed(now - Date.parse(startedAt)) : "",
 		].filter(Boolean);
-		const line = (
+		return (
 			<p className={lineClass} role="status">
 				<Loader2 aria-hidden="true" className="size-icon-xs shrink-0 animate-spin text-working" />
 				<span className="min-w-0 truncate text-foreground">{label}</span>
 				{facts.length > 0 ? <span className="shrink-0 tabular-nums text-passive">{facts.join(" · ")}</span> : null}
 			</p>
-		);
-		if (!waitKey || waitKey === CLOUD_REVIEW_WAIT_KEYS.queued) return line;
-		return (
-			<>
-				{line}
-				<p className="m-0 text-xs leading-normal text-muted-foreground">{t("inspector.review.wait.hint")}</p>
-			</>
 		);
 	}
 	if (notice) return <p className={cn(lineClass, "text-muted-foreground")} role="status">{notice}</p>;

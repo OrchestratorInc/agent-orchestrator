@@ -7875,14 +7875,13 @@ describe("SessionInspector Cloud reviews", () => {
       cloudCpMock.triggerSessionReviews.mockResolvedValue(state("running", { status: "running", startState: "waking" }));
       const view = await open();
       await userEvent.click(await screen.findByRole("button", { name: "Review now" }));
-      expect(await screen.findByText("VM paused, waking it")).toBeInTheDocument();
-      expect(screen.getByText("The review starts once the VM is on.")).toBeInTheDocument();
+      expect(await screen.findByText("Waking VM, then reviewing")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Stop review" })).toBeEnabled();
       view.unmount();
 
       cloudCpMock.getSessionReviewState.mockResolvedValue(state("running", { status: "running", startState: "starting" }));
       await open();
-      expect(await screen.findByText("VM starting")).toBeInTheDocument();
+      expect(await screen.findByText("Starting VM, then reviewing")).toBeInTheDocument();
     });
 
     it("accepts Review now when only the reviewer check has noticed the VM is off", async () => {
@@ -7896,9 +7895,9 @@ describe("SessionInspector Cloud reviews", () => {
     });
 
     it.each([
-      ["a state this version does not know", state("running", { status: "running", startState: "new-state" }), "Waiting to review"],
+      ["a state this version does not know", state("running", { status: "running", startState: "new-state" }), "Starting review..."],
       ["an older control plane's running review", state("running", { status: "running" }), "Reviewing #7"],
-      ["a known reason", state("needs_review", { status: "failed", failureCode: "vm_paused", failureMessage: "server" }), "The VM was paused before the review started."],
+      ["a known reason", state("needs_review", { status: "failed", failureCode: "vm_paused", failureMessage: "server" }), "VM was paused"],
       ["a reason only the server knows", state("needs_review", { status: "failed", failureCode: "disk_full", failureMessage: "The disk is full." }), "The disk is full."],
       ["an older control plane's failure", state("needs_review", { status: "failed" }), "Last review failed."],
     ])("shows %s", async (_name, reviews, text) => {
