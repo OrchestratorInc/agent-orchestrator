@@ -1,3 +1,4 @@
+import { nextArtifactRequestKey } from "../lib/artifact-requests";
 import { recordArtifactOpened } from "../lib/opened-artifacts";
 import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -21,6 +22,7 @@ import { ArtifactZoomContext, ArtifactZoomController, MAX_ARTIFACT_ZOOM, MIN_ART
 import { useArtifactFrameEscape } from "../lib/artifact-escape";
 import { aoBridge } from "../lib/bridge";
 import { fileMediaKind } from "../lib/file-media";
+import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink, type ArtifactRow } from "../lib/artifacts";
 import { isArchivedSession } from "../lib/standalone-archive";
@@ -43,6 +45,7 @@ import { ArtifactBarContext, useArtifactBar } from "./artifact-comments/artifact
 import type { ArtifactIdentity } from "../hooks/useArtifactCommentQueue";
 import { ArtifactPageFeedback } from "./ArtifactPageFeedback";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactDraft, artifactDraftKeys } from "../stores/artifact-drafts-store";
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { ArtifactGalleryCard } from "./ArtifactGalleryCard";
 import { ArtifactFindScope } from "./ArtifactFindScope";
@@ -751,6 +754,9 @@ function CloudHtmlArtifactView({
 	);
 }
 
+// The panel's viewer and a full screen one can be mounted together, and main keeps one claim for both.
+const engagedZoomViewers = new Set<ArtifactZoomController>();
+
 /**
  * The inspector's Artifacts view (its own inspector tab): every file in
  * the session's artifact directory. Files open in place of the gallery,
@@ -759,6 +765,7 @@ function CloudHtmlArtifactView({
 export function SessionArtifactsView({
 	active = true,
 	hostId,
+	onClose,
 	onRequestConsumed,
 	request,
 	session,
@@ -766,6 +773,8 @@ export function SessionArtifactsView({
 	/** False while the inspector is closed or on another tab: a video pauses then. */
 	active?: boolean;
 	hostId?: string;
+	/** Set outside the panel: the view is full screen only, and leaving full screen closes it. */
+	onClose?: () => void;
 	onRequestConsumed?: (key: number) => void;
 	request?: ArtifactOpenRequest | null;
 	session: WorkspaceSession;
@@ -820,7 +829,7 @@ export function SessionArtifactsView({
 	const bar = useMemo(() => ({ start: barStart, end: barEnd, setThreads: setBarThreads }), [barEnd, barStart]);
 	const [htmlSourcePath, setHtmlSourcePath] = useState<string | null>(initial.htmlSource ? initial.path : null);
 	const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null);
-	const [fullscreen, setFullscreen] = useState(false);
+	const [fullscreen, setFullscreen] = useState(Boolean(onClose));
 	const [previewVersion, setPreviewVersion] = useState<number | null>(initial.previewVersion);
 	const shareAvailable = useShareAvailable();
 	const [zoomController] = useState(() => new ArtifactZoomController(initial.zoom));
@@ -897,6 +906,7 @@ export function SessionArtifactsView({
 		leftAs.current = { selectedPath, awaitedPath, htmlSourcePath, previewVersion };
 	});
 	useLayoutEffect(() => () => {
+		if (onClose) return;
 		const { selectedPath: path, awaitedPath: awaited, htmlSourcePath: source, previewVersion: version } = leftAs.current;
 		const zoom = zoomController.getZoom();
 		const scroll = scrollMemory.current();
@@ -909,7 +919,7 @@ export function SessionArtifactsView({
 			...(scroll ? { scroll } : {}),
 			...(handledRequestKey.current !== undefined ? { requestKey: handledRequestKey.current } : {}),
 		});
-	}, [scrollMemory, uiKey, zoomController]);
+	}, [onClose, scrollMemory, uiKey, zoomController]);
 	const listedIndex = listedArtifacts.findIndex((artifact) => artifact.path === selectedPath);
 	const canStepArtifacts = fullscreen && listedIndex >= 0 && listedArtifacts.length > 1;
 	const stepArtifact = useCallback((delta: 1 | -1) => {
@@ -950,7 +960,9 @@ export function SessionArtifactsView({
 	// Cmd+=/-/0 ahead of the app menu and sends them here.
 	const viewerEngaged = useRef(false);
 	const reportEngaged = useCallback(() => {
-		aoBridge.artifactZoom.setEngaged(viewerEngaged.current && zoomController.hasTarget());
+		if (viewerEngaged.current && zoomController.hasTarget()) engagedZoomViewers.add(zoomController);
+		else engagedZoomViewers.delete(zoomController);
+		aoBridge.artifactZoom.setEngaged(engagedZoomViewers.size > 0);
 	}, [zoomController]);
 	const onViewerEngagedChange = useCallback((engaged: boolean) => {
 		viewerEngaged.current = engaged;
@@ -959,15 +971,22 @@ export function SessionArtifactsView({
 	useEffect(() => {
 		const unsubscribe = zoomController.subscribe(reportEngaged);
 		const stopShortcuts = aoBridge.artifactZoom.onShortcut((action) => {
-			if (zoomController.hasTarget()) applyZoomShortcut(zoomController, action);
+			if (viewerEngaged.current && zoomController.hasTarget()) applyZoomShortcut(zoomController, action);
 		});
 		return () => {
 			unsubscribe();
 			stopShortcuts();
-			aoBridge.artifactZoom.setEngaged(false);
+			engagedZoomViewers.delete(zoomController);
+			aoBridge.artifactZoom.setEngaged(engagedZoomViewers.size > 0);
 		};
 	}, [reportEngaged, zoomController]);
-	const exitFullscreen = useMemo(() => () => setFullscreen(false), []);
+	// Closing unmounts the editor, so an unsaved edit is saved or cancelled first.
+	const closeBlocked = Boolean(onClose) && editingFile;
+	const exitFullscreen = useCallback(() => {
+		if (closeBlocked) return;
+		setFullscreen(false);
+		onClose?.();
+	}, [closeBlocked, onClose]);
 	// A file left open whose session's list was still loading on return, until the list settles.
 	const untilListed = useRef(Boolean(initial.untilListed));
 	useEffect(() => {
@@ -1068,8 +1087,10 @@ export function SessionArtifactsView({
 		if (readRefused) accessRefused();
 	}, [readRefused, accessRefused]);
 	useEffect(() => {
-		if (!selected) setFullscreen(false);
-	}, [selected]);
+		if (selected) return;
+		setFullscreen(false);
+		onClose?.();
+	}, [onClose, selected]);
 	// A trackpad pinch arrives as a wheel event with ctrlKey: it zooms the
 	// artifact, never the app. A page's own pinch comes through its frame.
 	useEffect(() => {
@@ -1084,6 +1105,14 @@ export function SessionArtifactsView({
 	}, [content, zoomController]);
 	const hasHtmlPreview = Boolean(selected && selected.kind === "html" && (cloud || (remote ? Boolean(selected.rawUrl) : selected.inlineUrl && isInlineArtifactUrl(selected.inlineUrl))));
 	const showingHtmlSource = selected !== undefined && htmlSourcePath === selected.path;
+	// A page opened with an unsaved edit kept for it opens on its source, where the edit is.
+	const hasKeptEdit = selected !== undefined && owner && !archived
+		&& Boolean(artifactDraft(artifactDraftKeys(session.id, selected.path, hostId, { id: selected.id, ...artifactRenameContext(selected, listedPaths) })));
+	const keptEditPath = hasHtmlPreview && hasKeptEdit ? selected.path : null;
+	const requestKey = request?.key;
+	useEffect(() => {
+		if (keptEditPath !== null) setHtmlSourcePath(keptEditPath);
+	}, [keptEditPath, requestKey]);
 	// A page scrolls inside its frame, which reports and restores its own
 	// scroll; the file view, a PDF and the list scroll here. A saved version is
 	// a passing look and opens at its top.
@@ -1108,6 +1137,7 @@ export function SessionArtifactsView({
 		// Only a registered artifact takes new comments, not every file a chat link opens.
 		const noFeedback = !selected.registered;
 		// Comment mode is only for files where it picks something; selecting text or lines needs no mode.
+		const fullscreenLabel = t(onClose ? "common.close" : fullscreen ? "common.returnToPanel" : "common.maximize");
 		const localCommentButton = commentsKind !== null && localCommentsPickable(selected.path) && !noFeedback && !editingFile && previewVersion === null && !showingHtmlSource;
 		return (
 			<ArtifactBarContext.Provider value={bar}>
@@ -1134,7 +1164,7 @@ export function SessionArtifactsView({
 							history={(fileMediaKind(selected.path) ? session.cloud || (hostId && !hostServesMediaVersions) : selectedFile.data?.binary) ? null : (
 								<ArtifactHistoryMenu cloud={cloudVersions} fallbackHarness={session.provider} hostId={hostId} onSelect={setPreviewVersion} path={selected.path} selectedVersion={previewVersion} sessionId={session.id} />
 							)}
-							onOpenInAOBrowser={browserUrl ? () => { setFullscreen(false); openInBrowser?.(browserUrl); } : undefined}
+							onOpenInAOBrowser={browserUrl && !closeBlocked ? () => { exitFullscreen(); openInBrowser?.(browserUrl); } : undefined}
 							page={hasHtmlPreview && previewVersion === null ? { showingSource: showingHtmlSource, onShowSource: (source) => setHtmlSourcePath(source ? selected.path : null) } : undefined}
 						/>
 					</ArtifactActionsMenu>
@@ -1173,9 +1203,14 @@ export function SessionArtifactsView({
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
-									aria-label={t(fullscreen ? "common.returnToPanel" : "common.maximize")}
-									aria-pressed={fullscreen}
-									onClick={() => { if (cloud && !fullscreen) pinned.refresh(); setFullscreen((current) => !current); }}
+									aria-label={fullscreenLabel}
+									aria-pressed={onClose ? undefined : fullscreen}
+									disabled={closeBlocked}
+									onClick={() => {
+										if (fullscreen) return exitFullscreen();
+										if (cloud) pinned.refresh();
+										setFullscreen(true);
+									}}
 									size="icon-sm"
 									type="button"
 									variant="quiet"
@@ -1183,7 +1218,7 @@ export function SessionArtifactsView({
 									{fullscreen ? <Minimize2 aria-hidden="true" className="size-icon-sm" /> : <Maximize2 aria-hidden="true" className="size-icon-sm" />}
 								</Button>
 							</TooltipTrigger>
-							<TooltipContent side="bottom">{t(fullscreen ? "common.returnToPanel" : "common.maximize")}</TooltipContent>
+							<TooltipContent side="bottom">{fullscreenLabel}</TooltipContent>
 						</Tooltip>
 					</div>
 				</div>
@@ -1319,4 +1354,33 @@ export function SessionArtifactsView({
 			)}
 		</div>
 	);
+}
+
+/** Opens a session's artifact straight in full screen, leaving the side panel as it is. */
+export function useFullscreenArtifact(session: WorkspaceSession | undefined, hostId?: string) {
+	const uiKey = session ? sessionUiKey(session.id, hostId) : undefined;
+	const mainViewVisible = useMainViewVisible();
+	const [request, setRequest] = useState<ArtifactOpenRequest | null>(null);
+	const opener = useRef<Element | null>(null);
+	const openFullscreenArtifact = useCallback((path: string) => {
+		opener.current = document.activeElement;
+		setRequest({ key: nextArtifactRequestKey(), path });
+	}, []);
+	const close = useCallback(() => setRequest(null), []);
+	useEffect(() => close, [close, uiKey]);
+	useEffect(() => {
+		if (request) return;
+		if (opener.current instanceof HTMLElement) opener.current.focus({ preventScroll: true });
+		opener.current = null;
+	}, [request]);
+	return {
+		openFullscreenArtifact,
+		fullscreenArtifact: session && request ? (
+			<MainViewVisibleContext.Provider value={mainViewVisible}>
+				<div hidden>
+					<SessionArtifactsView hostId={hostId} key={`${uiKey}:${request.key}`} onClose={close} request={request} session={session} />
+				</div>
+			</MainViewVisibleContext.Provider>
+		) : null,
+	};
 }

@@ -1217,7 +1217,10 @@ function AttachedTerminal({
 	const cloudOrgId = session?.cloud?.orgId;
 	const cloudAttachmentMaxBytes = useCloudOffering(Boolean(cloudSessionId), cloudOrgId).maxAttachmentBytes;
 	const cloudDropsAccepted = cloudAttachmentMaxBytes !== undefined;
+	const remoteSession = Boolean(session?.hostId) && session?.hostId !== LOCAL_HOST;
 	const saveCloudDrop = useMemo(() => {
+		// A path saved on this computer means nothing on another host's terminal.
+		if (remoteSession) return null;
 		if (!cloudSessionId || !cloudOrgId) return undefined;
 		if (!cloudDropsAccepted) return null;
 		return async (file: { name: string; bytes: Uint8Array }) => {
@@ -1225,7 +1228,7 @@ function AttachedTerminal({
 			const attachment = await uploadCloudAttachment(baseUrl, cloudOrgId, cloudSessionId, file);
 			return placeCloudAttachment(baseUrl, cloudOrgId, cloudSessionId, attachment.id);
 		};
-	}, [cloudDropsAccepted, cloudOrgId, cloudSessionId]);
+	}, [cloudDropsAccepted, cloudOrgId, cloudSessionId, remoteSession]);
 	const attachSession =
 		terminalTarget?.kind === "shell"
 			? undefined

@@ -44,7 +44,7 @@ export type BotChatReaderProps = {
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** Opens the rail's Files tab on what changed. */
 	onOpenFiles?: () => void;
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	/** Opens a web link in the rail's Browser tab. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 };
