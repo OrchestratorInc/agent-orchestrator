@@ -117,6 +117,7 @@ describe("pane tab drag completion", () => {
 		});
 		unregister();
 		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
+		vi.stubGlobal("cancelAnimationFrame", (handle: number) => window.clearTimeout(handle));
 		holdTab();
 		const move = (x: number, y: number) => {
 			window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: x, clientY: y }));
