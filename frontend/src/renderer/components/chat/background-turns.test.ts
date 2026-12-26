@@ -14,6 +14,26 @@ describe("daemonTurnIds", () => {
 		expect(turns.has("hello")).toBe(false);
 	});
 
+	it("does not count a failed turn sent again once the user's message joined it, and still counts a repeat they never wrote in", () => {
+		const steer = (turnId: string, detail: ConversationActivity["detail"]): ConversationActivity => ({ kind: "activity", id: `${turnId}-steer`, turnId, sequence: 2, revision: 0, activityKind: "system", status: "completed", summary: "What is left?", detail, createdAt: "2026-12-20T00:00:01Z" });
+		const turn = (id: string, state: ConversationTurn["state"], retryOfTurnId?: string): ConversationTurn => ({ id, state, requestedAt: "", retryOfTurnId });
+		const daemon = daemonTurnIds({
+			items: [
+				lead("joined"), steer("joined", { event: "steer", origin: "human" }), lead("again"), lead("again-twice"),
+				lead("quiet"), lead("quiet-again"),
+				lead("agent"), steer("agent", { event: "steer", origin: "automation", senderSessionId: "p-3" }), lead("agent-again"),
+				lead("stopped"), steer("stopped", { event: "steer", origin: "human" }), lead("redelivered"),
+			],
+			turns: [
+				turn("joined", "failed"), turn("again", "failed", "joined"), turn("again-twice", "running", "again"),
+				turn("quiet", "failed"), turn("quiet-again", "completed", "quiet"),
+				turn("agent", "failed"), turn("agent-again", "completed", "agent"),
+				turn("stopped", "interrupted"), turn("redelivered", "queued", "stopped"),
+			],
+		});
+		expect([...daemon].sort()).toEqual(["agent", "agent-again", "joined", "quiet", "quiet-again", "redelivered", "stopped"]);
+	});
+
 	it("shows a subagent result's final answer once, and keeps a silent, narrated, digest-marked or running one hidden", () => {
 		const results = (turnId: string) => lead(turnId, { text: "Reports since your previous turn:\n\n[done] [Research](ao://sessions/p/s-1)\n\nThe user doesn't see this message or your subagents. If other parts of this work are still running, end with no text." });
 		const step = (turnId: string, sequence: number): ConversationActivity => ({ kind: "activity", id: `${turnId}-step`, turnId, sequence, revision: 0, activityKind: "mcp_tool", status: "completed", summary: "ao: session_read", createdAt: "2026-12-20T00:00:01Z" });

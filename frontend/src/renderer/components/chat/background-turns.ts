@@ -131,7 +131,8 @@ const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_
  * wake turn read as the user's. A completed turn that brought subagents' results
  * and ended with a reply after its last step, as the daemon reads a wake's, is
  * not one: no wake owns it, so nothing tells that reply, and the turn shows as
- * the user's own do.
+ * the user's own do. Nor is one that sends again a failed turn the user's
+ * message joined: that message goes with it, so its reply answers them.
  */
 export function daemonTurnIds({ items, turns }: Pick<ConversationSnapshot, "items" | "turns">): ReadonlySet<string> {
 	const seen = new Set<string>();
@@ -139,14 +140,26 @@ export function daemonTurnIds({ items, turns }: Pick<ConversationSnapshot, "item
 	const results = new Set<string>();
 	const lastStep = new Map<string, number>();
 	const lastReply = new Map<string, number>();
+	const joined = new Set<string>();
 	for (const item of items) {
 		if (!item.turnId) continue;
+		if (isHumanSteer(item)) joined.add(item.turnId);
 		if (item.kind === "activity" && WORK_STEPS.has(item.activityKind)) lastStep.set(item.turnId, Math.max(item.sequence, lastStep.get(item.turnId) ?? -1));
 		if (item.kind === "message" && item.role === "assistant" && item.text.trim() && !isDigestReply(item)) lastReply.set(item.turnId, Math.max(item.sequence, lastReply.get(item.turnId) ?? -1));
 		if (seen.has(item.turnId)) continue;
 		seen.add(item.turnId);
 		if (isDaemonLead(item)) daemon.add(item.turnId);
 		if (isSubagentResults(item)) results.add(item.turnId);
+	}
+	if (joined.size > 0) {
+		const byId = new Map(turns.map((turn) => [turn.id, turn]));
+		for (const turnId of daemon) {
+			const chain = new Set([turnId]);
+			for (let source = byId.get(turnId)?.retryOfTurnId; source && !chain.has(source); source = byId.get(source)?.retryOfTurnId) {
+				chain.add(source);
+				if (joined.has(source) && byId.get(source)?.state === "failed") daemon.delete(turnId);
+			}
+		}
 	}
 	if (results.size === 0) return daemon;
 	const completed = new Set(turns.filter((turn) => turn.state === "completed").map((turn) => turn.id));
