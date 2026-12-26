@@ -1016,17 +1016,31 @@ func TestCommitTransferRetriesTheNoteForAnotherAgent(t *testing.T) {
 // cannot start there, every repository is left as it was, so the same move can
 // run again.
 func TestReceiveTransferIntoAWorkspaceLeavesNothingWhenItFails(t *testing.T) {
+	t.Run("repositories in the root", func(t *testing.T) { testReceiveTransferIntoAWorkspace(t, false) })
+	t.Run("owned root", func(t *testing.T) { testReceiveTransferIntoAWorkspace(t, true) })
+}
+
+func testReceiveTransferIntoAWorkspace(t *testing.T, ownedRoot bool) {
 	const tid, branch = "trspace01", "ao/mer-1"
 	tmp := t.TempDir()
 	source, project := newManagerGitRepo(t), newManagerGitRepo(t)
 	st := newFakeStore()
-	for _, name := range []string{"app", "landing"} {
-		runManagerGit(t, tmp, "clone", "-q", source, filepath.Join(project, name))
-		st.workspaceRepo["both"] = append(st.workspaceRepo["both"], domain.WorkspaceRepoRecord{ProjectID: "both", Name: name, RelativePath: name, RepoOriginURL: "https://github.com/o/" + name, DefaultBranch: "main"})
+	checkouts, rootOrigin := project, ""
+	if ownedRoot {
+		checkouts, rootOrigin = filepath.Join(tmp, "code"), "https://github.com/o/app"
+		if err := os.WriteFile(filepath.Join(project, ".gitignore"), []byte(domain.ProjectReposFileName+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runManagerGit(t, project, "add", ".")
+		runManagerGit(t, project, "commit", "-qm", "ignore Orchestrator's files")
 	}
-	app, landing := filepath.Join(project, "app"), filepath.Join(project, "landing")
+	for _, name := range []string{"app", "landing"} {
+		runManagerGit(t, tmp, "clone", "-q", source, filepath.Join(checkouts, name))
+		st.workspaceRepo["both"] = append(st.workspaceRepo["both"], domain.WorkspaceRepoRecord{ProjectID: "both", Name: name, RelativePath: name, SourcePath: filepath.Join(checkouts, name), RepoOriginURL: "https://github.com/o/" + name, DefaultBranch: "main"})
+	}
+	app, landing := filepath.Join(checkouts, "app"), filepath.Join(checkouts, "landing")
 	runManagerGit(t, landing, "branch", branch)
-	st.projects["both"] = domain.ProjectRecord{ID: "both", Path: project, Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
+	st.projects["both"] = domain.ProjectRecord{ID: "both", Path: project, Kind: domain.ProjectKindWorkspace, RepoOriginURL: rootOrigin, RootManaged: ownedRoot, Config: testRoleAgents()}
 	gw, err := gitworktree.New(gitworktree.Options{ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: gitworktree.StaticRepoResolver{"both": project}})
 	if err != nil {
 		t.Fatal(err)

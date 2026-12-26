@@ -147,7 +147,10 @@ func WorkspaceRepoKeys(project ProjectRecord, repos []WorkspaceRepoRecord, renam
 			out = append(out, WorkspaceRepoKey{Name: name, RepoKey: key, CurrentRepoKey: CurrentRepoKey(key, renames)})
 		}
 	}
-	add(RootWorkspaceRepoName, project.RepoOriginURL)
+	// An owned root holds no repository, yet carries the origin of one of its children.
+	if !project.RootManaged {
+		add(RootWorkspaceRepoName, project.RepoOriginURL)
+	}
 	for _, repo := range repos {
 		if repo.GitStatus.WithDefault() != GitStatusNeedsInit {
 			add(repo.Name, repo.RepoOriginURL)
