@@ -129,3 +129,59 @@ func TestUpdateScriptFailsWhenCurlDownloadsNothing(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateUsesThePowerShellInstallerOnWindows(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	release := filepath.Join(home, ".ao", "host", "releases", "0.16.2")
+	daemonDir := filepath.Join(release, "resources", "daemon")
+	if err := os.MkdirAll(daemonDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(daemonDir, "ao.exe"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(home, ".ao", "host", "current")
+	if err := os.Symlink(release, current); err != nil {
+		t.Skipf("links are unavailable here: %v", err)
+	}
+	hostAO := filepath.Join(current, "resources", "daemon", "ao.exe")
+	old := updateGOOS
+	updateGOOS = "windows"
+	t.Cleanup(func() { updateGOOS = old })
+
+	for _, tc := range []struct {
+		name, version string
+		want          []string
+	}{
+		{"stable", "0.16.2", []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", updatePowerShellScript, "ao-update", installPowerShellURL}},
+		{"nightly", "0.16.2-nightly.202612110641", []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", updatePowerShellScript, "ao-update", installPowerShellURL, "-Nightly"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotName string
+			var gotArgs []string
+			err := executeWithDeps(Deps{
+				Out:        io.Discard,
+				Err:        io.Discard,
+				Executable: func() (string, error) { return hostAO, nil },
+				CommandOutput: func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+					return []byte(tc.version), nil
+				},
+				RunInteractiveCommand: func(_ context.Context, name, _ string, args []string, _ io.Reader, _, _ io.Writer) error {
+					gotName, gotArgs = name, args
+					return nil
+				},
+			}, []string{"update"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gotName != "powershell.exe" {
+				t.Fatalf("ran %q, want powershell.exe", gotName)
+			}
+			if !slices.Equal(gotArgs, tc.want) {
+				t.Fatalf("args = %q, want %q", gotArgs, tc.want)
+			}
+		})
+	}
+}

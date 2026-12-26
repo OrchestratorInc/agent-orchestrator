@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/spf13/cobra"
 
@@ -29,14 +31,16 @@ import (
 )
 
 const (
-	serviceManagerLaunchd = "launchd"
-	serviceManagerSystemd = "systemd"
+	serviceManagerLaunchd   = "launchd"
+	serviceManagerSystemd   = "systemd"
+	serviceManagerScheduler = "scheduler"
 
-	// serviceLaunchdLabel and serviceSystemdUnit name the default service. A
-	// service for a non-default AO_DATA_DIR/AO_RUN_FILE gets a suffix, so a dev
-	// or sandbox install never replaces the real one.
-	serviceLaunchdLabel = "dev.agent-orchestrator.serve"
-	serviceSystemdUnit  = "agent-orchestrator-serve"
+	// serviceLaunchdLabel, serviceSystemdUnit and serviceScheduledTask name the
+	// default service. A service for a non-default AO_DATA_DIR/AO_RUN_FILE gets a
+	// suffix, so a dev or sandbox install never replaces the real one.
+	serviceLaunchdLabel  = "dev.agent-orchestrator.serve"
+	serviceSystemdUnit   = "agent-orchestrator-serve"
+	serviceScheduledTask = "agent-orchestrator-serve"
 
 	// serviceMarker is written into every file `ao service install` creates.
 	// `uninstall` and a repeat `install` only touch a file that carries it.
@@ -107,7 +111,7 @@ func newServiceCommand(ctx *commandContext) *cobra.Command {
 			"macOS: a launchd user agent in ~/Library/LaunchAgents.\n" +
 			"Linux: a systemd --user unit in ~/.config/systemd/user. It runs while you are logged out\n" +
 			"only with lingering (`loginctl enable-linger`); install and status report it.\n" +
-			"Windows: not supported yet.",
+			"Windows: a Task Scheduler task that starts the daemon when you log on.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 	}
@@ -261,13 +265,20 @@ func buildServiceSpec(goos, home, exe string, env map[string]string, port int, i
 		}
 		name := serviceSystemdUnit + suffix
 		return serviceSpec{Manager: serviceManagerSystemd, Name: name, File: filepath.Join(configHome, "systemd", "user", name+".service"), Args: args, Env: carried}, nil
+	case "windows":
+		localAppData := env["LOCALAPPDATA"]
+		if localAppData == "" || !filepath.IsAbs(localAppData) {
+			localAppData = filepath.Join(home, "AppData", "Local")
+		}
+		name := serviceScheduledTask + suffix
+		return serviceSpec{Manager: serviceManagerScheduler, Name: name, File: filepath.Join(localAppData, "ao", "service", name+".xml"), Args: args, Env: carried}, nil
 	default:
 		return serviceSpec{}, errServiceUnsupported
 	}
 }
 
 func (c *commandContext) currentServiceSpec(port int) (serviceSpec, error) {
-	if serviceGOOS != "darwin" && serviceGOOS != "linux" {
+	if serviceGOOS != "darwin" && serviceGOOS != "linux" && serviceGOOS != "windows" {
 		return serviceSpec{}, errServiceUnsupported
 	}
 	home, err := os.UserHomeDir()
@@ -282,6 +293,9 @@ func (c *commandContext) currentServiceSpec(port int) (serviceSpec, error) {
 		exe = abs
 	}
 	env := envMap(os.Environ())
+	if serviceGOOS == "windows" {
+		env = upperKeys(env)
+	}
 	// Store absolute state paths, since the service does not start in this
 	// shell's working directory.
 	_, dataDir, runFile, err := config.ResolvePaths()
@@ -339,6 +353,16 @@ func canonicalPath(p string) string {
 	}
 }
 
+// upperKeys normalizes an environment for Windows, where variable names are
+// case-insensitive and arrive in whatever case the caller used.
+func upperKeys(env map[string]string) map[string]string {
+	normalized := make(map[string]string, len(env))
+	for k, v := range env {
+		normalized[strings.ToUpper(k)] = v
+	}
+	return normalized
+}
+
 // renderLaunchdPlist renders a launchd user agent. KeepAlive restarts the
 // daemon only after a crash: `ao stop` exits cleanly and stays stopped.
 func renderLaunchdPlist(spec serviceSpec) string {
@@ -388,6 +412,106 @@ func renderSystemdUnit(spec serviceSpec) string {
 	// would stop sessions the next daemon must adopt.
 	b.WriteString("KillMode=process\nRestart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n")
 	return b.String()
+}
+
+// scheduledTaskDefinition renders the Task Scheduler task install registers:
+// it starts the wrapper at logon, and the wrapper lives as long as the daemon.
+func scheduledTaskDefinition(spec serviceSpec) string {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-16"?>` + "\r\n")
+	b.WriteString("<!-- " + serviceMarker + " -->\r\n")
+	b.WriteString(`<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">` + "\r\n")
+	b.WriteString("\t<RegistrationInfo>\r\n\t\t<Description>Orchestrator daemon (ao serve)</Description>\r\n")
+	fmt.Fprintf(&b, "\t\t<URI>\\%s</URI>\r\n", xmlEscape(spec.Name))
+	b.WriteString("\t</RegistrationInfo>\r\n")
+	b.WriteString("\t<Triggers>\r\n\t\t<LogonTrigger>\r\n\t\t\t<Enabled>true</Enabled>\r\n")
+	fmt.Fprintf(&b, "\t\t\t<UserId>%s</UserId>\r\n", xmlEscape(currentUserName()))
+	b.WriteString("\t\t</LogonTrigger>\r\n\t</Triggers>\r\n")
+	b.WriteString("\t<Principals>\r\n\t\t<Principal id=\"Author\">\r\n")
+	fmt.Fprintf(&b, "\t\t\t<UserId>%s</UserId>\r\n", xmlEscape(currentUserName()))
+	b.WriteString("\t\t\t<LogonType>InteractiveToken</LogonType>\r\n\t\t\t<RunLevel>LeastPrivilege</RunLevel>\r\n\t\t</Principal>\r\n\t</Principals>\r\n")
+	b.WriteString("\t<Settings>\r\n")
+	b.WriteString("\t\t<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n")
+	b.WriteString("\t\t<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n")
+	b.WriteString("\t\t<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n")
+	b.WriteString("\t\t<AllowHardTerminate>true</AllowHardTerminate>\r\n")
+	b.WriteString("\t\t<StartWhenAvailable>true</StartWhenAvailable>\r\n")
+	b.WriteString("\t\t<AllowStartOnDemand>true</AllowStartOnDemand>\r\n")
+	b.WriteString("\t\t<Enabled>true</Enabled>\r\n\t\t<Hidden>true</Hidden>\r\n")
+	b.WriteString("\t\t<RunOnlyIfIdle>false</RunOnlyIfIdle>\r\n\t\t<WakeToRun>false</WakeToRun>\r\n")
+	// No time limit, so Task Scheduler never stops a daemon that is serving.
+	b.WriteString("\t\t<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n")
+	b.WriteString("\t\t<Priority>7</Priority>\r\n")
+	// A crash restarts, as with launchd's KeepAlive and systemd's Restart=on-failure.
+	b.WriteString("\t\t<RestartOnFailure>\r\n\t\t\t<Interval>PT1M</Interval>\r\n\t\t\t<Count>3</Count>\r\n\t\t</RestartOnFailure>\r\n")
+	b.WriteString("\t</Settings>\r\n")
+	b.WriteString("\t<Actions Context=\"Author\">\r\n\t\t<Exec>\r\n\t\t\t<Command>cmd.exe</Command>\r\n")
+	fmt.Fprintf(&b, "\t\t\t<Arguments>/c \"\"%s\"\"</Arguments>\r\n", xmlEscape(scheduledTaskWrapper(spec)))
+	b.WriteString("\t\t</Exec>\r\n\t</Actions>\r\n</Task>\r\n")
+	return b.String()
+}
+
+func scheduledTaskWrapper(spec serviceSpec) string {
+	return strings.TrimSuffix(spec.File, ".xml") + ".cmd"
+}
+
+func scheduledTaskPIDFile(spec serviceSpec) string {
+	return strings.TrimSuffix(spec.File, ".xml") + ".pid"
+}
+
+// scheduledTaskWrapperScript sets the environment Task Scheduler cannot carry
+// and records the daemon's PID, which is what status and install wait on.
+func scheduledTaskWrapperScript(spec serviceSpec) string {
+	var b strings.Builder
+	b.WriteString("@echo off\r\n")
+	// The values below are UTF-8; cmd reads a batch file in the console code page.
+	b.WriteString("chcp 65001 >nul\r\n")
+	b.WriteString("rem " + serviceMarker + "\r\n")
+	for _, k := range sortedKeys(spec.Env) {
+		fmt.Fprintf(&b, "set \"%s=%s\"\r\n", k, strings.ReplaceAll(spec.Env[k], "%", "%%"))
+	}
+	args := make([]string, 0, len(spec.Args)-1)
+	for _, a := range spec.Args[1:] {
+		args = append(args, "'"+strings.ReplaceAll(a, "'", "''")+"'")
+	}
+	fmt.Fprintf(&b, "%%SystemRoot%%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"$p = Start-Process -FilePath '%s' -ArgumentList %s -NoNewWindow -PassThru; Set-Content -LiteralPath '%s' -Value $p.Id -Encoding ASCII; $p.WaitForExit(); exit $p.ExitCode\"\r\n",
+		batchLiteral(spec.Args[0]),
+		strings.Join(args, ","),
+		batchLiteral(scheduledTaskPIDFile(spec)))
+	return b.String()
+}
+
+// batchLiteral keeps a path from being expanded or ending its own quotes in
+// the generated .cmd: cmd expands %NAME% even inside quotes.
+func batchLiteral(path string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(path, "%", "%%"), "'", "''")
+}
+
+// utf16LE encodes the definition the way schtasks /create /xml requires it:
+// UTF-16LE with a byte-order mark.
+func utf16LE(s string) []byte {
+	units := utf16.Encode([]rune(s))
+	out := make([]byte, 0, 2*len(units)+2)
+	out = append(out, 0xFF, 0xFE)
+	for _, u := range units {
+		out = binary.LittleEndian.AppendUint16(out, u)
+	}
+	return out
+}
+
+func (c *commandContext) registerScheduledTask(ctx context.Context, spec serviceSpec, definition string) error {
+	temporary := strings.TrimSuffix(spec.File, ".xml") + ".task.xml"
+	if err := writeFileAtomic(temporary, utf16LE(definition)); err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(temporary) }()
+	return c.serviceCmd(ctx, "schtasks", "/create", "/tn", spec.Name, "/xml", temporary, "/f")
+}
+
+func removeScheduledTaskFiles(spec serviceSpec) {
+	for _, path := range []string{scheduledTaskWrapper(spec), scheduledTaskPIDFile(spec)} {
+		_ = os.Remove(path)
+	}
 }
 
 func systemdQuote(s string) string {
@@ -447,12 +571,48 @@ func (c *commandContext) serviceCmd(ctx context.Context, name string, args ...st
 
 func launchdDomain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
 
+// scheduledTaskRegistered reports whether a task named spec.Name is
+// registered, and whether its definition is the one install wrote.
+func (c *commandContext) scheduledTaskRegistered(ctx context.Context, spec serviceSpec) (registered, ours bool, err error) {
+	out, err := c.deps.CommandOutput(ctx, "schtasks", "/query", "/tn", spec.Name, "/xml")
+	if err != nil {
+		if scheduledTaskUnknown(err) {
+			return false, false, nil
+		}
+		return false, false, fmt.Errorf("schtasks /query /tn %s: %w", spec.Name, err)
+	}
+	return true, strings.Contains(scheduledTaskText(out), serviceMarker), nil
+}
+
+// scheduledTaskUnknown reports the exit status schtasks uses for a task it
+// does not know, as launchdJobLoaded reads launchd's.
+func scheduledTaskUnknown(err error) bool {
+	var exitErr *exec.ExitError
+	return (errors.As(err, &exitErr) && exitErr.ExitCode() == 1) || strings.Contains(err.Error(), "exit status 1")
+}
+
+// scheduledTaskText decodes schtasks output, which is UTF-16LE on some Windows
+// versions and the console code page on others.
+func scheduledTaskText(out []byte) string {
+	if len(out) < 2 || out[0] != 0xFF || out[1] != 0xFE {
+		return string(out)
+	}
+	units := make([]uint16, 0, (len(out)-2)/2)
+	for i := 2; i+1 < len(out); i += 2 {
+		units = append(units, binary.LittleEndian.Uint16(out[i:]))
+	}
+	return string(utf16.Decode(units))
+}
+
 func (c *commandContext) serviceLoaded(ctx context.Context, spec serviceSpec) bool {
 	switch spec.Manager {
 	case serviceManagerLaunchd:
 		return c.serviceCmd(ctx, "launchctl", "print", launchdDomain()+"/"+spec.Name) == nil
 	case serviceManagerSystemd:
 		return c.serviceCmd(ctx, "systemctl", "--user", "is-active", "--quiet", spec.Name+".service") == nil
+	case serviceManagerScheduler:
+		registered, _, err := c.scheduledTaskRegistered(ctx, spec)
+		return err == nil && registered
 	}
 	return false
 }
@@ -491,6 +651,15 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 			return serviceStatus{}, fmt.Errorf("a launchd job named %s is already loaded, but not from %s; leaving it alone. If it is a leftover of ours, remove it with: launchctl bootout %s/%s", spec.Name, spec.File, launchdDomain(), spec.Name)
 		}
 	}
+	if spec.Manager == serviceManagerScheduler {
+		registered, ours, err := c.scheduledTaskRegistered(ctx, spec)
+		if err != nil {
+			return serviceStatus{}, err
+		}
+		if registered && !ours {
+			return serviceStatus{}, fmt.Errorf("a scheduled task named %s is already registered, but not from %s; leaving it alone. Remove it with: schtasks /delete /tn \"%s\" /f", spec.Name, spec.File, spec.Name)
+		}
+	}
 	if spec.Manager == serviceManagerSystemd {
 		// systemd may already resolve this name to a unit elsewhere (such as
 		// /etc/systemd/user); writing ours would take it over on restart.
@@ -525,16 +694,25 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 	// the reinstall replaces it.
 	oldJobPID := c.servicePID(ctx, spec)
 	content := renderLaunchdPlist(spec)
-	if spec.Manager == serviceManagerSystemd {
+	switch spec.Manager {
+	case serviceManagerSystemd:
 		content = renderSystemdUnit(spec)
+	case serviceManagerScheduler:
+		content = scheduledTaskDefinition(spec)
 	}
 	// A reinstall replaces our earlier definition; keep it, and whether that
 	// service was running, so a failed reinstall can put it back.
 	var previous []byte
+	var previousWrapper []byte
 	previousRunning, previousEnabled := false, false
 	if exists {
 		if previous, err = os.ReadFile(spec.File); err != nil {
 			return serviceStatus{}, err
+		}
+		if spec.Manager == serviceManagerScheduler {
+			if previousWrapper, err = os.ReadFile(scheduledTaskWrapper(spec)); err != nil {
+				return serviceStatus{}, err
+			}
 		}
 		// A failed query is not a state to restore: stop before replacing
 		// anything when the earlier service's state is unknown.
@@ -570,7 +748,7 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 			return serviceStatus{}, cause
 		}
 		if exists {
-			if err := c.restorePreviousService(rctx, spec, previous, previousRunning, previousEnabled, restarted); err != nil {
+			if err := c.restorePreviousService(rctx, spec, previous, previousWrapper, previousRunning, previousEnabled, restarted); err != nil {
 				return serviceStatus{}, fmt.Errorf("%w; restoring the previous service also failed: %w", cause, err)
 			}
 			return serviceStatus{}, cause
@@ -578,7 +756,12 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 		if restarted {
 			// A start job systemd accepted can outlive a cancelled client:
 			// stop the unit before its definition goes, or keep the file.
-			if err := c.serviceCmd(rctx, "systemctl", "--user", "stop", spec.Name+".service"); err != nil {
+			if spec.Manager == serviceManagerScheduler {
+				_ = c.serviceCmd(rctx, "schtasks", "/end", "/tn", spec.Name)
+				if err := c.serviceCmd(rctx, "schtasks", "/delete", "/tn", spec.Name, "/f"); err != nil {
+					return serviceStatus{}, fmt.Errorf("%w; rollback also failed, so %s was kept for `ao service uninstall`: %w", cause, spec.File, err)
+				}
+			} else if err := c.serviceCmd(rctx, "systemctl", "--user", "stop", spec.Name+".service"); err != nil {
 				return serviceStatus{}, fmt.Errorf("%w; rollback could not stop the unit, so %s was kept for `ao service uninstall`: %w", cause, spec.File, err)
 			}
 		}
@@ -593,6 +776,9 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 		// have replaced it meanwhile.
 		if current, err := os.ReadFile(spec.File); err == nil && string(current) == content {
 			_ = os.Remove(spec.File)
+			if spec.Manager == serviceManagerScheduler {
+				removeScheduledTaskFiles(spec)
+			}
 		}
 		return serviceStatus{}, cause
 	}
@@ -642,6 +828,22 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 		}
 		restarted = true // a job systemd accepted may run even if the client fails
 		if err := c.serviceCmd(ctx, "systemctl", "--user", "restart", spec.Name+".service"); err != nil {
+			return rollback(err)
+		}
+	case serviceManagerScheduler:
+		if exists {
+			// Replacing a registered task: stop the running one first, so the
+			// new definition takes effect now.
+			_ = c.serviceCmd(ctx, "schtasks", "/end", "/tn", spec.Name)
+		}
+		if err := writeFileAtomic(scheduledTaskWrapper(spec), []byte(scheduledTaskWrapperScript(spec))); err != nil {
+			return rollback(err)
+		}
+		if err := c.registerScheduledTask(ctx, spec, content); err != nil {
+			return rollback(err)
+		}
+		restarted = true // a task schtasks accepted may run even if the client fails
+		if err := c.serviceCmd(ctx, "schtasks", "/run", "/tn", spec.Name); err != nil {
 			return rollback(err)
 		}
 	}
@@ -1009,6 +1211,16 @@ func (c *commandContext) servicePID(ctx context.Context, spec serviceSpec) int {
 		}
 		pid, _ := strconv.Atoi(strings.TrimSpace(string(out)))
 		return pid
+	case serviceManagerScheduler:
+		data, err := os.ReadFile(scheduledTaskPIDFile(spec))
+		if err != nil {
+			return 0
+		}
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+		if pid <= 0 || !c.deps.ProcessAlive(pid) {
+			return 0
+		}
+		return pid
 	}
 	return 0
 }
@@ -1041,6 +1253,30 @@ func (c *commandContext) serviceState(ctx context.Context, spec serviceSpec) (ru
 			return false, false, fmt.Errorf("systemctl --user is-enabled %s: %q", unit, strings.TrimSpace(string(state)))
 		}
 		return running, enabled, nil
+	case serviceManagerScheduler:
+		registered, _, err := c.scheduledTaskRegistered(ctx, spec)
+		if err != nil {
+			return false, false, err
+		}
+		if !registered {
+			return false, false, nil
+		}
+		out, _ := c.deps.CommandOutput(ctx, "schtasks", "/query", "/tn", spec.Name, "/fo", "list")
+		// schtasks localizes its field names; the wrapper's PID file answers
+		// the same question when the English "Status" line is not there.
+		for _, line := range strings.Split(string(out), "\n") {
+			k, v, ok := strings.Cut(line, ":")
+			if !ok || strings.TrimSpace(k) != "Status" {
+				continue
+			}
+			switch strings.TrimSpace(v) {
+			case "Running":
+				return true, true, nil
+			case "Ready", "Disabled":
+				return false, strings.TrimSpace(v) == "Ready", nil
+			}
+		}
+		return c.servicePID(ctx, spec) > 0, true, nil
 	}
 	return false, false, nil
 }
@@ -1065,7 +1301,7 @@ func (c *commandContext) launchdJobLoaded(ctx context.Context, spec serviceSpec)
 
 // restorePreviousService puts back the definition a failed reinstall
 // replaced, and starts it again if it was running before.
-func (c *commandContext) restorePreviousService(ctx context.Context, spec serviceSpec, previous []byte, wasRunning, wasEnabled, restarted bool) error {
+func (c *commandContext) restorePreviousService(ctx context.Context, spec serviceSpec, previous, previousWrapper []byte, wasRunning, wasEnabled, restarted bool) error {
 	if err := writeFileAtomic(spec.File, previous); err != nil {
 		return err
 	}
@@ -1093,6 +1329,23 @@ func (c *commandContext) restorePreviousService(ctx context.Context, spec servic
 		}
 		if wasRunning {
 			return c.serviceCmd(ctx, "systemctl", "--user", "restart", spec.Name+".service")
+		}
+	case serviceManagerScheduler:
+		if err := writeFileAtomic(scheduledTaskWrapper(spec), previousWrapper); err != nil {
+			return err
+		}
+		if err := c.registerScheduledTask(ctx, spec, string(previous)); err != nil {
+			return err
+		}
+		if !wasEnabled {
+			// The saved XML carries <Enabled>true</Enabled>; a task the user
+			// had disabled stays disabled.
+			if err := c.serviceCmd(ctx, "schtasks", "/change", "/tn", spec.Name, "/disable"); err != nil {
+				return err
+			}
+		}
+		if wasRunning {
+			return c.serviceCmd(ctx, "schtasks", "/run", "/tn", spec.Name)
 		}
 	}
 	return nil
@@ -1178,6 +1431,11 @@ func (c *commandContext) serviceStatus(ctx context.Context) (serviceStatus, erro
 			return serviceStatus{}, fmt.Errorf("cannot tell whether %s is running: %w", spec.Name, err)
 		}
 		st.Loaded = running
+		if spec.Manager == serviceManagerScheduler {
+			// A registered task is installed even between runs; only status
+			// tells whether the daemon is up right now.
+			st.Loaded = c.serviceLoaded(ctx, spec)
+		}
 		if spec.Manager == serviceManagerSystemd {
 			st.Enabled = &enabled
 		}
@@ -1218,6 +1476,23 @@ func (c *commandContext) serviceUninstall(ctx context.Context) (serviceStatus, e
 		return serviceStatus{}, fmt.Errorf("%s was not written by `ao service install`; leaving it alone", spec.File)
 	}
 	switch spec.Manager {
+	case serviceManagerScheduler:
+		registered, ours, err := c.scheduledTaskRegistered(ctx, spec)
+		if err != nil {
+			// Keep the files so a retry can still remove the task.
+			return serviceStatus{}, fmt.Errorf("check whether %s is registered before removing %s: %w", spec.Name, spec.File, err)
+		}
+		if registered && !ours {
+			return serviceStatus{}, fmt.Errorf("the scheduled task %s was not written by `ao service install`; leaving it and %s alone", spec.Name, spec.File)
+		}
+		if registered {
+			// End the task before deleting it, so the running daemon stops
+			// with the definition that started it.
+			_ = c.serviceCmd(ctx, "schtasks", "/end", "/tn", spec.Name)
+			if err := c.serviceCmd(ctx, "schtasks", "/delete", "/tn", spec.Name, "/f"); err != nil {
+				return serviceStatus{}, fmt.Errorf("remove the scheduled task before removing %s: %w", spec.File, err)
+			}
+		}
 	case serviceManagerLaunchd:
 		loaded, err := c.launchdJobLoaded(ctx, spec)
 		if err != nil {
@@ -1269,6 +1544,9 @@ func (c *commandContext) serviceUninstall(ctx context.Context) (serviceStatus, e
 	}
 	if err := os.Remove(spec.File); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return serviceStatus{}, err
+	}
+	if spec.Manager == serviceManagerScheduler {
+		removeScheduledTaskFiles(spec)
 	}
 	if spec.Manager == serviceManagerSystemd {
 		_ = c.serviceCmd(ctx, "systemctl", "--user", "daemon-reload")

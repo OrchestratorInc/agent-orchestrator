@@ -12,15 +12,23 @@ import (
 )
 
 const (
-	installScriptURL    = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.sh"
-	selfHostedScriptURL = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/setup-self-hosted.sh"
-	updateScript        = `script="$(curl --proto =https --tlsv1.2 -fsSL --retry 3 --connect-timeout 20 --max-time 120 "$1")" || exit
+	installScriptURL       = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.sh"
+	installPowerShellURL   = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.ps1"
+	selfHostedScriptURL    = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/setup-self-hosted.sh"
+	updatePowerShellScript = `$ErrorActionPreference = "Stop"
+$script = Invoke-RestMethod -Uri $args[0] -UseBasicParsing
+$rest = if ($args.Count -gt 1) { $args[1..($args.Count - 1)] } else { @() }
+& ([scriptblock]::Create($script)) @rest`
+	updateScript = `script="$(curl --proto =https --tlsv1.2 -fsSL --retry 3 --connect-timeout 20 --max-time 120 "$1")" || exit
 # With --retry, curl on macOS 27 exits 0 after a failed download.
 [ -n "$script" ] || exit 1
 shell="$2"
 shift 2
 printf '%s\n' "$script" | "$shell" -s -- "$@"`
 )
+
+// updateGOOS is the platform the update command targets; tests override it.
+var updateGOOS = runtime.GOOS
 
 func newUpdateCommand(ctx *commandContext) *cobra.Command {
 	return &cobra.Command{
@@ -39,6 +47,14 @@ func newUpdateCommand(ctx *commandContext) *cobra.Command {
 			version, err := ctx.deps.CommandOutput(cmd.Context(), current, "version")
 			if err != nil {
 				return fmt.Errorf("read the version of %s: %w", current, err)
+			}
+			if updateGOOS == "windows" {
+				// install.sh is a POSIX script; Windows has no sh to run it with.
+				args := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", updatePowerShellScript, "ao-update", installPowerShellURL}
+				if strings.Contains(string(version), "-nightly.") {
+					args = append(args, "-Nightly")
+				}
+				return ctx.deps.RunInteractiveCommand(cmd.Context(), "powershell.exe", "", args, ctx.deps.In, cmd.OutOrStdout(), cmd.ErrOrStderr())
 			}
 			args := []string{"-c", updateScript, "ao-update", installScriptURL, "sh"}
 			if selfHostedServiceInstalled() {
