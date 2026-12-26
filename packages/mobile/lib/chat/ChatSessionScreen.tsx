@@ -102,7 +102,7 @@ import { Button, EmptyState } from "../ui";
 import { backOr } from "../backNavigation";
 import { userFacingError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
 import { agentAccountOptions } from "../agentAccounts";
-import { useChatAccountSwitch } from "./useChatAccountSwitch";
+import { useAccountMoveRestarting, useChatAccountSwitch } from "./useChatAccountSwitch";
 import { useValueFeed } from "../useValueFeed";
 import { useStillHere } from "../useStillHere";
 import { ARCHIVE_SESSION_CONFIRM } from "../worker-action-model";
@@ -382,6 +382,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const switchingToTerminal = interfaceTransitionActive || handoff.pending;
 	const accountMove = interfaceSwitch.transition?.targetAccountId ? interfaceSwitch.transition : undefined;
 	const accountMoving = mobileInterfaceTransitionIsActive(accountMove);
+	const accountRestarting = useAccountMoveRestarting(accountMove, accountMoving, conversation.refresh);
 
 	// Agent switching, from the model menu's "Other agents" (the new task's
 	// menu). As on desktop, a pick only records the agent the next message goes
@@ -475,7 +476,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			if (mentions.length && pendingSwitch) throw new Error(BOT_MENTION_SWITCH_COPY);
 			if (mentions.length && tooOldToMention(mobileDaemonVersion(currentHostId))) throw new Error(BOT_MENTION_UPDATE_COPY);
 			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined, resume?.id);
-			const wakes = wakesOnSend && !accountMoving && latestSnapshot.current?.controller.state === "stopped";
+			const wakes = wakesOnSend && !accountRestarting && latestSnapshot.current?.controller.state === "stopped";
 			if (wakes) {
 				setResuming(true);
 				setResumeError(undefined);
@@ -514,7 +515,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			}
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[accountMoving, agentBusy, agentSwitchMenu?.fast, bots, config, currentHostId, pendingSwitch, sendConversation, session.id, wakesOnSend],
+		[accountRestarting, agentBusy, agentSwitchMenu?.fast, bots, config, currentHostId, pendingSwitch, sendConversation, session.id, wakesOnSend],
 	);
 	const send = useCallback(
 		(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string) => sendThroughPick(text, attachments, resources, excerpts, undefined, typed),
@@ -677,7 +678,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		rememberChatSkills(currentHostId ?? undefined, skillsHarness, session.projectId || undefined, conversation.skills);
 	}, [conversation.skills, currentHostId, session.projectId, skillsHarness]);
 	const controllerState = conversation.snapshot?.controller.state;
-	const headerState = accountMoving && controllerState ? restartingAgentState(controllerState) : controllerState;
+	const headerState = accountRestarting && controllerState ? restartingAgentState(controllerState) : controllerState;
 	// Every PR the worker raised, as a chip over the composer: one opens its
 	// review, several open a list of them. An orchestrator has none.
 	const workerSession = "projectName" in session ? undefined : session;
@@ -920,7 +921,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// so the composer does not re-render with every word (see composerSnapshot).
 	const sentTurnId = startupView?.openingTurnId ?? wakingTurnId(conversation.snapshot, wakingId);
 	const composerSnapshot = useComposerSnapshot(conversation.snapshot, sentTurnId);
-	const composerView = useMemo(() => composerSnapshot && accountMoving ? restartingAgentView(composerSnapshot) : composerSnapshot, [accountMoving, composerSnapshot]);
+	const composerView = useMemo(() => composerSnapshot && accountRestarting ? restartingAgentView(composerSnapshot) : composerSnapshot, [accountRestarting, composerSnapshot]);
 	const composerChanges = useMemo(
 		() => changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined,
 		[changeSummary, filesNavigation.openChanges],
@@ -1397,7 +1398,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				/>
 			) : null}
 			<ConversationBanners
-				snapshot={accountMoving ? restartingAgentView(snapshot) : snapshot}
+				snapshot={accountRestarting ? restartingAgentView(snapshot) : snapshot}
 				// The checklist reports setup, and a failed start with its Retry, in place.
 				startFailure={startupShown ? undefined : failedStart}
 				starting={startupShown || (wakesOnSend && resuming)}

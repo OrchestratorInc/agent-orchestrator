@@ -10,6 +10,23 @@ import { agentName } from "./useChatModelWheel";
 
 type AccountMove = { id: string; targetAccountId?: string };
 
+/** Whether a move is restarting the agent. A finished one counts until the chat is read again: the copy on screen can still say the old agent stopped. */
+export function useAccountMoveRestarting(move: AccountMove | undefined, moving: boolean, readChat: () => Promise<unknown>): boolean {
+	const movingId = moving ? move?.id : undefined;
+	const [watchedId, setWatchedId] = useState<string>();
+	useEffect(() => { if (movingId) setWatchedId(movingId); }, [movingId]);
+	const finished = !moving && move !== undefined && move.id === watchedId;
+	const latestRead = useRef(readChat);
+	useEffect(() => { latestRead.current = readChat; });
+	useEffect(() => {
+		if (!finished) return;
+		let current = true;
+		void latestRead.current().catch(() => undefined).finally(() => { if (current) setWatchedId(undefined); });
+		return () => { current = false; };
+	}, [finished]);
+	return moving || finished;
+}
+
 /** The account a chat's agent runs on, and the move to another one. */
 export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move, moving, turnActive, turnWaiting, adopt, refresh }: {
 	cfg: ServerConfig | null;

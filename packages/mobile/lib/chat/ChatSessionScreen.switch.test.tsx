@@ -954,6 +954,21 @@ describe("Chat while it switches account", () => {
 		expect(composer().props).toMatchObject({ switchingAccount: undefined, settingsLocked: false, disabled: false });
 	});
 
+	it("shows no stopped agent when the move is seen done before the chat is read again", async () => {
+		const read = Promise.withResolvers<void>();
+		fixtures.conversation.refresh.mockReturnValueOnce(read.promise);
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "target_starting", targetMode: "chat", sourceAccountId: "a", targetAccountId: "w" };
+		fixtures.conversation.snapshot.controller = { state: "stopped" };
+		await mount();
+		fixtures.interfaceSwitch.transition = { ...fixtures.interfaceSwitch.transition, phase: "completed" };
+		await rerender();
+		expect(bannerTitles()).toEqual([]);
+		expect(composer().props.snapshot.controller.state).toBe("ready");
+		// Still stopped in the read made after the move: the agent really is.
+		await act(async () => { read.resolve(); });
+		expect(bannerTitles()).toEqual(["The agent stopped"]);
+	});
+
 	it("goes on naming the account when the status read after an accepted move fails", async () => {
 		fixtures.moveAccount.mockResolvedValue(move("source_stopping"));
 		fixtures.interfaceSwitch.adopt.mockImplementation((transition) => { fixtures.interfaceSwitch.transition = transition; });
