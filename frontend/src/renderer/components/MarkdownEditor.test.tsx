@@ -95,4 +95,19 @@ describe("MarkdownEditor", () => {
 		await user.keyboard("!");
 		expect(onChange).toHaveBeenLastCalledWith("!# Hello");
 	});
+
+	it("excludes external reloads that change the BOM from undo history", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const { container, rerender } = render(<MarkdownEditor filePath="README.md" onChange={onChange} value={"\uFEFF# A"} />);
+		const content = container.querySelector(".cm-content")!;
+
+		rerender(<MarkdownEditor filePath="README.md" onChange={onChange} value="# B" />);
+		expect(content.textContent).toBe("# B");
+
+		await user.click(content);
+		await user.keyboard("{Control>}z{/Control}");
+		expect(content.textContent).toBe("# B");
+		expect(onChange).not.toHaveBeenCalled();
+	});
 });
