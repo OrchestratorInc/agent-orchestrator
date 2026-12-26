@@ -2809,7 +2809,7 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	var err error
 	var delivery ports.MessageDeliveryState
 	if in.UserAuthored || in.SenderSessionID != "" || name != "" {
-		options := ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name}
+		options := ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, SenderHost: senderHost(r, in.SenderHost, in.SenderSessionID)}
 		switch sender := c.Svc.(type) {
 		case sessionMessageDeliveryStateSender:
 			delivery, err = sender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)
