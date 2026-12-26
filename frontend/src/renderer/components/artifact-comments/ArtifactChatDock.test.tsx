@@ -66,7 +66,11 @@ describe("ArtifactChatDock", () => {
 		const onOpenSession = vi.fn();
 		render(<Dock onOpenSession={onOpenSession} send={send} />);
 		expect(screen.getByTestId("artifact-notes-card")).toHaveTextContent("plan.md");
-		await userEvent.type(screen.getByRole("textbox", { name: "Message the agent…" }), "Please fix these{Enter}");
+		await userEvent.type(screen.getByRole("textbox", { name: "Message the agent…" }), "Please fix these");
+		const other = render(<Dock send={send} />);
+		const otherInput = within(other.container).getByRole("textbox", { name: "Message the agent…" });
+		expect(otherInput).toHaveValue("Please fix these");
+		await userEvent.keyboard("{Enter}");
 
 		await waitFor(() => expect(send).toHaveBeenCalledOnce());
 		const parsed = parseArtifactCommentMessage(send.mock.calls[0]![0])!;
@@ -74,9 +78,36 @@ describe("ArtifactChatDock", () => {
 		expect(parsed.batch.comments.map((comment) => comment.feedback)).toEqual(["Say which Friday"]);
 		expect(useArtifactCommentsStore.getState().pending[KEY]).toBeUndefined();
 		expect(screen.queryByTestId("artifact-notes-card")).not.toBeInTheDocument();
+		expect(otherInput).toHaveValue("");
+		other.unmount();
 		expect(screen.getByRole("textbox", { name: "Message the agent…" })).toHaveValue("");
 		await userEvent.click(screen.getByRole("button", { name: "Open in session" }));
 		expect(onOpenSession).toHaveBeenCalledOnce();
+	});
+
+	it("clears the submitted draft with its notes and keeps the next draft through failure and retry", async () => {
+		const first = Promise.withResolvers<void>();
+		const retry = Promise.withResolvers<void>();
+		const send = vi.fn<(message: string) => Promise<void>>().mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise);
+		render(<Dock send={send} />);
+		const input = screen.getByRole("textbox", { name: "Message the agent…" });
+		await userEvent.type(input, "Update the plan{Enter}");
+		expect(input).toHaveValue("");
+		expect(screen.queryByTestId("artifact-notes-card")).not.toBeInTheDocument();
+		await userEvent.type(input, "Next draft{Enter}");
+		expect(send).toHaveBeenCalledOnce();
+		await act(async () => first.reject(new Error("Session is stopped")));
+		expect(input).toHaveValue("Update the plan\n\nNext draft");
+		expect(screen.getByTestId("artifact-notes-card")).toHaveTextContent("plan.md");
+		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+		const parsed = parseArtifactCommentMessage(send.mock.calls[1]![0])!;
+		expect(parsed.message).toBe("Update the plan\n\nNext draft");
+		expect(parsed.batch.comments.map((comment) => comment.feedback)).toEqual(["Say which Friday"]);
+		await userEvent.type(input, "Follow up");
+		await act(async () => retry.resolve());
+		expect(input).toHaveValue("Follow up");
+		expect(useArtifactCommentsStore.getState().pending[KEY]).toBeUndefined();
+		await userEvent.clear(input);
 	});
 
 	it("sends notes alone, and typed text alone", async () => {

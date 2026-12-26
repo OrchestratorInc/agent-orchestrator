@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
+import { create } from "zustand";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Check } from "@/components/app-icons";
@@ -59,20 +60,17 @@ export function sendErrorMessage(error: unknown, t: TFunction): string {
 }
 
 // Kept per session while the app runs: closing the preview or leaving full screen keeps the text.
-const typedBySession = new Map<string, string>();
+type DockDraft = { text: string; error?: string };
+const useDockDrafts = create<Record<string, DockDraft>>(() => ({}));
 
-// A send failure goes to every open dock of the session: one opened while it sent shows it.
-type SendFailure = { error: string; text: string };
-const failureListeners = new Map<string, Set<(failure: SendFailure) => void>>();
-
-function sendFailed(draftKey: string, failure: SendFailure) {
-	for (const listener of failureListeners.get(draftKey) ?? []) listener(failure);
-}
-
-/** A failed send's text back in the box, above what was typed since: neither is lost. */
-function withFailedText(current: string, failed: string): string {
-	if (!failed || current.includes(failed)) return current;
-	return current ? `${failed}\n\n${current}` : failed;
+function saveDraft(key: string, text: string, error?: string) {
+	if (text || error) {
+		useDockDrafts.setState({ [key]: { text, error } });
+	} else {
+		const drafts = { ...useDockDrafts.getState() };
+		delete drafts[key];
+		useDockDrafts.setState(drafts, true);
+	}
 }
 
 const utf8 = new TextEncoder();
@@ -90,34 +88,11 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 }) {
 	const { t } = useTranslation();
 	const draftKey = `${artifactCommentsHost(hostId) ?? ""}\u0000${sessionId}`;
-	const [text, setTextState] = useState(() => typedBySession.get(draftKey) ?? "");
-	const setText = (next: string) => {
-		setTextState(next);
-		if (next) typedBySession.set(draftKey, next);
-		else typedBySession.delete(draftKey);
-	};
+	const { text = "", error } = useDockDrafts((drafts) => drafts[draftKey]) ?? {};
 	const notes = useSessionArtifactNotes(sessionId, hostId);
-	const [status, setStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
-	const [error, setError] = useState("");
+	const [status, setStatus] = useState<"idle" | "sending" | "sent">("idle");
 	const sending = status === "sending";
 	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
-	// This dock's own send in flight: another's failure leaves it sending, Send held, until its own ends.
-	const ownSend = useRef(false);
-	useEffect(() => {
-		const listener = (failure: SendFailure) => {
-			if (ownSend.current) return;
-			setTextState((current) => withFailedText(current, failure.text));
-			setError(failure.error);
-			setStatus("error");
-		};
-		const listeners = failureListeners.get(draftKey) ?? new Set();
-		failureListeners.set(draftKey, listeners);
-		listeners.add(listener);
-		return () => {
-			listeners.delete(listener);
-			if (listeners.size === 0) failureListeners.delete(draftKey);
-		};
-	}, [draftKey]);
 	// Read from storage when the notes change (a message carrying some marks them), not per keystroke.
 	const held = useMemo(() => heldArtifactNoteIds(sessionId, hostId), [hostId, notes, sessionId]);
 	const sendable = notes.some((entry) => entry.notes.some((note) => !held.has(note.id)));
@@ -130,37 +105,27 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 		if (!carried && !typed && !sendable) return;
 		const message = carried?.text ?? typed;
 		if (maxBytes !== undefined && utf8.encode(message).length > maxBytes) {
-			setError(t("artifactComments.dock.tooLong"));
-			setStatus("error");
+			saveDraft(draftKey, text, t("artifactComments.dock.tooLong"));
 			return;
 		}
 		setStatus("sending");
-		ownSend.current = true;
-		setError("");
-		// Dropped now so a dock reopened mid-send starts empty; a failure brings the text back.
-		const kept = text;
-		if (typed) typedBySession.delete(draftKey);
+		saveDraft(draftKey, "");
 		try {
 			const longSent = carried || typed ? null : await sendLongArtifactNotes({ held: heldArtifactNoteIds(sessionId, hostId), hostId, maxBytes, send, sessionId });
 			if (!longSent) await send(message);
-			ownSend.current = false;
 			if (longSent?.length === 0) {
-				setError(t("artifactComments.local.tooLong"));
-				setStatus("error");
+				saveDraft(draftKey, useDockDrafts.getState()[draftKey]?.text ?? "", t("artifactComments.local.tooLong"));
+				setStatus("idle");
 				return;
 			}
 			if (carried) settleCarriedArtifactComments(carried);
-			// This dock's text only: what a dock opened meanwhile keeps for the session stays.
-			setTextState("");
 			setStatus("sent");
 		} catch (sendError) {
 			if (carried) releaseCarriedArtifactComments(carried);
-			if (typed) typedBySession.set(draftKey, withFailedText(typedBySession.get(draftKey) ?? "", kept));
-			ownSend.current = false;
-			const failure = { error: carried || !typed ? sendErrorMessage(sendError, t) : apiErrorMessage(sendError, t("remote.sendFailed")), text: typed ? kept : "" };
-			setError(failure.error);
-			setStatus("error");
-			sendFailed(draftKey, failure);
+			const current = useDockDrafts.getState()[draftKey]?.text ?? "";
+			const restored = typed ? (current ? `${text}\n\n${current}` : text) : current;
+			saveDraft(draftKey, restored, carried || !typed ? sendErrorMessage(sendError, t) : apiErrorMessage(sendError, t("remote.sendFailed")));
+			setStatus("idle");
 		}
 	};
 	return (
@@ -182,7 +147,7 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 					aria-label={t("sideChat.messageTheAgent")}
 					className="board-scrollbar max-h-32 min-h-8 min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 font-sans text-control leading-5 text-foreground outline-none field-sizing-content placeholder:text-muted-foreground"
 					onChange={(event) => {
-						setText(event.target.value);
+						saveDraft(draftKey, event.target.value);
 						if (status !== "sending") setStatus("idle");
 					}}
 					onKeyDown={(event) => {
@@ -194,8 +159,6 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 						}
 					}}
 					placeholder={t("sideChat.messageTheAgent")}
-					// What is typed while it sends would be cleared with the sent text.
-					readOnly={sending}
 					rows={1}
 					value={text}
 				/>
@@ -203,10 +166,10 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 					<ArrowUp aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</div>
-			{status === "error" ? <p className="px-1 text-xs text-error" role="alert">{error}</p> : null}
+			{!sending && error ? <p className="px-1 text-xs text-error" role="alert">{error}</p> : null}
 			{/* Mounted before the send, so a screen reader announces it. */}
 			<div aria-live="polite" role="status">
-				{status === "sent" ? (
+				{status === "sent" && !text && !error ? (
 					<p className="flex min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
 						<Check aria-hidden="true" className="size-icon-sm shrink-0 text-success" />
 						<span>{t("browser.sent")}</span>
