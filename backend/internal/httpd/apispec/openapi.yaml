@@ -32517,6 +32517,7 @@ components:
           - tau
           - perplexity
           - freebuff
+          - pool
           - fake
           type: string
         approvalMode:
@@ -34050,6 +34051,7 @@ components:
           - tau
           - perplexity
           - freebuff
+          - pool
           - cloudflared
           - cua-driver
           type: string
@@ -40790,6 +40792,7 @@ components:
           - tau
           - perplexity
           - freebuff
+          - pool
           type: string
         isolation:
           enum:

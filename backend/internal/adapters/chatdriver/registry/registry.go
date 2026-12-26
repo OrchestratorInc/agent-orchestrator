@@ -48,6 +48,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/perplexity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/qwen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/stakpak"
@@ -85,6 +86,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/openhandsacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/openinterpreteracp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/piacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/poolacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/primeagentacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/qwenacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/stakpakacp"
@@ -211,6 +213,8 @@ func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
 	add(primeagentacp.New(primeagentPlugin, log), primeagentPlugin)
 	openhandsPlugin := openhands.New()
 	add(openhandsacp.New(openhandsPlugin, log), openhandsPlugin)
+	poolPlugin := pool.New()
+	add(poolacp.New(poolPlugin, log), poolPlugin)
 	// Headless CLIs with no ACP server run behind `ao chat-bridge`.
 	aiderPlugin := aider.New()
 	add(bridgeacp.New(bridgeRecipe(domain.HarnessAider), aiderPlugin, log), aiderPlugin)

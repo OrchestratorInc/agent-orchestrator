@@ -80,6 +80,9 @@ type Config struct {
 	// SessionPreamble delivers standing context on the first prompt. See
 	// acpdriver.Config.SessionPreamble for when a binding needs it.
 	SessionPreamble func(acpdriver.LaunchConfig) []acpsdk.ContentBlock
+	// ValidateSessionReady checks lazily initialized native context after a
+	// prompt. See acpdriver.Config.ValidateSessionReady.
+	ValidateSessionReady func(context.Context, acpdriver.LaunchConfig, string) error
 	// ResetsConversation: see acpdriver.Config.ResetsConversation.
 	ResetsConversation func([]acpsdk.ContentBlock) bool
 	// SuppressSessionModes: see acpdriver.Config.SuppressSessionModes.
@@ -159,9 +162,10 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 	}
 
 	return acpdriver.Config{
-		Harness:             cfg.Harness,
-		ValidateEnvironment: cfg.ValidateEnvironment,
-		Capabilities:        capabilities,
+		Harness:              cfg.Harness,
+		ValidateEnvironment:  cfg.ValidateEnvironment,
+		ValidateSessionReady: cfg.ValidateSessionReady,
+		Capabilities:         capabilities,
 		Probe: func(ctx context.Context) error {
 			if cfg.Configure == nil {
 				return errors.Errorf("%w: incomplete native ACP binding for %s",

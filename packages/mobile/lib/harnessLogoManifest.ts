@@ -46,6 +46,7 @@ export const HARNESS_LOGO_MANIFEST: Readonly<Record<string, { light: HarnessLogo
 	openhands: { light: { asset: "openhands-light", source: "openhands-light.svg", hash: "5bfa4796952edb49" }, dark: { asset: "openhands-dark", source: "openhands-dark.svg", hash: "0ec3ff7486b598bc" } },
 	perplexity: { light: { asset: "perplexity", source: "perplexity.svg", hash: "00180a688c194d68" } },
 	pi: { light: { asset: "pi-light", source: "pi-light.svg", hash: "cbdb6d1d4867efda" }, dark: { asset: "pi-dark", source: "pi-dark.svg", hash: "e40249787d5fbf6b" } },
+	pool: { light: { asset: "pool-light", source: "pool-light.svg", hash: "6ae962dc4e8d30d7" }, dark: { asset: "pool-dark", source: "pool-dark.svg", hash: "49c63a11c5acc445" } },
 	"prime-agent": { light: { asset: "prime-agent-light", source: "prime-agent-light.svg", hash: "b54e705bea12e86e" }, dark: { asset: "prime-agent-dark", source: "prime-agent-dark.svg", hash: "de3138c88b04d0f9" } },
 	qwen: { light: { asset: "qwen-light", source: "qwen-light.svg", hash: "122d2e57859a324b" }, dark: { asset: "qwen-dark", source: "qwen-dark.svg", hash: "a9d34b07129628ab" } },
 	stakpak: { light: { asset: "stakpak", source: "stakpak.png", hash: "498b90baae39baa5" } },

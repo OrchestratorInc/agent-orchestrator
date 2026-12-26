@@ -40,6 +40,7 @@ const AGENT_HUES: Record<AgentId, number | null> = {
 	"command-code": null,
 	"mastra-code": null,
 	"docker-agent": null,
+	pool: null,
 	memcode: 140,
 	hermes: 75,
 	stakpak: 215,

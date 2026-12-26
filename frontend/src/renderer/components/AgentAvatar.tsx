@@ -56,6 +56,9 @@ import mastraCodeLogo from "../assets/agents/mastra-code.svg";
 import mimoCodeLogo from "../assets/agents/mimo-code.svg";
 import minimaxCodeLogo from "../assets/agents/minimax-code.svg";
 import freebuffLogo from "../assets/agents/freebuff.png";
+// Neutral placeholder, not Poolside's logo: its licence is unverified.
+import poolDarkLogo from "../assets/agents/pool-dark.svg";
+import poolLightLogo from "../assets/agents/pool-light.svg";
 import memcodeLogo from "../assets/agents/memcode.png";
 import ompLogo from "../assets/agents/omp.svg";
 import openInterpreterDarkLogo from "../assets/agents/open-interpreter-dark.svg";
@@ -112,6 +115,7 @@ const LOGOS: AgentLogoSources = {
 	stakpak: stakpakLogo,
 	perplexity: perplexityLogo,
 	freebuff: freebuffLogo,
+	pool: { light: poolLightLogo, dark: poolDarkLogo },
 	omp: ompLogo,
 	openhands: { light: openhandsLightLogo, dark: openhandsDarkLogo },
 	"open-interpreter": { light: openInterpreterLogo, dark: openInterpreterDarkLogo },

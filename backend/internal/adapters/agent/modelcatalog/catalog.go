@@ -310,7 +310,7 @@ func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 	case "claude-code", "codex", "opencode", "opencode-v2", "grok", "cursor", "qwen", "gemini",
 		"kimi", "muse", "aider", "goose", "autohand", "fx", "unreal-agent", "codewhale", "mimo-code", "deepseek-harness", "openhands", "devin", "hermes", "stakpak", "open-interpreter", "mastra-code":
 		return ports.CustomModelEntryDirect
-	case "docker-agent", "minimax-code", "continue", "cline", "kilocode", "vibe", "pi", "tau", "kimchi", "prime-agent":
+	case "docker-agent", "minimax-code", "continue", "cline", "kilocode", "vibe", "pi", "tau", "kimchi", "prime-agent", "pool":
 		return ports.CustomModelEntryConfigured
 	default:
 		return ports.CustomModelEntryNone
@@ -935,8 +935,8 @@ func discoverACPOptionCatalog(
 				label = id
 			}
 			provider := strings.TrimSpace(choice.Group)
-			// Docker Agent values name native config entries, not providers.
-			if provider == "" && request.AgentID != "docker-agent" {
+			// Docker Agent values and Pool standalone namespaces do not identify the serving provider.
+			if provider == "" && request.AgentID != "docker-agent" && request.AgentID != "pool" {
 				if prefix, _, ok := strings.Cut(id, "/"); ok {
 					provider = prefix
 				}
@@ -981,8 +981,8 @@ func hasDiscoverySource(agentID string) bool {
 	// Harnesses whose catalog comes from a daemon-injected surface rather than a
 	// command spec: Codex's app-server, Claude's provider probe, and the ACP
 	// configuration catalog for Cline, DeepSeek Harness, Devin, Docker Agent,
-	// and Muse.
-	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse":
+	// Muse, and Pool.
+	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse", "pool":
 		return true
 	}
 	if hasConfigDiscoverySource(agentID) {
@@ -1202,6 +1202,18 @@ func CatalogFingerprint(ctx context.Context, agentID, binary, workingDir string,
 // discoveryConfigInputs returns the configuration an agent's discovery consults,
 // or "" when the catalog depends on the binary alone.
 func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env map[string]string) string {
+	if agentID == "pool" {
+		// Native ACP reads saved provider settings and environment overrides.
+		// Hash credentials as well as the provider/model so account changes do
+		// not leave another account's model choices cached. Never return secrets.
+		inputs := make([]string, 0, 5)
+		inputs = append(inputs, fingerprintConfigPaths(modelConfigPaths(agentID, workingDir, env)))
+		for _, key := range []string{"POOLSIDE_API_KEY", "POOLSIDE_STANDALONE_BASE_URL", "POOLSIDE_STANDALONE_MODEL", "POOLSIDE_STANDALONE_CONTEXT_LENGTH"} {
+			inputs = append(inputs, key+"="+envValue(env, key))
+		}
+		digest := sha256.Sum256([]byte(strings.Join(inputs, "\x00")))
+		return fmt.Sprintf("config=%x", digest[:8])
+	}
 	if agentID == "tau" {
 		return "config=" + fingerprintConfigPaths(tauConfigPaths(env))
 	}

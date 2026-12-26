@@ -77,6 +77,10 @@ type UpdateRewriter func(acpsdk.SessionUpdate) []acpsdk.SessionUpdate
 
 // Config binds one harness to an ACP agent implementation.
 type Config struct {
+	// ValidateSessionReady checks native context before completed prompt publication.
+	// Some providers initialize a fresh session lazily on its first prompt.
+	// Live host adoption preserves the original process context and skips it.
+	ValidateSessionReady func(context.Context, LaunchConfig, string) error
 	// AsyncTasks advertises the Air extension only for bindings verified to use it.
 	AsyncTasks   bool
 	Harness      domain.AgentHarness
@@ -970,6 +974,7 @@ func (d *Driver) openNewSession(
 		settings.Approval, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(resp.ConfigOptions),
 		conv.legacyWire.modelState(), d.sessionModes(resp.Modes),
 	)
+	d.bindSessionValidation(conv, launchCfg, string(resp.SessionId))
 	if d.cfg.EncodeProviderConversationID != nil {
 		conv.setReportedProviderConversationID(d.cfg.EncodeProviderConversationID(string(resp.SessionId)))
 	}
@@ -1305,6 +1310,7 @@ func (d *Driver) resumeSession(
 		cfg.Permissions, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(configOptions),
 		conv.legacyWire.modelState(), d.sessionModes(modes),
 	)
+	d.bindSessionValidation(conv, launchCfg, cfg.ProviderConversationID)
 	conv.setReportedProviderConversationID(reportedProviderConversationID)
 	// Standing context is process input, not transcript history, so a resumed
 	// conversation must receive it again even though the provider recovers the
@@ -1778,6 +1784,12 @@ func conversationCapabilities(
 	caps[ports.ChatCapabilityElicitation] = true
 	caps[ports.ChatCapabilityNestedAgents] = true
 	caps[ports.ChatCapabilityTerminalOutput] = true
+	// An adapter's explicit scope opt-out wins over protocol declarations.
+	for capability, enabled := range configured {
+		if !enabled {
+			caps[capability] = false
+		}
+	}
 	return caps
 }
 
@@ -2264,6 +2276,23 @@ func normalizeACPLoadError(operation string, err error) error {
 		return errors.Errorf("%w: %s: %w", ports.ErrChatHistoryLoadFailed, operation, err)
 	}
 	return normalizeACPError(operation, err)
+}
+
+// bindSessionValidation prevents a failed native context hook from being
+// reported as a completed turn. It is observational, not a tool security gate.
+func (d *Driver) bindSessionValidation(conv *conversation, cfg LaunchConfig, id string) {
+	if d.cfg.ValidateSessionReady == nil {
+		return
+	}
+	previous := conv.promptResponseFailure
+	conv.promptResponseFailure = func(resp acpsdk.PromptResponse, model string) error {
+		if previous != nil {
+			if err := previous(resp, model); err != nil {
+				return err
+			}
+		}
+		return d.cfg.ValidateSessionReady(context.Background(), cfg, id)
+	}
 }
 
 // clientCapabilityMeta is the extensions AO asks for in initialize. None grants
