@@ -50,6 +50,9 @@ export function ArtifactPageFrame({ src, title, revision = "", owner, className 
 	ownerRef.current = owner;
 	const { controller } = useArtifactZoomTarget();
 	const scrollMemory = useArtifactScrollMemory();
+	const scrollMemoryRef = useRef(scrollMemory);
+	scrollMemoryRef.current = scrollMemory;
+	const previousTargetRef = useRef<{ src: string; revision: string } | null>(null);
 	const openInAppBrowser = useContext(AppBrowserLinkContext);
 	const openInAppBrowserRef = useRef(openInAppBrowser);
 	openInAppBrowserRef.current = openInAppBrowser;
@@ -57,6 +60,12 @@ export function ArtifactPageFrame({ src, title, revision = "", owner, className 
 	useLayoutEffect(() => {
 		const slot = slotRef.current;
 		if (!slot) return;
+		const previous = previousTargetRef.current;
+		if (previous && previous.src === src && previous.revision !== revision) {
+			// Pixel offset is clamped and retried for 3 s by render_bootstrap.js if the new revision changes height.
+			scrollMemoryRef.current?.restoreCurrent();
+		}
+		previousTargetRef.current = { src, revision };
 		const acquired = acquireArtifactFrame(slot, {
 			key: `${src}\n${revision}`,
 			group: src,
