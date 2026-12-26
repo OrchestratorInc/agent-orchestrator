@@ -90,6 +90,7 @@ const HEALTH_ERRORS = {
 
 let renames = 0;
 const latestRename = new Map<string, number>();
+const unsettledRenames = new Map<string, { id: number; label: string }[]>();
 /** Saved renames by host id, with the name the machine had before: the next list without that name ends the shown one. */
 const savedRenames = new Map<string, string>();
 
@@ -103,20 +104,30 @@ export async function renameRemoteHost(host: Pick<RemoteHost, "hostId" | "label"
 	if (!label || label === host.label) return false;
 	const id = ++renames;
 	latestRename.set(host.hostId, id);
+	unsettledRenames.set(host.hostId, [...unsettledRenames.get(host.hostId) ?? [], { id, label }]);
 	savedRenames.delete(host.hostId);
 	showHostLabel(host.hostId, label);
+	const settle = () => {
+		const rest = (unsettledRenames.get(host.hostId) ?? []).filter((entry) => entry.id !== id);
+		if (rest.length) unsettledRenames.set(host.hostId, rest);
+		else unsettledRenames.delete(host.hostId);
+		return rest.at(-1);
+	};
 	try {
 		if (!await aoBridge.remotes.rename(host.url, label)) {
 			const health = await aoBridge.remotes.update(host.url, { label });
 			if (health !== "online") throw new Error(appI18n.t(HEALTH_ERRORS[health]));
 			await disconnectHost(host.hostId);
 		}
+		settle();
 		if (latestRename.get(host.hostId) === id) savedRenames.set(host.hostId, host.label);
 		requestRemoteHostsRefresh();
 		return true;
 	} catch (error) {
+		const pending = settle();
 		if (latestRename.get(host.hostId) === id) {
-			showHostLabel(host.hostId);
+			if (pending) latestRename.set(host.hostId, pending.id);
+			showHostLabel(host.hostId, pending?.label);
 			useUiStore.getState().showGlobalToast(appI18n.t("shell.renameFailed", { name: label }), connectErrorMessage(error) || undefined, "error");
 		}
 		return false;

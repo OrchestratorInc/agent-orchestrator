@@ -30,7 +30,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, RotateCw, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
+import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Pencil, Plus, RotateCw, Search, Settings, Settings2, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, memo, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
@@ -68,7 +68,6 @@ import { type AppShortcutId, effectiveShortcutBindings, shortcutBindingKeys } fr
 import {
 	ContextMenu,
 	ContextMenuContent,
-	ContextMenuItem,
 	ContextMenuTrigger,
 } from "./ui/context-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
@@ -137,6 +136,8 @@ import { isUrgentMarker } from "../hooks/useSidebarGroup";
 import { FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { useSettings } from "../hooks/useSettings";
+import { removeRemoteHost } from "../lib/remote-host-removal";
 import { AccountAvatar, accountName, CloudAccountMenuHeader, useCloudAccountUser } from "./CloudAccount";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
@@ -1896,6 +1897,10 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 	const cancelledRef = useRef(false);
 	const renamingRef = useRef(false);
 	const editorRef = useRef<HTMLInputElement>(null);
+	const [removing, setRemoving] = useState(false);
+	const [removeBusy, setRemoveBusy] = useState(false);
+	const [removeError, setRemoveError] = useState("");
+	const cloudBaseUrl = useSettings().settings?.cloudControlPlaneUrl ?? "";
 	const actions = labelled && remote && host ? host : undefined;
 	const beginRename = () => {
 		renamingRef.current = true;
@@ -1915,6 +1920,28 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 		if (cancelledRef.current || !actions) return;
 		void renameRemoteHost({ ...actions, label }, draft);
 	};
+	const remove = async () => {
+		if (!actions) return;
+		setRemoveBusy(true);
+		setRemoveError("");
+		try {
+			await removeRemoteHost(actions, cloudBaseUrl);
+			setRemoving(false);
+		} catch (cause) {
+			setRemoveError(cause instanceof Error ? cause.message : t("remote.removeHostFailed"));
+		} finally {
+			setRemoveBusy(false);
+		}
+	};
+	const buildMenuEntries = (): MenuEntry[] => [
+		{ kind: "item", id: "rename", icon: <Pencil aria-hidden="true" />, label: t("shell.rename"), onSelect: beginRename, accelerator: "r" },
+		...(away && !attempting
+			? [{ kind: "item" as const, id: "retry", icon: <RotateCw aria-hidden="true" />, label: t("remote.retry"), disabled: !retry.canRetry, onSelect: () => void retry.retry() }]
+			: []),
+		{ kind: "item", id: "settings", icon: <Settings2 aria-hidden="true" />, label: t("settings.remoteHosts"), onSelect: () => useUiStore.getState().openGlobalSettings("remoteHosts", { preserveProject: true }) },
+		{ kind: "separator", id: "remove-sep" },
+		{ kind: "item", id: "remove", icon: <Trash2 aria-hidden="true" />, label: t("remote.removeHost", { label }), destructive: true, onSelect: () => { setRemoveError(""); setRemoving(true); } },
+	];
 	const status = (
 		<>
 			{attempting ? <span className="shrink-0 text-muted-foreground" role="status">{t("remote.reconnectingUnnamed")}</span> : null}
@@ -2013,14 +2040,16 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 								</DropdownMenuTrigger>
 							</span>
 							<DropdownMenuContent align="end" className="min-w-44" onCloseAutoFocus={keepRenameFocus}>
-								<DropdownMenuItem onSelect={beginRename}>{t("shell.rename")}</DropdownMenuItem>
+								<MenuKitContext.Provider value={dropdownMenuKit}>
+									<LazyMenuEntries build={buildMenuEntries} />
+								</MenuKitContext.Provider>
 							</DropdownMenuContent>
 						</DropdownMenu>
 					)}
 				</div>
 			</ContextMenuTrigger>
 			<ContextMenuContent className="w-48" onCloseAutoFocus={keepRenameFocus}>
-				<ContextMenuItem onSelect={beginRename}>{t("shell.rename")}</ContextMenuItem>
+				<LazyMenuEntries build={buildMenuEntries} />
 			</ContextMenuContent>
 		</ContextMenu>
 	) : labelled ? (
@@ -2032,6 +2061,19 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 	return (
 		<div aria-label={labelled ? label : undefined} className="flex flex-col" data-orchestrator-place={place.kind} role={labelled ? "group" : undefined}>
 			{heading}
+			{actions ? (
+				<ConfirmDialog
+					busy={removeBusy}
+					confirmLabel={t("shell.remove")}
+					description={actions.hostId && cloudBaseUrl ? t("remote.removeAccountDescription", { label }) : t("remote.removeDescription")}
+					destructive
+					error={removeError || null}
+					onConfirm={() => void remove()}
+					onOpenChange={(open) => { if (!open && !removeBusy) setRemoving(false); }}
+					open={removing}
+					title={t("remote.removeTitle", { label })}
+				/>
+			) : null}
 			<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5", away && !attempting && "opacity-75", collapsed && "hidden")}>{children}</div>
 		</div>
 	);
