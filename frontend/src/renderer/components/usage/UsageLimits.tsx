@@ -8,6 +8,7 @@ import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { AgentAvatar } from "../AgentAvatar";
+import { EmptyState } from "../EmptyState";
 import { formatPlanName } from "../settings/AgentAccountsSection";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -24,11 +25,12 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 
 	if (providers.length === 0) {
 		return (
-			<div className="flex flex-col items-center gap-2 py-16 text-center">
-				<p className="text-control font-medium text-foreground">{t("usage.limits.empty")}</p>
-				<p className="max-w-sm text-xs text-muted-foreground">{t("usage.limits.emptyBody")}</p>
-				<Button variant="ghost" size="sm" onClick={() => openGlobalSettings("harness")}>{t("usage.limits.openSettings")}</Button>
-			</div>
+			<EmptyState
+				actions={<Button variant="primary" size="sm" onClick={() => openGlobalSettings("harness")}>{t("usage.limits.openSettings")}</Button>}
+				className="py-16"
+				description={t("usage.limits.emptyBody")}
+				title={t("usage.limits.empty")}
+			/>
 		);
 	}
 

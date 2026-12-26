@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { CloudUsage } from "../../hooks/useCloudTokenUsage";
 import type { UsageUnit } from "../../lib/usage-report";
+import { EmptyState } from "../EmptyState";
 import { UsageSpend } from "./UsageSpend";
 
 /**
@@ -21,11 +22,9 @@ export function CloudTokenUsage({ usage, unit, onUnitChange }: { usage: CloudUsa
 
 	if (usage.report.rows.length === 0) {
 		return (
-			<div className="flex flex-col items-center gap-1 py-16 text-center">
-				<p className="text-control font-medium text-foreground">{t("usage.cloud.empty.title")}</p>
-				<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloud.empty.body")}</p>
+			<EmptyState className="py-16" description={t("usage.cloud.empty.body")} title={t("usage.cloud.empty.title")}>
 				<div className="mt-3 max-w-sm">{notes}</div>
-			</div>
+			</EmptyState>
 		);
 	}
 	return (
