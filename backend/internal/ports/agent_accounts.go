@@ -25,6 +25,25 @@ var (
 	ErrAgentAccountColorTaken       = errors.New("another account of the provider already uses that color")
 )
 
+// AgentAccountDefaultUnusableError is ErrAgentAccountDefaultUnusable for one
+// provider's default account. OtherLogin: its folder holds another login,
+// rather than none.
+type AgentAccountDefaultUnusableError struct {
+	Provider   domain.AgentAccountProvider
+	AccountID  string
+	OtherLogin bool
+}
+
+// Error is ErrAgentAccountDefaultUnusable's message.
+func (e *AgentAccountDefaultUnusableError) Error() string {
+	return ErrAgentAccountDefaultUnusable.Error()
+}
+
+// Is matches ErrAgentAccountDefaultUnusable.
+func (e *AgentAccountDefaultUnusableError) Is(target error) bool {
+	return target == ErrAgentAccountDefaultUnusable
+}
+
 // ErrAgentAccountImportPinned refuses a move of an imported conversation whose
 // agent resumes in the import's own folder, which names the login it runs on.
 var ErrAgentAccountImportPinned = errors.New("the imported conversation resumes in its own folder, not the account's")

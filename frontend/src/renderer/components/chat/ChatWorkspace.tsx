@@ -903,6 +903,8 @@ export interface ChatWorkspaceProps {
 	 * settles the chat reads as working from that moment, with no connecting banner.
 	 */
 	openingStartedAt?: string;
+	/** The row under the opening brief, while something holds the session's start (its agent installing). */
+	openingStartupLabel?: string;
 	/**
 	 * The composer stays open while the opening brief creates the session, as
 	 * its "queue a follow-up" placeholder says: what is typed, and Enter pressed
@@ -1230,6 +1232,7 @@ function ChatWorkspaceContent({
 	draftSettings,
 	draftNotice,
 	openingStartedAt,
+	openingStartupLabel,
 	followUpWhileOpening = false,
 	composerRef,
 	composerTray,
@@ -3340,7 +3343,7 @@ function ChatWorkspaceContent({
 									openingStartedAt={openingStartedAt}
 									// A boat or Freestyle Chat session started from this device: the row under its
 									// brief says the session is still starting until its worker connects.
-									openingStartupLabel={cloudStarting && openingStartedAt ? t("chat.startup.startingSession") : undefined}
+									openingStartupLabel={openingStartedAt ? openingStartupLabel ?? (cloudStarting ? t("chat.startup.startingSession") : undefined) : undefined}
 									// A Cloud turn no agent has taken yet: the session is starting until its
 									// worker connects, then setting up the project (checkout, Setup, the
 									// agent's start) until the agent opens the turn.
