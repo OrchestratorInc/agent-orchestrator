@@ -2766,7 +2766,33 @@ func TestModelSwitchPreservesScheduledRetryAfterUsageLimit(t *testing.T) {
 			if got := h.conv.sentTexts(); !slices.Equal(got, []string{"finish this task", "finish this task"}) {
 				t.Fatalf("provider received %q, want the scheduled retry before the follow-up", got)
 			}
+			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted})
+			if got := awaitSentTexts(h.conv, 3); !slices.Equal(got, []string{"finish this task", "finish this task", "follow-up"}) {
+				t.Fatalf("provider received %q, want the follow-up once the retry finishes", got)
+			}
 		})
+	}
+}
+
+func TestCancellingRetryAfterModelSwitchLetsAnAgentSendAgain(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	limited := failUsageLimitedTurn(t, h, timedUsageLimit)
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{true, false} {
+		if err := h.svc.SetTurnAutoResume(ctx, testSession, limited.ID, enabled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.svc.RelayChatTurn(ctx, testSession, "carry on"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.conv.sentTexts(); !slices.Equal(got, []string{"finish this task", "carry on"}) {
+		t.Fatalf("provider received %q, want the follow-up on the new model", got)
 	}
 }
 

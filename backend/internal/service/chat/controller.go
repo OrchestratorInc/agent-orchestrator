@@ -312,6 +312,8 @@ type Controller struct {
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
 	sendMu sync.Mutex
+	// Only the next dispatch must wait for a model save. A parked steer holds sendMu until Stop.
+	modelSwitchMu sync.Mutex
 	// A current-context copy fences dispatch, but Stop cancels it before waiting.
 	forkCancel context.CancelFunc
 	forkDone   chan struct{}
@@ -2358,8 +2360,8 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 func (c *Controller) setSettings(ctx context.Context, settings domain.ConversationSettings, switchModel bool) error {
 	save := c.store.SetConversationSettings
 	if switchModel {
-		c.sendMu.Lock()
-		defer c.sendMu.Unlock()
+		c.modelSwitchMu.Lock()
+		defer c.modelSwitchMu.Unlock()
 		save = c.store.SwitchConversationModel
 	}
 	if err := save(ctx, c.conversation.ID, settings, c.now()); err != nil {
@@ -2383,6 +2385,8 @@ func (c *Controller) setSettings(ctx context.Context, settings domain.Conversati
 
 // turnSettings converts the stored choices into what a driver takes per turn.
 func (c *Controller) turnSettings() ports.ChatTurnSettings {
+	c.modelSwitchMu.Lock()
+	defer c.modelSwitchMu.Unlock()
 	current := c.Settings()
 	return ports.ChatTurnSettings{
 		Model:    current.Model,
