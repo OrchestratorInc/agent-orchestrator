@@ -100,6 +100,7 @@ func (w *moveWorkspace) FetchTransfer(context.Context, string, string, string, s
 func (w *moveWorkspace) AlignTransferBranch(context.Context, string, string, string) error {
 	return nil
 }
+func (w *moveWorkspace) RefExists(context.Context, string, string) (bool, error)  { return true, nil }
 func (w *moveWorkspace) RevParse(context.Context, string, string) (string, error) { return w.head, nil }
 func (w *moveWorkspace) ReleaseTransferBranch(_ context.Context, info ports.WorkspaceInfo, departure string) error {
 	w.released = append(w.released, info.Branch)
@@ -1085,15 +1086,27 @@ func testReceiveTransferIntoAWorkspace(t *testing.T, ownedRoot bool) {
 	}
 
 	before := state()
-	rt.createErr = errors.New("agent did not start")
-	if _, err := receive(); err == nil {
-		t.Fatal("the receive succeeded without an agent")
+	failsCleanly := func(why string) {
+		t.Helper()
+		if _, err := receive(); err == nil {
+			t.Fatalf("the receive succeeded although %s", why)
+		}
+		if after := state(); after != before {
+			t.Fatalf("a receive that failed because %s changed the workspace's repositories:\n%s\nwant\n%s", why, after, before)
+		}
 	}
-	if after := state(); after != before {
-		t.Fatalf("a failed receive changed the workspace's repositories:\n%s\nwant\n%s", after, before)
+	rt.createErr = errors.New("agent did not start")
+	failsCleanly("the agent did not start")
+	rt.createErr = nil
+	hook := filepath.Join(app, ".git", "hooks", "post-checkout")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	failsCleanly("a checkout hook failed")
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
 	}
 
-	rt.createErr = nil
 	rec, err := receive()
 	if err != nil {
 		t.Fatal(err)
@@ -1107,5 +1120,9 @@ func testReceiveTransferIntoAWorkspace(t *testing.T, ownedRoot bool) {
 	}
 	if got := strings.TrimSpace(runManagerGit(t, fresh, "branch", "--show-current")); got == branch || got == "" {
 		t.Fatalf("the other repository runs on %q, which was already someone's branch there", got)
+	}
+	// A resume records this branch, and a later restore rebuilds the moved repository from it.
+	if ws, err := m.restoreSessionWorkspace(ctx, st.projects["both"], rec); err != nil || ws.Branch != branch {
+		t.Fatalf("resumed on branch %q, %v; want the moved %q", ws.Branch, err, branch)
 	}
 }

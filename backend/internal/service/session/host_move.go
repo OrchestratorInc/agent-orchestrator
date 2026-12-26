@@ -292,6 +292,7 @@ func runHostMove(ctx context.Context, s moveSource, logger *slog.Logger, id doma
 // moveSource is the part of Service a move runs on; tests stand in for it.
 type moveSource interface {
 	ProjectRepoKeys(ctx context.Context, id domain.ProjectID) ([]string, error)
+	SessionMovedTo(ctx context.Context, id domain.SessionID) (domain.SessionMovedTo, bool, error)
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
 	MidTurnForMove(ctx context.Context, id domain.SessionID) (bool, error)
 	PrepareTransfer(ctx context.Context, id domain.SessionID, transferID, sourceLabel string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error)
@@ -338,9 +339,14 @@ func (m *hostMover) waitForTurn(ctx context.Context) (bool, error) {
 // here, copy the work there, receive there, then mark this session moved.
 func (m *hostMover) move(ctx context.Context) error {
 	dest := domain.SessionTransferDestination{HostID: m.in.Destination.HostID, Label: m.label(), ProjectID: m.in.ProjectID}
-	// Refused before anything stopped: the agent keeps running here.
+	earlierMove, found, err := m.s.SessionMovedTo(ctx, m.id)
+	if err != nil {
+		return err
+	}
+	pending := found && earlierMove.Pending()
+	// Refused before anything stopped: the agent keeps running here, unless an unfinished move had stopped it.
 	untouched := func(err error) error {
-		m.run.set(func(st *HostMoveStatus) { st.SourceRunning = true })
+		m.run.set(func(st *HostMoveStatus) { st.SourceRunning = !pending })
 		return err
 	}
 	if err := m.checkDestination(ctx); err != nil {
@@ -350,8 +356,11 @@ func (m *hostMover) move(ctx context.Context) error {
 	if err != nil {
 		return untouched(err)
 	}
-	if err := m.checkDestinationProject(ctx, sess); err != nil {
-		return untouched(err)
+	// The other computer may already have the session, even if its project changed since.
+	if !pending || earlierMove.HostID != dest.HostID || earlierMove.ProjectID != dest.ProjectID {
+		if err := m.checkDestinationProject(ctx, sess); err != nil {
+			return untouched(err)
+		}
 	}
 	agentName, err := m.checkAgent(ctx, string(sess.Harness))
 	if err != nil {

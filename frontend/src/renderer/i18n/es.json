@@ -6771,6 +6771,7 @@
 	"moveSession.keepHere": "Dejarla aquí",
 	"moveSession.fromWorkspace": "Esta sesión está en un espacio de trabajo con varios repositorios. Al moverla podría quedar trabajo atrás en los demás.",
 	"moveSession.olderHost": "{{host}} usa una versión anterior que no puede recibir una sesión en un espacio de trabajo. Si este repositorio está en un espacio de trabajo allí, actualiza Orchestrator en {{host}} y luego mueve la sesión.",
+	"moveSession.repeatedInWorkspace": "{{host}} tiene este repositorio más de una vez en un espacio de trabajo, así que no hay un lugar único para la sesión.",
 	"moveSession.unconfirmed": "{{host}} dejó de responder mientras iniciaba la sesión, así que el traslado no terminó. Reinténtalo cuando vuelva o deja la sesión donde está.",
 	"moveSession.step.prepare": "Guardando el trabajo",
 	"moveSession.step.copy": "Copiando el trabajo",

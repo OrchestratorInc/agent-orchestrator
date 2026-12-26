@@ -6438,6 +6438,7 @@
 	"moveSession.keepHere": "Burada bırak",
 	"moveSession.fromWorkspace": "Bu oturum, birden çok depo içeren bir çalışma alanında. Taşımak diğer depolardaki işi geride bırakabilir.",
 	"moveSession.olderHost": "{{host}}, bir çalışma alanına oturum alamayan eski bir sürüm çalıştırıyor. Bu depo orada bir çalışma alanındaysa {{host}} üzerinde Orchestrator'ı güncelleyin, sonra oturumu taşıyın.",
+	"moveSession.repeatedInWorkspace": "{{host}} üzerinde bu depo bir çalışma alanında birden fazla kez bulunuyor, bu yüzden oturum için tek bir yer yok.",
 	"moveSession.unconfirmed": "{{host}} oturumu başlatırken yanıt vermeyi bıraktı; bu yüzden taşıma tamamlanmadı. Geri geldiğinde yeniden deneyin ya da oturumu olduğu yerde bırakın.",
 	"moveSession.step.prepare": "Çalışma kaydediliyor",
 	"moveSession.step.copy": "Çalışma kopyalanıyor",

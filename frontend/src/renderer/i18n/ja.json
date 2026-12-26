@@ -6553,6 +6553,7 @@
 	"moveSession.keepHere": "ここに残す",
 	"moveSession.fromWorkspace": "このセッションは複数のリポジトリを含むワークスペースにあります。移動すると、他のリポジトリの作業が残されるおそれがあります。",
 	"moveSession.olderHost": "{{host}} のバージョンは古く、ワークスペースにセッションを受け取れません。このリポジトリがそこのワークスペースにある場合は、{{host}} の Orchestrator を更新してからセッションを移動してください。",
+	"moveSession.repeatedInWorkspace": "{{host}} では1つのワークスペースにこのリポジトリが複数あるため、セッションの移動先を1つに決められません。",
 	"moveSession.unconfirmed": "{{host}} がセッションの開始中に応答しなくなったため、移動は完了していません。復帰したら再試行するか、セッションを今の場所に残してください。",
 	"moveSession.step.prepare": "作業を保存中",
 	"moveSession.step.copy": "作業をコピー中",

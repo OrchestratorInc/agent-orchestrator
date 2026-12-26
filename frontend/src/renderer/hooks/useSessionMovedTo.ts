@@ -8,7 +8,7 @@ import { moveKey, useMoveStore } from "../lib/move-runner";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import type { WorkspaceSession } from "../types/workspace";
 import { hostMoveRunning, useHostMove, useMachineId } from "./useHostMove";
-import { useMoveSession, useMoveTargets } from "./useMoveSession";
+import { useMoveSession } from "./useMoveSession";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "./useWorkspaceQuery";
 
 const transferStateKey = (session: WorkspaceSession | undefined) =>
@@ -57,7 +57,9 @@ export function usePendingMove(session: WorkspaceSession | undefined) {
 	const queryClient = useQueryClient();
 	const pending = useTransferState(session).data?.pending;
 	// Only an unfinished move needs the other computers' projects.
-	const { targets } = useMoveTargets(pending ? session : undefined);
+	const options = { enabled: Boolean(pending), subscribed: Boolean(pending) };
+	const local = useWorkspaceQuery({ ...options, includeCloud: false }).data ?? [];
+	const remoteQuery = useRemoteWorkspaces(options);
 	const machineId = useMachineId(Boolean(pending));
 	const move = useMoveSession(session);
 	const [keeping, setKeeping] = useState(false);
@@ -67,7 +69,12 @@ export function usePendingMove(session: WorkspaceSession | undefined) {
 	// A move that is still running is not one that didn't finish.
 	const running = useHostMove(pending ? session : undefined);
 	if (!pending || !session || session.isTerminated || inBanner || running.isPending || hostMoveRunning(running.data)) return undefined;
-	const target = targets.find((each) => (each.hostId === LOCAL_HOST ? machineId : each.hostId) === pending.hostId && each.projectId === pending.projectId);
+	// The recorded project, even when a new move would now go to another one.
+	const here = machineId === pending.hostId;
+	const projects = here ? local : (remoteQuery.data ?? []).filter((workspace) => workspace.hostId === pending.hostId && !remoteQuery.failedHostIds.includes(pending.hostId));
+	const target = projects.some((each) => each.id === pending.projectId)
+		? { hostId: here ? LOCAL_HOST : pending.hostId, label: pending.label, projectId: pending.projectId }
+		: undefined;
 	return {
 		label: pending.label,
 		keeping: keeping || (!target && !machineId),

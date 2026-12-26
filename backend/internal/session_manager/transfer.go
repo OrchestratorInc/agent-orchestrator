@@ -988,12 +988,15 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		kind = domain.KindOrchestrator
 		expectedHead = ""
 	} else {
-		_, missing := git.RevParse(ctx, repoPath, "refs/heads/"+t.Branch)
 		if repoName != "" {
+			existed, probeErr := git.RefExists(ctx, repoPath, "refs/heads/"+t.Branch)
+			if probeErr != nil {
+				return domain.SessionRecord{}, probeErr
+			}
 			fetched := ports.WorkspaceInfo{RepoPath: repoPath, Branch: t.Branch, BaseSHA: t.HeadSHA, ProjectID: projectID}
 			defer func() {
 				if err != nil && !errors.Is(err, ErrTransferUnconfirmed) {
-					m.dropReceivedRefs(ctx, git, fetched, t.PreservedRef, missing != nil)
+					m.dropReceivedRefs(ctx, git, fetched, t.PreservedRef, !existed)
 				}
 			}()
 		}

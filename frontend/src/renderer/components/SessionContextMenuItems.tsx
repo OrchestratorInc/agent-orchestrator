@@ -213,7 +213,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	if (move && !moveTargets.length && hasOtherComputer) {
 		if (destinations.length) destinations.push({ kind: "separator", id: "session-move-hosts-sep" });
 		const reason = moveReason ?? t("moveRequest.noTarget");
-		destinations.push({ kind: "custom", id: "session-move-reason", label: reason, render: () => <MoveReason text={reason} /> });
+		destinations.push({ kind: "custom", id: "session-move-reason", label: reason, note: true, render: () => <MoveReason text={reason} /> });
 	}
 	if (!developerMode) {
 		entries.push(...destinations);

@@ -6790,6 +6790,10 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 		}
 	}
 	ws := workspaceInfoFromRepoInfo(root)
+	if movedHere(rec) && rec.Metadata.Branch != "" {
+		// The root may be on another branch; the session's is the one that moved.
+		ws.Branch = rec.Metadata.Branch
+	}
 	if err := m.restoreAttachments(ctx, rec.ID, ws); err != nil {
 		return ports.WorkspaceInfo{}, errors.Errorf("restore attachments: %w", err)
 	}
@@ -6906,7 +6910,9 @@ func (m *Manager) workspaceProjectRestoreRowsFromMarkers(ctx context.Context, pr
 			RelativePath: repo.RelativePath,
 		})
 	}
-	m.restoreBranchesBesideMoved(ctx, project, rec, out)
+	if err := m.restoreBranchesBesideMoved(ctx, project, rec, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 

@@ -64,6 +64,15 @@ func (w *Workspace) RevParse(ctx context.Context, repoPath, ref string) (string,
 	return t.RevParse(ctx, repoPath, ref)
 }
 
+// RefExists delegates to the Git adapter.
+func (w *Workspace) RefExists(ctx context.Context, repoPath, ref string) (bool, error) {
+	t, err := w.gitTransfer()
+	if err != nil {
+		return false, err
+	}
+	return t.RefExists(ctx, repoPath, ref)
+}
+
 // ReleaseTransferBranch delegates to the Git adapter.
 func (w *Workspace) ReleaseTransferBranch(ctx context.Context, info ports.WorkspaceInfo, departure string) error {
 	t, err := w.gitTransfer()

@@ -6626,6 +6626,7 @@
 	"moveSession.keepHere": "Keep it here",
 	"moveSession.fromWorkspace": "This session is in a workspace of several repositories. Moving it could leave work in the others behind.",
 	"moveSession.olderHost": "{{host}} runs an older version that can't receive a session into a workspace. If this repository is in a workspace there, update Orchestrator on {{host}}, then move the session.",
+	"moveSession.repeatedInWorkspace": "{{host}} has this repository more than once in one workspace, so there is no one place for the session.",
 	"moveSession.unconfirmed": "{{host}} stopped answering while it was starting the session, so the move is not finished. Retry once it is back, or keep the session where it is.",
 	"moveSession.step.prepare": "Saving work",
 	"moveSession.step.copy": "Copying the work",

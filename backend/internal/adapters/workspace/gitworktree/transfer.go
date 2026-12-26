@@ -387,6 +387,11 @@ func (w *Workspace) DropPreserved(ctx context.Context, repoPath, ref string) err
 	return nil
 }
 
+// RefExists reports whether the repository has a ref.
+func (w *Workspace) RefExists(ctx context.Context, repoPath, ref string) (bool, error) {
+	return w.refExists(ctx, repoPath, ref)
+}
+
 // RevParse resolves a ref in the repository.
 func (w *Workspace) RevParse(ctx context.Context, repoPath, ref string) (string, error) {
 	repo, err := physicalAbs(repoPath)

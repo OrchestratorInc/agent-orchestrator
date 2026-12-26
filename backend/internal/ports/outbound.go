@@ -457,6 +457,8 @@ type WorkspaceTransfer interface {
 	AlignTransferBranch(ctx context.Context, repoPath, branch, head string) error
 	// RevParse resolves a ref in the repository.
 	RevParse(ctx context.Context, repoPath, ref string) (string, error)
+	// RefExists reports whether the repository has a ref. A failed check is an error, not a missing ref.
+	RefExists(ctx context.Context, repoPath, ref string) (bool, error)
 	// ReleaseTransferBranch records the commit a moved session's branch is at
 	// and detaches HEAD in its worktree, if still there, so the branch can be
 	// checked out again. Files and index are kept.

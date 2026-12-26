@@ -23,6 +23,7 @@ import (
 
 // moveFixture is a session here and another computer's daemon.
 type moveFixture struct {
+	pending    domain.SessionMovedTo
 	t          *testing.T
 	mu         sync.Mutex
 	calls      []string
@@ -153,6 +154,10 @@ func (f *moveFixture) Get(context.Context, domain.SessionID) (domain.Session, er
 
 func (f *moveFixture) ProjectRepoKeys(context.Context, domain.ProjectID) ([]string, error) {
 	return []string{"github.com/acme/web"}, nil
+}
+
+func (f *moveFixture) SessionMovedTo(context.Context, domain.SessionID) (domain.SessionMovedTo, bool, error) {
+	return f.pending, f.pending.TransferID != "", nil
 }
 
 func (f *moveFixture) MidTurnForMove(context.Context, domain.SessionID) (bool, error) {
@@ -322,6 +327,21 @@ func TestHostMoveRefusesBeforeTheAgentHereStops(t *testing.T) {
 				t.Fatalf("calls = %q, want none", f.calls)
 			}
 		})
+	}
+}
+
+// The other computer may already have the session, so its repository leaving
+// the workspace since then must not keep the move from finishing.
+func TestHostMoveFinishesAPendingMoveWhoseWorkspaceChanged(t *testing.T) {
+	f := newMoveFixture(t)
+	f.project = `{"id":"web-b","name":"Both","kind":"workspace","repoKey":"","workspaceRepoKeys":[]}`
+	f.pending = domain.SessionMovedTo{TransferID: "tr0123456789", HostID: "host-b", ProjectID: "web-b"}
+	if st := f.run(HostMoveRequest{}); st.State != "done" {
+		t.Fatalf("status = %+v", st)
+	}
+	f.signedIn = false
+	if st := f.run(HostMoveRequest{}); st.State != "failed" || st.SourceRunning {
+		t.Fatalf("a refused retry of a stopped session = %+v", st)
 	}
 }
 

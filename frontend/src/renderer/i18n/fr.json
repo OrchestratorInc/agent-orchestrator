@@ -6771,6 +6771,7 @@
 	"moveSession.keepHere": "La garder ici",
 	"moveSession.fromWorkspace": "Cette session est dans un espace de travail à plusieurs dépôts. La déplacer pourrait laisser du travail dans les autres.",
 	"moveSession.olderHost": "{{host}} utilise une version plus ancienne qui ne peut pas recevoir de session dans un espace de travail. Si ce dépôt s’y trouve dans un espace de travail, mettez à jour Orchestrator sur {{host}}, puis déplacez la session.",
+	"moveSession.repeatedInWorkspace": "{{host}} contient ce dépôt plusieurs fois dans un même espace de travail, il n’y a donc pas d’emplacement unique pour la session.",
 	"moveSession.unconfirmed": "{{host}} a cessé de répondre pendant le démarrage de la session, le déplacement n’est donc pas terminé. Réessayez quand il sera de retour, ou gardez la session là où elle est.",
 	"moveSession.step.prepare": "Enregistrement du travail",
 	"moveSession.step.copy": "Copie du travail",

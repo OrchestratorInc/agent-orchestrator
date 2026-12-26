@@ -6553,6 +6553,7 @@
 	"moveSession.keepHere": "Hier behalten",
 	"moveSession.fromWorkspace": "Diese Sitzung gehört zu einem Workspace mit mehreren Repositorys. Beim Verschieben könnte Arbeit in den anderen zurückbleiben.",
 	"moveSession.olderHost": "Auf {{host}} läuft eine ältere Version, die keine Sitzung in einem Workspace aufnehmen kann. Falls dieses Repository dort in einem Workspace liegt, aktualisieren Sie Orchestrator auf {{host}} und verschieben Sie dann die Sitzung.",
+	"moveSession.repeatedInWorkspace": "Auf {{host}} liegt dieses Repository mehrfach in einem Workspace, daher gibt es keinen eindeutigen Platz für die Sitzung.",
 	"moveSession.unconfirmed": "{{host}} hat beim Starten der Sitzung nicht mehr geantwortet, daher ist das Verschieben nicht abgeschlossen. Versuchen Sie es erneut, sobald der Computer wieder erreichbar ist, oder behalten Sie die Sitzung, wo sie ist.",
 	"moveSession.step.prepare": "Arbeit sichern",
 	"moveSession.step.copy": "Arbeit kopieren",

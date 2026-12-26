@@ -79,15 +79,25 @@ func (m *Manager) dropReceivedRefs(ctx context.Context, git ports.WorkspaceTrans
 
 // restoreBranchesBesideMoved puts back the branch of each repo that could not
 // take a moved session's branch name and started on the session's own instead.
-func (m *Manager) restoreBranchesBesideMoved(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord, rows []ports.WorkspaceRepoInfo) {
+func (m *Manager) restoreBranchesBesideMoved(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord, rows []ports.WorkspaceRepoInfo) error {
 	git, ok := m.workspace.(ports.WorkspaceTransfer)
 	own := DefaultSpawnBranch(rec.ID, rec.Kind, sessionPrefix(project), domain.ProjectKindWorkspace, m.dataDir)
-	if !ok || !strings.HasPrefix(rec.ClientRequestID, "transfer-") || rec.Metadata.Branch == own {
-		return
+	if !ok || !movedHere(rec) || rec.Metadata.Branch == own {
+		return nil
 	}
 	for i := range rows {
-		if _, err := git.RevParse(ctx, rows[i].RepoPath, "refs/heads/"+own); err == nil {
+		exists, err := git.RefExists(ctx, rows[i].RepoPath, "refs/heads/"+own)
+		if err != nil {
+			return err
+		}
+		if exists {
 			rows[i].Branch = own
 		}
 	}
+	return nil
+}
+
+// movedHere reports a session that another computer moved to this one.
+func movedHere(rec domain.SessionRecord) bool {
+	return strings.HasPrefix(rec.ClientRequestID, "transfer-")
 }

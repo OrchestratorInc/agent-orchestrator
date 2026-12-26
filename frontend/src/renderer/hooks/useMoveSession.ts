@@ -8,7 +8,7 @@ import { LOCAL_HOST, type HostId } from "../lib/hosts";
 import { askMove, clearMove, midTurn, moveKey, moveShown, runMove, useMoveStore, type MoveTarget } from "../lib/move-runner";
 import { cancelMove, commitMove, resumeSource, type DaemonMove, type MoveInput, type MoveResult } from "../lib/host-move";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
-import { projectsWithRepo, workspacesWithRepo } from "../lib/repo-hosts";
+import { projectsWithRepo, workspacesRepeatingRepo, workspacesWithRepo } from "../lib/repo-hosts";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { hostMoveKey } from "./useHostMove";
@@ -51,6 +51,8 @@ export function useMoveTargets(session: { hostId?: string; workspaceId: string }
 	const reason = () => {
 		if (targets.length) return undefined;
 		if (source?.kind === "workspace") return t("moveSession.fromWorkspace");
+		const repeating = wholeProject ? undefined : workspacesRepeatingRepo(local, remote, source).find(elsewhere)?.hostId;
+		if (repeating) return t("moveSession.repeatedInWorkspace", { host: label(repeating) });
 		const host = (wholeProject ? inWorkspaces[0]?.hostId : undefined) ?? older;
 		if (!host) return undefined;
 		return t(wholeProject ? "moveProject.onlyWorkspace" : "moveSession.olderHost", { host: label(host) });

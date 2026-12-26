@@ -661,6 +661,12 @@ func (w *Workspace) addWorkspaceProjectRepo(ctx context.Context, cfg ports.Works
 		add.touched = cfg.FreshBranch
 		add.baseSHA, add.err = w.createWorkspaceProjectRepo(ctx, repo, branch, cfg.RequireNewBranch)
 		if add.err != nil {
+			if cfg.MovedRepo != "" {
+				// Git keeps a checkout whose post-checkout hook failed.
+				records, err := w.listRecords(context.WithoutCancel(ctx), repo.repoPath)
+				_, add.created = findWorktree(records, repo.outputPath)
+				add.err = errors.Join(add.err, err)
+			}
 			return add
 		}
 		add.created = true
