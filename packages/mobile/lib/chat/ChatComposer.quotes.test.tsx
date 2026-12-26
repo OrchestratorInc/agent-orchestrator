@@ -26,6 +26,7 @@ vi.mock("react-native-keyboard-controller", () => ({ useReanimatedKeyboardAnimat
 vi.mock("expo-router", () => ({ useIsFocused: () => true }));
 // The full-screen editor opens over the window, outside what these tests draw.
 vi.mock("./ComposerEditor", () => ({ ComposerEditorHost: () => null }));
+vi.mock("expo-crypto", () => ({ CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: async () => "digest" }));
 vi.mock("expo-secure-store", () => ({}));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: vi.fn() }));
@@ -158,6 +159,47 @@ it("saves an immediately submitted reply and quote before an old host rejects it
 	await act(async () => { renderer = create(<Harness quote={false} />); });
 	expect(renderer.root.findByType(TextInput).props.value).toBe("Latest reply");
 	expect(renderer.root.findAllByProps({ accessibilityLabel: "Quoted response: Quoted context" })).toHaveLength(1);
+});
+
+it("keeps the new photo and caption when Retry delivers an earlier message with the same caption", async () => {
+	const p = { ...props(), sessionId: "retry", machine: "phone" };
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	act(() => renderer.root.findByType(TextInput).props.onChangeText("Compare"));
+	act(() => paste.handler?.([{ uri: "paste-1", fileName: "new.png", mimeType: "image/png", fileSize: 5, base64: "aGVsbG8=" }]));
+	await act(async () => renderer.update(<ChatComposer {...p} completedRetry={{ id: "old", draftText: "Compare" }} />));
+	expect(p.onAcknowledgeSend).toHaveBeenCalledWith("old");
+	expect(renderer.root.findAllByProps({ accessibilityLabel: "Remove new.png" })).toHaveLength(1);
+	expect(renderer.root.findByType(TextInput).props.value).toBe("Compare");
+	expect(p.onSend).not.toHaveBeenCalled();
+});
+
+it("removes only the photo delivered by Retry after reopening the chat", async () => {
+	const stored = new Map<string, string>();
+	storage.getItem.mockImplementation(async (key) => stored.get(key) ?? null);
+	storage.setItem.mockImplementation(async (key, value) => { stored.set(key, value); });
+	storage.removeItem.mockImplementation(async (key) => { stored.delete(key); });
+	request.mockImplementation(async (_cfg, path: string) => {
+		if (path.endsWith("/messages")) throw new Error("No response");
+		return { json: async () => path.endsWith("/attachments") ? { paths: [".ao/attachments/original.png"] }
+			: path.endsWith("/steer-or-send") ? { outcome: "sent" } : { controller: "ready", capabilities: ["images"], messages: [] } };
+	});
+	const p = { ...props(), machine: "host.retry", sessionId: "retry", config: { host: "localhost", httpPort: "1234", muxPort: "1234", password: "test", hostId: "retry" } };
+	let conversation!: ReturnType<typeof useMobileConversation>;
+	function Harness() {
+		conversation = useMobileConversation(p.config, p.machine, p.sessionId);
+		return <ChatComposer {...p} onSend={(text, images, resources) => conversation.send(text, images, resources)} onAcknowledgeSend={conversation.acknowledgeSend} completedRetry={conversation.completedRetry} />;
+	}
+	const add = (fileName: string) => act(() => paste.handler?.([{ uri: fileName, fileName, mimeType: "image/png", fileSize: 5, base64: "aGVsbG8=" }]));
+	await act(async () => { renderer = create(<Harness />); });
+	add("original.png");
+	await act(async () => renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress());
+	await act(async () => renderer.unmount());
+	await act(async () => { renderer = create(<Harness />); });
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed", restored: true }]);
+	add("second.png");
+	await act(async () => { await conversation.retrySend(conversation.pendingSends[0].id); });
+	expect(renderer.root.findAllByProps({ accessibilityLabel: "Remove original.png" })).toHaveLength(0);
+	expect(renderer.root.findAllByProps({ accessibilityLabel: "Remove second.png" })).toHaveLength(1);
 });
 
 it("keeps a photo picked while Android remounts the chat, labelled by its bytes", async () => {

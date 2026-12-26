@@ -85,6 +85,34 @@ it("does not resend a record from before staging was saved: its files may not be
 	expect(posts("/messages")).toEqual([]);
 });
 
+it("sends just the caption under a fresh id when the removed photo never arrived", async () => {
+	await mountWithFailedSend({ id: "removed", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	await act(async () => { await conversation.send("Look at this"); });
+	expect(posts("/attachments")).toEqual([]);
+	const sent = posts("/messages");
+	expect(sent).toHaveLength(1);
+	const message = JSON.parse(String(sent[0][2].body));
+	expect(message.text).toBe("Look at this");
+	expect(message.clientMessageId).toBeTruthy();
+	expect(message.clientMessageId).not.toBe("removed");
+});
+
+it("does not repeat a caption already received with the photo", async () => {
+	recovery = "sent";
+	await mountWithFailedSend({ id: "arrived", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	await act(async () => { expect(await conversation.send("Look at this")).toBe("arrived"); });
+	expect(posts("/messages")).toEqual([]);
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("keeps the original when delivery is uncertain and the composer no longer has the photo", async () => {
+	recovery = "CHAT_STEER_UNCERTAIN";
+	await mountWithFailedSend({ id: "uncertain", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	await act(async () => { await expect(conversation.send("Look at this")).rejects.toThrow("Resolve the previous message"); });
+	expect(posts("/messages")).toEqual([]);
+	expect(conversation.pendingSends).toMatchObject([{ id: "uncertain", state: "failed" }]);
+});
+
 it("sends a new image message from the composer once the failed one is known to be missing", async () => {
 	await mountWithFailedSend({ id: "lost-4", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
 	let id = "";
