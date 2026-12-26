@@ -745,6 +745,15 @@ describe("A new V2 orchestrator's chat", () => {
 		expect(fixtures.conversation.send).toHaveBeenCalledTimes(1);
 	});
 
+	it("queues a message during an account move, without waking the agent the move stopped", async () => {
+		vi.mocked(resumeSessionAgent).mockReset();
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "target_starting", targetMode: "chat", sourceAccountId: "a", targetAccountId: "w" };
+		await show("stopped", [], [greeting, hello]);
+		await act(async () => { await composer().props.onSend("Ship it"); });
+		expect(resumeSessionAgent).not.toHaveBeenCalled();
+		expect(fixtures.conversation.send).toHaveBeenCalledTimes(1);
+	});
+
 	it("gives a message back with the reason when its agent does not wake", async () => {
 		vi.mocked(resumeSessionAgent).mockReset().mockRejectedValueOnce(new Error("The worktree is gone"));
 		await show("stopped", [], [greeting, hello]);

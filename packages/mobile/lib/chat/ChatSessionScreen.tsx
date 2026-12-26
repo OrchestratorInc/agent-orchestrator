@@ -475,7 +475,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			if (mentions.length && pendingSwitch) throw new Error(BOT_MENTION_SWITCH_COPY);
 			if (mentions.length && tooOldToMention(mobileDaemonVersion(currentHostId))) throw new Error(BOT_MENTION_UPDATE_COPY);
 			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined, resume?.id);
-			const wakes = wakesOnSend && latestSnapshot.current?.controller.state === "stopped";
+			const wakes = wakesOnSend && !accountMoving && latestSnapshot.current?.controller.state === "stopped";
 			if (wakes) {
 				setResuming(true);
 				setResumeError(undefined);
@@ -514,7 +514,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			}
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[agentBusy, agentSwitchMenu?.fast, bots, config, currentHostId, pendingSwitch, sendConversation, session.id, wakesOnSend],
+		[accountMoving, agentBusy, agentSwitchMenu?.fast, bots, config, currentHostId, pendingSwitch, sendConversation, session.id, wakesOnSend],
 	);
 	const send = useCallback(
 		(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string) => sendThroughPick(text, attachments, resources, excerpts, undefined, typed),
@@ -1361,7 +1361,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// out unseen without a push, so it stays.
 	// A failed send the composer still holds has no banner; its Discard is in the composer.
 	const heldFailedSend = conversation.pendingSends.find((item) => item.state === "failed" && !failedSendBanner(item));
-	// The model button names an account move under way; the banner is for one there is something to do about.
+	// The composer names an account move under way; the banner is for one there is something to do about.
 	const transitionBannerShown = !accountMove || interfaceSwitch.fetchFailed || (accountMove.phase === "draining" && turnActive);
 	const statusBanners = switchCardShown ? null : (
 		<>
