@@ -155,6 +155,7 @@ func canonicalGitHubIssueURL(raw string) (string, bool) {
 //   - https://gitlab.com/owner/repo/-/issues/123
 //   - https://gitlab.com/group/subgroup/repo/-/issues/123
 //   - https://gitlab.internal/owner/repo/-/issues/123  (self-managed)
+//   - https://gitlab.com/owner/repo/-/issues/incident/123
 //
 // Any host is accepted because self-managed GitLab instances use arbitrary
 // hostnames; the /-/issues/ path pattern is distinctive to GitLab.
@@ -176,7 +177,8 @@ func canonicalGitLabIssueURL(raw string) (native, host string, ok bool) {
 		return "", "", false
 	}
 	projectPath := path[:idx] // "owner/repo" or "group/subgroup/repo"
-	rest := path[idx+len("/-/issues/"):]
+	// Incidents are issues served under /-/issues/incident/<iid>.
+	rest := strings.TrimPrefix(path[idx+len("/-/issues/"):], "incident/")
 	if rest == "" {
 		return "", "", false
 	}
