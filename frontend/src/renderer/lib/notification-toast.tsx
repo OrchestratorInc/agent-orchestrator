@@ -1,6 +1,6 @@
 import type { ToastMarker } from "../components/ui/toast-art";
 import type { QueryClient } from "@tanstack/react-query";
-import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cachedRemoteWorkspaces, cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import type { CloudCpSession } from "./cloud-cp";
 import { toAgentProvider, type AgentProvider, type WorkspaceSummary } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
@@ -132,7 +132,9 @@ export function sessionProvider(queryClient: QueryClient, sessionId: string | un
 		}
 		return undefined;
 	}
-	for (const workspace of queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(place.hostId)) ?? []) {
+	const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(place.hostId))
+		?? (place.hostId ? cachedRemoteWorkspaces(queryClient, place.hostId) : undefined);
+	for (const workspace of workspaces ?? []) {
 		const session = workspace.sessions.find((candidate) => candidate.id === sessionId);
 		if (session) return session.provider;
 	}

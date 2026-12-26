@@ -100,6 +100,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKey: ["workspaces"],
 	workspaceQueryKeyForHost: (hostId?: string) => (hostId ? ["remote-workspaces", hostId] : ["workspaces"]),
 	cloudSessionsQueryKey: ["cloud-sessions"],
+	cachedRemoteWorkspaces: () => undefined,
 }));
 vi.mock("../hooks/useCloudNotifications", () => ({
 	useCloudNotifications: () => ({ data: { items: [], unreadCount: 0 }, unreadCount: 0, isLoading: false, markAllRead: vi.fn() }),

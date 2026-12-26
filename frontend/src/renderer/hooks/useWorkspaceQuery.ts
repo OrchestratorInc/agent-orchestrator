@@ -497,7 +497,7 @@ function toRemoteWorkspaces(
 	return applyOptimisticSessionKills(kept) ?? kept;
 }
 
-function cachedRemoteWorkspaces(queryClient: QueryClient, hostId: string): WorkspaceSummary[] | undefined {
+export function cachedRemoteWorkspaces(queryClient: QueryClient, hostId: string): WorkspaceSummary[] | undefined {
 	const projects = queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteProjects>>>(remoteProjectsQueryKey(hostId));
 	const sessions = queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteSessions>>>(remoteSessionsQueryKey(hostId));
 	return projects && sessions ? toRemoteWorkspaces(hostId, projects, sessions) : undefined;
