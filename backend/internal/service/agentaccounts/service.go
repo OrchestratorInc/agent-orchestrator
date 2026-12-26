@@ -799,7 +799,10 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		} else {
 			limits, limitsErr = provider.Limits(ctx, account.Home)
 		}
-		if limitsErr != nil {
+		if errors.Is(limitsErr, ports.ErrAgentAuthRequired) {
+			r.identity.SignedIn, r.identity.LoggedIn = false, false
+			r.limitsErr = "signed out"
+		} else if limitsErr != nil {
 			r.limitsErr = limitsErr.Error()
 			r.limitsProblem = problemKind(limitsErr)
 			s.mu.Lock()
