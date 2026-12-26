@@ -45,7 +45,23 @@ type binaryResolver func(context.Context) (string, error)
 // AgentInterfaceHandoff: pi-acp's durable id is not yet proven identical to the
 // terminal adapter's continuation id across both implementations.
 func New(plugin piPlugin, log *slog.Logger) ports.ChatDriver {
-	return acpdriver.New(buildConfig(plugin, ResolveBinary, log), log)
+	newDriver := func() *acpdriver.Driver {
+		return acpdriver.New(buildConfig(plugin, ResolveBinary, log), log)
+	}
+	return &piDriver{Driver: newDriver(), newDriver: newDriver}
+}
+
+type piDriver struct {
+	*acpdriver.Driver
+	newDriver func() *acpdriver.Driver
+}
+
+func (d *piDriver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	if cfg.Ephemeral {
+		// Keep transcript lookups and token totals alive only for this helper.
+		return d.newDriver().Start(ctx, cfg)
+	}
+	return d.Driver.Start(ctx, cfg)
 }
 
 func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpdriver.Config {
@@ -109,9 +125,8 @@ func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpd
 				if err != nil {
 					return acpdriver.Launch{}, err
 				}
-			} else {
-				agentDirs.add(env)
 			}
+			agentDirs.add(env)
 			// pi-acp 0.17 uses a long-running daemon. A session-private socket
 			// prevents one project's first-start environment (notably
 			// PI_CODING_AGENT_DIR and provider keys) leaking into another.

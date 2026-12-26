@@ -31,8 +31,10 @@ For short background calls such as task naming, AO copies `settings.json`,
 Pi agent directory. Kimchi also embeds Pi, so its background calls use a
 private home with the same files from Kimchi's harness and a copy of Kimchi's
 `config.json` if present. Both helpers can save the model and thinking level
-without changing the user's defaults. AO removes the temporary workspace,
-including the copies and the helper's transcript, when the call ends.
+without changing the user's defaults. AO removes the workspace, copies and
+helper transcript when the call ends and reports any cleanup error. After an
+interruption, the next daemon with an exclusive data directory lock removes
+abandoned workspaces.
 
 ## Protocol mapping
 

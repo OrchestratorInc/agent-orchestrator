@@ -134,6 +134,18 @@ func TestBackgroundTaskKeepsPiSettingsPrivate(t *testing.T) {
 	if env["PI_CODING_AGENT_DIR"] != host || filepath.Dir(dir) != workspace {
 		t.Fatalf("worker dir = %q, helper dir = %q, want private copy in %q", env["PI_CODING_AGENT_DIR"], dir, workspace)
 	}
+	folder := filepath.Join(dir, "sessions", "--workspace--")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const refusal = `{"message":{"role":"assistant","stopReason":"error","errorMessage":"Model B is unavailable"}}`
+	if err := os.WriteFile(filepath.Join(folder, "time_title.jsonl"), []byte(refusal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = cfg.SessionPromptResponseFailure("title", acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, false)
+	if err == nil || !strings.Contains(err.Error(), "Model B is unavailable") {
+		t.Fatalf("helper lost its model refusal: %v", err)
+	}
 }
 
 func TestLaunchHonorsCanceledContextBeforeWritingStandingInstructions(t *testing.T) {
