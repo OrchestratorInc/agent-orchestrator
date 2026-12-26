@@ -3558,12 +3558,12 @@ describe("attachments", () => {
 		});
 
 		it.each(["{Enter}", " "])("opens the staged copy of a restored draft with the %j key", async (key) => {
-			writeChatAttachments("reader", [{ id: "a", name: "notes.txt", mimeType: "text/plain", bytes: 11, path: staged }]);
+			writeChatAttachments("reader", [{ id: "a", name: "notes.custom", mimeType: "text/plain", bytes: 11, path: staged }]);
 			const { onSend } = renderComposer({ draftSessionId: "reader", onStageAttachments: vi.fn(), assetBaseUrl: "http://127.0.0.1:4000" });
-			const open = await screen.findByRole("button", { name: "Open notes.txt" });
+			const open = await screen.findByRole("button", { name: "Open notes.custom" });
 			open.focus();
 			await userEvent.keyboard(key);
-			const reader = await screen.findByRole("dialog", { name: "notes.txt" });
+			const reader = await screen.findByRole("dialog", { name: "notes.custom" });
 			expect(await within(reader).findByText("staged copy")).toBeInTheDocument();
 			await userEvent.click(within(reader).getByRole("button", { name: "Close" }));
 			await waitFor(() => expect(open).toHaveFocus());

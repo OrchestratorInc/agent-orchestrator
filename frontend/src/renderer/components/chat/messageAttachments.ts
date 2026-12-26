@@ -154,6 +154,12 @@ export function attachmentPreviewKind(path: string): AttachmentPreviewKind | und
 	return officeKind(path) ?? textDocumentKind(path) ?? (TEXT_PREVIEW_PATH.test(path) || SOURCE_PREVIEW_PATH.test(path) || attachmentName(path) === "configure.ac" ? "text" : undefined);
 }
 
+export function stagedAttachmentPreviewKind(name: string, path?: string): AttachmentPreviewKind | undefined {
+	const staged = path ? attachmentPreviewKind(path) : undefined;
+	if (staged === "pdf" || staged === "video") return staged;
+	return attachmentPreviewKind(name) ?? staged;
+}
+
 const SECRET_FILE = /\.env$|(?:^|\/)(?:\.env|credentials|secrets?)\.[^/]+$/i;
 
 /** Whether a tile may show how a document begins. A file that usually holds secrets is read only when it is opened. */

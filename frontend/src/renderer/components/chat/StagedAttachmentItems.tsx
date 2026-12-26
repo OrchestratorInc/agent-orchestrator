@@ -8,7 +8,7 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { ChatImage, ChatImageAttachmentRow } from "./ChatImage";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
-import { ATTACHMENT_TILE_CLASS, ATTACHMENT_TILE_PILL_CLASS, attachmentName, attachmentPreviewKind, attachmentTypeLabel, attachmentURL, formatAttachmentSize, IMAGE_ATTACHMENT_PATH } from "./messageAttachments";
+import { ATTACHMENT_TILE_CLASS, ATTACHMENT_TILE_PILL_CLASS, attachmentName, attachmentTypeLabel, attachmentURL, formatAttachmentSize, IMAGE_ATTACHMENT_PATH, stagedAttachmentPreviewKind } from "./messageAttachments";
 
 /**
  * The attachments above a user's bubble: one row, capped to the bubble's width,
@@ -130,7 +130,7 @@ function StagedAttachmentItem({
 	// An image with no preview URL shows as a file chip, but it still can't go.
 	const remove = image ? undefined : onRemove;
 	// The staged copy is named for its MIME type, which can lose the real extension.
-	const previewKind = attachmentPreviewKind(name) ?? attachmentPreviewKind(path);
+	const previewKind = stagedAttachmentPreviewKind(name, path);
 	return image && url ? (
 		<li className="max-w-full">
 			<ChatImage src={url} alt={t("chat.image.numbered", { index: imageIndex + 1 })} onError={local.onError} />
