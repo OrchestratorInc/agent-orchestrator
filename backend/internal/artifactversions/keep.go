@@ -20,17 +20,23 @@ const maxFinalSaves = 3
 // SaveForKeeping saves every artifact file of sess as it is now, just before
 // the session is deleted with its artifacts kept.
 func (c *Capturer) SaveForKeeping(ctx context.Context, sess domain.SessionRecord) (domain.KeptArtifactFiles, error) {
-	files, err := c.scanAll(ctx, sess)
-	if err != nil {
-		return domain.KeptArtifactFiles{}, err
-	}
-	saved := make(map[string]bool, len(files))
-	for _, f := range files {
-		id, err := c.saveFinal(ctx, sess, f.Path)
+	saved := map[string]bool{}
+	// The second pass finds a file renamed before the first one reached it.
+	for range 2 {
+		files, err := c.scanAll(ctx, sess)
 		if err != nil {
-			return domain.KeptArtifactFiles{}, errors.Errorf("save artifact %s of %s: %w", f.Path, sess.ID, err)
+			return domain.KeptArtifactFiles{}, err
 		}
-		saved[id] = true
+		for _, f := range files {
+			if saved[f.ID] {
+				continue
+			}
+			id, err := c.saveFinal(ctx, sess, f.Path)
+			if err != nil {
+				return domain.KeptArtifactFiles{}, errors.Errorf("save artifact %s of %s: %w", f.Path, sess.ID, err)
+			}
+			saved[id] = id != ""
+		}
 	}
 	rows, err := c.store.ListSessionArtifacts(ctx, sess.ID)
 	if err != nil {
@@ -57,14 +63,12 @@ func (c *Capturer) SaveForKeeping(ctx context.Context, sess domain.SessionRecord
 // database or the artifact folder can fail a save: a file that cannot be read,
 // stored or caught between changes is kept without a version.
 func (c *Capturer) saveFinal(ctx context.Context, sess domain.SessionRecord, relPath string) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	var (
 		v   domain.SessionArtifactVersion
 		err error
 	)
 	for range maxFinalSaves {
-		if v, err = c.recordScanned(ctx, sess, relPath, writer{source: domain.ArtifactVersionSourceAgent, harness: sess.Harness}, 0, true); !errors.Is(err, ErrUnsettled) {
+		if v, err = c.snapshotScanned(ctx, sess, relPath, true); !errors.Is(err, ErrUnsettled) {
 			break
 		}
 	}

@@ -282,12 +282,11 @@ func (c *Capturer) capture(ctx context.Context, id domain.SessionID, dir string,
 		blobs.discard(staged)
 		return domain.SessionArtifactVersion{}, false, ErrUnsettled
 	}
-	if hasLast && last.SHA256 == staged.sum {
-		blobs.discard(staged)
-		return last, false, nil
-	}
 	if err := blobs.commit(staged); err != nil {
 		return domain.SessionArtifactVersion{}, false, err
+	}
+	if hasLast && last.SHA256 == staged.sum {
+		return last, false, nil
 	}
 	// A rename between the copy and the append would leave this version at the
 	// old path, so append only while the file is still there, under trackMu.
@@ -375,12 +374,12 @@ func (c *Capturer) Snapshot(ctx context.Context, sess domain.SessionRecord, relP
 	return c.recordNow(ctx, sess, relPath, writer{source: domain.ArtifactVersionSourceAgent, harness: sess.Harness}, 0)
 }
 
-// snapshotScanned is Snapshot for a path scanAll just returned.
-func (c *Capturer) snapshotScanned(ctx context.Context, sess domain.SessionRecord, relPath string) (string, error) {
+// snapshotScanned is Snapshot for a path scanAll just returned. It returns the
+// version itself; reread is as in recordScanned.
+func (c *Capturer) snapshotScanned(ctx context.Context, sess domain.SessionRecord, relPath string, reread bool) (domain.SessionArtifactVersion, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	v, err := c.recordScanned(ctx, sess, relPath, writer{source: domain.ArtifactVersionSourceAgent, harness: sess.Harness}, 0, false)
-	return v.SHA256, err
+	return c.recordScanned(ctx, sess, relPath, writer{source: domain.ArtifactVersionSourceAgent, harness: sess.Harness}, 0, reread)
 }
 
 // SnapshotSession keeps every artifact file of sess as it is now, with no
@@ -394,7 +393,7 @@ func (c *Capturer) SnapshotSession(ctx context.Context, sess domain.SessionRecor
 	}
 	var errs []error
 	for _, f := range files {
-		if _, err := c.snapshotScanned(ctx, sess, f.Path); err != nil && !errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrUnsettled) {
+		if _, err := c.snapshotScanned(ctx, sess, f.Path, false); err != nil && !errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrUnsettled) {
 			errs = append(errs, errors.Errorf("%s: %w", f.Path, err))
 		}
 	}
@@ -432,19 +431,27 @@ func (c *Capturer) recordScanned(ctx context.Context, sess domain.SessionRecord,
 	if len(rows) > 0 {
 		last = rows[0]
 	}
+	blobs := blobStore{root: root}
 	info, err := root.Stat(filepath.FromSlash(relPath))
+	if err != nil && reread {
+		// Windows refuses the first for a file another program has locked.
+		info, err = os.Lstat(filepath.Join(dir, filepath.FromSlash(relPath)))
+	}
 	if err != nil {
 		return domain.SessionArtifactVersion{}, err
 	}
-	if !reread && len(rows) > 0 && last.Size == info.Size() && last.ModTime.UnixNano() == info.ModTime().UnixNano() {
-		// Unchanged since its latest version: nothing to record, and no need to read it.
-		return last, nil
+	if len(rows) > 0 && last.Size == info.Size() {
+		sameTime := last.ModTime.UnixNano() == info.ModTime().UnixNano()
+		if !reread && sameTime || reread && blobs.stillHolds(relPath, last.SHA256, last.Size, sameTime) {
+			// Unchanged since its latest version: nothing to record.
+			return last, nil
+		}
 	}
 	if settle > 0 && c.now().Sub(info.ModTime()) < settle {
 		return domain.SessionArtifactVersion{}, nil
 	}
 	obs := observation{size: info.Size(), mtime: info.ModTime().UnixNano()}
-	v, _, err := c.capture(ctx, sess.ID, dir, blobStore{root: root}, relPath, obs, last, len(rows) > 0, w)
+	v, _, err := c.capture(ctx, sess.ID, dir, blobs, relPath, obs, last, len(rows) > 0, w)
 	if err != nil {
 		return domain.SessionArtifactVersion{}, err
 	}

@@ -2,6 +2,7 @@ package artifactversions
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
@@ -132,24 +133,93 @@ func TestKeepingArtifactsReadsAFileWhoseSizeAndTimeAreUnchanged(t *testing.T) {
 	}
 }
 
-// renamingStore runs rename once, after the final save of a file.
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+// A full disk stops every copy into the version store, but costs no file the
+// version that already has its content.
+func TestAFailedCopyKeepsAVersionWithTheFilesContent(t *testing.T) {
+	h := newHarness(t)
+	h.write("report.html", "one")
+	h.write("touched.html", "two")
+	if err := h.cap.SnapshotSession(h.ctx, h.sess); err != nil {
+		t.Fatal(err)
+	}
+	h.touch("touched.html")
+	h.archive()
+	random := rand.Reader
+	t.Cleanup(func() { rand.Reader = random })
+	rand.Reader = zeros{}
+	// The only name a copy can now get is taken.
+	if err := os.WriteFile(filepath.Join(h.dir, blobsDir, incomingPrefix+"0000000000000000"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.deleteKeeping()
+	if one, two := h.bodies("report.html"), h.bodies("touched.html"); !slices.Equal(one, []string{"one"}) || !slices.Equal(two, []string{"two"}) {
+		t.Fatalf("kept content = %q and %q, want each file's", one, two)
+	}
+}
+
+// Going back to an older database copy can name content that is gone.
+func TestKeepingArtifactsStoresMissingContentAgain(t *testing.T) {
+	h := newHarness(t)
+	h.write("report.html", "one")
+	if err := h.cap.SnapshotSession(h.ctx, h.sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(h.dir, blobPath(sum("one")))); err != nil {
+		t.Fatal(err)
+	}
+	h.archive()
+	h.deleteKeeping()
+	if got := h.bodies("report.html"); !slices.Equal(got, []string{"one"}) {
+		t.Fatalf("kept content = %q, want the file's", got)
+	}
+}
+
+// renamingStore runs a rename once: after a version is added, or at the last
+// look at the artifacts, two after it.
 type renamingStore struct {
 	*sqlite.Store
-	saved  bool
-	rename func()
+	afterAppend, atLastList func()
+	lists                   int
 }
 
 func (s *renamingStore) AppendSessionArtifactVersion(ctx context.Context, v domain.SessionArtifactVersion, keep int) (domain.SessionArtifactVersion, []string, error) {
-	s.saved = true
-	return s.Store.AppendSessionArtifactVersion(ctx, v, keep)
+	out, pruned, err := s.Store.AppendSessionArtifactVersion(ctx, v, keep)
+	if s.lists = 2; s.afterAppend != nil {
+		s.afterAppend()
+		s.afterAppend = nil
+	}
+	return out, pruned, err
 }
 
 func (s *renamingStore) ListSessionArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error) {
-	if s.saved {
-		s.saved = false
-		s.rename()
+	if s.lists--; s.lists == 0 && s.atLastList != nil {
+		s.atLastList()
 	}
 	return s.Store.ListSessionArtifacts(ctx, id)
+}
+
+func TestAFileRenamedBeforeItsFinalSaveKeepsItsIdentityAndVersion(t *testing.T) {
+	h := newHarness(t)
+	h.write("a.html", "first")
+	h.write("draft.html", "one")
+	draft := h.register("draft.html")
+	h.archive()
+	h.cap.store = &renamingStore{Store: h.store, afterAppend: func() {
+		if err := os.Rename(filepath.Join(h.dir, "draft.html"), filepath.Join(h.dir, "report.html")); err != nil {
+			t.Error(err)
+		}
+	}}
+	h.deleteKeeping()
+	if got := h.row("report.html"); got.ID != draft.ID || got.RegisteredAt == nil || !slices.Equal(h.bodies("report.html"), []string{"one"}) {
+		t.Fatalf("report.html = %+v with %q, want artifact %s, registered, and its final version", got, h.bodies("report.html"), draft.ID)
+	}
 }
 
 // Anything that lists the session's artifacts meanwhile notices the rename.
@@ -158,7 +228,7 @@ func TestAFileRenamedDuringTheKeepKeepsItsFinalVersion(t *testing.T) {
 	h.write("draft.html", "one")
 	draft := h.register("draft.html")
 	h.archive()
-	h.cap.store = &renamingStore{Store: h.store, rename: func() {
+	h.cap.store = &renamingStore{Store: h.store, atLastList: func() {
 		if err := os.Rename(filepath.Join(h.dir, "draft.html"), filepath.Join(h.dir, "report.html")); err != nil {
 			t.Fatal(err)
 		}

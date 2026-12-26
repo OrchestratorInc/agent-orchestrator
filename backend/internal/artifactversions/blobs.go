@@ -109,6 +109,26 @@ func (b blobStore) discard(s stagedBlob) {
 	_ = b.root.Remove(s.tmp)
 }
 
+// stillHolds reports whether the blob named by sum exists and the file at
+// relPath, of the same size, has its content. It writes nothing. A file that
+// cannot be read counts as ifUnreadable.
+func (b blobStore) stillHolds(relPath, sum string, size int64, ifUnreadable bool) bool {
+	// b.root would open the blob on Windows, which is slow the first time.
+	if _, err := os.Lstat(filepath.Join(b.root.Name(), blobPath(sum))); errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	f, err := b.root.Open(filepath.FromSlash(relPath))
+	if err != nil {
+		return ifUnreadable
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, io.LimitReader(f, size+1)); err != nil {
+		return ifUnreadable
+	}
+	return hex.EncodeToString(h.Sum(nil)) == sum
+}
+
 // remove deletes the blob named by sum. A blob that is already gone is not an
 // error.
 func (b blobStore) remove(sum string) error {

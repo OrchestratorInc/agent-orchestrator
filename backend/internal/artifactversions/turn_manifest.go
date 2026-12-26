@@ -38,10 +38,10 @@ func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, 
 	manifest := map[string]string{}
 	var errs []error
 	for _, f := range files {
-		sum, err := c.snapshotScanned(ctx, sess, f.Path)
+		v, err := c.snapshotScanned(ctx, sess, f.Path, false)
 		switch {
-		case err == nil && sum != "":
-			manifest[f.Path] = sum
+		case err == nil && v.SHA256 != "":
+			manifest[f.Path] = v.SHA256
 		case errors.Is(err, ErrUnsettled) && latest[f.Path] != "":
 			// Being written right now: the turn starts with its last version.
 			manifest[f.Path] = latest[f.Path]
