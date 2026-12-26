@@ -165,6 +165,26 @@ describe("ShareArtifactButton on a team workspace", () => {
 		expect(screen.queryByText("Only you")).toBeNull();
 	});
 
+	it("removes a new grant returned by an earlier invitation for the same recipient", async () => {
+		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
+		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
+		const read = Promise.withResolvers<CloudShareGrants>();
+		const invite = Promise.withResolvers<CloudShareGrants>();
+		vi.spyOn(aoBridge.cloudShare, "grants").mockReturnValueOnce(read.promise).mockResolvedValue(none);
+		vi.spyOn(aoBridge.cloudShare, "invite").mockReturnValue(invite.promise);
+		const remove = vi.spyOn(aoBridge.cloudShare, "removeGrant").mockResolvedValue();
+		renderButton(cloudFile);
+		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
+		const editor = { id: "original", email: "editor@example.test", createdAt: "" };
+		await userEvent.type(await screen.findByRole("combobox"), editor.email + "{Enter}");
+		await act(async () => read.resolve({ ...none, people: [editor] }));
+		await userEvent.click(screen.getByRole("button", { name: "Remove access for editor@example.test" }));
+		expect(remove).toHaveBeenCalledWith("https://cp.test", SHARE_ID, "original");
+		await act(async () => invite.resolve({ ...none, people: [{ ...editor, id: "replacement" }] }));
+		expect(remove).toHaveBeenCalledWith("https://cp.test", SHARE_ID, "replacement");
+		expect(screen.getByText("Only you")).toBeTruthy();
+	});
+
 	it("finishes checking the new link when an invitation on the unpublished link returns", async () => {
 		const inspect = vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
 		const list = vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
@@ -220,6 +240,24 @@ describe("ShareArtifactButton on a team workspace", () => {
 		await act(async () => refreshed.resolve({ ...none, people, workspaces: [everyone] }));
 		expect(screen.getByRole("button", { name: "Everyone at Acme" })).toBeTruthy();
 		expect(Boolean(screen.queryByText("editor@example.test"))).toBe(!visible);
+	});
+
+	it("preserves the recipient lookup that finished during a failed unpublish", async () => {
+		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
+		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
+		const read = Promise.withResolvers<CloudShareGrants>();
+		const stop = Promise.withResolvers<void>();
+		vi.spyOn(aoBridge.cloudShare, "grants").mockReturnValue(read.promise);
+		vi.spyOn(aoBridge.cloudShare, "unpublish").mockReturnValue(stop.promise);
+		renderButton(cloudFile);
+		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Unpublish" }));
+		await userEvent.click(screen.getByRole("button", { name: "Unpublish" }));
+		await act(async () => read.resolve({ ...none, workspaces: [everyone] }));
+		await act(async () => stop.reject(new Error("offline")));
+		expect(screen.getByRole("alert")).toHaveTextContent("The link still works");
+		expect(screen.getByRole("button", { name: "Everyone at Acme" })).toBeTruthy();
+		expect(screen.queryByText("Checking who already has access…")).toBeNull();
 	});
 
 	it("still shows a link already shared with the workspace, and another choice stops it", async () => {

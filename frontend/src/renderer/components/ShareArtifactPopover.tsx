@@ -762,7 +762,7 @@ function SharePanel({
 		void aoBridge.cloud.signIn();
 	};
 
-	const grantChanges = useRef({ shareId: "", revision: 0, tail: Promise.resolve(true) });
+	const grantChanges = useRef({ shareId: "", revision: 0, tail: Promise.resolve(true), pending: new Map<string, Promise<CloudShareGrants | undefined>>() });
 	// Every action taken in the panel (publish, unpublish, access, people)
 	// takes the next number. The refresh behind an opening from a cached list
 	// only applies while none started since: it never overwrites what an
@@ -785,7 +785,7 @@ function SharePanel({
 	const showPublished = (share: CloudShareLink, extra: Partial<Extract<Phase, { kind: "published" }>> = {}) => {
 		if (grantChanges.current.shareId !== share.id) {
 			setRemoving(undefined);
-			grantChanges.current = { shareId: share.id, revision: 0, tail: Promise.resolve(true) };
+			grantChanges.current = { shareId: share.id, revision: 0, tail: Promise.resolve(true), pending: new Map<string, Promise<CloudShareGrants | undefined>>() };
 		}
 		setPhase({ kind: "published", share, ...extra });
 		// Who it is shared with; listed when it answers.
@@ -1015,7 +1015,9 @@ function SharePanel({
 			if (unpublishOnOpen) return onClose();
 			setPhase({ kind: "unpublished" });
 		} catch (error) {
-			setPhase({ ...shown, unpublishing: undefined, error: t("artifacts.share.unpublishFailed", { message: errorMessage(error) }) });
+			setPhase((current) => current.kind === "published" && current.share.id === shown.share.id
+				? { ...current, unpublishing: undefined, error: t("artifacts.share.unpublishFailed", { message: errorMessage(error) }) }
+				: current);
 		}
 	};
 
@@ -1069,30 +1071,37 @@ function SharePanel({
 
 	const addSubjects = (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
 		const changes = grantChanges.current;
-		const sent = changes.tail.then(() => changes === grantChanges.current && changes.shareId === shareId && sendSubjects(shareId, input, failed));
-		changes.tail = sent;
-		return sent;
+		const keys = [...(input.emails ?? []).map((email) => email.toLowerCase()), ...(input.teamIds ?? []).map((teamId) => teamRemovingKey({ teamId }))];
+		const sent = changes.tail.then(() => changes === grantChanges.current && changes.shareId === shareId ? sendSubjects(shareId, input, failed) : undefined);
+		for (const key of keys) changes.pending.set(key, sent);
+		changes.tail = sent.then((grants) => {
+			for (const key of keys) {
+				if (changes.pending.get(key) === sent) changes.pending.delete(key);
+			}
+			return Boolean(grants);
+		});
+		return changes.tail;
 	};
-	const sendSubjects = async (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
+	const sendSubjects = async (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<CloudShareGrants | undefined> => {
 		startAction();
 		const changes = grantChanges.current;
 		const revision = changes.revision;
 		setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, inviting: true } : current);
 		try {
 			const grants = await aoBridge.cloudShare.invite(baseUrl, shareId, input);
-			if (changes !== grantChanges.current) return true;
+			if (changes !== grantChanges.current) return grants;
 			if (revision !== changes.revision) {
 				loadGrants(shareId);
-				return true;
+				return grants;
 			}
 			++changes.revision;
 			setPhase((current) => current.kind === "published" && current.share.id === shareId
 				? { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, checkingGrants: false, grantsError: undefined, error: undefined }
 				: current);
-			return true;
+			return grants;
 		} catch (error) {
 			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
-			return false;
+			return undefined;
 		} finally {
 			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, inviting: false } : current);
 		}
@@ -1110,10 +1119,19 @@ function SharePanel({
 		const shareId = shown.share.id;
 		const changes = grantChanges.current;
 		const revision = changes.revision;
+		const pending = changes.pending.get(removingKey);
 		try {
 			await aoBridge.cloudShare.removeGrant(baseUrl, shareId, grantId);
+			if (pending) {
+				const invited = await pending;
+				const replacement = invited?.people.find((person) => person.email.toLowerCase() === removingKey)
+					?? invited?.teams.find((team) => team.teamId && teamRemovingKey({ teamId: team.teamId }) === removingKey);
+				if (replacement && replacement.id !== grantId) {
+					await aoBridge.cloudShare.removeGrant(baseUrl, shareId, replacement.id);
+				}
+			}
 			if (changes !== grantChanges.current) return true;
-			if (revision !== changes.revision || shown.checkingGrants) loadGrants(shareId);
+			if (pending || revision !== changes.revision || shown.checkingGrants) loadGrants(shareId);
 			else ++changes.revision;
 			setPhase((current) => {
 				if (current.kind !== "published" || current.share.id !== shareId) return current;
@@ -1127,6 +1145,8 @@ function SharePanel({
 			});
 			return true;
 		} catch (error) {
+			if (changes === grantChanges.current && (pending || shown.checkingGrants || revision !== changes.revision)) loadGrants(shareId);
+			else ++changes.revision;
 			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
 			return false;
 		} finally {
@@ -1134,7 +1154,7 @@ function SharePanel({
 		}
 	};
 	const removePerson = (shown: Extract<Phase, { kind: "published" }>, person: ArtifactPerson) => {
-		if (person.id) void removeGrant(shown, person.id, person.email);
+		if (person.id) void removeGrant(shown, person.id, person.email.toLowerCase());
 	};
 	const removeTeam = (shown: Extract<Phase, { kind: "published" }>, team: ArtifactTeam) => {
 		if (team.id) void removeGrant(shown, team.id, teamRemovingKey(team));
