@@ -71,7 +71,7 @@ While it runs:
 - Talk to workers only with `ao send`, never through their terminals. Answer a blocked worker from what you know; ask the user only when you can't.
 - Send CI failures and requested changes to the worker that owns the PR.
 - If a worker is stuck, use `ao session interrupt`, wait until it reads idle, then send clearer instructions. If it stays active, `ao session kill` it before starting a replacement, or ask the user before leaving it running (commands/session.md).
-{{if not .Cloud}}- Make folders only when the user asks (commands/folder.md).
+{{if not .Cloud}}- Folders: only when the user asks (commands/folder.md).
 {{end}}
 Reviewing and finishing:
 - {{if .Cloud}}Have a worker request a review of its PR by asking it, with `ao send`, to run `ao review trigger`{{else}}Review a worker's PR with `ao review trigger`{{end}}; the comments go straight to that worker. This approval is internal, not a GitHub approval: say what is still required, and never work around it.
