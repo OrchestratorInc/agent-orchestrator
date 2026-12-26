@@ -537,7 +537,7 @@ func (s *Service) applyPicksToActiveTarget(ctx context.Context, id domain.Sessio
 	unchanged := picked.Model == current.Model && picked.ReasoningEffort == current.ReasoningEffort &&
 		ports.NormalizePermissionMode(picked.ApprovalMode) == ports.NormalizePermissionMode(current.ApprovalMode)
 	if !unchanged {
-		switchModel := request.ResumeTurnID == "" && picked.Model != current.Model && !controller.busy()
+		switchModel := request.ResumeTurnID == "" && picked.Model != current.Model
 		if _, err := s.applyTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), picked, switchModel); err != nil {
 			return false, &domain.ProviderSwitchError{
 				Kind:   domain.ProviderSwitchRefusalUnsupported,
