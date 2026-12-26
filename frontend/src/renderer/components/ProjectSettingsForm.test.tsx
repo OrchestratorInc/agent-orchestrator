@@ -244,6 +244,47 @@ describe("ProjectSettingsForm", () => {
 		})));
 	});
 
+	it("shows a model changed outside the page, and does not put the old one back on the next save", async () => {
+		const project = {
+			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex", agentConfig: { model: "old-model" } }, orchestrator: { agent: "claude-code" }, autoReview: false },
+		};
+		mockProject(project);
+		renderSettings("proj-1", undefined, "agents");
+		expect(await screen.findByRole("button", { name: "Worker model" })).toHaveTextContent("old-model");
+		mockProject({ ...project, config: { ...project.config, worker: { agent: "codex", agentConfig: { model: "orchestrator-pick" } } } });
+		await waitFor(() => expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("orchestrator-pick"), { timeout: 4_500 });
+		expect(putMock).not.toHaveBeenCalled();
+		await chooseOption(screen.getByRole("button", { name: "Worker approval" }), "Bypass permissions");
+		await waitFor(() => expect(putMock).toHaveBeenCalledWith("/api/v1/projects/{id}", expect.objectContaining({
+			body: expect.objectContaining({ config: expect.objectContaining({ worker: { agent: "codex", agentConfig: { model: "orchestrator-pick", permissions: "bypass-permissions" } } }) }),
+		})));
+	}, 10_000);
+
+	it("shows a model changed outside just after its own save was stored, though it read it before the save returned", async () => {
+		const project = {
+			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex", agentConfig: { model: "old-model" } }, orchestrator: { agent: "claude-code" }, autoReview: false },
+		};
+		mockProject(project);
+		let finish!: (result: object) => void;
+		putMock.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+		renderSettings("proj-1", undefined, "agents");
+		await chooseOption(await screen.findByRole("button", { name: "Worker approval" }), "Bypass permissions");
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		const worker = { agent: "codex", agentConfig: { model: "orchestrator-pick", permissions: "bypass-permissions" } };
+		const reads = () => getMock.mock.calls.filter(([path]) => path === "/api/v1/projects/{id}").length;
+		const before = reads();
+		mockProject({ ...project, config: { ...project.config, worker } });
+		await waitFor(() => expect(reads()).toBeGreaterThan(before), { timeout: 4_500 });
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+		await act(async () => finish({ data: {} }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("orchestrator-pick"));
+		await chooseOption(screen.getByRole("button", { name: "Worker approval" }), "Auto");
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(2));
+		expect(putMock.mock.calls[1][1].body.config.worker.agentConfig).toEqual({ model: "orchestrator-pick", permissions: "auto" });
+	}, 15_000);
+
 	it.each([
 		{ field: "Worker agent", selectedAgent: "codex", selectedLabel: "Codex" },
 		{ field: "Orchestrator agent", selectedAgent: "claude-code", selectedLabel: "Claude Code" },
@@ -393,7 +434,7 @@ describe("ProjectSettingsForm", () => {
 	});
 
 	it("atomically saves the project display name and config without changing its stable ID", async () => {
-		mockProject({
+		const project = {
 			id: "tg_content_factory_5863f66be3",
 			name: "tg_content_factory_5863f66be3",
 			kind: "single_repo",
@@ -404,13 +445,18 @@ describe("ProjectSettingsForm", () => {
 				worker: { agent: "codex" },
 				orchestrator: { agent: "claude-code" },
 			},
-		});
+		};
+		mockProject(project);
 
 		renderSettings("tg_content_factory_5863f66be3");
 
 		const projectName = await beginEdit("Project name");
 		await userEvent.clear(projectName);
 		await userEvent.type(projectName, "TG Content Factory");
+		putMock.mockImplementationOnce(async () => {
+			mockProject({ ...project, name: "TG Content Factory" });
+			return { data: {}, error: undefined };
+		});
 		submitSettings();
 
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
@@ -3021,6 +3067,24 @@ describe("ProjectSettingsForm", () => {
 		expect(putMock).not.toHaveBeenCalled();
 		expect(postMock).not.toHaveBeenCalled();
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["project", "proj-1"] });
+	});
+
+	it("leaves the Chat alone on an unrelated save once the project names the choice it did not take", async () => {
+		const project = projectForSync();
+		mockProject(project);
+		applySelectionMock.mockRejectedValueOnce(new Error("target failed to start"));
+		const queryClient = renderSettings("proj-1", runningWorkspace(), "agents");
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		expect((await screen.findAllByText(/target failed to start/)).length).toBeGreaterThan(0);
+		const orchestrator = { agent: "goose", agentConfig: { permissions: "auto" } };
+		mockProject({ ...project, config: { ...project.config, orchestrator } });
+		await act(async () => { await queryClient.invalidateQueries({ queryKey: ["project", "proj-1"] }); });
+		act(() => { queryClient.setQueryData(workspaceQueryKey, runningWorkspace()); });
+		await chooseOption(screen.getByRole("button", { name: "Worker approval" }), "Bypass permissions");
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(applySelectionMock).toHaveBeenCalledTimes(1);
+		expect(putMock.mock.calls[0][1].body.config).toMatchObject({ worker: { agentConfig: { permissions: "bypass-permissions" } }, orchestrator });
 	});
 });
 
