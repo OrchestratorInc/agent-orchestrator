@@ -37,7 +37,7 @@ type AgentUILoginService interface {
 type ProviderKeyService interface {
 	ProviderKeys(context.Context) ([]agentauth.ProviderKey, error)
 	SaveProviderKey(ctx context.Context, name, secret string, device bool) (agentauth.ProviderKey, error)
-	RemoveProviderKey(ctx context.Context, name string) (agentauth.ProviderKey, error)
+	RemoveProviderKey(ctx context.Context, name, expectedRevision string) (agentauth.ProviderKey, error)
 	CheckProviderKey(ctx context.Context, name, secret string) (agentauth.ProviderKeyCheck, error)
 }
 
@@ -331,7 +331,7 @@ func (c *AgentAuthController) removeProviderKey(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	key, err := svc.RemoveProviderKey(r.Context(), chi.URLParam(r, "name"))
+	key, err := svc.RemoveProviderKey(r.Context(), chi.URLParam(r, "name"), r.URL.Query().Get("revision"))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

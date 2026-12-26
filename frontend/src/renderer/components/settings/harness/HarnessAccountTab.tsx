@@ -11,6 +11,7 @@ import { labelForHost } from "../../../lib/host-clients";
 import { MiddleTruncatedText } from "../../MiddleTruncatedText";
 import { Button } from "../../ui/button";
 import { AgentAccountsPanel } from "../AgentAccountsSection";
+import { KeyWarning } from "../providerKeyUi";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import { installStage, showsInstallProgress, type HarnessDetails } from "./describe-harness";
 import { HarnessAuthTerminalPanel } from "./HarnessAuthTerminalPanel";
@@ -19,13 +20,15 @@ import { HarnessDetailGroup, HarnessDetailRow, HarnessStatusDot, HarnessTimestam
 
 /** Install, update and login each own one row. While a job or login runs,
 	* the row that started it shows progress instead. */
-export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedIn, loginPanel, savedKeys, copied, updateError, diagnosticsExpanded, onToggleDiagnostics, onCopyDiagnostics, onInstall, onSelectMethod, onCopyCommand, onUpdate, onLogin, onLogout, onVerify, onCloseAuth, onRetryAuth, onTerminalState, onViewSessions }: {
+export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedIn, keyWarning, loginPanel, savedKeys, copied, updateError, diagnosticsExpanded, onToggleDiagnostics, onCopyDiagnostics, onInstall, onSelectMethod, onCopyCommand, onUpdate, onLogin, onLogout, onVerify, onCloseAuth, onRetryAuth, onClearOverrideAndRecheck, onRecheckAuth, onTerminalState, onViewSessions }: {
 	details: HarnessDetails;
 	hostId?: string;
 	/** A login or logout terminal is open for any harness. */
 	authWorkflowActive: boolean;
 	/** A verified sign-in just closed the login panel. */
 	signedIn?: boolean;
+	/** A removed override key that apps outside AO can still see. */
+	keyWarning?: string;
 	loginPanel?: ReactNode;
 	/** Keys AO saved for this harness while it is not installed, so they can still be removed. */
 	savedKeys?: ReactNode;
@@ -44,6 +47,8 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 	onVerify: () => void;
 	onCloseAuth: () => void;
 	onRetryAuth: () => void;
+	onClearOverrideAndRecheck?: () => Promise<void>;
+	onRecheckAuth?: () => Promise<void>;
 	onTerminalState: (state: TerminalSessionState) => void;
 	/** Lists sessions an update waits for. */
 	onViewSessions?: (inUse: HarnessInUse) => void;
@@ -121,6 +126,8 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 		hostId={hostId}
 		onClose={onCloseAuth}
 		onRetry={onRetryAuth}
+		onClearOverrideAndRecheck={onClearOverrideAndRecheck}
+		onRecheckAuth={onRecheckAuth}
 		onTerminalState={onTerminalState}
 	/> : null;
 	return <div ref={rootRef} className="flex flex-col gap-6">
@@ -173,6 +180,7 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 		{details.perplexityNotConnected && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">{hostId ? t("settings.harness.perplexityNotConnectedHintRemote", { host: labelForHost(hostId) ?? hostId }) : t("settings.harness.perplexityNotConnectedHint")}</p> : null}
 		{authPlan?.action === "instructions" && authPlan.documentationUrl ? <div><Button type="button" size="sm" variant="secondary" onClick={() => void aoBridge.app.openExternal(authPlan.documentationUrl)}><BookOpen aria-hidden="true" />{t("settings.harness.instructions")}</Button></div> : null}
 		{rowAuthWorkflow && !accountProvider ? authTerminal : null}
+		{keyWarning ? <div role="status"><KeyWarning>{keyWarning}</KeyWarning></div> : null}
 
 		{details.rowError ? <p role="alert" className="text-xs text-error">{details.rowError}</p> : null}
 		{details.installWarning ? <p role="status" className="text-xs text-settings-label">{details.installWarning}</p> : null}

@@ -2,6 +2,11 @@ package agentauth
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"sort"
 	"strings"
 	"time"
@@ -12,7 +17,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
-var unpublishProviderKey = providerkeys.Unpublish
+var (
+	unpublishProviderKey = providerkeys.Unpublish
+	keyRevisionSecret    = func() []byte {
+		secret := make([]byte, 32)
+		_, _ = rand.Read(secret)
+		return secret
+	}()
+)
 
 // companionVariables are saved with a key and follow its device setting and
 // removal; they are never listed on their own.
@@ -25,6 +37,7 @@ type ProviderKey struct {
 	Label      string `json:"label"`
 	Configured bool   `json:"configured"`
 	Hint       string `json:"hint,omitempty"`
+	Revision   string `json:"revision,omitempty"`
 	// Device reports that the key is also in the OS user environment, for
 	// programs started outside AO.
 	Device bool `json:"device"`
@@ -74,6 +87,17 @@ func keyHint(value string) string {
 	return value[len(value)-4:]
 }
 
+func keyRevision(name, value string) string {
+	if value == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, keyRevisionSecret)
+	mac.Write([]byte(name))
+	mac.Write([]byte{0})
+	mac.Write([]byte(value))
+	return hex.EncodeToString(mac.Sum(nil)[:16])
+}
+
 // ProviderKeys lists every reviewed provider variable, those read by more
 // harnesses first.
 func (s *Service) ProviderKeys(context.Context) ([]ProviderKey, error) {
@@ -89,7 +113,7 @@ func (s *Service) ProviderKeys(context.Context) ([]ProviderKey, error) {
 	for name, info := range providerKeyCatalog {
 		value, configured := keys[name]
 		out = append(out, ProviderKey{
-			Name: name, Label: info.label, Configured: configured, Hint: keyHint(value),
+			Name: name, Label: info.label, Configured: configured, Hint: keyHint(value), Revision: keyRevision(name, value),
 			Device: configured && device[name], DeviceAvailable: deviceSupported, Checkable: providerkeys.Checkable(name),
 			Agents: append([]string(nil), info.agents...),
 		})
@@ -386,11 +410,11 @@ func (s *Service) withdrawProviderKey(ctx context.Context, name, value string) (
 // RemoveProviderKey deletes name and its companions from AO's store, this
 // daemon's environment, and the OS user environment when AO published it.
 // Copies a harness wrote into its own configuration are left in place.
-func (s *Service) RemoveProviderKey(ctx context.Context, name string) (ProviderKey, error) {
+func (s *Service) RemoveProviderKey(ctx context.Context, name, expectedRevision string) (ProviderKey, error) {
 	if _, ok := providerKeyCatalog[name]; !ok {
 		return ProviderKey{}, unknownProviderKey(name)
 	}
-	withdrawFailed, err := s.removeProviderKey(ctx, name)
+	withdrawFailed, err := s.removeProviderKey(ctx, name, expectedRevision)
 	if err != nil {
 		return ProviderKey{}, err
 	}
@@ -405,12 +429,19 @@ func (s *Service) RemoveProviderKey(ctx context.Context, name string) (ProviderK
 // removeProviderKey does RemoveProviderKey's work under keysMu, so the
 // startup republication cannot publish a key again after it is removed. It
 // reports whether a withdrawal from the OS user environment failed.
-func (s *Service) removeProviderKey(ctx context.Context, name string) (bool, error) {
+func (s *Service) removeProviderKey(ctx context.Context, name, expectedRevision string) (bool, error) {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	keys, err := providerkeys.Load(s.dataDir)
 	if err != nil {
 		return false, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be read.")
+	}
+	expectedRevision = strings.TrimSpace(expectedRevision)
+	if expectedRevision != "" {
+		current := keyRevision(name, keys[name])
+		if current == "" || subtle.ConstantTimeCompare([]byte(current), []byte(expectedRevision)) != 1 {
+			return false, apierr.Conflict("PROVIDER_KEY_CHANGED", "This provider key changed before it could be removed. Review the updated key and try again.", map[string]any{"name": name})
+		}
 	}
 	withdrawFailed := false
 	for _, n := range append([]string{name}, companionVariables[name]...) {
