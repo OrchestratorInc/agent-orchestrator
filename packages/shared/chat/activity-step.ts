@@ -1989,7 +1989,77 @@ function isProbe(segment: Segment): boolean {
 	return PROBES.has(segment.binary);
 }
 
-const HEREDOC_START = /(?<!<)<<(?!<)-?\s*["']?([\w.-]+)["']?/;
+type Heredoc = { delimiter: string; stripTabs: boolean; quoted: boolean };
+const HEREDOC_START = /(?<!<)<<(?!<)(-?)[ \t]*/y;
+const HEREDOC_PART = /`(?:\\.|[^`\\])*`|\$'((?:\\.|[^'\\])*)'|'([^']*)'|\$?"((?:\\.|[^"\\])*)"|\\(.)|\$(?!['"])|[^ \t|&;()<>"'\\$`]+/y;
+const SUBSTITUTION_PART = /\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|([()])/g;
+const ANSI_DELIMITER_PART = /\\(?:x([\da-fA-F]{1,2})|([0-7]{1,3})|(u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8})|c(\\\\|.)|(.))|[^\\]+/g;
+
+const ANSI_ESCAPES: Record<string, string> = {
+	a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v",
+	"\\": "\\", "'": "'", '"': '"', "?": "?",
+};
+
+function decodeAnsiDelimiter(value: string): string {
+	if (!value.includes("\\")) return value;
+	const bytes: number[] = [];
+	const encoder = new TextEncoder();
+	for (const [part, hex, octal, unicode, control, escape] of value.matchAll(ANSI_DELIMITER_PART)) {
+		if (hex) bytes.push(parseInt(hex, 16));
+		else if (octal) bytes.push(parseInt(octal, 8));
+		else if (control) bytes.push(control === "?" ? 127 : control.charCodeAt(0) & 31);
+		else {
+			let text = ANSI_ESCAPES[escape] ?? part;
+			if (unicode) {
+				const code = parseInt(unicode.slice(1), 16);
+				if (code <= 0x10ffff) text = String.fromCodePoint(code);
+			}
+			for (const byte of encoder.encode(text)) bytes.push(byte);
+		}
+	}
+	return new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(bytes)).split("\0", 1)[0];
+}
+
+function substitutionEnd(text: string, start: number) {
+	SUBSTITUTION_PART.lastIndex = start + 1;
+	let depth = 0;
+	for (let part = SUBSTITUTION_PART.exec(text); part; part = SUBSTITUTION_PART.exec(text)) {
+		if (part[1] === "(") depth += 1;
+		else if (part[1] === ")" && --depth === 0) return SUBSTITUTION_PART.lastIndex;
+	}
+	return undefined;
+}
+
+function readHeredoc(text: string, start: number) {
+	HEREDOC_START.lastIndex = start;
+	const opener = HEREDOC_START.exec(text);
+	if (!opener) return;
+	const wordStart = HEREDOC_START.lastIndex;
+	let end = wordStart;
+	if (text[end] === "#") return;
+	let delimiter = "";
+	let quoted = false;
+	while (end < text.length) {
+		if (text.startsWith("$(", end)) {
+			const close = substitutionEnd(text, end);
+			if (!close) return;
+			delimiter += text.slice(end, close);
+			end = close;
+			continue;
+		}
+		HEREDOC_PART.lastIndex = end;
+		const part = HEREDOC_PART.exec(text);
+		if (!part) break;
+		const [raw, ansi, single, double, escaped] = part;
+		quoted ||= (ansi ?? single ?? double ?? escaped) !== undefined;
+		if (ansi !== undefined) delimiter += decodeAnsiDelimiter(ansi);
+		else if (double !== undefined) delimiter += double.replace(/\\(["$\\`])/g, "$1");
+		else delimiter += single ?? escaped ?? raw;
+		end = HEREDOC_PART.lastIndex;
+	}
+	if (end === wordStart || (end < text.length && !/[ \t|&;()<>]/.test(text[end]))) return;
+	return { delimiter, stripTabs: opener[1] === "-", quoted, end };
+}
 
 /**
  * The command's lines as the shell reads them. A trailing `\\`, `|` or `&&` carries
@@ -1999,19 +2069,35 @@ const HEREDOC_START = /(?<!<)<<(?!<)-?\s*["']?([\w.-]+)["']?/;
 function logicalLines(command: string, keepQuotedNewlines = false): string[] {
 	const lines: string[] = [];
 	let line = "";
+	let continuation = "";
+	let body = "";
 	let quote: string | undefined;
-	let heredoc: string | undefined;
+	let heredocs: Heredoc[] = [];
+	let nextHeredoc = 0;
 	for (const part of command.trim().split("\n")) {
-		if (heredoc !== undefined) {
-			if (part.trim() === heredoc) heredoc = undefined;
+		const heredoc = quote ? undefined : heredocs[nextHeredoc];
+		if (heredoc) {
+			body += part;
+			if (!heredoc.quoted && /(?<!\\)(?:\\\\)*\\$/.test(body)) {
+				body = body.slice(0, -1);
+				continue;
+			}
+			const candidate = heredoc.stripTabs ? body.replace(/^\t+/, "") : body;
+			body = "";
+			if (candidate === heredoc.delimiter) nextHeredoc += 1;
 			continue;
 		}
-		const scanned = scanLine(part, quote);
+		const scanned = scanLine(continuation + part, quote);
+		if (scanned.continued) {
+			continuation = scanned.text;
+			continue;
+		}
+		continuation = "";
+		heredocs = quote ? heredocs.concat(scanned.heredocs) : scanned.heredocs;
 		quote = scanned.quote;
-		heredoc = HEREDOC_START.exec(scanned.text)?.[1];
+		nextHeredoc = 0;
 		const text = scanned.text.trimEnd();
 		if (quote) line += `${scanned.text}${keepQuotedNewlines ? "\n" : " "}`;
-		else if (text.endsWith("\\")) line += `${text.slice(0, -1)} `;
 		else if (/(?:&&|\|)$/.test(text)) line += `${text} `;
 		else {
 			line += text;
@@ -2019,14 +2105,16 @@ function logicalLines(command: string, keepQuotedNewlines = false): string[] {
 			line = "";
 		}
 	}
+	line += continuation;
 	if (line.trim()) lines.push(line);
 	return lines;
 }
 
 /** One physical line without its comment, and the quote still open at its end. */
-function scanLine(text: string, open: string | undefined): { text: string; quote: string | undefined } {
+function scanLine(text: string, open: string | undefined) {
 	let quote = open;
-	// A comment starts a word: `#` after an unescaped, unquoted space or tab.
+	const heredocs: Heredoc[] = [];
+	// A comment starts a word: `#` after an unescaped, unquoted blank or operator.
 	let blank = true;
 	for (let i = 0; i < text.length; i += 1) {
 		const char = text[i]!;
@@ -2035,18 +2123,28 @@ function scanLine(text: string, open: string | undefined): { text: string; quote
 		if (quote === "'") {
 			if (char === "'") quote = undefined;
 		} else if (char === "\\") {
+			if (!quote && i === text.length - 1) return { text: text.slice(0, i), quote, heredocs, continued: true };
 			i += 1;
-		} else if (quote === '"') {
-			if (char === '"') quote = undefined;
+		} else if (quote === '"' || quote === "$'") {
+			if (char === quote.at(-1)) quote = undefined;
+		} else if (char === "$" && text[i + 1] === "'") {
+			quote = "$'";
+			i += 1;
 		} else if (char === '"' || char === "'") {
 			quote = char;
+		} else if (char === "<") {
+			const heredoc = readHeredoc(text, i);
+			if (heredoc) {
+				heredocs.push(heredoc);
+				i = heredoc.end - 1;
+			}
 		} else if (char === "#" && afterBlank) {
-			return { text: text.slice(0, i), quote };
-		} else if (char === " " || char === "\t") {
+			return { text: text.slice(0, i), quote, heredocs };
+		} else if (/[ \t;|&()<>]/.test(char)) {
 			blank = true;
 		}
 	}
-	return { text, quote };
+	return { text, quote, heredocs };
 }
 
 type Word = { text: string; operator?: boolean; quoted?: boolean };
