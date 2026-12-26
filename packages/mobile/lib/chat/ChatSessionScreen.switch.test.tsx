@@ -13,9 +13,10 @@ const fixtures = vi.hoisted(() => {
 		acknowledgeNoticeError: undefined as string | undefined,
 		fetchFailed: false,
 		start: vi.fn(async () => {}),
+		adopt: vi.fn(),
 		cancel: vi.fn(async () => {}),
 		acknowledgeNotice: vi.fn(async (_id: string) => {}),
-		refresh: vi.fn(async () => undefined),
+		refresh: vi.fn(async (): Promise<unknown> => undefined),
 	});
 	const conversation = () => ({
 		snapshot: {
@@ -39,7 +40,7 @@ const fixtures = vi.hoisted(() => {
 		skills: [],
 		configOptions: [],
 		models: [],
-		refresh: vi.fn(async () => {}),
+		refresh: vi.fn(async () => true),
 		send: vi.fn(async (..._args: unknown[]) => "sent-id"),
 		loadTurnOptions: vi.fn(async () => {}),
 		syncTurnSettings: vi.fn(),
@@ -62,6 +63,8 @@ const fixtures = vi.hoisted(() => {
 		link: { unreachable: false, health: "ok" },
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
 		navigation: { setOptions: vi.fn(), addListener: vi.fn(() => () => {}) },
+		agentAccounts: { accounts: [] as unknown[], current: undefined as string | undefined, reload: vi.fn(async () => undefined) },
+		moveAccount: vi.fn(async (): Promise<unknown> => undefined),
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
 	};
 });
@@ -90,6 +93,14 @@ vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({
 vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
 vi.mock("../api", () => ({ ensureOrchestratorChat: fixtures.ensureChat, ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn(), getChatPermissionModes: vi.fn(async () => new Map()) }));
+vi.mock("../agentAccounts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../agentAccounts")>()),
+	useAgentAccounts: () => fixtures.agentAccounts,
+	moveSessionAgentAccount: fixtures.moveAccount,
+}));
+vi.mock("../AccountUsageAvatar", () => ({ AccountUsageAvatar: "AccountUsageAvatar" }));
+vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
+vi.mock("react-native-gesture-handler", async () => ({ Pressable: await host("Pressable") }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
@@ -147,7 +158,11 @@ vi.mock("./ConnectorRequestCard", async () => ({ ConnectorRequestCard: await hos
 vi.mock("./ChatComposer", async () => ({ ChatComposer: await host("ChatComposer") }));
 vi.mock("./KeyboardFollower", async () => ({ KeyboardFollower: await host("KeyboardFollower") }));
 vi.mock("./ChatMarkdown", async () => ({ ChatLinkProvider: await host("ChatLinkProvider") }));
-vi.mock("./ChatTimeline", async () => ({ ChatTimeline: await host("ChatTimeline") }));
+vi.mock("./ChatTimeline", async () => {
+	const { createElement, useContext } = await import("react");
+	const { MessageActionsContext } = await import("./messageActions");
+	return { ChatTimeline: (props: object) => createElement("ChatTimeline", { ...props, messageActions: useContext(MessageActionsContext) }) };
+});
 // The transcript's one-frame deferral is not under test here.
 vi.mock("../useAfterPush", () => ({ useAfterPush: () => true }));
 vi.mock("./McpServerNotice", async () => ({ McpServerNotice: await host("McpServerNotice") }));
@@ -214,8 +229,11 @@ vi.mock("./UsageLimitNotice", async () => ({ TurnRecoveryContext: { Provider: aw
 vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
 vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
 
+import { Alert } from "react-native";
+import { UnreachableError } from "../connectionError";
 import { ChatSessionScreen, UNANSWERED_LOAD_RETRY_MS } from "./ChatSessionScreen";
 import { resumeSessionAgent } from "../api";
+import { MOVE_READ_RETRY_MS } from "./useChatAccountSwitch";
 import { INTERFACE_HANDOFF_WAIT_MS } from "../session/useInterfaceHandoff";
 
 const session = { id: "worker-1", projectId: "project-1", displayName: "Fix the bug", status: "working", activity: "idle", mode: "chat" } as never;
@@ -233,6 +251,8 @@ beforeEach(() => {
 	fixtures.ensureChat.mockClear();
 	fixtures.setWorkerRead.mockReset().mockResolvedValue(undefined);
 	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
+	fixtures.agentAccounts = { accounts: [], current: undefined, reload: vi.fn(async () => undefined) };
+	fixtures.moveAccount.mockReset().mockResolvedValue(undefined);
 	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
@@ -732,6 +752,30 @@ describe("A new V2 orchestrator's chat", () => {
 		expect(fixtures.conversation.send).toHaveBeenCalledTimes(1);
 	});
 
+	it("queues a message during an account move, without waking the agent the move stopped", async () => {
+		vi.mocked(resumeSessionAgent).mockReset();
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "target_starting", targetMode: "chat", sourceAccountId: "a", targetAccountId: "w" };
+		await show("stopped", [], [greeting, hello]);
+		await act(async () => { await composer().props.onSend("Ship it"); });
+		expect(resumeSessionAgent).not.toHaveBeenCalled();
+		expect(fixtures.conversation.send).toHaveBeenCalledTimes(1);
+	});
+
+	it("reacts after an account move without waking the agent, until the chat is read again", async () => {
+		vi.mocked(resumeSessionAgent).mockReset();
+		const react = vi.fn(async () => {});
+		Object.assign(fixtures.conversation, { react });
+		Object.assign(fixtures.conversation.snapshot, { supportsExcerpts: true });
+		fixtures.conversation.refresh.mockReturnValue(new Promise(() => {}));
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "target_starting", targetMode: "chat", sourceAccountId: "a", targetAccountId: "w" };
+		await show("stopped", [], [greeting, hello]);
+		fixtures.interfaceSwitch.transition = { ...fixtures.interfaceSwitch.transition, phase: "completed" };
+		await show("stopped", [], [greeting, hello]);
+		await act(async () => { find("ChatTimeline")[0].props.messageActions.react({ conversationId: "c-1", messageId: "hi", revision: 1, role: "assistant", text: "Hi, I'm QA.", start: 0 }, "👍"); });
+		expect(react).toHaveBeenCalledOnce();
+		expect(resumeSessionAgent).not.toHaveBeenCalled();
+	});
+
 	it("gives a message back with the reason when its agent does not wake", async () => {
 		vi.mocked(resumeSessionAgent).mockReset().mockRejectedValueOnce(new Error("The worktree is gone"));
 		await show("stopped", [], [greeting, hello]);
@@ -797,6 +841,27 @@ describe("Chat never opened on this phone, whose machine does not answer", () =>
 		await act(async () => { await retry.props.onPress(); });
 		expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
 		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+	});
+
+	it("reads over the route found by Retry's machine check, not the one from the tap", async () => {
+		unanswered();
+		let hostChecked!: () => void;
+		fixtures.refreshHost.mockImplementation(() => new Promise<void>((resolve) => { hostChecked = resolve; }));
+		await mount();
+		const before = fixtures.conversation.refresh;
+		before.mockClear();
+		const retry = find("EmptyState")[0].props.action as { props: { onPress: () => Promise<void> } };
+		let retried!: Promise<void>;
+		await act(async () => { retried = retry.props.onPress(); });
+		// A new route gives the conversation a new refresh.
+		const after = vi.fn(async () => true);
+		fixtures.conversation = { ...fixtures.conversation, refresh: after };
+		await rerender();
+		// The reconnect effect reads once on its own; only Retry's read is counted.
+		after.mockClear();
+		await act(async () => { hostChecked(); await retried; });
+		expect(after).toHaveBeenCalledTimes(1);
+		expect(before).not.toHaveBeenCalled();
 	});
 
 	// The screen stays mounted when it moves to another chat: a read of the
@@ -889,5 +954,195 @@ describe("Reading the chat", () => {
 		await mount();
 		await answerRead();
 		expect(fixtures.setWorkerRead).not.toHaveBeenCalled();
+	});
+});
+
+describe("Chat while it switches account", () => {
+	const accounts = [
+		{ id: "a", provider: "claude", email: "alex@example.com", signedIn: true, default: true },
+		{ id: "w", provider: "claude", email: "work@example.com", signedIn: true, default: false },
+	];
+	const move = (phase: string) => ({ id: "t-1", phase, targetMode: "chat", sourceAccountId: "a", targetAccountId: "w" });
+	const pick = (id: string) => act(async () => composer().props.accounts.onPick(id));
+	const question = () => vi.mocked(Alert.alert).mock.lastCall as [string, string, { text: string; onPress?: () => void }[]];
+	const answer = (text: string) => act(async () => question()[2].find((button) => button.text === text)!.onPress?.());
+	const working = () => { fixtures.conversation.snapshot.turns = [{ id: "turn-1", state: "running" }]; };
+
+	beforeEach(() => {
+		vi.mocked(Alert.alert).mockClear();
+		fixtures.agentAccounts = { ...fixtures.agentAccounts, accounts, current: "a" };
+	});
+
+	it("offers the composer the agent's accounts, and none with a single login", async () => {
+		await mount();
+		expect(composer().props.accounts).toMatchObject({ agent: "claude-code", current: { id: "a" } });
+		fixtures.agentAccounts = { ...fixtures.agentAccounts, accounts: accounts.slice(0, 1) };
+		await rerender();
+		expect(composer().props.accounts).toBeUndefined();
+	});
+
+	it("moves an idle chat at once and names the account from the tap on", async () => {
+		let settle = () => {};
+		fixtures.moveAccount.mockImplementation(() => new Promise<void>((resolve) => { settle = resolve; }));
+		await mount();
+		await pick("w");
+		expect(Alert.alert).not.toHaveBeenCalled();
+		expect(fixtures.moveAccount).toHaveBeenCalledExactlyOnceWith(expect.anything(), "worker-1", "w", false);
+		expect(composer().props).toMatchObject({ switchingAccount: "work@example.com", settingsLocked: true, disabled: true });
+		await pick("w");
+		expect(fixtures.moveAccount).toHaveBeenCalledOnce();
+		await act(async () => settle());
+		expect(fixtures.interfaceSwitch.refresh).toHaveBeenCalledOnce();
+		expect(composer().props).toMatchObject({ switchingAccount: undefined, settingsLocked: false, disabled: false });
+	});
+
+	it("shows no stopped agent when the move is seen done before the chat is read again", async () => {
+		vi.useFakeTimers();
+		const read = Promise.withResolvers<boolean>();
+		fixtures.conversation.refresh.mockResolvedValueOnce(false).mockReturnValueOnce(read.promise);
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "target_starting", targetMode: "chat", sourceAccountId: "a", targetAccountId: "w" };
+		fixtures.conversation.snapshot.controller = { state: "stopped" };
+		await mount();
+		fixtures.interfaceSwitch.transition = { ...fixtures.interfaceSwitch.transition, phase: "completed" };
+		await rerender();
+		expect(bannerTitles()).toEqual([]);
+		expect(composer().props.snapshot.controller.state).toBe("ready");
+		// The machine did not answer the first read, so it is read again.
+		await act(async () => { vi.advanceTimersByTime(MOVE_READ_RETRY_MS); });
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(2);
+		expect(bannerTitles()).toEqual([]);
+		// Still stopped in the read made after the move: the agent really is.
+		await act(async () => { read.resolve(true); });
+		expect(bannerTitles()).toEqual(["The agent stopped"]);
+	});
+
+	it("goes on naming the account when the status read after an accepted move fails", async () => {
+		fixtures.moveAccount.mockResolvedValue(move("source_stopping"));
+		fixtures.interfaceSwitch.adopt.mockImplementation((transition) => { fixtures.interfaceSwitch.transition = transition; });
+		fixtures.interfaceSwitch.refresh.mockResolvedValue({ ok: false, error: "Network request failed" });
+		await mount();
+		await pick("w");
+		await rerender();
+		expect(composer().props).toMatchObject({ switchingAccount: "work@example.com", settingsLocked: true, disabled: true });
+	});
+
+	it("stops naming the account once the move is seen done, though the read after it is still out", async () => {
+		fixtures.moveAccount.mockResolvedValue(move("source_stopping"));
+		fixtures.interfaceSwitch.refresh.mockReturnValue(new Promise(() => {}));
+		await mount();
+		await pick("w");
+		fixtures.interfaceSwitch.transition = move("completed");
+		await rerender();
+		expect(fixtures.interfaceSwitch.adopt).toHaveBeenCalledOnce();
+		expect(composer().props).toMatchObject({ switchingAccount: undefined, disabled: false });
+	});
+
+	it("keeps a late answer to a move out of the chat opened since", async () => {
+		const answer = Promise.withResolvers<unknown>();
+		fixtures.moveAccount.mockReturnValue(answer.promise);
+		await mount();
+		await pick("w");
+		await act(async () => renderer!.update(<ChatSessionScreen session={{ ...(session as object), id: "worker-2" } as never} />));
+		await act(async () => answer.resolve(move("source_stopping")));
+		expect(fixtures.interfaceSwitch.adopt).not.toHaveBeenCalled();
+		expect(fixtures.interfaceSwitch.refresh).not.toHaveBeenCalled();
+	});
+
+	it("asks a working chat whether to wait for the turn or stop it", async () => {
+		working();
+		await mount();
+		await pick("w");
+		expect(fixtures.moveAccount).not.toHaveBeenCalled();
+		expect(question()[2].map((button) => button.text)).toEqual(["Cancel", "Switch after this turn", "Stop and switch now"]);
+		await answer("Switch after this turn");
+		expect(fixtures.moveAccount).toHaveBeenLastCalledWith(expect.anything(), "worker-1", "w", false);
+		await pick("w");
+		await answer("Stop and switch now");
+		expect(fixtures.moveAccount).toHaveBeenLastCalledWith(expect.anything(), "worker-1", "w", true);
+		expect(question()[1]).not.toContain("queued");
+		fixtures.conversation.snapshot.turns = [{ id: "turn-1", state: "running" }, { id: "turn-2", state: "queued" }];
+		await rerender();
+		await pick("w");
+		expect(question()[1]).toContain("Stopping also cancels your queued messages.");
+	});
+
+	it("says a refused move, and lets the chat go on", async () => {
+		fixtures.moveAccount.mockRejectedValue(new Error("Sign in to this account first"));
+		await mount();
+		await pick("w");
+		expect(question()[0]).toBe("Couldn't switch account");
+		expect(composer().props).toMatchObject({ switchingAccount: undefined, disabled: false });
+	});
+
+	it("keeps naming the account when a move's answer is lost, until the machine says whether it started", async () => {
+		vi.useFakeTimers();
+		const switching = () => composer().props.switchingAccount;
+		const later = () => act(async () => { await vi.advanceTimersByTimeAsync(MOVE_READ_RETRY_MS); });
+		const { refresh } = fixtures.interfaceSwitch;
+		fixtures.moveAccount.mockRejectedValue(new UnreachableError("timeout"));
+		// An older move to the same account is not this one.
+		fixtures.interfaceSwitch.transition = move("completed");
+		refresh.mockResolvedValue({ ok: false, error: "offline" });
+		await mount();
+		await pick("w");
+		expect(switching()).toBe("work@example.com");
+		await later();
+		expect(refresh).toHaveBeenCalledTimes(2);
+		expect(switching()).toBe("work@example.com");
+		expect(Alert.alert).not.toHaveBeenCalled();
+		refresh.mockResolvedValue({ ok: true, status: { transition: move("completed") } });
+		await later();
+		expect(question()[0]).toBe("Couldn't switch account");
+		expect(switching()).toBeUndefined();
+		vi.mocked(Alert.alert).mockClear();
+		refresh.mockResolvedValue({ ok: true, status: { transition: { ...move("target_starting"), id: "t-2" } } });
+		await pick("w");
+		expect(Alert.alert).not.toHaveBeenCalled();
+		await later();
+		expect(refresh).toHaveBeenCalledTimes(4);
+	});
+
+	it("offers Cancel while the move waits for the turn", async () => {
+		working();
+		fixtures.interfaceSwitch.transition = move("draining");
+		await mount();
+		expect(find("InlineBanner")[0].props).toMatchObject({ title: "Switching account · finishing current work", action: "Cancel" });
+		expect(composer().props).toMatchObject({ disabled: true, switchingAccount: "work@example.com" });
+	});
+
+	it("keeps the conversation on screen while the agent restarts, and takes messages once the old one has stopped", async () => {
+		fixtures.interfaceSwitch.transition = move("source_stopping");
+		fixtures.conversation.snapshot.controller = { state: "stopped" };
+		await mount();
+		expect(card()).toBeUndefined();
+		expect(bannerTitles()).toEqual([]);
+		expect(composer().props).toMatchObject({ disabled: true, settingsLocked: true });
+		expect(composer().props.snapshot.controller.state).toBe("ready");
+		fixtures.interfaceSwitch.transition = move("target_starting");
+		await rerender();
+		expect(composer().props).toMatchObject({ disabled: false, pending: false, settingsLocked: true });
+		expect(composer().props.accounts.current.id).toBe("w");
+	});
+
+	it("steers no message into the turn the move stopped, so it waits for the new account", async () => {
+		await mount();
+		expect(composer().props.steerUnavailable).toBe(false);
+		fixtures.interfaceSwitch.transition = move("target_starting");
+		await rerender();
+		expect(composer().props.steerUnavailable).toBe(true);
+	});
+
+	it("still covers the chat when the move needs Orchestrator restarted", async () => {
+		fixtures.interfaceSwitch.transition = { ...move("target_starting"), errorCode: "TARGET_STOP_UNCONFIRMED" };
+		await mount();
+		expect(card().props).toMatchObject({ blocked: true });
+		expect(composer().props.disabled).toBe(true);
+	});
+
+	it("shows an agent that stopped once the move is over", async () => {
+		fixtures.interfaceSwitch.transition = move("completed");
+		fixtures.conversation.snapshot.controller = { state: "stopped" };
+		await mount();
+		expect(composer().props.snapshot.controller.state).toBe("stopped");
 	});
 });

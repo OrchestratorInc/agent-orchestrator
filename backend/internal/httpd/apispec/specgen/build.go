@@ -454,6 +454,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersDeviceSummary":                            "DeviceSummary",
 	"ControllersDeviceAgentControl":                       "DeviceAgentControl",
 	"ControllersDeviceLease":                              "DeviceLease",
+	"ControllersDeviceBuild":                              "DeviceBuild",
+	"ControllersDeviceDevServer":                          "DeviceDevServer",
 	"ControllersDeviceStatusResponse":                     "DeviceStatusResponse",
 	"ControllersStorageItem":                              "StorageItem",
 	"ControllersStorageResponse":                          "StorageResponse",
@@ -1875,12 +1877,12 @@ func storageOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/storage", id: "getStorage", tag: "storage",
-			summary: "List what simulators, emulators and session packages take on this computer's disk",
+			summary: "List what simulators, emulators, session packages and saved app builds take on this computer's disk",
 			resps:   []respUnit{{http.StatusOK, controllers.StorageResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/storage/delete", id: "deleteStorageItem", tag: "storage",
-			summary: "Delete one simulator, emulator, or session's installed packages and app builds",
+			summary: "Delete one simulator, emulator, saved app build, or session's installed packages and app builds",
 			reqBody: controllers.StorageDeleteRequest{},
 			resps: []respUnit{
 				{http.StatusNoContent, nil},

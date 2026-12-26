@@ -78,6 +78,7 @@ const landing = loadListModule("ScrollLanding") as {
 	): HoldStep;
 	holdsWindow(hold: ContentHold, now: number): boolean;
 	holdEndsAt(hold: ContentHold): number;
+	heldShrink(shrink: number, room: number, margin: number): number;
 	isFromBeforeLanding(waiting: PendingScrollUpdate, contentLength: number, offset: number, visibleLength: number, now: number): boolean;
 	isStaleForLanding(
 		waiting: PendingScrollUpdate | null,
@@ -339,6 +340,20 @@ describe("ListMetricsAggregator estimates", () => {
 		data[5] = { key: "fresh" };
 		metrics.notifyCellLayout({ cellIndex: 5, cellKey: "fresh", orientation, layout: { x: 0, y: 0, width: 1, height: 70 } });
 		expect(metrics.getCellsLengthApprox(1, 5, listProps(data, { extraData: 2 }))).toBe(110);
+	});
+});
+
+describe("ListMetricsAggregator rounding", () => {
+	it("keeps its estimates when a row's length only rounds the other way", () => {
+		const data = items(300);
+		const props = listProps(data);
+		const metrics = new ListMetricsAggregator();
+		layOut(metrics, data, 299, 23081.523, 114.286);
+		const before = metrics.getCellsLengthApprox(0, 298, props);
+		layOut(metrics, data, 299, 23083.809, 113.905);
+		expect(metrics.getCellsLengthApprox(0, 298, props)).toBe(before);
+		layOut(metrics, data, 299, 23083.809, 134.286);
+		expect(metrics.getCellsLengthApprox(0, 298, props)).toBeGreaterThan(before);
 	});
 });
 
@@ -612,5 +627,20 @@ describe("ScrollLanding content hold", () => {
 		list.resizedAbove(5000);
 		expect(list.content(5600, 5000).started).toBe(true);
 		expect(list.holds(5400)).toBe(true);
+	});
+});
+
+describe("ScrollLanding held shrink", () => {
+	it("never lets the content above shrink by more than is left below the screen", () => {
+		for (const [shrink, room] of [[1333, 1214], [3690, 1372], [900, 0], [9000, 5000], [40, 2000]]) {
+			const held = landing.heldShrink(shrink, room, 457);
+			expect(shrink - held).toBeLessThanOrEqual(room);
+			expect(held).toBeGreaterThanOrEqual(0);
+		}
+	});
+
+	it("lets all of it go once the end is far enough", () => {
+		expect(landing.heldShrink(1333, 1333 + 457, 457)).toBe(0);
+		expect(landing.heldShrink(100, 300, 0)).toBe(0);
 	});
 });

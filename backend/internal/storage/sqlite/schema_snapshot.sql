@@ -166,7 +166,7 @@ CREATE TABLE "projects" (
     kind            TEXT NOT NULL DEFAULT 'single_repo'
         CHECK (kind IN ('single_repo', 'workspace', 'scratch'))
 , root_managed INTEGER NOT NULL DEFAULT 0
-    CHECK (root_managed IN (0, 1)), orchestrator_id TEXT NOT NULL DEFAULT '', identity_revision INTEGER NOT NULL DEFAULT 0);
+    CHECK (root_managed IN (0, 1)), orchestrator_id TEXT NOT NULL DEFAULT '', identity_revision INTEGER NOT NULL DEFAULT 0, default_color TEXT NOT NULL DEFAULT '');
 CREATE TABLE session_cleanup_facts (
     session_id            TEXT NOT NULL PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
     session_generation    INTEGER NOT NULL DEFAULT 0,
@@ -697,19 +697,19 @@ CREATE TABLE awake_state (
 );
 CREATE TABLE agent_accounts (
     id         TEXT PRIMARY KEY CHECK (trim(id) <> ''),
-    provider   TEXT NOT NULL CHECK (provider IN ('claude', 'codex', 'agy')),
+    provider   TEXT NOT NULL CHECK (provider IN ('claude', 'codex', 'agy', 'opencode')),
     home       TEXT NOT NULL UNIQUE CHECK (trim(home) <> ''),
     email      TEXT NOT NULL DEFAULT '',
     plan       TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMP NOT NULL
 , kind TEXT NOT NULL DEFAULT 'subscription' CHECK (kind IN ('subscription', 'setup_token', 'api_key', 'metered')), name TEXT NOT NULL DEFAULT '', key_hint TEXT NOT NULL DEFAULT '', color TEXT);
 CREATE TABLE agent_account_defaults (
-    provider   TEXT PRIMARY KEY CHECK (provider IN ('claude', 'codex', 'agy')),
+    provider   TEXT PRIMARY KEY CHECK (provider IN ('claude', 'codex', 'agy', 'opencode')),
     account_id TEXT NOT NULL CHECK (trim(account_id) <> '')
 );
 CREATE TABLE session_agent_accounts (
     session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
-    provider   TEXT NOT NULL CHECK (provider IN ('claude', 'codex', 'agy')),
+    provider   TEXT NOT NULL CHECK (provider IN ('claude', 'codex', 'agy', 'opencode')),
     account_id TEXT NOT NULL CHECK (trim(account_id) <> ''),
     bound_at   TIMESTAMP NOT NULL,
     PRIMARY KEY (session_id, provider, bound_at)
@@ -1445,30 +1445,32 @@ INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALU
 INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (335, 20261217141834809, 1, CURRENT_TIMESTAMP);
 INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (336, 20261217160000000, 1, CURRENT_TIMESTAMP);
 INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (337, 20261217205044000, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (338, 20261219043000000, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (339, 20261219163000000, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (340, 20261219170000000, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (341, 20261219190000000, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (342, 20261219200000000, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (343, 20261219210000000, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (344, 20261220024236444, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (345, 20261220092013000, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (346, 20261220140754261, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (347, 20261220211156101, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (348, 20261220215437495, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (349, 20261221090000000, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (350, 20261221150535087, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (351, 20261222063955221, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (352, 20261222090000782, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (353, 20261223095155257, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (354, 20261223150657288, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (355, 20261223155716666, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (356, 20261224060000000, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (357, 20261224100449762, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (358, 20261224165821249, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (359, 20261224171214639, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (360, 20261224200401603, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (361, 20261225053208824, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (338, 20261218190633118, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (339, 20261219043000000, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (340, 20261219163000000, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (341, 20261219170000000, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (342, 20261219190000000, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (343, 20261219200000000, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (344, 20261219210000000, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (345, 20261220024236444, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (346, 20261220092013000, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (347, 20261220140754261, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (348, 20261220211156101, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (349, 20261220215437495, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (350, 20261221090000000, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (351, 20261221150535087, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (352, 20261222063955221, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (353, 20261222090000782, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (354, 20261223095155257, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (355, 20261223150657288, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (356, 20261223155716666, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (357, 20261224060000000, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (358, 20261224100449762, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (359, 20261224165821249, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (360, 20261224171214639, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (361, 20261224200401603, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (362, 20261225053208824, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (363, 20261225210433599, 1, CURRENT_TIMESTAMP);
 INSERT INTO "app_settings" ("id", "default_session_mode", "updated_at", "cloud_offering", "harness_defaults", "version_refresh", "computer_use", "session_retention_days", "account_handoff", "limit_history", "commit_attribution", "skill_sharing", "canvas", "claude_in_chrome", "archive_on_merge", "orchestrator_mode", "notifications_revamp", "orchestrator_needs_you_notifications", "orchestrator_routine_notifications", "standalone_default") VALUES (1, 'chat', CURRENT_TIMESTAMP, 0, '{}', 1, 0, 0, 0, 0, 0, 0, 0, '', 1, 'v1', 0, 1, 0, '{}');
 INSERT INTO "agent_switch_failure_policy" ("singleton", "enabled", "consent_generation", "destination_fingerprint", "updated_at") VALUES (1, 0, '', '', CURRENT_TIMESTAMP);
 INSERT INTO "awake_state" ("id", "document") VALUES (1, '{}');
@@ -1476,7 +1478,7 @@ INSERT INTO "telemetry_lifetime_sessions" ("singleton", "count") VALUES (1, 0);
 INSERT INTO "timestamp_repair_control" ("id", "paused") VALUES (1, 0);
 INSERT INTO "telemetry_lifetime_work_sessions" ("singleton", "count") VALUES (1, 0);
 DELETE FROM sqlite_sequence;
-INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (1, 'goose_db_version', 361);
+INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (1, 'goose_db_version', 363);
 INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (2, 'change_log', 0);
 INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (3, 'model_usage_events', 0);
 INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (6, 'usage_bindings', 0);

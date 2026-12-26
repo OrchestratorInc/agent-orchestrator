@@ -7653,7 +7653,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List what simulators, emulators and session packages take on this computer's disk */
+        /** List what simulators, emulators, session packages and saved app builds take on this computer's disk */
         get: operations["getStorage"];
         put?: never;
         post?: never;
@@ -7672,7 +7672,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete one simulator, emulator, or session's installed packages and app builds */
+        /** Delete one simulator, emulator, saved app build, or session's installed packages and app builds */
         post: operations["deleteStorageItem"];
         delete?: never;
         options?: never;
@@ -8233,7 +8233,7 @@ export interface components {
             /** @enum {string} */
             problemKind?: "slow" | "rate_limited" | "unavailable" | "cli_missing" | "other_login" | "other_org";
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode";
             refreshing?: boolean;
             sameLoginAs?: string;
             signedIn: boolean;
@@ -10657,6 +10657,7 @@ export interface components {
             turnId?: string;
         };
         ConversationBotMentionRequest: {
+            host?: string;
             name?: string;
             projectId: string;
         };
@@ -10938,6 +10939,7 @@ export interface components {
             settledThrough?: number;
             supportsExcerpts?: boolean;
             supportsFileReferences?: boolean;
+            supportsSteerExcerpts?: boolean;
             threadState?: components["schemas"]["ConversationThreadStatePayload"];
             title?: string;
             turns: components["schemas"]["ConversationTurnResponse"][];
@@ -11193,6 +11195,24 @@ export interface components {
         DeviceAgentControl: {
             args: string[];
             command: string;
+        };
+        DeviceBuild: {
+            /** @description Why an app that could have been saved was not. */
+            notShared?: string;
+            /** @description The app was one saved from an earlier install. */
+            reused: boolean;
+            /**
+             * Format: date-time
+             * @description When the reused app was saved.
+             */
+            savedAt?: null | string;
+            /** @description The app was saved for the project's other sessions. */
+            shared: boolean;
+        };
+        DeviceDevServer: {
+            /** @description Something listens on the port. */
+            answering: boolean;
+            port: number;
         };
         DeviceLease: {
             agentDevice: components["schemas"]["DeviceAgentControl"];
@@ -11711,13 +11731,19 @@ export interface components {
             retryInSeconds?: number;
         };
         InstallSessionDeviceRequest: {
-            /** @description Absolute path to a .app bundle (iOS) or .apk (Android). */
-            path: string;
+            /** @description Expo fingerprint of the app's native code for the device's platform. Required without a path. */
+            fingerprint?: string;
+            /** @description Absolute path to a .app bundle (iOS) or .apk (Android). Without it, the build saved for this fingerprint is installed. */
+            path?: string;
             /**
              * @description Which of the session's devices; required when it holds one of each.
              * @enum {string}
              */
             platform?: "ios" | "android";
+            /** @description Do not save this build for the project's other sessions. */
+            private?: boolean;
+            /** @description Xcode build version that makes the session's iOS apps, such as 27C47. */
+            toolchain?: string;
         };
         KillReviewResponse: {
             reviewerHandleId: string;
@@ -11735,6 +11761,8 @@ export interface components {
         LaunchSessionDeviceRequest: {
             /** @description Bundle identifier (iOS) or package name (Android). */
             appId: string;
+            /** @description Port of the app's dev server on this machine, for a debug app. */
+            devServerPort?: number;
             /**
              * @description Which of the session's devices; required when it holds one of each.
              * @enum {string}
@@ -12292,6 +12320,7 @@ export interface components {
             resumedAt?: string;
             runAs?: string;
             schedule: string;
+            timezone?: string;
         };
         PRAttachmentAccessResponse: {
             allowed: boolean;
@@ -13272,6 +13301,7 @@ export interface components {
             agy?: string;
             claude?: string;
             codex?: string;
+            opencode?: string;
         };
         SessionArchiveSummary: {
             byProject: {
@@ -13331,6 +13361,10 @@ export interface components {
             transport?: "http" | "stdio";
         };
         SessionDeviceResponse: {
+            /** @description The build an install used. Set when installing. */
+            build?: components["schemas"]["DeviceBuild"];
+            /** @description The dev server a launch pointed the app at. Set when launching with devServerPort. */
+            devServer?: components["schemas"]["DeviceDevServer"];
             /** @description The lease asked for: of the platform named, the session's only one, or the most recently opened of two. */
             lease: null | components["schemas"]["DeviceLease"];
             /** @description Every device the session holds (at most one per platform), oldest first. Set when reading the session's device. */
@@ -14355,7 +14389,7 @@ export interface components {
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             name?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode";
             secret?: string;
         };
         StartAgentAccountLoginResponse: {
@@ -14363,7 +14397,7 @@ export interface components {
             authOperationId?: string;
             operationId?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode";
             shellTerminal?: components["schemas"]["CodexAccountLoginTerminalResponse"];
         };
         StartAgentAuthResponse: {
@@ -14447,6 +14481,7 @@ export interface components {
         SteerConversationRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
             clientMessageId?: string;
+            excerpts?: components["schemas"]["ConversationExcerptReferenceRequest"][];
             recoverOnly?: boolean;
             senderName?: string;
             senderSessionId?: string;
@@ -14469,7 +14504,7 @@ export interface components {
         StorageDeleteRequest: {
             id: string;
             /** @enum {string} */
-            kind: "simulator" | "emulator" | "session";
+            kind: "simulator" | "emulator" | "session" | "build";
         };
         StorageItem: {
             /** @description What deleting it frees. Absent until measured. */
@@ -14479,16 +14514,16 @@ export interface components {
              * @description When Orchestrator deletes a device it made for a session that ended.
              */
             deletesAt?: null | string;
-            /** @description A device's OS version, or the id of a session's project. */
+            /** @description A device's OS version, or the id of a session's or build's project. */
             detail?: string;
             /** @description The files of a session that ended. */
             ended?: boolean;
             id: string;
             /**
-             * @description session is the installed packages and app builds in a session's folder.
+             * @description session is the installed packages and app builds in a session's folder. build is a debug app saved for a project's sessions, named by its platform.
              * @enum {string}
              */
-            kind: "simulator" | "emulator" | "session";
+            kind: "simulator" | "emulator" | "session" | "build";
             name: string;
             /** @description The session that holds the device, else the one it was made for. */
             sessionId?: string;
@@ -14860,7 +14895,7 @@ export interface components {
             organizationUnknown?: boolean;
             plan?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "opencode";
             windows: components["schemas"]["UsageLimitSpan"][];
         };
         UsageLimitPoint: {

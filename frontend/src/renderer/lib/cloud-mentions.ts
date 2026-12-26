@@ -25,6 +25,9 @@ export interface ComposerMention {
 	name: string;
 	/** A bot's avatar look. */
 	look?: string;
+	/** A bot on another of the user's machines: that machine's id and name. */
+	hostId?: string;
+	host?: string;
 	/** For a bot: which of the text's `@Name`s its chip is, counting from 0. */
 	at?: number;
 }
@@ -38,10 +41,10 @@ export function mentionToken(mention: Pick<ComposerMention, "kind" | "id">): Clo
 }
 
 /** Each person or team once, in the order they were first mentioned. */
-export function uniqueMentions<T extends Pick<ComposerMention, "kind" | "id">>(mentions: readonly T[]): T[] {
+export function uniqueMentions<T extends Pick<ComposerMention, "kind" | "id" | "hostId">>(mentions: readonly T[]): T[] {
 	const seen = new Set<string>();
 	return mentions.filter((mention) => {
-		const key = `${mention.kind}:${mention.id}`;
+		const key = `${mention.kind}:${mention.hostId ?? ""}:${mention.id}`;
 		if (seen.has(key)) return false;
 		seen.add(key);
 		return true;

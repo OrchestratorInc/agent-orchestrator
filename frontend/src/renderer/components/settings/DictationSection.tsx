@@ -344,7 +344,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 					}}
 				/>
 			</SettingsRow>
-			<SettingsRow label={t("dictation.compute")} description={compute}>
+			<SettingsRow label={t("dictation.compute")} description={compute} activatesControl={false}>
 				<Button
 					size="sm"
 					variant="outline"

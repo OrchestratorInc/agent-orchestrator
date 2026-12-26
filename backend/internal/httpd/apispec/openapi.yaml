@@ -23920,8 +23920,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: List what simulators, emulators and session packages take on this computer's
-        disk
+      summary: List what simulators, emulators, session packages and saved app builds
+        take on this computer's disk
       tags:
       - storage
   /api/v1/storage/delete:
@@ -23966,8 +23966,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Delete one simulator, emulator, or session's installed packages and
-        app builds
+      summary: Delete one simulator, emulator, saved app build, or session's installed
+        packages and app builds
       tags:
       - storage
   /api/v1/system/github-auth:
@@ -25265,6 +25265,7 @@ components:
           - claude
           - codex
           - agy
+          - opencode
           type: string
         refreshing:
           type: boolean
@@ -31283,6 +31284,9 @@ components:
       type: object
     ConversationBotMentionRequest:
       properties:
+        host:
+          maxLength: 200
+          type: string
         name:
           type: string
         projectId:
@@ -31978,6 +31982,8 @@ components:
         supportsExcerpts:
           type: boolean
         supportsFileReferences:
+          type: boolean
+        supportsSteerExcerpts:
           type: boolean
         threadState:
           $ref: '#/components/schemas/ConversationThreadStatePayload'
@@ -32705,6 +32711,38 @@ components:
       required:
       - command
       - args
+      type: object
+    DeviceBuild:
+      properties:
+        notShared:
+          description: Why an app that could have been saved was not.
+          type: string
+        reused:
+          description: The app was one saved from an earlier install.
+          type: boolean
+        savedAt:
+          description: When the reused app was saved.
+          format: date-time
+          type:
+          - "null"
+          - string
+        shared:
+          description: The app was saved for the project's other sessions.
+          type: boolean
+      required:
+      - reused
+      - shared
+      type: object
+    DeviceDevServer:
+      properties:
+        answering:
+          description: Something listens on the port.
+          type: boolean
+        port:
+          type: integer
+      required:
+      - port
+      - answering
       type: object
     DeviceLease:
       properties:
@@ -34048,9 +34086,13 @@ components:
       type: object
     InstallSessionDeviceRequest:
       properties:
+        fingerprint:
+          description: Expo fingerprint of the app's native code for the device's
+            platform. Required without a path.
+          type: string
         path:
-          description: Absolute path to a .app bundle (iOS) or .apk (Android).
-          minLength: 1
+          description: Absolute path to a .app bundle (iOS) or .apk (Android). Without
+            it, the build saved for this fingerprint is installed.
           type: string
         platform:
           description: Which of the session's devices; required when it holds one
@@ -34059,8 +34101,13 @@ components:
           - ios
           - android
           type: string
-      required:
-      - path
+        private:
+          description: Do not save this build for the project's other sessions.
+          type: boolean
+        toolchain:
+          description: Xcode build version that makes the session's iOS apps, such
+            as 27C47.
+          type: string
       type: object
     KillReviewResponse:
       properties:
@@ -34103,6 +34150,11 @@ components:
           description: Bundle identifier (iOS) or package name (Android).
           minLength: 1
           type: string
+        devServerPort:
+          description: Port of the app's dev server on this machine, for a debug app.
+          maximum: 65535
+          minimum: 1
+          type: integer
         platform:
           description: Which of the session's devices; required when it holds one
             of each.
@@ -35543,6 +35595,8 @@ components:
         runAs:
           type: string
         schedule:
+          type: string
+        timezone:
           type: string
       required:
       - id
@@ -38077,6 +38131,8 @@ components:
           type: string
         codex:
           type: string
+        opencode:
+          type: string
       type: object
     SessionArchiveSummary:
       properties:
@@ -38214,6 +38270,13 @@ components:
       type: object
     SessionDeviceResponse:
       properties:
+        build:
+          $ref: '#/components/schemas/DeviceBuild'
+          description: The build an install used. Set when installing.
+        devServer:
+          $ref: '#/components/schemas/DeviceDevServer'
+          description: The dev server a launch pointed the app at. Set when launching
+            with devServerPort.
         lease:
           anyOf:
           - type: "null"
@@ -40822,6 +40885,7 @@ components:
           - claude
           - codex
           - agy
+          - opencode
           type: string
         secret:
           type: string
@@ -40841,6 +40905,7 @@ components:
           - claude
           - codex
           - agy
+          - opencode
           type: string
         shellTerminal:
           $ref: '#/components/schemas/CodexAccountLoginTerminalResponse'
@@ -41034,6 +41099,10 @@ components:
           type: array
         clientMessageId:
           type: string
+        excerpts:
+          items:
+            $ref: '#/components/schemas/ConversationExcerptReferenceRequest'
+          type: array
         recoverOnly:
           type: boolean
         senderName:
@@ -41092,6 +41161,7 @@ components:
           - simulator
           - emulator
           - session
+          - build
           type: string
       required:
       - kind
@@ -41112,7 +41182,8 @@ components:
           - "null"
           - string
         detail:
-          description: A device's OS version, or the id of a session's project.
+          description: A device's OS version, or the id of a session's or build's
+            project.
           type: string
         ended:
           description: The files of a session that ended.
@@ -41121,11 +41192,13 @@ components:
           type: string
         kind:
           description: session is the installed packages and app builds in a session's
-            folder.
+            folder. build is a debug app saved for a project's sessions, named by
+            its platform.
           enum:
           - simulator
           - emulator
           - session
+          - build
           type: string
         name:
           type: string
@@ -42100,6 +42173,7 @@ components:
           - claude
           - codex
           - agy
+          - opencode
           type: string
         windows:
           items:

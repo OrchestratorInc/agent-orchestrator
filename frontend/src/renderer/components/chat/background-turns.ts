@@ -1,4 +1,4 @@
-import { activityPlan, isSteer, isUserQueuePrompt, type ConversationActivity, type ConversationItem, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
+import { activityPlan, isSteer, isUserQueuePrompt, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
 import { automationOf } from "./AutomationMessage";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
@@ -117,20 +117,75 @@ export function isDaemonLead(lead: ConversationItem | undefined): boolean {
 	return isWorkerLead(lead) || (lead.origin === "automation" && !lead.authoredByUser && !lead.continuation && automationOf(lead) === null);
 }
 
+const SUBAGENT_NOTE = "The user doesn't see this message or your subagents.";
+
+/** AO's message bringing an orchestrator its subagents' results (`orchestratorv2.SubagentNote`). */
+const isSubagentResults = (item: ConversationItem | undefined) =>
+	item?.kind === "message" && item.role === "user" && item.origin === "automation" && item.text.includes(SUBAGENT_NOTE);
+
+const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_tool", "ao_action", "approval", "user_input"]);
+
 /**
  * The turns AO opened, read from a chat's items before any view drops their
  * opening message: a bot chat hides AO's prompts, which would otherwise make a
- * wake turn read as the user's.
+ * wake turn read as the user's. A completed turn that brought subagents' results
+ * and ended with a reply after its last step, as the daemon reads a wake's, is
+ * not one: no wake owns it, so nothing tells that reply, and the turn shows as
+ * the user's own do.
  */
-export function daemonTurnIds(items: readonly ConversationItem[]): ReadonlySet<string> {
+export function daemonTurnIds({ items, turns }: Pick<ConversationSnapshot, "items" | "turns">): ReadonlySet<string> {
 	const seen = new Set<string>();
 	const daemon = new Set<string>();
+	const results = new Set<string>();
+	const lastStep = new Map<string, number>();
+	const lastReply = new Map<string, number>();
 	for (const item of items) {
-		if (!item.turnId || seen.has(item.turnId)) continue;
+		if (!item.turnId) continue;
+		if (item.kind === "activity" && WORK_STEPS.has(item.activityKind)) lastStep.set(item.turnId, Math.max(item.sequence, lastStep.get(item.turnId) ?? -1));
+		if (item.kind === "message" && item.role === "assistant" && item.text.trim() && !isDigestReply(item)) lastReply.set(item.turnId, Math.max(item.sequence, lastReply.get(item.turnId) ?? -1));
+		if (seen.has(item.turnId)) continue;
 		seen.add(item.turnId);
 		if (isDaemonLead(item)) daemon.add(item.turnId);
+		if (isSubagentResults(item)) results.add(item.turnId);
+	}
+	if (results.size === 0) return daemon;
+	const completed = new Set(turns.filter((turn) => turn.state === "completed").map((turn) => turn.id));
+	for (const turnId of results) {
+		if (completed.has(turnId) && (lastReply.get(turnId) ?? -1) > (lastStep.get(turnId) ?? -1)) daemon.delete(turnId);
 	}
 	return daemon;
+}
+
+/** A message the user sent into a running turn, not another session's or a service's steer. */
+export const isHumanSteer = (item: ConversationItem): item is ConversationActivity =>
+	item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId && (item.detail?.origin ?? "human") === "human";
+
+const isSpoken = (item: ConversationItem) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "";
+
+/** A question card the user answered, rather than skipped or let lapse. */
+const isAnsweredQuestion = (item: ConversationItem) =>
+	item.kind === "activity" && item.activityKind === "user_input" && item.inputResponse?.action === "accept";
+
+/**
+ * Orchestrator V2: whether the user is waiting for a running turn, so its chat says it is working. They wait for all of
+ * a turn they started, and for one AO opened from their answer to its question on. A message that joined one is answered
+ * by the first reply that ends after it: the rest is background work again.
+ */
+export function userAwaits(items: readonly ConversationItem[], openedByDaemon: boolean): boolean {
+	if (!openedByDaemon || items.some(isAnsweredQuestion)) return true;
+	const joined = items.findLast(isHumanSteer);
+	return Boolean(joined) && !items.some((item) => item.sequence > joined!.sequence &&
+		((isSpoken(item) && !(item as ConversationMessage).streaming && !isDigestReply(item)) || isOrchestratorMessage(item)));
+}
+
+/** A wake the user's message joined speaks to the user only from there; what it said before stays hidden, unless nothing followed. */
+function fromUserSteer(said: readonly ConversationItem[], items: readonly ConversationItem[], outcome: Outcome | undefined): readonly ConversationItem[] {
+	const steer = said.find(isHumanSteer);
+	if (!steer) return said;
+	const from = steer.sequence;
+	const answered = items.some((item) => item.sequence > from && (isSpoken(item) || isOrchestratorMessage(item)));
+	const kept = outcome && !answered ? said.findLast(isSpoken) : undefined;
+	return said.filter((item) => item === kept || item.sequence > from || !isSpoken(item));
 }
 
 /**
@@ -139,6 +194,7 @@ export function daemonTurnIds(items: readonly ConversationItem[]): ReadonlySet<s
  * orchestrator's own reply text in a wake never shows: what reaches the user
  * passes through its outcome. An approval, a question or a turn that failed on
  * the user's account still shows whole, less what its tell repeats of its reply.
+ * One the user's message joined shows what it says from that message on.
  * A reply marked for the digest never shows, whoever opened its turn.
  */
 export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>): readonly ConversationItem[] {
@@ -146,8 +202,9 @@ export function shownWakeItems(items: readonly ConversationItem[], outcome: Outc
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return said;
 	if (!said.some(isYours) && !(outcome && accountFailure(outcome))) return items.filter(isOrchestratorMessage);
-	const replies = said.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
-	const shown = said.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
+	const answer = fromUserSteer(said, items, outcome);
+	const replies = answer.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
+	const shown = answer.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
 	return shown.length === items.length && shown.every((item, index) => item === items[index]) ? items : shown;
 }
 

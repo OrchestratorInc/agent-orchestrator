@@ -2502,40 +2502,37 @@ textarea,
 	}
 }
 
-/* The same sweep for sidebar rows, where several run at once while a chat is typed in.
-   A masked copy of the title moves with transforms (the inner span cancels the move), so
-   the sweep runs on the compositor instead of repainting each title every frame. The band
-   is 0.75 title widths and its center travels from 1.4 to -0.4 widths, like the gradient. */
-.sidebar-working-shimmer {
+/* Stepped neutral sweep for sidebar rows whose title is still being generated.
+   A masked copy of the fallback title moves with transforms (the inner span cancels
+   the move), so the sweep runs on the compositor instead of repainting every frame. */
+.sidebar-title-shimmer {
 	position: absolute;
 	inset-block: 0;
 	left: -77.5%;
 	width: 180%;
 	pointer-events: none;
 	user-select: none;
-	mask-image: linear-gradient(100deg, transparent 0, black 20.8%, transparent 41.7%);
+	mask-image: linear-gradient(100deg, transparent 0, black 24%, transparent 48%);
 	mask-repeat: no-repeat;
-	animation: sidebar-working-shimmer 2.4s steps(9) infinite;
+	animation: sidebar-title-shimmer 2.2s steps(9) infinite;
 }
 
-.sidebar-working-shimmer > span {
+.sidebar-title-shimmer > span {
 	display: block;
-	animation: sidebar-working-shimmer-counter 2.4s steps(9) infinite;
+	animation: sidebar-title-shimmer-counter 2.2s steps(9) infinite;
 }
 
-.sidebar-working-shimmer > span > span {
+.sidebar-title-shimmer > span > span {
 	display: block;
 	width: calc(100% / 1.8);
 	margin-left: calc(100% * 0.775 / 1.8);
 	overflow: hidden;
 	white-space: nowrap;
-	/* Tinted toward the working blue at low strength, like the row's spinner, so a
-	   working title reads apart from an idle one without a row fill. */
-	color: color-mix(in oklab, var(--color-status-working) 40%, var(--color-foreground));
+	color: var(--color-foreground);
 }
 
-.sidebar-working-shimmer--validating > span > span {
-	color: color-mix(in oklab, var(--color-status-validating) 40%, var(--color-foreground));
+.sidebar-title-reveal {
+	animation: sidebar-title-reveal var(--duration-moderate) var(--ease-out);
 }
 
 .session-spinner {
@@ -2582,33 +2579,42 @@ textarea,
 	}
 }
 
-@keyframes sidebar-working-shimmer {
-	0% { transform: translateX(100%); }
-	12.5% { transform: translateX(95.6%); }
-	25% { transform: translateX(84.4%); }
-	37.5% { transform: translateX(68%); }
+@keyframes sidebar-title-shimmer {
+	0% { transform: translateX(0); }
+	12.5% { transform: translateX(4.4%); }
+	25% { transform: translateX(15.6%); }
+	37.5% { transform: translateX(32%); }
 	50% { transform: translateX(50%); }
-	62.5% { transform: translateX(32%); }
-	75% { transform: translateX(15.6%); }
-	87.5% { transform: translateX(4.4%); }
-	100% { transform: translateX(0); }
+	62.5% { transform: translateX(68%); }
+	75% { transform: translateX(84.4%); }
+	87.5% { transform: translateX(95.6%); }
+	100% { transform: translateX(100%); }
 }
 
-@keyframes sidebar-working-shimmer-counter {
-	0% { transform: translateX(-100%); }
-	12.5% { transform: translateX(-95.6%); }
-	25% { transform: translateX(-84.4%); }
-	37.5% { transform: translateX(-68%); }
+@keyframes sidebar-title-shimmer-counter {
+	0% { transform: translateX(0); }
+	12.5% { transform: translateX(-4.4%); }
+	25% { transform: translateX(-15.6%); }
+	37.5% { transform: translateX(-32%); }
 	50% { transform: translateX(-50%); }
-	62.5% { transform: translateX(-32%); }
-	75% { transform: translateX(-15.6%); }
-	87.5% { transform: translateX(-4.4%); }
-	100% { transform: translateX(0); }
+	62.5% { transform: translateX(-68%); }
+	75% { transform: translateX(-84.4%); }
+	87.5% { transform: translateX(-95.6%); }
+	100% { transform: translateX(-100%); }
+}
+
+@keyframes sidebar-title-reveal {
+	from { opacity: 0; }
+	to { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.sidebar-working-shimmer {
+	.sidebar-title-shimmer {
 		display: none;
+	}
+
+	.sidebar-title-reveal {
+		animation: none;
 	}
 }
 
@@ -3082,6 +3088,12 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 @keyframes link-favicon-shimmer {
 	from { mask-position: 100% 0; }
 	to { mask-position: 0% 0; }
+}
+
+/* A word joiner after a link's site icon: a line never breaks between the icon
+   and the link's first letter. Generated, so it is never copied or found. */
+[data-link-favicon]::after {
+	content: "\2060";
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3665,12 +3677,11 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	}
 }
 
-/* Keep keyboard focus visible without adding a ring to the sidebar chrome.
+/* Sidebar rows wash on keyboard focus, under the ring.
    Opt out elements that own their own fill (icon actions, brand, folder toggle,
    NavRowHighlight hosts) so each new control does not need another !important. */
 .sidebar-focusless :focus-visible:not(.sidebar-icon-action):not(.group\/button):not([data-sidebar-brand]):not([data-project-folder]) {
 	background-color: var(--color-interactive-hover) !important;
-	outline: none !important;
 	box-shadow: none !important;
 }
 
@@ -3691,8 +3702,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	background-color: transparent !important;
 }
 
-/* Brand → home is opted out of the wash above; still needs a keyboard cue.
-   Beats the global `:focus-visible { outline: none !important }` via specificity. */
+/* Brand → home is opted out of the wash above; still needs a keyboard cue. */
 .sidebar-focusless [data-sidebar-brand]:focus-visible {
 	outline: 2px solid color-mix(in oklab, var(--color-ring) 55%, transparent) !important;
 	outline-offset: 2px !important;
@@ -3881,18 +3891,36 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	pointer-events: none;
 }
 
-/* No blue focus rings anywhere — hover/active carry interaction feedback.
-   !important beats Tailwind focus / focus-visible ring and outline utilities. */
+/* Focus shows nothing unless a key press moved it there (lib/focus-visible-within.ts). The ring is not !important, so a control that draws its own can opt out. */
 :focus,
 :focus-visible {
-	outline: none !important;
-	outline-offset: 0 !important;
 	--tw-ring-shadow: 0 0 #0000 !important;
 	--tw-ring-offset-shadow: 0 0 #0000 !important;
 	--tw-ring-color: transparent !important;
 }
+:focus:not([data-keyboard-focus]) {
+	outline: none !important;
+	outline-offset: 0 !important;
+}
 :focus-visible {
 	box-shadow: none !important;
+}
+:where([data-keyboard-focus]):focus-visible {
+	outline: 2px solid var(--color-ring);
+	outline-offset: -2px;
+}
+/* A filled control wears the ring outside its fill, as button.css and switch.css ask. */
+:where([data-keyboard-focus]):focus-visible:where(.button-raised, [role="switch"], [role="checkbox"]) {
+	outline-offset: 2px;
+}
+/* Text entry keeps its caret and field edge. A non-widget that only a script can focus shows nothing. */
+:where([data-keyboard-focus]):focus-visible:where(
+	input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="reset"], [type="file"], [type="color"], [type="image"]),
+	textarea,
+	[contenteditable]:not([contenteditable="false"]),
+	[tabindex="-1"]:not(a, button, summary, select, input, [role="button"], [role="link"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="option"], [role^="menuitem"], [role="treeitem"], [role="row"], [role="gridcell"], [role="slider"], [role="separator"])
+) {
+	outline: none;
 }
 .pr-tab-scroll:focus-visible {
 	outline: 2px solid var(--color-ring) !important;
@@ -3938,15 +3966,6 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	background: var(--color-bg-primary);
 }
 
-/* Chat: no accent focus rings. Hover/active already cue interactivity; the blue
- * outline on activity rows and shared Button chrome reads as noise in the timeline. */
-.cursor-chat-surface :focus {
-	outline: none;
-}
-.cursor-chat-surface :focus-visible {
-	outline: none !important;
-	box-shadow: none !important;
-}
 .cursor-chat-surface .group\/button:focus-visible {
 	/* Undo focus-visible:border-ring from the shared Button primitive. */
 	border-color: transparent !important;
@@ -5157,7 +5176,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	& del,
 	& li::marker,
 	& [data-pr-chip] > span.text-muted-foreground,
-	& .bg-chat-file > code {
+	& .bg-chat-file > code,
+	& .chat-human-fold + button {
 		color: inherit;
 	}
 
@@ -5259,10 +5279,10 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	}
 }
 
-/* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
-   will sit, from the corner nearest its sender: the bot's top left, the
-   user's top right. It does not rise: the view jumps to the end as it lands,
-   so the scale alone says it arrived. */
+/* A reply bubble arriving in a bubbles chat fades in and scales from 0.96
+   where it will sit, from its top left. It does not rise: the view jumps to
+   the end as it lands, so the scale alone says it arrived. The user's own
+   message appears at once. */
 @keyframes chat-bubble-in {
 	from {
 		opacity: 0;
@@ -5275,11 +5295,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
 }
 
-[data-bubble-turn] .chat-human-message-enter {
-	transform-origin: 100% 0;
-	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
-}
-
 /* What the bot is doing sits beside its face, not in a bubble: a reply bubble's
    type and vertical padding with none at the sides, so the line is as tall as a
    line of reply (the padding rule above) and the words start by the face. */
@@ -5289,12 +5304,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 @media (prefers-reduced-motion: reduce) {
 	.chat-reply-enter {
-		animation: none;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	[data-bubble-turn] .chat-human-message-enter {
 		animation: none;
 	}
 }
@@ -5331,21 +5340,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	}
 	to {
 		opacity: 0;
-	}
-}
-
-.chat-human-message-enter {
-	animation: chat-human-message-in var(--duration-moderate) var(--ease-out) both;
-}
-
-@keyframes chat-human-message-in {
-	from {
-		opacity: 0;
-		transform: translateY(16px);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0);
 	}
 }
 
@@ -5482,7 +5476,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
    one keeps its dashed outline. */
 /* A message sent while the agent worked is drawn by its own bubble, the last selector. */
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]),
-:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]),
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised {
 	background: var(--color-chat-user-bubble);
 	border-color: transparent;
@@ -5492,7 +5485,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 /* Skills, files, mentions and pull requests inside that bubble take its text colour, on a
    faint tint of it: the chips' page colours do not read on the bubble's fill. */
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip], [data-pr-chip]),
-:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip], [data-pr-chip]),
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised :is([data-message-token], [data-mention-chip], [data-pr-chip]) {
 	background: color-mix(in oklch, currentColor 10%, transparent);
 	color: inherit;
@@ -5501,7 +5493,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 /* A pull request's state colour is made for the page: on the bubble it leans
    toward the bubble's text, so open, merged and closed still read. */
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) [data-pr-chip] > svg,
-:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]) [data-pr-chip] > svg,
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised [data-pr-chip] > svg {
 	stroke: color-mix(in oklch, currentColor 60%, var(--color-chat-user-bubble-foreground));
 }
@@ -5569,10 +5560,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-radius: var(--radius-full);
 	background: color-mix(in srgb, var(--color-text-muted) 40%, transparent);
 	opacity: 0.28;
-	transition:
-		width var(--duration-moderate) var(--ease-out),
-		background-color var(--duration-fast) var(--ease-out),
-		opacity var(--duration-fast) var(--ease-out);
 }
 
 .chat-scroll-marker-hit {
@@ -5627,14 +5614,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.chat-scroll-marker {
-		transition: none;
-	}
-
-	.chat-human-message-enter {
-		animation: none;
-	}
-
 	.chat-human-fold[data-animating] {
 		transition: none;
 	}
@@ -10172,7 +10151,7 @@ html[data-new-desktop-ui] .settings-menu-surface [role="radiogroup"].rounded-md 
 /* One overlay family. Selects, option menus, popovers and hover cards take
  * the action menu's edge, and select rows its rows: 28px, full-strength
  * labels and the same 12% highlight. Cmd+K's edge and highlight follow. */
-html[data-new-desktop-ui] :is([data-slot="select-content"], .settings-menu-surface, [data-slot="popover-content"], [data-slot="hover-card-content"]),
+html[data-new-desktop-ui] :is([data-slot="select-content"], .settings-menu-surface, [data-slot="popover-content"], [data-slot="popover-arrow"], [data-slot="hover-card-content"]),
 html[data-new-desktop-ui] [role="dialog"]:has(> [data-slot="command"]) {
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
@@ -10651,11 +10630,6 @@ html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="wide"
 	width: min(700px, calc(100vw - 24px));
 }
 
-/* A confirm with a picture of the page beside its words (the Orchestrator V2 pop-up). */
-html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="split"] {
-	width: min(940px, calc(100vw - 24px));
-}
-
 html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-header"] {
 	gap: 4px;
 	padding: 18px 20px 0;
@@ -10871,14 +10845,14 @@ html[data-window-hidden="true"] *::after {
 
 [data-working-offscreen] .session-spinner,
 html[data-window-inactive="true"] .session-spinner,
-[data-working-offscreen] :is(.sidebar-working-shimmer, .sidebar-working-shimmer > span),
+[data-working-offscreen] :is(.sidebar-title-shimmer, .sidebar-title-shimmer > span),
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
 	.chat-working-shimmer,
 	.chat-working-sweep,
 	.chat-working-sweep > span,
-	.sidebar-working-shimmer,
-	.sidebar-working-shimmer > span,
+	.sidebar-title-shimmer,
+	.sidebar-title-shimmer > span,
 	.chat-lattice-dot[data-trail-step],
 	.link-favicon-shimmer,
 	.ao-startup-logo,
