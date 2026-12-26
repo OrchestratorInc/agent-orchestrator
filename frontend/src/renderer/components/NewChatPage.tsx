@@ -54,7 +54,7 @@ import { CloudMark } from "./CloudMark";
 import { HomeRecents, useOpenOrchestratorShortcut } from "./HomeRecents";
 import { ProjectIcon } from "./ProjectIcon";
 import { SessionTabsTopbar } from "./PageTopbar";
-import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
+import { useTaskLaunch, type DroppedPicks, type LaunchReplay } from "./TaskComposer";
 import { agentAccountChoiceOption, agentAccountUsable, oneRowPerLogin, useAgentAccounts } from "../hooks/useAgentAccounts";
 import { switchEffort, type AccountChoice } from "./chat/AgentSwitchPicker";
 import { accountLetters } from "../lib/account-identity";
@@ -504,12 +504,32 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				throw Object.assign(new Error(t("newTask.unableToStart")), { code: "TASK_RETARGETED" });
 			}
 			const launch = taskRef.current;
-			const settings = saved?.settings ?? barRef.current;
+			let settings = saved?.settings ?? barRef.current;
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
+			// Saved before the launch starts, so a fallback it makes always replaces this record.
+			writePendingLaunch(hostKey, { clientMessageId, clientRequestId: saved?.clientRequestId, dropped: saved?.dropped, projectId: target.projectId, replay, settings });
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
-			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
-			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
+			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, {
+				clientRequestId: saved?.clientRequestId ?? clientMessageId,
+				replay,
+				uncertainRetry: live.retry || undefined,
+				droppedPicks: saved?.dropped,
+				onFallback: (fallback) => {
+					const shown = withoutDroppedPicks(settings, fallback.dropped, launch.chatModels);
+					if (live.detached) {
+						settings = shown;
+						return;
+					}
+					const unsaved = () => Object.assign(new Error(t("newTask.unableToStart")), { name: "TaskCreateError", code: "PENDING_LAUNCH_UNSAVED" });
+					// Unsaved, a lost answer would retry the refused request instead of this one.
+					if (readPendingLaunches()[hostKey]?.clientMessageId !== clientMessageId) throw unsaved();
+					if (!writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, ...fallback, settings: shown })) throw unsaved();
+					settings = shown;
+					setLaunched(shown);
+				},
+				attachments,
+			});
 			live.inFlight = true;
 			if (live.resetRequested) detach(live);
 			const sessionId = await launching;
@@ -913,7 +933,7 @@ function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: stri
 	);
 }
 
-type PendingLaunch = { clientMessageId: string; projectId: string; replay: LaunchReplay; settings: LaunchSettings };
+type PendingLaunch = { clientMessageId: string; clientRequestId?: string; dropped?: DroppedPicks; projectId: string; replay: LaunchReplay; settings: LaunchSettings };
 const PENDING_LAUNCH_KEY = "ao.newTask.pendingLaunch.v1";
 
 function readPendingLaunches(): Record<string, PendingLaunch> {
@@ -939,12 +959,28 @@ function readPendingLaunch(hostKey: string, scope: { sessionId: string; incarnat
 	return clientMessageId === undefined || saved.clientMessageId === clientMessageId ? saved : undefined;
 }
 
-function writePendingLaunch(hostKey: string, launch: PendingLaunch): void {
+function writePendingLaunch(hostKey: string, launch: PendingLaunch): boolean {
 	try {
 		window.localStorage.setItem(PENDING_LAUNCH_KEY, JSON.stringify({ ...readPendingLaunches(), [hostKey]: launch }));
+		return true;
 	} catch {
 		// Without it a retry after a reload rebuilds the request from the current picks.
+		return false;
 	}
+}
+
+/** The bar a send shows once a fallback left out its saved model or effort; the default it gets is not guessed. */
+function withoutDroppedPicks(launch: LaunchSettings, dropped: DroppedPicks, models: ChatModel[]): LaunchSettings {
+	const settings = {
+		...launch.settings,
+		...(dropped.model !== undefined ? { model: undefined } : {}),
+		...(dropped.effort !== undefined ? { reasoningEffort: undefined } : {}),
+	};
+	if (!launch.configOptions) return { ...launch, settings };
+	if (dropped.model !== undefined) return { ...launch, settings, configOptions: undefined, models };
+	if (dropped.effort === undefined) return { ...launch, settings };
+	const effortIds = new Set(partitionConfigOptions(launch.configOptions).effort.map((option) => option.id));
+	return { ...launch, settings, configOptions: launch.configOptions.map((option) => effortIds.has(option.id) ? { ...option, currentValue: "default" } : option) };
 }
 
 /** Drops this host's saved send; with an id, only when it is still that send. */

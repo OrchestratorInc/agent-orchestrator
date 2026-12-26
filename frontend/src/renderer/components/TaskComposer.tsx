@@ -91,7 +91,7 @@ import { openCloudUpgrade } from "../lib/cloud-upgrade";
 import type { CloudCpBillingSummary } from "../lib/cloud-cp/types";
 import { pickStandaloneAgent, settingsDefaultModel } from "../lib/settings-defaults";
 import { startFreeCloudTrialCheckout } from "./FreeCloud";
-import { type EffortAvailability } from "./settings/EffortPicker";
+import { type EffortAvailability, formatEffortLabel } from "./settings/EffortPicker";
 import { COMPOSER_MENU_WIDTH, TaskEffortPicker, TaskModelPicker } from "./TaskModelControls";
 import { useModelTuning } from "./settings/ModelTuningControls";
 import {
@@ -287,9 +287,18 @@ export type TaskLaunchOptions = {
 	clientRequestId?: string;
 	/** Send exactly this request instead of the current picks, e.g. a retry of a send whose response was lost. */
 	replay?: LaunchReplay;
+	/** A retry of a send whose response was lost; it repeats the request exactly, with no fallback. */
+	uncertainRetry?: boolean;
+	/** Receives the replay and request id of a saved-pick fallback before it is sent, so a retry repeats it. */
+	onFallback?: (fallback: { replay: LaunchReplay; clientRequestId: string; dropped: DroppedPicks }) => void;
+	/** The picks a saved fallback dropped, when this send repeats that fallback. */
+	droppedPicks?: DroppedPicks;
 	/** Files to upload with the task, in place of the ones this hook holds. */
 	attachments?: FileAttachmentPayload[];
 };
+
+/** The saved model and effort a fallback left out of the request. */
+export type DroppedPicks = { model?: string; effort?: string };
 
 /** The agent, model and permission parts of a create request, saved so a retry can repeat them exactly. */
 export type LaunchReplay = {
@@ -1629,7 +1638,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		mode === "tui" && effortNeedsChatLaunch ? undefined : requestedEffort;
 
 	// Rejects with the create error after recording it (and any fallback) here.
-	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
+	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, uncertainRetry, onFallback, droppedPicks, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
 		if (!projectId || !canSubmit || isSubmitting) {
 			throw new Error(remoteLoadError ?? (cloudAgentSignedOut ? t("newTask.cloudAgentSignedOut", { agent: selectedAgentLabel }) : t("newTask.unableToStart")));
 		}
@@ -1703,28 +1712,64 @@ export function useTaskLaunch({ projectId, hostId }: {
 				requestRef.current = { payload, id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
 			}
 			const createRequest = { ...request, clientRequestId: clientRequestId ?? requestRef.current.id };
-			let sessionId: string;
-			try {
-				sessionId = await createTask(createRequest);
-			} catch (err) {
-				// A model list that went stale cannot vouch for the effort. Refresh it and
-				// retry once; the same request id cannot create a second session.
-				if (!(err instanceof TaskCreateError) || err.code !== "MODEL_CAPABILITIES_UNAVAILABLE") throw err;
-				await refreshSelectedModels().catch(() => undefined);
+			const createChecked = async (input: typeof createRequest): Promise<string> => {
 				try {
-					sessionId = await createTask(createRequest);
-				} catch (retryErr) {
-					if (!(retryErr instanceof TaskCreateError) || retryErr.code !== "MODEL_CAPABILITIES_UNAVAILABLE") throw retryErr;
-					throw new TaskCreateError(
-						t("newTask.modelCheckUnavailable", {
-							agent: selectedAgentLabel,
-							defaultValue: "Couldn't confirm {{agent}}'s models right now. Try again in a moment.",
-						}),
-						retryErr.code,
-						undefined,
-						retryErr.status,
-					);
+					return await createTask(input);
+				} catch (err) {
+					// A model list that went stale cannot vouch for the effort. Refresh it and
+					// retry once; the same request id cannot create a second session.
+					if (!(err instanceof TaskCreateError) || err.code !== "MODEL_CAPABILITIES_UNAVAILABLE") throw err;
+					await refreshSelectedModels().catch(() => undefined);
+					try {
+						return await createTask(input);
+					} catch (retryErr) {
+						if (!(retryErr instanceof TaskCreateError) || retryErr.code !== "MODEL_CAPABILITIES_UNAVAILABLE") throw retryErr;
+						throw new TaskCreateError(
+							t("newTask.modelCheckUnavailable", {
+								agent: selectedAgentLabel,
+								defaultValue: "Couldn't confirm {{agent}}'s models right now. Try again in a moment.",
+							}),
+							retryErr.code,
+							undefined,
+							retryErr.status,
+						);
+					}
 				}
+			};
+			let sessionId: string;
+			let droppedModel = droppedPicks?.model;
+			let droppedEffort = droppedPicks?.effort;
+			try {
+				sessionId = await createChecked(createRequest);
+			} catch (err) {
+				// A saved pick the installed agent no longer offers starts on the
+				// agent's default instead of failing; a pick made now still fails.
+				const code = err instanceof TaskCreateError ? err.code : undefined;
+				const savedModelRefused = !uncertainRetry && !modelTouched && (code === "UNSUPPORTED_MODEL" || code === "MODEL_UNAVAILABLE") && createRequest.model !== undefined;
+				const savedEffortRefused = !uncertainRetry && !effortTouched && code === "UNSUPPORTED_EFFORT" && createRequest.effort !== undefined;
+				if (!savedModelRefused && !savedEffortRefused) throw err;
+				droppedModel = savedModelRefused ? createRequest.model : undefined;
+				droppedEffort = savedEffortRefused || (savedModelRefused && !effortTouched) ? createRequest.effort : undefined;
+				const drops = {
+					...(droppedModel !== undefined ? { model: undefined } : {}),
+					...(droppedEffort !== undefined ? { effort: undefined } : {}),
+				};
+				const fallbackRequestId = `${createRequest.clientRequestId}-agent-default`.slice(-128);
+				if (replay) onFallback?.({ replay: { ...replay, ...drops }, clientRequestId: fallbackRequestId, dropped: { model: droppedModel, effort: droppedEffort } });
+				sessionId = await createChecked({ ...createRequest, ...drops, clientRequestId: fallbackRequestId });
+			}
+			if (droppedModel !== undefined || droppedEffort !== undefined) {
+				const ranAgent = replay?.agent ?? selectedAgent;
+				const agent = availableAgents?.find((item) => item.id === ranAgent)?.label || ranAgent || "";
+				useUiStore.getState().showGlobalToast(
+					droppedModel !== undefined
+						? t("newTask.savedModelFellBack.title", { defaultValue: "Started on the default model" })
+						: t("newTask.savedEffortFellBack.title", { defaultValue: "Started on the default effort" }),
+					droppedModel !== undefined
+						? t("newTask.savedModelFellBack.body", { defaultValue: "The saved model {{model}} isn't available in the installed {{agent}}, so the project's or the agent's default is used.", model: droppedModel, agent })
+						: t("newTask.savedEffortFellBack.body", { defaultValue: "The saved {{effort}} effort isn't available for this model in the installed {{agent}}, so the project's or the agent's default is used.", effort: formatEffortLabel(droppedEffort ?? "", t), agent }),
+					{ tone: "info" },
+				);
 			}
 			const preparationAfterSubmit = taskPreparationRef.current;
 			taskPreparationRef.current = "";
@@ -1735,7 +1780,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 				cancelTaskPreparation(preparationAfterSubmit, hostId);
 			}
 			if (selectedAgent) {
-				const preference = rememberedPreference("launch");
+				const { effort: rememberedEffort, effortChosen, ...picked } = rememberedPreference("launch");
+				// A recovered send may have started another agent than the one now picked.
+				const dropsApply = !replay?.agent || replay.agent === selectedAgent;
+				const preference: TaskComposerAgentPreference = {
+					...picked,
+					...(dropsApply && droppedModel !== undefined ? { model: "", mode: "" } : {}),
+					...((!dropsApply || droppedEffort === undefined) && rememberedEffort !== undefined
+						? { effort: rememberedEffort, ...(effortChosen ? { effortChosen } : {}) }
+						: {}),
+				};
 				setAgentDrafts((current) => {
 					const prev = current[selectedAgent];
 					if (
