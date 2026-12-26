@@ -21,6 +21,7 @@ import { useAgentAuthPlans, useStartAgentAuth } from "../../hooks/useAgentAuth";
 import { useDocumentFlag } from "../../hooks/useElementFlag";
 import {
 	type AgentReadiness,
+	type AgentReadinessPurpose,
 	agentReadinessQueryKey,
 	cacheAgentReadiness,
 	ensureAgentReadiness,
@@ -423,7 +424,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	const cloud = useCloudSession();
 	const toolsGate = useSystemRequirementsGate();
 	const ghAuth = useGitHubAuthRequirement();
-	const agentReadiness = useAgentReadinessQuery();
+	const agentReadiness = useAgentReadinessQuery(true, undefined, { followFirstChecks: true });
 	const attentive = useWindowAttention();
 	useEnsureAgentReadiness({
 		agentIds: ["opencode-v2"],
@@ -1183,9 +1184,9 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 	const [authError, setAuthError] = useState<string | null>(null);
 	const [checking, setChecking] = useState(false);
 
-	const refresh = useCallback(async (agentIds: string[] = []) => {
+	const refresh = useCallback(async (agentIds: string[] = [], purpose: AgentReadinessPurpose = "display") => {
 		try {
-			cacheAgentReadiness(queryClient, await ensureAgentReadiness(agentIds, "display"));
+			cacheAgentReadiness(queryClient, await ensureAgentReadiness(agentIds, purpose));
 		} catch {
 			await readiness.refetch();
 		}
@@ -1375,8 +1376,11 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 				.filter(({ agent, state }) => !awaitingSignIn.length || state === "signin" ||
 					(agent.id === "opencode-v2" && agent.installation.state === "installed"))
 				.map(({ agent }) => agent.id);
+			const stillChecking = rows.filter((row) => row.state === "checking").map((row) => row.agent.id);
 			await Promise.all([
 				verifyAgentSignIn(queryClient, awaitingSignIn, () => refresh(refreshIds)),
+				// Display checks wait out the daemon's retry delay; launch checks run now.
+				stillChecking.length ? refresh(stillChecking, "launch") : undefined,
 				queryClient.invalidateQueries({ queryKey: systemRequirementsQueryKey }),
 				ghAuth.refetch(),
 			]);
