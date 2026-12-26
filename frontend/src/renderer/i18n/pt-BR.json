@@ -4978,6 +4978,7 @@
 	"chat.draft.steerUncertain": "O Orchestrator não consegue determinar se o agente já recebeu este conteúdo. Tente novamente com o mesmo ID de entrega ou abandone a recuperação para editá-lo. Enviar novamente após abandonar pode duplicá-lo.",
 	"chat.draft.steerTurnEnded": "O turno terminou antes de esta orientação chegar, então ela não foi entregue. Ela voltou para a caixa: envie como uma nova mensagem.",
 	"chat.input.turnEnded": "O agente parou de esperar esta resposta porque o turno dele terminou.",
+	"chat.input.queued": "Na fila",
 	"chat.draft.sendUncertain": "A entrega da mensagem não foi confirmada. Tente novamente com o mesmo ID de entrega; o rascunho ficará bloqueado até a confirmação.",
 	"chat.unsent.label": "Não enviada",
 	"chat.unsent.sending": "Enviando…",

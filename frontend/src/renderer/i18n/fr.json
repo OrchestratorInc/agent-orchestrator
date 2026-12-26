@@ -4978,6 +4978,7 @@
 	"chat.draft.steerUncertain": "Orchestrator ne peut pas déterminer si ce contenu a déjà été transmis à l’agent. Réessayez avec le même identifiant de livraison, ou abandonnez la récupération pour le modifier. Un nouvel envoi après abandon peut créer un doublon.",
 	"chat.draft.steerTurnEnded": "Le tour s’est terminé avant l’arrivée de cette consigne, elle n’a donc pas été transmise. Elle est de retour dans la zone de saisie : envoyez-la comme nouveau message.",
 	"chat.input.turnEnded": "L’agent n’attend plus cette réponse, car son tour est terminé.",
+	"chat.input.queued": "En attente",
 	"chat.draft.sendUncertain": "La livraison du message n’a pas été confirmée. Réessayez avec le même identifiant de livraison ; le brouillon reste verrouillé jusqu’à confirmation.",
 	"chat.unsent.label": "Non envoyé",
 	"chat.unsent.sending": "Envoi…",

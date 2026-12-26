@@ -3685,6 +3685,23 @@ func (c *Controller) recordInputResponse(ctx context.Context, requestID string, 
 	return nil
 }
 
+// steerQueuedAnswer takes an answer that queued behind the running turn into that
+// turn, which is the one that asked. One the turn cannot take stays queued.
+func (c *Controller) steerQueuedAnswer(ctx context.Context, turn domain.ConversationTurn) domain.ConversationTurn {
+	if turn.ID == "" || turn.State != domain.TurnStateQueued || !c.busy() {
+		return turn
+	}
+	if _, err := c.PromoteQueuedTurn(ctx, turn.ID); err != nil && !errors.Is(err, ErrPromotionUncertain) {
+		c.log.Debug("chat: the answer stays queued", "session", c.sessionID, "turn", turn.ID, "error", err)
+		return turn
+	}
+	current, err := c.store.TurnByID(context.WithoutCancel(ctx), turn.ID)
+	if err != nil {
+		return turn
+	}
+	return current
+}
+
 func (c *Controller) finishInputSend(
 	ctx context.Context, requestID string, response ports.ChatInputResponse,
 	msg *ports.ChatInputAnswerMessage, turn domain.ConversationTurn, err error,
