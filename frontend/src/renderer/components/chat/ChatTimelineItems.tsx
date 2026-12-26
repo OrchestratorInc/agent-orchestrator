@@ -1704,8 +1704,8 @@ function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?:
 	);
 }
 
-/** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
-export const HideLiveStartup = createContext(false);
+/** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. "all" hides the whole working row, while a loader covers the chat. */
+export const HideLiveStartup = createContext<boolean | "all">(false);
 
 /** Set while a loader covers a new orchestrator's chat: the chat calls it once it has something to read. */
 export const ReportChatSetUp = createContext<(() => void) | undefined>(undefined);
@@ -2766,7 +2766,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
-			<div className={cn("min-w-0", labelEnters && entranceKey && "chat-bot-row-enter")} hidden={hideStartup && Boolean(startupLabel)}>
+			<div className={cn("min-w-0", labelEnters && entranceKey && "chat-bot-row-enter")} hidden={hideStartup === "all" || (hideStartup && Boolean(startupLabel))}>
 				<BotWorkingBubble face={markOverride} label={said ?? (phrase !== "you" ? planStep?.trim() || undefined : undefined)} phrase={phrase} resting={typing || phrase === "you" || (phrase === "waiting" && !stepSettled)} />
 			</div>
 		);
@@ -2856,7 +2856,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 		</>
 	);
 	return (
-		<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel) && !failed}>
+		<div className="min-w-0" hidden={hideStartup === "all" || (hideStartup && Boolean(startupLabel) && !failed)}>
 			{/* The row is the same element whether or not it opens, so the loader's beat,
 			    the label's entrance and the status region are not remounted each time a
 			    step with details takes over from Thinking and hands back. When there is
