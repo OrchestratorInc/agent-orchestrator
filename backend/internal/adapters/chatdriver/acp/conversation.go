@@ -1568,6 +1568,22 @@ func (c *conversation) finishPrompt(
 			state = domain.TurnStateFailed
 			turnErr = errors.New(compactionFailure)
 		}
+		if state == domain.TurnStateFailed && turnErr == nil {
+			title := "The agent stopped before finishing the turn"
+			switch resp.StopReason {
+			case acpsdk.StopReasonMaxTokens:
+				title = "The agent reached its output token limit"
+			case acpsdk.StopReasonMaxTurnRequests:
+				title = "The agent reached its request limit for this turn"
+			case acpsdk.StopReasonRefusal:
+				title = "The agent refused to continue"
+			}
+			detail := ""
+			if resp.StopReason != "" {
+				detail = "Stop reason: " + string(resp.StopReason)
+			}
+			turnErr = ports.NewChatProviderFailure(title, detail, nil)
+		}
 		if resp.Usage != nil {
 			cached := 0
 			if resp.Usage.CachedReadTokens != nil {
