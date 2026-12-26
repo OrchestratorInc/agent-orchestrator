@@ -1,3 +1,5 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { MakerBase, type MakerOptions } from "@electron-forge/maker-base";
 import type { ForgePlatform } from "@electron-forge/shared-types";
@@ -146,34 +148,63 @@ export default class MakerNSIS extends MakerBase<MakerNSISConfig> {
 			}
 			win.forceCodeSigning = true;
 		}
-		return buildForge(
-			{ dir },
-			{
-				win: [`nsis:${targetArch}`],
-				config: {
-					appId: cfg.appId,
-					productName: cfg.productName ?? appName,
-					directories: { output },
-					// Forge owns publishing (the workflow uploads via `gh release`).
-					// `null` stops electron-builder from inferring a GitHub publish
-					// target from package.json `repository` and trying to upload,
-					// which fails in CI with no GH_TOKEN set.
-					publish: null,
-					...(Object.keys(win).length ? { win } : {}),
-					nsis: {
-						// A real installer, not Squirrel's silent per-user drop.
-						oneClick: false,
-						perMachine: false,
-						allowToChangeInstallationDirectory: true,
-						createDesktopShortcut: true,
-						createStartMenuShortcut: true,
-						artifactName: `Agent Orchestrator Setup \${version}${archSuffix}.\${ext}`,
-						...cfg.nsis,
+		const staging = await mkdtemp(path.join(tmpdir(), "ao-nsis-"));
+		try {
+			const include = await prepareUpdateInclude(staging);
+			return await buildForge(
+				{ dir },
+				{
+					win: [`nsis:${targetArch}`],
+					config: {
+						appId: cfg.appId,
+						productName: cfg.productName ?? appName,
+						directories: { output },
+						// Forge owns publishing (the workflow uploads via `gh release`).
+						// `null` stops electron-builder from inferring a GitHub publish
+						// target from package.json `repository` and trying to upload,
+						// which fails in CI with no GH_TOKEN set.
+						publish: null,
+						...(Object.keys(win).length ? { win } : {}),
+						nsis: {
+							// A real installer, not Squirrel's silent per-user drop.
+							oneClick: false,
+							perMachine: false,
+							allowToChangeInstallationDirectory: true,
+							createDesktopShortcut: true,
+							createStartMenuShortcut: true,
+							include,
+							artifactName: `Agent Orchestrator Setup \${version}${archSuffix}.\${ext}`,
+							...cfg.nsis,
+						},
 					},
 				},
-			},
-		);
+			);
+		} finally {
+			await rm(staging, { recursive: true, force: true });
+		}
 	}
 }
 
 export { MakerNSIS };
+
+async function prepareUpdateInclude(staging: string): Promise<string> {
+	const { nsisTemplatesDir } = await import("app-builder-lib/out/targets/nsis/nsisUtil.js");
+	const template = await readFile(path.join(nsisTemplatesDir, "include", "installUtil.nsh"), "utf8");
+	const check = "    CheckResult:\n      ${if} $R0 == 0";
+	const source = template.replaceAll("\r\n", "\n");
+	if (source.split(check).length !== 2) {
+		throw new Error("Review NSIS uninstall handling after app-builder-lib upgrade");
+	}
+	const patched = source.replace(check, check.replace("\n", "\n      !insertmacro AOCheckUninstall\n"));
+	// Only installUtil.nsh shadows the stock includes. Restore makensis's working directory immediately.
+	await writeFile(
+		path.join(staging, "installUtil.nsh"),
+		`!cd "${nsisTemplatesDir}"\n${patched}`,
+	);
+	const include = path.join(staging, "update.nsh");
+	await writeFile(
+		include,
+		`!define AO_INSTALL_UTIL_DIR "${staging}"\n!include "${path.resolve("makers/update.nsh")}"\n`,
+	);
+	return include;
+}
