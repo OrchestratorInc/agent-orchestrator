@@ -801,8 +801,9 @@ func TestTransferCarriesARenamedRepositoryUnderBothNames(t *testing.T) {
 
 type movedChat struct {
 	*recordingLauncher
-	midTurn bool
-	queue   []domain.SessionTransferMessage
+	midTurn   bool
+	queue     []domain.SessionTransferMessage
+	cancelErr error
 }
 
 func (c *movedChat) ChatMidTurn(context.Context, domain.SessionID) (bool, error) {
@@ -815,6 +816,9 @@ func (c *movedChat) HoldChatForMove(_ context.Context, _ domain.SessionID, stopT
 	}
 	if err := keep(c.queue); err != nil {
 		return err
+	}
+	if c.cancelErr != nil {
+		return c.cancelErr
 	}
 	c.queue = nil
 	return nil
@@ -834,6 +838,15 @@ func TestPrepareTransferKeepsAChatsQuestionAndQueue(t *testing.T) {
 		t.Fatalf("an open question: %v, stopped %v, moves %v", err, chat.stopped, store.moves)
 	}
 
+	chat.cancelErr = errors.New("database is locked")
+	if _, err := m.PrepareTransfer(ctx, rec.ID, "trlocked00", toB, true); !errors.Is(err, chat.cancelErr) {
+		t.Fatalf("failed cancel: %v", err)
+	}
+	if queue, err := m.readMovedQueue(rec.ID); err != nil || len(queue.Messages) != 0 {
+		t.Fatalf("saved %+v, %v; the chat still holds these messages", queue, err)
+	}
+	chat.cancelErr = nil
+
 	ws.bundle = func(string) error { return ports.ErrTransferLFS }
 	if _, err := m.PrepareTransfer(ctx, rec.ID, "trrefused0", toB, true); !errors.Is(err, ports.ErrTransferLFS) || len(chat.stopped) != 1 {
 		t.Fatalf("refused bundle: %v, stopped %v", err, chat.stopped)
@@ -846,8 +859,22 @@ func TestPrepareTransferKeepsAChatsQuestionAndQueue(t *testing.T) {
 	if err := m.CancelTransfer(ctx, rec.ID, transfer.TransferID); err != nil {
 		t.Fatal(err)
 	}
-	m.returnMovedQueue(ctx, rec.ID)
-	m.returnMovedQueue(ctx, rec.ID)
+	if err := m.WaitBackgroundWorkers(ctx); err != nil || len(chat.relayed) != 0 {
+		t.Fatalf("returned %q to a stopped agent, %v", chat.relayed, err)
+	}
+	rec = store.sessions[rec.ID]
+	rec.Activity.State = domain.ActivityIdle
+	store.sessions[rec.ID] = rec
+	chat.turnErr = errors.New("chat is starting")
+	if err := m.returnMovedQueueOnce(ctx, rec.ID); !errors.Is(err, chat.turnErr) {
+		t.Fatalf("failed return: %v", err)
+	}
+	chat.turnErr, chat.relayed, chat.relayIDs = nil, nil, nil
+	m.returnMovedQueue(rec.ID)
+	m.returnMovedQueue(rec.ID)
+	if err := m.WaitBackgroundWorkers(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if !slices.Equal(chat.relayed, []string{"first", "second"}) || chat.relayIDs[0] == chat.relayIDs[1] {
 		t.Fatalf("returned %q with ids %q; want each once", chat.relayed, chat.relayIDs)
 	}

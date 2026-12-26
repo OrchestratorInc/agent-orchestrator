@@ -177,13 +177,17 @@ async function followDaemonMove(input: MoveInput, started: DaemonMove): Promise<
 		if (!res?.data) {
 			const code = apiErrorCode(res?.error);
 			if ((!code || HOST_UNREACHABLE_CODES.has(code)) && ++missed < MISSED_READS) continue;
-			// The daemon restarted and forgot the move. One that still waited changed nothing.
-			if (move.state === "waiting") throw new MoveError("Orchestrator restarted before the turn ended", "prepare", true, undefined, move.transferId);
+			// The daemon restarted and forgot the move. Without a transfer on record it had changed nothing.
+			if (move.state === "waiting" && await neverPrepared(source)) throw new MoveError("Orchestrator restarted before the turn ended", "prepare", true, undefined, move.transferId);
 			// It may have finished there, so finish or keep it from the banner.
 			throw new MoveError(`${target.label} did not confirm the move`, "receive", false, "RECEIVE_UNCONFIRMED", move.transferId);
 		}
 		missed = 0;
-		move = res.data.move;
+		const next = res.data.move;
+		if (next.destination.hostId !== started.destination.hostId || next.destination.projectId !== started.destination.projectId) {
+			throw new MoveError("Another move replaced this one", "prepare", true, "MOVE_CANCELLED", move.transferId);
+		}
+		move = next;
 		input.onDaemonMove?.(move);
 		if (move.step && move.step !== step) input.onStep?.((step = move.step) as MoveStep);
 	}
@@ -197,6 +201,11 @@ async function followDaemonMove(input: MoveInput, started: DaemonMove): Promise<
 		destination: { hostId: move.destination.hostId, label: target.label, projectId: target.projectId },
 		resumed: move.destination.resumed ?? false,
 	};
+}
+
+async function neverPrepared(source: MoveInput["source"]): Promise<boolean> {
+	const res = await source.client.GET("/api/v1/sessions/{sessionId}/transfer", { params: { path: { sessionId: source.sessionId } } }).catch(() => undefined);
+	return Boolean(res?.data && !res.data.movedTo && !res.data.pending);
 }
 
 const notSignedIn = (agent: string, host: string) => `${agent} isn't signed in on ${host}. Sign in there, then move the session.`;

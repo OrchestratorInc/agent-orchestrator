@@ -97,7 +97,7 @@ func (s *Service) StartHostMove(ctx context.Context, id domain.SessionID, in Hos
 	if moved, found, err := s.SessionMovedTo(ctx, id); err != nil {
 		return HostMoveStatus{}, err
 	} else if found && !moved.Pending() {
-		if moved.HostID == in.Destination.HostID {
+		if moved.HostID == in.Destination.HostID && moved.ProjectID == in.ProjectID {
 			return s.finishedMove(id, moved), nil
 		}
 		return HostMoveStatus{}, movedElsewhere(moved)
@@ -176,11 +176,15 @@ func (s *Service) HostMove(id domain.SessionID) (HostMoveStatus, bool) {
 }
 
 // CancelHostMove stops a move still waiting for its turn, or forgets an
-// unfinished one and resumes the agent here.
-func (s *Service) CancelHostMove(ctx context.Context, id domain.SessionID) error {
+// unfinished one and resumes the agent here. A transferID limits it to that move.
+func (s *Service) CancelHostMove(ctx context.Context, id domain.SessionID, transferID string) error {
 	if value, ok := s.hostMoves.Load(id); ok {
 		run, _ := value.(*hostMoveRun)
 		run.mu.Lock()
+		if transferID != "" && transferID != run.status.TransferID {
+			run.mu.Unlock()
+			return apierr.NotFound("NO_MOVE", "That move already ended.")
+		}
 		waiting := run.status.State == "waiting"
 		if waiting {
 			run.status.State, run.status.Error, run.status.Code = "failed", "Cancelled.", "MOVE_CANCELLED"

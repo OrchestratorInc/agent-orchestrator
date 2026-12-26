@@ -148,6 +148,26 @@ describe("runMove", () => {
 			expect(useMoveStore.getState().moves[key]).toBeUndefined();
 		});
 
+		it("cancels a move once the daemon has taken it, not before", async () => {
+			const cancelled = vi.fn(async () => ({ data: { ok: true } }));
+			const queued = daemonInput(undefined);
+			queued.source.client = { DELETE: cancelled } as never;
+			let take = () => {};
+			vi.mocked(moveSession).mockImplementation((move) => {
+				take = () => move.onDaemonMove?.(waiting);
+				return new Promise(() => {});
+			});
+			void runMove(key, queued);
+			cancelWaitingMove(key);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(cancelled).not.toHaveBeenCalled();
+			expect(useMoveStore.getState().moves[key]).toMatchObject({ phase: "waiting" });
+			take();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(cancelled).toHaveBeenCalledWith(expect.anything(), { params: { path: { sessionId: queued.source.sessionId }, query: { transferId: "tr-daemon" } } });
+			expect(useMoveStore.getState().moves[key]).toBeUndefined();
+		});
+
 		it("leaves no failure behind when the session is already on its way elsewhere", async () => {
 			vi.mocked(moveSession).mockRejectedValue(new MoveError("This session moves to Studio when its turn ends.", "prepare", true, "SESSION_MOVING"));
 			const onFail = vi.fn();

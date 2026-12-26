@@ -5050,7 +5050,7 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	open := ok && mover.HasChatView(id)
 	result, err := m.resumeAgentWithMode(ctx, id, false, nil)
 	if err == nil {
-		m.returnMovedQueue(ctx, id)
+		m.returnMovedQueue(id)
 		m.moveTerminalOrchestratorToChat(ctx, result.Session)
 	}
 	if !open || !errors.Is(err, ports.ErrChatUsageLimited) || !mover.MoveUsageLimitedSession(ctx, id) {
@@ -5065,6 +5065,7 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	if !m.chat.HasLiveChatController(id) {
 		return result, err
 	}
+	m.returnMovedQueue(id)
 	rec, err := m.getRecord(context.WithoutCancel(ctx), id)
 	return RestoreResult{Session: rec, Mode: RestoreModeNative}, err
 }
@@ -6270,6 +6271,7 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 		m.logger.Error("reconcile: transition-message delivery deferred for retry", "error", err)
 	}
 	m.wakeTransitionMessageDispatcher()
+	m.returnMovedQueues()
 	return nil
 }
 

@@ -73,6 +73,12 @@ describe("MoveBanner", () => {
 		expect(screen.getByRole("button", { name: "Cancel move" })).toBeInTheDocument();
 	});
 
+	it("keeps following a move that already ended its session here", async () => {
+		moves.hostMove = { state: "moving", step: "commit", transferId: "tr-ending", destination: { hostId: "host-b", label: "MacBook B", projectId: "web", sessionId: "" } };
+		render(<MoveBanner session={{ id: "web-3", title: "Osprey notes", workspaceId: "web", status: "terminated", isTerminated: true } as never} />);
+		await waitFor(() => expect(actions.follow).toHaveBeenCalledWith(moves.hostMove, "host-b"));
+	});
+
 	it("drops an earlier failure once the session has moved", async () => {
 		moves.movedTo = { transferId: "tr1", hostId: "host-b", label: "MacBook B", projectId: "web", sessionId: "web-9" };
 		setMove({ phase: "failed", error: new MoveError("This session is already moving.", "prepare", true, "SESSION_MOVING") });

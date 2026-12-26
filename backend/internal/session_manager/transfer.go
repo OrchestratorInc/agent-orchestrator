@@ -219,7 +219,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
 		if !stopped {
-			defer m.returnMovedQueue(ctx, id)
+			defer m.returnMovedQueue(id)
 			defer reopen()
 		}
 		if retrying {
@@ -350,6 +350,7 @@ func (m *Manager) CancelTransfer(ctx context.Context, id domain.SessionID, trans
 	if err != nil {
 		return err
 	}
+	defer m.returnMovedQueue(id)
 	defer unlock()
 	if _, err := store.CancelPendingTransfer(ctx, id, transferID); err != nil {
 		return err
@@ -620,10 +621,25 @@ func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, 
 			}
 		}
 	}
+	terminal := false
+	if len(t.QueuedMessages) > 0 {
+		current, err := m.getRecord(ctx, rec.ID)
+		if err != nil {
+			return false, nil, err
+		}
+		terminal = domain.NormalizeSessionMode(current.Mode) != domain.SessionModeChat
+	}
 	for i, message := range t.QueuedMessages {
 		key := fmt.Sprintf("queued:%d", i)
 		warning, done := receipt.Completed[key]
 		if !done {
+			// A terminal cannot tell a repeated message apart, so an unsure send is reported, not repeated.
+			if terminal {
+				receipt.Completed[key] = fmt.Sprintf("Check that the queued message %q arrived; the move was interrupted while sending it.", message.Text)
+				if err := writeFileAtomic(path, receipt); err != nil {
+					return false, nil, err
+				}
+			}
 			if err := m.send(ctx, rec.ID, message.Text, fmt.Sprintf("transfer:%s:%s", t.TransferID, key), movedMessageOptions(message)); err != nil {
 				if ctx.Err() != nil {
 					return false, nil, ctx.Err()

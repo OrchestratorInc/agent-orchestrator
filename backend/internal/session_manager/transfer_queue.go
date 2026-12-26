@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -48,8 +51,9 @@ func (m *Manager) midTurnForMove(ctx context.Context, rec domain.SessionRecord) 
 // movedQueue is the messages a move took from a session's queue. The file
 // outlives a restart and goes once they reach the destination or come back.
 type movedQueue struct {
-	TransferID string
-	Messages   []domain.SessionTransferMessage
+	// Key names this capture in the messages' delivery IDs.
+	Key      string
+	Messages []domain.SessionTransferMessage
 }
 
 func (m *Manager) movedQueuePath(id domain.SessionID) string {
@@ -89,35 +93,103 @@ func (m *Manager) holdChatForMove(ctx context.Context, rec domain.SessionRecord,
 	if !ok || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
 		return func() {}, nil
 	}
+	var before *movedQueue
 	err = chat.HoldChatForMove(ctx, rec.ID, stopTurn, func(messages []domain.SessionTransferMessage) error {
 		queue, err := m.readMovedQueue(rec.ID)
 		if err != nil {
 			return err
 		}
-		return m.writeMovedQueue(rec.ID, movedQueue{TransferID: transferID, Messages: append(queue.Messages, messages...)})
+		before = &queue
+		key := fmt.Sprintf("%s:%d", transferID, m.clock().UnixNano())
+		return m.writeMovedQueue(rec.ID, movedQueue{Key: key, Messages: slices.Concat(queue.Messages, messages)})
 	})
 	if err != nil {
+		// The chat still holds these messages, so returning them would send them twice.
+		if before != nil {
+			err = errors.Join(err, m.writeMovedQueue(rec.ID, *before))
+		}
 		return nil, err
 	}
 	return func() { chat.AbortChatHandoff(rec.ID) }, nil
 }
 
-// returnMovedQueue gives a session that stays here the messages a move took.
-func (m *Manager) returnMovedQueue(ctx context.Context, id domain.SessionID) {
+// movedQueueRetries are the waits between attempts to return a moved queue; the last one repeats.
+var movedQueueRetries = []time.Duration{2 * time.Second, 10 * time.Second, 30 * time.Second, time.Minute}
+
+// returnMovedQueue gives a session that stays here the messages a move took,
+// in the background until each one is back in the chat.
+func (m *Manager) returnMovedQueue(id domain.SessionID) {
 	if m.dataDir == "" {
 		return
 	}
+	if _, err := os.Stat(m.movedQueuePath(id)); err != nil {
+		return
+	}
+	base := m.backgroundContext
+	if base == nil {
+		base = context.Background()
+	}
+	m.runInBackground(func() {
+		for attempt := 0; ; attempt++ {
+			err := m.returnMovedQueueOnce(base, id)
+			if err == nil || base.Err() != nil {
+				return
+			}
+			m.logger.Warn("transfer: queued messages did not return yet", "sessionID", id, "error", err)
+			select {
+			case <-time.After(movedQueueRetries[min(attempt, len(movedQueueRetries)-1)]):
+			case <-base.Done():
+				return
+			}
+		}
+	})
+}
+
+// returnMovedQueueOnce leaves the queue alone while a move owns it or no agent
+// can take it; cancelling the move or resuming the agent asks again.
+func (m *Manager) returnMovedQueueOnce(ctx context.Context, id domain.SessionID) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	unlock, err := m.lockTransfer(ctx, "session "+string(id))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if _, moving, err := m.transferState(ctx, id); err != nil || moving {
+		return err
+	}
+	rec, found, err := m.store.GetSession(ctx, id)
+	if err != nil || !found || rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+		return err
+	}
 	queue, err := m.readMovedQueue(id)
-	for err == nil && len(queue.Messages) > 0 {
+	if err != nil {
+		return err
+	}
+	for len(queue.Messages) > 0 {
 		message := queue.Messages[0]
-		key := fmt.Sprintf("transfer:%s:returned:%d", queue.TransferID, len(queue.Messages))
-		if err = m.send(ctx, id, message.Text, key, movedMessageOptions(message)); err == nil {
-			queue.Messages = queue.Messages[1:]
-			err = m.writeMovedQueue(id, queue)
+		key := fmt.Sprintf("transfer:%s:returned:%d", queue.Key, len(queue.Messages))
+		if err := m.send(ctx, id, message.Text, key, movedMessageOptions(message)); err != nil {
+			return err
+		}
+		queue.Messages = queue.Messages[1:]
+		if err := m.writeMovedQueue(id, queue); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+// returnMovedQueues picks up queues an earlier run of the daemon did not return.
+func (m *Manager) returnMovedQueues() {
+	entries, err := os.ReadDir(filepath.Join(m.dataDir, "transfer-queues"))
 	if err != nil {
-		m.logger.Warn("transfer: queued messages did not return yet", "sessionID", id, "error", err)
+		return
+	}
+	for _, entry := range entries {
+		if id, ok := strings.CutSuffix(entry.Name(), ".json"); ok {
+			m.returnMovedQueue(domain.SessionID(id))
+		}
 	}
 }
 

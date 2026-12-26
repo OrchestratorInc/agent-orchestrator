@@ -97,9 +97,9 @@ async function turnRunning(source: MoveInput["source"]): Promise<boolean> {
 }
 
 /** False when the daemon already started moving the session. */
-async function cancelInDaemon(source: MoveInput["source"]): Promise<boolean> {
+async function cancelInDaemon(source: MoveInput["source"], transferId: string): Promise<boolean> {
 	try {
-		const res = await source.client.DELETE("/api/v1/sessions/{sessionId}/move", { params: { path: { sessionId: source.sessionId } } });
+		const res = await source.client.DELETE("/api/v1/sessions/{sessionId}/move", { params: { path: { sessionId: source.sessionId }, query: { transferId } } });
 		return !res.error || apiErrorCode(res.error) === "NO_MOVE";
 	} catch {
 		return false;
@@ -128,6 +128,13 @@ export async function runMove(key: string, input: MoveInput, options: RunMoveOpt
 	const set = (next: Partial<MoveState>) => {
 		if (current()) update(key, next);
 	};
+	let settle: (transferId?: string) => void = () => {};
+	/** The daemon's ID for this move once it has taken it; undefined when it never did. */
+	const registered = new Promise<string | undefined>((resolve) => (settle = resolve));
+	const cancel = async () => {
+		const transferId = await registered;
+		return transferId ? cancelInDaemon(input.source, transferId) : current() && useMoveStore.getState().moves[key]?.phase === "waiting";
+	};
 	const inDaemon = Boolean(input.follow) || daemonRuns(input);
 	const waits = input.follow ? input.follow.state === "waiting" : options.afterTurn;
 	useMoveStore.setState((state) => ({
@@ -140,7 +147,7 @@ export async function runMove(key: string, input: MoveInput, options: RunMoveOpt
 				targetProjectId: input.target.projectId,
 				targetLabel: input.target.label,
 				title: options.title,
-				...(inDaemon ? { cancel: () => cancelInDaemon(input.source) } : {}),
+				...(inDaemon ? { cancel } : {}),
 			},
 		},
 	}));
@@ -162,6 +169,7 @@ export async function runMove(key: string, input: MoveInput, options: RunMoveOpt
 				afterTurn: options.afterTurn,
 				onStep: (step) => set({ step }),
 				onDaemonMove: ({ state, transferId }) => {
+					settle(transferId);
 					if (state === "waiting" || state === "moving") set({ phase: state, transferId });
 				},
 			});
@@ -173,13 +181,17 @@ export async function runMove(key: string, input: MoveInput, options: RunMoveOpt
 		} catch (error) {
 			const moveError = error instanceof MoveError ? error : new MoveError(String(error), "prepare", false);
 			// The user started another turn while this one waited: wait for that too.
-			if (options.afterTurn && moveError.code === "TRANSFER_AGENT_BUSY" && current()) continue;
+			if (options.afterTurn && moveError.code === "TRANSFER_AGENT_BUSY" && current()) {
+				settle();
+				continue;
+			}
 			if (moveError.transferId) endedMoves.add(moveError.transferId);
 			if (moveError.code === "MOVE_CANCELLED") {
 				if (current()) clearMove(key);
 				options.onCancel?.(moveError);
 				return;
 			}
+			settle();
 			if (!current()) return;
 			// Already on its way to another computer: nothing failed, and the view shows that move.
 			if (moveError.code === "SESSION_MOVING") clearMove(key);

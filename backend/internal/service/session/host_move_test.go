@@ -412,7 +412,7 @@ func TestHostMoveHonorsCancellationDuringIdleRead(t *testing.T) {
 	run := &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{State: "waiting"}}
 	svc.hostMoves.Store(id, run)
 	source := &cancelOnIdleRead{moveFixture: f, cancel: func() {
-		if err := svc.CancelHostMove(t.Context(), id); err != nil {
+		if err := svc.CancelHostMove(t.Context(), id, ""); err != nil {
 			t.Fatal(err)
 		}
 	}}
@@ -455,6 +455,14 @@ func TestHostMoveJoinsAMoveToTheSameComputerAndNamesTheOtherOne(t *testing.T) {
 		}
 	}
 	<-finished
+	svc := &Service{}
+	svc.hostMoves.Store(domain.SessionID("web-1"), &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{State: "waiting", TransferID: "trreplacement"}})
+	if err := svc.CancelHostMove(t.Context(), "web-1", in.TransferID); apiCode(err) != "NO_MOVE" {
+		t.Fatalf("cancelling an ended move: %v", err)
+	}
+	if st, _ := svc.HostMove("web-1"); st.State != "waiting" {
+		t.Fatalf("cancelled the move that replaced it: %+v", st)
+	}
 	st := run.get()
 	if st.State != "done" || f.receives != 1 {
 		t.Fatalf("status = %+v, receives = %d", st, f.receives)

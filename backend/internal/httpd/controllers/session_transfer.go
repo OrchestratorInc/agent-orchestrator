@@ -34,7 +34,7 @@ type sessionTransferService interface {
 type hostMoveService interface {
 	StartHostMove(ctx context.Context, id domain.SessionID, in sessionsvc.HostMoveRequest) (sessionsvc.HostMoveStatus, error)
 	HostMove(id domain.SessionID) (sessionsvc.HostMoveStatus, bool)
-	CancelHostMove(ctx context.Context, id domain.SessionID) error
+	CancelHostMove(ctx context.Context, id domain.SessionID, transferID string) error
 }
 
 // StartHostMoveRequest is the body of POST /sessions/{sessionId}/move.
@@ -80,6 +80,11 @@ type RequestMoveBody struct {
 // MoveRequestResponse reports an agent's open ask to move its session.
 type MoveRequestResponse struct {
 	Request sessionsvc.MoveRequest `json:"request"`
+}
+
+// CancelHostMoveQuery limits a cancel to the move the caller shows.
+type CancelHostMoveQuery struct {
+	TransferID string `query:"transferId,omitempty" description:"Cancel only this move; a later one is left alone."`
 }
 
 // HostMoveResponse reports a move this daemon runs.
@@ -354,7 +359,7 @@ func (c *SessionsController) cancelHostMove(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if err := svc.CancelHostMove(r.Context(), sessionID(r)); err != nil {
+	if err := svc.CancelHostMove(r.Context(), sessionID(r), r.URL.Query().Get("transferId")); err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}

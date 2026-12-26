@@ -101,9 +101,9 @@ export function MoveBanner({ session }: { session: WorkspaceSession }) {
 /** Shows a move this app did not start: an agent, the CLI or another window asked the session's computer for it. */
 function useFollowHostMove(session: WorkspaceSession, shown: MoveState | undefined, follow: ((move: DaemonMove, hostId: string) => void) | undefined) {
 	const following = shown?.phase === "waiting" || shown?.phase === "moving";
-	const watched = sessionIsActive(session) && !session.cloud ? session : undefined;
-	const move = useHostMove(watched, { poll: !following }).data;
-	const running = !following && watched && hostMoveRunning(move) && !moveEnded(move.transferId) ? move : undefined;
+	// A move marks its session ended before it finishes, so an ended one is read once too.
+	const move = useHostMove(session, { poll: !following && sessionIsActive(session) }).data;
+	const running = !following && hostMoveRunning(move) && !moveEnded(move.transferId) ? move : undefined;
 	const machineId = useMachineId(Boolean(running && session.hostId));
 	const start = useRef(follow);
 	start.current = follow;
