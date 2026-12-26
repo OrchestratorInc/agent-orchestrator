@@ -97,7 +97,6 @@ function endsWithPathIgnoringCase(path: string, suffix: string): boolean {
 }
 
 function matchesPathSuffixIgnoringCase(normalized: string, candidate: string): boolean {
-	if (sameIgnoringCase(normalized, candidate)) return true;
 	if (endsWithPathIgnoringCase(candidate, normalized)) return true;
 	if (!endsWithPathIgnoringCase(normalized, candidate)) return false;
 	const prefix = normalized.slice(0, normalized.length - candidate.length);
@@ -132,6 +131,11 @@ export function findWorkspaceFilePath(
 	const exact = paths.find((path) => normalizeWorkspacePath(path) === normalized);
 	if (exact) return exact;
 
+	if (caseInsensitive) {
+		const whole = paths.filter((path) => sameIgnoringCase(normalized, normalizeWorkspacePath(path)));
+		if (whole.length > 0) return whole.length === 1 ? whole[0] : undefined;
+	}
+
 	const suffixes = paths.filter((path) => matchesPathSuffix(normalized, normalizeWorkspacePath(path)));
 	if (suffixes.length === 1) return suffixes[0];
 
@@ -158,17 +162,18 @@ export function findWorkspaceFilePath(
 export function createWorkspaceFileLookup(
 	paths: readonly string[],
 	{ caseInsensitive = false }: WorkspaceFileMatchOptions = {},
-): (reference: string) => string | undefined {
+): (reference: string, inlineCode?: boolean) => string | undefined {
 	const results = new Map<string, string | undefined>();
 	let index: {
 		exact: Map<string, string>;
 		byBasename: Map<string, { path: string; normalized: string }[]>;
 		byBasenameFolded: Map<string, { path: string; normalized: string }[]>;
 	} | undefined;
-	const resolve = (reference: string): string | undefined => {
+	const resolve = (reference: string, inlineCode: boolean): string | undefined => {
 		if (hasNonFileScheme(reference)) return undefined;
 		const normalized = normalizeWorkspaceFileReference(reference);
 		if (!normalized) return undefined;
+		const fold = caseInsensitive && (!inlineCode || /[/.]/.test(normalized) || reference.trimStart().startsWith("./"));
 		// Build on the first file reference, not for chats without any. A fresh
 		// session mount must not normalize the whole catalog for every snippet.
 		if (!index) {
@@ -192,26 +197,30 @@ export function createWorkspaceFileLookup(
 		// the bucket: they must remain ambiguous, just as in the linear lookup.
 		const base = fileBasename(normalized);
 		const candidates = index.byBasename.get(base) ?? [];
+		const foldedCandidates = fold ? index.byBasenameFolded.get(base.toLowerCase()) ?? [] : [];
+		if (foldedCandidates.length > 0) {
+			const whole = foldedCandidates.filter(({ normalized: candidate }) => sameIgnoringCase(normalized, candidate));
+			if (whole.length > 0) return whole.length === 1 ? whole[0]?.path : undefined;
+		}
 		const suffixes = candidates.filter(({ normalized: candidate }) => matchesPathSuffix(normalized, candidate));
 		if (suffixes.length === 1) return suffixes[0]?.path;
-		const foldedCandidates = index.byBasenameFolded.get(base.toLowerCase()) ?? [];
-		if (caseInsensitive) {
+		if (foldedCandidates.length > 0) {
 			const folded = foldedCandidates.filter(({ normalized: candidate }) => matchesPathSuffixIgnoringCase(normalized, candidate));
 			if (folded.length === 1) return folded[0]?.path;
 			if (folded.length > 1) return undefined;
 		}
 		if (!allowsBasenameFallback(normalized)) return undefined;
 		if (candidates.length === 1) return candidates[0]?.path;
-		if (!caseInsensitive) return undefined;
 		const foldedBase = foldedCandidates.filter(({ normalized: candidate }) => sameIgnoringCase(fileBasename(candidate), base));
 		return foldedBase.length === 1 ? foldedBase[0]?.path : undefined;
 	};
-	return (reference) => {
-		if (results.has(reference)) return results.get(reference);
-		const result = resolve(reference);
+	return (reference, inlineCode = false) => {
+		const key = inlineCode && caseInsensitive ? `inline:${reference}` : `path:${reference}`;
+		if (results.has(key)) return results.get(key);
+		const result = resolve(reference, inlineCode);
 		// Streaming can produce arbitrarily many incomplete references.
 		if (results.size >= 1024) results.clear();
-		results.set(reference, result);
+		results.set(key, result);
 		return result;
 	};
 }

@@ -114,6 +114,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
 	useCloudProjectsQuery: () => ({ data: [], isPending: false }),
 	useRemoteWorkspaces: () => ({ data: h.remoteWorkspaces }),
+	useRemoteHostWorkspacesQuery: () => ({ data: undefined }),
 	workspaceQueryKeyForHost: () => ["workspaces"],
 }));
 

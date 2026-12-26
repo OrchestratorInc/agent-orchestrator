@@ -241,7 +241,7 @@ const OpenChatLink = createContext<{
 	openSession?: (url: string, options?: SessionOpenOptions) => void;
 	openPullRequest?: (url: string) => boolean;
 	workspacePaths: string[];
-	findFile: (reference: string) => string | undefined;
+	findFile: ReturnType<typeof createWorkspaceFileLookup>;
 	findDir: (reference: string) => boolean;
 	otherWorkspace?: boolean;
 }>({ workspacePaths: [], findFile: () => undefined, findDir: () => false });
@@ -1024,9 +1024,9 @@ function MermaidFence({ code }: { code: string }) {
 }
 
 /** A path this chat can open in Files, and how to open it (at a line when given); undefined when it cannot. */
-export function useWorkspaceFile(path: string | undefined) {
+export function useWorkspaceFile(path: string | undefined, inlineCode = false) {
 	const { openFile, openFileDefault, findFile } = useContext(OpenChatLink);
-	const filePath = path && openFile ? findFile(path) : undefined;
+	const filePath = path && openFile ? findFile(path, inlineCode) : undefined;
 	if (!path || !filePath || !openFile) return undefined;
 	const target = workspaceFileOpenTarget(path, filePath);
 	return {
@@ -1148,7 +1148,7 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 	const text = typeof children === "string" ? children : undefined;
 	// An escaped amount (`~\$235/mo`) is text: its backslash is no path separator.
 	const pathText = text && !escapesCurrency(text) ? text : undefined;
-	const file = useWorkspaceFile(pathText);
+	const file = useWorkspaceFile(pathText, true);
 	if (isInlineMath(className)) return <span {...positions} data-excerpt-block=""><MathFormula tex={text ?? ""} /></span>;
 	// An artifact's name is not code: it reads in the UI font, like its rows and
 	// headers. It is still inline code in the source, so excerpts map it as one.

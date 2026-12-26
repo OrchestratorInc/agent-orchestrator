@@ -126,6 +126,21 @@ describe("ChatMarkdown", () => {
 		expect(onFileOpen).toHaveBeenCalledWith("packages/server/src/cloud/http.ts", 12);
 	});
 
+	it("keeps bare inline words as code while case-insensitive file references still open", async () => {
+		const onFileOpen = vi.fn();
+		render(
+			<ChatLinkProvider onFileOpen={onFileOpen} workspacePaths={["LICENSE", "docs/VERSION", "README.md", "docs/README.md"]} filePathsCaseInsensitive>
+				<ChatMarkdown text={'Set the `license` and `version` fields. Read [the license](license), `./license` or [the docs](Docs/README.md#L12).'} />
+			</ChatLinkProvider>,
+		);
+		expect(screen.getByText("license", { selector: "code" }).closest("button")).toBeNull();
+		expect(screen.getByText("version", { selector: "code" }).closest("button")).toBeNull();
+		await userEvent.click(screen.getByRole("link", { name: "the license" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open LICENSE in Files" }));
+		await userEvent.click(screen.getByRole("link", { name: "the docs" }));
+		expect(onFileOpen.mock.calls).toEqual([["LICENSE"], ["LICENSE"], ["docs/README.md", 12]]);
+	});
+
 	it("keeps a case-only file link exact on a case-sensitive workspace", async () => {
 		const onFileOpen = vi.fn();
 		render(
