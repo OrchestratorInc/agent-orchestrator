@@ -219,6 +219,7 @@ function OtherAnswer({ text, maxLength, disabled, sending, onChange, onSend }: {
 	const field = useRef<ViewInstance>(null);
 	// Only a tap on the row raises the keyboard, not text that came back with the card.
 	const [tapped, setTapped] = useState(false);
+	const [focused, setFocused] = useState(false);
 	if (text === undefined) {
 		return (
 			<Pressable
@@ -235,7 +236,7 @@ function OtherAnswer({ text, maxLength, disabled, sending, onChange, onSend }: {
 	}
 	const ready = !disabled && Boolean(text.trim());
 	return (
-		<View ref={field} collapsable={false} style={[styles.option, styles.field]}>
+		<View ref={field} collapsable={false} style={[styles.option, styles.field, focused && styles.fieldFocused]}>
 			<TextInput
 				testID="orchestrator-question-other"
 				accessibilityLabel="Something else"
@@ -243,8 +244,8 @@ function OtherAnswer({ text, maxLength, disabled, sending, onChange, onSend }: {
 				editable={!disabled}
 				value={text}
 				onChangeText={onChange}
-				onFocus={reveal ? () => reveal(field.current) : undefined}
-				onBlur={() => { if (!text) onChange(undefined); }}
+				onFocus={() => { setFocused(true); reveal?.(field.current); }}
+				onBlur={() => { setFocused(false); if (!text) onChange(undefined); }}
 				placeholder="Something else"
 				placeholderTextColor={t.textTertiary}
 				{...textSelectionColors(t)}
@@ -322,7 +323,8 @@ const makeStyles = (t: Theme) => {
 		muted: { color: t.textTertiary },
 		box: { width: iconSize.md, height: iconSize.md, borderRadius: radius.xs, borderWidth: 1.5, borderColor: t.borderStrong, alignItems: "center", justifyContent: "center" },
 		boxOn: { borderColor: t.accent, backgroundColor: t.accent },
-		field: { paddingVertical: 0, paddingRight: 0 },
+		field: { paddingVertical: 0, paddingRight: 0, borderWidth: 1, borderColor: t.borderDefault, backgroundColor: "transparent" },
+		fieldFocused: { borderColor: t.accent },
 		input: { fontFamily: "DMSans_400Regular", flex: 1, minWidth: 0, minHeight: touchTarget, color: t.textPrimary, fontSize: type.callout.fontSize, paddingVertical: Platform.OS === "android" ? 0 : space.sm, paddingHorizontal: 0 },
 		send: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 		sendDisc: { width: SEND_DISC, height: SEND_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.accent },

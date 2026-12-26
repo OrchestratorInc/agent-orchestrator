@@ -4,6 +4,7 @@ import { ArrowUp, Check } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { Pressable } from "../ui/pressable";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { BubbleCopyMenu } from "./BubbleCopyMenu";
@@ -241,12 +242,12 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 				))}
 				{question.other ? (
 					writing ? (
-						<form onSubmit={sendWritten} className="chat-question-option flex min-w-0 items-center gap-2 rounded-md py-1 pl-3 pr-1">
-							<input
+						<form onSubmit={sendWritten} className="flex min-w-0 items-center gap-2">
+							<Input
 								// oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person's own click on the row
 								autoFocus
 								aria-label={t("bots.question.somethingElse")}
-								className="h-7 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-passive"
+								className="min-w-0 flex-1"
 								disabled={disabled}
 								onChange={(event) => setDraft(event.target.value)}
 								onKeyDown={(event) => {
@@ -335,7 +336,7 @@ function PagerDots({ total, at }: { total: number; at: number }) {
 }
 
 /** The box in front of an option of a question that takes several picks: the shared checkbox's look, drawn (a button cannot hold a button). */
-function PickBox({ checked }: { checked: boolean }) {
+export function PickBox({ checked }: { checked: boolean }) {
 	return (
 		<span
 			aria-hidden="true"
