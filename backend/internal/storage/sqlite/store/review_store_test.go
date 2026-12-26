@@ -77,13 +77,19 @@ func TestRestoreReviewLaunchStateRecoversIdentifiersClearedForModeSwitch(t *test
 	review := domain.Review{ID: "review-rollback", SessionID: session.ID, ProjectID: session.ProjectID,
 		Harness: domain.ReviewerCodex, InterfaceMode: domain.ReviewerInterfaceChat,
 		ReviewerHandleID: "review-chat:review-rollback", AgentSessionID: "provider-1",
-		ReviewerLaunchID: "launch-1", ProviderConversationID: "provider-1", ControllerGeneration: "generation-1",
+		ReviewerLaunchID: "launch-1", WorkspaceCheckoutRunID: "run-1", ProviderConversationID: "provider-1", ControllerGeneration: "generation-1",
 		ReviewerActivityState: domain.ActivityActive, CreatedAt: now, UpdatedAt: now}
 	if err := s.UpsertReview(ctx, review); err != nil {
 		t.Fatalf("upsert review: %v", err)
 	}
 	if ok, err := s.SetReviewInterfaceMode(ctx, review.ID, domain.ReviewerInterfaceTUI, now.Add(time.Second)); err != nil || !ok {
 		t.Fatalf("switch to terminal: ok=%v err=%v", ok, err)
+	}
+	replacement := review
+	replacement.InterfaceMode = domain.ReviewerInterfaceTUI
+	replacement.WorkspaceCheckoutRunID = "run-2"
+	if err := s.UpsertReview(ctx, replacement); err != nil {
+		t.Fatalf("upsert replacement: %v", err)
 	}
 	if ok, err := s.RestoreReviewLaunchState(ctx, review, now.Add(2*time.Second)); err != nil || !ok {
 		t.Fatalf("restore previous launch: ok=%v err=%v", ok, err)
@@ -92,11 +98,11 @@ func TestRestoreReviewLaunchStateRecoversIdentifiersClearedForModeSwitch(t *test
 	if err != nil || !ok {
 		t.Fatalf("get restored review: ok=%v err=%v", ok, err)
 	}
-	if got.InterfaceMode != review.InterfaceMode || got.ReviewerHandleID != review.ReviewerHandleID || got.AgentSessionID != review.AgentSessionID || got.ProviderConversationID != review.ProviderConversationID || got.ControllerGeneration != review.ControllerGeneration || got.ReviewerLaunchID != review.ReviewerLaunchID {
+	if got.InterfaceMode != review.InterfaceMode || got.ReviewerHandleID != review.ReviewerHandleID || got.AgentSessionID != review.AgentSessionID || got.ProviderConversationID != review.ProviderConversationID || got.ControllerGeneration != review.ControllerGeneration || got.ReviewerLaunchID != review.ReviewerLaunchID || got.WorkspaceCheckoutRunID != review.WorkspaceCheckoutRunID {
 		t.Fatalf("restored launch = %+v, want %+v", got, review)
 	}
 	recoverable, err := s.ListRecoverableChatReviews(ctx)
-	if err != nil || len(recoverable) != 1 || recoverable[0].ID != review.ID {
+	if err != nil || len(recoverable) != 1 || recoverable[0].ID != review.ID || recoverable[0].WorkspaceCheckoutRunID != review.WorkspaceCheckoutRunID {
 		t.Fatalf("recoverable chats = %+v, err=%v", recoverable, err)
 	}
 }
@@ -1182,7 +1188,7 @@ func TestReviewNoticeChatDeliveryDistinguishesOrphanedTurns(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := s.SettleOrphanedTurns(ctx, session, histClock.Add(time.Minute)); err != nil {
+			if err := s.SettleOrphanedTurns(ctx, session, "", histClock.Add(time.Minute)); err != nil {
 				t.Fatal(err)
 			}
 			state, failure, started, found, err := s.ReviewNoticeChatDelivery(ctx, session, clientID)

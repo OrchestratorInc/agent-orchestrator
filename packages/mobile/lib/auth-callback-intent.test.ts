@@ -3,9 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const openedBy = vi.hoisted(() => vi.fn());
 const completeSignIn = vi.hoisted(() => vi.fn(async () => null));
 vi.mock("./account", () => ({ completeSignInFromCallback: completeSignIn }));
+const restarted = vi.hoisted(() => vi.fn((): { background: null; links: string[] } | null => null));
+const newLink = vi.hoisted(() => vi.fn());
+vi.mock("./updateRestartMark", () => ({ updateRestart: restarted, markOpenedByNewLink: newLink }));
 vi.mock("./telemetry/uiUsageRegistry", async (importOriginal) => ({ ...(await importOriginal<object>()), reportOpenedBy: openedBy }));
 
+import { contentHash } from "./contentHash";
 import { redirectSystemPath } from "./auth-callback-intent";
+import { holdNewTaskPage, onShareWaiting, takeSharesHere } from "./shareLink";
 
 beforeEach(() => openedBy.mockClear());
 
@@ -23,6 +28,25 @@ describe("redirectSystemPath", () => {
 
 	it("opens the app normally when the redirect cold-starts it", () => {
 		expect(redirectSystemPath({ path: "ao-app://callback?code=01M6&state=4ed2", initial: true })).toBe("/");
+	});
+
+	it("drops the old link the app comes back on after restarting into an update", () => {
+		restarted.mockReturnValueOnce({ background: null, links: [contentHash("aomobile://session/abc")] });
+		expect(redirectSystemPath({ path: "aomobile://session/abc", initial: true })).toBe("/");
+		expect(openedBy).not.toHaveBeenCalled();
+		expect(newLink).not.toHaveBeenCalled();
+		// No link at all: the saved page is still reopened.
+		restarted.mockReturnValueOnce({ background: null, links: [] });
+		redirectSystemPath({ path: "aomobile:///", initial: true });
+		expect(newLink).not.toHaveBeenCalled();
+		// Not another link, opened when the restart never came back.
+		restarted.mockReturnValueOnce({ background: null, links: [contentHash("aomobile://session/abc")] });
+		expect(redirectSystemPath({ path: "aomobile://session/new", initial: true })).toBe("aomobile://session/new");
+		expect(newLink).toHaveBeenCalledTimes(1);
+		// Not a link that arrives while it runs.
+		restarted.mockClear();
+		expect(redirectSystemPath({ path: "aomobile://session/abc", initial: false })).toBe("aomobile://session/abc");
+		expect(restarted).not.toHaveBeenCalled();
 	});
 
 	it("leaves every other link untouched", () => {
@@ -49,6 +73,22 @@ describe("redirectSystemPath", () => {
 		redirectSystemPath({ path: "aomobile:///session/abc?hostId=h", initial: false });
 		redirectSystemPath({ path: "/session/abc", initial: false });
 		expect(openedBy).toHaveBeenCalledTimes(2);
+	});
+
+	it("opens a share in the Share to sheet, or the one already open", () => {
+		expect(redirectSystemPath({ path: "aomobile://expo-sharing", initial: true })).toBe("/share");
+		// An open New task page no longer keeps the sheet from opening.
+		const releasePage = holdNewTaskPage();
+		expect(redirectSystemPath({ path: "aomobile://expo-sharing", initial: false })).toBe("/share");
+		releasePage();
+		const release = takeSharesHere();
+		const waiting = vi.fn();
+		const stop = onShareWaiting(waiting);
+		expect(redirectSystemPath({ path: "aomobile://expo-sharing", initial: false })).toBeNull();
+		expect(waiting).toHaveBeenCalledTimes(1);
+		stop();
+		release();
+		expect(redirectSystemPath({ path: "aomobile://expo-sharing", initial: false })).toBe("/share");
 	});
 
 	it("drops a coding-agent sign-in's return link the same way", () => {

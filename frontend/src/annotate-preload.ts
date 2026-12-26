@@ -57,7 +57,11 @@ let dictationPlacement: {
 let stopDictationMeter: (() => void) | null = null;
 /** The meter's bars, read when the mic control is (re)built rather than every frame. */
 let dictationBars: HTMLElement[] = [];
-const dictationTransport = dictationIpc(ipcRenderer);
+const dictationIpcTransport = dictationIpc(ipcRenderer);
+const dictationTransport = {
+	...dictationIpcTransport,
+	start: (run: number) => dictationIpcTransport.start(run, { onDeviceOnly: true }),
+};
 /** Native macOS dictation into the comment, run as the chat composer's is (useDictation). */
 const dictation = createDictationController(dictationTransport, {
 	onPhase: () => syncDictationButton(),

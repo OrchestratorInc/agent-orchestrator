@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -147,6 +149,24 @@ func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 		data = seeded
 	}
 	body := mergeKimiHooksConfig(string(data))
+	if toml.Unmarshal([]byte(body), &map[string]any{}) != nil {
+		// Inline `hooks = [...]` cannot coexist with `[[hooks]]`; rewrite it as tables.
+		var parsed map[string]any
+		if err := toml.Unmarshal([]byte(removeKimiManagedHooks(string(data))), &parsed); err != nil {
+			return errors.Errorf("%s is not valid TOML; fix it or remove the AO-managed copy: %w", path, err)
+		}
+		if list, ok := parsed["hooks"].([]any); ok && len(list) == 0 {
+			delete(parsed, "hooks")
+		}
+		normalized, err := toml.Marshal(parsed)
+		if err != nil {
+			return errors.Errorf("normalize hooks in %s: %w", path, err)
+		}
+		body = mergeKimiHooksConfig(string(normalized))
+		if err := toml.Unmarshal([]byte(body), &map[string]any{}); err != nil {
+			return errors.Errorf("%s cannot be merged with AO hooks; fix its hooks entry or remove the AO-managed copy: %w", path, err)
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return errors.Errorf("create Kimi config dir: %w", err)
 	}

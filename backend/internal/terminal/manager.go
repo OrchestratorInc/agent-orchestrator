@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -37,7 +38,7 @@ type wsConn interface {
 const (
 	defaultHeartbeat = 15 * time.Second
 	// dataWatermark caps queued PTY output per connection. Above it the producing
-	// attachment's read loop blocks, so tmux throttles at the source instead of
+	// attachment's read loop blocks, so the terminal host throttles at the source instead of
 	// the connection being torn down under a flood.
 	dataWatermark = 1 << 20
 	// burstFlushInterval spaces writes while output streams. A frame queued
@@ -710,7 +711,7 @@ func (c *connState) handle(msg clientMsg) {
 func (c *connState) handleTerminal(msg clientMsg) {
 	switch msg.Type {
 	case msgOpen:
-		c.openTerminal(msg.ID, msg.Rows, msg.Cols, msg.Role)
+		c.openTerminal(msg.ID, msg.Rows, msg.Cols, msg.Role, msg.Attach)
 	case msgData:
 		raw, err := base64.StdEncoding.DecodeString(msg.Data)
 		if err != nil {
@@ -718,7 +719,7 @@ func (c *connState) handleTerminal(msg clientMsg) {
 		}
 		release, ok := c.mgr.acquireSessionInput(msg.ID)
 		if !ok {
-			c.enqueue(serverMsg{Ch: chTerminal, ID: msg.ID, Type: msgError, Error: "session input is disabled while an exclusive session operation is in progress"})
+			c.enqueue(serverMsg{Ch: chTerminal, ID: msg.ID, Type: msgError, Error: "session input is disabled while an exclusive session operation is in progress", InputRefused: true})
 			return
 		}
 		// A drain refuses input received while it is held, even if the write
@@ -743,7 +744,7 @@ func (c *connState) handleTerminal(msg clientMsg) {
 // are the client's grid from the open frame; the manager arbitrates the shared
 // PTY size from it (see joinTerminal) and applies it to the Stream. role marks
 // the client primary/secondary for that arbitration (empty = primary).
-func (c *connState) openTerminal(id string, rows, cols uint16, role string) {
+func (c *connState) openTerminal(id string, rows, cols uint16, role string, attach uint64) {
 	if id == "" {
 		c.enqueue(serverMsg{Ch: chTerminal, Type: msgError, Error: "missing terminal id"})
 		return
@@ -760,7 +761,7 @@ func (c *connState) openTerminal(id string, rows, cols uint16, role string) {
 	var a *attachment
 	a = newAttachment(id, ports.RuntimeHandle{ID: id}, c.mgr.src,
 		func() {
-			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgOpened})
+			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgOpened, ReplayBoundary: a.reportsReplayBoundary(), Attach: attach})
 		},
 		func(data []byte) {
 			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgData, raw: data})
@@ -782,6 +783,13 @@ func (c *connState) openTerminal(id string, rows, cols uint16, role string) {
 		c.mgr.log)
 	a.lockInput = func() func() { return c.mgr.lockInputFence(id) }
 	a.onInputReplay = func(raw []byte) { c.mgr.recordInputAt(id, raw) }
+	// A closed view's attachment can outlive its close; its boundary must not end a reopened view's replay.
+	a.onReplayEnd = func() {
+		if c.lookup(id) != a {
+			return
+		}
+		c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgReplayEnd, Attach: attach})
+	}
 	if err := c.mgr.track(a); err != nil {
 		c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgError, Error: err.Error()})
 		return
@@ -1005,7 +1013,7 @@ func (q *outQueue) drain() []serverMsg {
 }
 
 // enqueue pushes a frame to the writer. Data frames wait for room so the
-// attachment's PTY read loop stalls and tmux throttles the producer; control
+// attachment's PTY read loop stalls and the terminal host throttles the producer; control
 // frames never wait, because the CDC fan-out enqueues on one goroutine shared
 // by every connection.
 func (c *connState) enqueue(msg serverMsg) {
