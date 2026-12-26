@@ -329,7 +329,6 @@ export function workingDirectoryProblem(value: string, options: { standalone?: b
 	const directory = value.trim();
 	if (directory === "") return undefined;
 	if ([...directory].length > MAX_WORKING_DIRECTORY_LENGTH) return "length";
-	// eslint-disable-next-line no-control-regex
 	if (/[\u0000-\u001f\u007f]/.test(directory)) return "characters";
 	const prefix = ["~/", "$HOME/", "/"].find((candidate) => directory.startsWith(candidate));
 	const rest = prefix === undefined ? undefined : directory.slice(prefix.length);

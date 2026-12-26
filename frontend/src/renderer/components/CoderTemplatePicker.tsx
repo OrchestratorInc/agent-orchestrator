@@ -159,7 +159,6 @@ export function AdditionalRepositoriesPicker({ repos = [] }: { repos?: { label: 
 						<div className="overflow-hidden rounded-md" aria-label={t("coder.repos.label", { defaultValue: "Additional repositories" })}>
 							<div className="flex transition-transform duration-slow ease-out motion-reduce:transition-none" style={{ transform: `translateX(-${activeRepoIndex * 100}%)` }}>
 								{extraRepos.map((repo, index) => (
-									// eslint-disable-next-line react/no-array-index-key
 									<div key={index} className="flex w-full shrink-0 items-center gap-2 rounded-md border border-border bg-[var(--color-bg-import-card)] p-2">
 										{repos.length > 0 ? (
 											<SearchablePicker

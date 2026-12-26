@@ -157,7 +157,6 @@ export function Showcase({ children }: { children: ReactNode }) {
 /** A product screenshot drawn as an app window. */
 export function Screenshot({ src, alt, width, height }: { src: string; alt: string; width?: number; height?: number }) {
   return (
-    // eslint-disable-next-line @next/next/no-img-element
     <img src={src} alt={alt} width={width} height={height} loading="lazy" className="docs-screenshot" />
   );
 }
@@ -223,7 +222,6 @@ export function FeatureCard({
     <>
       <div className="docs-feature-art" data-align={align}>
         {image ? (
-          // eslint-disable-next-line @next/next/no-img-element
           <img src={image} alt={alt ?? ""} loading="lazy" className="docs-feature-image" />
         ) : (
           children

@@ -133,7 +133,6 @@ function Logo({ homeUrl }: { homeUrl: string }) {
   const docs = i18n._(msg`Docs`);
   return (
     <Link href={homeUrl} className="docs-logo" aria-label={`${COMPANY.NAME} ${docs}`}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/docs/ao-logo.svg" alt="" width={24} height={24} className="size-6 shrink-0" />
       <span>{COMPANY.NAME}</span>
       <span className="docs-wordmark-section">{docs}</span>

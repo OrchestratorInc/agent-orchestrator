@@ -56,7 +56,6 @@ export function Logo({ name, size = 20, className }: { name: string; size?: numb
   const file = FILE_LOGOS[key];
   if (file) {
     return (
-      // eslint-disable-next-line @next/next/no-img-element
       <img
         src={`/docs/logos/${file}`}
         alt=""
