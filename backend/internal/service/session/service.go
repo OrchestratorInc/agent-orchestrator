@@ -714,6 +714,16 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			// an explicit one.
 			cfg.Harness = roleHarness(project, cfg.Kind)
 		}
+		if cfg.AutomationRunID != nil && cfg.RequestedMode == "" {
+			harness := roleHarness(project, cfg.Kind)
+			if cfg.Harness != "" {
+				harness = cfg.Harness
+			}
+			if mode := sessionmanager.AutomationSessionMode(cfg.Kind, harness, cfg.AgentConfig.Effort); mode != "" {
+				// Named so a project change before launch cannot give another agent this mode.
+				cfg.Harness, cfg.RequestedMode = harness, mode
+			}
+		}
 	} else {
 		if cfg.IssueID != "" || strings.TrimSpace(cfg.Branch) != "" {
 			return domain.Session{}, 0, 0, apierr.Invalid("STANDALONE_PROJECT_FEATURE_UNSUPPORTED", "Standalone sessions do not support issues or branches", nil)

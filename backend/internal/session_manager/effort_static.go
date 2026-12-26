@@ -10,7 +10,8 @@ import (
 )
 
 // harnessTakesEffort reports whether a harness's launch takes an effort level
-// in every mode. Grok takes one only in Chat mode, so it is not listed.
+// in every mode. Grok takes one only in Chat mode and Copilot only in Terminal
+// mode, so neither is listed.
 func harnessTakesEffort(harness domain.AgentHarness) bool {
 	switch harness {
 	case domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessCommandCode, domain.HarnessHermes,
@@ -33,12 +34,23 @@ func harnessTakesEffortInMode(harness domain.AgentHarness, mode domain.SessionMo
 }
 
 func harnessEffortUnsupportedError(harness domain.AgentHarness) error {
-	return errors.Errorf("%w for harness %q: effort is only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, open-interpreter, perplexity, and freebuff agents, or Grok Chat or OpenCode Chat", ports.ErrUnsupportedEffort, harness)
+	return errors.Errorf("%w for harness %q: effort is only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, open-interpreter, perplexity, and freebuff agents, Grok Chat, OpenCode Chat, or Copilot Terminal", ports.ErrUnsupportedEffort, harness)
 }
 
 func kiroEffortLevelError(harness domain.AgentHarness, effort string) error {
 	return errors.Errorf("%w for harness %q: effort %q is not a Kiro level (%s)",
 		ports.ErrUnsupportedEffort, harness, effort, strings.Join(kiroagent.EffortLevels, ", "))
+}
+
+// AutomationSessionMode is the session mode an automation run on harness needs.
+// A Copilot worker with an effort runs in Terminal, the only mode where Copilot
+// takes one, so the saved effort does not depend on the daemon's default mode.
+// Every other run leaves the mode to the spawn's defaults.
+func AutomationSessionMode(kind domain.SessionKind, harness domain.AgentHarness, effort string) domain.SessionMode {
+	if harness == domain.HarnessCopilot && kind == domain.KindWorker && strings.TrimSpace(effort) != "" {
+		return domain.SessionModeTUI
+	}
+	return ""
 }
 
 // CheckEffortOffline refuses an explicit effort that no launch of harness can
@@ -47,12 +59,12 @@ func kiroEffortLevelError(harness domain.AgentHarness, effort string) error {
 // and a level no Claude model accepts. It returns an error wrapping
 // ports.ErrUnsupportedEffort, the same one a spawn gives for these cases.
 //
-// An empty effort or harness passes, and so do Grok and OpenCode (whose effort
+// An empty effort or harness passes, and so do Grok, OpenCode and Copilot (whose effort
 // depends on the session mode) and every catalog-backed level (Codex, Pi, ...),
 // which only the selected model's catalog or the agent's CLI can confirm.
 func CheckEffortOffline(harness domain.AgentHarness, effort string) error {
 	effort = strings.TrimSpace(effort)
-	if effort == "" || harness == "" || harness == domain.HarnessGrok ||
+	if effort == "" || harness == "" || harness == domain.HarnessGrok || harness == domain.HarnessCopilot ||
 		harness == domain.HarnessOpenCode || harness == domain.HarnessOpenCodeV2 {
 		return nil
 	}

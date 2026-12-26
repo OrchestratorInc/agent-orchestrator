@@ -801,6 +801,25 @@ func TestContinueSessionStartsNewSessionWhenPreviousCannotTakeIt(t *testing.T) {
 			p.Config.Worker.Harness = domain.HarnessCodex
 			s.projects["scheduled"] = p
 		}},
+		{name: "Copilot effort needs a terminal", edit: func(s *schedulerMemoryStore) {
+			rec := s.sessions["session-1"]
+			rec.Harness = domain.HarnessCopilot
+			s.sessions["session-1"] = rec
+			a := s.automations["automation-1"]
+			a.Harness, a.Effort = domain.HarnessCopilot, "high"
+			s.automations["automation-1"] = a
+		}},
+		{name: "Copilot effort with no project agent", edit: func(s *schedulerMemoryStore) {
+			rec := s.sessions["session-1"]
+			rec.Harness = domain.HarnessCopilot
+			s.sessions["session-1"] = rec
+			a := s.automations["automation-1"]
+			a.Harness, a.Effort = "", "high"
+			s.automations["automation-1"] = a
+			p := s.projects["scheduled"]
+			p.Config.Worker.Harness = ""
+			s.projects["scheduled"] = p
+		}},
 		{name: "starts fresh", edit: func(s *schedulerMemoryStore) {
 			a := s.automations["automation-1"]
 			a.ContinueSession = false
@@ -832,6 +851,27 @@ func TestContinueSessionStartsNewSessionWhenPreviousCannotTakeIt(t *testing.T) {
 				t.Fatalf("spawns=%d sent=%v run=%#v", len(spawner.calls), spawner.sent, run)
 			}
 		})
+	}
+}
+
+func TestEffortSavedDuringARunKeepsItsChatSession(t *testing.T) {
+	now := time.Now().UTC()
+	session := domain.SessionRecord{ID: "s", Kind: domain.KindWorker, Harness: domain.HarnessCopilot, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}}
+	store := continuedRunStore(now, session)
+	store.ready = true
+	task := store.automations["automation-1"]
+	task.Harness, task.Effort = domain.HarnessCopilot, "high"
+	store.automations[task.ID] = task
+	run := store.runs["run-1"]
+	run.Status = domain.AutomationRunRunning
+	store.runs[run.ID] = run
+	spawner := &recordingSpawner{store: store}
+	svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+	if err := svc.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(spawner.kills) != 0 || store.runs[run.ID].Status != domain.AutomationRunCompleted {
+		t.Fatalf("kills=%v run=%+v, want the run completed and its session kept", spawner.kills, store.runs[run.ID])
 	}
 }
 

@@ -168,7 +168,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	if input.Harness != "" && !input.Harness.IsKnown() {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HARNESS", "Unknown automation harness", nil)
 	}
-	if err := checkEffort(input.Harness, input.Effort); err != nil {
+	if err := s.checkEffort(ctx, domain.Automation{ProjectID: input.ProjectID, Kind: input.Kind, Harness: input.Harness, Effort: input.Effort}); err != nil {
 		return domain.Automation{}, err
 	}
 	now := s.clock().UTC()
@@ -352,10 +352,12 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 byte and 100 KiB", nil)
 		}
 	}
+	kindChanged := false
 	if input.Kind != nil {
 		if *input.Kind != domain.KindWorker && *input.Kind != domain.KindOrchestrator {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_KIND", "Automation kind must be worker or orchestrator", nil)
 		}
+		kindChanged = rec.Kind != *input.Kind
 		rec.Kind = *input.Kind
 	}
 	if input.Harness != nil {
@@ -384,7 +386,13 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		// Check against the harness the update leaves. A harness change without
 		// an effort clears it above, and an update that leaves effort alone
 		// keeps a stored value as it is, so renaming never starts failing.
-		if err := checkEffort(rec.Harness, rec.Effort); err != nil {
+		if err := s.checkEffort(ctx, rec); err != nil {
+			return domain.Automation{}, err
+		}
+	} else if kindChanged {
+		// A kept effort that the new kind's runs would always refuse fails
+		// the update rather than every later run.
+		if err := s.checkEffortMode(ctx, rec); err != nil {
 			return domain.Automation{}, err
 		}
 	}
@@ -468,15 +476,39 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 // checkEffort refuses, before it is saved, an effort that every run would fail
 // to launch with, using the spawn's own offline checks and error code. Levels
 // only the model catalog or the agent's CLI can judge, an effort with no
-// harness set (the project default decides at run time), and the model id are
+// harness set (the project default decides at run time, except for
+// checkEffortMode), and the model id are
 // left for the run to check.
-func checkEffort(harness domain.AgentHarness, effort string) error {
-	if err := sessionmanager.CheckEffortOffline(harness, effort); err != nil {
-		refusal := apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
-		refusal.Cause = sentryobs.ErrCallerInput
-		return refusal
+func (s *Service) checkEffort(ctx context.Context, definition domain.Automation) error {
+	if err := sessionmanager.CheckEffortOffline(definition.Harness, definition.Effort); err != nil {
+		return refusedEffort(err.Error())
+	}
+	return s.checkEffortMode(ctx, definition)
+}
+
+// checkEffortMode refuses a Copilot effort on an orchestrator automation,
+// including one that names no agent while its project's default is Copilot.
+// Copilot takes effort only in its Terminal, and an orchestrator run always
+// starts in Chat. A worker run is started in Terminal instead (see
+// sessionmanager.AutomationSessionMode).
+func (s *Service) checkEffortMode(ctx context.Context, definition domain.Automation) error {
+	if definition.Kind != domain.KindOrchestrator || strings.TrimSpace(definition.Effort) == "" {
+		return nil
+	}
+	harness, _, err := s.runHarness(ctx, definition)
+	if err != nil {
+		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	if harness == domain.HarnessCopilot {
+		return refusedEffort("Copilot takes a reasoning effort only in Terminal mode, and orchestrator automations run in Chat")
 	}
 	return nil
+}
+
+func refusedEffort(message string) error {
+	refusal := apierr.Invalid("UNSUPPORTED_EFFORT", message, nil)
+	refusal.Cause = sentryobs.ErrCallerInput
+	return refusal
 }
 
 // validateScratchpad holds a Scratchpad automation, one with no project, to the
