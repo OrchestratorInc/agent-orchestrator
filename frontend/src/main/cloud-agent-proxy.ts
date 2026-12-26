@@ -25,7 +25,7 @@ import { previewCertificate } from "./preview-certificate";
 // The agent browser can drive the person's logged-in pages: a socket or an
 // upload is taken only from the viewer's own origin.
 export type CloudAgentProxy = {
-	/** The session's agent browser for its agent tab; "" when the sandbox has none. With startBrowser, also one the agent has not used yet, and "forbidden" when the person may only view the session. */
+	/** The session's agent browser for its agent tab; "" when the sandbox has none. With startBrowser, also one the agent has not used yet, and "forbidden" when the person may only view the session. Without it, "reconnecting" while the session's worker is coming back: ask again within seconds. */
 	agentBrowserUrl: (baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser?: unknown) => Promise<string>;
 	/** Whether a URL is one of the agent-browser viewers this proxy serves now. */
 	isAgentBrowserUrl: (url: string) => boolean;
@@ -78,6 +78,13 @@ export function retryAfterMs(header: string | null): number {
 	return Math.min(Math.max(seconds, 5), 300) * 1_000;
 }
 
+// Whether a 409 says the worker is reconnecting rather than that the sandbox
+// has no agent browser (older CPs never say so).
+async function workerReconnecting(response: Response): Promise<boolean> {
+	const body: unknown = await response.json().catch(() => undefined);
+	return (body as { details?: { reason?: unknown } } | null | undefined)?.details?.reason === "worker_reconnecting";
+}
+
 /**
  * controlPlaneUrl, when given, is the configured control plane: the bearer
  * goes only there, and a session named on any other gets no agent browser.
@@ -94,7 +101,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 	let live: Running | undefined;
 	// Sessions whose agent browser the CP said is not connected, until when
 	// not to ask it again (its Retry-After).
-	const notConnectedUntil = new Map<string, number>();
+	const notConnectedUntil = new Map<string, { until: number }>();
 
 	const start = async (key: Buffer): Promise<Running> => {
 		const hosts = new Map<string, Target>();
@@ -264,14 +271,19 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			const sessionKey = `${base.href}\n${orgId}\n${sessionId}`;
 			const now = Date.now();
 			// Forget sessions whose wait is over, so closed ones do not pile up.
-			for (const [key, until] of notConnectedUntil) if (until <= now) notConnectedUntil.delete(key);
+			for (const [key, { until }] of notConnectedUntil) if (until <= now) notConnectedUntil.delete(key);
 			if (startBrowser !== true && notConnectedUntil.has(sessionKey)) return "";
 			const token = await bearer();
 			if (!token) return "";
 			const probe = await fetch(cpUrl(target, "stats"), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000) })
 				.catch(() => null);
 			if (probe?.status === 409) {
-				notConnectedUntil.set(sessionKey, Date.now() + retryAfterMs(probe.headers.get("retry-after")));
+				const wait = { until: Date.now() + retryAfterMs(probe.headers.get("retry-after")) };
+				notConnectedUntil.set(sessionKey, wait);
+				if (await workerReconnecting(probe)) {
+					if (notConnectedUntil.get(sessionKey) === wait) notConnectedUntil.delete(sessionKey);
+					return startBrowser === true ? "" : "reconnecting";
+				}
 			} else {
 				notConnectedUntil.delete(sessionKey);
 			}

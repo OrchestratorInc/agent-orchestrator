@@ -157,6 +157,55 @@ describe("cloud agent proxy", () => {
 		expect(seen).toHaveLength(2);
 	});
 
+	it("says the worker is reconnecting, and asks the CP again on the next call", async () => {
+		const { baseUrl, seen } = await startCp(() => 409, `{"code":"AGENT_BROWSER_UNAVAILABLE","details":{"reason":"worker_reconnecting"}}`, { "retry-after": "1" });
+		proxy = createCloudAgentProxy(() => dataDir);
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("reconnecting");
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("reconnecting");
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1", true)).toBe("");
+		expect(seen).toHaveLength(3);
+	});
+
+	it("keeps the Retry-After wait for a 409 that does not say the worker is reconnecting", async () => {
+		const { baseUrl, seen } = await startCp(() => 409, `{"code":"AGENT_BROWSER_UNAVAILABLE","details":{"reason":"other"}}`, { "retry-after": "1" });
+		proxy = createCloudAgentProxy(() => dataDir);
+		let now = 1_000_000;
+		vi.spyOn(Date, "now").mockImplementation(() => now);
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
+		now += 4_999;
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
+		expect(seen).toHaveLength(1);
+		now += 1;
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
+		expect(seen).toHaveLength(2);
+	});
+
+	it("keeps a newer 409's wait when an older answer turns out to be the worker reconnecting", async () => {
+		let requests = 0;
+		let finishReconnecting = () => {};
+		const { baseUrl } = await startCp();
+		cp?.removeAllListeners("request");
+		cp?.on("request", (_req, res) => {
+			if (++requests === 1) {
+				res.writeHead(409, { "retry-after": "60" });
+				res.write("{");
+				finishReconnecting = () => res.end(`"details":{"reason":"worker_reconnecting"}}`);
+			} else {
+				res.writeHead(409, { "retry-after": "60" });
+				res.end("{}");
+			}
+		});
+		proxy = createCloudAgentProxy(() => dataDir);
+		vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+		const reconnecting = proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1");
+		await vi.waitFor(() => expect(requests).toBe(1));
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1", true)).toBe("");
+		finishReconnecting();
+		expect(await reconnecting).toBe("reconnecting");
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
+		expect(requests).toBe(2);
+	});
+
 	it("reads Retry-After within bounds", () => {
 		expect(retryAfterMs(null)).toBe(30_000);
 		expect(retryAfterMs("soon")).toBe(30_000);

@@ -2017,6 +2017,41 @@ describe("useBrowserView", () => {
 			}
 		});
 
+		it("asks again after 1, 2, then every 5 seconds while a cloud session's worker is reconnecting, and from 1 second the next time", async () => {
+			vi.useFakeTimers();
+			try {
+				const browser = setupBridge();
+				const lookup = vi.spyOn(aoBridge.cloudCp, "agentBrowserUrl").mockResolvedValue("reconnecting");
+				const { unmount } = renderHook(() => useBrowserView({ sessionId: "ses-1", cloudAgentBrowser: { baseUrl: "https://cp.example", orgId: "org-1", sessionId: "ses-1" }, active: true, poppedOut: false }));
+				await act(() => vi.advanceTimersByTimeAsync(0));
+				let asked = 1;
+				expect(lookup).toHaveBeenCalledTimes(asked);
+				for (const wait of [1_000, 2_000, 5_000, 5_000]) {
+					await act(() => vi.advanceTimersByTimeAsync(wait - 1));
+					expect(lookup).toHaveBeenCalledTimes(asked);
+					await act(() => vi.advanceTimersByTimeAsync(1));
+					expect(lookup).toHaveBeenCalledTimes(++asked);
+				}
+				lookup.mockResolvedValueOnce("");
+				await act(() => vi.advanceTimersByTimeAsync(5_000));
+				expect(lookup).toHaveBeenCalledTimes(++asked);
+				await act(() => vi.advanceTimersByTimeAsync(2_000));
+				expect(lookup).toHaveBeenCalledTimes(++asked);
+				await act(() => vi.advanceTimersByTimeAsync(999));
+				expect(lookup).toHaveBeenCalledTimes(asked);
+				await act(() => vi.advanceTimersByTimeAsync(1));
+				expect(lookup).toHaveBeenCalledTimes(++asked);
+				expect(browser.openTab).not.toHaveBeenCalled();
+				unmount();
+				lookup.mockResolvedValue(agentUrl);
+				await act(() => vi.advanceTimersByTimeAsync(30_000));
+				expect(lookup).toHaveBeenCalledTimes(asked);
+				expect(browser.openTab).not.toHaveBeenCalled();
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		describe("an address typed in a Cloud session", () => {
 			const cloud = { sessionId: "ses-1", cloudAgentBrowser: { baseUrl: "https://cp.example", orgId: "org-1", sessionId: "ses-1" }, active: true, poppedOut: false };
 			const cloudViewId = "42:ses-1";
