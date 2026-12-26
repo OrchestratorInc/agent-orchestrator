@@ -263,6 +263,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 	},
 	{
 		id: "storage",
+		thisComputer: true,
 		icon: Database,
 		label: (t) => t("settings.storage.title"),
 		pageOnly: true,

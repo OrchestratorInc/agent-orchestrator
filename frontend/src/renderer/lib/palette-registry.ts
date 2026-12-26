@@ -161,7 +161,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 ];
 
 /** Pages and rows about the computer the desktop app runs on, which the web app's settings leave out. */
-const THIS_COMPUTER_SECTIONS = new Set<GlobalSettingsSection>(["mobile", "browserProfiles", "computerUse", "updates", "diagnostics"]);
+const THIS_COMPUTER_SECTIONS = new Set<GlobalSettingsSection>(["mobile", "browserProfiles", "computerUse", "storage", "updates", "diagnostics"]);
 const THIS_COMPUTER_ENTRIES = new Set([
 	"transparency", "session-interface", "default-editor", "version-refresh", "session-retention", "terminal-shell", "privacy", "analytics",
 	"error-events", "developer-mode", "cli-link", "split-panes", "remote-enable", "saved-hosts", "connection-password",
