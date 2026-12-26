@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 type handoffState struct {
@@ -15,6 +17,9 @@ type handoffState struct {
 
 // NativeSessionID returns the provider identity stored for a bridge session.
 func NativeSessionID(stateDir, bridgeID string) (string, bool, error) {
+	if _, err := uuid.Parse(bridgeID); err != nil {
+		return "", false, nil
+	}
 	state, err := readHandoffState(stateDir, bridgeID)
 	if os.IsNotExist(err) {
 		return "", false, nil
@@ -28,7 +33,7 @@ func NativeSessionID(stateDir, bridgeID string) (string, bool, error) {
 
 // PrepareNativeSession creates bridge state whose ID and provider identity are the native session ID.
 func PrepareNativeSession(stateDir, nativeID, cwd string) error {
-	if strings.TrimSpace(nativeID) == "" || strings.TrimSpace(cwd) == "" {
+	if _, err := uuid.Parse(nativeID); err != nil || strings.TrimSpace(cwd) == "" {
 		return os.ErrInvalid
 	}
 	state := handoffState{ID: nativeID, Cwd: cwd, NativeID: nativeID}
@@ -62,7 +67,7 @@ func PrepareNativeSession(stateDir, nativeID, cwd string) error {
 }
 
 func readHandoffState(stateDir, id string) (handoffState, error) {
-	if id == "" || strings.ContainsAny(id, `/\\`) || id == "." || id == ".." {
+	if _, err := uuid.Parse(id); err != nil {
 		return handoffState{}, os.ErrNotExist
 	}
 	data, err := os.ReadFile(filepath.Join(stateDir, "sessions", id, "session.json"))
