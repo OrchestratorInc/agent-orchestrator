@@ -160,6 +160,25 @@ type ListFollowUpsQuery struct {
 	All bool `query:"all,omitempty" description:"Include fired and canceled follow-ups."`
 }
 
+// WakeKeyParam is the {wakeKey} path parameter.
+type WakeKeyParam struct {
+	WakeKey string `path:"wakeKey" description:"Wake key from the wake message."`
+}
+
+// FinishWakeRequest is what an orchestrator chose to do with a wake.
+type FinishWakeRequest struct {
+	Show   string `json:"show" enum:"now,ask,digest,silent" description:"Whether and how the user hears about the wake."`
+	Text   string `json:"text,omitempty" description:"What the user reads; required unless show is silent."`
+	Reason string `json:"reason,omitempty" description:"Why, for the log."`
+}
+
+// FinishWakeResponse echoes the recorded choice.
+type FinishWakeResponse struct {
+	Show   string `json:"show"`
+	Text   string `json:"text,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
 // FollowUpIDParam is the {followUpId} path parameter.
 type FollowUpIDParam struct {
 	FollowUpID string `path:"followUpId" description:"Follow-up identifier."`

@@ -114,6 +114,15 @@ func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (r
 		var p domain.UnpausedPayload
 		_ = json.Unmarshal(event.Payload, &p)
 		t.Kind, t.Why = domain.WakeTriggerUnpause, "You were unpaused; this is what was held."
+		for _, w := range p.Watches {
+			t.FollowUpIDs = append(t.FollowUpIDs, w.FollowUpID)
+		}
+		for _, d := range p.FollowUps {
+			t.FollowUpIDs = append(t.FollowUpIDs, d.FollowUpID)
+		}
+		for _, r := range p.Routines {
+			t.Routines = append(t.Routines, r.Name)
+		}
 		for _, r := range p.Reports {
 			switch r.State {
 			case domain.ReportNeedsInput:
@@ -182,7 +191,7 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 			why = "Watch " + fu.ID + " on " + f.plainName(ctx, fu.TargetSessionID) + " timed out."
 		}
 		id := fu.ID
-		out = append(out, reportsvc.DueEvent{Key: "follow_up:" + id, Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
+		out = append(out, reportsvc.DueEvent{Key: "follow_up:" + id, Text: text, Why: why, FollowUpID: id, Commit: func(ctx context.Context, turnID string) error {
 			firedErr := f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
 			if _, err := f.store.CloseOrchestratorFollowUp(ctx, id, status, f.now().UTC()); err != nil {
 				return err
@@ -223,7 +232,7 @@ func (f *Filter) userDueEvent(fu domain.OrchestratorFollowUp, at time.Time) repo
 	}
 	id, rearm := fu.ID, fu.FireMode == domain.FollowUpUnlessEventBy
 	interval := UserFollowUpInterval(fu)
-	return reportsvc.DueEvent{Key: "follow_up:" + id + fmt.Sprintf(":%d", fu.Attempts), Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
+	return reportsvc.DueEvent{Key: "follow_up:" + id + fmt.Sprintf(":%d", fu.Attempts), Text: text, Why: why, FollowUpID: id, Commit: func(ctx context.Context, turnID string) error {
 		now := f.now().UTC()
 		firedErr := f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
 		var err error

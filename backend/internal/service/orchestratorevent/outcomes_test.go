@@ -12,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
@@ -1082,7 +1083,7 @@ func TestSubagentResultsSayHowToAnswerInV2Only(t *testing.T) {
 			t.Fatalf("%s submissions = %+v", mode, r.delivery.sent)
 		}
 		msg := r.delivery.sent[0].message
-		if !strings.Contains(msg, "use Decimal") || strings.Contains(msg, "end with no text") != (mode == domain.OrchestratorModeV2) {
+		if !strings.Contains(msg, "use Decimal") || strings.Contains(msg, "end this wake silently") != (mode == domain.OrchestratorModeV2) {
 			t.Fatalf("%s subagent result:\n%s", mode, msg)
 		}
 	}
@@ -1190,6 +1191,91 @@ func TestAReportReroutedFromAnExitedParentIsATrackedWake(t *testing.T) {
 	}
 }
 
+func (r *outcomeRig) subagent(state domain.ActivityState) domain.SessionRecord {
+	r.t.Helper()
+	rec, err := r.store.CreateSession(r.ctx, domain.SessionRecord{
+		ProjectID: "proj", Kind: domain.KindSubagent, ParentSessionID: r.orchestratorID(), Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+		Activity: domain.Activity{State: state, LastActivityAt: r.now}, CreatedAt: r.now, UpdatedAt: r.now,
+	})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return rec
+}
+
+// subagentWake wakes the orchestrator with a finished subagent and returns the wake key.
+func (r *outcomeRig) subagentWake() string {
+	r.t.Helper()
+	sub := r.subagent(domain.ActivityIdle)
+	if err := r.reports.FileForSubagent(r.ctx, sub, reportsvc.SubagentReport{ID: "rpt_sub", State: domain.ReportDone, Note: "use Decimal"}); err != nil {
+		r.t.Fatal(err)
+	}
+	r.afterGather()
+	r.runDue()
+	return r.lastWakeKey()
+}
+
+func (r *outcomeRig) lastWakeKey() string {
+	r.t.Helper()
+	if len(r.delivery.sent) == 0 {
+		r.t.Fatal("no wake was sent")
+	}
+	_, rest, _ := strings.Cut(r.delivery.sent[len(r.delivery.sent)-1].message, "Wake key: ")
+	key, _, _ := strings.Cut(rest, "\n")
+	return key
+}
+
+func (r *outcomeRig) finish(key string, show domain.WakeShow, text string) string {
+	r.t.Helper()
+	err := r.o.FinishWake(r.ctx, FinishWakeInput{SessionID: r.orchestratorID(), WakeKey: key, Show: show, Text: text})
+	var e *apierr.Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return ""
+}
+
+func (r *outcomeRig) noteTexts() string {
+	var out []string
+	for _, n := range r.notes {
+		out = append(out, n.Text)
+	}
+	return strings.Join(out, "|")
+}
+
+func TestSubagentResultReachesTheUser(t *testing.T) {
+	r := newOutcomeRig(t)
+	key := r.subagentWake()
+	if msg := r.delivery.sent[0].message; !strings.Contains(msg, "finish_wake") {
+		t.Fatalf("wake:\n%s", msg)
+	}
+	if code := r.finish(key, domain.WakeShowNow, "Use Decimal for money."); code != "" {
+		t.Fatalf("now = %q", code)
+	}
+	// The choice outlives a restart.
+	before := r.o
+	r.o = NewOutcomes(before.d)
+	r.endWakeTurn("narration nobody should read")
+	if got := r.noteTexts(); got != "Use Decimal for money." {
+		t.Fatalf("told = %q", got)
+	}
+}
+
+func TestSilentShowsNothingEvenWithText(t *testing.T) {
+	r := newOutcomeRig(t)
+	key := r.subagentWake()
+	if code := r.finish(key, domain.WakeShowSilent, "Still waiting on the other half."); code != "" {
+		t.Fatalf("silent = %q, want allowed", code)
+	}
+	r.endWakeTurn("still going")
+	if got := r.noteTexts(); got != "" {
+		t.Fatalf("told = %q, want nothing", got)
+	}
+}
+
 // The chat already shows what a wake said once the user's message joined it, so only what it hides is told.
 func TestWakeTheUserJoinedTellsOnlyWhatTheChatHides(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -1220,6 +1306,92 @@ func TestWakeTheUserJoinedTellsOnlyWhatTheChatHides(t *testing.T) {
 				t.Fatalf("told %q, open %+v; want %q and the wake ended", told, r.o.open, tc.told)
 			}
 		})
+	}
+}
+
+func TestFinishWakeChoices(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.report(r.session(domain.KindWorker), domain.ReportStuck, "migration fails")
+	r.afterGather()
+	r.runDue()
+	key := r.lastWakeKey()
+	for _, tc := range []struct {
+		key  string
+		show domain.WakeShow
+		text string
+		want string
+	}{
+		{key, "later", "x", "INVALID_FINISH_WAKE"},
+		{key, domain.WakeShowNow, " ", "FINISH_WAKE_TEXT_REQUIRED"},
+		{"wk_other", domain.WakeShowSilent, "", "WAKE_NOT_OPEN"},
+		{key, domain.WakeShowDigest, "CI is slow", ""},
+		{key, domain.WakeShowSilent, "", ""},
+	} {
+		if got := r.finish(tc.key, tc.show, tc.text); got != tc.want {
+			t.Errorf("finish %s %s = %q, want %q", tc.key, tc.show, got, tc.want)
+		}
+	}
+	if got := r.finish(key, domain.WakeShowAsk, "Retry the migration"); got != "" {
+		t.Errorf("ask = %q", got)
+	}
+	r.endWakeTurn("")
+	if got := r.noteTexts(); got != "Retry the migration" || len(r.alerts) != 1 {
+		t.Fatalf("told = %q, alerts = %+v, want the ask shown and notified", got, r.alerts)
+	}
+}
+
+func TestDigestChoiceShowsNowWhileTheDigestIsOff(t *testing.T) {
+	r := newOutcomeRig(t)
+	key := r.subagentWake()
+	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = false })
+	if got := r.finish(key, domain.WakeShowDigest, "CI is slow"); got != "" {
+		t.Fatalf("digest while off = %q, want accepted", got)
+	}
+	r.endWakeTurn("")
+	if got := r.noteTexts(); got != "CI is slow" {
+		t.Fatalf("told = %q, want the text shown now", got)
+	}
+}
+
+func TestUndecidedWakeIsRemindedOnceThenNoticed(t *testing.T) {
+	for name, tc := range map[string]struct{ reply, want string }{
+		"ignored":  {"", ""},
+		"answered": {"Use Decimal.", "Use Decimal."},
+	} {
+		r := newOutcomeRig(t)
+		r.o.d.Remind = r.delivery.Submit
+		r.subagentWake()
+		r.endWakeTurn("")
+		if len(r.delivery.sent) != 1 {
+			t.Fatalf("%s: reminded inside the ending turn", name)
+		}
+		if err := r.h.Tick(r.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(r.delivery.sent) != 2 || !strings.Contains(r.delivery.sent[1].message, "Call finish_wake for this wake key now") || r.noteTexts() != "" {
+			t.Fatalf("%s: sent = %+v, told = %q, want one reminder and nothing told", name, r.delivery.sent, r.noteTexts())
+		}
+		r.endWakeTurn(tc.reply)
+		_ = r.h.Tick(r.ctx)
+		if got := r.noteTexts(); got != tc.want || len(r.delivery.sent) != 2 {
+			t.Fatalf("%s: told = %q after %d sends, want %q", name, got, len(r.delivery.sent), tc.want)
+		}
+	}
+}
+
+type absorbedStore struct{ OutcomeStore }
+
+func (absorbedStore) TurnAbsorbedBy(context.Context, string) (string, error) { return "turn-user", nil }
+
+func TestWakeThatJoinedARunningTurnIsNotReminded(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.o.d.Remind = r.delivery.Submit
+	r.subagentWake()
+	r.o.d.Store = absorbedStore{r.o.d.Store}
+	r.endWakeTurn("")
+	_ = r.h.Tick(r.ctx)
+	if len(r.delivery.sent) != 1 || r.noteTexts() != "" {
+		t.Fatalf("sent = %+v, told = %q, want no reminder or notice", r.delivery.sent, r.noteTexts())
 	}
 }
 
@@ -1256,5 +1428,49 @@ func TestAFailedTellKeepsThatTheUserJoinedTheWake(t *testing.T) {
 
 	if len(r.notes) != 1 || r.notes[0].Text != "All green." || len(r.pendingDigestTexts()) != 0 {
 		t.Fatalf("notes = %+v digest = %v, want the answer told on retry", r.notes, r.pendingDigestTexts())
+	}
+}
+
+// What finish_wake holds is not in the chat, so a wake the user joined still tells it unless the chat shows the same words.
+func TestAChoiceInAWakeTheUserJoined(t *testing.T) {
+	for name, tc := range map[string]struct {
+		show  domain.WakeShow
+		text  string
+		reply string
+		said  []string
+		told  string
+	}{
+		"now, other answer":      {domain.WakeShowNow, "Use Decimal.", "", []string{"CI is green."}, "Use Decimal."},
+		"now, same answer":       {domain.WakeShowNow, "Use Decimal.", "", []string{"Use Decimal."}, ""},
+		"now, no answer":         {domain.WakeShowNow, "Use Decimal.", "", []string{}, "Use Decimal."},
+		"silent after answering": {domain.WakeShowSilent, "", "CI is green.", []string{"CI is green."}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOutcomeRig(t)
+			r.setDigest(false)
+			key := r.subagentWake()
+			if code := r.finish(key, tc.show, tc.text); code != "" {
+				t.Fatalf("finish = %q", code)
+			}
+			r.users["turn-1"], r.resent["turn-1"], r.replies["turn-again"] = tc.said, "turn-again", tc.reply
+			r.endWakeTurn(tc.reply)
+			if got := r.noteTexts(); got != tc.told || len(r.o.open) != 0 {
+				t.Fatalf("told = %q, open %+v; want %q and the wake ended", got, r.o.open, tc.told)
+			}
+		})
+	}
+}
+
+func TestAnUndecidedWakeTheUserJoinedIsReminded(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.o.d.Remind = r.delivery.Submit
+	r.subagentWake()
+	r.users["turn-1"] = []string{"CI is green."}
+	r.endWakeTurn("")
+	if err := r.h.Tick(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.delivery.sent) != 2 {
+		t.Fatalf("sent = %d, want the wake and its reminder", len(r.delivery.sent))
 	}
 }

@@ -21257,6 +21257,70 @@ paths:
         conversation for another machine
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/wakes/{wakeKey}/finish:
+    post:
+      operationId: finishWake
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Wake key from the wake message.
+        in: path
+        name: wakeKey
+        required: true
+        schema:
+          description: Wake key from the wake message.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinishWakeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinishWakeResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record what the user hears of an orchestrator's wake (V2)
+      tags:
+      - reports
   /api/v1/sessions/{sessionId}/workspace/branches:
     get:
       operationId: listSessionWorkspaceBranches
@@ -33431,6 +33495,36 @@ components:
       required:
       - server
       - callbackUrl
+      type: object
+    FinishWakeRequest:
+      properties:
+        reason:
+          description: Why, for the log.
+          type: string
+        show:
+          description: Whether and how the user hears about the wake.
+          enum:
+          - now
+          - ask
+          - digest
+          - silent
+          type: string
+        text:
+          description: What the user reads; required unless show is silent.
+          type: string
+      required:
+      - show
+      type: object
+    FinishWakeResponse:
+      properties:
+        reason:
+          type: string
+        show:
+          type: string
+        text:
+          type: string
+      required:
+      - show
       type: object
     FollowUpResponse:
       properties:

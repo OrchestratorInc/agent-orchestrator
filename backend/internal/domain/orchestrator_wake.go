@@ -72,11 +72,23 @@ type WakeTriggerKind string
 // Wake trigger kinds.
 const (
 	WakeTriggerWorkerReport  WakeTriggerKind = "worker_report"
+	WakeTriggerSubagent      WakeTriggerKind = "subagent"
 	WakeTriggerFollowUp      WakeTriggerKind = "follow_up"
 	WakeTriggerRoutine       WakeTriggerKind = "routine"
 	WakeTriggerHealth        WakeTriggerKind = "health"
 	WakeTriggerUnpause       WakeTriggerKind = "unpause"
 	WakeTriggerUserPiggyback WakeTriggerKind = "user_piggyback"
+)
+
+// WakeShow is what a V2 orchestrator chose to do with a wake.
+type WakeShow string
+
+// Wake choices: ask is a message that also sends the needs-you notification.
+const (
+	WakeShowNow    WakeShow = "now"
+	WakeShowAsk    WakeShow = "ask"
+	WakeShowDigest WakeShow = "digest"
+	WakeShowSilent WakeShow = "silent"
 )
 
 // WakeDowngrade is the guardrail that changed a tell.

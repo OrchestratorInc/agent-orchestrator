@@ -126,6 +126,19 @@ func digestParams(item domain.OrchestratorDigestItem) gen.CreateOrchestratorDige
 	}
 }
 
+// TurnAbsorbedBy is the running turn a steered turn, or the later one its input was sent again in, joined; "" when it
+// ran on its own.
+func (s *Store) TurnAbsorbedBy(ctx context.Context, turnID string) (string, error) {
+	turn, err := s.redeliveredTurn(ctx, turnID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return turn.PromotedToTurnID.String, nil
+}
+
 // WakeTurnReply reports the state a turn ended in, or "" while it has not, and what a completed turn ended
 // by saying: its assistant text after its last tool call, or "" when it ended on a tool call, said nothing,
 // or was absorbed into another turn. A failed or stopped turn has no reply: its last text is narration it

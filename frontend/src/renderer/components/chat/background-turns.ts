@@ -119,9 +119,12 @@ export function isDaemonLead(lead: ConversationItem | undefined): boolean {
 
 const SUBAGENT_NOTE = "The user doesn't see this message or your subagents.";
 
-/** AO's message bringing an orchestrator its subagents' results (`orchestratorv2.SubagentNote`). */
+/** Only a wake AO tracks carries a key, and its answer reaches the chat as a message of its own. */
+const WAKE_KEY = /^Why you woke: .*\nWake key: /;
+
+/** AO's message bringing an orchestrator its subagents' results (`orchestratorv2.SubagentNote`) in a turn no wake owns. */
 const isSubagentResults = (item: ConversationItem | undefined) =>
-	item?.kind === "message" && item.role === "user" && item.origin === "automation" && item.text.includes(SUBAGENT_NOTE);
+	item?.kind === "message" && item.role === "user" && item.origin === "automation" && item.text.includes(SUBAGENT_NOTE) && !WAKE_KEY.test(item.text);
 
 const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_tool", "ao_action", "approval", "user_input"]);
 

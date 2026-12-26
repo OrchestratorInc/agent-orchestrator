@@ -100,6 +100,7 @@ var catalog = []Action{
 	onSession("follow-up.list", LevelRead, http.MethodGet, "/follow-ups"),
 	onSession("follow-up.create", LevelOperate, http.MethodPost, "/follow-ups"),
 	onSession("follow-up.cancel", LevelOperate, http.MethodPost, "/follow-ups/{followUpId}/cancel"),
+	onSession("wake.finish", LevelOperate, http.MethodPost, "/wakes/{wakeKey}/finish"),
 	machine("agent.refresh", LevelOperate, http.MethodPost, "/api/v1/agents/refresh"),
 	machine("agent.ensure-ready", LevelOperate, http.MethodPost, "/api/v1/agents/readiness/ensure"),
 	machine("agent.probe", LevelOperate, http.MethodPost, "/api/v1/agents/{agent}/probe"),

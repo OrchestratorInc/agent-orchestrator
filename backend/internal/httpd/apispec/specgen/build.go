@@ -773,6 +773,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersReportOutputRequest":              "ReportOutputRequest",
 	"ControllersCreateReportResponse":             "CreateReportResponse",
 	"ControllersCreateFollowUpRequest":            "CreateFollowUpRequest",
+	"ControllersFinishWakeRequest":                "FinishWakeRequest",
+	"ControllersFinishWakeResponse":               "FinishWakeResponse",
 	"ControllersFollowUpResponse":                 "FollowUpResponse",
 	"ControllersListFollowUpsResponse":            "ListFollowUpsResponse",
 	"ControllersRoutineResponse":                  "RoutineResponse",
@@ -1466,6 +1468,12 @@ func followUpOperations() []operation {
 		summary:    "Cancel an open follow-up (V2)",
 		pathParams: []any{controllers.SessionIDParam{}, controllers.FollowUpIDParam{}},
 		resps:      append([]respUnit{{http.StatusOK, controllers.FollowUpResponse{}}, {http.StatusConflict, envelope.APIError{}}}, errs...),
+	}, {
+		method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/wakes/{wakeKey}/finish", id: "finishWake", tag: "reports",
+		summary:    "Record what the user hears of an orchestrator's wake (V2)",
+		pathParams: []any{controllers.SessionIDParam{}, controllers.WakeKeyParam{}},
+		reqBody:    controllers.FinishWakeRequest{},
+		resps:      append([]respUnit{{http.StatusOK, controllers.FinishWakeResponse{}}, {http.StatusConflict, envelope.APIError{}}}, errs...),
 	}, {
 		method: http.MethodGet, path: "/api/v1/projects/{id}/follow-ups", id: "listProjectFollowUps", tag: "projects",
 		summary:    "List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days (V2)",
