@@ -139,6 +139,8 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 		Lines:        80,
 		// JCode redraws cell by cell, so the raw byte stream may never hold a marker whole.
 		RenderedScreen: true,
+		// Messages are refused until the first hook, which can trail the composer on a busy machine.
+		RequireCurrentLaunchSignal: true,
 		// On first run a bare composer shows briefly before the start-choice page replaces it.
 		BlockingPatterns: []string{"connecting to server"},
 		Settle:           2 * time.Second,

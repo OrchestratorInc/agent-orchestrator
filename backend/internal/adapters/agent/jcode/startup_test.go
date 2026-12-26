@@ -38,6 +38,9 @@ func TestStartupCommandAnswersFirstRunChoiceWithANewSession(t *testing.T) {
 	if hints.Settle < time.Second {
 		t.Fatalf("settle = %v: a key sent to the pre-page composer lets Enter pick \"Find bugs\"", hints.Settle)
 	}
+	if hints.RequireCurrentLaunchSignal != p.FirstSignalProvesInputReady() {
+		t.Fatal("the opening prompt must wait for the hook that ends the send refusal, or spawn fails")
+	}
 	command, err := p.AfterStartCommand(context.Background(), ports.LaunchConfig{})
 	if err != nil || command != "\x1b[C" {
 		t.Fatalf("startup command = %q, %v", command, err)
