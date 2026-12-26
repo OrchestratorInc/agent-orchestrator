@@ -15,7 +15,8 @@ import { describe, expect, it } from "vitest";
  * a slower timer with a refetch after the action.
  *
  * A cloud query is a query object with a refetchInterval whose queryKey names
- * cloud or a control plane base URL, or whose queryFn names cloud. Its
+ * cloud or a control plane base URL, or whose queryFn names cloud; without a
+ * queryKey, one that spreads options that name them. Its
  * interval is followed through literals, constants (here or imported),
  * conditionals and the functions that return it. A path this test cannot
  * follow counts as not paced; an interval it cannot read is left to
@@ -53,7 +54,7 @@ const DAEMON_PATHS: Record<string, string> = {
 	"hooks/useOrchestratorFollowUps.ts#key": "One query for local and Cloud projects: a local project's reminders are read from its daemon; Cloud ones go through cloudPoll.",
 	"hooks/useProjectBot.ts#ensure-chat": "One query for local and Cloud projects: a local project's chat is started by its daemon; a Cloud one goes through cloudPoll.",
 	"hooks/useBotLastMessage.ts#queryKey": "One query for local and Cloud bots: a local bot's chat is read from its daemon; a Cloud one goes through cloudPoll.",
-	"hooks/useSessionScmSummary.ts#queryKey": "One query for local and Cloud sessions: a local session's pull requests are read from its daemon; a Cloud one goes through cloudPoll.",
+	"hooks/useSessionScmSummary.ts#read": "One query for local and Cloud sessions: a local session's pull requests are read from its daemon; a Cloud one goes through cloudPoll.",
 	"hooks/useSessionInterfaceTransition.ts#sessionInterfaceTransitionQueryKey": "One query for local and Cloud sessions: a local switch is read from the daemon; a Cloud one goes through cloudPoll.",
 };
 
@@ -331,10 +332,13 @@ function cloudPollers(): Poller[] {
 				if (interval) {
 					const key = property(node, "queryKey");
 					const queryFn = property(node, "queryFn");
-					const named = key && ts.isIdentifier(key) ? definition(source, key.text) : undefined;
-					const keyText = named ? named.node.getText(named.source) : (key?.getText(source) ?? "");
+					// Without a key of its own it takes one from the options it spreads.
+					const spread = key ? undefined : node.properties.find(ts.isSpreadAssignment)?.expression;
+					const from = key ?? spread;
+					const named = from && ts.isIdentifier(from) ? definition(source, from.text) : undefined;
+					const keyText = named ? named.node.getText(named.source) : (from?.getText(source) ?? "");
 					const cloud = /cloud|baseUrl/i.test(keyText) || (queryFn !== undefined && /cloud/i.test(queryFn.getText(source)));
-					if (cloud) pollers.push({ id: `${relative}#${keyHead(key, source)}`, line: lineOf(interval, source), ...pacing(interval, source) });
+					if (cloud) pollers.push({ id: `${relative}#${spread && ts.isIdentifier(spread) ? spread.text : keyHead(key, source)}`, line: lineOf(interval, source), ...pacing(interval, source) });
 				}
 			}
 			ts.forEachChild(node, visit);
