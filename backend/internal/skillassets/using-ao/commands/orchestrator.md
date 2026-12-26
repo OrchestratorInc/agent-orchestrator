@@ -94,8 +94,8 @@ Nothing held is lost:
   unpause. They come in one message that starts `While paused:` with a summary
   of each, followed by the details.
 - What you show with `finish_wake` on a background wake becomes a line in the user's digest when the
-  digest is on. When it is off, it waits and is sent after the unpause, except
-  that `digest` is refused while the digest is off. Answers to the user's own messages are never held: give them
+  digest is on. When it is off, it waits and is sent after the unpause, `digest`
+  text included. Answers to the user's own messages are never held: give them
   right away.
 
 ```
