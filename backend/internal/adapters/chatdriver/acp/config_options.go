@@ -45,6 +45,15 @@ func (c *conversation) ListConfigOptions(ctx context.Context) ([]ports.ChatConfi
 	return options, nil
 }
 
+// ValidateModelSwitch checks whether switching to model is permitted before any
+// running turn is stopped for switch-and-continue.
+func (c *conversation) ValidateModelSwitch(ctx context.Context, model string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.checkModelSwitch(ctx, model)
+}
+
 // SetConfigOption applies exactly the type the provider advertised and replaces
 // the whole catalog from the response. A model switch can change the effort and
 // fast-mode options, so updating only the selected row would immediately make the
@@ -85,6 +94,11 @@ func (c *conversation) SetConfigOption(
 		return nil, errors.Errorf("%w: unknown ACP session config option %q", ports.ErrChatConfigOptionInvalid, id)
 	}
 	if id == "model" && value.Boolean == nil {
+		if c.harness == domain.HarnessAutohand {
+			if resolved, ok := resolveModelChoice(c.harness, option.Choices, value.Select); ok {
+				value.Select = resolved
+			}
+		}
 		if err := c.checkModelSwitch(ctx, value.Select); err != nil {
 			return nil, err
 		}
@@ -154,6 +168,12 @@ func (c *conversation) SetConfigOption(
 		// session opened on.
 		c.mu.Lock()
 		c.unofferedModel = ""
+		c.mu.Unlock()
+	}
+	if id == "effort" || option.Category == "thought_level" {
+		c.mu.Lock()
+		c.rejectedEffort = ""
+		c.restoredEffort = ""
 		c.mu.Unlock()
 	}
 	// ACP marks the response's configOptions required and defines it as the full
@@ -501,12 +521,14 @@ func resolveModelChoice(harness domain.AgentHarness, choices []ports.ChatConfigO
 		return resolved, true
 	}
 	if harness == domain.HarnessAutohand {
-		// AO's Autohand catalog prefixes a bare model with its provider
-		// ("autohandai/fantail"), while `autohand --acp` lists the configured
-		// provider's own ids ("fantail"). An id that already has a slash, such
-		// as OpenRouter's "anthropic/claude-sonnet-5", matched exactly above.
-		if model, found := strings.CutPrefix(requested, "autohandai/"); found && model != "" {
-			return resolveLegacyModelChoice(choices, model)
+		provider, model, ok := strings.Cut(requested, "/")
+		if ok && model != "" && !strings.Contains(model, "/") {
+			switch provider {
+			case "autohandai", "anthropic", "openai", "ollama", "llamacpp", "mlx", "llmgateway", "azure", "zai", "sakana", "vertexai", "xai", "cerebras", "nvidia", "deepseek", "bedrock":
+				if choiceOffered(choices, model) {
+					return model, true
+				}
+			}
 		}
 		return "", false
 	}

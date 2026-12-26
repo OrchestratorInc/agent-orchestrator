@@ -21,6 +21,8 @@ describe("connected remote hosts", () => {
 			close: async () => { closed++; },
 		}));
 		await registry.connect(workbox);
+		await expect(registry.connect({ ...workbox, label: "Studio" })).resolves.toMatchObject({ label: "Studio" });
+		expect(closed).toBe(0);
 		await registry.disconnectAll();
 		expect(closed).toBe(1);
 		await expect(registry.connect(workbox)).resolves.toMatchObject({ hostId: workbox.hostId });

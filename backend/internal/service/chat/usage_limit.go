@@ -59,13 +59,8 @@ type failedTurnQueueHoldStore interface {
 	ConversationQueueHeldByFailedTurn(context.Context, string) (bool, error)
 }
 
-// queueHeldByFailedTurn reports, for a provider switch, whether the latest
-// settled turn failed. Only a completed turn releases queued work (see the
-// ChatEventTurnCompleted drain), so a failed turn holds the queue whoever
-// authored its prompt, while the stored hold queueHeld reads is only written when
-// a usage limit fails the user's own prompt. A limit on an automated one (a
-// review nudge) therefore left the switch refused while the desktop picker,
-// which applies this rule (queueHeldByFailure), offered it (#9794).
+// A failed turn can leave messages waiting without a stored usage-limit hold,
+// including queues from older daemons. Match the desktop picker (#9794).
 func queueHeldByFailedTurn(ctx context.Context, store any, conversationID string) (bool, error) {
 	holds, ok := store.(failedTurnQueueHoldStore)
 	if !ok {

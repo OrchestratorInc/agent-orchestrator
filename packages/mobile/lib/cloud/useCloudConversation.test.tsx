@@ -2,7 +2,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import type { ConversationSnapshot } from "../chat/types";
-import { turnSettingsRows } from "../chat/turnSettingsModel";
+import { NOT_REPORTED, turnSettingsRows } from "../chat/turnSettingsModel";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
 import type { CloudClient } from "./client";
 import { cachedAgentCatalog } from "./modelCatalog";
@@ -565,6 +565,30 @@ describe("a shared session's owner-set settings", () => {
 		expect(rows().find((row) => row.id === "variant-effort")?.value).toBe("Low");
 	});
 
+	it("names no AGY model from the release list's default until the account's list answers", async () => {
+		const names: Record<string, string> = {
+			"gemini-4-neon-high": "Gemini 4 Neon (High)",
+			"gemini-4-neon-low": "Gemini 4 Neon (Low)",
+			"gemini-4-hydrogen-high": "Gemini 4 Hydrogen (High)",
+			"gemini-4-hydrogen-low": "Gemini 4 Hydrogen (Low)",
+		};
+		const listed = (defaultId: string) => Object.entries(names).map(([id, displayName]) => ({ id, displayName, default: id === defaultId }));
+		let answerWorker!: () => void;
+		const worker = new Promise<void>((resolve) => { answerWorker = resolve; });
+		const client = Object.assign(cloud(), {
+			getSession: async () => ({ session: { ...SESSION, harness: "agy", currentModel: "" } }),
+			listChatModels: async () => { await worker; return { models: listed("gemini-4-neon-high"), accountListed: true }; },
+			listAgentModels: vi.fn(async () => ({ models: listed("gemini-4-hydrogen-high"), source: "release" })),
+		});
+		await open(client);
+		await settle();
+		const model = () => turnSettingsRows(chat.snapshot!, chat.models, []).find((row) => row.id === "model")?.value;
+		expect(model()).toBe(NOT_REPORTED);
+		await act(async () => { answerWorker(); });
+		await settle();
+		expect(model()).toBe("Gemini 4 Neon");
+	});
+
 	// The new agent answers a message sent with an agent switch, on the model the
 	// switch named: Claude's "opus" went to Codex before.
 	it("sends none of the old agent's picks with a message sent after an agent switch", async () => {
@@ -751,6 +775,29 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settings).toEqual({ model: "sonnet" });
 		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "sonnet" });
 		expect(saved.has("ao.cloud.turnSettings.org.s1")).toBe(false);
+	});
+
+	// The composer hands every setting it shows back with a pick.
+	it("keeps the approval mode the session runs on out of the owner's choices until they pick one", async () => {
+		const client = withSettings();
+		const base = client.getSession;
+		client.getSession = vi.fn(async (...args: Parameters<typeof base>) => {
+			const answer = await base(...args);
+			return { ...answer, session: { ...answer.session, currentApprovalMode: "bypass-permissions" } };
+		}) as typeof base;
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(chat.snapshot!.settings.approvalMode).toBe("bypass-permissions");
+		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, model: "sonnet" }); });
+		await settle();
+		expect(chat.settings).toMatchObject({ model: "sonnet" });
+		expect(chat.settings.approvalMode).toBeUndefined();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", expect.not.objectContaining({ approvalMode: expect.anything() }));
+		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "auto" }); });
+		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "bypass-permissions" }); });
+		expect(chat.settings.approvalMode).toBe("bypass-permissions");
 	});
 
 	// Live state that arrived before the phone read its stored choice marked the

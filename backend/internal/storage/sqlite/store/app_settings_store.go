@@ -41,8 +41,6 @@ type AppSettings struct {
 	// Canvas is the design canvas (Developer mode): new chat sessions get the
 	// canvas tools.
 	Canvas bool
-	// BotsExperience shows the bot UI in the app. Off by default.
-	BotsExperience bool
 	// NotificationsRevamp mirrors the app's Notifications revamp preview
 	// (Developer mode). Off by default.
 	NotificationsRevamp bool
@@ -56,7 +54,10 @@ type AppSettings struct {
 	AccountHandoff       bool
 	// ArchiveOnMerge archives a worker session once all its pull requests merge.
 	ArchiveOnMerge bool
-	UpdatedAt      time.Time
+	// StandaloneDefault is what a session without a project starts with when
+	// its spawn names no agent or model.
+	StandaloneDefault domain.StandaloneDefault
+	UpdatedAt         time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -69,6 +70,10 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 	if err := json.Unmarshal([]byte(row.HarnessDefaults), &defaults); err != nil {
 		return AppSettings{}, errors.Errorf("read harness defaults: %w", err)
 	}
+	var standalone domain.StandaloneDefault
+	if err := json.Unmarshal([]byte(row.StandaloneDefault), &standalone); err != nil {
+		return AppSettings{}, errors.Errorf("read standalone default: %w", err)
+	}
 	return AppSettings{
 		HarnessDefaults: defaults,
 		// Normalized on read: a value written by a build that knows a mode this
@@ -80,7 +85,6 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		CommitAttribution:   row.CommitAttribution,
 		SkillSharing:        row.SkillSharing,
 		Canvas:              row.Canvas,
-		BotsExperience:      row.BotsExperience,
 		NotificationsRevamp: row.NotificationsRevamp,
 		OrchestratorMode:    domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
 		OrchestratorNotifications: domain.OrchestratorNotifications{
@@ -90,6 +94,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
 		ArchiveOnMerge:       row.ArchiveOnMerge,
+		StandaloneDefault:    standalone,
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
 }
@@ -222,19 +227,6 @@ func (s *Store) SetNotificationsRevamp(ctx context.Context, enabled bool, now ti
 	})
 }
 
-// SetBotsExperience persists whether the app shows the bot UI.
-func (s *Store) SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.SetBotsExperience(ctx, gen.SetBotsExperienceParams{
-		BotsExperience: enabled,
-		UpdatedAt:      now,
-	}); err != nil {
-		return errors.Errorf("set bots experience: %w", err)
-	}
-	return nil
-}
-
 // SetOrchestratorMode persists which interface the app shows.
 func (s *Store) SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode, now time.Time) error {
 	s.writeMu.Lock()
@@ -312,4 +304,18 @@ func (s *Store) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness
 		return err
 	}
 	return s.qw.SetHarnessDefault(ctx, gen.SetHarnessDefaultParams{HarnessPath: path, Config: string(data), UpdatedAt: now})
+}
+
+// SetStandaloneDefault replaces the default for sessions without a project.
+func (s *Store) SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault, now time.Time) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetStandaloneDefault(ctx, gen.SetStandaloneDefaultParams{StandaloneDefault: string(data), UpdatedAt: now}); err != nil {
+		return errors.Errorf("set standalone default: %w", err)
+	}
+	return nil
 }

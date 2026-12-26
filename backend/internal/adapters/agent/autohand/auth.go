@@ -24,8 +24,7 @@ const durableCredentialPrefix = "ahc_"
 // "Not signed in" and the ACP adapter's session/new returns "Authentication
 // required" until `autohand login` has stored an account token in its config.
 // Provider API keys only choose the model and never stand in for that sign-in,
-// so they are not evidence here. Only `--bare` accepts AUTOHAND_API_KEY instead,
-// and AO does not launch Autohand in bare mode.
+// AO uses CLI login, not the separate bare-mode or Desktop account-token flows.
 func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.AgentAuthStatusUnknown, err

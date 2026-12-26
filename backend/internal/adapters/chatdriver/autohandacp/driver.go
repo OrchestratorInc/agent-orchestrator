@@ -19,6 +19,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -39,12 +40,16 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 
 func newDriver(plugin nativeacp.Plugin, probe nativeacp.VersionProbe, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
-		Harness:         domain.HarnessAutohand,
-		Configure:       nativeacp.RefuseDisabledTools("Autohand ACP", configure),
-		SessionMode:     sessionMode,
-		SessionOptions:  sessionOptions,
-		SessionPreamble: sessionPreamble,
-		VersionProbe:    probe,
+		Harness:              domain.HarnessAutohand,
+		Configure:            nativeacp.RefuseDisabledTools("Autohand ACP", configure),
+		SessionMode:          sessionMode,
+		SessionOptions:       sessionOptions,
+		SessionPreamble:      sessionPreamble,
+		ResetsConversation:   resetsConversation,
+		SuppressSessionModes: true,
+		HideCommand:          acpdriver.HideCommands("yolo", "automode", "settings"),
+		ValidatePrompt:       validatePrompt,
+		VersionProbe:         probe,
 		// Ask mode raises every gated action over ACP. AO answers them itself
 		// only in its auto modes; default and accept-edits keep the user's
 		// approval flow (accept-edits allows a file change once).
@@ -56,7 +61,8 @@ func newDriver(plugin nativeacp.Plugin, probe nativeacp.VersionProbe, log *slog.
 // are set over ACP after session/new, and standing instructions travel as the
 // session preamble: in ACP mode Autohand ignores its system-prompt flags.
 func configure(context.Context, acpdriver.LaunchConfig) ([]string, map[string]string, error) {
-	return []string{"--acp"}, nil, nil
+	// Autohand restores its launch-time permission baseline when leaving YOLO.
+	return []string{"--acp", "--set", "permissions.mode=interactive", "--set", "permissions.rememberSession=false"}, nil, nil
 }
 
 // sessionMode maps AO's approval vocabulary onto Autohand's mode ids. Every
@@ -98,6 +104,29 @@ func sessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
 		return nil
 	}
 	return []acpsdk.ContentBlock{acpdriver.PlainStandingInstructionsBlock(standing)}
+}
+
+func promptCommand(prompt []acpsdk.ContentBlock) string {
+	if len(prompt) == 0 || prompt[0].Text == nil {
+		return ""
+	}
+	fields := strings.Fields(prompt[0].Text.Text)
+	if len(fields) == 0 {
+		return ""
+	}
+	return strings.ToLower(fields[0])
+}
+
+func resetsConversation(prompt []acpsdk.ContentBlock) bool {
+	return promptCommand(prompt) == "/new"
+}
+
+func validatePrompt(prompt []acpsdk.ContentBlock) error {
+	switch promptCommand(prompt) {
+	case "/yolo", "/automode", "/settings":
+		return errors.Errorf("%w: change Autohand's approval mode in Orchestrator, not through Autohand's slash commands", ports.ErrChatCapabilityUnavailable)
+	}
+	return nil
 }
 
 func permissionPolicy() acpdriver.PermissionPolicy {

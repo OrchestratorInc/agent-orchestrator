@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { filePatch, splitOf, splitPatchByFile } from "./cloud-diff-patch";
 import { parseUnifiedDiff } from "./diff-parser";

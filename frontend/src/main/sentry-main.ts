@@ -23,7 +23,7 @@ export function electronMainSentryDsn(version: string, isDev: boolean): string {
 	return sentryEnvironment(version) === "nightly" ? NIGHTLY_ELECTRON_SENTRY_DSN : DEFAULT_ELECTRON_SENTRY_DSN;
 }
 
-// One install in ten sends non-fatal errors: sha256(install_id) read as a
+// Nightly and stable send every install. Other builds sample one install in ten: sha256(install_id) read as a
 // big-endian uint32, modulo 10, equals 0. The daemon uses the same hash
 // (sentryobs.InstallInErrorSample), so an install is in or out everywhere.
 // Main-process crashes and uncaught exceptions send from every install, and
@@ -87,8 +87,7 @@ export function createErrorBudget(file: string): (fingerprint: readonly string[]
 	};
 }
 
-// fullRate: a nightly install sends every non-fatal error (no install sample)
-// through its rate-limited key; the daily caps still apply.
+// fullRate: a nightly or stable install sends every non-fatal error; the daily caps still apply.
 function admitMainSentryEvent(event: Sentry.ErrorEvent | null, sampled: boolean, fullRate: boolean, budget: (fingerprint: readonly string[]) => boolean): Sentry.ErrorEvent | null {
 	if (!event) return null;
 	const alwaysSent = alwaysSentEvent(event);
@@ -404,7 +403,7 @@ export async function initMainSentry(version: string, dataDir: string, cacheRoot
 	const sampled = installInErrorSample(installId);
 	const budget = createErrorBudget(path.join(dataDir, ERROR_BUDGET_FILE));
 	const environment = sentryEnvironment(appVersion);
-	const fullRate = environment === "nightly";
+	const fullRate = environment === "nightly" || environment === "stable";
 	const queuePath = sentryQueuePath(cacheRoot);
 	let accepting = true;
 	const inFlight = new Set<Promise<unknown>>();

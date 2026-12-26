@@ -14,11 +14,17 @@ import (
 // run chat mode — so the shipped set is a release decision, not an implementation
 // detail. Codex uses its native app-server; Unreal Agent is embedded behind
 // the persistent host; first-party ACP servers use the reusable ACP transport;
-// and headless CLIs run behind AO's own ACP bridge.
+// and headless CLIs run behind AO's own ACP bridge. Freebuff remains TUI-only.
 func TestShippedChatDrivers(t *testing.T) {
 	r := Build(nil, nil)
 
 	for _, harness := range domain.AllHarnesses {
+		if harness == domain.HarnessFreebuff {
+			if r.SupportsChat(harness) {
+				t.Errorf("%s has a chat driver; it is TUI-only", harness)
+			}
+			continue
+		}
 		if !r.SupportsChat(harness) {
 			t.Errorf("%s has no chat driver", harness)
 		}

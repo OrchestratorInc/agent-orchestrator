@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/perplexity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
@@ -161,7 +162,7 @@ var commandSpecs = map[string]commandSpec{
 	// betting on a flag that can be rejected.
 	"opencode":    {args: []string{"models"}, parser: parseProviderIDLines},
 	"opencode-v2": {args: []string{"models"}, parser: parseProviderIDLines, retryEmpty: true},
-	"grok":        {args: []string{"models"}, parser: parseGrokModels},
+	"grok":        {args: []string{"--no-auto-update", "models"}, parser: parseGrokModels},
 	"cursor":      {args: []string{"models"}, parser: parseCursorModels},
 	"agy":         {args: []string{"models"}, argsForEnv: agyModelArgs, parser: parseAgyModels},
 	"kilocode":    {args: []string{"models"}, parser: parseProviderIDLines},
@@ -192,6 +193,7 @@ var commandSpecs = map[string]commandSpec{
 	"command-code":     {args: []string{"--list-models"}, parser: parseCommandCodeModels},
 	"minimax-code":     {args: []string{"provider", "list", "--json"}, parser: parseMiniMaxModels, interruptOnCancel: true},
 	"open-interpreter": {args: []string{"debug", "models"}, parser: parseOpenInterpreterModels},
+	"perplexity":       {args: []string{"computer", "models", "--efforts", "--json"}, parser: perplexity.ParseModels},
 }
 
 // Accepts reports whether model may launch agentID. It rejects a model only
@@ -220,12 +222,6 @@ func Base(agentID string) ports.AgentModelCatalog {
 	switch agentID {
 	case "docker-agent":
 		return catalog(agentID, "native-default", entryMode, now, model("default", "Agent default", true))
-	case "muse":
-		return catalog(agentID, "official-catalog", entryMode, now,
-			model("muse-spark", "Muse Spark", true),
-			model("muse-spark-1.1", "Muse Spark 1.1", false),
-			model("muse-spark-1.2", "Muse Spark 1.2", false),
-		)
 	case "memcode":
 		// Memcode v0.38.1 embeds these pinnable labels in models.json. The
 		// interactive /model picker accepts the labels, not the provider IDs.
@@ -246,6 +242,22 @@ func Base(agentID string) ports.AgentModelCatalog {
 			model("qwen3p8-max", "Qwen3.8 Max", false),
 			model("kimi-k3", "Kimi K3", false),
 			model("deepseek-v4-flash", "DeepSeek V4.1 Flash", false),
+		)
+	case "freebuff":
+		// Freebuff 0.2.30's regular /model picker (FREEBUFF_MODELS), in picker order, with each row's own reasoning ladder.
+		return catalog(agentID, "official-catalog", entryMode, now,
+			model("mimo/mimo-v2.5", "MiMo v2.6 Flash Fast", true),
+			withEfforts(model("z-ai/glm-5.3-flash", "GLM 5.3 Flash", false), "high", "low", "high"),
+			withEfforts(model("deepseek/deepseek-v4-flash", "DeepSeek V4.1 Flash", false), "high", "low", "high", "max"),
+			withEfforts(model("deepseek/deepseek-v4-flash-fast", "DeepSeek V4.1 Flash Fast", false), "high", "low", "high", "max"),
+			withEfforts(model("openai/gpt-6-luna", "GPT-6 Luna", false), "high", "low", "medium", "high", "xhigh"),
+			model("mimo/mimo-v2.6-pro", "MiMo 2.6 Pro", false),
+			model("upstage/solar-mini4", "Solar Mini 4", false),
+			model("upstage/solar-pro4", "Solar Pro 4", false),
+			withEfforts(model("google/gemini-3.8-flash", "Gemini 3.8 Flash", false), "high", "high"),
+			withEfforts(model("meta/muse-spark-1.3-contributor", "Muse Spark 1.3", false), "high", "low", "medium", "high"),
+			withEfforts(model("google/gemini-4-argon", "Gemini 4 Argon", false), "medium", "low", "medium", "high"),
+			withEfforts(model("openai/gpt-6.1-sol", "GPT-6.1 Sol", false), "medium", "low", "medium", "high"),
 		)
 	case "amp":
 		c := catalog(agentID, "official-modes", entryMode, now,
@@ -307,10 +319,11 @@ func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 
 // Discoverer implements the model-discovery port for production daemon wiring.
 type Discoverer struct {
-	CodexModels       CodexModelListFunc
-	ACPOptions        map[string]ACPOptionListFunc
-	ClaudeModels      ClaudeModelListFunc
-	ClaudeFingerprint ClaudeFingerprintFunc
+	CodexModels          CodexModelListFunc
+	ACPOptions           map[string]ACPOptionListFunc
+	ACPModelEffortProbes map[string]ACPModelEffortProbeFunc
+	ClaudeModels         ClaudeModelListFunc
+	ClaudeFingerprint    ClaudeFingerprintFunc
 }
 
 // CodexModelListFunc obtains Codex's account-scoped app-server catalog without
@@ -322,6 +335,11 @@ type CodexModelListFunc func(context.Context, ports.AgentModelDiscoveryRequest) 
 // id because each agent reaches that catalog through its own command line, and
 // the value a session accepts is exactly the value the catalog advertised.
 type ACPOptionListFunc func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error)
+
+// ACPModelEffortProbeFunc selects one advertised model in a short-lived ACP
+// session and returns the configuration catalog that model exposes. Keyed by
+// harness id like ACPOptionListFunc.
+type ACPModelEffortProbeFunc func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error)
 
 // ClaudeModelListFunc obtains the Claude model IDs the configured provider
 // actually serves, in that provider's own ID format. It returns an error
@@ -342,16 +360,43 @@ func (d Discoverer) Discover(ctx context.Context, request ports.AgentModelDiscov
 	return catalog, err
 }
 
+// ProbeModelEfforts probes the reasoning levels of one advertised model. It is
+// separate from catalog discovery so a probe timeout or refusal leaves the
+// model list untouched.
+func (d Discoverer) ProbeModelEfforts(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelEfforts, error) {
+	model := strings.TrimSpace(request.Model)
+	if model == "" {
+		return ports.AgentModelEfforts{}, errors.New("a model is required to probe its efforts")
+	}
+	probe := d.ACPModelEffortProbes[request.AgentID]
+	if probe == nil || request.CredentialType != "" {
+		return ports.AgentModelEfforts{}, errors.Errorf("%s ACP model effort probe is unavailable: %w", request.AgentID, ports.ErrModelEffortProbeUnavailable)
+	}
+	request.Model = model
+	options, err := probe(ctx, request)
+	if err != nil {
+		return ports.AgentModelEfforts{}, errors.Errorf("%s ACP model effort probe: %w", request.AgentID, err)
+	}
+	efforts, defaultEffort := []string{}, ""
+	if option, ok := acpEffortOption(options); ok {
+		efforts, defaultEffort = acpEffortLevels(option)
+		if efforts == nil {
+			efforts = []string{}
+		}
+	}
+	return ports.AgentModelEfforts{Efforts: efforts, DefaultEffort: defaultEffort}, nil
+}
+
 func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, error) {
 	if request.AgentID == "fx" && request.CredentialType == "" {
 		return discoverFXCatalog(ctx, request, func(ctx context.Context, binary string, args []string, dir string, env map[string]string) ([]byte, error) {
-			return modelCommand(ctx, binary, args, dir, env).CombinedOutput()
+			return modelCommand(ctx, binary, args, dir, env).Output()
 		})
 	}
 	if request.AgentID == "claude-code" {
 		return discoverClaudeCatalog(ctx, request, d.ClaudeModels)
 	}
-	if request.AgentID == "muse" || request.AgentID == "memcode" {
+	if request.AgentID == "memcode" || request.AgentID == "freebuff" {
 		return Base(request.AgentID), nil
 	}
 	if request.AgentID == "codex" {
@@ -613,15 +658,15 @@ func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir str
 	}
 	runCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	output, err := spec.command(runCtx, binary, workingDir, env).CombinedOutput()
+	output, stderr, err := runModelCommand(spec.command(runCtx, binary, workingDir, env))
 	if err == nil && spec.retryEmpty && len(bytes.TrimSpace(output)) == 0 {
 		cancel()
 		runCtx, cancel = context.WithTimeout(ctx, commandTimeout)
 		defer cancel()
-		output, err = spec.command(runCtx, binary, workingDir, env).CombinedOutput()
+		output, stderr, err = runModelCommand(spec.command(runCtx, binary, workingDir, env))
 	}
 	if err != nil {
-		return base, modelDiscoveryError(runCtx, agentID, err, output)
+		return base, modelDiscoveryError(runCtx, agentID, err, combineCommandOutput(output, stderr))
 	}
 	models, err := spec.parser(output)
 	if err != nil {
@@ -673,7 +718,7 @@ func markCodewhaleResolvedDefault(ctx context.Context, binary, workingDir string
 	}
 	runCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	output, err := modelCommand(runCtx, binary, []string{"model", "resolve"}, workingDir, env).CombinedOutput()
+	output, err := modelCommand(runCtx, binary, []string{"model", "resolve"}, workingDir, env).Output()
 	if err != nil {
 		return models
 	}
@@ -836,6 +881,32 @@ func compareVersions(a, b []int) int {
 	return 0
 }
 
+func acpEffortOption(options []ports.ChatConfigOption) (ports.ChatConfigOption, bool) {
+	for _, option := range options {
+		if option.Type == ports.ChatConfigOptionSelect &&
+			(option.Category == "thought_level" || option.ID == "effort") {
+			return option, true
+		}
+	}
+	return ports.ChatConfigOption{}, false
+}
+
+func acpEffortLevels(option ports.ChatConfigOption) ([]string, string) {
+	var efforts []string
+	for _, choice := range option.Choices {
+		level := strings.TrimSpace(choice.Value)
+		if level == "" || strings.EqualFold(level, "default") || slices.Contains(efforts, level) {
+			continue
+		}
+		efforts = append(efforts, level)
+	}
+	defaultEffort := ""
+	if current := strings.TrimSpace(option.Current.Select); !strings.EqualFold(current, "default") && slices.Contains(efforts, current) {
+		defaultEffort = current
+	}
+	return efforts, defaultEffort
+}
+
 func discoverACPOptionCatalog(
 	ctx context.Context,
 	request ports.AgentModelDiscoveryRequest,
@@ -879,24 +950,8 @@ func discoverACPOptionCatalog(
 	// ACP advertises effort levels for the selected model only, so they stay on it.
 	var efforts []string
 	var defaultEffort string
-	for _, option := range options {
-		if option.Type != ports.ChatConfigOptionSelect ||
-			(option.Category != "thought_level" && option.ID != "effort") {
-			continue
-		}
-		for _, choice := range option.Choices {
-			level := strings.TrimSpace(choice.Value)
-			if level == "" || strings.EqualFold(level, "default") || slices.Contains(efforts, level) {
-				continue
-			}
-			efforts = append(efforts, level)
-		}
-		if current := strings.TrimSpace(option.Current.Select); !strings.EqualFold(current, "default") && slices.Contains(efforts, current) {
-			defaultEffort = current
-		}
-		// A session advertises one effort option for the selected model; a second
-		// one would describe another model or repeat the same choices.
-		break
+	if option, ok := acpEffortOption(options); ok {
+		efforts, defaultEffort = acpEffortLevels(option)
 	}
 	// OpenCode reports the selected model explicitly. Choice names are display
 	// labels, even when they say "Default" or end in " (default)".
@@ -925,8 +980,9 @@ func hasDiscoverySource(agentID string) bool {
 	switch agentID {
 	// Harnesses whose catalog comes from a daemon-injected surface rather than a
 	// command spec: Codex's app-server, Claude's provider probe, and the ACP
-	// configuration catalog for Cline, DeepSeek Harness, Devin, and Docker Agent.
-	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent":
+	// configuration catalog for Cline, DeepSeek Harness, Devin, Docker Agent,
+	// and Muse.
+	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse":
 		return true
 	}
 	if hasConfigDiscoverySource(agentID) {
@@ -944,6 +1000,28 @@ func modelCommand(ctx context.Context, binary string, args []string, workingDir 
 	}
 	cmd.Env = mergedEnvironment(os.Environ(), env)
 	return cmd
+}
+
+func runModelCommand(cmd *exec.Cmd) (stdout, stderr []byte, err error) {
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	err = cmd.Run()
+	return outBuf.Bytes(), errBuf.Bytes(), err
+}
+
+func combineCommandOutput(stdout, stderr []byte) []byte {
+	if len(stdout) == 0 {
+		return stderr
+	}
+	if len(stderr) == 0 {
+		return stdout
+	}
+	combined := make([]byte, 0, len(stdout)+1+len(stderr))
+	combined = append(combined, stdout...)
+	combined = append(combined, '\n')
+	combined = append(combined, stderr...)
+	return combined
 }
 
 func mergedEnvironment(base []string, overrides map[string]string) []string {
@@ -1086,6 +1164,9 @@ var catalogSchemaVersions = map[string]string{
 	"opencode":    "acp-model-options-v2",
 	"opencode-v2": "acp-model-options-v2",
 	"agy":         "gemini-dir-v1",
+	// Catalogs cached before Muse discovery used `muse acp` hold the old
+	// hardcoded list.
+	"muse": "acp-model-options-v1",
 }
 
 // CatalogFingerprint hashes every stable discovery input for an agent: the
@@ -1169,6 +1250,10 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 	}
 	if agentID == "docker-agent" {
 		return "config=" + dockerAgentDiscoveryFingerprint(env)
+	}
+	if agentID == "muse" {
+		// `muse acp` lists the signed-in account's models.
+		return "auth=" + museAuthFingerprint(env)
 	}
 	if agentID == "deepseek-harness" {
 		// Not routed through configDiscoveryFingerprint: the profile is what the
@@ -1264,6 +1349,12 @@ func catalog(agentID, source string, entryMode ports.CustomModelEntryMode, at ti
 
 func model(id, label string, isDefault bool) ports.AgentModelInfo {
 	return ports.AgentModelInfo{ID: id, Label: label, IsDefault: isDefault}
+}
+
+func withEfforts(info ports.AgentModelInfo, defaultEffort string, efforts ...string) ports.AgentModelInfo {
+	info.Efforts = efforts
+	info.DefaultEffort = defaultEffort
+	return info
 }
 
 // These harnesses' native selector is provider/model. Restrict this parsing to
@@ -1677,7 +1768,7 @@ func openInterpreterProviderModels(ctx context.Context, binary, workingDir strin
 			continue
 		}
 		runCtx, cancel := context.WithTimeout(ctx, commandTimeout)
-		output, err := modelCommand(runCtx, binary, []string{"debug", "models", "-c", "model_provider=" + strconv.Quote(provider.ID)}, workingDir, env).CombinedOutput()
+		output, err := modelCommand(runCtx, binary, []string{"debug", "models", "-c", "model_provider=" + strconv.Quote(provider.ID)}, workingDir, env).Output()
 		cancel()
 		if err != nil {
 			continue

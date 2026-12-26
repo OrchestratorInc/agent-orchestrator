@@ -23,7 +23,6 @@ import {
 } from "./session-reviews";
 import { appI18n, type MessageKey } from "../i18n";
 import { isArchivedSession } from "./standalone-archive";
-import { withoutBotSessions } from "./bots";
 import type { components } from "../../api/schema";
 import type { AppShortcutId } from "../../shared/shortcuts";
 import type { GlobalSettingsSection } from "../stores/ui-store";
@@ -704,7 +703,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// person now (input, CI, conflicts, changes requested), then their review
 	// turn, each most recent first. A PR ready to merge waits on nobody.
 	const attentionSessions = workspaces
-		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions)).map((session) => ({ workspace, session })))
+		.flatMap((workspace) => workerSessions(workspace.sessions).map((session) => ({ workspace, session })))
 		.filter(({ session }) => session.id !== currentSessionId && sessionIsActive(session))
 		.map((entry) => ({ ...entry, rank: attentionMarkerRank(entry.session), at: lastInteraction(entry.session) }))
 		.filter((entry) => entry.rank >= 0)
@@ -732,7 +731,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// Most recently worked in first, so the blank palette's few rows are the
 	// sessions the person is likely to go back to. Stable for equal times.
 	const sessionRows = workspaces
-		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions))
+		.flatMap((workspace) => workerSessions(workspace.sessions)
 			.filter((session) => !attentionIds.has(session.id) && session.id !== currentSessionId)
 			.map((session) => ({ workspace, session })))
 		.map((entry, index) => ({ ...entry, index, at: lastInteraction(entry.session) }))
@@ -1204,6 +1203,21 @@ export function titleHighlights(query: string, title: string): { start: number; 
 	const q = query.trim().toLowerCase();
 	if (!q) return [];
 	const lower = title.toLowerCase();
+	const spans = lowercaseTitleHighlights(q, lower);
+	if (lower.length === title.length || spans.length === 0) return spans;
+
+	const offsets: { start: number; end: number }[] = [];
+	let start = 0;
+	for (const char of title) {
+		const span = { start, end: start + char.length };
+		const length = char.toLowerCase().length;
+		for (let i = 0; i < length; i++) offsets.push(span);
+		start = span.end;
+	}
+	return mergeSpans(spans.map(({ start, end }) => ({ start: offsets[start]!.start, end: offsets[end - 1]!.end })));
+}
+
+function lowercaseTitleHighlights(q: string, lower: string): { start: number; end: number }[] {
 	const whole = lower.indexOf(q);
 	if (whole >= 0) return [{ start: whole, end: whole + q.length }];
 	const spans: { start: number; end: number }[] = [];

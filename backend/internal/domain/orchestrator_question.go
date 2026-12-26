@@ -12,7 +12,6 @@ import (
 const askClosers = `[*_)\]"'”’` + "`" + `」』）】》〉»›]*`
 
 var (
-	askEnding    = regexp.MustCompile(`[?？]` + askClosers + `$`)
 	markdownLink = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
 	lineMarker   = regexp.MustCompile(`^(?:#{1,6}|[-*+>]|\d+[.)])\s+`)
 	listItem     = regexp.MustCompile(`^(?:[-*+]|\d+[.)])\s+`)
@@ -21,11 +20,6 @@ var (
 	anyQuestion  = regexp.MustCompile(`？|\?` + askClosers + `(?:[”’」』）】》〉»›]|\s|$)`)
 	sentenceEnd  = regexp.MustCompile(`[.!?](?:[*_)\]"'”’]*)\s+`)
 )
-
-// AsksUser reports a reply that ends in a question, as the chat reads one.
-func AsksUser(reply string) bool {
-	return askEnding.MatchString(strings.TrimSpace(markdownLink.ReplaceAllString(reply, "$1")))
-}
 
 // MentionsQuestion reports a reply with a question anywhere in it.
 func MentionsQuestion(reply string) bool {

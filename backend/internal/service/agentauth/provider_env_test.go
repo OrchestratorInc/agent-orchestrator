@@ -16,7 +16,8 @@ func TestEverySupportedHarnessHasAccountSetupMethod(t *testing.T) {
 	// reads model keys from its own config and needs `autohand login` either way.
 	accountOnly := map[domain.AgentHarness]bool{
 		domain.HarnessAgy: true, domain.HarnessAuggie: true, domain.HarnessMiMoCode: true,
-		domain.HarnessAutohand: true,
+		domain.HarnessAutohand:   true,
+		domain.HarnessPerplexity: true,
 	}
 	for _, harness := range domain.AllHarnesses {
 		methods := loginMethods(string(harness))

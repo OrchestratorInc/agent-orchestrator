@@ -59,8 +59,6 @@ func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Se
 				_, _ = io.WriteString(w, `{"error":{"code":"BROWSER_ACTION_UNSUPPORTED","message":"Unsupported browser action"}}`)
 				return
 			}
-		case "app-highlight":
-			result = `{"outcome":"not_visible"}`
 		case "snapshot":
 			result = `{"text":"button Save [ref=e1]"}`
 		case "get":

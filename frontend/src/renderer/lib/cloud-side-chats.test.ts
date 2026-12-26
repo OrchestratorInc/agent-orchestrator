@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "./cloud-cp/errors";
+import type { CloudCpSideChatEventsOptions } from "./cloud-cp/client";
 import type { CloudCpSideChat, CloudCpSideChatEvent } from "./cloud-cp/types";
-import { CLOUD_SIDE_CHAT_MAX_ATTACHMENTS, cloudAttachmentIdOf, cloudSide, cloudSideChatBackend, foldSideChatEvents, type CloudSideChatClient } from "./cloud-side-chats";
+import { CLOUD_SIDE_CHAT_MAX_ATTACHMENTS, cloudAttachmentIdOf, cloudSide, cloudSideChatBackend, foldSideChatEvents, type CloudSideChatClient, type CloudSideChatsHeld } from "./cloud-side-chats";
 
 const sideChat: CloudCpSideChat = {
 	id: "side-1", sessionId: "session-1", label: "Side chat 1", manualLabel: false, state: "ready", contextMode: "reconstructed",
@@ -45,6 +46,8 @@ describe("foldSideChatEvents", () => {
 			event("side_chat.user_message", { sideTurnId: "t2", text: "And then?", clientMessageId: "c2" }),
 		]);
 		expect(snapshot.side.openingTurnId).toBe("t1");
+		// The Timeline hides a queued opening message without it.
+		expect(snapshot.side.openingStartedAt).toBe(snapshot.turns[0].createdAt);
 		expect(snapshot.side.hasWork).toBe(true);
 		expect(snapshot.turns.map((turn) => [turn.id, turn.state])).toEqual([["t1", "running"], ["t2", "queued"]]);
 		expect(snapshot.turns[0].text).toBe("What does this do?");
@@ -55,6 +58,21 @@ describe("foldSideChatEvents", () => {
 		expect(command).toMatchObject({ status: "completed", detail: expect.objectContaining({ output: "a\nb\n" }) });
 		expect(snapshot.activities.some((activity) => activity.summary === "usage")).toBe(false);
 		expect(snapshot.activities.find((activity) => activity.kind === "approval")).toMatchObject({ status: "pending", requestId: "r1", decisions: [{ id: "allow", label: "Allow", kind: "allow_once" }] });
+	});
+
+	it.each(["draft", "opening"])("stops calling a side chat %s once its first turn starts", (state) => {
+		sequence = 0;
+		const listed = { ...cloudSide(sideChat), state };
+		const sent = event("side_chat.user_message", { sideTurnId: "t1", text: "Hi", clientMessageId: "c1" });
+		expect(foldSideChatEvents(listed, [sent]).side.state).toBe(state);
+		expect(foldSideChatEvents(listed, [sent, event("side_chat.turn_started", { sideTurnId: "t1" })]).side.state).toBe("ready");
+	});
+
+	it("says which queued turn waits for another side chat, until it starts", () => {
+		sequence = 0;
+		const sent = [event("side_chat.user_message", { sideTurnId: "t1", text: "Why?" }), event("side_chat.turn_waiting", { sideTurnId: "t1", reason: "running_limit", limit: 3 })];
+		expect(foldSideChatEvents(cloudSide(sideChat), sent).waitingTurnId).toBe("t1");
+		expect(foldSideChatEvents(cloudSide(sideChat), [...sent, event("side_chat.turn_started", { sideTurnId: "t1" })]).waitingTurnId).toBeUndefined();
 	});
 
 	it("ends turns as completed, stopped, dropped or failed, and settles what they left open", () => {
@@ -135,6 +153,43 @@ describe("cloudSideChatBackend", () => {
 		expect(data?.snapshot.side.label).toBe("Side chat 1");
 	});
 
+	it("keeps a session's side chats for the next backend, which reads only newer events, and drops closed ones", async () => {
+		sequence = 0;
+		const first = event("side_chat.user_message", { sideTurnId: "t1", text: "Hi", clientMessageId: "c1" });
+		const second = { ...sideChat, id: "side-2" };
+		const cp = client({
+			listSideChats: vi.fn(async () => ({ sideChats: [sideChat, second] })),
+			listSideChatEvents: vi.fn(async (_org, _session, sideId) => sideId === "side-1"
+				? { events: [first], hasMore: false, nextAfter: 1 } : Promise.reject(new Error("offline"))),
+		});
+		const sessions = new Map<string, CloudSideChatsHeld>();
+		const held = (id: string) => sessions.get(id) ?? sessions.set(id, { sides: [], events: new Map(), closed: new Set() }).get(id)!;
+		const open = () => cloudSideChatBackend({ client: cp, orgId: "org-1", toMessage: () => ({ text: "" }), held });
+		const backend = open();
+		expect(backend.kept!("session-1")).toBeUndefined();
+		const { data } = await backend.list("session-1");
+		await backend.snapshot("session-1", "side-1");
+		await backend.snapshot("session-1", "side-2");
+		backend.keep!("session-1", data!.sides, "side-1");
+
+		const next = open();
+		const kept = next.kept!("session-1")!;
+		expect(kept.sides.map((side) => side.id)).toEqual(["side-1", "side-2"]);
+		expect(kept.activeId).toBe("side-1");
+		expect(kept.snapshots.map((snapshot) => [snapshot.side.id, snapshot.messages.map((message) => message.text)])).toEqual([["side-1", ["Hi"]]]);
+		expect(next.kept!("session-2")).toBeUndefined();
+		await next.snapshot("session-1", "side-1");
+		expect(cp.listSideChatEvents).toHaveBeenLastCalledWith("org-1", "session-1", "side-1", { after: 1, limit: 500 });
+
+		await next.requestClose({ sessionId: "session-1", sideId: "side-1", requestId: "r1", epoch: "e", expectedVersion: 0 });
+		next.keep!("session-1", kept.sides, "side-1");
+		expect(open().kept!("session-1")!.sides.map((side) => side.id)).toEqual(["side-2"]);
+		// Another view that restored it before the close was confirmed still lists it.
+		backend.keep!("session-1", kept.sides, "side-1");
+		expect(open().kept!("session-1")!.sides.map((side) => side.id)).toEqual(["side-2"]);
+		expect(held("session-1").events.has("side-1")).toBe(false);
+	});
+
 	it("reports a close the control plane confirmed, or one already gone, as closed", async () => {
 		for (const closeSideChat of [vi.fn(async () => undefined), vi.fn(async () => { throw new CloudCpError("gone", { status: 404 }); })]) {
 			const backend = cloudSideChatBackend({ client: client({ closeSideChat }), orgId: "org", toMessage });
@@ -169,6 +224,59 @@ describe("cloudSideChatBackend", () => {
 		const result = await backend.create("session-1", { idempotencyKey: "k", forceNew: true });
 		expect(result.response?.status).toBe(409);
 		expect(result.error).toBeInstanceOf(CloudCpError);
+		expect((result.error as Error).message).toContain("Delete one you no longer need");
+	});
+
+	it("shows a pick at once, over a list read before it", async () => {
+		const picked = { ...sideChat, model: "picked", effort: "high", updatedAt: "2026-12-09T10:05:00Z" };
+		const backend = cloudSideChatBackend({ client: client({ updateSideChat: vi.fn(async () => ({ sideChat: picked })) }), orgId: "org", toMessage });
+		await backend.list("session-1");
+		await backend.settings("session-1", "side-1", "picked", "high");
+		await backend.list("session-1");
+		expect((await backend.snapshot("session-1", "side-1")).data?.snapshot.side).toMatchObject({ model: "picked", effort: "high" });
+	});
+
+	it("follows the side chat live: each pushed event shows without another read", async () => {
+		sequence = 0;
+		let stream!: CloudCpSideChatEventsOptions;
+		const first = event("side_chat.user_message", { sideTurnId: "t1", text: "Why?" });
+		const listSideChatEvents = vi.fn(async () => ({ events: [first], hasMore: false, nextAfter: 1 }));
+		const subscribeSideChatEvents = vi.fn((_org: string, _session: string, _side: string, options: CloudCpSideChatEventsOptions) => { stream = options; options.onOpen?.(); return new Promise<void>(() => undefined); });
+		const backend = cloudSideChatBackend({ client: client({ listSideChatEvents, subscribeSideChatEvents }), orgId: "org", toMessage });
+		const onChange = vi.fn();
+		const reading = backend.snapshot("session-1", "side-1");
+		const watch = backend.watch("session-1", "side-1", undefined, onChange)!;
+		await reading;
+		await vi.waitFor(() => expect(subscribeSideChatEvents).toHaveBeenCalledOnce());
+		expect(stream.after).toBe(1);
+		expect(watch.live).toBe(true);
+		stream.onEvent(event("side_chat.turn_started", { sideTurnId: "t1" }));
+		stream.onEvent(event("side_chat.assistant_delta", { sideTurnId: "t1", text: "Because" }));
+		await Promise.resolve();
+		expect(onChange).toHaveBeenCalledOnce();
+		const { data } = await backend.snapshot("session-1", "side-1");
+		expect(data?.snapshot.messages.map((message) => message.text)).toEqual(["Why?", "Because"]);
+		expect(listSideChatEvents).toHaveBeenCalledOnce();
+		watch.close();
+		expect(stream.signal?.aborted).toBe(true);
+	});
+
+	it("polls as before when the control plane cannot stream", async () => {
+		vi.useFakeTimers();
+		try {
+			const subscribeSideChatEvents = vi.fn(async (_org: string, _session: string, _side: string, options: CloudCpSideChatEventsOptions) => options.onOpen?.());
+			const backend = cloudSideChatBackend({ client: client({ subscribeSideChatEvents }), orgId: "org", toMessage });
+			const watch = backend.watch("session-1", "side-1", undefined, vi.fn())!;
+			await vi.advanceTimersByTimeAsync(0);
+			expect(watch.live).toBe(false);
+			expect(backend.pollMs(false)).toBe(1000);
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(subscribeSideChatEvents.mock.calls.length).toBeLessThan(7);
+			watch.close();
+			expect(cloudSideChatBackend({ client: client(), orgId: "org", toMessage }).watch("session-1", "side-1", undefined, vi.fn())).toBeUndefined();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

@@ -78,6 +78,12 @@ const moves = vi.hoisted(() => ({
 }));
 vi.mock("./cloud-suggestions/ContinueInCloudButton", () => ({ useContinueInCloud: () => moves.toCloud }));
 vi.mock("./cloud-suggestions/ContinueHereButton", () => ({ useContinueHere: () => moves.toHere }));
+// Computer moves: each test lists the computers with a project for the session's repository.
+const computerMoves = vi.hoisted(() => ({ targets: [] as { hostId: string; projectId: string; label: string; projectName: string; orchestrator: boolean }[], choose: vi.fn() }));
+vi.mock("../hooks/useMoveSession", () => ({
+	useMoveTargets: (session: unknown) => ({ targets: session ? computerMoves.targets : [] }),
+	useMoveSession: (session: unknown) => (session ? { choose: computerMoves.choose } : undefined),
+}));
 
 function makeSession(overrides: Partial<WorkspaceSession> = {}): WorkspaceSession {
 	return {
@@ -174,6 +180,8 @@ beforeEach(() => {
 	openExternalMock.mockClear();
 	moves.toCloud = { available: false, signingIn: false, busy: false, start: vi.fn() };
 	moves.toHere = { available: false, busy: false, start: vi.fn() };
+	computerMoves.targets = [];
+	computerMoves.choose = vi.fn();
 	writeTextMock.mockClear();
 	postMock.mockReset();
 	getMock.mockReset();
@@ -184,17 +192,12 @@ beforeEach(() => {
 	postMock.mockResolvedValue({ data: { ok: true, prNumber: 42, method: "squash", state: "merged", stateChangedAt: "2026-12-10T10:00:00Z" }, error: undefined });
 	window.localStorage.removeItem("ao.quickDetails.open");
 	resetCloudTried();
-	useUiStore.setState({ developerMode: false, inspectorSessions: {}, isQuickDetailsOpen: true, modularSidebar: false, moveSessionTarget: null });
+	useUiStore.setState({ developerMode: false, inspectorSessions: {}, isQuickDetailsOpen: true, moveSessionTarget: null });
 	resetPRTabs();
 });
 
 describe("SessionQuickDetailsPanel", () => {
 	describe("where it runs", () => {
-		// The menu lives in Quick Details only while the modular sidebar is on.
-		beforeEach(() => {
-			useUiStore.setState({ developerMode: true, modularSidebar: true });
-		});
-
 		it("says a local session runs on this computer and opens the move from the menu, never a sign-in", () => {
 			moves.toCloud.available = true;
 			const session = makeSession();
@@ -259,31 +262,52 @@ describe("SessionQuickDetailsPanel", () => {
 			expect(useCloudTriedStore.getState().tried["proj-1"]).toBeUndefined();
 		});
 
-		it("shows no move menu when no move is offered, for an orchestrator, or on a remote host", () => {
+		it("shows no move menu when no move is offered or for an orchestrator", () => {
 			const { unmount } = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
 			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
 			unmount();
 
-			moves.toCloud.available = true;
-			const orchestrator = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator session={makeSession({ kind: "orchestrator" })} subagentsAvailable />);
+			const remote = renderWithProviders(<SessionQuickDetailsPanel hostId="remote-host-1" onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
 			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
-			orchestrator.unmount();
+			remote.unmount();
 
-			renderWithProviders(<SessionQuickDetailsPanel hostId="remote-host-1" onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+			computerMoves.targets = [{ hostId: "ao-akl-10", projectId: "proj-9", label: "ao-akl-10", projectName: "agent-orchestrator", orchestrator: false }];
+			// An orchestrator moves only with its whole project.
+			const project = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession({ kind: "orchestrator" })} subagentsAvailable />);
+			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
+			project.unmount();
+
+			moves.toCloud.available = true;
+			renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator session={makeSession({ kind: "orchestrator" })} subagentsAvailable />);
 			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
 		});
 
-		it("shows no move menu while the modular sidebar is off, leaving the move to the top bar", () => {
-			moves.toCloud.available = true;
-			useUiStore.setState({ modularSidebar: false });
+		it("lists the other computers with the project and moves the session there, from this computer or a remote one", () => {
+			computerMoves.targets = [
+				{ hostId: "ao-akl-10", projectId: "proj-9", label: "ao-akl-10", projectName: "agent-orchestrator", orchestrator: false },
+				{ hostId: "ao-akl-10", projectId: "proj-10", label: "ao-akl-10", projectName: "agent-orchestrator copy", orchestrator: false },
+			];
 			const local = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
-			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
+			const row = screen.getByTestId("quick-details-move-row");
+			expect(within(row).getByText("This computer")).toBeInTheDocument();
+			expect(row.querySelector("[data-cloud-invite-badge]")).toBeNull();
+			fireEvent.pointerDown(row, { button: 0, ctrlKey: false });
+			expect(screen.queryByTestId("quick-details-move-cloud")).not.toBeInTheDocument();
+			expect(screen.getAllByTestId("quick-details-move-host-ao-akl-10")).toHaveLength(1);
+			fireEvent.click(screen.getByTestId("quick-details-move-host-ao-akl-10"));
+			expect(computerMoves.choose).toHaveBeenCalledWith(expect.objectContaining({ hostId: "ao-akl-10", projectId: "proj-9" }));
+			expect(useUiStore.getState().moveSessionTarget).toBeNull();
 			local.unmount();
 
-			moves.toHere.available = true;
-			useUiStore.setState({ developerMode: false, modularSidebar: true });
-			renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession({ cloud: { orgId: "org-1" } })} subagentsAvailable />);
-			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
+			computerMoves.choose = vi.fn();
+			computerMoves.targets = [{ hostId: "local", projectId: "proj-1", label: "This computer", projectName: "agent-orchestrator", orchestrator: false }];
+			renderWithProviders(<SessionQuickDetailsPanel hostId="ao-akl-10" onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+			const remoteRow = screen.getByTestId("quick-details-move-row");
+			expect(within(remoteRow).getByText("ao-akl-10")).toBeInTheDocument();
+			fireEvent.pointerDown(remoteRow, { button: 0, ctrlKey: false });
+			expect(screen.getByTestId("quick-details-move-host-ao-akl-10")).toHaveAttribute("aria-checked", "true");
+			fireEvent.click(screen.getByTestId("quick-details-move-local"));
+			expect(computerMoves.choose).toHaveBeenCalledWith(expect.objectContaining({ hostId: "local", projectId: "proj-1" }));
 		});
 	});
 
@@ -567,7 +591,7 @@ describe("SessionQuickDetailsPanel", () => {
 		// The Sessions row opens Summary, so the card has no View all.
 		expect(screen.queryByTestId("quick-details-link-summary")).not.toBeInTheDocument();
 		const row = screen.getByTestId("quick-details-link-sessions");
-		expect(row).toHaveTextContent("Sessions");
+		expect(row).toHaveTextContent("Workers");
 		expect(row).not.toHaveTextContent("2");
 		fireEvent.click(row);
 		expect(onOpenInspectorView).toHaveBeenLastCalledWith("summary");
@@ -722,7 +746,7 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("lists all PRs with status and opens each in the right sidebar's PR tab", () => {
-		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		useUiStore.setState({ developerMode: true });
 		const session = makeSession({
 			prs: [
 				{
@@ -837,6 +861,47 @@ describe("SessionQuickDetailsPanel", () => {
 			expect(row(number).querySelector('[data-checks-state="starting"]')).toBeNull();
 			expect(row(number)).toHaveTextContent("Open");
 		}
+	});
+
+	it("uses fresher summary facts and htmlUrl match instead of falling back to number and Open", () => {
+		const queryClient = makeQueryClient();
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			prs: [{
+				url: "https://github.com/new-org/repo/pull/160",
+				htmlUrl: "https://github.com/org/repo/pull/160",
+				number: 160,
+				title: "fix(pr): keep row status current",
+				state: "open",
+				ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [{ name: "build", status: "passed" }] },
+				mergeability: { state: "mergeable" },
+				review: { decision: "approved", hasUnresolvedHumanComments: false, reviews: [] },
+			}] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({
+					prs: [{
+						url: "https://github.com/org/repo/pull/160",
+						number: 160,
+						state: "open",
+						ci: "unknown",
+						review: "none",
+						mergeability: "unknown",
+						reviewComments: false,
+						updatedAt: "2026-11-23T08:15:00Z",
+					}],
+				})}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		const row = screen.getByTestId("quick-details-pr-row");
+		expect(row).toHaveTextContent("Keep row status current");
+		expect(row).toHaveTextContent("Ready to merge");
+		expect(row).not.toHaveTextContent("Open");
 	});
 
 	it("says how far a PR's checks have got once the session's PR summary lists them", () => {
@@ -1012,7 +1077,7 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("opens a PR in the browser on Cmd/Ctrl-click instead of the sidebar", () => {
-		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		useUiStore.setState({ developerMode: true });
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				onOpenInspectorView={vi.fn()}
@@ -1028,7 +1093,7 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("opens a Cloud session's PR in the sidebar's PR view, as a local one", () => {
-		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		useUiStore.setState({ developerMode: true });
 		const session = makeSession({
 			cloud: { orgId: "org-1" } as WorkspaceSession["cloud"],
 			prs: [{
@@ -1058,7 +1123,7 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("right-clicking a ready PR's row offers open, Merge, copy and Close, words only", async () => {
-		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		useUiStore.setState({ developerMode: true });
 		const queryClient = makeQueryClient();
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary()], linkedPrs: [] });
 		renderWithProviders(

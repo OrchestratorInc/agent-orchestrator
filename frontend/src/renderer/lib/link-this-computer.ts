@@ -1,15 +1,18 @@
+import { fitHostLabel } from "../../../../packages/shared/hosts/host-label";
 import { apiErrorException } from "./api-error-exception";
 import { readAccountHostDirectory, saveAccountRemoteHost } from "./account-remote-hosts";
 import { apiClient } from "./api-client";
 import { aoBridge } from "./bridge";
 
-// AO Cloud rejects host labels longer than 64 bytes.
-const LABEL_MAX_BYTES = 64;
+const lastLabelKey = (cloudBaseUrl: string, accountId: string, hostId: string) => `ao.computerLabel.${cloudBaseUrl}.${accountId}.${hostId}`;
 
-export function fitLabel(name: string): string {
-	let chars = Array.from(name.trim());
-	while (new TextEncoder().encode(chars.join("")).length > LABEL_MAX_BYTES) chars = chars.slice(0, -1);
-	return chars.join("").trim();
+/** Keeps the name of a computer about to leave the account, for when that account lists it again. */
+export function rememberComputerLabel(cloudBaseUrl: string, accountId: string, hostId: string, label: string): void {
+	try { window.localStorage.setItem(lastLabelKey(cloudBaseUrl, accountId, hostId), label); } catch { /* The computer's own name is used instead. */ }
+}
+
+function rememberedComputerLabel(cloudBaseUrl: string, accountId: string, hostId: string): string {
+	try { return window.localStorage.getItem(lastLabelKey(cloudBaseUrl, accountId, hostId)) ?? ""; } catch { return ""; }
 }
 
 /**
@@ -27,7 +30,8 @@ export function fitLabel(name: string): string {
  * left as it is and its host id returned. All are decided before the machine
  * moves its account token here, which cuts off an account that had it.
  *
- * A listed computer keeps the name its account gave it. signal stops the link
+ * A listed computer keeps the name its account gave it, unless label renames
+ * it, and its address unless url moves it. signal stops the link
  * before the token moves and before the listing is saved, so a sign-in that
  * changed meanwhile does not list the computer under another account.
  */
@@ -36,12 +40,12 @@ export async function linkThisComputer(
 	accountId: string,
 	hostId: string,
 	password: string,
-	options: { url?: string; ifListed?: boolean; ifUnlisted?: boolean; signal?: AbortSignal } = {},
+	options: { url?: string; label?: string; ifListed?: boolean; ifUnlisted?: boolean; signal?: AbortSignal } = {},
 ): Promise<{ hostId: string; added: boolean }> {
 	const directory = await readAccountHostDirectory(cloudBaseUrl);
 	const listedHost = directory.hosts.find((host) => host.hostId === hostId);
 	const listed = listedHost !== undefined;
-	if (options.url === undefined && !directory.fixedAddresses) return { hostId: "", added: false };
+	if (options.url === undefined && !options.label && !directory.fixedAddresses) return { hostId: "", added: false };
 	if (options.ifListed && !listed) return { hostId: "", added: false };
 	// Already listed: nothing to do, and no new credential for the account.
 	if (options.ifUnlisted && listed) return { hostId, added: false };
@@ -56,12 +60,12 @@ export async function linkThisComputer(
 		}
 		throw err;
 	}
-	const label = fitLabel(listedHost?.label ?? "") || fitLabel(await aoBridge.remotes.computerName());
+	const label = fitHostLabel(options.label ?? listedHost?.label ?? "") || fitHostLabel(rememberedComputerLabel(cloudBaseUrl, accountId, hostId)) || fitHostLabel(await aoBridge.remotes.computerName());
 	options.signal?.throwIfAborted();
-	await saveAccountRemoteHost(cloudBaseUrl, {
+	await saveAccountRemoteHost(cloudBaseUrl, accountId, {
 		hostId: issued.data.hostId,
 		label,
-		url: options.url,
+		url: options.url ?? (options.label ? listedHost?.url : undefined),
 		token: issued.data.token,
 		// AO Cloud then needs the machine's own signature on its requests. An
 		// AO Cloud that does not say it takes host keys refuses the field.

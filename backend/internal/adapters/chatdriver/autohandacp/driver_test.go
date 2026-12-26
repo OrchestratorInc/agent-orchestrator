@@ -3,6 +3,7 @@ package autohandacp
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -18,8 +19,9 @@ func TestConfigureLaunchesTheBuiltInACPServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("configure: %v", err)
 	}
-	if len(args) != 1 || args[0] != "--acp" {
-		t.Fatalf("args = %q, want [--acp]", args)
+	want := []string{"--acp", "--set", "permissions.mode=interactive", "--set", "permissions.rememberSession=false"}
+	if !slices.Equal(args, want) {
+		t.Fatalf("args = %q, want %q", args, want)
 	}
 	if len(env) != 0 {
 		t.Fatalf("env = %v, want none", env)
@@ -70,6 +72,27 @@ func TestSessionPreambleCarriesStandingInstructions(t *testing.T) {
 	got := sessionPreamble(acpdriver.LaunchConfig{SystemPrompt: "Report with ao."})
 	if len(got) != 1 || got[0].Text == nil || got[0].Text.Text == "" {
 		t.Fatalf("sessionPreamble = %+v, want one text block", got)
+	}
+}
+
+func TestAutohandResetAndApprovalCommands(t *testing.T) {
+	for _, command := range []string{"/new", " /new  ", "/new fresh"} {
+		if !resetsConversation([]acpsdk.ContentBlock{acpsdk.TextBlock(command)}) {
+			t.Errorf("%q must re-arm standing instructions", command)
+		}
+	}
+	for _, command := range []string{"/clear", "/newer", "tell me about /new"} {
+		if resetsConversation([]acpsdk.ContentBlock{acpsdk.TextBlock(command)}) {
+			t.Errorf("%q is not a reset", command)
+		}
+	}
+	for _, command := range []string{"/yolo", " /automode run something", "/settings permissions.mode unrestricted"} {
+		if err := validatePrompt([]acpsdk.ContentBlock{acpsdk.TextBlock(command)}); !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+			t.Errorf("%q: %v; want native approval command refused", command, err)
+		}
+	}
+	if err := validatePrompt([]acpsdk.ContentBlock{acpsdk.TextBlock("/new")}); err != nil {
+		t.Fatal(err)
 	}
 }
 

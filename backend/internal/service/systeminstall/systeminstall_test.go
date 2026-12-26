@@ -200,38 +200,6 @@ func TestPlanFor(t *testing.T) {
 		wantNoticeHas   string
 		wantCommand     []string
 	}{
-		{
-			name: "tmux windows is unsupported", target: TargetTmux, goos: "windows",
-			wantUnsupported: true, wantReasonHas: "not required on Windows",
-		},
-		{
-			name: "tmux darwin uses brew", target: TargetTmux, goos: "darwin", found: []string{"brew"},
-			wantCommand: []string{"brew", "install", "tmux"},
-		},
-		{
-			name: "tmux darwin without brew is unsupported", target: TargetTmux, goos: "darwin",
-			wantUnsupported: true, wantReasonHas: "Homebrew was not found",
-		},
-		{
-			name: "tmux linux apt-get is unsupported with instructions", target: TargetTmux, goos: "linux", found: []string{"apt-get", "dnf"},
-			wantUnsupported: true, wantReasonHas: "administrator password",
-		},
-		{
-			name: "tmux linux dnf is unsupported with instructions", target: TargetTmux, goos: "linux", found: []string{"dnf", "zypper"},
-			wantUnsupported: true, wantReasonHas: "administrator password",
-		},
-		{
-			name: "tmux linux pacman is unsupported with instructions", target: TargetTmux, goos: "linux", found: []string{"pacman"},
-			wantUnsupported: true, wantReasonHas: "administrator password",
-		},
-		{
-			name: "tmux linux zypper is unsupported with instructions", target: TargetTmux, goos: "linux", found: []string{"zypper"},
-			wantUnsupported: true, wantReasonHas: "administrator password",
-		},
-		{
-			name: "tmux linux no package manager is unsupported", target: TargetTmux, goos: "linux",
-			wantUnsupported: true, wantReasonHas: "No supported Linux package manager",
-		},
 		// cloudflared is what makes a phone reachable from outside the local
 		// network. These are the package-manager fallbacks: newTestService has
 		// no downloader, so AO's own pinned copy is not on offer (see
@@ -338,12 +306,12 @@ func TestPlanFor(t *testing.T) {
 }
 
 func TestValid(t *testing.T) {
-	for _, target := range []Target{TargetTmux, TargetGH, TargetClaude, TargetCodex, TargetOpencode, TargetOpencodeV2, TargetCopilot} {
+	for _, target := range []Target{TargetGH, TargetClaude, TargetCodex, TargetOpencode, TargetOpencodeV2, TargetCopilot} {
 		if !Valid(target) {
 			t.Errorf("Valid(%q) = false, want true", target)
 		}
 	}
-	for _, target := range []Target{"", "rm -rf /", "../../etc/passwd", "TMUX", "tmux "} {
+	for _, target := range []Target{"", "rm -rf /", "../../etc/passwd", "GH", "gh "} {
 		if Valid(target) {
 			t.Errorf("Valid(%q) = true, want false", target)
 		}
@@ -351,23 +319,23 @@ func TestValid(t *testing.T) {
 }
 
 func TestStartAndStatus_Succeeded(t *testing.T) {
-	s := newTestService("darwin", "brew", "tmux")
+	s := newTestService("darwin", "brew", "gh")
 	s.commands = testCommandRunner(func(context.Context, []string) *exec.Cmd { return exec.Command("true") })
 
-	job, err := s.Start(context.Background(), TargetTmux)
+	job, err := s.Start(context.Background(), TargetGH)
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 	if job.Status != StatusRunning {
 		t.Fatalf("Status = %q, want %q", job.Status, StatusRunning)
 	}
-	if job.Command != "brew install tmux" {
-		t.Fatalf("Command = %q, want %q", job.Command, "brew install tmux")
+	if job.Command != "brew install gh" {
+		t.Fatalf("Command = %q, want %q", job.Command, "brew install gh")
 	}
 
-	waitForStatus(t, s, TargetTmux, StatusSucceeded)
+	waitForStatus(t, s, TargetGH, StatusSucceeded)
 
-	final, err := s.Status(context.Background(), TargetTmux)
+	final, err := s.Status(context.Background(), TargetGH)
 	if err != nil {
 		t.Fatalf("Status() error = %v", err)
 	}
@@ -425,16 +393,16 @@ func TestStart_ExitZeroWithoutTargetOnPATHFails(t *testing.T) {
 	s := newTestService("darwin", "brew")
 	s.commands = testCommandRunner(func(context.Context, []string) *exec.Cmd { return exec.Command("true") })
 
-	if _, err := s.Start(context.Background(), TargetTmux); err != nil {
+	if _, err := s.Start(context.Background(), TargetGH); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
-	waitForStatus(t, s, TargetTmux, StatusFailed)
+	waitForStatus(t, s, TargetGH, StatusFailed)
 
-	final, err := s.Status(context.Background(), TargetTmux)
+	final, err := s.Status(context.Background(), TargetGH)
 	if err != nil {
 		t.Fatalf("Status() error = %v", err)
 	}
-	if !strings.Contains(final.Error, "tmux is still not in PATH") {
+	if !strings.Contains(final.Error, "gh is still not in PATH") {
 		t.Fatalf("Error = %q, want failed PATH verification", final.Error)
 	}
 	if final.FailureCause != FailureNotFoundAfterInstall {
@@ -446,13 +414,13 @@ func TestStartAndStatus_Failed(t *testing.T) {
 	s := newTestService("darwin", "brew")
 	s.commands = testCommandRunner(func(context.Context, []string) *exec.Cmd { return exec.Command("false") })
 
-	if _, err := s.Start(context.Background(), TargetTmux); err != nil {
+	if _, err := s.Start(context.Background(), TargetGH); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 
-	waitForStatus(t, s, TargetTmux, StatusFailed)
+	waitForStatus(t, s, TargetGH, StatusFailed)
 
-	final, _ := s.Status(context.Background(), TargetTmux)
+	final, _ := s.Status(context.Background(), TargetGH)
 	if final.Error == "" {
 		t.Fatalf("Error is empty, want the exec failure")
 	}
@@ -464,7 +432,7 @@ func TestStartAndStatus_Failed(t *testing.T) {
 func TestStart_Unsupported(t *testing.T) {
 	s := newTestService("windows") // no winget on PATH
 
-	job, err := s.Start(context.Background(), TargetTmux)
+	job, err := s.Start(context.Background(), TargetGH)
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
@@ -512,14 +480,14 @@ func TestStatus_NeverStartedIsIdle(t *testing.T) {
 
 func TestStatus_LinuxReturnsManualCommandBeforeStart(t *testing.T) {
 	s := newTestService("linux", "apt-get")
-	job, err := s.Status(context.Background(), TargetTmux)
+	job, err := s.Status(context.Background(), TargetGH)
 	if err != nil {
 		t.Fatalf("Status() error = %v", err)
 	}
 	if job.Status != StatusUnsupported {
 		t.Fatalf("Status = %q, want %q", job.Status, StatusUnsupported)
 	}
-	if job.Command != "sudo apt-get install -y tmux" {
+	if job.Command != "sudo apt-get install -y gh" {
 		t.Fatalf("Command = %q, want exact sudo command", job.Command)
 	}
 }
@@ -531,7 +499,7 @@ func TestStart_IdempotentWhileRunning(t *testing.T) {
 	release := make(chan struct{})
 	started := make(chan struct{}, 2)
 
-	s := newTestService("darwin", "brew", "tmux")
+	s := newTestService("darwin", "brew", "gh")
 	callCount := 0
 	s.commands = testCommandRunner(func(context.Context, []string) *exec.Cmd {
 		callCount++
@@ -540,7 +508,7 @@ func TestStart_IdempotentWhileRunning(t *testing.T) {
 		return exec.Command("true")
 	})
 
-	first, err := s.Start(context.Background(), TargetTmux)
+	first, err := s.Start(context.Background(), TargetGH)
 	if err != nil {
 		t.Fatalf("first Start() error = %v", err)
 	}
@@ -550,7 +518,7 @@ func TestStart_IdempotentWhileRunning(t *testing.T) {
 
 	<-started // the background goroutine has begun (and is blocked on release)
 
-	second, err := s.Start(context.Background(), TargetTmux)
+	second, err := s.Start(context.Background(), TargetGH)
 	if err != nil {
 		t.Fatalf("second Start() error = %v", err)
 	}
@@ -559,7 +527,7 @@ func TestStart_IdempotentWhileRunning(t *testing.T) {
 	}
 
 	close(release)
-	waitForStatus(t, s, TargetTmux, StatusSucceeded)
+	waitForStatus(t, s, TargetGH, StatusSucceeded)
 
 	if callCount != 1 {
 		t.Fatalf("command runner called %d times, want 1 (Start must be idempotent while running)", callCount)
@@ -578,13 +546,13 @@ func TestRun_Timeout(t *testing.T) {
 		return exec.CommandContext(ctx, "sleep", "5") //nolint:gosec // test-only, fixed argv
 	})
 
-	if _, err := s.Start(context.Background(), TargetTmux); err != nil {
+	if _, err := s.Start(context.Background(), TargetGH); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 
-	waitForStatus(t, s, TargetTmux, StatusFailed)
+	waitForStatus(t, s, TargetGH, StatusFailed)
 
-	final, _ := s.Status(context.Background(), TargetTmux)
+	final, _ := s.Status(context.Background(), TargetGH)
 	if !strings.Contains(final.Error, "timed out") {
 		t.Fatalf("Error = %q, want it to mention the timeout", final.Error)
 	}
@@ -1588,14 +1556,14 @@ func TestLinuxPlanExposesArgvWhileStayingUnsupported(t *testing.T) {
 		wantCommand string
 		wantManager string
 	}{
-		{"apt-get", "apt-get", "apt-get install -y tmux", "apt-get"},
-		{"dnf", "dnf", "dnf install -y tmux", "dnf"},
-		{"pacman", "pacman", "pacman -S --noconfirm tmux", "pacman"},
-		{"zypper", "zypper", "zypper install -y tmux", "zypper"},
-		{"apk", "apk", "apk add tmux", "apk"},
+		{"apt-get", "apt-get", "apt-get install -y gh", "apt-get"},
+		{"dnf", "dnf", "dnf install -y gh", "dnf"},
+		{"pacman", "pacman", "pacman -S --noconfirm github-cli", "pacman"},
+		{"zypper", "zypper", "zypper install -y gh", "zypper"},
+		{"apk", "apk", "apk add gh", "apk"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			plan := newTestService("linux", tt.found).planFor(TargetTmux)
+			plan := newTestService("linux", tt.found).planFor(TargetGH)
 			if got := strings.Join(plan.Command, " "); got != tt.wantCommand {
 				t.Fatalf("Command = %q, want %q", got, tt.wantCommand)
 			}
@@ -1622,7 +1590,7 @@ func TestStartRefusesLinuxRootInstall(t *testing.T) {
 		t.Fatal("the daemon must not execute a root install")
 		return nil
 	})
-	job, err := s.Start(context.Background(), TargetTmux)
+	job, err := s.Start(context.Background(), TargetGH)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -1636,7 +1604,7 @@ func TestStartRefusesLinuxRootInstall(t *testing.T) {
 func TestResolveMatchesServicePlan(t *testing.T) {
 	lookPath := lookPathFound("brew", "curl", "bash")
 	service := &Service{goos: "darwin", executables: executableFinderFunc(lookPath)}
-	for _, target := range []Target{TargetTmux, TargetCursor} {
+	for _, target := range []Target{TargetGH, TargetCursor} {
 		got := Resolve("darwin", lookPath, target)
 		want := service.resolvePlan(target)
 		if strings.Join(got.Command, " ") != strings.Join(want.Command, " ") {
@@ -1808,6 +1776,56 @@ func TestAutohandWindowsInstallerVerifiesCLIAfterComputerControlFailure(t *testi
 			}
 			if test.wantStatus == StatusSucceeded && !strings.Contains(job.Output, "Computer control needs a separate repair") {
 				t.Fatalf("missing Computer control warning: %q", job.Output)
+			}
+		})
+	}
+}
+
+func TestHomebrewUpdateVerifiesCLIAfterRelinkFailure(t *testing.T) {
+	relink := "Error: Failed changing dylib ID of libopentui.dylib\nThe formula built, but you may encounter issues using it or linking other\nformulae against it.\n==> Upgraded 1 requested outdated package\nqwen-code 0.26.4 -> 0.30.6\n"
+	for _, test := range []struct {
+		name       string
+		version    string
+		output     string
+		cleanup    bool
+		latest     string
+		operation  AgentOperation
+		wantStatus Status
+	}{
+		{name: "install", version: "0.30.6", output: relink, operation: AgentOperationInstall, wantStatus: StatusFailed},
+		{name: "CLI updated", version: "0.30.6", output: relink, latest: "0.30.6", wantStatus: StatusSucceeded},
+		{name: "marker evicted from diagnostics", version: "0.30.6", output: relink + strings.Repeat("Removing: /opt/homebrew/Cellar/qwen-code/0.26.4/libexec/x.js\n", 200), latest: "0.30.6", wantStatus: StatusSucceeded},
+		{name: "CLI updated without known latest", version: "0.30.6", output: relink, wantStatus: StatusSucceeded},
+		{name: "CLI unchanged without known latest", version: "0.26.4", output: relink, wantStatus: StatusFailed},
+		{name: "CLI unchanged", version: "0.26.4", output: relink, latest: "0.30.6", wantStatus: StatusFailed},
+		{name: "other failure", version: "0.30.6", output: "Error: qwen-code: no bottle available\n", latest: "0.30.6", wantStatus: StatusFailed},
+		{name: "cleanup failed", version: "0.30.6", output: relink, cleanup: true, latest: "0.30.6", wantStatus: StatusFailed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := newTestService("darwin", "bash")
+			s.commands = commandRunnerFunc(func(_ context.Context, argv []string, stdout, _ io.Writer) error {
+				if argv[1] == "link" {
+					return errors.New("exit status 1")
+				}
+				_, _ = io.WriteString(stdout, test.output)
+				return errors.New("exit status 1")
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				return VerifyResult{ResolvedPath: "/opt/homebrew/bin/qwen", Output: test.version}, nil
+			})
+			job := &Job{Target: TargetQwen, Method: "homebrew", Status: StatusInstalling}
+			plan := Plan{Target: TargetQwen, Method: "homebrew", Package: "qwen-code", Command: []string{"brew", "upgrade", "qwen-code"}}
+			if test.cleanup {
+				plan.Cleanup = [][]string{{"brew", "link", "qwen-code"}}
+			}
+			baseline := &installedBaseline{version: "0.26.4", latest: test.latest, scheme: versionSchemeFor(TargetQwen)}
+			operation := AgentOperationUpdate
+			if test.operation != "" {
+				operation, baseline = test.operation, nil
+			}
+			s.runAgentOperation(context.Background(), plan, operation, job, baseline)
+			if job.Status != test.wantStatus {
+				t.Fatalf("status = %s, error = %q, output = %q; want %s", job.Status, job.Error, job.Output, test.wantStatus)
 			}
 		})
 	}
@@ -2276,5 +2294,72 @@ func TestAgentInstallReportsLiveOutputWithoutDuplicatingDiagnostics(t *testing.T
 	record, _, err := s.jobStore.GetAgentInstallJob(context.Background(), string(TargetCursor))
 	if err != nil || record.Output != job.Output {
 		t.Fatalf("persisted output = %q, error = %v", record.Output, err)
+	}
+}
+
+func TestWindowsUnifiedGrokKeepsInstalledChannel(t *testing.T) {
+	s := newTestService("windows", "powershell.exe")
+	t.Cleanup(s.stop)
+	const binary = `D:\tools\grok\grok.exe`
+	version := "2.0.24"
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		return VerifyResult{ResolvedPath: binary, Output: "grok " + version + " (d45bc0d81417, public 1.0.116) [unified]"}, nil
+	})
+	var ran ports.InstallCommand
+	s.installCommands = installCommandRunnerFunc(func(_ context.Context, argv ports.InstallCommand, _, _ io.Writer) error {
+		ran = argv
+		version = "2.0.25"
+		return nil
+	})
+	if _, err := s.StartAgentOperation(t.Context(), TargetGrok, "official-installer", AgentOperationUpdate, ""); err != nil {
+		t.Fatal(err)
+	}
+	s.workers.Wait()
+	waitForStatus(t, s, TargetGrok, StatusSucceeded)
+	if !slices.Equal(ran.Argv, []string{binary, "update"}) || !slices.Contains(ran.Env, `GROK_BIN_DIR=D:\tools\grok`) {
+		t.Fatalf("ran %v", ran)
+	}
+}
+
+func TestGrokUpdateRejectsApprovalFromDifferentChannel(t *testing.T) {
+	s := newTestService("linux", "bash")
+	t.Cleanup(s.stop)
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		return VerifyResult{ResolvedPath: "/home/test/.grok/bin/grok", Output: "grok 1.0.116"}, nil
+	})
+	if _, err := s.StartAgentOperation(t.Context(), TargetGrok, "official-installer", AgentOperationUpdate, "2.0.25"); !errors.Is(err, ErrUpdateVersion) {
+		t.Fatalf("wrong channel approval: %v", err)
+	}
+}
+
+func TestOpenCodeOfficialInstallAsksForVersionOne(t *testing.T) {
+	for name, lookupErr := range map[string]error{"pins the release": nil, "installs nothing without one": errors.New("offline")} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestService("linux", "bash")
+			s.officialVersion = func(context.Context, Target) (string, error) { return "1.19.6", lookupErr }
+			ran := make(chan []string, 1)
+			s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
+				ran <- command.Env
+				return ports.InstallScriptResult{}, nil
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				return VerifyResult{ResolvedPath: "/home/test/.opencode/bin/opencode"}, nil
+			})
+
+			if _, err := s.StartAgent(context.Background(), TargetOpencode, "official-installer"); err != nil {
+				t.Fatalf("StartAgent: %v", err)
+			}
+			if lookupErr != nil {
+				waitForStatus(t, s, TargetOpencode, StatusFailed)
+				if len(ran) != 0 {
+					t.Fatalf("installer ran with env %v", <-ran)
+				}
+				return
+			}
+			waitForStatus(t, s, TargetOpencode, StatusSucceeded)
+			if env := <-ran; !slices.Contains(env, "VERSION=1.19.6") {
+				t.Fatalf("installer env = %v, want VERSION=1.19.6", env)
+			}
+		})
 	}
 }

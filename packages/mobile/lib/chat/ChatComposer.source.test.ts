@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { space, touchTarget } from "../tokens";
 
 function source(relativePath: string): string {
 	return readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), "utf8");
@@ -72,7 +73,7 @@ describe("chat composer pill", () => {
 
 	it("does not clear a newer draft when an earlier send completes", () => {
 		expect(composer).toContain('const unchanged = (clearedAtSend ? current === "" : current === text) && currentQuotes === quotes;');
-		expect(composer).toContain('if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes));');
+		expect(composer).toContain('if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current));');
 		expect(composer).toContain('if (!clearedAtSend && latestText.current === text && latestQuotes.current === quotes) {');
 	});
 
@@ -92,10 +93,10 @@ describe("chat composer pill", () => {
 	// must not load its text as a draft, and a send that fails restores into it;
 	// success removes only the sent copy, not a draft saved since.
 	it("keeps a send in flight out of composers opened meanwhile", () => {
-		expect(composer).toContain('const text = draft.text === sendsInFlight.get(draftKey) ? "" : draft.text;');
+		expect(composer).toContain('const sending = draft.text === sendsInFlight.get(draftKey);\n\t\t\t\tconst text = sending ? "" : draft.text;');
 		expect(composer).toContain("if (!clearedAtSend || await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);");
 		expect(composer).toContain("listeners.add(restore);");
-		expect(composer).toContain("if (sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);\n\t\t\t\tsendFailed(draftKey, text);");
+		expect(composer).toContain("if (sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);\n\t\t\t\tsendFailed(draftKey, text, references);");
 	});
 
 	// The banner's Retry resends it under the same key; the field offering it too
@@ -254,6 +255,22 @@ describe("composer chips", () => {
 		expect(quota).toBeLessThan(at("{prChip ? <ComposerChip"));
 		expect(quota).toBeLessThan(at("{changes ? <ComposerChip"));
 		expect(quota).toBeLessThan(at("{contextMeter ? <View"));
+	});
+
+	// Android sends a touch only inside the parent's bounds: a chip wrapped for its
+	// shadow keeps its slop's taps only if the wrapper is a full touch target tall.
+	it("keeps an Android chip's full touch target under a capsule-sized shadow", () => {
+		expect(composer).toContain('return Platform.OS === "android" ? <View style={styles.chipTouch}><View style={styles.chipShadow} />{chip}</View> : chip;');
+		expect(composer).toContain("chipTouch: { marginVertical: -CHIP_SLOP, paddingVertical: CHIP_SLOP },");
+		expect(composer).toContain('chipShadow: { position: "absolute", top: CHIP_SLOP, left: 0, right: 0, height: CHIP_HEIGHT,');
+		// The wrapper is the capsule plus a slop above and below, and it must reach
+		// 44 points, the platforms' minimum, whatever the tokens become.
+		expect(styleRule("chip")).toContain("height: CHIP_HEIGHT,");
+		expect(composer).toContain("const CHIP_HEIGHT = space.xxxl;");
+		expect(composer).toContain("const CHIP_SLOP = (touchTarget - CHIP_HEIGHT) / 2;");
+		const chipSlop = (touchTarget - space.xxxl) / 2;
+		expect(chipSlop).toBeGreaterThan(0);
+		expect(space.xxxl + 2 * chipSlop).toBeGreaterThanOrEqual(44);
 	});
 
 	// While a turn runs the field's placeholder says a message waits for it; the

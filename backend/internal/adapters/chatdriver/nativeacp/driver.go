@@ -73,6 +73,7 @@ type Config struct {
 	// ValidateInitialize optionally admits only the ACP agent and version the
 	// handshake identifies. See acpdriver.Config.ValidateInitialize.
 	ValidateInitialize func(acpsdk.InitializeResponse) error
+	AfterInitialize    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.InitializeResponse, acpdriver.LaunchConfig) error
 	// SessionMeta carries provider-defined extensions on session/new, load, and
 	// resume. See acpdriver.Config.SessionMeta.
 	SessionMeta func(acpdriver.LaunchConfig) map[string]any
@@ -81,12 +82,15 @@ type Config struct {
 	SessionPreamble func(acpdriver.LaunchConfig) []acpsdk.ContentBlock
 	// ResetsConversation: see acpdriver.Config.ResetsConversation.
 	ResetsConversation func([]acpsdk.ContentBlock) bool
+	ValidatePrompt     func([]acpsdk.ContentBlock) error
 	// SuppressSessionModes: see acpdriver.Config.SuppressSessionModes.
 	SuppressSessionModes bool
 	// LoadLosesContext: see acpdriver.Config.LoadLosesContext.
 	LoadLosesContext bool
 	// ImplicitWorkspaceDirectories: see acpdriver.Config.
 	ImplicitWorkspaceDirectories bool
+	// SessionCloseWait: see acpdriver.Config.SessionCloseWait.
+	SessionCloseWait time.Duration
 	// PromptErrorFailure restates a session/prompt error. See
 	// acpdriver.Config.PromptErrorFailure.
 	PromptErrorFailure func(error, bool) error
@@ -121,6 +125,9 @@ type Config struct {
 
 	// VersionProbe optionally gates admission on a minimum binary version.
 	VersionProbe VersionProbe
+	// ResolveVersionError optionally reads a binary resolution failure as an
+	// agent too old for Chat, returning nil when it is not one.
+	ResolveVersionError func(error) *ports.ChatAgentVersionError
 	// Preflight checks provider prerequisites that do not depend on session environment.
 	Preflight func(context.Context) error
 	// ValidateEnvironment checks required native configuration using launch overrides.
@@ -168,12 +175,20 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 			}
 			bin, err := plugin.ResolveBinary(ctx)
 			if err != nil {
+				if cfg.ResolveVersionError != nil {
+					if tooOld := cfg.ResolveVersionError(err); tooOld != nil {
+						return errors.WithStack(tooOld)
+					}
+				}
 				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			if cfg.VersionProbe != nil {
 				versionCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				versionErr := cfg.VersionProbe(versionCtx, bin)
 				cancel()
+				if errors.Is(versionErr, ports.ErrChatAgentUpdateRequired) {
+					return versionErr
+				}
 				if versionErr != nil {
 					return errors.Errorf("%w: %w", ports.ErrChatDriverIncompatible, versionErr)
 				}
@@ -228,9 +243,12 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		RequireAdvertisedOptions:     cfg.RequireAdvertisedOptions,
 		CloseSessionBeforeReload:     cfg.CloseSessionBeforeReload,
 		ValidateInitialize:           cfg.ValidateInitialize,
+		AfterInitialize:              cfg.AfterInitialize,
 		SessionMeta:                  cfg.SessionMeta,
 		SessionPreamble:              cfg.SessionPreamble,
+		SessionCloseWait:             cfg.SessionCloseWait,
 		ResetsConversation:           cfg.ResetsConversation,
+		ValidatePrompt:               cfg.ValidatePrompt,
 		SuppressSessionModes:         cfg.SuppressSessionModes,
 		LoadLosesContext:             cfg.LoadLosesContext,
 		ImplicitWorkspaceDirectories: cfg.ImplicitWorkspaceDirectories,

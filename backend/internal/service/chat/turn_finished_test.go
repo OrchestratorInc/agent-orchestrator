@@ -81,7 +81,6 @@ func TestTurnFinishedNotifiesOnlyForTheUsersOwnMessages(t *testing.T) {
 		{"the user's later message to a spawned session", domain.SessionRecord{ID: "w-2", ParentSessionID: "o-1"}, typed, true},
 		{"an automation's task", domain.SessionRecord{ID: "w-3", AutomationRunID: &runID}, domain.TurnStart{Origin: domain.MessageOriginHuman, FirstUserMessage: true}, false},
 		{"a subagent", domain.SessionRecord{ID: "s-1", Kind: domain.KindSubagent}, typed, false},
-		{"a bot", domain.SessionRecord{ID: "b-1", BotID: "bot-1"}, typed, false},
 		{"an ended session", domain.SessionRecord{ID: "w-4", IsTerminated: true}, typed, false},
 	}
 	for _, tc := range cases {
