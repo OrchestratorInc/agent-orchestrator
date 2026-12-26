@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -107,6 +107,21 @@ describe("usePRDetailsLoad", () => {
 		expect(result.current).toBe(false);
 		// The summary is read again so the details show.
 		expect(client.getQueryState(sessionScmSummaryQueryKey("sess-1"))?.isInvalidated).toBe(true);
+	});
+
+	it("says the details are unavailable when the summary cannot be read again after them", async () => {
+		vi.useFakeTimers();
+		const client = newClient();
+		const readSummary = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+		client.setQueryData(sessionScmSummaryQueryKey("sess-1"), { prs: [pr()], linkedPrs: [] });
+		const { result } = renderHook(() => {
+			useQuery({ queryKey: sessionScmSummaryQueryKey("sess-1"), queryFn: readSummary, staleTime: Infinity });
+			return usePRDetailsLoad(pr(), "sess-1");
+		}, { wrapper: wrapperFor(client) });
+
+		await act(() => vi.advanceTimersByTimeAsync(14_000));
+		expect(readSummary).toHaveBeenCalledTimes(1 + PR_DETAILS_LOAD_RETRIES);
+		await vi.waitFor(() => expect(result.current).toBe(true));
 	});
 
 	it.each(["PR_NOT_FOUND", "SCM_UNSUPPORTED", "INVALID_PR"])("doesn't repeat a read the daemon answered with %s", async (code) => {

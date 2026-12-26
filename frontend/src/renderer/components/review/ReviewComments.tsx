@@ -261,6 +261,7 @@ function ReviewPRBlockView({
 
 	// Nothing to read: one row, the PR and its menus, with no list to open.
 	if (comments.length === 0) {
+		const label = detailsStatus === "pending" ? t("inspector.loadingReviews") : t("inspector.review.noComments");
 		return (
 			<article className="min-w-0 rounded-lg border border-border/60" data-testid="review-pr-block">
 				<div className="flex w-full min-w-0 select-none items-center gap-2 py-2.5 pr-2 pl-3" data-testid="review-pr-row">
@@ -270,7 +271,7 @@ function ReviewPRBlockView({
 						<span className="break-words text-label font-semibold leading-snug text-foreground">{block.title}</span>
 						<span className="text-caption tabular-nums text-passive">
 							{meta}
-							{detailsMissing ? null : ` · ${t("inspector.review.noComments")}`}
+							{detailsMissing ? null : ` · ${label}`}
 						</span>
 					</span>
 					<span className="flex shrink-0 items-center gap-1">{toolbar}</span>
