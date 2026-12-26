@@ -4849,24 +4849,28 @@ func TestKillMergedChecksUseHoldsAndFenceBeforeTeardown(t *testing.T) {
 		})
 	}
 	t.Run("releases fence after termination", func(t *testing.T) {
-		m, st, _, _ := newManager()
+		m, st, _, ws := newManager()
 		rec := mkLive("mer-1")
 		rec.Mode = domain.SessionModeChat
 		rec.Metadata.ControllerGeneration = "original"
 		rec.Activity.State = domain.ActivityIdle
 		st.sessions[rec.ID] = rec
 		terminatedAtRelease := false
+		releasedBeforeDestroy := false
 		chat := &mergeFenceChat{}
 		chat.onRelease = func() {
 			terminatedAtRelease = st.sessions[rec.ID].IsTerminated
+		}
+		ws.destroyHook = func() {
+			releasedBeforeDestroy = chat.released == 1
 		}
 		m.chat = chat
 		terminated, err := m.KillMergedIf(ctx, rec.ID, rec.ControllerOwner(), func(context.Context, domain.SessionRecord) (bool, error) {
 			return true, nil
 		})
-		if err != nil || !terminated || chat.stops != 1 || chat.released != 1 || !terminatedAtRelease {
-			t.Fatalf("terminated=%v stops=%d released=%d terminatedAtRelease=%v err=%v",
-				terminated, chat.stops, chat.released, terminatedAtRelease, err)
+		if err != nil || !terminated || chat.stops != 1 || chat.released != 1 || !terminatedAtRelease || ws.destroyed != 1 || !releasedBeforeDestroy {
+			t.Fatalf("terminated=%v stops=%d released=%d terminatedAtRelease=%v destroyed=%d releasedBeforeDestroy=%v err=%v",
+				terminated, chat.stops, chat.released, terminatedAtRelease, ws.destroyed, releasedBeforeDestroy, err)
 		}
 	})
 	t.Run("missing session skips teardown", func(t *testing.T) {

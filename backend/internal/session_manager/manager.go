@@ -4194,6 +4194,7 @@ func (m *Manager) kill(
 	if !ok {
 		return KillResult{}, nil
 	}
+	var releaseChatFence func()
 	if expectedOwner != nil {
 		mergeEligible := func(checkCtx context.Context, cur domain.SessionRecord) (bool, error) {
 			if cur.ControllerOwner() != *expectedOwner || cur.IsTerminated || cur.IsPinned || cur.MidTurnForMergeArchive() || m.chatStartPending(cur) {
@@ -4215,7 +4216,7 @@ func (m *Manager) kill(
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 			if freezer, ok := m.chat.(chatMergeArchiveFreezer); ok {
 				fencedRec := rec
-				releaseChatFence, fenced, err := freezer.BeginMergeArchive(ctx, id, func(checkCtx context.Context) (bool, error) {
+				release, fenced, err := freezer.BeginMergeArchive(ctx, id, func(checkCtx context.Context) (bool, error) {
 					fresh, found, readErr := m.store.GetSession(checkCtx, id)
 					if readErr != nil || !found {
 						return false, readErr
@@ -4236,7 +4237,12 @@ func (m *Manager) kill(
 				if !fenced {
 					return KillResult{}, nil
 				}
-				defer releaseChatFence()
+				releaseChatFence = release
+				defer func() {
+					if releaseChatFence != nil {
+						releaseChatFence()
+					}
+				}()
 				rec = fencedRec
 			}
 		} else {
@@ -4320,6 +4326,10 @@ func (m *Manager) kill(
 		// Workspace-project rows remain inventory for a later cleanup retry.
 		if err := m.recordKillTermination(ctx, id, !workspaceProject, &result); err != nil {
 			return result, err
+		}
+		if releaseChatFence != nil {
+			releaseChatFence()
+			releaseChatFence = nil
 		}
 		if cleanup == keepWorkspace {
 			m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable)
