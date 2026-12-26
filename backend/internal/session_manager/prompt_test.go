@@ -5,7 +5,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
+
+func TestSystemPromptFileRequiredForAutohand(t *testing.T) {
+	if !systemPromptFileRequired(domain.HarnessAutohand) {
+		t.Error("Autohand resume requires the system prompt file")
+	}
+}
 
 func TestBuildTaskPrompt_IssueContextStaysInTaskPrompt(t *testing.T) {
 	got := buildTaskPrompt(taskPromptConfig{
