@@ -7,6 +7,7 @@ import { recordedModelName } from "../lib/agent-model-choices";
 import { agentLabel } from "../lib/agent-options";
 import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 import { ChevronDown, ChevronRight } from "./app-icons";
+import { DragButton } from "./PilotDrag";
 import { PilotRoleMenu, PilotRoleRequests, queueRoleOf, useQueueRoles, useRoleLabel } from "./PilotRoles";
 import { formatEffortLabel } from "./settings/EffortPicker";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
@@ -77,10 +78,10 @@ function AgentRow({ project, entry, pending, current, select }: {
 	return <div className="pilot-agent-row">
 		<Tooltip>
 			<TooltipTrigger asChild>
-				<button aria-current={current} onClick={() => select(project, entry)}>
+				<DragButton tab={{ kind: "chat", project, session: session.id, host }} label={title} aria-current={current} onClick={() => select(project, entry)}>
 					<span>{title}</span>
 					<small>{meta.short}{pending && " · " + pending}</small>
-				</button>
+				</DragButton>
 			</TooltipTrigger>
 			<TooltipContent side="right">{meta.full}</TooltipContent>
 		</Tooltip>

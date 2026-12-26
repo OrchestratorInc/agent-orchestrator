@@ -1,8 +1,8 @@
 import { create } from "zustand";
 import { PILOT_PROJECT, isSharedProject } from "../../shared/pilot-tree";
 import {
-	activateTab, closePane, closeTab, focusPane, initialLayout, parseLayout, pruneTabs, replaceTab, resizeSplit, revealTab, splitPane,
-	type PilotLayout, type PilotTab, type SplitDir,
+	activateTab, closePane, closeTab, dropTab, focusPane, initialLayout, moveTabBy, parseLayout, pruneTabs, replaceTab, resizeSplit, revealTab, splitPane,
+	type DropTarget, type PilotLayout, type PilotTab, type SplitDir,
 } from "../lib/pilot-layout";
 
 export const PILOT_LAYOUT_STORAGE_KEY = "ao.pilot.layout";
@@ -37,6 +37,9 @@ type PilotLayoutState = {
 	split: (paneId: string, dir: SplitDir) => void;
 	closeTab: (paneId: string, key: string) => void;
 	closePane: (paneId: string) => void;
+	/** Puts a tab where the user dropped it. See `dropTab`. */
+	drop: (tab: PilotTab, target: DropTarget) => void;
+	moveBy: (paneId: string, key: string, delta: -1 | 1) => void;
 	resize: (splitId: string, sizes: number[]) => void;
 	prune: (keep: (tab: PilotTab) => boolean) => void;
 };
@@ -60,6 +63,8 @@ export const usePilotLayoutStore = create<PilotLayoutState>((set, get) => {
 		split: (paneId, dir) => apply(splitPane(get().layout, paneId, dir)),
 		closeTab: (paneId, key) => apply(closeTab(get().layout, paneId, key)),
 		closePane: paneId => apply(closePane(get().layout, paneId)),
+		drop: (tab, target) => apply(dropTab(get().layout, tab, target)),
+		moveBy: (paneId, key, delta) => apply(moveTabBy(get().layout, paneId, key, delta)),
 		resize: (splitId, sizes) => apply(resizeSplit(get().layout, splitId, sizes)),
 		prune: keep => apply(pruneTabs(get().layout, keep)),
 	};

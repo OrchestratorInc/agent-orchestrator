@@ -120,19 +120,20 @@ export function focusPane(layout: PilotLayout, paneId: string): PilotLayout {
 /**
  * Splits a pane. The new pane is empty and gets the focus, so the next
  * selection opens there. A split in the direction of the parent split adds a
- * sibling and takes half of the pane's space.
+ * sibling and takes half of the pane's space. The new pane goes after the
+ * pane, or before it when `before` is true.
  */
-export function splitPane(layout: PilotLayout, paneId: string, dir: SplitDir, id = newId()): PilotLayout {
+export function splitPane(layout: PilotLayout, paneId: string, dir: SplitDir, id = newId(), before = false): PilotLayout {
 	if (!findPane(layout, paneId)) return layout;
 	const created = emptyPane(id);
 	const visit = (node: PilotNode): PilotNode => {
 		if (node.type === "pane") {
-			return node.id === paneId ? { type: "split", id: newId(), dir, children: [node, created] } : node;
+			return node.id === paneId ? { type: "split", id: newId(), dir, children: before ? [created, node] : [node, created] } : node;
 		}
 		const at = node.children.findIndex(child => child.type === "pane" && child.id === paneId);
 		if (at >= 0 && node.dir === dir) {
 			const children = [...node.children];
-			children.splice(at + 1, 0, created);
+			children.splice(before ? at : at + 1, 0, created);
 			let sizes: number[] | undefined;
 			if (node.sizes?.length === node.children.length) {
 				sizes = [...node.sizes];
@@ -144,6 +145,71 @@ export function splitPane(layout: PilotLayout, paneId: string, dir: SplitDir, id
 		return { ...node, children: node.children.map(visit) };
 	};
 	return { root: visit(layout.root), focused: id };
+}
+
+/** The parts of a pane that a drop can name. An edge splits the pane. The middle adds a tab. */
+export type DropZone = "left" | "right" | "top" | "bottom" | "middle";
+/** `index` is a place in the tab row of the pane as it is before the drop. */
+export type DropTarget = { pane: string; zone: DropZone; index?: number };
+
+/**
+ * Puts a tab where the user dropped it. The tab can be new, or it can be open
+ * in a pane now. An open tab moves, so it keeps one place. An edge drop splits
+ * the pane on that side and opens the tab in the new pane. A middle drop adds
+ * the tab to the pane and shows it. The other tabs stay open. A pane that loses
+ * its last tab closes. The pane of the drop gets the focus.
+ */
+export function dropTab(layout: PilotLayout, tab: PilotTab, target: DropTarget, id = newId()): PilotLayout {
+	const key = tabKey(tab);
+	const destination = findPane(layout, target.pane);
+	if (!destination) return layout;
+	const source = findTab(layout, key);
+	const edge = target.zone !== "middle";
+	// The only tab of a pane dropped on its own edge would leave an empty pane.
+	if (edge && source?.pane.id === destination.id && destination.tabs.length === 1) return layout;
+	const from = source ? source.pane.tabs.findIndex(item => tabKey(item) === key) : -1;
+	let root = layout.root;
+	if (source) {
+		root = mapPanes(root, pane => {
+			if (pane.id !== source.pane.id) return pane;
+			const tabs = pane.tabs.filter(item => tabKey(item) !== key);
+			const active = pane.active === key ? tabs[Math.min(from, tabs.length - 1)] : undefined;
+			return { ...pane, tabs, active: active ? tabKey(active) : pane.active === key ? undefined : pane.active };
+		});
+	}
+	let next: PilotLayout = { root, focused: layout.focused };
+	let into = destination.id;
+	let at = target.index;
+	if (edge) {
+		into = id;
+		next = splitPane(next, destination.id, target.zone === "left" || target.zone === "right" ? "row" : "column", id, target.zone === "left" || target.zone === "top");
+		at = 0;
+	} else if (at !== undefined && source?.pane.id === destination.id && from < at) {
+		at -= 1;
+	}
+	next = { ...next, root: mapPanes(next.root, pane => {
+		if (pane.id !== into) return pane;
+		const tabs = [...pane.tabs];
+		const place = at ?? (source?.pane.id === destination.id ? tabs.length :
+			tabs.findIndex(item => tabKey(item) === pane.active) + 1 || tabs.length);
+		tabs.splice(Math.max(0, Math.min(place, tabs.length)), 0, tab);
+		return { ...pane, tabs, active: key };
+	}) };
+	if (source && source.pane.id !== into) {
+		const emptied = findPane(next, source.pane.id);
+		if (emptied && !emptied.tabs.length) next = closePane(next, source.pane.id);
+	}
+	return { ...next, focused: into };
+}
+
+/** Moves a tab one place inside its row. The row does not change at its ends. */
+export function moveTabBy(layout: PilotLayout, paneId: string, key: string, delta: -1 | 1): PilotLayout {
+	const pane = findPane(layout, paneId);
+	const at = pane?.tabs.findIndex(tab => tabKey(tab) === key) ?? -1;
+	if (!pane || at < 0 || at + delta < 0 || at + delta >= pane.tabs.length) return layout;
+	const tabs = [...pane.tabs];
+	[tabs[at], tabs[at + delta]] = [tabs[at + delta], tabs[at]];
+	return { ...layout, root: mapPanes(layout.root, item => item.id === paneId ? { ...item, tabs } : item) };
 }
 
 /** Removes the pane. A split with one child left becomes that child. */
