@@ -939,7 +939,7 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		if t.Kind == domain.KindOrchestrator {
 			return domain.SessionRecord{}, errors.Errorf("%w: a workspace of several repositories cannot take another project's orchestrator", ErrTransferUnsupported)
 		}
-		folder := ""
+		var folder string
 		if repoName, repoPath, folder, err = m.workspaceRepoFor(ctx, project, renames, keys); err != nil {
 			return domain.SessionRecord{}, err
 		}
