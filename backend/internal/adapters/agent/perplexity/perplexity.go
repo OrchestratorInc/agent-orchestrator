@@ -347,7 +347,14 @@ func (p *Plugin) PrepareInterfaceHandoffStorage(
 		state.Transcript = append(state.Transcript, bridgestate.TranscriptRow{Role: "agent", Text: response})
 	}
 	if len(state.Transcript) == 0 {
-		return errors.Errorf("Perplexity has no settled Terminal checkpoint to replay in Chat")
+		saved, ok, err := bridgestate.SavedNativeSessionState(stateDir, nativeConversationID, session.WorkspacePath)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.Errorf("Perplexity has no settled Terminal checkpoint to replay in Chat")
+		}
+		state.Transcript = saved.Transcript
 	}
 	return bridgestate.PrepareNativeSessionState(stateDir, state)
 }

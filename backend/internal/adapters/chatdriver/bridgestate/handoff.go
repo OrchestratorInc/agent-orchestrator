@@ -1,11 +1,13 @@
 package bridgestate
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -67,6 +69,21 @@ func PrepareNativeSession(stateDir, nativeID, cwd string) error {
 	return PrepareNativeSessionState(stateDir, NativeSessionState{ID: nativeID, Cwd: cwd, NativeID: nativeID})
 }
 
+// SavedNativeSessionState returns the saved native checkpoint in the expected workspace.
+func SavedNativeSessionState(stateDir, nativeID, cwd string) (NativeSessionState, bool, error) {
+	state, err := readHandoffState(stateDir, nativeID)
+	if os.IsNotExist(err) {
+		return NativeSessionState{}, false, nil
+	}
+	if err != nil {
+		return NativeSessionState{}, false, err
+	}
+	if strings.TrimSpace(state.NativeID) != strings.TrimSpace(nativeID) || state.Cwd != cwd || len(state.Transcript) == 0 {
+		return NativeSessionState{}, false, nil
+	}
+	return state, true, nil
+}
+
 // PrepareNativeSessionState writes resumable bridge state for a native session.
 func PrepareNativeSessionState(stateDir string, state NativeSessionState) error {
 	nativeID := state.NativeID
@@ -82,29 +99,30 @@ func PrepareSessionState(stateDir string, state NativeSessionState) error {
 	if !validSessionID(state.ID) || strings.TrimSpace(state.Cwd) == "" {
 		return os.ErrInvalid
 	}
-	data, err := json.MarshalIndent(state, "", "  ")
-	if err != nil {
-		return err
-	}
-	dir, ok := SessionDir(stateDir, state.ID)
 	root := filepath.Join(stateDir, "sessions")
-	if !ok {
-		return os.ErrInvalid
-	}
-	if !strings.HasPrefix(dir, root+string(filepath.Separator)) {
-		return os.ErrInvalid
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	path := filepath.Join(dir, "session.json")
-	if existing, err := os.ReadFile(path); err == nil {
+	path, existing, err := handoffStateFile(stateDir, state.ID)
+	merged := state
+	switch {
+	case err == nil:
 		var current NativeSessionState
 		if json.Unmarshal(existing, &current) != nil || current.ID != state.ID || current.NativeID != state.NativeID {
 			return os.ErrExist
 		}
-		return nil
-	} else if !os.IsNotExist(err) {
+		merged = refreshSessionState(current, state)
+	case os.IsNotExist(err):
+		dir, ok := SessionDir(stateDir, state.ID)
+		if !ok || !strings.HasPrefix(dir, root+string(filepath.Separator)) {
+			return os.ErrInvalid
+		}
+		path = filepath.Join(dir, "session.json")
+	default:
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(merged, "", "  ")
+	if err != nil {
 		return err
 	}
 	temp := path + ".tmp"
@@ -116,6 +134,34 @@ func PrepareSessionState(stateDir string, state NativeSessionState) error {
 		return err
 	}
 	return nil
+}
+
+func refreshSessionState(current, supplied NativeSessionState) NativeSessionState {
+	refreshed := current
+	refreshed.Cwd = supplied.Cwd
+	refreshed.NativeModel = cmp.Or(supplied.NativeModel, current.NativeModel)
+	refreshed.NativeEffort = cmp.Or(supplied.NativeEffort, current.NativeEffort)
+	refreshed.Transcript = mergeTranscript(current.Transcript, supplied.Transcript)
+	return refreshed
+}
+
+func mergeTranscript(existing, supplied []TranscriptRow) []TranscriptRow {
+	if len(supplied) == 0 {
+		return existing
+	}
+	if len(existing) >= len(supplied) && slices.Equal(existing[:len(supplied)], supplied) {
+		return existing
+	}
+	overlap := min(len(existing), len(supplied))
+	for ; overlap > 0; overlap-- {
+		if slices.Equal(existing[len(existing)-overlap:], supplied[:overlap]) {
+			break
+		}
+	}
+	if overlap == len(supplied) {
+		return existing
+	}
+	return append(slices.Clone(existing), supplied[overlap:]...)
 }
 
 // CloneNativeSession preserves a Chat checkpoint under the native ID for rollback.
@@ -131,30 +177,7 @@ func CloneNativeSession(stateDir, bridgeID, nativeID, cwd string) error {
 }
 
 func readHandoffState(stateDir, id string) (NativeSessionState, error) {
-	if !validSessionID(id) {
-		return NativeSessionState{}, os.ErrNotExist
-	}
-	root := filepath.Join(stateDir, "sessions")
-	dir, ok := SessionDir(stateDir, id)
-	if !ok {
-		return NativeSessionState{}, os.ErrNotExist
-	}
-	if !strings.HasPrefix(dir, root+string(filepath.Separator)) {
-		return NativeSessionState{}, os.ErrNotExist
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "session.json"))
-	if os.IsNotExist(err) {
-		legacyDir := filepath.Join(root, id)
-		if strings.HasPrefix(legacyDir, root+string(filepath.Separator)) {
-			info, statErr := os.Lstat(legacyDir)
-			if statErr == nil && info.IsDir() {
-				dir = legacyDir
-				data, err = os.ReadFile(filepath.Join(dir, "session.json"))
-			} else if statErr != nil && !os.IsNotExist(statErr) {
-				return NativeSessionState{}, statErr
-			}
-		}
-	}
+	_, data, err := handoffStateFile(stateDir, id)
 	if err != nil {
 		return NativeSessionState{}, err
 	}
@@ -166,4 +189,40 @@ func readHandoffState(stateDir, id string) (NativeSessionState, error) {
 		return NativeSessionState{}, os.ErrNotExist
 	}
 	return state, nil
+}
+
+func handoffStateFile(stateDir, id string) (string, []byte, error) {
+	if !validSessionID(id) {
+		return "", nil, os.ErrNotExist
+	}
+	root := filepath.Join(stateDir, "sessions")
+	dir, ok := SessionDir(stateDir, id)
+	if !ok || !strings.HasPrefix(dir, root+string(filepath.Separator)) {
+		return "", nil, os.ErrNotExist
+	}
+	path := filepath.Join(dir, "session.json")
+	data, err := os.ReadFile(path)
+	if err == nil || !os.IsNotExist(err) {
+		return path, data, err
+	}
+	legacyDir := filepath.Join(root, id)
+	if !strings.HasPrefix(legacyDir, root+string(filepath.Separator)) {
+		return "", nil, err
+	}
+	info, statErr := os.Lstat(legacyDir)
+	if statErr != nil {
+		if os.IsNotExist(statErr) {
+			return "", nil, err
+		}
+		return "", nil, statErr
+	}
+	if !info.IsDir() {
+		return "", nil, err
+	}
+	legacyPath := filepath.Join(legacyDir, "session.json")
+	legacyData, legacyErr := os.ReadFile(legacyPath)
+	if legacyErr != nil {
+		return "", nil, legacyErr
+	}
+	return legacyPath, legacyData, nil
 }
