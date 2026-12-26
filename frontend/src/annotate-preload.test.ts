@@ -553,6 +553,33 @@ describe("annotation adjustment preload", () => {
 		expect(overlayRoot().querySelector(".composer")).toBeNull();
 	});
 
+	it.each(["note", "page"])("only submits the draft on an exact send chord from the %s", async (source) => {
+		const button = document.body.appendChild(document.createElement("button"));
+		button.textContent = "Continue";
+		clickPage(button);
+		const note = overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")!;
+		note.value = "Still editing";
+		note.dispatchEvent(new Event("input", { bubbles: true }));
+
+		const target = source === "note" ? note : button;
+		const enter = (keys: KeyboardEventInit) => target.dispatchEvent(new KeyboardEvent("keydown", {
+			key: "Enter", bubbles: true, composed: true, cancelable: true, ...keys,
+		}));
+		for (const keys of [
+			{ shiftKey: true }, { altKey: true }, { isComposing: true }, { keyCode: 229 },
+			{ ctrlKey: true, shiftKey: true }, { metaKey: true, altKey: true },
+			{ ctrlKey: true, metaKey: true }, { ctrlKey: true, isComposing: true },
+		]) {
+			expect(enter(keys)).toBe(true);
+			expect(latestSession().draft?.body).toBe("Still editing");
+		}
+
+		expect(enter(source === "note" ? { metaKey: true } : { ctrlKey: true })).toBe(false);
+		await vi.waitFor(() => expect(electronMocks.invoke).toHaveBeenCalledWith("browser:annotation:submit", {
+			session: expect.objectContaining({ annotations: [expect.objectContaining({ body: "Still editing" })] }),
+		}));
+	});
+
 	it("keeps the add control live for an adjustment with no note", () => {
 		const button = setElementBounds(document.createElement("button"), { left: 20, top: 30, width: 140, height: 36 });
 		button.id = "adjust-add-control";
