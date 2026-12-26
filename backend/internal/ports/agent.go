@@ -26,8 +26,6 @@ var (
 	// ErrAgentVersionTooOld means the provider rejected the selected model
 	// because the installed agent CLI predates it; updating the CLI fixes it.
 	ErrAgentVersionTooOld = errors.New("agent CLI is too old for the selected model")
-	// ErrStandingInstructionsUnsupported means the session carries AO's private standing instructions but the harness has no qualified native channel for them.
-	ErrStandingInstructionsUnsupported = errors.New("agent has no private channel for standing instructions")
 	// ErrModelEffortProbeUnavailable means the agent cannot probe one model's
 	// advertised reasoning levels (for example a harness without an ACP probe).
 	ErrModelEffortProbeUnavailable = errors.New("model effort probe unavailable")

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -72,13 +73,13 @@ func TestLaunchCommand(t *testing.T) {
 
 func TestStandingInstructionsSkill(t *testing.T) {
 	p, workspace := New(), t.TempDir()
-	path := filepath.Join(workspace, ".agents", "skills", instructionsSkill, "SKILL.md")
+	path := filepath.Join(workspace, ".agents", "skills", hookutil.StandingInstructionsSkill, "SKILL.md")
 	cfg := ports.WorkspaceHookConfig{WorkspacePath: workspace, SystemPrompt: "Role code PLUM42."}
 	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil || !strings.HasPrefix(string(data), "---\nname: "+instructionsSkill+"\n") || !strings.Contains(string(data), "PLUM42") {
+	if err != nil || !strings.HasPrefix(string(data), "---\nname: "+hookutil.StandingInstructionsSkill+"\n") || !strings.Contains(string(data), "PLUM42") {
 		t.Fatalf("skill = %q, %v", data, err)
 	}
 	cfg.SystemPrompt = ""

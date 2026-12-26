@@ -15,6 +15,19 @@ import (
 
 const modelPickerHeading = "↑↓ choose model · Tab reasoning · Enter select · Esc cancel"
 
+// Freebuff names only the keys that work: no arrows over a single row, no Tab on a model without reasoning.
+var modelPickerHeadingRow = regexp.MustCompile(`^(?:↑↓ choose model · )?(?:Tab reasoning · )?Enter select · Esc cancel$`)
+
+// The picker's last row expands or collapses the list.
+var modelPickerToggleRow = regexp.MustCompile(`^(?:↑  Show fewer|↓  See all \d+ models)$`)
+
+const (
+	modelPickerExpandPrefix = "↓"
+	modelPickerScrollbar    = "▀▄█ "
+	reasoningHeadingSuffix  = " • Reasoning"
+	reasoningPickerHint     = "↑↓ choose · Enter save · Esc back"
+)
+
 // InitializeTerminal picks the requested model in the running session's native /model picker, as a user would, then confirms the footer.
 func (p *Plugin) InitializeTerminal(ctx context.Context, cfg ports.LaunchConfig, terminal ports.AgentStartupTerminal) error {
 	if err := ctx.Err(); err != nil {
@@ -50,12 +63,16 @@ func (p *Plugin) InitializeTerminal(ctx context.Context, cfg ports.LaunchConfig,
 	if err != nil {
 		return err
 	}
+	if output, err = settleNativePicker(selectionCtx, terminal, output); err != nil {
+		return err
+	}
 	nativeLabel, err := focusNativeModel(selectionCtx, terminal, output, model.Label)
 	if err != nil {
 		return errors.Errorf("freebuff: select model %q: %w", modelID, err)
 	}
+	effortLabel := ""
 	if effort != "" {
-		if err := selectNativeEffort(selectionCtx, terminal, nativeLabel, effort); err != nil {
+		if effortLabel, err = selectNativeEffort(selectionCtx, terminal, nativeLabel, effort); err != nil {
 			return err
 		}
 	}
@@ -64,7 +81,7 @@ func (p *Plugin) InitializeTerminal(ctx context.Context, cfg ports.LaunchConfig,
 		return errors.Errorf("freebuff: select native model: %w", err)
 	}
 	if _, err := waitStartupOutput(selectionCtx, terminal, func(output string) bool {
-		return p.ComposerIsEmpty(output) && nativeModelFooter(output, nativeLabel, effort)
+		return p.ComposerIsEmpty(output) && nativeModelFooter(output, nativeLabel, effortLabel)
 	}); err != nil {
 		return errors.Errorf("freebuff: model %q selection was not confirmed: %w", nativeLabel, err)
 	}
@@ -122,6 +139,26 @@ func openNativeModelPicker(ctx context.Context, terminal ports.AgentStartupTermi
 	}
 }
 
+// nativePickerSettle is how long the picker must keep its focus: Freebuff opens on its built-in models and swaps in the account's list when its server answers.
+var nativePickerSettle = 2 * time.Second
+
+func settleNativePicker(ctx context.Context, terminal ports.AgentStartupTerminal, output string) (string, error) {
+	focused, _ := focusedNativeRow(output)
+	since := time.Now()
+	output, err := waitStartupOutput(ctx, terminal, func(output string) bool {
+		current, ok := focusedNativeRow(output)
+		if !ok || current != focused {
+			focused, since = current, time.Now()
+			return false
+		}
+		return time.Since(since) >= nativePickerSettle
+	})
+	if err != nil {
+		return "", errors.Errorf("freebuff: native model picker did not settle: %w", err)
+	}
+	return output, nil
+}
+
 // nativeModelNavigationSteps bounds picker navigation.
 const nativeModelNavigationSteps = 24
 
@@ -130,23 +167,33 @@ var nativeModelMoveSettle = 1500 * time.Millisecond
 
 // focusNativeModel moves the open picker's focus to the row whose label is compatible with want.
 func focusNativeModel(ctx context.Context, terminal ports.AgentStartupTerminal, output, want string) (string, error) {
-	focused, ok := focusedNativeModel(output)
+	focused, ok := focusedNativeRow(output)
 	if !ok {
 		return "", errors.New("native model picker changed while selecting a model")
 	}
 	seen := map[string]bool{}
+	var offered []string
 	for _, key := range []string{"\x1b[B", "\x1b[A"} {
 		for steps := 0; steps < nativeModelNavigationSteps; steps++ {
-			if compatibleNativeModelLabel(want, focused) {
+			toggle := modelPickerToggleRow.MatchString(focused)
+			if !toggle && compatibleNativeModelLabel(want, focused) {
 				return focused, nil
 			}
+			if !toggle && !containsString(offered, focused) {
+				offered = append(offered, focused)
+			}
 			seen[focused] = true
-			if err := terminal.SendInput(ctx, key); err != nil {
+			input := key
+			if toggle && strings.HasPrefix(focused, modelPickerExpandPrefix) {
+				input = "\r"
+				seen = map[string]bool{}
+			}
+			if err := terminal.SendInput(ctx, input); err != nil {
 				return "", errors.Errorf("navigate native model picker: %w", err)
 			}
 			moveCtx, cancel := context.WithTimeout(ctx, nativeModelMoveSettle)
 			next, err := waitStartupOutput(moveCtx, terminal, func(output string) bool {
-				label, ok := focusedNativeModel(output)
+				label, ok := focusedNativeRow(output)
 				return ok && label != focused
 			})
 			cancel()
@@ -159,12 +206,12 @@ func focusNativeModel(ctx context.Context, terminal ports.AgentStartupTerminal, 
 				if err != nil {
 					return "", errors.Errorf("read native model picker: %w", err)
 				}
-				if label, ok := focusedNativeModel(latest); !ok || label != focused {
+				if label, ok := focusedNativeRow(latest); !ok || label != focused {
 					return "", errors.New("native model picker changed while selecting a model")
 				}
 				break // first or last row: try the other direction
 			}
-			focused, _ = focusedNativeModel(next)
+			focused, _ = focusedNativeRow(next)
 			if seen[focused] && key == "\x1b[B" {
 				break
 			}
@@ -173,7 +220,7 @@ func focusNativeModel(ctx context.Context, terminal ports.AgentStartupTerminal, 
 	if compatibleNativeModelLabel(want, focused) {
 		return focused, nil
 	}
-	return "", errors.Errorf("native picker does not offer %q", want)
+	return "", errors.Errorf("Freebuff does not offer %q to this account right now; it offers %s", want, strings.Join(offered, ", "))
 }
 
 func pendingModelCommand(output string) bool {
@@ -214,70 +261,108 @@ func startupModel(id string) (ports.AgentModelInfo, bool) {
 	return ports.AgentModelInfo{}, false
 }
 
-func selectNativeEffort(ctx context.Context, terminal ports.AgentStartupTerminal, model, effort string) error {
+func selectNativeEffort(ctx context.Context, terminal ports.AgentStartupTerminal, model, effort string) (string, error) {
 	if err := terminal.SendInput(ctx, "\t"); err != nil {
-		return errors.Errorf("freebuff: open reasoning picker: %w", err)
+		return "", errors.Errorf("freebuff: open reasoning picker: %w", err)
 	}
 	output, err := waitStartupOutput(ctx, terminal, func(output string) bool {
-		_, ok := focusedNativeEffort(output, model)
+		_, _, ok := focusedNativeEffort(output, model)
 		return ok
 	})
 	if err != nil {
-		return errors.Errorf("freebuff: native reasoning picker was not confirmed: %w", err)
+		return "", errors.Errorf("freebuff: native reasoning picker was not confirmed: %w", err)
 	}
-	focused, ok := focusedNativeEffort(output, model)
+	focused, label, ok := focusedNativeEffort(output, model)
 	if !ok {
-		return errors.New("freebuff: native reasoning picker changed while selecting effort")
+		return "", errors.New("freebuff: native reasoning picker changed while selecting effort")
 	}
 	seen := map[string]bool{}
 	for _, key := range []string{"\x1b[B", "\x1b[A"} {
 		for steps := 0; steps < 8 && focused != effort; steps++ {
 			seen[focused] = true
 			if err := terminal.SendInput(ctx, key); err != nil {
-				return errors.Errorf("freebuff: navigate reasoning picker: %w", err)
+				return "", errors.Errorf("freebuff: navigate reasoning picker: %w", err)
 			}
 			moveCtx, cancel := context.WithTimeout(ctx, nativeModelMoveSettle)
 			next, err := waitStartupOutput(moveCtx, terminal, func(output string) bool {
-				label, ok := focusedNativeEffort(output, model)
-				return ok && label != focused
+				next, _, ok := focusedNativeEffort(output, model)
+				return ok && next != focused
 			})
 			cancel()
 			if err != nil {
 				if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
-					return errors.Errorf("freebuff: native reasoning navigation was not confirmed: %w", err)
+					return "", errors.Errorf("freebuff: native reasoning navigation was not confirmed: %w", err)
 				}
 				latest, err := terminal.Output(ctx)
 				if err != nil {
-					return errors.Errorf("freebuff: read native reasoning picker: %w", err)
+					return "", errors.Errorf("freebuff: read native reasoning picker: %w", err)
 				}
-				if label, ok := focusedNativeEffort(latest, model); !ok || label != focused {
-					return errors.New("freebuff: native reasoning picker changed while selecting effort")
+				if current, _, ok := focusedNativeEffort(latest, model); !ok || current != focused {
+					return "", errors.New("freebuff: native reasoning picker changed while selecting effort")
 				}
 				break
 			}
 			output = next
-			focused, _ = focusedNativeEffort(output, model)
+			focused, label, _ = focusedNativeEffort(output, model)
 			if seen[focused] && key == "\x1b[B" {
 				break
 			}
 		}
 	}
 	if focused != effort {
-		return errors.Errorf("freebuff: native picker does not offer reasoning effort %q", effort)
+		return "", errors.Errorf("freebuff: native picker does not offer reasoning effort %q", effort)
 	}
-	if focused, ok := focusedNativeEffort(output, model); !ok || focused != effort {
-		return errors.Errorf("freebuff: native picker did not reach reasoning effort %q", effort)
+	if focused, _, ok := focusedNativeEffort(output, model); !ok || focused != effort {
+		return "", errors.Errorf("freebuff: native picker did not reach reasoning effort %q", effort)
 	}
 	if err := terminal.SendInput(ctx, "\r"); err != nil {
-		return errors.Errorf("freebuff: save native reasoning effort: %w", err)
+		return "", errors.Errorf("freebuff: save native reasoning effort: %w", err)
 	}
 	if _, err := waitStartupOutput(ctx, terminal, func(output string) bool {
-		focused, ok := focusedNativeModel(output)
-		return ok && focused == model
+		return returnedToModelList(output, model)
 	}); err != nil {
-		return errors.Errorf("freebuff: reasoning picker did not return to model selection: %w", err)
+		return "", errors.Errorf("freebuff: reasoning picker did not return to model selection: %w", err)
 	}
-	return nil
+	return label, nil
+}
+
+// focusedNativeRow reports the focused model, or the expand/collapse row when that has the focus.
+func focusedNativeRow(output string) (string, bool) {
+	if model, ok := focusedNativeModel(output); ok {
+		return model, true
+	}
+	lines, raw, ok := nativePickerBody(output)
+	if !ok {
+		return "", false
+	}
+	for i, line := range lines {
+		line = strings.Trim(line, modelPickerScrollbar)
+		if strings.HasPrefix(line, "│ ›") {
+			return "", false
+		}
+		if modelPickerToggleRow.MatchString(line) && terminalui.LastPromptHasBoldMarker(raw[i], line) {
+			return line, true
+		}
+	}
+	return "", false
+}
+
+// returnedToModelList accepts a list whose focused row is scrolled out of view, as Freebuff leaves it after saving a reasoning level. The footer confirms the selection afterwards.
+func returnedToModelList(output, model string) bool {
+	if focused, ok := focusedNativeRow(output); ok {
+		return focused == model
+	}
+	lines, _, ok := nativePickerBody(output)
+	if !ok {
+		return false
+	}
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "│ ›") || line == reasoningPickerHint {
+			return false
+		}
+	}
+	return true
 }
 
 func focusedNativeModel(output string) (string, bool) {
@@ -287,8 +372,8 @@ func focusedNativeModel(output string) (string, bool) {
 	}
 	focused := ""
 	for i := 0; i < len(lines); i++ {
-		line := strings.TrimSpace(lines[i])
-		if strings.Contains(line, "↑↓ choose · Enter save · Esc back") {
+		line := strings.Trim(lines[i], modelPickerScrollbar)
+		if strings.Contains(line, reasoningPickerHint) {
 			return "", false
 		}
 		if !strings.HasPrefix(line, "│") || !strings.HasSuffix(line, "│") {
@@ -311,36 +396,58 @@ func focusedNativeModel(output string) (string, bool) {
 	return focused, focused != ""
 }
 
-func focusedNativeEffort(output, model string) (string, bool) {
+func focusedNativeEffort(output, model string) (effort, label string, ok bool) {
 	lines, _, ok := nativePickerBody(output)
 	if !ok {
-		return "", false
+		return "", "", false
 	}
 	heading, hint := -1, -1
 	for i, line := range lines {
 		switch strings.TrimSpace(line) {
-		case model + " • Reasoning":
+		case model + reasoningHeadingSuffix:
 			heading = i
-		case "↑↓ choose · Enter save · Esc back":
+		case reasoningPickerHint:
 			hint = i
 		}
 	}
 	if heading < 0 || hint != heading+1 {
-		return "", false
+		return "", "", false
 	}
-	focused := ""
+	var rows []string
 	for _, line := range lines[hint+1:] {
-		line = strings.TrimSpace(strings.Trim(strings.TrimSpace(line), "│"))
-		if !strings.HasPrefix(line, "› ") {
+		row := strings.Trim(strings.Trim(strings.TrimSpace(line), "│"), modelPickerScrollbar)
+		row = strings.TrimSpace(strings.TrimSuffix(row, " (default)"))
+		focused := strings.HasPrefix(row, "› ")
+		row = strings.TrimPrefix(row, "› ")
+		rows = append(rows, row)
+		if !focused {
 			continue
 		}
-		value := strings.TrimSuffix(strings.TrimPrefix(line, "› "), " (default)")
-		if !containsString([]string{"low", "medium", "high", "xhigh", "max"}, value) || focused != "" {
-			return "", false
+		if label != "" {
+			return "", "", false
 		}
-		focused = value
+		label = row
 	}
-	return focused, focused != ""
+	effort = nativeEffort(label, containsString(rows, "Instant"))
+	return effort, label, effort != ""
+}
+
+// nativeEffort reads Freebuff's name for a reasoning level: "Balanced" is medium, except on the ladder that starts at "Instant", where it is low.
+func nativeEffort(label string, instantLadder bool) string {
+	switch name := strings.ToLower(label); name {
+	case "low", "medium", "high", "xhigh", "max":
+		return name
+	case "extra high":
+		return "xhigh"
+	case "instant", "minimal":
+		return "minimal"
+	case "balanced":
+		if instantLadder {
+			return "low"
+		}
+		return "medium"
+	}
+	return ""
 }
 
 // Native controls replace the input dock and retain its model/history footer.
@@ -360,18 +467,23 @@ func nativePickerBody(output string) ([]string, []string, bool) {
 	if last < 2 || strings.TrimSpace(lines[last]) != "← for history · ? for help" {
 		return nil, nil, false
 	}
-	heading := -1
+	heading := -2
 	for i := last - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
 		if strings.HasPrefix(line, "❯") || composerBorderWidth(line, '╰', '╯') != 0 {
 			return nil, nil, false
 		}
-		if line == modelPickerHeading {
+		if modelPickerHeadingRow.MatchString(line) {
 			heading = i
 			break
 		}
+		// The reasoning list replaces the model heading with its own.
+		if strings.HasSuffix(line, reasoningHeadingSuffix) && strings.TrimSpace(lines[i+1]) == reasoningPickerHint {
+			heading = i - 1
+			break
+		}
 	}
-	if heading < 0 || !strings.Contains(strings.Join(lines[heading+1:last], " "), " · /model to change · Chat: ") {
+	if heading < -1 || !strings.Contains(strings.Join(lines[heading+1:last], " "), " · /model to change · Chat: ") {
 		return nil, nil, false
 	}
 	return lines[heading+1 : last], raw[heading+1 : last], true
@@ -402,10 +514,9 @@ func nativeModelFooter(output, model, effort string) bool {
 		if !ok {
 			return false
 		}
-		if effort != "" {
-			return selection == model+" • "+effort
-		}
-		return selection == model || strings.HasPrefix(selection, model+" • ")
+		name, shownEffort, _ := strings.Cut(selection, " • ")
+		return (compatibleNativeModelLabel(model, name) || compatibleNativeModelLabel(name, model)) &&
+			(effort == "" || shownEffort == effort)
 	}
 	return false
 }

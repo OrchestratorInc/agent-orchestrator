@@ -1658,7 +1658,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// Reject an unknown harness before any durable state is created. Doing this
 	// after CreateSession would leave a terminated orphan row and waste a
 	// worktree on a spawn that can never launch.
-	spawnAgent, ok := m.agents.Agent(cfg.Harness)
+	_, ok := m.agents.Agent(cfg.Harness)
 	if !ok {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %q", ErrUnknownHarness, cfg.Harness)
 	}
@@ -1762,11 +1762,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			}
 			cfg.AgentConfig = resolved
 			cfg.AgentConfigResolved = true
-		}
-	}
-	if refuser, refuses := spawnAgent.(ports.AgentStartRefuser); refuses && mode == domain.SessionModeTUI {
-		if err := refuser.RefuseTerminalStart(); err != nil {
-			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 		}
 	}
 	// Resolve inherited effort too, so a harness that cannot use it stores the

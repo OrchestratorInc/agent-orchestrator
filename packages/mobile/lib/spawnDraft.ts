@@ -1,4 +1,3 @@
-import { canStartSessions } from "../../shared/session/session-unavailable-agents";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Directory, File, Paths } from "expo-file-system";
 import { loadAccount } from "./account";
@@ -196,14 +195,7 @@ function readSelections(value: unknown): SpawnDraftSelections | undefined {
 	if ((value as Record<string, unknown>).fastMode === true) selections.fastMode = true;
 	if ((value as Record<string, unknown>).ultracode === true) selections.ultracode = true;
 	if ((value as Record<string, unknown>).startWorker === true) selections.startWorker = true;
-	return withoutUnavailableAgent(selections);
-}
-
-/** Leaves out an agent that cannot start sessions, with the choices made for it. */
-function withoutUnavailableAgent(selections: SpawnDraftSelections): SpawnDraftSelections {
-	if (!selections.harness || canStartSessions(selections.harness)) return selections;
-	const { projectId, mode, approvalMode, startWorker } = selections;
-	return { ...(projectId ? { projectId } : {}), ...(mode ? { mode } : {}), ...(approvalMode ? { approvalMode } : {}), ...(startWorker ? { startWorker } : {}) };
+	return selections;
 }
 
 function readStored(raw: string | null): StoredDraft | null {

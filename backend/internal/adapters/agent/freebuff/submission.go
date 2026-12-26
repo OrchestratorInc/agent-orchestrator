@@ -52,6 +52,9 @@ func (p *Plugin) AfterStartSubmitState(ctx context.Context, cfg ports.LaunchConf
 	if accepted {
 		return ports.AfterStartSubmitted, nil
 	}
+	if notice, ok := modelSwitchConfirmation(output); ok {
+		return ports.AfterStartSubmitUnknown, errors.Errorf("freebuff: changing model needs your confirmation in Freebuff: %s Start with the model Freebuff is using now, or change it in Freebuff first", notice)
+	}
 	if pendingNativeTextAttachment(output, prompt) {
 		return ports.AfterStartDraftPending, nil
 	}
@@ -63,6 +66,29 @@ func (p *Plugin) AfterStartSubmitState(ctx context.Context, cfg ports.LaunchConf
 		return ports.AfterStartDraftPending, nil
 	}
 	return ports.AfterStartSubmitUnknown, nil
+}
+
+// modelSwitchConfirmation returns Freebuff's question before a model change that uses the account's hours and ends its current model session. AO never answers it.
+func modelSwitchConfirmation(output string) (string, bool) {
+	lines := terminalui.PlainTerminalLines(output)
+	last := len(lines) - 1
+	for last >= 0 && strings.TrimSpace(lines[last]) == "" {
+		last--
+	}
+	if last < 0 || strings.TrimSpace(lines[last]) != "← for history · ? for help" {
+		return "", false
+	}
+	for i := last - 1; i > 0 && i >= last-6; i-- {
+		if !strings.HasPrefix(strings.Trim(lines[i], "│ "), "Enter: confirm and send") {
+			continue
+		}
+		var notice []string
+		for j := i - 1; j >= 0 && strings.HasPrefix(strings.TrimSpace(lines[j]), "│"); j-- {
+			notice = append([]string{strings.Trim(lines[j], "│ ")}, notice...)
+		}
+		return strings.Join(notice, " "), len(notice) > 0
+	}
+	return "", false
 }
 
 // A long native paste leaves an empty editor and a removable text card below it.

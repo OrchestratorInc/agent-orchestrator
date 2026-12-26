@@ -10,6 +10,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+func init() { nativePickerSettle = 0 }
+
 type startupTerminalStep struct {
 	input  string
 	output string
@@ -406,5 +408,52 @@ func TestNativeModelFooterUsesCurrentChrome(t *testing.T) {
 	}
 	if nativeModelFooter(valid, "GLM 5.3 Flash", "high") || nativeModelFooter(valid, "GLM 5.3", "low") {
 		t.Fatal("model and effort must match exactly")
+	}
+}
+
+// These screens are cut from Freebuff 0.2.39 with its server model list.
+func livePicker(heading, rows string) string {
+	return " " + heading + "\n" + rows + " DeepSeek V4.1 Flash Efficient · /w · /model to change · Chat: New chat\n ← for history · ? for help\n"
+}
+
+func liveModelRow(label string) string {
+	return " │ › \x1b[1m" + label + "\x1b[0m    tagline · Images │▀\n"
+}
+
+func TestInitializeTerminalSelectsFromTheLiveServerPicker(t *testing.T) {
+	const plain, reasoning = "↑↓ choose model · Enter select · Esc cancel", "↑↓ choose model · Tab reasoning · Enter select · Esc cancel"
+	efficient := liveModelRow("DeepSeek V4.1 Flash Efficient")
+	flash := livePicker(reasoning, liveModelRow("DeepSeek V4.1 Flash • High"))
+	efforts := func(rows string) string {
+		return livePicker("DeepSeek V4.1 Flash • Reasoning", "  ↑↓ choose · Enter save · Esc back\n"+rows)
+	}
+	terminal := &startupTerminalFixture{t: t, output: startupComposer("DeepSeek V4.1 Flash Efficient", ""), steps: []startupTerminalStep{
+		{"/model", startupModelCommand()},
+		{"\r", livePicker("Enter select · Esc cancel", efficient+" ↓  See all 13 models\n")},
+		{"\x1b[B", livePicker("Enter select · Esc cancel", " \x1b[1m↓  See all 13 models\x1b[0m\n")},
+		{"\r", livePicker(plain, " \x1b[1m↑  Show fewer\x1b[0m  ▄\n")},
+		{"\x1b[B", livePicker(plain, efficient)},
+		{"\x1b[B", flash},
+		{"\t", efforts("    Instant\n    Balanced\n  › High (default)\n")},
+		{"\x1b[B", efforts("  › Instant\n    Balanced\n    High (default)\n")},
+		{"\x1b[B", efforts("    Instant\n  › Balanced\n    High (default)\n")},
+		{"\r", livePicker(reasoning, " │   Beam 1.0    tagline │\n")}, // the focused row is scrolled out of view
+		{"\r", startupComposer("DeepSeek V4.1 Flash 10/17", "Balanced")},
+	}}
+	if err := initializeStartupFixture(context.Background(), t, ports.LaunchConfig{Config: ports.AgentConfig{Model: "deepseek/deepseek-v4-flash", Effort: "low"}}, terminal); err != nil {
+		t.Fatal(err)
+	}
+	if len(terminal.steps) != 0 {
+		t.Fatalf("%d native input steps were not performed", len(terminal.steps))
+	}
+}
+
+func TestModelSwitchConfirmationIsReportedNotAnswered(t *testing.T) {
+	notice, ok := modelSwitchConfirmation("┌────┐\n│ Solar Pro 4 takes 1 hour from your balance. │\n│ Enter: confirm and send  Esc: back to draft │\n└────┘\n Solar Pro 4 · /w · /model to change · Chat: New chat\n ← for history · ? for help\n")
+	if !ok || notice != "Solar Pro 4 takes 1 hour from your balance." {
+		t.Fatalf("notice = %q, %v", notice, ok)
+	}
+	if _, ok := modelSwitchConfirmation(startupComposer("Solar Pro 4", "")); ok {
+		t.Fatal("an ordinary composer was read as a confirmation")
 	}
 }

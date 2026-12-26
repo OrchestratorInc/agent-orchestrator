@@ -39,14 +39,18 @@ Freebuff has no prompt argument, so AO types the first turn once the composer
 shows `Enter a coding task`. A model queue can delay that, so AO waits up to 60
 seconds.
 
-Freebuff has no system-prompt input, and AO has not qualified another private
-channel for its standing instructions (worker and orchestrator role, project
-rules). AO never sends them as a visible user turn, so it refuses to start or
-restore any Freebuff session that carries them, before writing any Freebuff
-state, with `STANDING_INSTRUCTIONS_UNSUPPORTED`. In practice every AO worker
-and orchestrator session carries standing instructions, so Freebuff sessions
-cannot start until a private channel is qualified with live evidence. Agent
-pickers show Freebuff disabled ("Can't start yet") until then.
+Freebuff has no system-prompt input. AO writes its standing instructions (worker
+and orchestrator role, project rules) to
+`.agents/skills/ao-standing-instructions/SKILL.md` in the worktree, which Git
+ignores. Freebuff offers that skill to its model, and AO's first turn starts with
+a line asking the agent to load it. The skill's description asks for the same,
+which covers a session that starts without a task. The instructions themselves
+are never typed into the conversation: Freebuff's own `/skill:<name>` command is
+not used because it puts the whole skill in the visible user turn. The model
+loads the skill itself, so this is weaker than a system prompt: in a live test of
+0.2.39, two models loaded it, but Solar Pro 4 then ignored a project rule in it. AO refuses to
+start when a file it did not write is at that path.
+
 AO terminal messages, including follow-ups and lifecycle notifications, use
 Freebuff's native bracketed paste handler to preserve multiline text. Large
 messages appear as a native pasted-text attachment. Terminal escape sequences
@@ -60,7 +64,7 @@ command.
 
 ## Models and reasoning effort
 
-The model picker lists Freebuff's regular `/model` picker: MiMo v2.6 Flash Fast
+AO's model list is Freebuff 0.2.30's regular `/model` picker: MiMo v2.6 Flash Fast
 (Freebuff's default), GLM 5.3 Flash, DeepSeek V4.1 Flash, DeepSeek V4.1 Flash
 Fast, GPT-6 Luna, MiMo 2.6 Pro, Solar Mini 4, Solar Pro 4, Gemini 3.8 Flash,
 Muse Spark 1.3, Gemini 4 Argon and GPT-6.1 Sol. Each row offers only its own
@@ -78,6 +82,16 @@ other. Native credentials and chat history keep their original paths. Project
 An explicit reasoning effort needs a current saved model catalog that lists the
 model; otherwise the spawn fails with `MODEL_CAPABILITIES_UNAVAILABLE`. An
 inherited project or role effort is dropped instead.
+
+Freebuff's server now decides which models an account sees, so AO's list can name
+one that the account does not have. The start then fails and names the models
+Freebuff does offer.
+
+Free usage comes in hours tied to one model. When a start would change the model
+of the account's current Freebuff session, Freebuff asks first, because that
+takes hours from the balance and ends that session. AO does not answer for the
+user: the start fails with Freebuff's question. A start without a model keeps
+Freebuff's own choice.
 
 Paid-plan and region-limited models stay locked in Freebuff, as they are in its
 picker. An unavailable selection or unrecognized native screen fails startup
@@ -111,7 +125,5 @@ unattended terminal refresh on a new release.
 
 ## Not supported
 
-- Sessions with AO standing instructions: Freebuff has no qualified private
-  system-prompt channel.
 - Chat (ACP) mode and reviewer sessions.
 - Per-session tool allow/deny lists: Freebuff has no such input.

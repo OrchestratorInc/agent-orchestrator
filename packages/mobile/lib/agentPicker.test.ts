@@ -76,16 +76,6 @@ describe("statusLabel", () => {
 });
 
 describe("rankAgents", () => {
-	it("keeps an agent that cannot start sessions listed but never offers or preselects it", () => {
-		const c = catalog({
-			supported: [agent("freebuff", "Freebuff")],
-			installed: [{ id: "freebuff", label: "Freebuff", authStatus: "configured" }],
-		});
-		const ranked = rankAgents(c);
-		expect(ranked).toMatchObject([{ id: "freebuff", selectable: false, status: "Can't start yet" }]);
-		expect(defaultAgent(ranked)).toBeNull();
-	});
-
 	it("orders usable agents above unusable ones", () => {
 		const c = catalog({
 			supported: [agent("goose"), agent("cursor"), agent("amp"), agent("codex")],

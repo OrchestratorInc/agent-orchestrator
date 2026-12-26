@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -78,9 +79,6 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := refuseStandingInstructions(cfg.SystemPrompt, cfg.SystemPromptFile); err != nil {
-		return nil, err
-	}
 	workspace, err := validateWorkspace(ctx, cfg.WorkspacePath)
 	if err != nil {
 		return nil, err
@@ -93,51 +91,39 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 }
 
 // GetPromptDeliveryStrategy keeps task text out of argv.
-func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, cfg ports.LaunchConfig) (ports.PromptDeliveryStrategy, error) {
+func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, _ ports.LaunchConfig) (ports.PromptDeliveryStrategy, error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if err := refuseStandingInstructions(cfg.SystemPrompt, cfg.SystemPromptFile); err != nil {
 		return "", err
 	}
 	return ports.PromptDeliveryAfterStart, nil
 }
 
-// BuildAfterStartPrompt returns only the task.
+// BuildAfterStartPrompt returns the task, naming the skill that holds AO's standing instructions without quoting them.
 func (p *Plugin) BuildAfterStartPrompt(ctx context.Context, cfg ports.LaunchConfig) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := refuseStandingInstructions(cfg.SystemPrompt, cfg.SystemPromptFile); err != nil {
-		return "", err
+	prompt := strings.TrimSpace(cfg.Prompt)
+	if prompt == "" || strings.TrimSpace(cfg.SystemPrompt) == "" {
+		return prompt, nil
 	}
-	return strings.TrimSpace(cfg.Prompt), nil
+	return "Load the " + hookutil.StandingInstructionsSkill + " skill first, then do this:\n\n" + prompt, nil
 }
 
-// RefuseTerminalStart refuses every AO session before anything is created for it, because each one carries standing instructions.
-func (p *Plugin) RefuseTerminalStart() error {
-	return errors.Errorf("freebuff: %w", ports.ErrStandingInstructionsUnsupported)
-}
-
-// refuseStandingInstructions fails a session that carries AO's private standing instructions.
-func refuseStandingInstructions(systemPrompt, systemPromptFile string) error {
-	if strings.TrimSpace(systemPrompt) != "" || strings.TrimSpace(systemPromptFile) != "" {
-		return errors.Errorf("freebuff: %w", ports.ErrStandingInstructionsUnsupported)
+// GetAgentHooks writes AO's standing instructions as a workspace skill: Freebuff has no system-prompt option and no hook system.
+func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := hookutil.SyncStandingInstructionsSkill(cfg.WorkspacePath, cfg.SystemPrompt); err != nil {
+		return errors.Errorf("freebuff: %w", err)
 	}
 	return nil
-}
-
-// GetAgentHooks is a no-op: Freebuff has no hook system.
-func (p *Plugin) GetAgentHooks(ctx context.Context, _ ports.WorkspaceHookConfig) error {
-	return ctx.Err()
 }
 
 // GetRestoreCommand continues the session's exact Freebuff chat.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
-	}
-	if err := refuseStandingInstructions(cfg.SystemPrompt, cfg.SystemPromptFile); err != nil {
 		return nil, false, err
 	}
 	workspace, err := validateWorkspace(ctx, cfg.Session.WorkspacePath)

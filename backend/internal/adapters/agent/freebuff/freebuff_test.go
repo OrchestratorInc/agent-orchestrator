@@ -3,13 +3,13 @@ package freebuff
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -77,55 +77,20 @@ func TestBuildAfterStartPromptSendsOnlyTheTask(t *testing.T) {
 	}
 }
 
-func TestStandingInstructionsAreRefusedNotPasted(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "config")
-	t.Setenv(configDirEnv, dir)
-	t.Setenv("CODEBUFF_API_KEY", "")
-	workspace := t.TempDir()
-	file := filepath.Join(t.TempDir(), "standing.md")
-	if err := os.WriteFile(file, []byte("Private.\n"), 0o600); err != nil {
+func TestStandingInstructionsReachTheSkillNotTheVisibleTurn(t *testing.T) {
+	p, workspace := New(), t.TempDir()
+	hooks := ports.WorkspaceHookConfig{WorkspacePath: workspace, SystemPrompt: "Private."}
+	if err := p.GetAgentHooks(context.Background(), hooks); err != nil {
 		t.Fatal(err)
 	}
-	for name, instructions := range map[string]ports.LaunchConfig{
-		"inline": {SystemPrompt: "Private."},
-		"file":   {SystemPromptFile: file},
-	} {
-		t.Run(name, func(t *testing.T) {
-			p := pluginWithBinary(t)
-			cfg := instructions
-			cfg.SessionID, cfg.WorkspacePath, cfg.Prompt = "fb-1", workspace, "Fix the bug."
-			refused := func(step string, err error) {
-				t.Helper()
-				if !errors.Is(err, ports.ErrStandingInstructionsUnsupported) {
-					t.Fatalf("%s err = %v, want ErrStandingInstructionsUnsupported", step, err)
-				}
-			}
-			_, err := p.GetPromptDeliveryStrategy(context.Background(), cfg)
-			refused("delivery strategy", err)
-			prompt, err := p.BuildAfterStartPrompt(context.Background(), cfg)
-			refused("first turn", err)
-			if strings.Contains(prompt, "Private.") {
-				t.Fatalf("standing instructions reached the visible turn: %q", prompt)
-			}
-			release, err := p.BeginStartup(context.Background(), cfg)
-			if release != nil {
-				release()
-			}
-			refused("startup", err)
-			_, err = p.GetLaunchCommand(context.Background(), cfg)
-			refused("launch", err)
-			_, ok, err := p.GetRestoreCommand(context.Background(), ports.RestoreConfig{
-				Session:      ports.SessionRef{ID: "fb-1", WorkspacePath: workspace},
-				SystemPrompt: cfg.SystemPrompt, SystemPromptFile: cfg.SystemPromptFile,
-			})
-			refused("restore", err)
-			if ok {
-				t.Fatal("restore reported a resumable command")
-			}
-			if _, err := os.Stat(dir); !os.IsNotExist(err) {
-				t.Fatalf("refused startup touched the native config directory: %v", err)
-			}
-		})
+	data, err := os.ReadFile(filepath.Join(workspace, ".agents", "skills", hookutil.StandingInstructionsSkill, "SKILL.md"))
+	if err != nil || !strings.Contains(string(data), "Private.") {
+		t.Fatalf("skill = %q, %v", data, err)
+	}
+	prompt, err := p.BuildAfterStartPrompt(context.Background(), ports.LaunchConfig{SystemPrompt: "Private.", Prompt: "Fix the bug."})
+	if err != nil || strings.Contains(prompt, "Private.") ||
+		!strings.Contains(prompt, hookutil.StandingInstructionsSkill) || !strings.HasSuffix(prompt, "\n\nFix the bug.") {
+		t.Fatalf("first turn = %q, %v", prompt, err)
 	}
 }
 

@@ -242,15 +242,6 @@ describe("the New task draft", () => {
 		expect(odd?.request).toBeUndefined();
 	});
 
-	it("restores a draft without an agent that cannot start, keeping its text and files", async () => {
-		const attachments = [{ name: "log.txt", mimeType: "text/plain", bytes: 4, data: "bG9nIQ==" }];
-		await saveSpawnDraft({ prompt: "Ship it", attachments, selections: { projectId: "web-app", harness: "freebuff", model: "mimo/mimo-v2.5", effort: "high", fastMode: true, startWorker: true, approvalMode: "auto", mode: "tui", accountId: "work", accountHarness: "freebuff" } });
-		const draft = await loadSpawnDraft();
-		expect(draft?.selections).toEqual({ projectId: "web-app", startWorker: true, approvalMode: "auto", mode: "tui" });
-		expect(draft?.prompt).toBe("Ship it");
-		expect(draft?.attachments).toMatchObject(attachments);
-	});
-
 	// The draft saves on every pause in typing: each attachment is hashed once,
 	// not its whole base64 again on every save.
 	it("hashes each attachment once, however often the draft is saved", async () => {

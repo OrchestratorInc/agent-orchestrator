@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -118,7 +119,7 @@ func readMessages(path string) []ports.NativeMessage {
 		message := ports.NativeMessage{At: record.At}
 		switch item.Kind {
 		case "user_message":
-			message.Text = strings.TrimSpace(strings.TrimPrefix(item.Text, "/"+instructionsSkill+" "))
+			message.Text = strings.TrimSpace(strings.TrimPrefix(item.Text, "/"+hookutil.StandingInstructionsSkill+" "))
 			// Perplexity rewrites old prompts when a session resumes; only the creation time stays the same.
 			if !item.CreatedAt.IsZero() {
 				message.At = item.CreatedAt

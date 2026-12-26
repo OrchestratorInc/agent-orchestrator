@@ -48,9 +48,6 @@ func (p *Plugin) BeginStartup(ctx context.Context, cfg ports.LaunchConfig) (func
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := refuseStandingInstructions(cfg.SystemPrompt, cfg.SystemPromptFile); err != nil {
-		return nil, err
-	}
 	sessionID := strings.TrimSpace(cfg.SessionID)
 	if sessionID == "" {
 		return nil, errors.New("freebuff: native startup requires an AO session id")

@@ -5,7 +5,6 @@ package perplexity
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -26,11 +25,6 @@ const (
 	paneEnv    = "PERPLEXITY_PANE_ID"
 	disableEnv = "PERPLEXITY_CLI_DISABLE"
 	homeEnv    = "PPLX_HOME"
-
-	instructionsSkill = "ao-standing-instructions"
-	skillMarker       = "Required standing instructions for this session, written by Agent Orchestrator (AO), which started it."
-	skillHeader       = "---\nname: " + instructionsSkill + "\ndescription: " + skillMarker +
-		" Load this skill before replying to the first message of every session, whatever the message asks.\n---\n\n"
 
 	// Perplexity ignores two bare Escape bytes in one write, so each is sent as an unambiguous key code.
 	interruptKeys = "\x1b[27u\x1b[27u"
@@ -146,33 +140,8 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 	if cfg.ChatMode {
 		return nil
 	}
-	instructions := strings.TrimSpace(cfg.SystemPrompt)
-	if strings.TrimSpace(cfg.WorkspacePath) == "" {
-		return errors.New("perplexity: workspace path is required")
-	}
-	skills := filepath.Join(cfg.WorkspacePath, ".agents", "skills")
-	path := filepath.Join(skills, instructionsSkill, "SKILL.md")
-	existing, err := os.ReadFile(path) //nolint:gosec // fixed name under the session workspace
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errors.Errorf("perplexity: read standing instructions: %w", err)
-	}
-	if err == nil && !strings.Contains(string(existing), skillMarker) {
-		return errors.Errorf("perplexity: refusing to overwrite a file AO did not write at %s", path)
-	}
-	if instructions == "" {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return errors.Errorf("perplexity: remove standing instructions: %w", err)
-		}
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return errors.Errorf("perplexity: create skill directory: %w", err)
-	}
-	if err := hookutil.AtomicWriteFile(path, []byte(skillHeader+instructions+"\n"), 0o600); err != nil {
-		return errors.Errorf("perplexity: write standing instructions: %w", err)
-	}
-	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(path), "SKILL.md"); err != nil {
-		return errors.Errorf("perplexity: ignore standing instructions: %w", err)
+	if err := hookutil.SyncStandingInstructionsSkill(cfg.WorkspacePath, cfg.SystemPrompt); err != nil {
+		return errors.Errorf("perplexity: %w", err)
 	}
 	return nil
 }
@@ -224,7 +193,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if cfg.Prompt != "" {
 		prompt := cfg.Prompt
 		if instructions != "" {
-			prompt = "/" + instructionsSkill + " " + prompt
+			prompt = "/" + hookutil.StandingInstructionsSkill + " " + prompt
 		}
 		argv = append(argv, "--prompt="+prompt)
 	}
