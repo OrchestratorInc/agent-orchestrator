@@ -15,11 +15,37 @@ agent plugin. AO never downloads, packages, or substitutes the provider CLI.
 | Harness | Launch | Model | Permissions | Standing instructions |
 | --- | --- | --- | --- | --- |
 | Auggie | `auggie --acp` | `--model` at launch and `session/set_model` | ACP requests; `accept-edits`/`bypass` auto-resolve | session-private `--rules` file |
+| Autohand | `autohand --acp` | `session/set_config_option` or legacy `session/set_model` (catalog `provider/model` matched to the listed id; an unlisted optional opening model keeps the provider default and logs a warning) | Interactive launch baseline; Ask mode raises ACP requests; `accept-edits` auto-approves file changes only; `auto`/`bypass` auto-approve requests | first-prompt preamble (ACP ignores `--sys-prompt`/`--append-system-prompt`) |
 | Cline | `cline --acp` | `CLINE_MODEL`/`CLINE_PROVIDER` env (saved model forwarded) and `session/set_config_option` | `--auto-approve true` for `auto`/`bypass`; `accept-edits` auto-resolves edit tools | not injectable (ACP ignores `--system`) |
 | Goose | `goose acp` | session-advertised model options | `GOOSE_MODE` env (`approve`/`smart_approve`/`auto`) | not injectable |
 | Kilo Code | `kilocode acp` | `session/set_config_option` (`model`, `effort`) | `KILO_CONFIG_CONTENT` permission map | `KILO_CONFIG_CONTENT` generated primary agent |
 | Kiro | `kiro-cli acp --agent ao` | `session/set_model` | ACP requests; `accept-edits`/`auto`/`bypass` auto-resolve | workspace-local `ao` custom agent |
 | Vibe | `vibe-acp` | `session/set_config_option` (`model`) | ACP requests; `auto`/`bypass` use per-call approval, `accept-edits` prompts | not injectable |
+
+Autohand needs its own account sign-in before either surface runs: the CLI
+stops with "Not signed in" until `autohand login` has stored an account token
+in its config file. Provider keys choose the model, not the AO account sign-in.
+AO reports a usable local account token as signed in unless its recorded expiry
+is parseable and in the past; durable `ahc_` tokens carry no expiry. Missing or
+unparseable expiry is inconclusive, and the provider decides whether sign-in
+is still valid. A missing or known-expired token offers **Log in to Autohand**. Chat runs
+the CLI's built-in ACP server (`autohand --acp`, 0.9.8 or newer). The uncached
+Chat admission probe checks the daemon's account config before project launch
+environment overrides; a project-specific
+`AUTOHAND_CONFIG` alone cannot satisfy that admission check. The separate
+`@autohandai/autohand-acp` adapter is archived and is not used: it rejects
+durable tokens because it requires `auth.expiresAt`, and it lists only an
+OpenRouter model. On Autohand 0.9.14, set `ui.completionReportEnabled` to
+`false` in the active config (`AUTOHAND_CONFIG` if set, otherwise
+`~/.autohand/config.json`) to avoid duplicate replies in Chat. Chat establishes
+an interactive permission baseline with a per-run override (without changing
+the saved config), so a native unrestricted baseline cannot survive an AO
+approval downgrade. Autohand's explicit saved native allow/deny rules still
+apply; AO handles the approval requests Autohand actually emits. Autohand cannot
+serve as a restricted V2 orchestrator because these native rules may bypass
+AO's file-edit and publish restrictions; choose another agent for that role. Use AO's
+approval selector, not `/yolo`, `/automode` or `/settings`, to change approvals.
+Standing instructions are sent again after `/new`.
 
 Codex remains on its native app-server. Claude Code, Cursor, OpenCode, Droid,
 Kimi, Kimchi, Pi, OMP, and Qwen keep the bindings they already shipped.
@@ -89,8 +115,8 @@ sign-in. It does not treat an empty response as proof that authentication failed
 - Approval changes that a binding fixes at process launch are rejected with
   `ErrACPSetterUnsupported` rather than silently ignored; the UI tells the user
   to restart Chat. Bindings that resolve approvals per ACP request instead
-  (Auggie, Kiro, Vibe) apply a mid-session change on the next tool
-  call and ship no such validator. Goose compares the launched `GOOSE_MODE`
+  (Auggie, Autohand, Kiro, Vibe) apply a mid-session change on the next ACP
+  permission request and ship no such validator. Goose compares the launched `GOOSE_MODE`
   rather than the AO mode, so switching between `auto` and `bypass` -- which
   launch identically -- does not demand a restart. Cline likewise compares its
   launched `--auto-approve` value.
@@ -106,6 +132,7 @@ run, which confirms the launch shape without confirming session behavior.
 | Binding | Version | Evidence |
 | --- | --- | --- |
 | Auggie | 0.18.1 | `auggie --acp` handshake: `loadSession: true`. `session/new` returns "Auggie does not currently support authenticating over ACP", so the driver `Probe` is the auth gate. |
+| Autohand | 0.9.8, 0.9.14 | `autohand --acp` handshake: `loadSession: true`, session capabilities `list`/`resume`/`fork`, auth method `autohand-setup` (terminal). `session/new` with a durable `ahc_` sign-in lists the account's models (`fantail`, `auto`, …) and modes `default`/`plan`/`yolo`/`automode`. `--append-system-prompt` has no effect in ACP mode. 0.9.14 repeats each answer while `ui.completionReportEnabled` is on (the default); 0.9.8 does not. Probed 2026-12-12. |
 | Cline | 3.0.62 | `cline --acp` handshake: `loadSession: true`. `--help` confirms `--acp` and `--auto-approve <boolean>`; `CLINE_MODEL` is present in the shipped binary. `session/new` requires login. 3.0.76: `session/new` refuses a bring-your-own-key provider without a sign-in or `CLINE_API_KEY`, and the ACP config uses `CLINE_API_KEY` (else the sign-in token) as the selected provider's key; with `CLINE_API_KEY` set, MiniMax and Moonshot turns, approvals, and `session/load` resume completed. |
 | Kilo Code | 7.7.5 | `kilo acp --help` plus a full `session/new`: the session advertises selects `model`, `effort`, and `mode`, and `KILO_CONFIG_CONTENT` is present in the shipped binary. AO maps `model` and `effort`; `mode` is Kilo's agent mode, not an approval mode. `default_agent` was probed directly and is honored only for a primary agent -- see below. |
 | Kiro | not installed | `kiro-cli acp` is documented with `--agent <name>` only; no launch-time trust or model flag is published for the `acp` subcommand, so permissions stay on ACP requests. |
@@ -233,9 +260,3 @@ stopped only at the provider's own login or API-key check. Full turns are
 covered with fake providers in `bridgeacp/server_test.go` and
 `bridgeacp/live_test.go`, and the parsers with recorded Codewhale output and
 Tau's and Perplexity's event shapes in `bridgeacp/parse_test.go`.
-
-## Not yet in Chat
-
-| Harness | Evidence | Outcome |
-| --- | --- | --- |
-| Autohand | Vendor-published `@autohandai/autohand-acp` adapter (0.2.1). Its `session/new` accepts only an `autohand login` account token and refuses provider API keys, which AO's Autohand sign-in check currently counts as signed in. | Deferred to a follow-up that fixes that check together with the binding. |

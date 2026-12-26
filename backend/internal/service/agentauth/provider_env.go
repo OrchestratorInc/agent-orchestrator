@@ -40,7 +40,6 @@ var providerEnvironment = map[string][]LoginMethod{
 	"prime-agent":  {{"env_PRIME_API_KEY", "Prime API key", true}, {"env_ANTHROPIC_API_KEY", "Anthropic API key", true}, {"env_OPENAI_API_KEY", "OpenAI API key", true}, {"env_GEMINI_API_KEY", "Gemini API key", true}, {"env_OPENROUTER_API_KEY", "OpenRouter API key", true}, {"env_DEEPSEEK_API_KEY", "DeepSeek API key", true}},
 	"omp":          {{"env_ANTHROPIC_API_KEY", "Anthropic API key", true}, {"env_OPENAI_API_KEY", "OpenAI API key", true}, {"env_GEMINI_API_KEY", "Gemini API key", true}, {"env_OPENROUTER_API_KEY", "OpenRouter API key", true}, {"env_DEEPSEEK_API_KEY", "DeepSeek API key", true}},
 	"fx":           {{"env_AI_GATEWAY_API_KEY", "Vercel AI Gateway API key", true}},
-	"autohand":     {{"env_AUTOHAND_API_KEY", "Autohand API key", true}, {"env_ANTHROPIC_API_KEY", "Anthropic API key", true}, {"env_OPENAI_API_KEY", "OpenAI API key", true}, {"env_GEMINI_API_KEY", "Gemini API key", true}, {"env_OPENROUTER_API_KEY", "OpenRouter API key", true}},
 	"unreal-agent": {{"env_OPENAI_API_KEY", "OpenAI API key", true}, {"env_OPENROUTER_API_KEY", "OpenRouter API key", true}, {"env_FIREWORKS_API_KEY", "Fireworks API key", true}},
 	"memcode":      {{"env_OPENAI_API_KEY", "OpenAI API key", true}, {"env_ANTHROPIC_API_KEY", "Anthropic API key", true}},
 	"command-code": {{"env_COMMAND_CODE_API_KEY", "Command Code API key", true}},

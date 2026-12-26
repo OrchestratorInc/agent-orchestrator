@@ -94,6 +94,11 @@ func (c *conversation) SetConfigOption(
 		return nil, errors.Errorf("%w: unknown ACP session config option %q", ports.ErrChatConfigOptionInvalid, id)
 	}
 	if id == "model" && value.Boolean == nil {
+		if c.harness == domain.HarnessAutohand {
+			if resolved, ok := resolveModelChoice(c.harness, option.Choices, value.Select); ok {
+				value.Select = resolved
+			}
+		}
 		if err := c.checkModelSwitch(ctx, value.Select); err != nil {
 			return nil, err
 		}
@@ -514,6 +519,18 @@ func resolveLegacyModelChoice(choices []ports.ChatConfigOptionChoice, requested 
 func resolveModelChoice(harness domain.AgentHarness, choices []ports.ChatConfigOptionChoice, requested string) (string, bool) {
 	if resolved, ok := resolveLegacyModelChoice(choices, requested); ok {
 		return resolved, true
+	}
+	if harness == domain.HarnessAutohand {
+		provider, model, ok := strings.Cut(requested, "/")
+		if ok && model != "" && !strings.Contains(model, "/") {
+			switch provider {
+			case "autohandai", "anthropic", "openai", "ollama", "llamacpp", "mlx", "llmgateway", "azure", "zai", "sakana", "vertexai", "xai", "cerebras", "nvidia", "deepseek", "bedrock":
+				if choiceOffered(choices, model) {
+					return model, true
+				}
+			}
+		}
+		return "", false
 	}
 	if harness != domain.HarnessHermes {
 		return "", false

@@ -81,7 +81,9 @@ type Config struct {
 	AsyncTasks   bool
 	Harness      domain.AgentHarness
 	Capabilities ports.ChatCapabilities
-	Probe        func(context.Context) error
+	// RefuseNoFileEdits opts out when native allow rules can bypass ACP approval.
+	RefuseNoFileEdits bool
+	Probe             func(context.Context) error
 	// InstallCheck optionally reports a missing chat adapter without starting
 	// anything. See ports.ChatInstallChecker.
 	InstallCheck func(context.Context) error
@@ -125,6 +127,7 @@ type Config struct {
 	// relaunch re-delivers SessionPreamble: the reset prompt is sent without it,
 	// and once that turn completes the preamble leads the next prompt again.
 	ResetsConversation func([]acpsdk.ContentBlock) bool
+	ValidatePrompt     func([]acpsdk.ContentBlock) error
 	// SessionMode maps AO's approval vocabulary onto this ACP agent's mode ids.
 	// Empty means "leave the provider/user default unchanged".
 	SessionMode func(ports.PermissionMode) string
@@ -613,6 +616,11 @@ func (d *Driver) probeModelConfigOptions(ctx context.Context, workingDir, model 
 	if modelOption == nil {
 		return nil, errors.New("ACP session does not advertise a model option")
 	}
+	if d.cfg.Harness == domain.HarnessAutohand {
+		if resolved, ok := resolveModelChoice(d.cfg.Harness, modelOption.Choices, model); ok {
+			model = resolved
+		}
+	}
 	if strings.TrimSpace(modelOption.Current.Select) == model {
 		return options, nil
 	}
@@ -790,7 +798,13 @@ func (d *Driver) launch(ctx context.Context, cfg LaunchConfig) (Launch, error) {
 // checkNoFileEdits refuses a launch that may write only its artifacts on a binding
 // that cannot ask before an edit: nothing would stop an edit elsewhere.
 func (d *Driver) checkNoFileEdits(noFileEdits, readOnly bool) error {
-	if !noFileEdits || readOnly || d.cfg.Capabilities[ports.ChatCapabilityApprovals] {
+	if !noFileEdits || readOnly {
+		return nil
+	}
+	if d.cfg.RefuseNoFileEdits {
+		return errors.Errorf("%w: %s cannot enforce file edit restrictions with native permissions; choose another agent for this orchestrator", ports.ErrChatCapabilityUnavailable, d.cfg.Harness)
+	}
+	if d.cfg.Capabilities[ports.ChatCapabilityApprovals] {
 		return nil
 	}
 	return errors.Errorf("%s cannot run without file edits because it has no approval channel; choose another agent for this orchestrator", d.cfg.Harness)
@@ -1449,6 +1463,7 @@ func (d *Driver) initialize(
 	}
 	conv.suppressSessionModes = d.cfg.SuppressSessionModes
 	conv.resetsConversation = d.cfg.ResetsConversation
+	conv.validatePrompt = d.cfg.ValidatePrompt
 	conv.steering = steeringFor(d.cfg)
 	if external := conv.steering.external; external != nil && external.Open != nil {
 		conv.steerChannel = external.Open(cfg)

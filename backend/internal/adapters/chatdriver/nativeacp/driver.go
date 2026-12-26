@@ -57,11 +57,12 @@ type VersionProbe func(ctx context.Context, bin string) error
 
 // Config describes the small provider-specific portion of a native ACP binding.
 type Config struct {
-	Harness        domain.AgentHarness
-	Capabilities   ports.ChatCapabilities
-	Configure      Configure
-	SessionMode    func(ports.PermissionMode) string
-	SessionOptions func(ports.ChatTurnSettings) []acpdriver.SessionOption
+	Harness           domain.AgentHarness
+	Capabilities      ports.ChatCapabilities
+	RefuseNoFileEdits bool
+	Configure         Configure
+	SessionMode       func(ports.PermissionMode) string
+	SessionOptions    func(ports.ChatTurnSettings) []acpdriver.SessionOption
 	// SplitModelVariant: see acpdriver.Config.
 	SplitModelVariant func(model string) (string, acpdriver.SessionOption, bool)
 	PromptFailureCode func(error) domain.ConversationFailureCode
@@ -82,6 +83,7 @@ type Config struct {
 	SessionPreamble func(acpdriver.LaunchConfig) []acpsdk.ContentBlock
 	// ResetsConversation: see acpdriver.Config.ResetsConversation.
 	ResetsConversation func([]acpsdk.ContentBlock) bool
+	ValidatePrompt     func([]acpsdk.ContentBlock) error
 	// SuppressSessionModes: see acpdriver.Config.SuppressSessionModes.
 	SuppressSessionModes bool
 	// LoadLosesContext: see acpdriver.Config.LoadLosesContext.
@@ -162,6 +164,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		Harness:             cfg.Harness,
 		ValidateEnvironment: cfg.ValidateEnvironment,
 		Capabilities:        capabilities,
+		RefuseNoFileEdits:   cfg.RefuseNoFileEdits,
 		Probe: func(ctx context.Context) error {
 			if cfg.Configure == nil {
 				return errors.Errorf("%w: incomplete native ACP binding for %s",
@@ -247,6 +250,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		SessionPreamble:              cfg.SessionPreamble,
 		SessionCloseWait:             cfg.SessionCloseWait,
 		ResetsConversation:           cfg.ResetsConversation,
+		ValidatePrompt:               cfg.ValidatePrompt,
 		SuppressSessionModes:         cfg.SuppressSessionModes,
 		LoadLosesContext:             cfg.LoadLosesContext,
 		ImplicitWorkspaceDirectories: cfg.ImplicitWorkspaceDirectories,

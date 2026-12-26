@@ -397,6 +397,7 @@ type conversation struct {
 	standingPreamble []acpsdk.ContentBlock
 	// resetsConversation: see Config.ResetsConversation.
 	resetsConversation func([]acpsdk.ContentBlock) bool
+	validatePrompt     func([]acpsdk.ContentBlock) error
 	// resetTurn is the provider turn id of the reset prompt in flight, if any.
 	resetTurn string
 	// servedModel reports the model that answered a completed turn; nil when the
@@ -939,6 +940,20 @@ func (c *conversation) expandModelVariant(options []SessionOption) []SessionOpti
 		for i, option := range options {
 			if option.ID == "thinking_level" {
 				options[i] = c.variantOptionFor(option)
+			}
+		}
+	}
+	if c.harness == domain.HarnessAutohand {
+		c.mu.Lock()
+		catalog := cloneConfigOptions(c.configOptions)
+		c.mu.Unlock()
+		for i, option := range options {
+			if option.ID == "model" {
+				if offered := modelConfigOption(catalog); offered != nil {
+					if resolved, ok := resolveModelChoice(c.harness, offered.Choices, option.Value); ok {
+						options[i].Value = resolved
+					}
+				}
 			}
 		}
 	}
@@ -2907,6 +2922,11 @@ func (c *conversation) promptContent(message ports.ChatUserMessage) ([]acpsdk.Co
 	}
 	if len(prompt) == 0 {
 		return nil, errors.New("chat message has no content")
+	}
+	if c.validatePrompt != nil {
+		if err := c.validatePrompt(prompt); err != nil {
+			return nil, err
+		}
 	}
 	return prompt, nil
 }
