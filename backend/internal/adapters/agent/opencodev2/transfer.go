@@ -35,33 +35,39 @@ func (p *Plugin) ExportConversation(ctx context.Context, id string, env map[stri
 	if err != nil {
 		return nil, err
 	}
-	home, err := prepareSessionStore(ctx, binary, id, env)
+	home, err := prepareSessionStore(ctx, binary, id, env, true)
 	if err != nil {
 		return nil, err
 	}
-	return exportSession(ctx, binary, home, "", id, env)
+	return exportSession(ctx, binary, home, "", id, env, true)
 }
 
-func exportSession(ctx context.Context, binary, home, cwd, id string, env map[string]string) ([]byte, error) {
-	hashes, err := opencode.RestoreV2SessionMedia(ctx, home, id, env)
-	if err != nil {
-		return nil, errors.Errorf("opencode-v2: restore attachments for export: %w", err)
+func exportSession(ctx context.Context, binary, home, cwd, id string, env map[string]string, requireMedia bool, previousHomes ...string) ([]byte, error) {
+	// OpenCode creates its own native data root. Retry recovery there once if it was absent.
+	for attempt := 0; ; attempt++ {
+		hashes, restoreErr := opencode.RestoreV2SessionMedia(ctx, home, id, env, previousHomes...)
+		out, err := runSessionCommand(ctx, binary, home, cwd, env, "session", "export", id, "--standalone")
+		if err != nil {
+			return nil, err
+		}
+		got, err := ExportedSessionID(out)
+		if err != nil {
+			return nil, err
+		}
+		if got != id {
+			return nil, errors.Errorf("opencode-v2: export of %s returned session %s", id, got)
+		}
+		if attempt == 0 && errors.Is(restoreErr, os.ErrNotExist) {
+			continue
+		}
+		if mediaErr := errors.Join(restoreErr, verifySessionMedia(out, hashes)); mediaErr != nil {
+			if requireMedia {
+				return nil, errors.Errorf("opencode-v2: verify exported attachments: %w", mediaErr)
+			}
+			slog.WarnContext(ctx, "opencode-v2: resuming previous conversation with unavailable attachments", "error", mediaErr)
+		}
+		return out, nil
 	}
-	out, err := runSessionCommand(ctx, binary, home, cwd, env, "session", "export", id, "--standalone")
-	if err != nil {
-		return nil, err
-	}
-	got, err := ExportedSessionID(out)
-	if err != nil {
-		return nil, err
-	}
-	if got != id {
-		return nil, errors.Errorf("opencode-v2: export of %s returned session %s", id, got)
-	}
-	if err := verifySessionMedia(out, hashes); err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 // OpenCode can return the right session ID but substitute text for unavailable media.
@@ -108,7 +114,7 @@ var privateSnapshotEnv = map[string]string{"OPENCODE_CONFIG_PROJECT_DISABLE": "1
 const sessionImportLock = ".opencode-session-import.lock"
 
 func sessionDataHome(ctx context.Context, binary, id string, env map[string]string) (string, error) {
-	home, err := prepareSessionStore(ctx, binary, id, env)
+	home, err := prepareSessionStore(ctx, binary, id, env, false)
 	if err != nil || id == "" {
 		return home, err
 	}
@@ -118,7 +124,7 @@ func sessionDataHome(ctx context.Context, binary, id string, env map[string]stri
 	return home, ctx.Err()
 }
 
-func prepareSessionStore(ctx context.Context, binary, id string, env map[string]string) (string, error) {
+func prepareSessionStore(ctx context.Context, binary, id string, env map[string]string, requireMedia bool) (string, error) {
 	home, err := DataHome(ctx)
 	if err != nil || id == "" {
 		return home, err
@@ -137,20 +143,20 @@ func prepareSessionStore(ctx context.Context, binary, id string, env map[string]
 		return home, err
 	}
 	defer func() { _ = os.RemoveAll(snapshot) }()
-	doc, err := exportSession(ctx, binary, snapshot, snapshot, id, privateSnapshotEnv)
+	// Both commands need the session’s media root, but each still has its own database.
+	recipient := maps.Clone(privateSnapshotEnv)
+	for _, key := range []string{"XDG_DATA_HOME", "HOME", "USERPROFILE"} {
+		if value, ok := env[key]; ok {
+			recipient[key] = value
+		}
+	}
+	doc, err := exportSession(ctx, binary, snapshot, snapshot, id, recipient, requireMedia, home, filepath.Dir(home))
 	if err != nil {
 		return "", errors.Errorf("opencode-v2: export previous session: %w", err)
 	}
 	file := filepath.Join(snapshot, "session.json")
 	if err := os.WriteFile(file, doc, 0o600); err != nil {
 		return "", err
-	}
-	// The canonical import must write media where the resumed session will read it.
-	recipient := maps.Clone(privateSnapshotEnv)
-	for _, key := range []string{"XDG_DATA_HOME", "HOME", "USERPROFILE"} {
-		if value, ok := env[key]; ok {
-			recipient[key] = value
-		}
 	}
 	if _, err := runSessionCommand(ctx, binary, home, home, recipient, sessionImportArgs(doc, file)...); err != nil {
 		return "", errors.Errorf("opencode-v2: preserve previous session: %w", err)
@@ -253,7 +259,7 @@ func (p *Plugin) ImportConversation(ctx context.Context, data []byte, cwd string
 	if err != nil {
 		return "", err
 	}
-	previous, err := exportSession(ctx, binary, home, cwd, id, env)
+	previous, err := exportSession(ctx, binary, home, cwd, id, env, true)
 	switch {
 	case err == nil:
 		if _, err := p.run(ctx, cwd, env, "session", "delete", id, "--standalone"); err != nil {

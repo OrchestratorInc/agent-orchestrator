@@ -470,30 +470,43 @@ func v2SessionMediaHashes(ctx context.Context, home, id string) ([]string, error
 	return hashes, rows.Err()
 }
 
-// RestoreV2SessionMedia preserves media_blob attachments, which OpenCode locates independently of OPENCODE_DB.
-func RestoreV2SessionMedia(ctx context.Context, home, id string, env map[string]string) ([]string, error) {
+// RestoreV2SessionMedia returns the expected hashes even when no old files need copying.
+func RestoreV2SessionMedia(ctx context.Context, home, id string, env map[string]string, previousHomes ...string) ([]string, error) {
 	hashes, err := v2SessionMediaHashes(ctx, home, id)
 	if err != nil || len(hashes) == 0 {
 		return nil, err
 	}
-	source, err := os.OpenRoot(filepath.Join(home, "opencode", "blobs"))
-	if os.IsNotExist(err) {
-		return hashes, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = source.Close() }()
 	data, err := nativeconfig.Resolve(env, "XDG_DATA_HOME", filepath.Join(".local", "share"))
-	if err != nil || data == home {
+	if err != nil {
 		return hashes, err
 	}
 	if !filepath.IsAbs(data) {
-		return nil, errors.New("opencode: session data home must be absolute")
+		return hashes, errors.New("opencode: session data home must be absolute")
 	}
+	if len(previousHomes) == 0 {
+		previousHomes = []string{home}
+	}
+	var restoreErr error
+	for _, previous := range previousHomes {
+		if data != previous {
+			restoreErr = errors.Join(restoreErr, restoreV2Blobs(ctx, previous, data, hashes))
+		}
+	}
+	return hashes, restoreErr
+}
+
+func restoreV2Blobs(ctx context.Context, previous, data string, hashes []string) error {
+	source, err := os.OpenRoot(filepath.Join(previous, "opencode", "blobs"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = source.Close() }()
 	target, err := os.OpenRoot(data)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = target.Close() }()
 	var restoreErr error
@@ -502,7 +515,7 @@ func RestoreV2SessionMedia(ctx context.Context, home, id string, env map[string]
 			restoreErr = errors.Join(restoreErr, err)
 		}
 	}
-	return hashes, restoreErr
+	return restoreErr
 }
 
 func restoreV2Blob(ctx context.Context, source, target *os.Root, hash string) error {
