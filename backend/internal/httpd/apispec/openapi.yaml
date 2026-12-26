@@ -30810,7 +30810,7 @@ components:
           type: string
         spawnWarnings:
           items:
-            type: string
+            $ref: '#/components/schemas/SpawnWarning'
           type: array
         staleBinary:
           $ref: '#/components/schemas/SessionStaleBinary'
@@ -38045,7 +38045,7 @@ components:
           type: string
         spawnWarnings:
           items:
-            type: string
+            $ref: '#/components/schemas/SpawnWarning'
           type: array
         staleBinary:
           $ref: '#/components/schemas/SessionStaleBinary'
@@ -40835,6 +40835,19 @@ components:
       - session
       - promptBytes
       - systemPromptBytes
+      type: object
+    SpawnWarning:
+      properties:
+        branch:
+          type: string
+        code:
+          type: string
+        remote:
+          type: string
+        repo:
+          type: string
+      required:
+      - code
       type: object
     StageSessionAttachmentsRequest:
       properties:

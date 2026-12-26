@@ -4385,6 +4385,7 @@
 	"chat.startup.status.running": "In progress",
 	"chat.startup.status.done": "Done",
 	"chat.startup.status.warning": "Done with a warning",
+	"chat.spawnWarning.default_branch_fetch_failed": "Could not fetch {{remote}}/{{branch}} for {{repo}} before spawning, so the worktree may start from a stale local base.",
 	"chat.startup.status.failed": "Failed",
 	"chat.startup.retry": "Retry start",
 	"chat.startup.retrying": "Retrying",

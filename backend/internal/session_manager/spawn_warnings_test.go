@@ -2,7 +2,6 @@ package sessionmanager
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -20,13 +19,10 @@ func TestSpawn_DefaultBranchFetchFailureRecordsSpawnWarning(t *testing.T) {
 	}
 	warnings := st.sessions[worker.ID].SpawnWarnings
 	if len(warnings) != 1 {
-		t.Fatalf("spawn warnings = %q, want one warning", warnings)
+		t.Fatalf("spawn warnings = %+v, want one warning", warnings)
 	}
-	if !strings.Contains(warnings[0], "stale local base") || !strings.Contains(warnings[0], "mer") {
-		t.Fatalf("warning = %q, want it to name the repo and the stale base", warnings[0])
-	}
-	if strings.Contains(warnings[0], "network unavailable") || strings.Contains(warnings[0], "fatal:") {
-		t.Fatalf("warning leaks git error detail: %q", warnings[0])
+	if warnings[0].Code != domain.SpawnWarningDefaultBranchFetchFailed || warnings[0].Repo != "mer" {
+		t.Fatalf("warning = %+v, want the fetch-failed code for repo mer", warnings[0])
 	}
 }
 
@@ -39,7 +35,7 @@ func TestSpawn_SuccessfulDefaultBranchFetchRecordsNoSpawnWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := st.sessions[worker.ID].SpawnWarnings; len(got) != 0 {
-		t.Fatalf("spawn warnings = %q, want none", got)
+		t.Fatalf("spawn warnings = %+v, want none", got)
 	}
 }
 
@@ -61,6 +57,20 @@ func TestSpawn_DisableFetchBeforeSpawnSkipsFetchAndCreatesWorktree(t *testing.T)
 		t.Fatal("worktree was not created")
 	}
 	if got := st.sessions[worker.ID].SpawnWarnings; len(got) != 0 {
-		t.Fatalf("spawn warnings = %q, want none when the fetch is disabled", got)
+		t.Fatalf("spawn warnings = %+v, want none when the fetch is disabled", got)
+	}
+}
+
+func TestRecordSpawnWarningsReplacesPreviousAttempt(t *testing.T) {
+	m, st, _, _ := newManager()
+	st.sessions["mer-1"] = domain.SessionRecord{
+		ID:            "mer-1",
+		SpawnWarnings: []domain.SpawnWarning{{Code: domain.SpawnWarningDefaultBranchFetchFailed, Repo: "mer"}},
+	}
+
+	m.recordSpawnWarnings(ctx, "mer-1", nil)
+
+	if got := st.sessions["mer-1"].SpawnWarnings; len(got) != 0 {
+		t.Fatalf("spawn warnings = %+v, want the earlier attempt's warning replaced by none", got)
 	}
 }

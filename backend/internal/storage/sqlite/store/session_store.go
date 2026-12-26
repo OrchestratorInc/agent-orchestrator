@@ -307,7 +307,7 @@ func (s *Store) SetSessionProvisionState(
 func (s *Store) SetSessionSpawnWarnings(
 	ctx context.Context,
 	id domain.SessionID,
-	warnings []string,
+	warnings []domain.SpawnWarning,
 	now time.Time,
 ) error {
 	raw, err := json.Marshal(warnings)
@@ -1652,11 +1652,11 @@ func decodeProvisionSteps(raw string) []domain.SessionProvisionStep {
 
 // decodeSpawnWarnings reads the spawn warnings. A malformed value reads as none:
 // the warnings only inform the user and never gate the session.
-func decodeSpawnWarnings(raw string) []string {
+func decodeSpawnWarnings(raw string) []domain.SpawnWarning {
 	if raw == "" {
 		return nil
 	}
-	var warnings []string
+	var warnings []domain.SpawnWarning
 	if err := json.Unmarshal([]byte(raw), &warnings); err != nil {
 		return nil
 	}

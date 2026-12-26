@@ -596,7 +596,7 @@ type SessionRecord struct {
 	// SpawnWarnings are non-fatal problems the spawn worked around, such as a
 	// default-branch fetch that failed so the worktree may start from a stale
 	// local base. The spawn succeeded; these tell the user what may be off.
-	SpawnWarnings []string `json:"spawnWarnings,omitempty"`
+	SpawnWarnings []SpawnWarning `json:"spawnWarnings,omitempty"`
 	// BranchState is what the daemon last observed about the session branch:
 	// its commits on top of the base and whether they reached the remote. The
 	// branch-state reconcile writes it only when a fact changes; nil until the first
@@ -697,6 +697,17 @@ const (
 	SessionProvisionStepSetup    SessionProvisionStepID = "setup"
 	SessionProvisionStepAgent    SessionProvisionStepID = "agent"
 )
+
+// SpawnWarningDefaultBranchFetchFailed marks a spawn that waited for a base fetch which failed.
+const SpawnWarningDefaultBranchFetchFailed = "default_branch_fetch_failed"
+
+// SpawnWarning is a non-fatal problem a spawn worked around; the UI translates it by Code.
+type SpawnWarning struct {
+	Code   string `json:"code"`
+	Remote string `json:"remote,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Repo   string `json:"repo,omitempty"`
+}
 
 // SessionProvisionStepStatus is how far one start-up stage has got.
 type SessionProvisionStepStatus string

@@ -94,6 +94,7 @@ export function SessionStartup({
 								>
 									{label}
 								</span>
+									{status === "warning" ? <span aria-hidden="true" className="shrink-0 text-xs text-warning">{t("chat.startup.status.warning")}</span> : null}
 							</li>
 						);
 					})}

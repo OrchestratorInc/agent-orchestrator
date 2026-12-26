@@ -4429,6 +4429,7 @@
 	"chat.startup.status.running": "Em andamento",
 	"chat.startup.status.done": "Concluído",
 	"chat.startup.status.warning": "Concluído com aviso",
+	"chat.spawnWarning.default_branch_fetch_failed": "Não foi possível buscar {{remote}}/{{branch}} de {{repo}} antes de iniciar, então o worktree pode começar de uma base local desatualizada.",
 	"chat.startup.status.failed": "Falhou",
 	"chat.startup.retry": "Tentar iniciar novamente",
 	"chat.startup.retrying": "Tentando novamente",

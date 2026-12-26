@@ -230,7 +230,7 @@ export type WorkspaceSession = {
 	 * "running" on a failed session is the step that failed.
 	 */
 	provisionSteps?: SessionProvisionStep[];
-	spawnWarnings?: string[];
+	spawnWarnings?: { code: string; remote?: string; branch?: string; repo?: string }[];
 	/**
 	 * The daemon has a recorded workspace for this session, so workspace reads
 	 * can succeed. Absent from older daemons, which is treated as published.

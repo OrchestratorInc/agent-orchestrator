@@ -41,6 +41,10 @@ func (w *recordingWorkspace) ResolveDefaultBranch(_ context.Context, _ string, _
 	return ports.WorkspaceDefaultBranch{Remote: "origin", Branch: "main", BaseRef: "refs/remotes/origin/main"}, nil
 }
 
+func (w *recordingWorkspace) ResolveDefaultBranchLocal(ctx context.Context, repoPath string, configuredBranch string) (ports.WorkspaceDefaultBranch, error) {
+	return w.ResolveDefaultBranch(ctx, repoPath, configuredBranch)
+}
+
 func (w *recordingWorkspace) FetchDefaultBranch(_ context.Context, _ string, _ ports.WorkspaceDefaultBranch) error {
 	return nil
 }

@@ -69,7 +69,7 @@ export function isKanbanColumn(value: string | null | undefined): value is Kanba
 
 export type SessionProvisionStep = {
 	id: "fetch" | "worktree" | "setup" | "agent";
-	status: "pending" | "running" | "done";
+	status: "pending" | "running" | "done" | "warning";
 	startedAt?: string;
 	endedAt?: string;
 };

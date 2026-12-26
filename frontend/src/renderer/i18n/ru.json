@@ -4453,6 +4453,7 @@
 	"chat.startup.status.running": "Выполняется",
 	"chat.startup.status.done": "Готово",
 	"chat.startup.status.warning": "Готово с предупреждением",
+	"chat.spawnWarning.default_branch_fetch_failed": "Не удалось получить {{remote}}/{{branch}} для {{repo}} до запуска, поэтому рабочее дерево может начаться с устаревшей локальной базы.",
 	"chat.startup.status.failed": "Ошибка",
 	"chat.startup.retry": "Повторить запуск",
 	"chat.startup.retrying": "Повторная попытка",

@@ -80,12 +80,12 @@ function StartupSteps({ startup }: { startup: SessionStartupView }) {
 	);
 }
 
-const STATUS_COPY: Record<StepStatus, string> = { pending: "Pending", running: "In progress", done: "Done", failed: "Failed" };
+const STATUS_COPY: Record<StepStatus, string> = { pending: "Pending", running: "In progress", done: "Done", warning: "Done with a warning", failed: "Failed" };
 
 function StepRow({ label, status, detail, naming, elapsed }: { label: string; status: StepStatus; detail?: string; naming: boolean; elapsed?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const color = status === "pending" ? t.textFaint : status === "running" ? t.textPrimary : status === "failed" ? t.red : t.textTertiary;
+	const color = status === "pending" ? t.textFaint : status === "running" ? t.textPrimary : status === "failed" ? t.red : status === "warning" ? t.amber : t.textTertiary;
 	return (
 		<View
 			accessible
@@ -106,6 +106,8 @@ function StepIcon({ status }: { status: StepStatus }) {
 	switch (status) {
 		case "running":
 			return <Spinner size={iconSize.xs} color={t.textTertiary} />;
+		case "warning":
+			return <AppSymbol name="warning" size={iconSize.xs} color={t.amber} />;
 		case "done":
 			return <AppSymbol name="checkmark" size={iconSize.xs} color={t.textTertiary} />;
 		case "failed":

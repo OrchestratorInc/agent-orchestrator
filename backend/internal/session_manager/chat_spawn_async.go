@@ -499,7 +499,7 @@ func provisionPlan(in asyncChatSpawn, reusePublishedWorkspace bool) []domain.Ses
 	}
 	if in.retry && len(in.record.ProvisionSteps) > 0 {
 		for _, step := range in.record.ProvisionSteps {
-			if step.ID != domain.SessionProvisionStepAgent && step.Status != domain.SessionProvisionStepDone {
+			if step.ID != domain.SessionProvisionStepAgent && step.Status != domain.SessionProvisionStepDone && step.Status != domain.SessionProvisionStepWarning {
 				plan = append(plan, step.ID)
 			}
 		}

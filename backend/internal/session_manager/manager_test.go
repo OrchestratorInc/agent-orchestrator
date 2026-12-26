@@ -388,12 +388,12 @@ func (f *fakeStore) SetSessionProvisionState(_ context.Context, id domain.Sessio
 	return true, nil
 }
 
-func (f *fakeStore) SetSessionSpawnWarnings(_ context.Context, id domain.SessionID, warnings []string, now time.Time) error {
+func (f *fakeStore) SetSessionSpawnWarnings(_ context.Context, id domain.SessionID, warnings []domain.SpawnWarning, now time.Time) error {
 	rec, ok := f.sessions[id]
 	if !ok {
 		return nil
 	}
-	rec.SpawnWarnings = append([]string(nil), warnings...)
+	rec.SpawnWarnings = append([]domain.SpawnWarning(nil), warnings...)
 	rec.UpdatedAt = now
 	f.sessions[id] = rec
 	return nil

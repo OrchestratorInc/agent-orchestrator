@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestSetSessionSpawnWarningsRoundTripsAndSurvivesFullRowUpdate(t *testing.T) {
@@ -15,10 +17,10 @@ func TestSetSessionSpawnWarningsRoundTripsAndSurvivesFullRowUpdate(t *testing.T)
 		t.Fatal(err)
 	}
 	if len(r.SpawnWarnings) != 0 {
-		t.Fatalf("new session warnings = %q, want none", r.SpawnWarnings)
+		t.Fatalf("new session warnings = %+v, want none", r.SpawnWarnings)
 	}
 
-	warnings := []string{"Could not fetch origin/main for mer before spawning, so the worktree may start from a stale local base."}
+	warnings := []domain.SpawnWarning{{Code: domain.SpawnWarningDefaultBranchFetchFailed, Remote: "origin", Branch: "main", Repo: "mer"}}
 	if err := s.SetSessionSpawnWarnings(ctx, r.ID, warnings, r.UpdatedAt.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -27,13 +29,11 @@ func TestSetSessionSpawnWarningsRoundTripsAndSurvivesFullRowUpdate(t *testing.T)
 		t.Fatalf("get session: found=%v err=%v", found, err)
 	}
 	if len(got.SpawnWarnings) != 1 || got.SpawnWarnings[0] != warnings[0] {
-		t.Fatalf("warnings did not round-trip: %q", got.SpawnWarnings)
+		t.Fatalf("warnings did not round-trip: %+v", got.SpawnWarnings)
 	}
 
-	// A later full-row update is what the controller and lifecycle write. It
-	// must not erase the warnings, which only the dedicated setter writes.
-	got.DisplayName = "renamed after spawn"
-	if err := s.UpdateSession(ctx, got); err != nil {
+	r.DisplayName = "renamed after spawn"
+	if err := s.UpdateSession(ctx, r); err != nil {
 		t.Fatal(err)
 	}
 	after, found, err := s.GetSession(ctx, r.ID)
@@ -41,7 +41,18 @@ func TestSetSessionSpawnWarningsRoundTripsAndSurvivesFullRowUpdate(t *testing.T)
 		t.Fatalf("get session after update: found=%v err=%v", found, err)
 	}
 	if len(after.SpawnWarnings) != 1 || after.SpawnWarnings[0] != warnings[0] {
-		t.Fatalf("full-row update erased warnings: %q", after.SpawnWarnings)
+		t.Fatalf("full-row update from a stale record erased warnings: %+v", after.SpawnWarnings)
+	}
+
+	if err := s.SetSessionSpawnWarnings(ctx, r.ID, nil, r.UpdatedAt.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	cleared, _, err := s.GetSession(ctx, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cleared.SpawnWarnings) != 0 {
+		t.Fatalf("cleared warnings = %+v, want none", cleared.SpawnWarnings)
 	}
 }
 
@@ -54,11 +65,10 @@ func TestSetSessionSpawnWarningsDoesNotEmitSessionEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	base, _ := s.LatestSeq(ctx)
-	if err := s.SetSessionSpawnWarnings(ctx, r.ID, []string{"stale base"}, r.UpdatedAt.Add(time.Second)); err != nil {
+	warnings := []domain.SpawnWarning{{Code: domain.SpawnWarningDefaultBranchFetchFailed, Repo: "mer"}}
+	if err := s.SetSessionSpawnWarnings(ctx, r.ID, warnings, r.UpdatedAt.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	// The migration deliberately leaves the session change trigger alone, so
-	// recording a warning does not wake open sessions. Lock that in.
 	if evs, err := s.EventsAfter(ctx, base, 100); err != nil || len(evs) != 0 {
 		t.Fatalf("warning events = %+v err=%v, want none", evs, err)
 	}

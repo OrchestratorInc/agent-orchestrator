@@ -96,7 +96,7 @@ export function startupVisible(startup: SessionStartupView | undefined, snapshot
 	if (!startup) return false;
 	if (startup.failed) return true;
 	const opening = snapshot?.turns.find((turn) => turn.id === startup.openingTurnId);
-	const handedOff = opening?.state === "running" && startup.steps.length > 0 && startup.steps.every((step) => step.status === "done");
+	const handedOff = opening?.state === "running" && startup.steps.length > 0 && startup.steps.every((step) => isSettled(step.status));
 	return !handedOff;
 }
 
@@ -122,8 +122,12 @@ export function formatStepDuration(ms: number, running = false): string {
 }
 
 /** Steps that finished between two daemon reads, for the per-step haptic. */
+function isSettled(status: SessionProvisionStep["status"] | undefined): boolean {
+	return status === "done" || status === "warning";
+}
+
 export function newlyFinishedSteps(previous: readonly SessionProvisionStep[] | undefined, next: readonly SessionProvisionStep[]): SessionProvisionStep["id"][] {
 	if (!previous) return [];
 	const before = new Map(previous.map((step) => [step.id, step.status]));
-	return next.filter((step) => step.status === "done" && before.has(step.id) && before.get(step.id) !== "done").map((step) => step.id);
+	return next.filter((step) => isSettled(step.status) && before.has(step.id) && !isSettled(before.get(step.id))).map((step) => step.id);
 }

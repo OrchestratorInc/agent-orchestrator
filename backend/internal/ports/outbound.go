@@ -476,6 +476,11 @@ type WorkspaceDefaultBranchRefresher interface {
 	FetchDefaultBranch(ctx context.Context, repoPath string, target WorkspaceDefaultBranch) error
 }
 
+// WorkspaceDefaultBranchLocalResolver resolves a default branch from cached Git state, never contacting the remote.
+type WorkspaceDefaultBranchLocalResolver interface {
+	ResolveDefaultBranchLocal(ctx context.Context, repoPath, configuredBranch string) (WorkspaceDefaultBranch, error)
+}
+
 // WorkspaceDefaultBranchBudgetedResolver resolves a default branch with its
 // network work bounded by remoteCtx instead of a budget of its own, so the
 // repositories of one start share a single deadline. ctx still bounds the
@@ -695,6 +700,7 @@ type WorkspaceConfig struct {
 	// speculative task; a collision gets a new suffixed branch instead.
 	FreshBranch      bool
 	RequireNewBranch bool
+	LocalBaseOnly    bool
 	// BaseBranch is the explicitly configured branch new session branches are
 	// created from. Empty asks the workspace adapter to resolve an authoritative
 	// repository default; it must never infer from the checked-out branch.

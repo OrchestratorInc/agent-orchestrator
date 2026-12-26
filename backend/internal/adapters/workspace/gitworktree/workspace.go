@@ -198,16 +198,26 @@ func (w *Workspace) ResolveDefaultBranch(ctx context.Context, repoPath, configur
 	return w.ResolveDefaultBranchWithin(ctx, remoteCtx, repoPath, configuredBranch)
 }
 
+// ResolveDefaultBranchLocal is ResolveDefaultBranch without network access: it
+// reads only cached Git state.
+func (w *Workspace) ResolveDefaultBranchLocal(ctx context.Context, repoPath, configuredBranch string) (ports.WorkspaceDefaultBranch, error) {
+	return w.resolveDefaultBranch(ctx, ctx, repoPath, configuredBranch, false)
+}
+
 // ResolveDefaultBranchWithin is ResolveDefaultBranch with its network work
 // bounded by the caller's remoteCtx, which several repositories can share.
 func (w *Workspace) ResolveDefaultBranchWithin(ctx, remoteCtx context.Context, repoPath, configuredBranch string) (ports.WorkspaceDefaultBranch, error) {
+	return w.resolveDefaultBranch(ctx, remoteCtx, repoPath, configuredBranch, true)
+}
+
+func (w *Workspace) resolveDefaultBranch(ctx, remoteCtx context.Context, repoPath, configuredBranch string, allowRemote bool) (ports.WorkspaceDefaultBranch, error) {
 	repo, err := physicalAbs(repoPath)
 	if err != nil {
 		return ports.WorkspaceDefaultBranch{}, errors.Errorf("gitworktree: repo path: %w", err)
 	}
 	branch := strings.TrimSpace(configuredBranch)
 	if branch == "" {
-		resolution, fetched, err := w.resolveAutomaticDefault(ctx, remoteCtx, repo, true)
+		resolution, fetched, err := w.resolveAutomaticDefault(ctx, remoteCtx, repo, true, allowRemote)
 		if err != nil {
 			return ports.WorkspaceDefaultBranch{}, errors.Errorf("gitworktree: resolve repository default for %q: %w", repo, err)
 		}
@@ -377,7 +387,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 			return ports.WorkspaceInfo{}, err
 		}
 	}
-	baseRef, err := w.addWorktree(ctx, repo, path, cfg.Branch, cfg.BaseBranch, cfg.BaseRef, seedRef, true, cfg.RequireNewBranch)
+	baseRef, err := w.addWorktree(ctx, repo, path, cfg.Branch, cfg.BaseBranch, cfg.BaseRef, seedRef, true, cfg.RequireNewBranch, cfg.LocalBaseOnly)
 	if err != nil {
 		// An occupied path is refused before git runs, so there is no prepared
 		// branch or worktree to roll back, and the rollback would misreport the
@@ -1568,7 +1578,7 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 	if err := w.validateBranch(ctx, repo, recreateBranch); err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
-	baseRef, err := w.addWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, cfg.BaseRef, "", false, fresh)
+	baseRef, err := w.addWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, cfg.BaseRef, "", false, fresh, false)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
@@ -1692,7 +1702,7 @@ func registeredWorktreeDirMissing(rec worktreeRecord) (bool, error) {
 	return false, nil
 }
 
-func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBranch, baseRef, seedRef string, resolveExistingBase, requireNewBranch bool) (string, error) {
+func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBranch, baseRef, seedRef string, resolveExistingBase, requireNewBranch, localBase bool) (string, error) {
 	unlock, err := repoTeardownLock(repo)
 	if err != nil {
 		return "", err
@@ -1753,7 +1763,11 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 		return baseRef, nil
 	}
 	if baseRef == "" {
-		refs, resolveErr := w.resolveWorktreeRefsWithBudget(ctx, repo, branch, baseBranch)
+		resolve := w.resolveWorktreeRefsWithBudget
+		if localBase {
+			resolve = w.resolveWorktreeRefsLocalWithBudget
+		}
+		refs, resolveErr := resolve(ctx, repo, branch, baseBranch)
 		err = resolveErr
 		if err != nil {
 			if errors.Is(err, errNoBaseRef) {
@@ -2065,7 +2079,7 @@ func (w *Workspace) createWorkspaceProjectRepo(ctx context.Context, repo workspa
 	}
 	// addWorktree handles both the ordinary new-branch path and a preparation
 	// recovered after a daemon crash left this branch or registration behind.
-	if _, err := w.addWorktree(ctx, repo.repoPath, repo.outputPath, branch, repo.baseBranch, baseRef, seedRef, false, requireNewBranch); err != nil {
+	if _, err := w.addWorktree(ctx, repo.repoPath, repo.outputPath, branch, repo.baseBranch, baseRef, seedRef, false, requireNewBranch, false); err != nil {
 		return "", errors.Errorf("gitworktree: workspace repo %q worktree add branch %q from %q: %w", repo.name, branch, seedRef, err)
 	}
 	return baseSHA, nil
@@ -2187,7 +2201,7 @@ func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, br
 	if requestedErr != nil && !errors.Is(requestedErr, gitdefault.ErrUnresolved) {
 		return worktreeRefs{}, errors.Errorf("gitworktree: inspect requested branch for %q: %w", repo, requestedErr)
 	}
-	resolution, fetched, err := w.resolveAutomaticDefault(ctx, remoteCtx, repo, false)
+	resolution, fetched, err := w.resolveAutomaticDefault(ctx, remoteCtx, repo, false, fetchBase)
 	if err != nil {
 		if errors.Is(err, gitdefault.ErrUnresolved) {
 			// A fetched requested branch remains a valid seed when the remote
@@ -2243,8 +2257,15 @@ func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, br
 // A spawn resolves the same repository twice, once to refresh the base and
 // again while creating the worktree; without this every start asked the remote
 // and fetched more than once before the agent could begin.
-func (w *Workspace) resolveAutomaticDefault(ctx, remoteCtx context.Context, repo string, background bool) (resolution gitdefault.Resolution, fetched bool, err error) {
+func (w *Workspace) resolveAutomaticDefault(ctx, remoteCtx context.Context, repo string, background, allowRemote bool) (resolution gitdefault.Resolution, fetched bool, err error) {
 	resolver := gitdefault.New(w.binary, gitdefault.Runner(w.run))
+	if !allowRemote {
+		cached, inspectErr := resolver.Inspect(ctx, repo)
+		if inspectErr != nil {
+			return gitdefault.Resolution{}, false, inspectErr
+		}
+		return cached, false, nil
+	}
 	current := w.liveDefaultCurrent(repo)
 	if current || background {
 		if cached, inspectErr := resolver.Inspect(ctx, repo); inspectErr == nil {
