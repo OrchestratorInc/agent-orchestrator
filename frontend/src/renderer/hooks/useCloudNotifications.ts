@@ -55,6 +55,8 @@ const MAX_STATE_CHANGE_IDS = 200;
 
 const EMPTY: CloudCpNotification[] = [];
 
+type CloudNotificationPages = CloudCpNotificationListResponse & { pagesWanted?: number; pagesLoaded?: number };
+
 export function useCloudNotifications(
 	status: "all" | "unread" | "read" = "all",
 	{ live = true }: UseCloudNotificationsOptions = {},
@@ -82,19 +84,21 @@ export function useCloudNotifications(
 		queryKey: inboxKey,
 		enabled: signedIn && (support !== "unsupported" || !confirmed),
 		retry: retryInboxRead,
-		queryFn: () => probeCloudInbox(base, () => client.listMyNotifications({ status: "all" })),
+		queryFn: ({ signal }) => readInbox(queryClient, client, base, userId, signal),
 	});
 	const legacyKey = cloudNotificationsQueryKey(base, orgId, userId, status);
 	const legacyQuery = useQuery({
 		queryKey: legacyKey,
 		enabled: signedIn && orgId !== "" && mode === "legacy",
-		queryFn: async () => client.listNotifications(orgId, { status }),
+		queryFn: ({ signal }) => readWantedPages(queryClient, legacyKey, (page) => client.listNotifications(orgId, { status, ...page }), signal),
 	});
 
 	useInboxStream(live && mode === "inbox", client, base, userId, queryClient);
 	useLegacyStream(live && mode === "legacy" && orgId !== "", base, orgId, userId, status, queryClient);
 
 	const active = mode === "legacy" ? legacyQuery : inboxQuery;
+	const activeKey = mode === "legacy" ? legacyKey : inboxKey;
+	const earlierPending = mode !== "pending" && (active.data?.pagesWanted ?? 1) > (active.data?.pagesLoaded ?? 1);
 	// Cleared rows are hidden per signed-in user: notifications belong to one
 	// recipient, and an org can be shared by several accounts on this device.
 	// The inbox has no delete either, so its rows clear the same way, under "me".
@@ -197,6 +201,18 @@ export function useCloudNotifications(
 			throw error;
 		}
 	}, [markRead, mode, orgId, storageKey]);
+	const loadEarlier = useCallback(async () => {
+		const pages = queryClient.getQueryData<CloudNotificationPages>(activeKey);
+		if (mode === "pending" || !pages?.page.hasMore) return;
+		queryClient.setQueryData<CloudNotificationPages>(activeKey, { ...pages, pagesWanted: (pages.pagesLoaded ?? 1) + 1 });
+		await queryClient.invalidateQueries({ queryKey: activeKey });
+	}, [activeKey, mode, queryClient]);
+	const keepLatest = useCallback(async () => {
+		const pages = queryClient.getQueryData<CloudNotificationPages>(activeKey);
+		if (!pages || (pages.pagesWanted ?? 1) <= 1) return;
+		queryClient.setQueryData<CloudNotificationPages>(activeKey, { ...pages, pagesWanted: 1 });
+		await queryClient.invalidateQueries({ queryKey: activeKey });
+	}, [activeKey, queryClient]);
 	return {
 		...active,
 		data: mode === "pending" ? undefined : active.data,
@@ -208,7 +224,38 @@ export function useCloudNotifications(
 		markRead,
 		clearAll,
 		clearOne,
+		hasEarlier: mode !== "pending" && Boolean(active.data?.page?.hasMore),
+		isLoadingEarlier: earlierPending && active.isFetching,
+		isLoadEarlierError: earlierPending && !active.isFetching,
+		loadEarlier,
+		keepLatest,
 	};
+}
+
+// A refresh re-reads every page on show from the newest: cursors kept from an
+// older read would skip the rows that new arrivals pushed off the first page.
+async function readWantedPages(
+	queryClient: QueryClient,
+	key: readonly unknown[],
+	read: (page: { cursor?: string }) => Promise<CloudCpNotificationListResponse>,
+	signal: AbortSignal,
+): Promise<CloudNotificationPages> {
+	const wanted = queryClient.getQueryData<CloudNotificationPages>(key)?.pagesWanted ?? 1;
+	const first = await read({});
+	const items = new Map(first.items.map((row) => [row.id, row]));
+	let last = first;
+	let loaded = 1;
+	while (loaded < wanted && last.page.hasMore && last.page.nextCursor) {
+		signal.throwIfAborted();
+		last = await read({ cursor: last.page.nextCursor });
+		for (const row of last.items) if (!items.has(row.id)) items.set(row.id, row);
+		loaded += 1;
+	}
+	return { ...first, items: [...items.values()], page: last.page, pagesWanted: loaded, pagesLoaded: loaded };
+}
+
+function readInbox(queryClient: QueryClient, client: CloudCpClient, base: string, userId: string, signal: AbortSignal): Promise<CloudNotificationPages> {
+	return probeCloudInbox(base, () => readWantedPages(queryClient, cloudInboxQueryKey(base, userId), (page) => client.listMyNotifications({ status: "all", ...page }), signal));
 }
 
 /**
@@ -320,7 +367,7 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 				try {
 					const page = await queryClient.fetchQuery({
 						queryKey: key,
-						queryFn: () => probeCloudInbox(base, () => client.listMyNotifications({ status: "all" })),
+						queryFn: ({ signal }) => readInbox(queryClient, client, base, userId, signal),
 						staleTime: STREAM_CURSOR_MAX_AGE_MS,
 					});
 					after = page.latestSequence;

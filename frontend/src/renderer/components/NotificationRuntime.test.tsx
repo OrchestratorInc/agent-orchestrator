@@ -44,7 +44,7 @@ const { setBadge, show, clickListeners, navigateToSession, cloud } = vi.hoisted(
 	clickListeners: new Set<(id: string) => void>(),
 	navigateToSession: vi.fn(),
 	// The Cloud inbox CloudNotificationRuntime keeps live; absent until a test loads one.
-	cloud: { data: undefined as { items: CloudCpNotification[]; unreadCount: number } | undefined, orgId: "org-1" },
+	cloud: { data: undefined as { items: CloudCpNotification[]; unreadCount: number } | undefined, hasEarlier: false, orgId: "org-1" },
 }));
 
 // Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
@@ -52,7 +52,7 @@ vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionRepo
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}) }));
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => navigateToSession }));
 vi.mock("../hooks/useCloudNotifications", () => ({
-	useCloudNotifications: () => ({ data: cloud.data, items: cloud.data?.items, unreadCount: cloud.data?.unreadCount ?? 0 }),
+	useCloudNotifications: () => ({ data: cloud.data, items: cloud.data?.items, unreadCount: cloud.data?.unreadCount ?? 0, hasEarlier: cloud.hasEarlier }),
 }));
 // The whole shape: the runtime also mounts CloudMentionRuntime, which reads the
 // base URL and client. Not ready, so it loads no notification settings.
@@ -189,6 +189,27 @@ describe("NotificationRuntime Cloud notifications", () => {
 		} finally {
 			cloud.data = undefined;
 			cloud.orgId = "org-1";
+		}
+	});
+
+	it("alerts for a new Cloud row but not for the older page loaded with it", () => {
+		show.mockClear();
+		cloud.data = { items: [cloudNotification("old")], unreadCount: 2 };
+		cloud.hasEarlier = true;
+		try {
+			const view = renderRuntimeOnly();
+			cloud.data = { items: [cloudNotification("new", { createdAt: "2026-06-16T13:00:00Z" }), cloudNotification("old"), cloudNotification("older", { createdAt: "2026-06-16T11:00:00Z" })], unreadCount: 3 };
+			cloud.hasEarlier = false;
+			view.rerender(
+				<QueryClientProvider client={new QueryClient()}>
+					<NotificationRuntime />
+				</QueryClientProvider>,
+			);
+			expect(show.mock.calls.map(([alert]) => alert.id)).toEqual(["cloud-notification:new"]);
+			view.unmount();
+		} finally {
+			cloud.data = undefined;
+			cloud.hasEarlier = false;
 		}
 	});
 
