@@ -358,7 +358,7 @@ export function SplitPaneHeader({
 		<div
 			className={cn(
 				"pane-split-header group absolute flex items-center gap-1 overflow-hidden border-b border-border pr-2 pl-1",
-				focused ? "bg-overlay text-foreground" : "bg-background text-passive hover:text-foreground",
+				focused ? "bg-overlay text-foreground" : "bg-background text-passive hover:text-foreground data-pane-hovered:text-foreground",
 			)}
 			data-focused={focused || undefined}
 			data-split-pane-header={member.key}
@@ -377,7 +377,7 @@ export function SplitPaneHeader({
 					"pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-4",
 					// While an unfocused pane's open and close show over the end, the title
 					// ends in an ellipsis clear of them (with the 4px spacer and 8px inset).
-					!focused && (member.onOpen || closable) && "group-hover:mr-9 focus-visible-in-group:mr-9 in-data-dragging:mr-9",
+					!focused && (member.onOpen || closable) && "group-hover:mr-9 group-data-pane-hovered:mr-9 focus-visible-in-group:mr-9 in-data-dragging:mr-9",
 				)}
 				data-pane-drag-chip
 			>
@@ -395,6 +395,7 @@ export function SplitPaneHeader({
 					"flex shrink-0 items-center gap-1",
 					!focused && "absolute inset-y-0 right-0 pr-2",
 					!focused && tabHoverRevealClassName,
+					!focused && "group-data-pane-hovered:pointer-events-auto group-data-pane-hovered:opacity-100",
 				)}
 			>
 				{member.onOpen ? (

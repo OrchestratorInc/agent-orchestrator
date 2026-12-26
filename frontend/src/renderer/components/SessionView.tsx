@@ -2806,6 +2806,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		}
 	};
 	const focusedPaneKeyRef = useRef(focusedPaneKey);
+	const hoveredPaneHeaderRef = useRef<HTMLElement | null>(null);
+	// A pane's title bar shows as hovered while the pointer is anywhere in the pane, set on the DOM so hovering re-renders nothing.
+	const markHoveredPane = (key: string | null) => {
+		const header = key ? splitScreenRef.current?.querySelector<HTMLElement>(`[data-split-pane-header="${CSS.escape(key)}"]`) ?? null : null;
+		if (header === hoveredPaneHeaderRef.current) return;
+		hoveredPaneHeaderRef.current?.removeAttribute("data-pane-hovered");
+		header?.setAttribute("data-pane-hovered", "");
+		hoveredPaneHeaderRef.current = header;
+	};
 	focusedPaneKeyRef.current = focusedPaneKey;
 	// Menu items that stand down while another session's pane has focus follow it.
 	useEffect(() => notifySessionPaneFocus(), [focusedPaneKey]);
@@ -4357,6 +4366,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								className="relative min-h-0 min-w-0 flex-1"
 								data-split-group={shownGroup?.id}
 								data-testid="center-split-area"
+								onPointerLeave={() => markHoveredPane(null)}
+								onPointerOver={(event) => markHoveredPane(event.target instanceof Element ? event.target.closest<HTMLElement>("[data-split-pane]")?.dataset.splitPane ?? null : null)}
 								ref={splitScreenRef}
 								style={shownLayout?.vars as CSSProperties | undefined}
 							>
