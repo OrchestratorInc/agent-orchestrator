@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { questionEnding } from "./orchestratorQuestion";
 import { approvalLayout, requestCardMaxHeight, requestDockModel } from "./requestDockModel";
 import type { ConversationActivity, ConversationSnapshot, InputProperty } from "./types";
 
@@ -40,6 +41,15 @@ describe("requestDockModel", () => {
 		})]), idle);
 		expect(card("ao-ask-1")).toMatchObject({ canAnswerInline: true, reason: expect.stringMatching(/^To run the seed\n\nKept out of chat/) });
 		expect(card("provider-1")?.reason).toBeUndefined();
+		const saved = (requestId: string) => questionEnding(activity({
+			activityKind: "user_input",
+			requestId,
+			status: "resolved",
+			inputResponse: { action: "accept" },
+			detail: { schema: { secretRequest: { reason: "To run the seed" }, properties: { secret_0: { type: "string" } } } },
+		}));
+		expect(saved("ao-ask-1")).toBe("Saved securely and kept private");
+		expect(saved("provider-1")).toBe("Answer unavailable");
 	});
 
 	describe("approvals", () => {

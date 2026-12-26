@@ -1,4 +1,4 @@
-import { humanizeInputName, inputOptions, type InputPropertyEntry } from "./elicitationModel";
+import { humanizeInputName, inputOptions, secretRequestNote, type InputPropertyEntry } from "./elicitationModel";
 import { type ConversationActivity, type ConversationItem, type ConversationSnapshot, type InputProperty } from "./types";
 
 /** What an orchestrator's chat asks as a card, and how it reads once answered (the desktop's BotQuestionCard). */
@@ -181,7 +181,7 @@ export function questionEnding(activity: ConversationActivity, unanswered = "Thi
 	if (activity.status === "cancelled" || action === "cancel") return "Cancelled";
 	if (action === "decline") return "Skipped";
 	if (action !== "accept") return unanswered;
-	if (activity.detail?.schema?.secretRequest) return "Saved securely and kept private";
+	if (secretRequestNote(activity)) return "Saved securely and kept private";
 	if (!Object.keys(activity.detail?.schema?.properties ?? {}).length) return "Answered";
 	return activity.inputResponse?.content ? "No answer provided" : "Answer unavailable";
 }

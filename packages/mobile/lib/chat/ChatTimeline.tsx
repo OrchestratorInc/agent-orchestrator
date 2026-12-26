@@ -192,6 +192,7 @@ import { stepOutcome } from "./stepOutcome";
 import { duration, fontScaleCap, iconSize, radius, type, space, touchTarget } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
 import { userFacingError } from "../connectionError";
+import { SecretNote } from "./SecretNote";
 import { SentText } from "./SentText";
 import { SentResponseQuotes } from "./SentResponseQuotes";
 import { forkableTurn, latestForkableTurnId } from "./forkTurns";
@@ -2992,7 +2993,7 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 	return <View style={styles.inputRequest}>
 		<View style={styles.inputRequestStatus}><View style={[styles.inputRequestDot, { backgroundColor: t.amber }]} /><Text style={styles.inputRequestStatusText}>{step.status}</Text></View>
 		{promptCopy ? <Text style={styles.requestCopy}>{promptCopy}</Text> : null}
-		{secretNote ? <Text selectable style={styles.requestCopy}>{secretNote}</Text> : null}
+		{secretNote ? <SecretNote text={secretNote} style={styles.requestCopy} /> : null}
 		{activity.detail?.inputMode === "url" ? <View style={styles.urlBox}><Text selectable style={styles.urlText}>{url?.href ?? "The provider supplied an unsafe or invalid URL."}</Text></View> : null}
 		{activity.detail?.inputMode !== "url" && schema?.properties ? <View style={styles.form}>
 			{visibleProperties.map(([name, property]) => <ElicitationInputField key={name} name={name} property={property} required={schema.required?.includes(name) ?? false} value={values[name]} onChange={(value) => { setValidationError(undefined); setValues((old) => ({ ...old, [name]: value })); }} />)}
