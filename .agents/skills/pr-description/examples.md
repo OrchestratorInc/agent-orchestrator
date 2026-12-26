@@ -33,9 +33,9 @@ fail on main. Tests kept: none.
 
 ## A product decision inside a small fix
 
-**All 63 Windows attempts to install OpenCode failed in 14 days**, affecting
-40 people. Winget dropped the package. Removing the two-line Windows
-override lets the existing npm plan take over.
+**In 14 days the app recorded 63 attempts to install OpenCode through
+winget on Windows. All 63 failed**, affecting 40 people. Winget dropped
+the package. Removing the two-line override reuses the existing npm plan.
 
 I'm sure the old plan is broken. I'd wait on the replacement. Are we willing
 to require Windows users to install npm first? I'd also want one real Windows
