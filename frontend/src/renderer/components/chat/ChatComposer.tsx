@@ -3955,6 +3955,8 @@ export const ChatComposer = memo(function ChatComposer({
 	// Image-only drafts already show every image in the attachment strip.
 	function attachFiles(files: File[], ids?: ReadonlyMap<File, string>) {
 		setArtifactReadError(null);
+		// The editor reports its text a frame late: an image pasted right after typing still has prose beside it.
+		editor.current?.flushPendingSnapshot();
 		// Reserve the spot now: staging can take a while, and the user keeps typing.
 		const reservation = proseBesideImages(textRef.current.trim(), composerImages.map((image) => image.path)) &&
 			files.some((file) => file.type.startsWith("image/"))

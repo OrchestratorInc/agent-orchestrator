@@ -13,7 +13,7 @@ import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { useProviderConnections } from "../hooks/useProviderConnections";
 import { cloudProjectsQueryKey, useCloudProjectsQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
-import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope, offeredCloudAgentProviders } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
 import { CODER_PROVIDER, ORCHESTRATOR_OBJECTIVES_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
@@ -508,7 +508,11 @@ function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAge
 	const { t } = useTranslation();
 	// Show the agent a reviewer actually runs with when none is chosen.
 	const shown = value || (role === "reviewer" ? defaultReviewerHarness(draft.workerAgent, true) : "");
-	const agents = CLOUD_AGENT_PROVIDERS.map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentAvatar provider={agent} className="size-icon-md" decorative /> }));
+	const { chatHarnesses } = useCloudOffering();
+	const offered = offeredCloudAgentProviders(chatHarnesses).filter((agent) => role !== "reviewer" || agent !== "grok");
+	const agents = CLOUD_AGENT_PROVIDERS.filter((agent) => offered.includes(agent) || agent === shown).map((agent) => ({
+		value: agent, label: agentLabel(agent), icon: <AgentAvatar provider={agent} className="size-icon-md" decorative />, disabled: !offered.includes(agent),
+	}));
 	const label = role === "orchestrator" ? t("settings.project.defaultOrchestrator") : role === "worker" ? t("settings.project.defaultWorker") : `${t(`settings.models.${role}Role`)} ${t("settings.project.agent").toLocaleLowerCase()}`;
 	return <SettingsOptionMenu aria-label={label}
 		disabled={disabled} value={shown} placeholder={t("settings.cloudProject.sessionSelection")}

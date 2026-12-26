@@ -343,11 +343,12 @@ it.each([
 	["the project has no origin", () => { daemon.repo = ""; daemon.preview = { error: { code: "MOVE_NO_ORIGIN", message: "No origin." } }; }, "No origin."],
 	["a live Cloud session is on the branch", () => { cloud.sessions = [{ id: "cloud-1", projectId: "cloud-proj", branch: "feat/x", isTerminated: false, displayName: "Fix login" }]; }, "The Cloud session Fix login is already on feat/x. Archive it first."],
 	["the agent is not connected in AO Cloud", () => { cloud.connections = []; }, "Claude Code isn't connected in Orchestrator Cloud. Connect it in Settings, then move."],
+	["AO Cloud no longer runs the agent", () => { cloud.connections = [{ provider: "grok", label: "default", validationState: "valid" }]; }, "Orchestrator Cloud does not run Grok.", "grok"],
 	["the session is on the Cloud project's default branch", () => { cloud.projects = [{ id: "cloud-proj", displayName: "app", repositoryUrl: "https://github.com/Acme/App", defaultBranch: "feat/x" }]; }, "feat/x is the Cloud project's default branch. Only a session on its own branch can move."],
 	["the repository's default branch is unknown", () => { daemon.repo = "git@github.com:acme/other.git"; daemon.defaultBranch = "auto"; cloud.connections = [...cloud.connections, savedGitHubToken]; }, "Orchestrator can't tell the repository's default branch, so it can't create the Cloud project. Set the project's default branch in its settings, then move."],
-])("explains, and offers no Move, when %s", async (_, setup, message) => {
+])("explains, and offers no Move, when %s", async (_, setup, message, provider = "claude-code") => {
 	setup();
-	renderDialog();
+	renderDialog({ ...session, provider: provider as WorkspaceSession["provider"] });
 	expect(await screen.findByText(message)).toBeTruthy();
 	await waitFor(() => expect(screen.queryByRole("button", { name: "Move to cloud" })).toBeNull());
 });

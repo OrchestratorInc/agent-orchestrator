@@ -86,7 +86,7 @@ export function cloudAgentAccountName(account: Pick<CloudCpAgentAccount, "agent"
 	if (account.name) return account.name;
 	if (account.email) return account.email;
 	const provider = agentLabel(account.agent);
-	return isCloudSubscriptionAccount(account)
+	return isCloudSubscriptionAccount(account) || account.credentialType === "vm_login"
 		? t("settings.agentAccounts.cloudLoginOf", { provider })
 		: t("cloudCredential.method.apiKey", { provider });
 }

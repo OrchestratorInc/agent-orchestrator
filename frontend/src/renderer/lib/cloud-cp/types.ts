@@ -2714,7 +2714,7 @@ export interface CloudCpTerminalTicketResponse {
 // ---------------------------------------------------------------------------
 
 /** Coding-agent providers the control plane accepts (`validAgentProvider`). */
-export type CloudCpAgentProvider = "claude-code" | "codex" | "cursor" | "opencode" | "agy";
+export type CloudCpAgentProvider = "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok";
 
 /**
  * Credential types by provider (`validAgentCredentialType`):

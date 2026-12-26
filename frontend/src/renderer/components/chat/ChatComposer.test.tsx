@@ -2063,6 +2063,21 @@ describe("sent message recall", () => {
 		expect(onSend.mock.calls[0]?.[1]).toBeUndefined();
 	});
 
+	it("puts an image pasted right after typing inline, before the typed text is published", async () => {
+		const path = ".ao/attachments/attachment-fast-paste.png";
+		const { field } = renderComposer({ onStageAttachments: vi.fn().mockResolvedValue([path]) });
+		await act(async () => {
+			field.focus();
+			(field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor?.dispatchCommand(
+				CONTROLLED_TEXT_INSERTION_COMMAND,
+				"compare",
+			);
+		});
+		fireEvent.paste(field, { clipboardData: clipboardData([png("fast.png")]) });
+		await waitFor(() => expect(field.querySelector('[data-composer-token="image"]')).not.toBeNull());
+		expect(composerWireText(field)).toBe(`compare ${path} `);
+	});
+
 	it("waits for a pasted image to finish staging before recalling, so its chip survives", async () => {
 		const path = ".ao/attachments/attachment-history-staging.png";
 		const staging = deferred<string[]>();
