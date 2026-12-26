@@ -245,7 +245,7 @@ describe("machine requests", () => {
 		const { cookie } = await signIn();
 		seen.length = 0;
 		expect((await call("/host/box/api/v1/sessions?x=1", { headers: own(cookie) })).status).toBe(200);
-		const machine = seen.filter(({ url }) => url.startsWith(BOX));
+		const machine = seen.filter(({ url }) => new URL(url).origin === BOX);
 		expect(machine.map(({ url }) => url)).toEqual([`${BOX}/api/v1/identity`, `${BOX}/api/v1/sessions?x=1`]);
 		expect(machine[0]!.headers.has("authorization")).toBe(false);
 		expect(machine[1]!.headers.get("authorization")).toBe(`Bearer ${HOST_TOKEN}`);
@@ -267,7 +267,7 @@ describe("machine requests", () => {
 		const { cookie } = await signIn();
 		const answer = await call("/host/box/api/v1/sessions", { headers: own(cookie) });
 		expect([answer.status, await answer.json()]).toMatchObject([502, { code: "HOST_PRIVATE" }]);
-		expect(seen.every((request) => request.url.startsWith(CLOUD) || request.url.startsWith("https://workos."))).toBe(true);
+		expect(seen.every(({ url }) => new URL(url).origin === CLOUD || new URL(url).hostname.startsWith("workos."))).toBe(true);
 	});
 
 	it("reach only the daemon's API on machines of this account", async () => {
