@@ -3646,6 +3646,7 @@ func (c *Controller) ResolveInput(
 	if !ok {
 		return errors.Errorf("%w: structured input", ports.ErrChatUnsupported)
 	}
+	response.AllowSteer = true
 	err := responder.ResolveInput(ctx, requestID, response)
 	var asMessage *ports.ChatInputAnswerMessage
 	if errors.As(err, &asMessage) {

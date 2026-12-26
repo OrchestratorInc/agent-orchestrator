@@ -544,7 +544,7 @@ func (c *Controller) Steer(ctx context.Context, msg ports.ChatUserMessage) (Stee
 		}
 		return SteerResult{ProviderTurnID: result.Turn.ProviderTurnID}, err
 	}
-	return c.steerLocked(ctx, msg)
+	return c.steerLocked(ctx, msg, "")
 }
 
 // replayPromotedSteer answers a repeated steer whose message was first queued: the turn that took it, or its own.
@@ -577,7 +577,26 @@ func (c *Controller) steerUserFirstLocked(ctx context.Context, msg ports.ChatUse
 	}, err
 }
 
-func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage) (SteerResult, error) {
+func (c *Controller) steerInputAnswer(ctx context.Context, requestID string, response ports.ChatInputResponse, answer *ports.ChatInputAnswerMessage) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	_, err := c.steerLocked(ctx, answer.UserMessage(requestID), answer.SteerTurnID)
+	outcome := err
+	switch {
+	case err == nil:
+		err = c.recordInputResponse(context.WithoutCancel(ctx), requestID, response)
+		outcome = err
+	case errors.Is(err, ErrNoActiveTurn), errors.Is(err, ErrTurnNotSteerable), errors.Is(err, ErrSteerUnsupported),
+		errors.Is(err, ErrSteerContentUnsupported), errors.Is(err, ErrProviderRefused), errors.Is(err, ErrControllerHandoff):
+		outcome = ports.ErrChatReplyUndelivered
+	}
+	if answer.FinishSend != nil {
+		answer.FinishSend(outcome)
+	}
+	return err
+}
+
+func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage, expectedTurnID string) (SteerResult, error) {
 
 	requestJSON, err := encodeSteerDeliveryRequest(msg)
 	if err != nil {
@@ -619,7 +638,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	}
 
 	turn, ok := c.awaitAcknowledgedTurn(ctx)
-	if !ok {
+	if !ok || (expectedTurnID != "" && turn != expectedTurnID) {
 		// Nothing is in flight. Reusing the interrupt sentinel keeps one code for
 		// "there is no turn" across every command that needs one; the endpoint says
 		// what to do about it.
@@ -648,7 +667,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		held = held || c.userWaits(ctx)
 	}
 	var batch []domain.QueuedTurn
-	if err == nil && !held {
+	if err == nil && !held && expectedTurnID == "" {
 		batch, err = c.claimSteerBatch(ctx)
 	}
 	if errors.Is(err, domain.ErrNoQueuedTurn) {
@@ -810,7 +829,7 @@ func (c *Controller) SteerOrSend(
 	}
 
 	if _, active := c.awaitAcknowledgedTurn(ctx); active {
-		steered, err := c.steerLocked(ctx, msg)
+		steered, err := c.steerLocked(ctx, msg, "")
 		if err == nil {
 			return SteerOrSendResult{Steered: true, Steer: steered}, nil
 		}

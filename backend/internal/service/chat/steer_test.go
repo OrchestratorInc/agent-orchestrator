@@ -67,6 +67,45 @@ func (s *steerRecorder) Interrupt(ctx context.Context, id string) error {
 	return s.fakeConversation.Interrupt(ctx, id)
 }
 
+type steeredQuestionProvider struct {
+	*steerRecorder
+}
+
+func (s *steeredQuestionProvider) ResolveInput(_ context.Context, _ string, response ports.ChatInputResponse) error {
+	if !response.AllowSteer {
+		return errors.New("controller did not offer steering")
+	}
+	return &ports.ChatInputAnswerMessage{Text: "Green", SteerTurnID: "provider-turn-1"}
+}
+
+func TestAsyncQuestionSteerLeavesQueuedWorkQueued(t *testing.T) {
+	provider := &steeredQuestionProvider{newSteerRecorder()}
+	h := newHarnessWithConversationAndStore(t, provider, func(st *store.Store) chatsvc.Store { return st })
+	ctx := t.Context()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "Ask me for a color", ClientMessageID: "initial", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "Do this later", ClientMessageID: "later", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.ResolveInput(ctx, testSession, "question", ports.ChatInputResponse{Action: ports.ChatInputActionAccept}); err != nil {
+		t.Fatal(err)
+	}
+	calls := provider.steers()
+	if len(calls) != 1 || calls[0].turnID != turn.ProviderTurnID || calls[0].msg.Text != "Green" {
+		t.Fatalf("steers = %+v, want only Green delivered to %s", calls, turn.ProviderTurnID)
+	}
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		return slices.ContainsFunc(snapshot.Turns, func(turn domain.ConversationTurn) bool { return turn.State == domain.TurnStateQueued })
+	})
+}
+
 type cancelAfterSteerRecorder struct {
 	*steerRecorder
 	cancel context.CancelFunc

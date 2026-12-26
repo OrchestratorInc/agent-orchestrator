@@ -626,6 +626,47 @@ func TestUserInputOtherPreservesOptionAndNote(t *testing.T) {
 	}
 }
 
+func TestAsyncQuestionSteersOnlyItsOwnTurn(t *testing.T) {
+	for _, active := range []string{"asking-turn", "successor"} {
+		t.Run(active, func(t *testing.T) {
+			c := &conversation{activeTurn: active, providerScopeID: "scope", threadID: "thread"}
+			_, ok := c.parkAsyncQuestion(notification{
+				Method: codexproto.MethodItemCompleted,
+				Params: json.RawMessage(`{"threadId":"thread","turnId":"asking-turn","item":{"type":"agentMessage","id":"q","questions":[{"title":"Choose","options":["Green"]}]}}`),
+			}, "thread")
+			if !ok {
+				t.Fatal("question was not parked")
+			}
+			response := ports.ChatInputResponse{AllowSteer: true, Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Green"}}
+			_, err := c.resolveAsyncQuestion("q", response)
+			var answer *ports.ChatInputAnswerMessage
+			if !errors.As(err, &answer) {
+				t.Fatalf("resolve = %v", err)
+			}
+			if active == "successor" {
+				if answer.SteerTurnID != "" {
+					t.Fatalf("successor was selected: %q", answer.SteerTurnID)
+				}
+				return
+			}
+			if answer.SteerTurnID != c.scopedID(active) {
+				t.Fatalf("target = %q", answer.SteerTurnID)
+			}
+			answer.FinishSend(ports.ErrChatReplyUnconfirmed)
+			_, err = c.resolveAsyncQuestion("q", response)
+			var retry *ports.ChatInputAnswerMessage
+			if !errors.As(err, &retry) || retry.Attempt != answer.Attempt || retry.SteerTurnID != answer.SteerTurnID {
+				t.Fatalf("uncertain retry changed its delivery identity: %v", err)
+			}
+			retry.FinishSend(ports.ErrChatReplyUndelivered)
+			_, err = c.resolveAsyncQuestion("q", response)
+			if !errors.As(err, &retry) || retry.Attempt != answer.Attempt+1 {
+				t.Fatalf("definitive refusal did not allow a fresh attempt: %v", err)
+			}
+		})
+	}
+}
+
 func TestAsyncQuestionRetriesUntilAnswerQueued(t *testing.T) {
 	c := &conversation{events: make(chan ports.ChatEvent, 2)}
 	event, ok := c.parkAsyncQuestion(notification{

@@ -2330,6 +2330,9 @@ func (s *Service) ResolveInput(
 	if !errors.As(err, &asMessage) {
 		return err
 	}
+	if asMessage.SteerTurnID != "" {
+		return controller.steerInputAnswer(ctx, requestID, response, asMessage)
+	}
 	turn, err := s.Send(ctx, id, asMessage.UserMessage(requestID))
 	return controller.finishInputSend(ctx, requestID, response, asMessage, turn, err)
 }
@@ -2344,6 +2347,9 @@ func (s *Service) ResolveInputForOwner(ctx context.Context, owner domain.Convers
 	var asMessage *ports.ChatInputAnswerMessage
 	if !errors.As(err, &asMessage) {
 		return err
+	}
+	if asMessage.SteerTurnID != "" {
+		return controller.steerInputAnswer(ctx, requestID, response, asMessage)
 	}
 	turn, err := s.SendForOwner(ctx, owner, asMessage.UserMessage(requestID))
 	return controller.finishInputSend(ctx, requestID, response, asMessage, turn, err)

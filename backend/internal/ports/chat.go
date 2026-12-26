@@ -1209,8 +1209,9 @@ func (m ChatInputMode) Valid() bool {
 // ChatInputResponse answers a structured user-input request. Content is only
 // meaningful for accept and must match the provider-supplied restricted schema.
 type ChatInputResponse struct {
-	Action  ChatInputAction
-	Content map[string]any
+	AllowSteer bool
+	Action     ChatInputAction
+	Content    map[string]any
 }
 
 // ChatInputRequest is a provider-neutral structured question. Schema is a flat,
@@ -1233,9 +1234,10 @@ type ChatInputResponder interface {
 // ChatInputAnswerMessage is what ResolveInput returns for a question the agent
 // asked without waiting. The caller reports whether the message was sent or queued.
 type ChatInputAnswerMessage struct {
-	Text       string
-	Attempt    int
-	FinishSend func(error)
+	SteerTurnID string
+	Text        string
+	Attempt     int
+	FinishSend  func(error)
 }
 
 func (m *ChatInputAnswerMessage) Error() string {

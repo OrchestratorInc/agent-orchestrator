@@ -318,9 +318,11 @@ func (p *parkedInput) reply(response ports.ChatInputResponse) (userInputReply, e
 }
 
 type asyncQuestion struct {
-	parked  *parkedInput
-	sending bool
-	attempt int
+	parked      *parkedInput
+	sending     bool
+	attempt     int
+	steerTurn   string
+	steerDetail []byte
 }
 
 // parkAsyncQuestion turns a question Codex asked without waiting (an agent
@@ -411,7 +413,17 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 		c.mu.Unlock()
 		return true, errors.Errorf("%w: %w", ports.ErrChatDecisionNotOffered, err)
 	}
-	if response.Action != ports.ChatInputActionAccept {
+	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
+	if question.steerTurn != "" && !bytes.Equal(question.steerDetail, detail) {
+		c.mu.Unlock()
+		return true, errors.Errorf("%w: the previous answer's delivery is unconfirmed", ports.ErrChatDecisionNotOffered)
+	}
+	if response.AllowSteer && question.steerTurn == "" && c.activeTurn != "" && c.activeTurn == question.parked.params.TurnID {
+		question.steerTurn = c.scopedID(c.activeTurn)
+		question.steerDetail = detail
+	}
+	steerTurn, attempt := question.steerTurn, question.attempt
+	if response.Action != ports.ChatInputActionAccept && steerTurn == "" {
 		delete(c.asyncQuestions, requestID)
 		c.mu.Unlock()
 		detail, _ := json.Marshal(map[string]any{"action": response.Action})
@@ -419,11 +431,13 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 		return true, nil
 	}
 	question.sending = true
-	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
 	c.mu.Unlock()
+	text := "I skipped the question."
+	if response.Action == ports.ChatInputActionAccept {
+		text = asyncAnswerText(question.parked.params.Questions, reply)
+	}
 	return true, &ports.ChatInputAnswerMessage{
-		Text:    asyncAnswerText(question.parked.params.Questions, reply),
-		Attempt: question.attempt,
+		Text: text, Attempt: attempt, SteerTurnID: steerTurn,
 		FinishSend: func(err error) {
 			c.mu.Lock()
 			if c.asyncQuestions[requestID] != question {
@@ -436,6 +450,7 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 				var unwritten *unwrittenFrameError
 				if errors.Is(err, ports.ErrChatReplyUndelivered) || errors.As(err, &rejection) || errors.As(err, &unwritten) {
 					question.attempt++
+					question.steerTurn, question.steerDetail = "", nil
 				}
 				c.mu.Unlock()
 				return
