@@ -29,20 +29,25 @@ export function SessionMarkerIcon({ marker, popped, onPopEnd, ...rest }: {
 
 let workingRowObserver: IntersectionObserver | undefined;
 
-function observeWorkingRow(spinner: HTMLSpanElement | null) {
-	if (!spinner || typeof IntersectionObserver === "undefined") return;
-	const row = spinner.closest("[data-session-row]");
+export function observeWorkingRow(node: HTMLSpanElement | null) {
+	if (!node || typeof IntersectionObserver === "undefined") return;
+	const row = node.closest("[data-session-row]");
 	if (!row) return;
 	const margin = { rootMargin: "180px 0px", scrollMargin: "180px 0px" };
 	workingRowObserver ??= new IntersectionObserver((entries) => {
 		for (const { target, isIntersecting } of entries) {
-			if (target.querySelector("[data-session-spinner]")) target.toggleAttribute("data-working-offscreen", !isIntersecting);
+			if (target.querySelector("[data-session-spinner], .sidebar-title-shimmer")) {
+				target.toggleAttribute("data-working-offscreen", !isIntersecting);
+			}
 		}
 	}, margin);
 	workingRowObserver.observe(row);
 	return () => {
-		workingRowObserver?.unobserve(row);
-		row.removeAttribute("data-working-offscreen");
+		const hasOther = Array.from(row.querySelectorAll("[data-session-spinner], .sidebar-title-shimmer")).some((el) => el !== node);
+		if (!hasOther) {
+			workingRowObserver?.unobserve(row);
+			row.removeAttribute("data-working-offscreen");
+		}
 	};
 }
 

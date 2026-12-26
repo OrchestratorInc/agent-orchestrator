@@ -14,6 +14,7 @@ export function PopoverContent({
 	return (
 		<PopoverPrimitive.Portal container={portalContainer}>
 			<PopoverPrimitive.Content
+				data-slot="popover-content"
 				className={cn(
 					"z-overlay rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) outline-none",
 					"origin-(--radix-popover-content-transform-origin)",
@@ -31,6 +32,7 @@ export function PopoverContent({
 export function PopoverArrow({ className, ...props }: React.ComponentProps<typeof PopoverPrimitive.Arrow>) {
 	return (
 		<PopoverPrimitive.Arrow
+			data-slot="popover-arrow"
 			className={cn("size-2.5 translate-y-[calc(-50%_-_1px)] rotate-45 rounded-(--radius-swatch) border-r border-b border-(--color-border-overlay) bg-overlay fill-transparent", className)}
 			{...props}
 		/>

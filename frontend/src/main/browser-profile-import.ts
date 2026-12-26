@@ -1096,7 +1096,18 @@ async function snapshotSQLite(
 			}
 		}
 	}
-	const source = new Database(canonical, { readonly: true, fileMustExist: true, timeout: 1_000 });
+	let source: Database;
+	try {
+		source = new Database(canonical, { readonly: true, fileMustExist: true, timeout: 1_000 });
+	} catch (error) {
+		try {
+			await copySQLiteSnapshot(canonical, sidecars, staging, destination);
+			return destination;
+		} catch {
+			if (browserName) throw temporarySnapshotError(browserName);
+			throw error;
+		}
+	}
 	const temporarySnapshots: string[] = [];
 	let backupError: unknown;
 	try {

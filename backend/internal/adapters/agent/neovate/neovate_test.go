@@ -372,7 +372,7 @@ func TestRestoreSurvivesARemovedWorktree(t *testing.T) {
 
 func TestNeovateRunsSupervised(t *testing.T) {
 	if got := New().ExitDetectionMode(); got != ports.AgentExitDetectionSupervisor {
-		t.Fatalf("exit detection = %q; without it a tmux pane keeps a shell after Neovate exits", got)
+		t.Fatalf("exit detection = %q; without it a shell keeps the terminal after Neovate exits", got)
 	}
 }
 

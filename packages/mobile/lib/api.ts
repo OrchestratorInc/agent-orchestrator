@@ -194,6 +194,8 @@ export type OrchestratorLink = {
 	/** A reply the person hasn't read yet. */
 	unread?: boolean;
 	replyAt?: string | null;
+	/** The reply position a client last reported as read. */
+	readAt?: string | null;
 	/** When the chat last moved: its latest message either way, else its last event. */
 	activityAt?: string | null;
 };
@@ -209,6 +211,8 @@ export type ProjectInfo = {
 	identity?: OrchestratorIdentity;
 	/** The folder is Orchestrator's own (a V2-made orchestrator's), holding no repo. */
 	rootManaged?: boolean;
+	/** The caller's own Cloud orchestrator, still run as V1: opening it in Orchestrator V2 switches it. */
+	opensInV2?: boolean;
 	/** The project's folder on its machine; absent for one Orchestrator owns. */
 	path?: string;
 };
@@ -485,6 +489,7 @@ function mapOrchestrator(s: WireSession, projectName: string, identity?: Orchest
 		...(s.latestMessage?.trim() ? { latestMessage: s.latestMessage.trim() } : {}),
 		...(typeof s.unread === "boolean" ? { unread: s.unread } : {}),
 		replyAt: s.replyAt || null,
+		readAt: s.readAt || null,
 		// Messages first: a restart or a status change moves its event times, not its conversation.
 		activityAt: latestOf(s.replyAt, s.lastInteractionAt, s.lastUserMessageAt) ?? latestOf(s.lastEventAt, s.updatedAt),
 	};
@@ -508,9 +513,9 @@ const DISCONNECT_REQUEST_TIMEOUT_MS = 2000;
 // The daemon gives attachment uploads 10 minutes; allow time for its response.
 export const ATTACHMENT_REQUEST_TIMEOUT_MS = 11 * 60_000;
 // Opening a device can boot it after shutting idle ones down to make room:
-// outlast the daemon's 4 min cap on a boot, so a slow cold boot is not read
-// as a failure.
-export const DEVICE_OPEN_TIMEOUT_MS = 5 * 60_000;
+// outlast the daemon's caps, up to 4 min to make a new one and 4 min to boot
+// it, so a slow one is not read as a failure.
+export const DEVICE_OPEN_TIMEOUT_MS = 10 * 60_000;
 export const SESSION_SWITCH_TIMEOUT_MS = 45_000;
 // A spawn, an orchestrator start, a restore and a resume run the project's
 // Setup inside the request, and the daemon bounds them by Setup's own step
@@ -991,8 +996,9 @@ export type DeviceStatus = {
 	enabled: boolean;
 	state: "off" | "installing" | "ready" | "error";
 	error?: string;
-	platforms: { platform: "ios" | "android"; available: boolean; reason?: string; phones?: boolean }[];
-	devices: DeviceSummary[];
+	platforms: { platform: "ios" | "android"; available: boolean; reason?: string; phones?: boolean; canCreate?: boolean }[];
+	/** `madeFor` is the session a device was made for. */
+	devices: (DeviceSummary & { madeFor?: string })[];
 	leases: { sessionId: string; device: { id: string } }[];
 };
 
@@ -1027,8 +1033,8 @@ export async function getSessionDevices(cfg: ServerConfig, id: string, init?: Pi
 	return { lease, leases };
 }
 
-/** Leases (and boots, when it is off) a device for the session. */
-export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
+/** Leases (and boots, when it is off) a device for the session: a listed one, or one made for it (see `creatableDevices`). */
+export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" } | { own: true; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS, { priority: "long" });
 	const data = await res.json();
 	return (data?.lease ?? null) as SessionDeviceLease | null;
@@ -1585,7 +1591,15 @@ export async function refreshAgentModels(cfg: ServerConfig, agent: string, proje
 // its dispatcher can deliver OS push notifications. Keyed daemon-side by install ID.
 export async function registerPushDevice(
 	cfg: ServerConfig,
-	device: { token: string; platform?: string; deviceName?: string; hostName?: string; onlyHost?: boolean },
+	device: {
+		token: string;
+		platform?: string;
+		deviceName?: string;
+		hostName?: string;
+		onlyHost?: boolean;
+		/** What this phone wants pushed from the machine; an older daemon ignores it. */
+		notifications?: { enabled: boolean; mutedKinds: string[] };
+	},
 ): Promise<void> {
 	const installId = await getInstallId();
 	await req(cfg, `${API}/push/devices`, {
@@ -2269,7 +2283,7 @@ export async function launchOrchestrator(
 		projectId: o.projectId ?? projectId,
 		projectName: o.projectName ?? projectId,
 		// Legacy mobile presentation field: here this means "the orchestrator is
-		// active", not that a Chat session owns a tmux runtime handle.
+		// active", not that a Chat session owns a terminal.
 		hasRuntime: true,
 		isTerminal: false,
 		// The daemon's reply names no mode; the next board refresh carries the one it chose.
@@ -2323,9 +2337,21 @@ export async function setOrchestratorAgent(cfg: ServerConfig, projectId: string,
 	});
 }
 
-/** Changes any of an orchestrator's name, look and objective. */
-export async function setOrchestratorIdentity(cfg: ServerConfig, projectId: string, body: { name?: string; color?: string; objective?: string; setUp?: boolean }): Promise<void> {
-	await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/identity`, { method: "PATCH", body: JSON.stringify(body) });
+/** Changes any of an orchestrator's name, look, objective, its template and rules. */
+/** Saves the identity; resolves to the identity the machine stored, or undefined when its answer names none. */
+export async function setOrchestratorIdentity(cfg: ServerConfig, projectId: string, body: { name?: string; color?: string; objective?: string; objectiveTemplate?: string; objectiveRules?: string; setUp?: boolean }): Promise<OrchestratorIdentity | undefined> {
+	const path = `${API}/projects/${encodeURIComponent(projectId)}/identity`;
+	let res: Response;
+	try {
+		res = await req(cfg, path, { method: "PATCH", body: JSON.stringify(body) });
+	} catch (cause) {
+		// A daemon from before objectiveTemplate refuses the field; the objective still saves without it.
+		if (body.objectiveTemplate === undefined || !(cause instanceof ApiError) || cause.code !== "INVALID_JSON") throw cause;
+		const { objectiveTemplate: _template, ...rest } = body;
+		res = await req(cfg, path, { method: "PATCH", body: JSON.stringify(rest) });
+	}
+	const answer = await res.json().catch(() => undefined) as { project?: { identity?: unknown } } | undefined;
+	return parseOrchestratorIdentity(answer?.project?.identity);
 }
 
 const MAX_REPO_NAME_ATTEMPTS = 50;

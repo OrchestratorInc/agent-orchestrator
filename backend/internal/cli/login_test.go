@@ -549,6 +549,12 @@ func remoteDaemon(t *testing.T, token string, calls *[]hostCall) *httptest.Serve
 		case r.Method+" "+r.URL.Path == "GET /api/v1/projects":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"projects":[{"id":"remote-demo","name":"Remote","sessionPrefix":"rd"}]}`)
+		case r.Method+" "+r.URL.Path == "GET /api/v1/projects/remote-demo":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"project":{"id":"remote-demo","name":"Remote","sessionPrefix":"rd"}}`)
+		case r.Method+" "+r.URL.Path == "POST /api/v1/sessions":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"session":{"id":"rd-2","displayName":"w","status":"working","provisionState":"ready"}}`)
 		case r.Method+" "+r.URL.Path == "POST /api/v1/sessions/rd-1/send":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{}`)
@@ -680,6 +686,7 @@ func TestHostFlagIsRefusedWithAnAgentToken(t *testing.T) {
 	for _, args := range [][]string{
 		{"project", "ls", "--host", "box"},
 		{"task", "start", "fix calc", "--project", "remote-demo", "--host", "box", "--dry-run"},
+		{"spawn", "--name", "w", "--project", "remote-demo", "--host", "box", "--skip-agent-check"},
 	} {
 		_, err := f.exec(t, args...)
 		if ExitCode(err) != exitRefused || !strings.Contains(err.Error(), agentTokenEnv) {
@@ -688,6 +695,34 @@ func TestHostFlagIsRefusedWithAnAgentToken(t *testing.T) {
 	}
 	if len(calls) != 0 {
 		t.Fatalf("%d calls reached the account's machine with an agent token set: %+v", len(calls), calls)
+	}
+}
+
+func TestHostFlagSpawnsOnTheAccountsMachine(t *testing.T) {
+	var calls []hostCall
+	remote := remoteDaemon(t, "tok-b", &calls)
+	f := &linkFixture{listed: `[{"hostId":"h_b","label":"box","url":"` + remote.URL + `","token":"tok-b"}]`}
+	f.start(t)
+	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok-b"})
+	clearCallerEnv(t)
+	if _, err := f.exec(t, "spawn", "--name", "w", "--project", "remote-demo", "--claim-pr", "1", "--review", "--host", "box"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--host doesn't take --review") {
+		t.Fatalf("review: err = %v, want the usage error", err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("a refused review spawn reached the machine: %+v", calls)
+	}
+	if _, err := f.exec(t, "spawn", "--name", "w", "--prompt", "fix it", "--host", "box", "--skip-agent-check"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--host needs --project") {
+		t.Fatalf("no project: err = %v, want the usage error", err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("a spawn without a project reached the machine: %+v", calls)
+	}
+	out, err := f.exec(t, "spawn", "--name", "w", "--project", "remote-demo", "--prompt", "fix it", "--host", "box", "--skip-agent-check")
+	if err != nil || !strings.Contains(out, "spawned session rd-2") {
+		t.Fatalf("out = %q, err = %v", out, err)
+	}
+	if len(calls) != 2 || !strings.Contains(calls[1].body, `"projectId":"remote-demo"`) || !strings.Contains(calls[1].body, `"prompt":"fix it"`) {
+		t.Fatalf("calls = %+v, want the project read and the spawn on the machine", calls)
 	}
 }
 

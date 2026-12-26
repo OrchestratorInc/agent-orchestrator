@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -160,6 +161,16 @@ const defaultSteerExternalReadyWait = time.Second
 // agent to take the guidance. Antigravity hands off at once.
 const defaultSteerPromptWait = 5 * time.Second
 
+func sessionSteeringParams(interrupt bool) func(string, []acpsdk.ContentBlock) (any, error) {
+	return func(sessionID string, prompt []acpsdk.ContentBlock) (any, error) {
+		meta := map[string]any{"steering": map[string]any{"idleBehavior": "promptRequired"}}
+		if interrupt {
+			meta["orchestrator.inc/interrupt"] = true
+		}
+		return map[string]any{"sessionId": sessionID, "prompt": prompt, "_meta": meta}, nil
+	}
+}
+
 // sessionSteeringRequest is ACP's _session/steering extension, as implemented
 // by claude-agent-acp, codex-acp, and OMP. promptRequired is load-bearing: if
 // the turn ends before the request arrives, the agent hands the text back to
@@ -169,15 +180,7 @@ var sessionSteeringRequest = SteerRequest{
 		return extensionSupported(init.Meta, "steering")
 	},
 	Method: steeringMethod,
-	Params: func(sessionID string, prompt []acpsdk.ContentBlock) (any, error) {
-		return map[string]any{
-			"sessionId": sessionID,
-			"prompt":    prompt,
-			"_meta": map[string]any{
-				"steering": map[string]any{"idleBehavior": "promptRequired"},
-			},
-		}, nil
-	},
+	Params: sessionSteeringParams(false),
 	Outcome: func(raw json.RawMessage) (SteerOutcome, error) {
 		var response steeringResponse
 		if err := json.Unmarshal(raw, &response); err != nil {
@@ -317,6 +320,12 @@ func (c *conversation) Steer(
 	if request == nil {
 		request = &sessionSteeringRequest
 	}
+	if request == &sessionSteeringRequest && c.harness == domain.HarnessClaudeCode &&
+		domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser) {
+		immediate := *request
+		immediate.Params = sessionSteeringParams(true)
+		request = &immediate
+	}
 	return c.steerByRequest(ctx, request, providerTurnID, sessionID, prompt)
 }
 
@@ -435,7 +444,7 @@ func (c *conversation) steerByDrain(
 
 	settled := func(collected bool) (ports.ChatTurnRef, error) {
 		if collected {
-			return ports.ChatTurnRef{ProviderTurnID: providerTurnID}, nil
+			return ports.ChatTurnRef{ProviderTurnID: providerTurnID, Taken: true}, nil
 		}
 		// withdrawn is written before done is sent, so reading it here is safe.
 		if pending.withdrawn {
@@ -618,8 +627,8 @@ func (c *conversation) steerByPrompt(
 		if err != nil {
 			return ports.ChatTurnRef{}, steerPromptError(err)
 		}
-		// steerTookLocked has already started the reply's next segment.
-		return ports.ChatTurnRef{ProviderTurnID: providerTurnID}, nil
+		// steerTookLocked has already started the reply's next segment. An acknowledged steer waits for the next step.
+		return ports.ChatTurnRef{ProviderTurnID: providerTurnID, Taken: binding.Ack == nil}, nil
 	}
 	var gaveUp error
 	select {

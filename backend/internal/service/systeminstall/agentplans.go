@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -86,8 +87,6 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		}
 	case TargetOpencode:
 		switch s.goos {
-		case "windows":
-			plans = []Plan{s.planWinget(target, "SST.opencode")}
 		case "darwin":
 			plans = []Plan{s.planBrew(target, "anomalyco/tap/opencode"), s.planNPM(target, "opencode-ai@latest"), s.planShellInstaller(target, "https://opencode.ai/install", "bash")}
 		case "linux":
@@ -269,10 +268,11 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 			agentDocumentationURLs[target],
 		)}
 	case TargetUnreal:
-		plans = []Plan{{
-			Target: target, Unsupported: true, Method: "manual",
-			Reason: "Unreal Agent is built into Orchestrator; update Orchestrator to update the harness.",
-		}}
+		reason := "Unreal Agent is built into Orchestrator; update Orchestrator to update the harness."
+		if !domain.HarnessUnreal.BuiltInOn(s.goos) {
+			reason = "Unreal Agent is available only in Orchestrator for macOS and Linux."
+		}
+		plans = []Plan{{Target: target, Unsupported: true, Method: "manual", Reason: reason}}
 	case TargetNeovate:
 		plan := s.planNPM(target, "@neovate/code@0.28.5")
 		plan.Package = "@neovate/code"

@@ -109,17 +109,19 @@ type recordingLauncher struct {
 
 	// The asynchronous spawn path records the opening prompt instead of sending
 	// it, then drains once the controller is live.
-	queued   []string
-	queueErr error
-	drainErr error
-	drained  []domain.SessionID
+	queued        []string
+	queuedSenders []ports.PromptSender
+	queueErr      error
+	drainErr      error
+	drained       []domain.SessionID
 }
 
-func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
+func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	if l.queueErr != nil {
 		return "", l.queueErr
 	}
 	l.queued = append(l.queued, text)
+	l.queuedSenders = append(l.queuedSenders, sender)
 	return "turn-1", nil
 }
 
@@ -229,7 +231,7 @@ func (l *recordingLauncher) StartChat(ctx context.Context, cfg ChatStart) (ChatS
 	return started, nil
 }
 
-func (l *recordingLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
+func (l *recordingLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ ports.PromptSender) (string, error) {
 	l.turns = append(l.turns, text)
 	return "turn-1", l.turnErr
 }
@@ -2274,7 +2276,7 @@ type deadlineConsumingChatLauncher struct {
 	cancel context.CancelFunc
 }
 
-func (l *deadlineConsumingChatLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
+func (l *deadlineConsumingChatLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ ports.PromptSender) (string, error) {
 	l.turns = append(l.turns, text)
 	l.cancel()
 	return "", context.DeadlineExceeded
@@ -2320,7 +2322,7 @@ func TestChatSpawn_RollbackGivesEachCleanupStepAFreshDeadline(t *testing.T) {
 	}
 }
 
-func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ domain.SessionID) (string, error) {
+func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ ports.PromptSender) (string, error) {
 	return "", nil
 }
 

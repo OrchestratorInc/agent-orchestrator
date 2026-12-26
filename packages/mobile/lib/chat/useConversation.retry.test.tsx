@@ -135,9 +135,10 @@ it("saves that an image message's files are on the machine, and says a dropped c
 });
 
 /** Each POST /messages answered in turn: a thrown error, or accepted. */
-async function sendWithAnswers(answers: (Error | "ok")[]) {
+async function sendWithAnswers(answers: (Error | "ok")[], botMentions?: { projectId: string; name: string }[]) {
 	await act(async () => { renderer = create(<Harness />); });
 	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (path.endsWith("/steer-or-send") && recovery !== "sent") throw new ApiError(recovery === "CHAT_MESSAGE_NOT_RECEIVED" ? 404 : 409, "recovery", recovery);
 		if (init?.method === "POST" && path.endsWith("/messages")) {
 			const answer = answers.shift() ?? "ok";
 			if (answer !== "ok") throw answer;
@@ -147,7 +148,7 @@ async function sendWithAnswers(answers: (Error | "ok")[]) {
 	});
 	vi.useFakeTimers();
 	const outcome: { id?: string; failed?: unknown } = {};
-	await act(async () => { void conversation.send("Are you there?").then((id) => { outcome.id = id; }, (cause) => { outcome.failed = cause; }); });
+	await act(async () => { void conversation.send("Are you there?", undefined, undefined, undefined, undefined, undefined, undefined, botMentions).then((id) => { outcome.id = id; }, (cause) => { outcome.failed = cause; }); });
 	await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
 	return outcome;
 }
@@ -166,6 +167,28 @@ it("does not send again when the machine answered with an error", async () => {
 	expect(outcome.failed).toMatchObject({ deliveryUncertain: true });
 	expect(posts("/messages")).toHaveLength(1);
 	expect(conversation.pendingSends).toMatchObject([{ state: "failed" }]);
+});
+
+it("gives a message back whole when the orchestrator it mentions cannot take it", async () => {
+	const outcome = await sendWithAnswers([new ApiError(409, "Bo is paused. Unpause it, or remove the mention and send again.", "BOT_PAUSED")], [{ projectId: "p-bo", name: "Bo" }]);
+	expect(JSON.parse(String(posts("/messages")[0]![2].body)).botMentions).toEqual([{ projectId: "p-bo", name: "Bo" }]);
+	expect(outcome.failed).toMatchObject({ message: "Bo is paused. Unpause it, or remove the mention and send again." });
+	expect(outcome.failed).not.toHaveProperty("deliveryUncertain");
+	expect(conversation.pendingSends).toEqual([]);
+	expect(stored.has(key)).toBe(false);
+});
+
+it.each([
+	["sent", { sent: true, pending: 0 }],
+	["CHAT_MESSAGE_NOT_RECEIVED", { sent: false, uncertain: false, pending: 0 }],
+	["CHAT_STEER_UNCERTAIN", { sent: false, uncertain: true, pending: 1 }],
+] as const)("asks what became of a mention whose first try went unanswered before the refusal: %s", async (answer, expected) => {
+	recovery = answer;
+	const outcome = await sendWithAnswers([new UnreachableError("offline"), new ApiError(409, "Bo is paused.", "BOT_PAUSED")], [{ projectId: "p-bo", name: "Bo" }]);
+	expect(Boolean(outcome.id)).toBe(expected.sent);
+	if (!expected.sent) expect(Boolean((outcome.failed as { deliveryUncertain?: boolean }).deliveryUncertain)).toBe(expected.uncertain);
+	expect(conversation.pendingSends).toHaveLength(expected.pending);
+	expect(posts("/messages")).toHaveLength(2);
 });
 
 it("sends other images with the same text, even when the machine has the earlier message", async () => {
@@ -384,17 +407,31 @@ it("reads a shown conversation again on its own after a quiet failure, until one
 	await mountThenLoseMachine();
 	vi.useFakeTimers();
 	const reads = () => request.mock.calls.filter((call) => call[2]?.method !== "POST" && /\/conversation(\?|$)/.test(String(call[1]))).length;
-	await act(async () => { await conversation.refresh(); });
+	await act(async () => { expect(await conversation.refresh()).toBe(false); });
 	const afterFailure = reads();
 	request.mockImplementation(async () => ({ json: async () => ({ controller: "ready", capabilities: [], messages: [] }) }));
 	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
 	expect(reads()).toBe(afterFailure + 1);
 	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * 3); });
 	expect(reads()).toBe(afterFailure + 1);
+	await act(async () => { expect(await conversation.refresh()).toBe(true); });
 	expect(conversation.error).toBeUndefined();
 });
 
 // The reviewer chat has no machine status line: the error is all it shows.
+it("does not count a new connection's answer for a read made on the one it replaced", async () => {
+	let route = config;
+	function Moving() { conversation = useMobileConversation(route, "qa-host", "qa-session"); return null; }
+	await act(async () => { renderer = create(<Moving />); });
+	const held = Promise.withResolvers<never>();
+	request.mockImplementationOnce(() => held.promise);
+	const replaced = conversation.refresh();
+	route = { ...config };
+	await act(async () => { renderer!.update(<Moving />); });
+	await act(async () => { held.reject(new UnreachableError("timeout")); expect(await replaced).toBe(false); });
+	await act(async () => { expect(await conversation.refresh()).toBe(true); });
+});
+
 it("still reports a read the machine did not answer on a screen that does not show the machine's status", async () => {
 	await mountThenLoseMachine(new UnreachableError("offline"), ReviewerHarness);
 	await act(async () => { await conversation.refresh(); });

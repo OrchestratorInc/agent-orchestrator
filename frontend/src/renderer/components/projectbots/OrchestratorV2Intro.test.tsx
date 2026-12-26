@@ -4,14 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 import { OrchestratorV2Intro } from "./OrchestratorV2Intro";
 
 describe("OrchestratorV2Intro", () => {
-	it("lists what changes and closes on Got it", async () => {
+	it("shows each bot's example and closes on Got it", async () => {
 		const onOpenChange = vi.fn();
 		render(<OrchestratorV2Intro open onOpenChange={onOpenChange} />);
 		const dialog = screen.getByRole("dialog", { name: "Orchestrators are now bots" });
-		expect(dialog).toHaveTextContent("works as a bot. What changes:");
-		expect(screen.getByRole("img", { name: /orchestrator as a bot/ })).toBeInTheDocument();
-		for (const change of ["A bot-like experience", "Routines", "Even more proactive"]) {
-			expect(dialog).toHaveTextContent(change);
+		expect(screen.getByRole("img", { name: /Every bot drops in/ })).toBeInTheDocument();
+		for (const line of ["Both PRs are ready", "Next review at 6:00 pm", "Watching #231", "Testing #240"]) {
+			expect(dialog).toHaveTextContent(line);
 		}
 		// Not now needs somewhere to go.
 		expect(screen.queryByRole("button", { name: "Not now" })).not.toBeInTheDocument();

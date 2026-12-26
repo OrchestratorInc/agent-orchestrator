@@ -72,8 +72,7 @@ export function CloudPlanSheet({ code, message, resetsAt }: PlanSheetParams) {
 							meter={{ percent: Math.round(meter.fraction * 100), fill: Math.max(2, meter.fraction * 100), severity: meter.severity }}
 						/>
 					))}
-					{view.running ? <UsageRow label="Running sessions" value={view.running.value} /> : null}
-					{view.total ? <UsageRow label="Total sessions" value={view.total.value} /> : null}
+					{view.running ? <UsageRow label="Sessions at once" value={view.running.value} /> : null}
 				</View>
 			) : null}
 			{credits ? (

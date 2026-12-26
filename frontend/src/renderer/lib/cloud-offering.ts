@@ -22,6 +22,12 @@ export const CODER_PROVIDER = "coder";
 export const FREESTYLE_PROVIDER = "freestyle";
 export const BOAT_PROVIDER = "boat";
 
+/**
+ * Offering feature the control plane sends when only a paid plan is missing for
+ * the org to connect its own Coder: the Coder settings page then says so.
+ */
+export const OWN_CODER_NEEDS_PLAN_FEATURE = "own-coder-needs-plan";
+
 export function startsInPlace(provider: string | undefined): boolean {
 	return provider === FREESTYLE_PROVIDER || provider === BOAT_PROVIDER;
 }
@@ -69,11 +75,18 @@ export const NAME_FROM_PROMPT_FEATURE = "session.nameFromPrompt";
  * Coder and the Cloud VM (boat), and the org may run Coder as its own.
  */
 export const ORCHESTRATOR_ON_CODER_FEATURE = "orchestrator-on-coder";
+/** Offering feature of a control plane whose Coder connection takes request headers. An older one refuses a save that sends them. */
+export const CODER_REQUEST_HEADERS_FEATURE = "coder-request-headers";
 /**
  * Offering feature of a control plane that takes createOrchestrator's objectiveTemplate and the identity's objective
  * rules and PR watch settings. Only then may a client send them: an older control plane rejects them.
  */
 export const ORCHESTRATOR_OBJECTIVES_FEATURE = "orchestrator.objectives";
+/**
+ * Offering feature of a control plane that lists and removes the reminders and watches a project's orchestrator set
+ * up (listProjectFollowUps, cancelProjectFollowUp). Without it a client shows none of them.
+ */
+export const ORCHESTRATOR_FOLLOW_UPS_FEATURE = "orchestrator.follow-ups";
 /**
  * Offering feature the control plane sends while @mentions and comment threads
  * are on for its deployment: the @ menu's people and teams, comments
@@ -124,10 +137,10 @@ export interface ResolvedCloudOffering {
 	 */
 	maxAttachmentBytes: number | undefined;
 	/**
-	 * The org may connect its own Coder deployment (it holds the coder
-	 * capability), which shows the Coder settings page. An older control plane
-	 * that does not send it offered Coder only to such orgs, so the provider
-	 * list stands in.
+	 * The org may connect its own Coder deployment (a paid plan or the coder
+	 * capability) or still has one connected, which shows the Coder settings
+	 * page. An older control plane that does not send it offered Coder only to
+	 * orgs with the capability, so the provider list stands in.
 	 */
 	customCoder: boolean;
 	/** Cloud sessions keep artifact files; false for a control plane that does not say. */
