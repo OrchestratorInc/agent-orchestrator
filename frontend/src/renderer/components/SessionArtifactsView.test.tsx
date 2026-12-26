@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactDraftKeys, discardArtifactDraft, keepArtifactDraft } from "../stores/artifact-drafts-store";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
@@ -2020,6 +2021,16 @@ describe("SessionArtifactsView comes back as it was left", () => {
 		act(() => useUiStore.getState().setArtifactsView("sess-1", { path: "report.html", htmlSource: true, requestKey: 1 }));
 		renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
 		expect(screen.getByTestId("artifact-view")).toHaveTextContent("viewer:report.html");
+		expect(document.querySelector('iframe[title="report.html"]')).toBeNull();
+	});
+
+	it("opens a page on its source while an unsaved edit is kept for it", async () => {
+		const drafts = artifactDraftKeys("sess-1", "report.html");
+		keepArtifactDraft(drafts, { content: "<p>mine</p>", fingerprint: "fingerprint" });
+		onTestFinished(() => discardArtifactDraft(drafts));
+		const view = renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+		expect(document.querySelector('iframe[title="report.html"]')).toBeNull();
+		view.rerender(<SessionArtifactsView request={{ key: 2, path: "report.html" }} session={session()} />);
 		expect(document.querySelector('iframe[title="report.html"]')).toBeNull();
 	});
 
