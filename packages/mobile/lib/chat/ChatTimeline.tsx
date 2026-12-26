@@ -2881,6 +2881,9 @@ function ChangedFiles({ turn, changed }: { turn: ConversationTurn; changed: Diff
 	</View>;
 }
 
+// Android wraps selectable text past its one line and clips the rest instead of ending it with "…".
+const ONE_LINE_SELECTABLE = Platform.OS !== "android";
+
 /**
  * What was asked, with no way to answer it — for a request whose controls live
  * in the composer. The timeline stays the record; the composer is the surface.
@@ -2891,7 +2894,7 @@ function RequestEcho({ title, detail }: { title: string; detail?: string }) {
 	return <View style={styles.approvalResolved}>
 		<View style={[styles.approvalDot, { backgroundColor: t.amber }]} />
 		<Text style={styles.approvalResolvedLabel}>{title}</Text>
-		{detail ? <Text selectable numberOfLines={1} style={styles.approvalResolvedCommand}>{detail}</Text> : null}
+		{detail ? <Text selectable={ONE_LINE_SELECTABLE} numberOfLines={1} style={styles.approvalResolvedCommand}>{detail}</Text> : null}
 	</View>;
 }
 
@@ -2908,7 +2911,7 @@ function ApprovalCard({ activity, busy, onDecide, handledBelow }: { activity: Co
 	if (!pending) return <View style={styles.approvalResolved}>
 		<Feather name={presentation.icon} size={iconSize.xs} color={t.textFaint} />
 		<Text style={styles.approvalResolvedLabel}>{presentation.title}</Text>
-		<Text selectable numberOfLines={1} style={styles.approvalResolvedCommand}>{command}</Text>
+		<Text selectable={ONE_LINE_SELECTABLE} numberOfLines={1} style={styles.approvalResolvedCommand}>{command}</Text>
 	</View>;
 	return <View style={styles.approvalRequest}>
 		<View style={styles.approvalStatus}><View style={styles.approvalDot} /><Text style={styles.approvalStatusText}>{presentation.title}</Text></View>
