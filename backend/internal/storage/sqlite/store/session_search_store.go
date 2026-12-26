@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ const sessionSearchFilterSQL = `
   -- A deleted session's documents are removed after it, in batches; until
   -- then they are not results.
   AND d.session_id NOT IN (SELECT session_id FROM session_search_deleted)
+  AND d.session_id NOT IN (SELECT id FROM sessions WHERE requested_output = 'routine')
   AND (? = '' OR d.project_id = ?)
   AND (? = '' OR d.harness = ?)
   AND (? = '' OR d.session_id = ?)
@@ -79,7 +81,8 @@ func sessionSearchFilterArgs(params domain.SessionSearchParams) []any {
 // the sessions table aliased as s: a browse that dropped one (a pasted PR's
 // session, path:, !term) listed every session instead.
 const browseSessionFilterSQL = `
-WHERE (? = '' OR s.project_id = ?)
+WHERE s.requested_output <> 'routine'
+  AND (? = '' OR s.project_id = ?)
   AND (? = '' OR s.harness = ?)
   AND (? = '' OR s.id = ?)
   AND (? = '' OR s.id IN (
@@ -1233,6 +1236,10 @@ func (s *Store) SessionSearchVisibleMessages(ctx context.Context, conversationID
 	if err != nil {
 		return nil, err
 	}
+	return sessionSearchMessages(messages), nil
+}
+
+func sessionSearchMessages(messages []domain.ConversationMessage) []domain.SessionSearchMessage {
 	visible := make([]domain.SessionSearchMessage, 0, len(messages))
 	for _, message := range messages {
 		visible = append(visible, domain.SessionSearchMessage{
@@ -1243,7 +1250,7 @@ func (s *Store) SessionSearchVisibleMessages(ctx context.Context, conversationID
 			CreatedAt: message.CreatedAt,
 		})
 	}
-	return visible, nil
+	return visible
 }
 
 // SessionSearchActivities returns the searchable slice of a conversation's
@@ -1254,9 +1261,28 @@ func (s *Store) SessionSearchActivities(ctx context.Context, conversationID stri
 	if err != nil {
 		return nil, err
 	}
-	// Each activity opens at its turn's message: the last one at or before it,
-	// else the turn's first. Only visible messages count, so a result never
-	// points at a message the transcript cannot display.
+	sortBySequence(messages)
+	return sessionSearchActivities(activities, messages), nil
+}
+
+// SessionSearchChatContent is SessionSearchVisibleMessages, SessionSearchActivities
+// and SessionSearchTouchedPaths from one read of the conversation's activities
+// and messages. A chat pass needs all three, and reading each on its own read
+// both tables twice.
+func (s *Store) SessionSearchChatContent(ctx context.Context, conversationID string) ([]domain.SessionSearchMessage, []domain.SessionSearchActivity, []string, error) {
+	activities, messages, err := s.sessionSearchVisibleTimeline(ctx, conversationID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	sorted := slices.Clone(messages)
+	sortBySequence(sorted)
+	return sessionSearchMessages(messages), sessionSearchActivities(activities, sorted), sessionSearchTouchedPaths(activities), nil
+}
+
+// sessionSearchActivities anchors each activity at its turn's message: the last
+// one at or before it, else the turn's first. Only visible messages count, so a
+// result never points at a message the transcript cannot display.
+func sessionSearchActivities(activities []domain.ConversationActivity, messages []domain.ConversationMessage) []domain.SessionSearchActivity {
 	byTurn := map[string][]domain.ConversationMessage{}
 	for _, message := range messages {
 		if message.TurnID != "" {
@@ -1280,7 +1306,7 @@ func (s *Store) SessionSearchActivities(ctx context.Context, conversationID stri
 			CreatedAt: activity.CreatedAt, UpdatedAt: activity.UpdatedAt, AnchorMessageID: anchor,
 		})
 	}
-	return out, nil
+	return out
 }
 
 // sessionSearchVisibleTimeline reads a conversation's activities and messages
@@ -1301,8 +1327,11 @@ func (s *Store) sessionSearchVisibleTimeline(ctx context.Context, conversationID
 	if err != nil {
 		return nil, nil, errors.Errorf("list session search messages: %w", err)
 	}
-	sort.SliceStable(messages, func(i, j int) bool { return messages[i].Sequence < messages[j].Sequence })
 	return activities, messages, nil
+}
+
+func sortBySequence(messages []domain.ConversationMessage) {
+	sort.SliceStable(messages, func(i, j int) bool { return messages[i].Sequence < messages[j].Sequence })
 }
 
 // SessionSearchTouchedPaths returns the file paths a conversation's visible
@@ -1313,10 +1342,17 @@ func (s *Store) SessionSearchTouchedPaths(ctx context.Context, conversationID st
 	if err != nil {
 		return nil, errors.Errorf("list session search touched paths: %w", err)
 	}
+	activities := make([]domain.ConversationActivity, 0, len(activityRows))
+	for _, row := range activityRows {
+		activities = append(activities, activityToDomain(row))
+	}
+	return sessionSearchTouchedPaths(activities), nil
+}
+
+func sessionSearchTouchedPaths(activities []domain.ConversationActivity) []string {
 	seen := map[string]struct{}{}
 	var paths []string
-	for _, row := range activityRows {
-		activity := activityToDomain(row)
+	for _, activity := range activities {
 		if activity.Kind != domain.ActivityKindFileChange {
 			continue
 		}
@@ -1328,7 +1364,7 @@ func (s *Store) SessionSearchTouchedPaths(ctx context.Context, conversationID st
 			paths = append(paths, path)
 		}
 	}
-	return paths, nil
+	return paths
 }
 
 // pathsFromFileChangeDetail extracts paths without decoding unrelated provider

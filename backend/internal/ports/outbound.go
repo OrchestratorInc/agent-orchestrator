@@ -87,6 +87,21 @@ func WithClientMessageID(ctx context.Context, clientMessageID string) context.Co
 	return context.WithValue(ctx, clientMessageIDKey{}, clientMessageID)
 }
 
+type parkedKey struct{}
+
+// WithParked marks a Chat relay as parked: it waits in the session's queue
+// without starting a turn, until the user's next message or a release carries
+// it. A terminal session has no queue and ignores it.
+func WithParked(ctx context.Context) context.Context {
+	return context.WithValue(ctx, parkedKey{}, true)
+}
+
+// ParkedFromContext reports whether WithParked marked ctx.
+func ParkedFromContext(ctx context.Context) bool {
+	parked, _ := ctx.Value(parkedKey{}).(bool)
+	return parked
+}
+
 // ClientMessageIDFromContext returns the id set by WithClientMessageID, or "".
 func ClientMessageIDFromContext(ctx context.Context) string {
 	id, _ := ctx.Value(clientMessageIDKey{}).(string)
@@ -97,6 +112,11 @@ func ClientMessageIDFromContext(ctx context.Context) string {
 // message to the agent but could not confirm the agent accepted it. The
 // message is not lost; callers must not resend it as if it never arrived.
 var ErrDeliveryUnconfirmed = errors.New("session: message delivery was not acknowledged")
+
+// ErrComposerBusy means a terminal session's composer holds an unsent human
+// draft, so a send was refused rather than joined to the operator's
+// half-typed text (#5711). Retry once the draft is submitted or cleared.
+var ErrComposerBusy = errors.New("session: composer has an unsent draft")
 
 // ---- runtime / agent / workspace plugin ports ----
 
@@ -209,12 +229,6 @@ type StyledTerminalOutputReader interface {
 	GetStyledOutput(ctx context.Context, handle RuntimeHandle, lines int) (string, error)
 }
 
-// StyledTerminalViewportReader is implemented by runtimes that need a separate
-// method to guarantee the rendered viewport excludes scrollback.
-type StyledTerminalViewportReader interface {
-	GetStyledViewport(ctx context.Context, handle RuntimeHandle, lines int) (string, error)
-}
-
 // ErrStyledTerminalOutputUnavailable reports that a runtime implementation can
 // provide styled current-screen output in general, but not for this particular
 // handle. This occurs when a detached runtime host survives an AO upgrade from
@@ -229,27 +243,13 @@ var ErrStyledTerminalOutputUnavailable = errors.New("runtime: styled terminal ou
 // exit instead of attempting to reattach to the dead command.
 var ErrRuntimeProcessExited = errors.New("runtime: process exited")
 
-// RuntimeRestarter is an optional runtime capability for replacing the process
-// inside an existing terminal session. Implementations should preserve the
-// handle when possible so attached clients do not need a new terminal identity.
-type RuntimeRestarter interface {
-	Restart(ctx context.Context, handle RuntimeHandle, cfg RuntimeConfig) (RuntimeHandle, error)
-}
-
 // RuntimeConfig is the spec for launching a session's process in a Runtime.
-// Argv is the agent's launch command as discrete arguments; each Runtime
-// shell-quotes it for its own shell, so the command survives args with spaces
-// (e.g. a prompt) without the caller guessing the target shell's quoting.
+// Argv is the agent's launch command as discrete arguments.
 type RuntimeConfig struct {
 	SessionID     domain.SessionID
 	WorkspacePath string
 	Argv          []string
 	Env           map[string]string
-	// ExitOnCommandCompletion prevents a recovery shell after Argv exits.
-	// User shell terminals and trusted command terminals enable it; it does
-	// not determine whether a terminal survives an app launch. Agent runtimes
-	// leave it disabled to retain scrollback and manual recovery.
-	ExitOnCommandCompletion bool
 	// StartOnAttach defers starting Argv until a viewer first attaches with its
 	// grid, so the process starts at the size that viewer shows. A shell started
 	// at a guessed grid lays its first prompt out for the wrong width (zsh's
@@ -287,16 +287,14 @@ type SupervisedProcessRef struct {
 }
 
 // SupervisedProcessInspector is an optional runtime capability used by the
-// reaper for agents without native exit hooks. Implementations may also detect
-// a workload relaunched from a preserved runtime shell. A false result is
-// definitive only when err is nil; inspection errors must never be interpreted
-// as exit.
+// reaper for agents without native exit hooks. A false result is definitive only
+// when err is nil; inspection errors must never be interpreted as exit.
 type SupervisedProcessInspector interface {
 	IsSupervisedProcessAlive(ctx context.Context, handle RuntimeHandle, ref SupervisedProcessRef) (bool, error)
 }
 
 // RuntimeProcessRootInspector exposes the operating-system pids at the root of
-// a runtime's process tree (a tmux pane leader, a PTY host). Memory accounting
+// a runtime's process tree (a PTY host). Memory accounting
 // walks their descendants. It is an optional capability: a runtime without it
 // simply reports no memory reading rather than zero.
 type RuntimeProcessRootInspector interface {
@@ -322,8 +320,7 @@ type RuntimeProcessRootBoundInspector interface {
 
 // ExactSupervisedProcessInspector is the strict launch-generation probe used
 // at agent-switch ownership boundaries. Unlike SupervisedProcessInspector it
-// must never treat an arbitrary child of a preserved shell as the requested
-// AO supervisor. A true result proves the exact session/launch pair and the
+// must never treat an arbitrary child as the requested AO supervisor. A true result proves the exact session/launch pair and the
 // supervisor's managed agent child are both alive.
 type ExactSupervisedProcessInspector interface {
 	IsExactSupervisedProcessAlive(ctx context.Context, handle RuntimeHandle, ref SupervisedProcessRef) (bool, error)
@@ -363,8 +360,7 @@ type ContainerReaper interface {
 }
 
 // Stream is one live terminal attach: PTY-like bytes plus resize. Returned
-// already-open by a Runtime's Attach. tmux backs it with a local PTY around
-// its attach CLI; detached hosts use a loopback connection to the pty-host.
+// already-open by a Runtime's Attach, over a loopback connection to the pty-host.
 type Stream interface {
 	io.ReadWriteCloser
 	Resize(rows, cols uint16) error
@@ -444,8 +440,8 @@ type Workspace interface {
 
 // WorkspaceTransfer moves a session's git state between machines in a git bundle.
 type WorkspaceTransfer interface {
-	// CheckTransfer refuses a worktree whose work BundleTransfer cannot carry.
-	CheckTransfer(ctx context.Context, info WorkspaceInfo) error
+	// CheckTransfer refuses a worktree BundleTransfer cannot carry and names its checked-out branch.
+	CheckTransfer(ctx context.Context, info WorkspaceInfo) (string, error)
 	// BundleTransfer writes to bundlePath what origin may not have of the
 	// worktree's work: unpushed commits and, at remotePreservedRef, the
 	// uncommitted work with what is staged beside it. It returns the branch
@@ -565,6 +561,10 @@ var (
 	// ErrWorkspaceBranchInvalid reports the requested branch name is not a valid
 	// git ref (rejected by `git check-ref-format`).
 	ErrWorkspaceBranchInvalid = errors.New("workspace: invalid branch name")
+	// ErrWalledHarness refuses a walled session for an agent other than Claude.
+	ErrWalledHarness = errors.New("walled sessions run only Claude")
+	// ErrWalledUnsupported refuses what would run a walled session outside the wall.
+	ErrWalledUnsupported = errors.New("a session a Cloud agent started walled off runs only as a Claude worker in Chat, in a single-repository project")
 	// ErrWorkspaceDirty reports Destroy refused to remove a workspace because
 	// it holds uncommitted changes or untracked files. Teardown is never
 	// forced; callers treat the workspace as intentionally preserved.
@@ -635,25 +635,14 @@ var (
 	ErrTransferLFS = errors.New("workspace: Git LFS files are not pushed")
 	// ErrTransferFetch is returned when the moved work cannot be read from origin.
 	ErrTransferFetch = errors.New("workspace: could not bring in the moved work")
-	// ErrDetachedHead is returned when a moved session's worktree is not on its branch.
-	ErrDetachedHead = errors.New("workspace: worktree is not on its branch")
-	// ErrRuntimePrerequisite reports a missing host prerequisite for the selected
-	// runtime before a session can be created.
-	ErrRuntimePrerequisite = errors.New("runtime: prerequisite missing")
+	// ErrDetachedHead is returned when a moved session's worktree has no branch checked out.
+	ErrDetachedHead = errors.New("workspace: worktree has no branch checked out")
+)
+
+var (
 	// ErrRuntimeCommandLineTooLong reports that the fully escaped command line
 	// exceeds the host operating system's process-creation limit.
 	ErrRuntimeCommandLineTooLong = errors.New("runtime: command line too long")
-	// ErrRuntimeWorkspaceCwdMismatch reports that a runtime session's working
-	// directory never settled on the wanted workspace path after Create's
-	// retried verification (see the tmux adapter's verifyPaneWorkingDirectory).
-	// Wrapping this sentinel lets the session service map it to a typed,
-	// actionable apierr instead of letting it fall through to an opaque 500
-	// with no message (issue #2775).
-	ErrRuntimeWorkspaceCwdMismatch = errors.New("runtime: session working directory mismatch")
-	// ErrRuntimeUnavailable reports that the runtime infrastructure is
-	// conclusively absent (for example tmux reports "no server running"). Some
-	// recovery callers intentionally use that evidence to recreate a runtime.
-	ErrRuntimeUnavailable = errors.New("runtime: infrastructure unavailable")
 	// ErrRuntimeProbeInconclusive reports that a liveness probe could not inspect
 	// a possibly-live runtime (for example a transient socket error, missing
 	// compatible client, or client/server protocol mismatch). Callers must
@@ -700,6 +689,8 @@ type WorkspaceConfig struct {
 	SessionPrefix string
 	Branch        string
 	LastBranch    string
+	// MergedHeads maps each merged pull request's last commit to the commit it landed as.
+	MergedHeads map[string]string
 	// FreshBranch never checks out a leftover local branch for a new
 	// speculative task; a collision gets a new suffixed branch instead.
 	FreshBranch      bool
@@ -721,6 +712,8 @@ type WorkspaceConfig struct {
 	// StartPoint creates a fresh branch at this commit instead of the base
 	// branch. Session forks use it to start at the source's HEAD.
 	StartPoint string
+	// Walled places the worktree in the sandbox's folder.
+	Walled bool
 }
 
 // WorkspaceInfo describes a created workspace — where it lives and its branch.
@@ -756,6 +749,7 @@ type WorkspaceProjectConfig struct {
 	Branch           string
 	FreshBranch      bool
 	RequireNewBranch bool
+	ReuseBranch      bool
 	RootRepoPath     string
 	// BaseBranch applies only to RootRepoPath. Empty asks the workspace adapter
 	// to resolve that repository's default independently from every child.

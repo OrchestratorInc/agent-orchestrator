@@ -36,8 +36,12 @@ vi.mock("expo-router/native-tabs", () => {
 	return { NativeTabs };
 });
 vi.mock("expo-router", () => ({ useRouter: () => fixtures.router, usePathname: () => fixtures.pathname }));
-vi.mock("./store", () => ({ useApp: () => ({ allSessions: fixtures.sessions }) }));
+vi.mock("./store", () => ({
+	useApp: () => ({ allSessions: fixtures.sessions }),
+	useAppSelector: (selector: (s: { allSessions: typeof fixtures.sessions }) => unknown) => selector({ allSessions: fixtures.sessions }),
+}));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme }));
+vi.mock("./orchestrator/useOrchestratorIntro", () => ({ useOrchestratorIntro: () => {} }));
 
 import BoardTabsLayout from "../app/(tabs)/_layout";
 

@@ -1,4 +1,4 @@
-import { FieldGroup, Host, ListItem } from "@expo/ui";
+import { FieldGroup, ListItem } from "@expo/ui";
 import { ListItem as ComposeListItem, RadioButton, RNHostView, Surface, Text as ComposeText } from "@expo/ui/jetpack-compose";
 import { alpha, fillMaxWidth, selectable } from "@expo/ui/jetpack-compose/modifiers";
 import { Text as SwiftUIText } from "@expo/ui/swift-ui";
@@ -12,6 +12,7 @@ import { secondaryForeground } from "./swiftUIStyles";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
 import { iconSize, sheetInset, space, stateOpacity, type } from "./tokens";
+import { InlineHost, ScreenHost } from "./native-host";
 
 export type PickerOption = {
 	id: string;
@@ -67,7 +68,7 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 		return (
 			<View style={styles.screen}>
 				<View style={styles.header}>{header}</View>
-				<Host style={styles.form} colorScheme={scheme}>
+				<ScreenHost style={styles.form} colorScheme={scheme}>
 					<FieldGroup modifiers={[scrollContentBackground("hidden"), refreshable(onRefresh), keyboardClearance()]}>
 						{options.length === 0 ? (
 							<FieldGroup.Section>
@@ -80,7 +81,7 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 						))}
 						{footer}
 					</FieldGroup>
-				</Host>
+				</ScreenHost>
 			</View>
 		);
 	}
@@ -103,9 +104,9 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 			ListFooterComponent={footer ? <View style={styles.footer}>{footer}</View> : undefined}
 			renderItem={({ item, index }) => {
 				const row = (
-					<Host matchContents={{ vertical: true }} style={styles.row} colorScheme={scheme}>
+					<InlineHost matchContents={{ vertical: true }} style={styles.row} colorScheme={scheme}>
 						<OptionRow option={item} selected={item.id === selected} onSelect={onSelect} />
-					</Host>
+					</InlineHost>
 				);
 				// A group's title rides on its first row.
 				if (!item.section || options[index - 1]?.section === item.section) return row;

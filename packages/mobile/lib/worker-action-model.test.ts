@@ -12,7 +12,7 @@ import {
 	type WorkerActionState,
 } from "./worker-action-model";
 
-const ALL_ACTIONS: readonly WorkerActionId[] = ["open", "pin", "unpin", "rename", "resume", "restore", "openPr", "delete"];
+const ALL_ACTIONS: readonly WorkerActionId[] = ["open", "pin", "unpin", "markRead", "markUnread", "rename", "resume", "restore", "openPr", "delete"];
 
 const state = (over: Partial<WorkerActionState> = {}): WorkerActionState => ({
 	pinned: false,
@@ -27,6 +27,13 @@ const ids = (over: Partial<WorkerActionState> = {}) => workerContextActions(stat
 describe("workerContextActions", () => {
 	it("offers the always-available actions on a plain running worker", () => {
 		expect(ids()).toEqual(["open", "pin", "rename", "delete"]);
+	});
+
+	it("offers marking read or unread after pin, only where the machine keeps read state", () => {
+		expect(ids({ readable: true, unread: true })).toEqual(["open", "pin", "markRead", "rename", "delete"]);
+		expect(ids({ readable: true, unread: false })).toEqual(["open", "pin", "markUnread", "rename", "delete"]);
+		expect(ids({ unread: true })).not.toContain("markRead");
+		expect(workerContextActions(state({ readable: true })).find((item) => item.id === "markUnread")?.title).toBe("Mark as unread");
 	});
 
 	it("flips pin to unpin for a pinned worker", () => {

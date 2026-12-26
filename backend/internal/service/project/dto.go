@@ -26,11 +26,12 @@ type AddInput struct {
 // derives the checkout directory name from RemoteURL and creates it directly
 // beneath DestinationParent before registering the resulting project.
 type CloneInput struct {
-	RemoteURL         string                `json:"remoteUrl" minLength:"1"`
-	DestinationParent string                `json:"destinationParent" minLength:"1"`
-	ProjectID         *string               `json:"projectId,omitempty"`
-	Name              *string               `json:"name,omitempty"`
-	Config            *domain.ProjectConfig `json:"config,omitempty"`
+	RemoteURL           string                `json:"remoteUrl" minLength:"1"`
+	DestinationParent   string                `json:"destinationParent" minLength:"1"`
+	ProjectID           *string               `json:"projectId,omitempty"`
+	Name                *string               `json:"name,omitempty"`
+	Config              *domain.ProjectConfig `json:"config,omitempty"`
+	WorkspaceRemoteURLs []string              `json:"workspaceRemoteUrls,omitempty"`
 }
 
 // ClonePreparationResult is the checkout returned before project registration.
@@ -116,6 +117,8 @@ type UpdateSettingsInput struct {
 // replaces the project's stored config wholesale; a zero-value config clears it.
 type SetConfigInput struct {
 	Config domain.ProjectConfig `json:"config"`
+	// BaseRevision, when set, refuses the write if the config changed since it was read (configRevision).
+	BaseRevision string `json:"baseRevision,omitempty"`
 }
 
 // RemoveResult reports what DELETE /api/v1/projects/{id} actually did.

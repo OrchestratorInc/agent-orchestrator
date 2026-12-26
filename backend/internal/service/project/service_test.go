@@ -318,6 +318,84 @@ func TestManager_CloneRegistersRepositoryAndPreservesOrigin(t *testing.T) {
 	}
 }
 
+func TestManager_CloneSeveralRepositoriesIntoOneWorkspace(t *testing.T) {
+	configureCommitter(t)
+	ctx := context.Background()
+	m := newManager(t)
+	sources := t.TempDir()
+	remote := func(name string) string {
+		return (&url.URL{Scheme: "file", Path: filepath.Join(sources, name)}).String()
+	}
+	gitRepoWithCommit(t, filepath.Join(sources, "api"))
+	parent := t.TempDir()
+	in := project.CloneInput{RemoteURL: remote("api"), WorkspaceRemoteURLs: []string{remote("web")}, DestinationParent: parent, Name: ptr("shop")}
+
+	if _, err := m.Clone(ctx, in); err == nil || !strings.Contains(err.Error(), "web: ") {
+		t.Fatalf("clone without web = %v, want an error naming it", err)
+	}
+	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
+		t.Fatalf("a failed clone left %v, %v", entries, err)
+	}
+	if err := os.Mkdir(filepath.Join(parent, "shop"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Clone(ctx, in); err == nil {
+		t.Fatal("cloned without web")
+	}
+	if _, err := os.Stat(filepath.Join(parent, "shop")); err != nil {
+		t.Fatalf("a failed clone removed the folder that was already there: %v", err)
+	}
+
+	gitRepoWithCommit(t, filepath.Join(sources, "web"))
+	unfinished, err := m.PrepareClone(ctx, project.CloneInput{RemoteURL: remote("api"), DestinationParent: filepath.Join(parent, "shop")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, err := m.Clone(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CleanupPreparedClone(ctx, project.ClonePreparationCleanupInput{Path: unfinished.Path, PreparationID: unfinished.PreparationID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(unfinished.Path, ".git")); err != nil {
+		t.Fatalf("cancelling another clone removed the workspace's repository: %v", err)
+	}
+	if proj.Path != filepath.Join(parent, "shop") || len(proj.WorkspaceRepos) != 2 || proj.WorkspaceRepos[0].Repo != remote("api") || proj.WorkspaceRepos[1].Repo != remote("web") {
+		t.Fatalf("project = %+v", proj)
+	}
+
+	gitRepoWithCommit(t, filepath.Join(sources, "docs"))
+	more := in
+	more.WorkspaceRemoteURLs = []string{remote("web"), remote("docs")}
+	if _, err := m.Clone(ctx, more); err == nil || !strings.Contains(err.Error(), "already registered") {
+		t.Fatalf("clone over a registered workspace = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "shop", "docs")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused clone left docs in the registered workspace: %v", err)
+	}
+
+	other := filepath.Join(parent, "mine")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "keep.txt"), []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in.Name = ptr("mine")
+	if _, err := m.Clone(ctx, in); err == nil || !strings.Contains(err.Error(), "already holds other files") {
+		t.Fatalf("clone into a folder in use = %v", err)
+	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	in.DestinationParent, in.Name = home, ptr("Documents")
+	if _, err := m.Clone(ctx, in); err == nil || !strings.Contains(err.Error(), "too broad") {
+		t.Fatalf("clone over the Documents folder = %v", err)
+	}
+}
+
 func TestManager_PrepareClonePreservesEmptyRepositoryForImportSetup(t *testing.T) {
 	ctx := context.Background()
 	m := newManager(t)
@@ -3053,5 +3131,124 @@ func TestManager_AddKeepsWhitespaceAtTheEndOfAFolderName(t *testing.T) {
 	}
 	if proj.Path != repo || proj.ID != "test" {
 		t.Fatalf("project = %q at %q, want test at %q", proj.ID, proj.Path, repo)
+	}
+}
+
+func TestManager_SetConfigRefusesAWriteFromAnOlderRead(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.NewWithDeps(project.Deps{Store: store})
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{
+		ID: "scratch", Path: filepath.Join(t.TempDir(), "scratch"), DisplayName: "Scratch", RegisteredAt: time.Now().UTC(), Kind: domain.ProjectKindScratch,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read, err := m.Get(ctx, "scratch")
+	if err != nil || read.Project == nil || read.Project.ConfigRevision == "" {
+		t.Fatalf("get = %+v, %v; want a config revision", read, err)
+	}
+	if _, err := m.SetConfig(ctx, "scratch", project.SetConfigInput{Config: domain.ProjectConfig{Paused: true}, BaseRevision: read.Project.ConfigRevision}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.SetConfig(ctx, "scratch", project.SetConfigInput{Config: domain.ProjectConfig{AgentRules: "stale"}, BaseRevision: read.Project.ConfigRevision})
+	wantCode(t, err, "PROJECT_CONFIG_CHANGED")
+}
+
+func TestManager_SetConfigRefusesARoutineIDAnotherProjectUses(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.NewWithDeps(project.Deps{Store: store})
+	for _, id := range []string{"alpha", "beta"} {
+		if err := store.UpsertProject(ctx, domain.ProjectRecord{
+			ID: id, Path: filepath.Join(t.TempDir(), id), DisplayName: id, RegisteredAt: time.Now().UTC(), Kind: domain.ProjectKindScratch,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	routine := func(id string) []domain.OrchestratorRoutine {
+		return []domain.OrchestratorRoutine{{ID: id, Name: "Brief", Schedule: "0 9 * * *", Instruction: "Summarize"}}
+	}
+	if _, err := m.SetConfig(ctx, "alpha", project.SetConfigInput{Config: domain.ProjectConfig{Routines: routine("rt_shared")}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.SetConfig(ctx, "beta", project.SetConfigInput{Config: domain.ProjectConfig{Routines: routine("rt_shared")}})
+	wantCode(t, err, "INVALID_PROJECT_CONFIG")
+	if _, err := m.SetConfig(ctx, "beta", project.SetConfigInput{Config: domain.ProjectConfig{Routines: routine("rt_other")}}); err != nil {
+		t.Fatalf("a new id: %v", err)
+	}
+	if _, err := m.SetConfig(ctx, "alpha", project.SetConfigInput{Config: domain.ProjectConfig{Routines: routine("rt_shared"), AgentRules: "brief"}}); err != nil {
+		t.Fatalf("the owner re-saving its routine: %v", err)
+	}
+}
+
+func TestManager_SetRoutinePausedPausesAndResumes(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	m := project.NewWithDeps(project.Deps{Store: store, Clock: func() time.Time { return at }})
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{
+		ID: "scratch", Path: filepath.Join(t.TempDir(), "scratch"), DisplayName: "Scratch", RegisteredAt: at, Kind: domain.ProjectKindScratch,
+		Config: domain.ProjectConfig{Routines: []domain.OrchestratorRoutine{{ID: "rt_brief", Name: "Brief", Schedule: "0 9 * * *", Instruction: "Summarize"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	routine := func() domain.OrchestratorRoutine {
+		t.Helper()
+		row, _, err := store.GetProject(ctx, "scratch")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.Config.Routines[0]
+	}
+	if _, err := m.SetRoutinePaused(ctx, "scratch", "rt_brief", true); err != nil {
+		t.Fatal(err)
+	}
+	if r := routine(); !r.Paused || !r.ResumedAt.IsZero() {
+		t.Fatalf("after pause = %+v", r)
+	}
+	if _, err := m.SetRoutinePaused(ctx, "scratch", "rt_brief", false); err != nil {
+		t.Fatal(err)
+	}
+	if r := routine(); r.Paused || !r.ResumedAt.Equal(at) {
+		t.Fatalf("after resume = %+v, want resumedAt %v", r, at)
+	}
+	_, err = m.SetRoutinePaused(ctx, "scratch", "rt_missing", true)
+	wantCode(t, err, "ROUTINE_NOT_FOUND")
+}
+
+func TestManager_UpdateSettingsRefusesARoutineIDAnotherProjectUses(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.NewWithDeps(project.Deps{Store: store})
+	routine := []domain.OrchestratorRoutine{{ID: "rt_shared", Name: "Brief", Schedule: "0 9 * * *", Instruction: "Summarize"}}
+	for _, id := range []string{"alpha", "beta"} {
+		rec := domain.ProjectRecord{ID: id, Path: filepath.Join(t.TempDir(), id), DisplayName: id, RegisteredAt: time.Now().UTC(), Kind: domain.ProjectKindScratch}
+		if id == "alpha" {
+			rec.Config.Routines = routine
+		}
+		if err := store.UpsertProject(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = m.UpdateSettings(ctx, "beta", project.UpdateSettingsInput{DisplayName: "beta", Config: domain.ProjectConfig{Routines: routine}})
+	wantCode(t, err, "INVALID_PROJECT_CONFIG")
+	if _, err := m.UpdateSettings(ctx, "alpha", project.UpdateSettingsInput{DisplayName: "alpha", Config: domain.ProjectConfig{Routines: routine}}); err != nil {
+		t.Fatalf("the owner re-saving its routine: %v", err)
 	}
 }

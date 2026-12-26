@@ -1,5 +1,5 @@
 import { LoaderCircle } from "@/components/app-icons";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AccountBadge } from "./AccountBadge";
 import { accountLetters } from "../lib/account-identity";
@@ -88,10 +88,14 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 	};
 
 
+	const movedFrom = settledPhase === "completed" && accountMove?.targetAccountId === currentId && !messagedSinceMove
+		? label(accountMove?.sourceAccountId)
+		: "";
+	const movedTo = movedFrom ? label(currentId) : "";
 	const status = moving
 		? t("settings.agentAccounts.switching", { email: label(accountMove?.targetAccountId) })
-		: settledPhase === "completed" && accountMove?.targetAccountId === currentId && !messagedSinceMove
-			? t("settings.agentAccounts.moved", { from: label(accountMove?.sourceAccountId), to: label(currentId) })
+		: movedFrom && movedFrom !== movedTo
+			? t("settings.agentAccounts.moved", { from: movedFrom, to: movedTo })
 			: settledPhase === "failed" || settledPhase === "recovery_required"
 				? accountMove?.errorDetail || t("settings.agentAccounts.switchFailed")
 				: "";
@@ -106,9 +110,9 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 			options: options.map((option) => agentAccountChoiceOption(option, options, t, letters)),
 			value: currentId,
 			onPick: (id) => void moveRef.current(id),
-			disabled: moving || options.length < 2,
+			disabled: moving || options.length < (currentId && !account ? 1 : 2),
 		};
-	}, [currentId, letters, moving, options, provider, shown, t]);
+	}, [account, currentId, letters, moving, options, provider, shown, t]);
 
 	const dialog = confirming ? <ConfirmDialog open
 		title={t("settings.agentAccounts.stopAndMoveTitle")}
@@ -120,7 +124,9 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 		onOpenChange={(open) => { if (!open) setConfirming(null); }}
 	/> : null;
 
-	return { shown, choice, account, moving, status, dialog, error: message, clearError: () => setMessage("") };
+	const clearError = useCallback(() => setMessage(""), []);
+	const loading = shown && (accounts.isLoading || current.isLoading);
+	return { shown, loading, choice, account, moving, status, dialog, error: message, clearError };
 }
 
 /** The account the session's agent runs under, its limits, and the move to
@@ -137,7 +143,7 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
 
 	return <section className="mt-3 border-t border-(--color-border-settings-input) pt-3" data-testid="session-account-summary">
 		<div className="flex items-center justify-between gap-3">
-			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionAccount")}</p>
+			<p className="text-xs text-muted-foreground" data-session-account-label="">{t("settings.agentAccounts.sessionAccount")}</p>
 			<div className="flex min-w-0 items-center gap-2">
 				{moving ? <LoaderCircle className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" /> : null}
 				{choice.options.length < 2
@@ -265,10 +271,14 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 		moveRef.current = move;
 	});
 
+	const movedFrom = settledPhase === "completed" && accountMove?.targetAccountId === currentId && !messagedSinceMove
+		? label(accountMove?.sourceAccountId)
+		: "";
+	const movedTo = movedFrom ? label(currentId) : "";
 	const status = moving
 		? t("settings.agentAccounts.switching", { email: label(accountMove?.targetAccountId) })
-		: settledPhase === "completed" && accountMove?.targetAccountId === currentId && !messagedSinceMove
-			? t("settings.agentAccounts.moved", { from: label(accountMove?.sourceAccountId), to: label(currentId) })
+		: movedFrom && movedFrom !== movedTo
+			? t("settings.agentAccounts.moved", { from: movedFrom, to: movedTo })
 			: settledPhase === "failed" || settledPhase === "recovery_required"
 				? accountMove?.errorDetail || t("settings.agentAccounts.switchFailed")
 				: "";
@@ -277,7 +287,7 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 		options,
 		value: currentId,
 		onPick: (id) => void moveRef.current(id),
-		disabled: moving || options.length < 2,
+		disabled: moving || options.length < (currentId && !options.some((option) => option.id === currentId) ? 1 : 2),
 	} : undefined, [currentId, moving, options, shown]);
 
 	const dialog = confirming ? <ConfirmDialog open
@@ -290,7 +300,12 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 		onOpenChange={(open) => { if (!open) setConfirmation(undefined); }}
 	/> : null;
 
-	return { shown, choice, label, moving, status, dialog, error: message, clearError: () => setFailure((current) => current?.owner === owner ? undefined : current) };
+	const clearError = useCallback(
+		() => setFailure((current) => current?.owner === owner ? undefined : current),
+		[owner],
+	);
+	const loading = shown && (accounts.isLoading || current.isLoading);
+	return { shown, loading, choice, label, moving, status, dialog, error: message, clearError };
 }
 
 function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) {
@@ -309,7 +324,7 @@ function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) 
 	const line = status || error;
 	return <section className="mt-3 border-t border-(--color-border-settings-input) pt-3" data-testid="session-account-summary">
 		<div className="flex items-center justify-between gap-3">
-			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionAccount")}</p>
+			<p className="text-xs text-muted-foreground" data-session-account-label="">{t("settings.agentAccounts.sessionAccount")}</p>
 			<div className="flex min-w-0 items-center gap-2">
 				{moving ? <LoaderCircle className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" /> : null}
 				{choice.options.length < 2

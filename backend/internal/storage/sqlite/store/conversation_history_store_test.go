@@ -2063,7 +2063,7 @@ func TestCleanupOwnedControllerWorkIsGenerationFenced(t *testing.T) {
 	}
 
 	owned, err := s.CleanupOwnedControllerWork(
-		ctx, session, conversation, "stale-generation", histClock.Add(time.Minute))
+		ctx, session, conversation, "stale-generation", true, histClock.Add(time.Minute))
 	if err != nil || owned {
 		t.Fatalf("stale CleanupOwnedControllerWork: owned=%v err=%v", owned, err)
 	}
@@ -2095,7 +2095,7 @@ func TestCleanupOwnedControllerWorkIsGenerationFenced(t *testing.T) {
 	assertCleanupState(domain.TurnStateRunning, domain.ActivityStatusPending)
 
 	owned, err = s.CleanupOwnedControllerWork(
-		ctx, session, conversation, "gen-1", histClock.Add(2*time.Minute))
+		ctx, session, conversation, "gen-1", true, histClock.Add(2*time.Minute))
 	if err != nil || !owned {
 		t.Fatalf("owned CleanupOwnedControllerWork: owned=%v err=%v", owned, err)
 	}
@@ -2178,7 +2178,7 @@ func TestSettleOrphanedTurnsFailsTurnlessCompaction(t *testing.T) {
 		}
 	}
 
-	if err := s.SettleOrphanedTurns(ctx, session, histClock.Add(time.Minute)); err != nil {
+	if err := s.SettleOrphanedTurns(ctx, session, "", histClock.Add(time.Minute)); err != nil {
 		t.Fatalf("SettleOrphanedTurns: %v", err)
 	}
 	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
@@ -2192,6 +2192,9 @@ func TestSettleOrphanedTurnsFailsTurnlessCompaction(t *testing.T) {
 	// Nothing settles a compaction row with no turn once its controller is gone.
 	if states["cycle-compaction"] != domain.ActivityStatusFailed {
 		t.Errorf("turn-less compaction = %q, want failed", states["cycle-compaction"])
+	}
+	if row := activitiesByID(t, s, conversation)["cycle-compaction"]; string(row.Detail) != `{"event":"compaction","error":"No result reported"}` {
+		t.Fatalf("unreported compaction detail = %s", row.Detail)
 	}
 	// Other turn-less rows settle by their own updates, as before.
 	if states["cycle-tool"] != domain.ActivityStatusRunning {
@@ -2269,7 +2272,7 @@ func TestCleanupOwnedControllerWorkOnlySettlesReboundSessionWork(t *testing.T) {
 	seedWork(newSession, "new-generation", "new", histClock.Add(time.Minute))
 
 	owned, err := s.CleanupOwnedControllerWork(ctx, oldSession, conversation.ID,
-		"old-generation", histClock.Add(2*time.Minute))
+		"old-generation", true, histClock.Add(2*time.Minute))
 	if err != nil || !owned {
 		t.Fatalf("CleanupOwnedControllerWork(old): owned=%v err=%v", owned, err)
 	}

@@ -17,25 +17,28 @@
  */
 
 import { router } from "expo-router";
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type TextStyle } from "react-native";
 import { scmUserAvatarUrl } from "../../../product-ui/src/scm-avatar";
 import { AccountAvatar } from "../AccountAvatar";
 import { AgentLogo } from "../AgentLogo";
 import { AppSymbol } from "../AppSymbol";
 import type { DashboardSession } from "../api";
+import { CLOUD_HOST_ID } from "../cloud/mapping";
 import type { ServerConfig } from "../config";
 import { haptics } from "../haptics";
 import { sessionHostId } from "../hostedRows";
 import { Feather, type FeatherIconName } from "../icons";
 import { openGitHub } from "../openGitHub";
-import { useApp } from "../store";
+import { useOrchestratorSessions } from "../orchestrator/useWorkerOwners";
+import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { font, iconSize, prose, radius, space, type } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
 import { userMessageSurfaceStyle } from "./chatChrome";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { useCloudChat } from "./cloudRenderSource";
 import { githubSegments, type GitHubSegment } from "./githubHtml";
 import { formatReplyTime } from "./replyTime";
 import { readSession, sessionReadKey } from "./sessionLookup";
@@ -64,7 +67,8 @@ import {
 	type ReviewComment,
 	type WorkerUpdate,
 } from "./automationMessages";
-import type { ConversationItem } from "./types";
+import { OrchestratorBubble } from "./OrchestratorBubble";
+import type { ConversationItem, ConversationMessage } from "./types";
 
 /** `HH:MM` in the device's zone, written by hand: Hermes' Intl is partial. */
 export function clockTime(iso: string): string {
@@ -108,7 +112,7 @@ const STATES: Record<string, { label: string; attention?: boolean }> = {
 	done: { label: "done" },
 };
 
-type WorkerDirectory = { sessions: ReadonlyMap<string, DashboardSession>; config: ServerConfig | null };
+type WorkerDirectory = { sessions: ReadonlyMap<string, DashboardSession>; config: ServerConfig | null; hostId?: string };
 const WorkerSessions = createContext<WorkerDirectory | null>(null);
 
 // What a row reads from a session; a poll that changes nothing here changes no row.
@@ -122,11 +126,15 @@ const directoryEntry = (session: DashboardSession) =>
  * when something they show changes, keeps settled rows from redrawing.
  */
 export function WorkerSessionsProvider({ children }: { children: ReactNode }) {
-	const { sessions, config } = useApp();
+	const sessions = useAppSelector((state) => state.sessions);
+	const machine = useAppSelector((state) => state.config);
+	const cloud = useCloudChat();
+	const config = cloud ? null : machine;
+	const hostId = cloud ? CLOUD_HOST_ID : machine?.hostId;
 	const signature = sessions.map(directoryEntry).join("\n");
 	// Keyed on the signature, not the array: a poll returns a new array with the same sessions.
 	const directory = useMemo(() => new Map(sessions.map((session) => [session.id, session])), [signature]);
-	const value = useMemo(() => ({ sessions: directory, config }), [directory, config]);
+	const value = useMemo(() => ({ sessions: directory, config, hostId }), [directory, config, hostId]);
 	return <WorkerSessions.Provider value={value}>{children}</WorkerSessions.Provider>;
 }
 
@@ -145,7 +153,7 @@ export const ConversationHarness = createContext<string | undefined>(undefined);
  * board leaves it out (a daemon that pages its archive omits finished workers,
  * and those are most of the workers that report).
  */
-function useSession(sessionId: string | undefined): DashboardSession | undefined {
+export function useSession(sessionId: string | undefined): DashboardSession | undefined {
 	const { sessions, config } = useWorkerDirectory();
 	const live = sessionId ? sessions.get(sessionId) : undefined;
 	const key = config && sessionId && !live ? sessionReadKey(config, sessionId) : undefined;
@@ -160,20 +168,20 @@ function useSession(sessionId: string | undefined): DashboardSession | undefined
 }
 
 /** The worker's harness mark; until its session is read, or if it cannot be, the chat's own agent. */
-function WorkerLogo({ session }: { session: DashboardSession | undefined }) {
+export function WorkerLogo({ session, harness }: { session: DashboardSession | undefined; harness?: string }) {
 	const fallback = useContext(ConversationHarness);
-	return <AgentLogo harness={session?.harness || fallback} size={16} />;
+	return <AgentLogo harness={session?.harness || harness || fallback} size={16} />;
 }
 
-function useOpenSession(update: Pick<WorkerUpdate, "sessionId" | "projectId">) {
-	const { config } = useWorkerDirectory();
+export function useOpenSession(update: Pick<WorkerUpdate, "sessionId" | "projectId">) {
+	const { hostId } = useWorkerDirectory();
 	const session = useSession(update.sessionId);
 	const projectId = update.projectId ?? session?.projectId;
 	if (!update.sessionId || !projectId) return undefined;
 	const id = update.sessionId;
 	return () => {
 		haptics.tap();
-		router.push({ pathname: "/session/[id]", params: { id, projectId, hostId: (session && sessionHostId(session)) ?? config?.hostId } });
+		router.push({ pathname: "/session/[id]", params: { id, projectId, hostId: (session && sessionHostId(session)) ?? hostId } });
 	};
 }
 
@@ -182,7 +190,7 @@ function useOpenSession(update: Pick<WorkerUpdate, "sessionId" | "projectId">) {
  * session's chat for `ao://sessions/…`, the in-app browser for a forge page.
  */
 function useOpenSafeLink() {
-	const { config, sessions } = useWorkerDirectory();
+	const { hostId, sessions } = useWorkerDirectory();
 	return (href: string) => {
 		const target = safeLink(href);
 		if (!target) return;
@@ -192,7 +200,7 @@ function useOpenSafeLink() {
 			return;
 		}
 		const session = sessions.get(target.sessionId);
-		router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: (session && sessionHostId(session)) ?? config?.hostId } });
+		router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: (session && sessionHostId(session)) ?? hostId } });
 	};
 }
 
@@ -315,7 +323,7 @@ const WorkerUpdateRow = memo(function WorkerUpdateRow({ update }: { update: Work
 function ArtifactLine({ path, update, hostId }: { path: string; update: WorkerUpdate; hostId?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const { config } = useWorkerDirectory();
+	const directory = useWorkerDirectory();
 	const entry = artifactEntry(path, update.sessionId);
 	const name = path.split("/").at(-1);
 	const content = (
@@ -330,11 +338,31 @@ function ArtifactLine({ path, update, hostId }: { path: string; update: WorkerUp
 		<Pressable
 			accessibilityRole="link"
 			accessibilityLabel={`Open ${name}`}
-			onPress={() => { haptics.tap(); router.push({ pathname: "/artifact/[sessionId]", params: { sessionId, path: entry, hostId: hostId ?? config?.hostId } }); }}
+			onPress={() => { haptics.tap(); router.push({ pathname: "/artifact/[sessionId]", params: { sessionId, path: entry, hostId: hostId ?? directory.hostId } }); }}
 			style={({ pressed }) => [styles.artifact, pressed && styles.pressed]}
 		>
 			{content}
 		</Pressable>
+	);
+}
+
+/** The name and look of the V2 orchestrator that sent something, when the app shows it as one. */
+function useOrchestratorSender(session: DashboardSession | undefined, sessionId: string | undefined) {
+	const { hostId } = useWorkerDirectory();
+	const orchestratorOf = useOrchestratorSessions();
+	return orchestratorOf((session && sessionHostId(session)) ?? hostId ?? "", sessionId);
+}
+
+/** The task an orchestrator opened this worker's chat with, as its message. `children`, the user's bubble, stays for any other sender. */
+export function OpeningBrief({ message, text, note, children }: { message: ConversationMessage; text: string; note?: string; children: ReactNode }) {
+	const session = useSession(message.senderSessionId);
+	const open = useOpenSession({ sessionId: message.senderSessionId, projectId: message.senderProjectId });
+	const orchestrator = useOrchestratorSender(session, message.senderSessionId);
+	if (!orchestrator) return <>{children}</>;
+	return (
+		<OrchestratorBubble testID="opening-brief" {...orchestrator} note={note ?? formatReplyTime(message.createdAt)} onOpen={open}>
+			<Folded><ChatMarkdown text={safeMarkdown(text)} fitsText /></Folded>
+		</OrchestratorBubble>
 	);
 }
 
@@ -343,6 +371,14 @@ function FromAgent({ update }: { update: WorkerUpdate }) {
 	const styles = useThemedStyles(makeStyles);
 	const session = useSession(update.sessionId);
 	const openSession = useOpenSession(update);
+	const orchestrator = useOrchestratorSender(session, update.sessionId);
+	if (orchestrator) {
+		return (
+			<OrchestratorBubble testID="agent-message" {...orchestrator} note={formatReplyTime(update.createdAt)} onOpen={openSession}>
+				<Folded><ChatMarkdown text={safeMarkdown(update.body)} fitsText /></Folded>
+			</OrchestratorBubble>
+		);
+	}
 	const name = session?.kind === "orchestrator" ? "Orchestrator" : session?.displayName || update.name;
 	return (
 		<View style={styles.event} testID="agent-message">
@@ -597,18 +633,21 @@ export function GitHubComment({ body }: { body: string }) {
 	return <GitHubSegments segments={segments} />;
 }
 
-function GitHubSegments({ segments }: { segments: readonly GitHubSegment[] }) {
+const drawMarkdown = (text: string): ReactNode => <ChatMarkdown text={safeMarkdown(text)} />;
+
+/** `draw` draws each Markdown run, which the author wrote: it must make the text safe itself. */
+export function GitHubSegments({ segments, draw = drawMarkdown }: { segments: readonly GitHubSegment[]; draw?: (text: string) => ReactNode }) {
 	const styles = useThemedStyles(makeStyles);
 	return (
 		<View style={styles.github}>
 			{segments.map((segment, index) => segment.kind === "markdown"
-				? <ChatMarkdown key={index} text={safeMarkdown(segment.text)} />
-				: <GitHubSection key={index} section={segment} />)}
+				? <Fragment key={index}>{draw(segment.text)}</Fragment>
+				: <GitHubSection key={index} section={segment} draw={draw} />)}
 		</View>
 	);
 }
 
-function GitHubSection({ section }: { section: Extract<GitHubSegment, { kind: "details" }> }) {
+function GitHubSection({ section, draw }: { section: Extract<GitHubSegment, { kind: "details" }>; draw: (text: string) => ReactNode }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const unfold = useContext(Unfold);
@@ -631,7 +670,7 @@ function GitHubSection({ section }: { section: Extract<GitHubSegment, { kind: "d
 				<AppSymbol name={open ? "chevronDown" : "chevronForward"} size={iconSize.xs} color={t.textTertiary} weight="semibold" />
 				<ReportInline text={section.summary} style={styles.sectionSummary} />
 			</Pressable>
-			{open && section.body.length > 0 ? <View style={styles.sectionBody}><GitHubSegments segments={section.body} /></View> : null}
+			{open && section.body.length > 0 ? <View style={styles.sectionBody}><GitHubSegments segments={section.body} draw={draw} /></View> : null}
 		</View>
 	);
 }

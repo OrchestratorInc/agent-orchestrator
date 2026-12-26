@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { CloudCpBillingSummary, CloudCpPlanLimits, CloudCpPlanOffer } from "../../cloud-cp/types";
 import { DEFAULT_NUDGES_CONFIG, nudgesConfig, type NudgesConfig } from "../config";
-import { canContinueOnCredits, nearLimitNudge, nextPlan, paysSelfServe, reengageNudge, tryCloudNudge, upgradeNudge } from "../rules";
+import { canContinueOnCredits, nearLimitNudge, nextPlan, paysSelfServe, shownPlanPause, tryCloudNudge, upgradeNudge } from "../rules";
 
 const NOW = Date.parse("2026-12-04T12:00:00Z");
 const HOUR = 60 * 60_000;
@@ -59,8 +59,8 @@ describe("nudgesConfig", () => {
 	});
 
 	it("takes each field over its default and drops bad ones", () => {
-		const config = nudgesConfig({ enabled: true, warnPct: 80, urgentPct: 95, tryCloud: false, reengageDays: -2 });
-		expect(config).toMatchObject({ warnPct: 80, urgentPct: 95, tryCloud: false, reengageDays: 10, upgrade: true });
+		const config = nudgesConfig({ enabled: true, warnPct: 80, urgentPct: 95, tryCloud: false, upgradeLimitDays: -2 });
+		expect(config).toMatchObject({ warnPct: 80, urgentPct: 95, tryCloud: false, upgradeLimitDays: 2, upgrade: true });
 	});
 
 	it("falls back to both thresholds when they cross", () => {
@@ -82,6 +82,16 @@ describe("nearLimitNudge", () => {
 		expect(both).toMatchObject({ scope: "week", level: "urgent" });
 		const tie = nearLimitNudge(summary({}, { windowUsedMinutes: 270, weeklyUsedMinutes: 900 }), CONFIG, NOW);
 		expect(tie).toMatchObject({ scope: "week", level: "warn" });
+	});
+
+	it("only ever warns about, and names, the week when the window is no limit of its own", () => {
+		const equal = summary({}, { windowUsedMinutes: 1200, windowLimitMinutes: 1200, weeklyUsedMinutes: 600 });
+		expect(nearLimitNudge(equal, CONFIG, NOW)).toBeNull();
+		const pause = { scope: "window" as const, resetsAt: new Date(NOW + HOUR).toISOString() };
+		const spent = summary({}, { windowUsedMinutes: 1200, windowLimitMinutes: 1200, weeklyUsedMinutes: 1200 });
+		expect(shownPlanPause(pause, spent)).toEqual({ scope: "week", resetsAt: spent.usage?.weeklyResetsAt });
+		expect(shownPlanPause(pause, equal)).toEqual({ scope: "week", resetsAt: pause.resetsAt });
+		expect(shownPlanPause(pause, summary())).toEqual(pause);
 	});
 
 	it("keys each window apart, so a new window is a new nudge", () => {
@@ -168,29 +178,6 @@ describe("canContinueOnCredits", () => {
 		expect(canContinueOnCredits(summary(credits({ overflowEnabled: true })))).toBe(false);
 		expect(canContinueOnCredits(summary(credits({ balance: 0, balanceMinutes: 0 })))).toBe(false);
 		expect(canContinueOnCredits(undefined)).toBe(false);
-	});
-});
-
-describe("reengageNudge", () => {
-	it("reminds a paying org whose cloud has been quiet for reengageDays", () => {
-		const quiet = summary({ nudgeSignals: { limitDays: 0, windowDays: 7, lastSessionAt: new Date(NOW - 12 * DAY).toISOString() } });
-		expect(reengageNudge(quiet, CONFIG, NOW)).toMatchObject({ idleDays: 12, plan: "starter", weeklyHours: 20, renewsAt: "2026-12-14T00:00:00Z" });
-		const busy = summary({ nudgeSignals: { limitDays: 0, windowDays: 7, lastSessionAt: new Date(NOW - 2 * DAY).toISOString() } });
-		expect(reengageNudge(busy, CONFIG, NOW)).toBeNull();
-	});
-
-	it("names an org that never ran a cloud session", () => {
-		const never = reengageNudge(summary({ nudgeSignals: { limitDays: 0, windowDays: 7 } }), CONFIG, NOW);
-		expect(never).toMatchObject({ kind: "reengage", plan: "starter" });
-		expect(never?.idleDays).toBeUndefined();
-	});
-
-	it("never reminds Free, contract or canceling orgs", () => {
-		const signals = { nudgeSignals: { limitDays: 0, windowDays: 7 } };
-		expect(reengageNudge(summary({ ...signals, entitled: false, plan: "free" }), CONFIG, NOW)).toBeNull();
-		expect(reengageNudge(summary({ ...signals, billingMode: "contract" }), CONFIG, NOW)).toBeNull();
-		expect(reengageNudge(summary({ ...signals, cancelAt: "2026-12-30T00:00:00Z" }), CONFIG, NOW)).toBeNull();
-		expect(reengageNudge(summary(signals), { ...CONFIG, reengage: false }, NOW)).toBeNull();
 	});
 });
 

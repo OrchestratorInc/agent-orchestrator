@@ -37,9 +37,6 @@ type PRReviewCommentLink = contract.PullRequestReviewCommentLink
 // PRMergeabilitySummary describes whether a PR can be merged and why.
 type PRMergeabilitySummary = contract.PullRequestMergeabilitySummary
 
-// PRConflictFile is one file involved in a PR merge conflict.
-type PRConflictFile = contract.PullRequestConflictFile
-
 // ListPRSummaries returns all PRs owned by a session with concise SCM details
 // assembled from persisted PR/check/review facts.
 func (s *Service) ListPRSummaries(ctx context.Context, id domain.SessionID) ([]PRSummary, error) {

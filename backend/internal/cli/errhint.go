@@ -45,7 +45,8 @@ func findHint(err error) (hint string, fromDaemon bool) {
 	var h errorHinter
 	for err != nil && errors.As(err, &h) {
 		if hint := h.errorHint(); hint != "" {
-			return hint, errors.As(h, new(apiResponseError))
+			_, own := h.(hintedError)
+			return hint, !own && errors.As(h, new(apiResponseError))
 		}
 		err = errors.Unwrap(h)
 	}
@@ -97,12 +98,23 @@ func findUnknownCommand(root *cobra.Command, args []string) error {
 	return nil
 }
 
+var movedCommands = map[string]string{
+	"list":     "session ls",
+	"kill":     "session kill",
+	"delete":   "session delete",
+	"claim-pr": "session claim-pr",
+}
+
 func unknownSubcommand(cmd *cobra.Command, typed string) error {
 	cmd.SuggestionsMinimumDistance = 2
+	suggestions := cmd.SuggestionsFor(typed)
+	if moved, ok := movedCommands[typed]; ok && !cmd.HasParent() {
+		suggestions = []string{moved}
+	}
 	return unknownNameError{
 		err:         fmt.Errorf("unknown command %q for %q", typed, cmd.CommandPath()),
 		hint:        fmt.Sprintf("run `%s --help` to see the commands", cmd.CommandPath()),
-		suggestions: cmd.SuggestionsFor(typed),
+		suggestions: suggestions,
 	}
 }
 

@@ -40,7 +40,7 @@ function projectReferences(projects: WorkspaceSummary[], session: Pick<Workspace
 	const orchestrator = newestActiveOrchestrator(all);
 	// Newest first by when it was created, so rows do not trade places as agents work.
 	const workers = all
-		.filter((other) => sessionIsActive(other) && !isOrchestratorSession(other) && !other.botHome && !other.needsResume && other.mode !== "tui")
+		.filter((other) => sessionIsActive(other) && !isOrchestratorSession(other) && !other.needsResume && other.mode !== "tui")
 		.sort((a, b) => createdAt(b) - createdAt(a) || a.id.localeCompare(b.id));
 	const others = [...(orchestrator ? [orchestrator] : []), ...workers].filter((other) => other.id !== session.id);
 	const title = (other: WorkspaceSession) => (other === orchestrator ? t("mention.orchestrator") : other.title.trim() || other.id);

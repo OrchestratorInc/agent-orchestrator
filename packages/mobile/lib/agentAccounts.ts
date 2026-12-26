@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, apiRequest } from "./api";
+import { ApiError, apiRequest, SESSION_SWITCH_TIMEOUT_MS } from "./api";
 import type { ServerConfig } from "./config";
 import { QUOTA_CRITICAL_PERCENT, QUOTA_WARN_PERCENT, resetLabel } from "./chat/conversationChrome";
 import type { PickerOption } from "./NativePickerList";
@@ -210,7 +210,7 @@ export async function moveSessionAgentAccount(cfg: ServerConfig, sessionId: stri
 	await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}`, {
 		method: "PUT",
 		body: JSON.stringify(stopTurn ? { accountId, stopTurn: true } : { accountId }),
-	});
+	}, SESSION_SWITCH_TIMEOUT_MS);
 }
 
 /** `mark` draws each row's avatar, given the account. `keepId` is the account shown as chosen (see `oneRowPerLogin`). */

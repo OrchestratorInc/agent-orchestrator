@@ -131,17 +131,31 @@ type Plan struct {
 	// sign-in.
 	signedInScreens []string
 	signOutSteps    []guidedStep
-	// codePrompt is the text a guided login's CLI shows when it waits for the
-	// authorization code the browser page displays; while it shows, the panel
-	// offers its code box and SubmitLoginCode types the code into the CLI.
-	// codeRejected is the text the CLI shows when it rejects that code.
-	codePrompt   string
+	// codePrompts are the texts, in lower case, a guided login's CLI shows
+	// when it waits for the authorization code the browser page displays;
+	// they match the screen without regard to case. While one shows, the
+	// panel offers its code box and SubmitLoginCode types the code into the
+	// CLI. codeRejected is the text the CLI shows when it rejects that code.
+	codePrompts  []string
 	codeRejected string
 	// unsupportedScreens are texts of CLI screens a guided login has no
 	// reviewed step for. The hidden terminal offers no way to answer them, so
 	// a login that reaches one fails at once instead of waiting out its
-	// deadline.
-	unsupportedScreens []string
+	// deadline. methodUnsupportedScreens are such screens for one guided
+	// method only, matched like a step's screen (readyText without
+	// unlessText); their other step fields are unused.
+	unsupportedScreens       []string
+	methodUnsupportedScreens map[string][]guidedStep
+	// loginCommand is a login subcommand and flags that sign in by printing
+	// the sign-in link and waiting for its code, without opening a browser;
+	// loginCommandMethod is the guided method it replaces. When the CLI's
+	// help for the subcommand lists every flag, that method runs it instead
+	// of walking its menu steps, and the panel opens the link.
+	// loginCommandDone is the text the command prints once it has signed in;
+	// it must show when the command exits for the login to succeed.
+	loginCommand       []string
+	loginCommandMethod string
+	loginCommandDone   string
 	// accountFolders lets a guided method add an agent account: it runs in
 	// the account folder the account catalog describes, with that folder's
 	// arguments, and finishes on that folder's sign-in check (the CLI's own
@@ -192,6 +206,7 @@ type Service struct {
 	// endpointProbeClient asks a custom endpoint which auth style it accepts;
 	// nil uses harnessendpoint.ProbeClient. Tests point it at a local server.
 	endpointProbeClient *http.Client
+	onEndpointChanged   func(string)
 	selfExecutable      func() (string, error)
 	mu                  sync.Mutex
 	// keysMu serializes changes to AO's provider keys and their OS user
@@ -202,6 +217,10 @@ type Service struct {
 	closed         bool
 	commandContext func(context.Context, string, ...string) *exec.Cmd
 	loginTimeout   time.Duration
+	// loginCommands caches hasLoginCommand's answer per binary file, so a
+	// sign-in does not wait for the CLI's help each time it starts.
+	loginCommandsMu sync.Mutex
+	loginCommands   map[loginCommandKey]bool
 }
 
 // New creates an authentication-plan service.

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 
 	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -433,19 +434,96 @@ func V2SessionSnapshot(ctx context.Context, home, database, id string) (string, 
 	if source == "" || source == current {
 		return "", nil
 	}
-	if exists, err := v2HasSession(ctx, current, id); exists || err != nil {
+	if exists, err := storeHasSession(ctx, current, "session_v2", id); exists || err != nil {
 		return "", err
 	}
-	if exists, err := v2HasSession(ctx, source, id); !exists || err != nil {
+	if exists, err := storeHasSession(ctx, source, "session_v2", id); !exists || err != nil {
 		return "", err
 	}
-	snapshot, err := os.MkdirTemp(home, ".session-source-")
+	return stageSnapshot(home, id, func(destination string) error { return snapshotSQLiteDatabase(ctx, source, destination) })
+}
+
+// V1SessionSnapshot stages an OpenCode 1 store that holds only session id:
+// OpenCode 2 converts a whole store before it can use any session in it.
+func V1SessionSnapshot(ctx context.Context, home, store, database, id string) (string, error) {
+	source := v2SourceDatabase(store, database)
+	if source == "" {
+		return "", errors.Errorf("%w: no store in %s", ports.ErrOpenCodeHistoryGone, store)
+	}
+	if exists, err := storeHasSession(ctx, source, "session", id); err != nil {
+		return "", err
+	} else if !exists {
+		return "", errors.Errorf("%w: %s is not in %s", ports.ErrOpenCodeHistoryGone, id, source)
+	}
+	return stageSnapshot(home, id, func(destination string) error { return copyV1Session(ctx, source, destination, id) })
+}
+
+func copyV1Session(ctx context.Context, source, destination, id string) (err error) {
+	db, err := sql.Open("sqlite", destination)
 	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, `PRAGMA busy_timeout = 10000`); err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, `ATTACH ? AS v1`, ReadOnlyDSN(source, 0)); err != nil {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	statements, err := v1SessionStatements(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, statement := range statements {
+		if _, err := tx.ExecContext(ctx, statement, id); err != nil {
+			return errors.Errorf("opencode: copy session %s: %w", id, err)
+		}
+	}
+	return tx.Commit()
+}
+
+func v1SessionStatements(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT m.sql, CASE WHEN m.type = 'table' THEN format('INSERT INTO main."%w" SELECT * FROM v1."%w"', m.name, m.name) ||
+		coalesce((SELECT ' WHERE ' || c.name || ' = ?1' FROM pragma_table_info(m.name, 'v1') AS c
+			WHERE c.name IN ('session_id', 'aggregate_id') OR (m.name = 'session' AND c.name = 'id')), '') ELSE '' END
+		FROM v1.sqlite_master AS m WHERE m.sql IS NOT NULL AND m.name NOT LIKE 'sqlite_%' ORDER BY m.type = 'table' DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var statements []string
+	for rows.Next() {
+		var create, fill string
+		if err := rows.Scan(&create, &fill); err != nil {
+			return nil, err
+		}
+		statements = append(statements, create, fill)
+	}
+	return statements, rows.Err()
+}
+
+// V1SessionConverted relies on OpenCode 2 writing a session with all its messages at once.
+func V1SessionConverted(ctx context.Context, snapshot, id string) (bool, error) {
+	return storeHasSession(ctx, filepath.Join(snapshot, "opencode", V2DatabaseName), "session_v2", id)
+}
+
+// stageSnapshot names the copy after its session, so opening the session again
+// replaces a copy that a killed daemon left behind.
+func stageSnapshot(home, id string, copyTo func(destination string) error) (string, error) {
+	snapshot := filepath.Join(home, ".session-source-"+id)
+	if err := os.RemoveAll(snapshot); err != nil {
 		return "", err
 	}
 	dir := filepath.Join(snapshot, "opencode")
-	if err = os.Mkdir(dir, 0o700); err == nil {
-		err = snapshotSQLiteDatabase(ctx, source, filepath.Join(dir, V2DatabaseName))
+	err := os.MkdirAll(dir, 0o700)
+	if err == nil {
+		err = copyTo(filepath.Join(dir, V2DatabaseName))
 	}
 	if err != nil {
 		return "", errors.Join(err, os.RemoveAll(snapshot))
@@ -453,7 +531,7 @@ func V2SessionSnapshot(ctx context.Context, home, database, id string) (string, 
 	return snapshot, nil
 }
 
-func v2HasSession(ctx context.Context, path, id string) (bool, error) {
+func storeHasSession(ctx context.Context, path, table, id string) (bool, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -470,10 +548,10 @@ func v2HasSession(ctx context.Context, path, id string) (bool, error) {
 	}
 	defer func() { _ = db.Close() }()
 	var exists bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_v2')`).Scan(&exists); err != nil || !exists {
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)`, table).Scan(&exists); err != nil || !exists {
 		return false, err
 	}
-	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_v2 WHERE id = ?)`, id).Scan(&exists)
+	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+table+` WHERE id = ?)`, id).Scan(&exists)
 	return exists, err
 }
 

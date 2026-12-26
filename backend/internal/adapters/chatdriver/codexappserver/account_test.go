@@ -22,7 +22,9 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 	clientReads, serverWrites := io.Pipe()
 	var gotArgs []string
 	var gotEnv []string
-	factory := NewAccountFactory(fakePlugin{bin: "codex"}, slog.New(slog.DiscardHandler))
+	t.Setenv("CODEX_SQLITE_HOME", "")
+	sqliteHome := t.TempDir()
+	factory := NewAccountFactoryWithResolver(fakePlugin{bin: "codex"}.ResolveBinary, sqliteHome, slog.New(slog.DiscardHandler))
 	factory.spawn = func(_ context.Context, _, _ string, env, args []string) (*process, error) {
 		gotArgs, gotEnv = append([]string(nil), args...), append([]string(nil), env...)
 		return &process{stdin: clientWrites, stdout: clientReads, stop: func() error { return serverWrites.Close() }}, nil
@@ -52,10 +54,11 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 	if !slices.Equal(gotArgs, []string{"-c", `cli_auth_credentials_store="file"`, "app-server"}) {
 		t.Fatalf("args = %#v", gotArgs)
 	}
-	if !slices.ContainsFunc(gotEnv, func(value string) bool {
-		return len(value) > len("CODEX_HOME=") && value[:len("CODEX_HOME=")] == "CODEX_HOME="
-	}) {
-		t.Fatalf("env does not contain CODEX_HOME: %#v", gotEnv)
+	if !slices.Contains(gotEnv, "CODEX_HOME="+home) {
+		t.Fatal("expected the saved login home in CODEX_HOME")
+	}
+	if !slices.Contains(gotEnv, "CODEX_SQLITE_HOME="+sqliteHome) {
+		t.Fatal("expected the shared directory in CODEX_SQLITE_HOME")
 	}
 	if account.Authentication != domain.AgentAuthenticationAuthorized || account.Method != domain.CodexAuthMethodChatGPT || account.Email == nil || *account.Email != "person@example.com" {
 		t.Fatalf("account = %#v", account)

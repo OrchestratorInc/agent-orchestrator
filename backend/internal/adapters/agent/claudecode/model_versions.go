@@ -86,6 +86,17 @@ func parseCLIVersion(text string) (cliVersion, bool) {
 	return parsed, true
 }
 
+// VersionOlderThan reports whether installed is a Claude Code version below
+// minimum. A version it cannot read is not older.
+func VersionOlderThan(installed, minimum string) bool {
+	current, ok := parseCLIVersion(installed)
+	if !ok {
+		return false
+	}
+	floor, ok := parseCLIVersion(minimum)
+	return ok && current.less(floor)
+}
+
 func (v cliVersion) less(other cliVersion) bool {
 	for i := range v {
 		if v[i] != other[i] {

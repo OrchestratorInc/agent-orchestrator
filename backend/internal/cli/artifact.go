@@ -84,6 +84,7 @@ func newArtifactCommand(ctx *commandContext) *cobra.Command {
 	}
 	get.Flags().StringVarP(&output, "output", "o", "", "File to save to, or - for standard output")
 	cmd.AddCommand(add, ls, markJSON(get))
+	cmd.AddCommand(newArtifactShareCommands(ctx)...)
 	return cmd
 }
 

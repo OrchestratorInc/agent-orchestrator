@@ -54,6 +54,22 @@ export const ARRIVAL_CLOCK_SKEW_MS = 5_000;
  * text fade-in so text already written while away lands immediately.
  */
 export const STREAM_OPEN_QUIET_MS = 1_000;
+export const COMPOSER_TYPING_QUIET_MS = 500;
+
+let composerTypedAt = Number.NEGATIVE_INFINITY;
+
+export function markComposerTyping(): void {
+	composerTypedAt = performance.now();
+}
+
+export function isComposerActivelyTyping(): boolean {
+	const elapsed = performance.now() - composerTypedAt;
+	return elapsed >= 0 && elapsed < COMPOSER_TYPING_QUIET_MS;
+}
+
+export function resetComposerTyping(): void {
+	composerTypedAt = Number.NEGATIVE_INFINITY;
+}
 
 export function createChatEntranceGate(): ChatEntranceGate {
 	return { floor: undefined, settled: false, played: new Set(), seen: undefined, watchingSince: Date.now(), catchUpAt: -Infinity, returnedAt: -Infinity };

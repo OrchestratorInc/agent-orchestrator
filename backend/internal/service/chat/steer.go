@@ -44,6 +44,9 @@ var (
 	// ErrTurnNotQueued reports a selected source that has already dispatched,
 	// settled, or been claimed by another promotion.
 	ErrTurnNotQueued = errors.New("turn is not queued")
+	// ErrTurnNotNextQueued refuses to send a queued turn now while an earlier one
+	// still waits: starting the queue sends the earliest first.
+	ErrTurnNotNextQueued = errors.New("an earlier queued turn goes first")
 	// ErrPromotionUncertain prevents automatic redelivery after the provider may
 	// have accepted guidance but AO could not durably record the result.
 	ErrPromotionUncertain = errors.New("queued turn promotion delivery is uncertain")
@@ -146,7 +149,12 @@ func (s *Service) Steer(
 		return SteerResult{}, err
 	}
 	defer release()
-	return controller.Steer(ctx, msg)
+	_, heard := s.heardUser(ctx, record, msg)
+	result, err := controller.Steer(ctx, msg)
+	if err == nil {
+		heard(false)
+	}
+	return result, err
 }
 
 func (s *Service) steerReceipt(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) (SteerResult, bool, error) {
@@ -213,11 +221,13 @@ func (s *Service) SteerOrSend(
 	if msg.SenderSessionID != "" {
 		msg.Origin = domain.MessageOriginAutomation
 	}
+	heard := func(bool) {}
 	if !recoverOnly {
 		record, err := s.requireChatSession(ctx, id)
 		if err != nil {
 			return SteerOrSendResult{}, err
 		}
+		_, heard = s.heardUser(ctx, record, msg)
 		if _, writerErr := s.checkOtherWriter(ctx, record); writerErr != nil {
 			conversation, err := s.store.ConversationForSession(ctx, id)
 			if err != nil {
@@ -234,7 +244,11 @@ func (s *Service) SteerOrSend(
 		return SteerOrSendResult{}, err
 	}
 	defer release()
-	return controller.SteerOrSend(ctx, msg, recoverOnly)
+	result, err := controller.SteerOrSend(ctx, msg, recoverOnly)
+	if err == nil {
+		heard(false)
+	}
+	return result, err
 }
 
 // PromoteQueuedTurn delivers one already queued turn into the active turn. The
@@ -251,9 +265,6 @@ func (s *Service) PromoteQueuedTurn(
 	if err != nil {
 		return PromoteQueuedTurnResult{}, err
 	}
-	if _, ok := controller.steerer(); !ok {
-		return PromoteQueuedTurnResult{}, ErrSteerUnsupported
-	}
 	return controller.PromoteQueuedTurn(ctx, turnID)
 }
 
@@ -267,14 +278,12 @@ func (c *Controller) steerer() (ports.ChatSteerer, bool) {
 
 // PromoteQueuedTurn reserves a durable queue item, asks the provider to absorb
 // it, then records the destination and retires the source as one store operation.
+// With no turn running it sends the item as the next turn instead, which an
+// agent that cannot steer supports too.
 func (c *Controller) PromoteQueuedTurn(
 	ctx context.Context,
 	turnID string,
 ) (PromoteQueuedTurnResult, error) {
-	steerer, ok := c.steerer()
-	if !ok {
-		return PromoteQueuedTurnResult{}, ErrSteerUnsupported
-	}
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	if c.handoffActive() {
@@ -292,6 +301,18 @@ func (c *Controller) PromoteQueuedTurn(
 		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
 	}
 
+	if QueuedSwitchResetsContext(source.ProviderSwitchJSON) {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: this message must wait for a fresh session", ErrSteerUnsupported)
+	}
+
+	if !c.busy() {
+		return c.startQueueLocked(ctx, turnID)
+	}
+
+	steerer, ok := c.steerer()
+	if !ok {
+		return PromoteQueuedTurnResult{}, ErrSteerUnsupported
+	}
 	target, ok := c.awaitAcknowledgedTurn(ctx)
 	if !ok {
 		return PromoteQueuedTurnResult{}, ErrNoActiveTurn
@@ -379,6 +400,70 @@ func (c *Controller) PromoteQueuedTurn(
 	}, nil
 }
 
+// startQueueLocked sends the next queued turn when no turn is running, so there
+// is nothing to steer into. The queue then waits only because nothing started it:
+// a failed turn holds it, or nothing has been sent since. It starts the queue the
+// way sending a new message would, by releasing that hold and draining.
+func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (PromoteQueuedTurnResult, error) {
+	next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID)
+	if errors.Is(err, domain.ErrNoQueuedTurn) {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
+	}
+	if err != nil {
+		return PromoteQueuedTurnResult{}, err
+	}
+	if next.TurnID != turnID {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotNextQueued, turnID)
+	}
+	if next.Origin != domain.MessageOriginHuman && !next.AuthoredByUser {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
+	}
+	// A drain would wait here and leave the message for later, so refuse it, as a
+	// send does, while the queue is still held.
+	if c.waitingForResume(ctx) {
+		return PromoteQueuedTurnResult{}, ErrControllerHandoff
+	}
+	if err := c.sendBlocked(ctx); err != nil {
+		return PromoteQueuedTurnResult{}, err
+	}
+	// A drain skips a message it cannot send and starts the next one. The user chose
+	// this one, so check it while the queue is still held.
+	if _, err := c.queuedBatchInput(ctx, []domain.QueuedTurn{next}, nil); err != nil {
+		if _, invalid := invalidBatchTurn(err); !invalid {
+			return PromoteQueuedTurnResult{}, err
+		}
+		if settleErr := c.store.SettleTurnByID(ctx, turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
+			return PromoteQueuedTurnResult{}, settleErr
+		}
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, err)
+	}
+	if err := releaseHeldQueue(ctx, c.store, c.conversation.ID); err != nil {
+		return PromoteQueuedTurnResult{}, errors.Errorf("release held queue: %w", err)
+	}
+	if err := c.drainLocked(ctx, true); err != nil {
+		return PromoteQueuedTurnResult{}, err
+	}
+	sent, err := c.store.TurnByID(ctx, turnID)
+	if err != nil {
+		return PromoteQueuedTurnResult{}, err
+	}
+	switch sent.State {
+	case domain.TurnStateQueued:
+		// The drain can leave the queue to an agent switch, a refresh of the agent or the
+		// cleanup of a stopped turn, which sends this message once it is done.
+		c.mu.Lock()
+		accepted := c.queuedSwitchAsked || c.queuedSwitchDeferred || c.endpointRefreshInFlight
+		c.mu.Unlock()
+		if !accepted {
+			return PromoteQueuedTurnResult{}, ErrNoActiveTurn
+		}
+	case domain.TurnStateFailed, domain.TurnStateCancelled:
+		// The drain settled this message instead of sending it.
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s %s", ErrTurnNotQueued, turnID, sent.State)
+	}
+	return PromoteQueuedTurnResult{SourceTurnID: turnID, ProviderTurnID: sent.ProviderTurnID}, nil
+}
+
 type durableSteerRefusal struct {
 	kind           domain.ConversationSteerRejectionKind
 	cause          error
@@ -450,6 +535,10 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 			return replaySteerDelivery(delivery, requestJSON)
 		}
 	}
+	excerpted := len(msg.Excerpts) > 0
+	if err := hydrateExcerptReferences(ctx, c, &msg); err != nil {
+		return SteerResult{}, err
+	}
 	if c.handoffActive() {
 		return c.rejectSteerBeforeDispatch(ctx, msg.ClientMessageID, requestJSON,
 			durableSteerRefusal{
@@ -508,7 +597,12 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		return SteerResult{}, errors.Errorf("%w: claim pending messages: %w", ErrSteerDeliveryUncertain, err)
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
-	if len(batch) > 0 {
+	if len(batch) == 0 {
+		if excerpted {
+			providerMessage = excerptDeliveryMessage(providerMessage)
+		}
+		providerMessage = c.fitAgentMessage(ctx, providerMessage)
+	} else {
 		providerMessage, err = c.queuedBatchInput(ctx, batch, &msg)
 		if err != nil {
 			if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); releaseErr != nil {
@@ -564,6 +658,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		c.log.Error("failed to record steered batch acceptance", "error", err)
 	}
 	c.reportDispatched(append(queuedClientIDs(batch), msg.ClientMessageID)...)
+	c.closeAskQuestions(context.WithoutCancel(ctx), msg)
 	providerInput := steerProviderInput{
 		Text: providerMessage.Text, Content: providerMessage.Content,
 		SourceTurnIDs: queuedBatchIDs(batch),
@@ -659,6 +754,10 @@ func (c *Controller) SteerOrSend(
 			return SteerOrSendResult{}, err
 		}
 	}
+	if c.needsEndpointRefresh() {
+		turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
+		return SteerOrSendResult{Turn: turn}, err
+	}
 
 	// A provider that cannot take a prompt now, such as one with a rollback
 	// unsettled, refuses this send before the queue is claimed: the queued
@@ -738,16 +837,17 @@ func steerOrSendReceipt(
 }
 
 type steerDeliveryRequest struct {
-	Text            string                  `json:"text"`
-	Content         []ports.ChatContent     `json:"content,omitempty"`
-	Origin          domain.MessageOrigin    `json:"origin"`
-	SenderSessionID string                  `json:"senderSessionId,omitempty"`
-	Settings        deliveryRequestSettings `json:"settings"`
+	Text            string                       `json:"text"`
+	Content         []ports.ChatContent          `json:"content,omitempty"`
+	Excerpts        []ports.ChatExcerptReference `json:"excerpts,omitempty"`
+	Origin          domain.MessageOrigin         `json:"origin"`
+	SenderSessionID string                       `json:"senderSessionId,omitempty"`
+	Settings        deliveryRequestSettings      `json:"settings"`
 }
 
 func encodeSteerDeliveryRequest(msg ports.ChatUserMessage) (string, error) {
 	encoded, err := json.Marshal(steerDeliveryRequest{
-		Text: msg.Text, Content: msg.Content, Origin: normalizeOrigin(msg.Origin),
+		Text: msg.Text, Content: msg.Content, Excerpts: msg.Excerpts, Origin: normalizeOrigin(msg.Origin),
 		SenderSessionID: msg.SenderSessionID,
 		Settings: deliveryRequestSettings{
 			Model: msg.Settings.Model, Effort: msg.Settings.Effort, Approval: msg.Settings.Approval,
@@ -886,6 +986,9 @@ func makeSteerActivity(
 		"event":  "steer",
 		"text":   msg.Text,
 		"origin": string(normalizeOrigin(msg.Origin)),
+	}
+	if msg.AuthoredByUser {
+		detail["authoredByUser"] = true
 	}
 	if msg.SenderSessionID != "" {
 		detail["senderSessionId"] = msg.SenderSessionID

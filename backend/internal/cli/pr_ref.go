@@ -11,8 +11,8 @@ import (
 )
 
 // resolveSessionPRRef resolves a PR reference for a session's claim. A
-// session with no project, a bot's worker, has no project repo to resolve a
-// number against here: the daemon resolves it against the session's own repos.
+// session with no project has no project repo to resolve a number against here,
+// so the number goes to the daemon as it is.
 func (c *commandContext) resolveSessionPRRef(ctx context.Context, ref, projectID string) (string, error) {
 	if strings.TrimSpace(projectID) == "" {
 		if isNumericPRRef(strings.TrimSpace(ref)) {

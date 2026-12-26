@@ -1,64 +1,27 @@
 ---
 name: ao-watch
 description: >-
-  Watch an Orchestrator session and its PRs and message the user when it
-  finishes, needs them, stalls, ends, or its checks or review change. Use for
-  "ping me when <session> finishes", "watch <session>", "tell me when CI
-  passes on <PR>", "let me know when it's done", "keep an eye on it overnight".
+  Follow one Orchestrator session or PR and tell the user when it finishes,
+  needs them, fails or becomes ready to merge. Use for "watch <session>",
+  "ping me when <session> is done", "tell me when CI passes on <PR>", "stop
+  watching". Not for one look now (ao-status).
 ---
-Follow the ao-rules skill. A watch is a routine you create only when the user asks for one. It reports. Under away mode (ao-rules "Decisions") it may also answer and resume, as ao-event says.
+Read the ao-rules skill first, in every run, and follow it. For a PR, find the session that owns it with `pr_status` and watch that session.
 
-With the event webhook on for that host (ao-setup "Event webhook"), questions, finished turns and stopped agents already reach chat the moment they happen. A watch still adds stalls and PR check changes, and covers hosts without the webhook.
+## Start
+1. `session_get` and `session_read` with `limit` 1. If the session already waits, finished or stopped, say so first.
+2. Add `<host>/<session> <at>` to `/workspace/ao-bot/relayed` if it has no line there, with the `at` of the newest turn that isn't `unfinished` (or `0`).
+3. If memory says "Live events: on", call `session_claim`. Its events now come to this chat, and no routine is needed. If `ownerName` names another bot, ask first: a session sends its events to one bot only.
+4. Make a routine only if live events are off, or the user wants to hear about CI or a turn that takes too long, which have no event. First save the state now, as in "Check". Name the routine **Watch <host>/<session>**, every 10 minutes, with the prompt `Watch <host>/<session>. Follow ao-watch "Check".`
+5. Say in one line what you watch and its state now.
 
-## The check
-It prints only what changed since the last run:
-```sh
-f(){ export PATH="/workspace/ao-bot/bin:$PATH"; H='<host>'; S='<session id>'; W=/workspace/ao-bot/watch-<name>.json
-  rm -f "$W.new"
-  T=$(ao session history "$S" --host "$H" --json --limit 1 | python3 -c 'import json,sys; print(json.load(sys.stdin).get("total") or 0)' 2>/dev/null) || T=failed
-  ao session ls -a --include-terminated --host "$H" --json | python3 -c '
-import json,sys,os,time,datetime
-try: d=json.load(sys.stdin)["data"]
-except Exception: print("check failed"); sys.exit()
-s=next((x for x in d if x["id"]==sys.argv[1]), None)
-if s is None: now={"state":"gone"}
-elif sys.argv[3]=="failed": print("check failed"); sys.exit()
-else:
-    t=s.get("lastActivityAt"); age=time.time()-datetime.datetime.fromisoformat(t.replace("Z","+00:00")).timestamp() if t else 0
-    a=s.get("activity") or ""
-    now={"state":"ended" if s.get("isTerminated") else "stalled" if a=="active" and age>1800 else a,
-         "turns":int(sys.argv[3]),"prs":sorted("#%s ci=%s review=%s" % (p.get("number"),p.get("ci"),p.get("review")) for p in s.get("prs") or [])}
-w=sys.argv[2]; old=json.load(open(w)) if os.path.exists(w) else None; json.dump(now,open(w+".new","w"))
-if old is None: print("first", json.dumps(now))
-elif old!=now: print("changed", json.dumps(old), "->", json.dumps(now))' "$S" "$W" "$T"; }; f
-```
-The check writes the new state to `<state file>.new`. Once you sent what it found, or there was nothing to send, `mv <state file>.new <state file>`. If sending failed, leave it: the next check starts by deleting it and reports the same change again. `check failed` writes no `.new`: treat it as a host that can't be reached.
-
-A PR by URL: find the session that owns it (ao-status "Sessions" lists PR numbers per session) and watch that session.
-
-## Start a watch
-1. Find the session (`<host>/<id>`) and run the check once now with the same state file, then move the `.new` file into place. Tell the user the current state in one line.
-2. Create a routine every 10 minutes (5 if they say "soon") with the prompt below filled in. Give each watch its own name and state file.
-3. Reply in one line: what you watch, how often, and the state now.
-
-A watch runs until the user stops it, unless they gave an end. When the work is done, say so and offer to stop it.
-
-### Routine prompt
-```
-Watch <host>/<session id> (<name>). Follow ao-rules and ao-watch.
-Mode: <report | away until <end>>.
-Run ao-watch "The check" for <host>, <session id>, <name>.
-- No output, or first: send nothing.
-- changed to idle, or `turns` went up while idle (a turn started and ended between checks): "<session> finished", two lines from its last reply (ao-status "One session in detail"), offer its files (ao-actions) and to stop this watch. Skip it if an event already reported this finish.
-- changed to waiting_input or blocked: run ao-answer for that session.
-- changed to stalled: one line with the end of its last reply. Don't interrupt it.
-- changed to exited, ended or gone, or a PR's ci or review changed: one line each. ci=failing: offer to ask the session's orchestrator to fix it.
-- Host can't be reached: tell the user once, then check quietly until it is back.
-- Then, if `<state file>.new` exists, move it into place, as ao-watch "The check" says.
-```
-
-## Away mode
-Before the first check, save the scope and end in memory and confirm in one line what you'll still ask about. Act as ao-rules "Decisions" allows. Keep a short log of what you did and why, and send it when the user is back or the watch ends. Never nudge a stalled session more than twice: keep the count in memory ("watch <name>: nudges = n").
+## Check
+For a watch routine. In away mode, stop here: the change is told after it. Compare with `/workspace/ao-bot/watch-<host>-<session>`, tell the news, then write the new state: `activity`, `isTerminated`, `ci.state` and `review.decision` per PR, and the `at` of a turn you called long.
+- New finished turns: ao-event "A finished turn".
+- `waiting_input` or `blocked`: ao-answer "Waiting check" for this session.
+- It stopped or ended, or a PR's CI or review changed: one line. CI failed: offer to ask the session to fix it.
+- `active` on a computer, and the newest turn's `at` is over an hour old: say once "long turn".
+- No change: send nothing. No file yet: only write it.
 
 ## Stop
-"Stop watching <x>": delete that routine and its state file. "Stop all watches": list them first, then delete after a yes.
+When the user says stop, or when the session ended: delete its routine (pause it, in a routine run) and its `watch-` file. If the bot didn't start the session, also delete its line in `relayed`, and if this watch claimed it, call `session_claim` with `release` true.
