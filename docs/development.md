@@ -152,6 +152,9 @@ Keep existing migration IDs, filenames, and SQL unchanged.
 # Regenerate sqlc code after editing queries or schema
 npm run sqlc
 
+# Regenerate the schema snapshot new databases are created from, after adding a migration
+npm run sqlite:snapshot
+
 # Regenerate OpenAPI spec and frontend TypeScript types
 npm run api
 ```
