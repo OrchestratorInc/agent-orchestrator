@@ -5726,6 +5726,30 @@ describe("useTaskLaunch on the new chat page", () => {
 		await waitFor(() => expect(h.delete).toHaveBeenCalledWith(...agentStop));
 	});
 
+	it("stops the early agent when a check signs it out and leaves no other", async () => {
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockResolvedValue({ data: { status: "ok", project: { id: "proj-1", config: {} } } });
+		h.delete.mockResolvedValue({});
+		h.put.mockResolvedValue({});
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}/tasks/prepare"
+			? { data: { taskPreparation: "proj-1-7" } }
+			: { data: {} });
+		function Launcher() {
+			const task = useTaskLaunch({ projectId: "proj-1" });
+			return <p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p>;
+		}
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const page = render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("proj-1-7 ready");
+		await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
+		expect(h.delete).not.toHaveBeenCalled();
+
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code", { authentication: "unauthorized" })] };
+		page.rerender(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await waitFor(() => expect(h.delete).toHaveBeenCalledWith("/api/v1/task-preparations/{token}/agent", { params: { path: { token: "proj-1-7" } } }));
+		expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", expect.anything());
+	});
+
 	it("stops the early agent when the user picks a branch of their own", async () => {
 		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
 		h.get.mockResolvedValue({ data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } });

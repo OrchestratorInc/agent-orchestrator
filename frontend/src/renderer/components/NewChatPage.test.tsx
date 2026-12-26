@@ -218,6 +218,12 @@ describe("NewChatPage", () => {
 		const page = renderPage();
 		act(() => h.workspace?.onComposerInput?.("Fix the build", 13));
 		expect(h.noteBriefTyped).not.toHaveBeenCalled();
+		act(() => {
+			writeChatComposerText(draftScope, "Fix the lint");
+			useUiStore.setState((state) => ({ newChatDraftRevision: state.newChatDraftRevision + 1 }));
+		});
+		act(() => h.workspace?.onComposerInput?.("Fix the lint", 12));
+		expect(h.noteBriefTyped).not.toHaveBeenCalled();
 		act(() => h.workspace?.onComposerInput?.("Fix the builds", 14));
 		expect(h.noteBriefTyped).toHaveBeenCalledTimes(1);
 		h.briefTyped = true;
