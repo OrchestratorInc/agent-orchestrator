@@ -3713,12 +3713,20 @@ func (s *Store) CancelAllQueuedTurns(
 ) (int, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.CancelAllQueuedConversationTurns(ctx, gen.CancelAllQueuedConversationTurnsParams{
-		CompletedAt:    sql.NullTime{Time: now, Valid: true},
-		ConversationID: conversationID,
+	var rows int64
+	err := s.inTx(ctx, "cancel all queued turns", func(q *gen.Queries) error {
+		var err error
+		rows, err = q.CancelAllQueuedConversationTurns(ctx, gen.CancelAllQueuedConversationTurnsParams{
+			CompletedAt:    sql.NullTime{Time: now, Valid: true},
+			ConversationID: conversationID,
+		})
+		if err != nil {
+			return errors.Errorf("cancel all queued turns for %s: %w", conversationID, err)
+		}
+		return withdrawUnsentInputAnswers(ctx, q, conversationID, now)
 	})
 	if err != nil {
-		return 0, errors.Errorf("cancel all queued turns for %s: %w", conversationID, err)
+		return 0, err
 	}
 	return int(rows), nil
 }

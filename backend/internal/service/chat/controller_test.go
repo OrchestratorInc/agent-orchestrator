@@ -8139,6 +8139,11 @@ func TestQueuedInputAnswerLeavingUnsentNoLongerReadsAnswered(t *testing.T) {
 				})
 			})
 		}},
+		{name: "interface handoff", want: "cancel", leave: func(t *testing.T, h *harness, _ string) {
+			if _, err := h.st.CancelAllQueuedTurns(context.Background(), h.ctrl.ConversationID(), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "delivered", want: "accept", leave: func(t *testing.T, h *harness, _ string) {
 			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
 			if got := awaitSentTexts(h.conv, 2); len(got) != 2 || got[1] != "Start review" {
