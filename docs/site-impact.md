@@ -2,7 +2,7 @@
 
 Which public pages state a product fact, and where their copy lives. The rule that uses this map is in [AGENTS.md](../AGENTS.md#docs-and-orchestratorinc-pages).
 
-Check every row a change touches in both tables. A removed or renamed feature counts: reword or delete the claim.
+Check every row a change touches in both tables. The rows name the main pages, so also search `README.md` and `frontend/src/docs/content/` for the old fact. A removed or renamed feature counts: reword or delete the claim.
 
 ## Docs
 
