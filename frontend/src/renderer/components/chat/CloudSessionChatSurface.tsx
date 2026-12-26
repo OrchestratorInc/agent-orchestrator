@@ -3506,19 +3506,23 @@ export function CloudSessionChatSurface({
 	const movedModel = shownSettings.model && (heldModel ? !sameCloudModel(listedModels, heldModel, shownSettings.model)
 		: handPickedModel.current?.key === settingsKey && handPickedModel.current.model === shownSettings.model);
 	const pickedModel = live?.canConfigure && movedModel ? shownSettings.model : undefined;
-	const resumeOn = resumeHeldLimit.isPending ? resumeHeldLimit.variables.on
+	const resumingHeld = resumeHeldLimit.isPending && resumeHeldLimit.variables.turnId === heldLimit?.turnId;
+	const resumeOn = resumingHeld ? resumeHeldLimit.variables.on
 		: pendingSwitch ? agentLabel(pendingSwitch.harness)
 			: pickedModel ? cloudCatalogModel(listedModels, pickedModel)?.displayName ?? pickedModel : undefined;
 	const resumeHeld = (turnId: string) => {
 		setSwitchError(undefined);
-		return resumeHeldLimit.mutateAsync({ turnId, pick: pendingSwitch, settings: pickedModel ? settingsRef.current.settings : undefined, on: resumeOn });
+		// Also when the pick is the held turn's own model: another may be what was saved last.
+		const model = pickedModel ?? settingsRef.current.settings.model;
+		return resumeHeldLimit.mutateAsync({ turnId, pick: pendingSwitch, on: resumeOn,
+			settings: live?.canConfigure && model ? { ...settingsRef.current.settings, model } : undefined });
 	};
 	const heldLimitControl: ChatRetryControl | undefined = heldLimit && !readOnly && session.isTerminated !== true ? {
 		retry: resumeHeld,
 		// The control plane runs the held turn ahead of the messages queued behind it.
 		resumeOnPick: resumeHeld,
 		resumeOn,
-		pending: resumeHeldLimit.isPending,
+		pending: resumingHeld,
 		error: resumeHeldLimit.error ? apiErrorMessage(resumeHeldLimit.error) : undefined,
 		turnId: resumeHeldLimit.variables?.turnId,
 		setAutoResume: (turnId, enabled) => heldLimitAutoResume.mutateAsync({ turnId, enabled }),

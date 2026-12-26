@@ -9,7 +9,7 @@ import { useCloudCp } from "./useCloudCp";
 import { useCloudMeUserId } from "./useCloudMeUserId";
 import { useCloudOffering } from "./useCloudOffering";
 import { useProviderConnections } from "./useProviderConnections";
-import { interfaceTransitionIsActive, useSessionInterfaceTransition } from "./useSessionInterfaceTransition";
+import { interfaceTransitionIsActive, interfaceTransitionNeedsRestart, useSessionInterfaceTransition } from "./useSessionInterfaceTransition";
 
 /** A transition that switches a Cloud session's agent, as the status reports it. */
 export type AgentSwitchTransition = { sourceHarness?: string; targetHarness?: string; sourceModel?: string; targetModel?: string; targetReasoningEffort?: string };
@@ -114,7 +114,8 @@ export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 				let reason: string | undefined;
 				try {
 					const { transition: current } = await client.getInterfaceTransition(orgId, session.id);
-					const active = interfaceTransitionIsActive(current as Parameters<typeof interfaceTransitionIsActive>[0]);
+					const status = current as Parameters<typeof interfaceTransitionIsActive>[0];
+					const active = interfaceTransitionIsActive(status) && !interfaceTransitionNeedsRestart(status);
 					// The control plane leaves a finished switch out: the agent says how it ended.
 					if (!active && !current && (await client.getSession(orgId, session.id)).session.harness === harness) return;
 					failures = 0;

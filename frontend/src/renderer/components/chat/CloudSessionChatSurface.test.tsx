@@ -528,6 +528,67 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("Opus 5.6"));
 		});
 
+		it("does not resume on the model picked before when picking the held turn's own model again was not saved", async () => {
+			cloudLive.current = {
+				type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "user-1",
+				chatSettings: { model: "claude-fable-5-2" }, canConfigure: true,
+			};
+			await renderHeld();
+			await waitFor(() => expect(chat().models.length).toBeGreaterThan(1));
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, model: "claude-opus-5-6" }));
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("Opus 5.6"));
+			cloudMocks.setSessionChatSettings.mockReset().mockRejectedValue(new Error("Settings were not saved."));
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, model: "claude-fable-5-2" }));
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBeUndefined());
+			await act(async () => { await chat().retryControl.resumeOnPick("turn-1").catch(() => undefined); });
+			await waitFor(() => expect(chat().retryControl.error).toBe("Settings were not saved."));
+			expect(cloudMocks.resumeSessionAgentUsageLimit).not.toHaveBeenCalled();
+		});
+
+		it("saves the model Resume names when only a queued message named it", async () => {
+			cloudLive.current = {
+				type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "user-1",
+				chatSettings: {}, canConfigure: true,
+			};
+			const { events } = await cloudMocks.listChatEvents();
+			cloudMocks.listChatEvents.mockResolvedValue({ events: [...events,
+				{ sessionId: session.id, sequence: 4, type: "chat.user_message", payload: { turnId: "turn-2", text: "And a hotel", model: "claude-opus-5-6" }, createdAt: session.updatedAt },
+			], hasMore: false, nextAfter: 4 });
+			cloudMocks.listChatModels.mockReturnValue(new Promise(() => {}));
+			await renderHeld();
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("claude-opus-5-6"));
+			await act(async () => { await chat().retryControl.resumeOnPick("turn-1"); });
+			expect(cloudMocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, expect.objectContaining({ model: "claude-opus-5-6" }));
+			expect(cloudMocks.resumeSessionAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org-1", session.id, "turn-1");
+		});
+
+		it("keeps a pending Resume to the held turn it is for", async () => {
+			cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: { ...transition, phase: "draining" } });
+			const view = await renderHeld();
+			act(() => chat().agentSwitch.onPendingChange({ harness: "codex" }));
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("Codex"));
+			let resumed: Promise<unknown> | undefined;
+			act(() => { resumed = chat().retryControl.resumeOnPick("turn-1"); });
+			await waitFor(() => expect(chat().retryControl.pending).toBe(true));
+			view.show({ ...held("claude-code", { ...hold, turnId: "turn-9" }), id: "session-9" });
+			await waitFor(() => expect(chat().retryControl.pending).toBe(false));
+			expect(chat().retryControl.resumeOn).toBeUndefined();
+			cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "tui" });
+			await act(async () => { await resumed; });
+		});
+
+		it("ends the wait when the switch needs a restart to finish", async () => {
+			cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: {
+				...transition, phase: "activating", errorCode: "TARGET_STOP_UNCONFIRMED", errorDetail: "The new agent did not confirm that it stopped.",
+			} });
+			await renderHeld();
+			act(() => chat().agentSwitch.onPendingChange({ harness: "codex" }));
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("Codex"));
+			await act(async () => { await chat().retryControl.resumeOnPick("turn-1").catch(() => undefined); });
+			await waitFor(() => expect(chat().retryControl.error).toBe("The new agent did not confirm that it stopped."));
+			expect(cloudMocks.resumeSessionAgentUsageLimit).not.toHaveBeenCalled();
+		});
+
 		it("gives up on the switch when the session cannot be read", async () => {
 			await renderHeld();
 			act(() => chat().agentSwitch.onPendingChange({ harness: "codex" }));
