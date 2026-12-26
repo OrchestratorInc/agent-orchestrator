@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"strconv"
@@ -85,4 +86,42 @@ func TestToolStillOpenFollowsTheLiveTool(t *testing.T) {
 			t.Errorf("toolStillOpen(%q) = %v, want %v", id, got, want)
 		}
 	}
+}
+
+// AO's queue drain reacts to ChatEventTurnCompleted (not only
+// ChatControllerReady) by calling SendTurn for the next queued turn.
+// finishPrompt must clear activeTurn before emitting ChatEventTurnCompleted so
+// that immediate SendTurn never fails with "already has a turn in flight".
+func TestFinishPromptReleasesActiveTurnBeforeTurnCompleted(t *testing.T) {
+	c := &conversation{
+		events:         make(chan ports.ChatEvent),
+		closing:        make(chan struct{}),
+		log:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessionID:      "session-1",
+		activeTurn:     "turn-1",
+		messages:       make(map[string]string),
+		thoughts:       make(map[string]string),
+		nestedMessages: make(map[string]nestedMessageState),
+		tools:          make(map[string]*toolState),
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil)
+	}()
+
+	for event := range c.events {
+		if event.Kind != ports.ChatEventTurnCompleted {
+			continue
+		}
+		if _, err := c.SendTurn(context.Background(), ports.ChatUserMessage{Text: "queued next"}); err != nil {
+			t.Fatalf("SendTurn on ChatEventTurnCompleted failed: %v", err)
+		}
+		break
+	}
+	// Drain the trailing ChatEventControllerReady so finishPrompt exits cleanly.
+	if ready := <-c.events; ready.Kind != ports.ChatEventControllerState || ready.ControllerState != ports.ChatControllerReady {
+		t.Fatalf("trailing event = %+v, want ChatControllerReady", ready)
+	}
+	<-done
 }
