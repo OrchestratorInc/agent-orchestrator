@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/amp"
@@ -14135,6 +14136,69 @@ func TestRestoreRetainsSpawnPermissionsAfterProjectChange(t *testing.T) {
 		if agent.lastRestore.Permissions != want || agent.lastRestore.Config.Permissions != want {
 			t.Fatalf("restore=%#v want %q", agent.lastRestore, want)
 		}
+	}
+}
+
+type busyDatabaseError struct{}
+
+func (busyDatabaseError) Error() string { return "database is locked (5) (SQLITE_BUSY)" }
+func (busyDatabaseError) Code() int     { return 5 }
+
+type lockedReviewerTerminator struct {
+	fakeReviewerTerminator
+	unlockAt time.Time
+}
+
+func (f *lockedReviewerTerminator) TerminateReviewer(ctx context.Context, id domain.SessionID, body string) error {
+	if time.Now().Before(f.unlockAt) {
+		time.Sleep(5 * time.Second)
+		return fmt.Errorf("transition review runs: %w", busyDatabaseError{})
+	}
+	return f.fakeReviewerTerminator.TerminateReviewer(ctx, id, body)
+}
+
+type lockedLCM struct {
+	*fakeLCM
+	unlockAt time.Time
+}
+
+func (l *lockedLCM) MarkTerminated(ctx context.Context, id domain.SessionID) error {
+	if time.Now().Before(l.unlockAt) {
+		time.Sleep(5 * time.Second)
+		return fmt.Errorf("update session: %w", busyDatabaseError{})
+	}
+	return l.fakeLCM.MarkTerminated(ctx, id)
+}
+
+func TestKill_WaitsOutALockedDatabase(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		reviewer, terminal time.Duration
+		terminated         bool
+	}{
+		{"reviewer write", 25 * time.Second, 0, true},
+		{"termination write", 0, 25 * time.Second, true},
+		{"longer than the budget", time.Hour, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, st, _, _ := newManager()
+				st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Activity: domain.Activity{State: domain.ActivityExited}}
+				m.SetReviewerTerminator(&lockedReviewerTerminator{unlockAt: time.Now().Add(tc.reviewer)})
+				m.lcm = &lockedLCM{fakeLCM: &fakeLCM{store: st}, unlockAt: time.Now().Add(tc.terminal)}
+
+				_, err := m.Kill(context.Background(), "mer-1")
+				if (err == nil) != tc.terminated {
+					t.Fatalf("kill error = %v, want success %v", err, tc.terminated)
+				}
+				if !tc.terminated && !errors.As(err, &busyDatabaseError{}) {
+					t.Fatalf("kill error = %v, want the database error", err)
+				}
+				if got := st.sessions["mer-1"].IsTerminated; got != tc.terminated {
+					t.Fatalf("terminated = %v, want %v", got, tc.terminated)
+				}
+			})
+		})
 	}
 }
 
