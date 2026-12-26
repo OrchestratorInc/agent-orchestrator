@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FileAnnotationComposer, FileAnnotationSendBar, fileAnnotationKey, ReviewDiffBody, type FileAnnotationModel } from "./WorkspaceDiffView";
 import type { WorkspaceFileDetail } from "../hooks/useSessionWorkspaceFiles";
@@ -266,6 +266,50 @@ describe("ReviewDiffBody", () => {
 		expect(model.submit).toHaveBeenCalledWith();
 		fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
 		expect(model.submit).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		{ isComposing: true, keyCode: 0 },
+		{ isComposing: false, keyCode: 229 },
+	])("leaves composition keys to the IME (%j)", async (composition) => {
+		const model = noopAnnotation();
+		model.targets = [{ path: "src/App.tsx", side: "new", line: 3, surface: "review" }];
+		render(<FileAnnotationComposer annotation={model} target={model.targets[0]} />);
+		const textarea = screen.getByRole("textbox", { name: /Feedback for src\/App\.tsx/ });
+		await waitFor(() => expect(textarea).toHaveFocus());
+		fireEvent.change(textarea, { target: { value: "Keep this draft" } });
+
+		expect(fireEvent.keyDown(textarea, { ...composition, key: "Escape" })).toBe(true);
+		expect(fireEvent.keyDown(textarea, { ...composition, key: "Enter", ctrlKey: true })).toBe(true);
+		expect(model.cancel).not.toHaveBeenCalled();
+		expect(model.submit).not.toHaveBeenCalled();
+
+		expect(fireEvent.keyDown(textarea, { ...composition, key: "Enter", metaKey: true })).toBe(true);
+		expect(model.submit).not.toHaveBeenCalled();
+		expect(textarea).toHaveFocus();
+		expect(textarea).toHaveValue("Keep this draft");
+	});
+
+	it("ignores the Escape an input method hands on after composition ends", async () => {
+		const model = noopAnnotation();
+		model.targets = [{ path: "src/App.tsx", side: "new", line: 3, surface: "review" }];
+		render(<FileAnnotationComposer annotation={model} target={model.targets[0]} />);
+		const textarea = screen.getByRole("textbox", { name: /Feedback for src\/App\.tsx/ });
+		await waitFor(() => expect(textarea).toHaveFocus());
+		const ended = createEvent.compositionEnd(textarea);
+		fireEvent(textarea, ended);
+		const escapeAt = (timeStamp: number) => {
+			const event = createEvent.keyDown(textarea, { key: "Escape", keyCode: 27 });
+			Object.defineProperty(event, "timeStamp", { value: timeStamp });
+			return fireEvent(textarea, event);
+		};
+
+		expect(escapeAt(ended.timeStamp - 1)).toBe(false);
+		expect(model.cancel).not.toHaveBeenCalled();
+		fireEvent.keyDown(textarea, { key: "Escape", repeat: true });
+		expect(model.cancel).not.toHaveBeenCalled();
+		escapeAt(ended.timeStamp + 1);
+		expect(model.cancel).toHaveBeenCalledOnce();
 	});
 
 	it("puts Send beside Cancel below the field and sends the typed text on click", () => {

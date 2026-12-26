@@ -21,6 +21,7 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import { useParsedDiff } from "../hooks/useParsedDiff";
 import { useDiffHighlight } from "../hooks/useDiffHighlight";
+import { isStrayEscape } from "../lib/ime-escape";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
 import type { DiffRow, DiffRowKind } from "../lib/diff-parser";
@@ -855,10 +856,14 @@ function FileFeedbackComposer({ annotation, autoFocus, target }: { annotation: F
 						if (Boolean(next.trim()) !== Boolean(text.trim())) annotation.setDraft(target, next);
 					}}
 					onKeyDown={(event) => {
-						if (event.key === "Escape") {
+						if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+						if (isStrayEscape(event.nativeEvent)) {
+							event.preventDefault();
+							event.stopPropagation();
+						} else if (event.key === "Escape") {
 							event.preventDefault();
 							annotation.cancel(target);
-						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
 							event.preventDefault();
 							submitAll();
 						} else if (event.key.toLowerCase() === "c" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {

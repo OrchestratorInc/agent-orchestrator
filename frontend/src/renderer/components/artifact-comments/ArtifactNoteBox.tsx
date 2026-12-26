@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, CornerDownLeft, Send, Trash2 } from "@/components/app-icons";
 import { matchesAppShortcut, shortcutBindingKeys } from "../../../shared/shortcuts";
+import { isStrayEscape } from "../../lib/ime-escape";
 import { aoBridge } from "../../lib/bridge";
 import { isMacPlatform } from "../../lib/platform";
 import { syncEdgeFade } from "../../hooks/useEdgeFade";
@@ -175,7 +176,7 @@ export function ArtifactNoteBox({
 				ref={setBox}
 				onKeyDown={(event) => {
 					// Esc closes it, even when a surface around it already marked the Escape as handled.
-					if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+					if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
 					event.preventDefault();
 					event.stopPropagation();
 					close();
@@ -208,8 +209,11 @@ export function ArtifactNoteBox({
 							event.clipboardData.setData("text/plain", copied);
 						}}
 						onKeyDown={(event) => {
-							if (event.nativeEvent.isComposing) return;
-							if (event.key === "Escape") {
+							if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+							if (isStrayEscape(event.nativeEvent)) {
+								event.preventDefault();
+								event.stopPropagation();
+							} else if (event.key === "Escape") {
 								event.preventDefault();
 								event.stopPropagation();
 								close();
