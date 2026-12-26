@@ -60,7 +60,7 @@ const PROJECT_SECTIONS: readonly ProjectSettingsSection[] = ["general", "agents"
  * project lacks (SettingsDialog's list). Instructions can be on any project,
  * depending on the daemon; the dialog itself shows General when it is not.
  */
-const CLOUD_ONLY_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["repositories", "sandbox", "secrets", "slack", "sharing"]);
+const CLOUD_ONLY_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["repositories", "sandbox", "secrets", "sharing"]);
 const LOCAL_MACHINE_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["scripts", "environment"]);
 
 /** What a link needs to know about the project it names. */

@@ -7868,5 +7868,10 @@
 	"settings.slack.teammates": "Teammates can use it",
 	"settings.slack.teammatesDescription": "People this orchestrator is shared with. Each connects their own Slack in Settings first.",
 	"settings.slack.channels": "Answer in channels",
-	"settings.slack.channelsDescription": "When off, it answers direct messages only."
+	"settings.slack.channelsDescription": "When off, it answers direct messages only.",
+	"settings.slack.linkThisComputer": "Turn on \"{{setting}}\" in Settings › {{page}} first.",
+	"settings.slack.linkOtherComputer": "On {{computer}}, turn on \"{{setting}}\" in Settings › {{page}} first.",
+	"settings.slack.unlinkedComputer": "Unlinked computer",
+	"settings.slack.computerOff": "Messages sent while a computer is off wait up to a day.",
+	"settings.slack.computerAway": "This computer isn't connected right now. Try again when it's on."
 }

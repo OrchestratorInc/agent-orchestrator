@@ -46,11 +46,11 @@ export function takeSlackAttempt(state: string): SlackAttempt | undefined {
 
 export const slackConnectionQueryKey = ({ baseUrl, userId, orgId }: SlackAttempt) => ["cloud-slack-connection", baseUrl, userId, orgId] as const;
 
-export const slackBotQueryKey = ({ baseUrl, userId, orgId }: SlackAttempt, projectId: string) => ["cloud-slack-bot", baseUrl, userId, orgId, projectId] as const;
+export const slackBotsQueryKey = ({ baseUrl, userId, orgId }: SlackAttempt) => ["cloud-slack-bots", baseUrl, userId, orgId] as const;
 
 /** What went wrong, in the control plane's own words where it explains Slack's refusal. */
 export function slackErrorMessage(error: unknown, t: TFunction, fallback: string): string {
-	if (error instanceof CloudCpError && error.code?.startsWith("SLACK_") && error.message) return error.message;
+	if (error instanceof CloudCpError && (error.code?.startsWith("SLACK_") || error.code === "COMPUTER_OFFLINE") && error.message) return error.message;
 	return error instanceof CloudCpError ? describeCloudError(error, t, fallback).summary : fallback;
 }
 

@@ -8168,5 +8168,10 @@
 	"settings.slack.teammates": "Colegas de equipe podem usar",
 	"settings.slack.teammatesDescription": "Pessoas com quem este orquestrador é compartilhado. Cada uma conecta antes o próprio Slack nas configurações.",
 	"settings.slack.channels": "Responder em canais",
-	"settings.slack.channelsDescription": "Quando desativado, responde apenas a mensagens diretas."
+	"settings.slack.channelsDescription": "Quando desativado, responde apenas a mensagens diretas.",
+	"settings.slack.linkThisComputer": "Primeiro ative \"{{setting}}\" em Configurações › {{page}}.",
+	"settings.slack.linkOtherComputer": "Em {{computer}}, primeiro ative \"{{setting}}\" em Configurações › {{page}}.",
+	"settings.slack.unlinkedComputer": "Computador não vinculado",
+	"settings.slack.computerOff": "Mensagens enviadas com o computador desligado esperam até um dia.",
+	"settings.slack.computerAway": "Este computador não está conectado agora. Tente novamente quando ele estiver ligado."
 }

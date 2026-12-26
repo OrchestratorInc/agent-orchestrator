@@ -8168,5 +8168,10 @@
 	"settings.slack.teammates": "Vos coéquipiers peuvent l'utiliser",
 	"settings.slack.teammatesDescription": "Personnes avec qui cet orchestrateur est partagé. Chacune connecte d'abord son propre Slack dans les paramètres.",
 	"settings.slack.channels": "Répondre dans les canaux",
-	"settings.slack.channelsDescription": "Si désactivé, il ne répond qu'aux messages directs."
+	"settings.slack.channelsDescription": "Si désactivé, il ne répond qu'aux messages directs.",
+	"settings.slack.linkThisComputer": "Activez d'abord « {{setting}} » dans Paramètres › {{page}}.",
+	"settings.slack.linkOtherComputer": "Sur {{computer}}, activez d'abord « {{setting}} » dans Paramètres › {{page}}.",
+	"settings.slack.unlinkedComputer": "Ordinateur non associé",
+	"settings.slack.computerOff": "Les messages envoyés à un ordinateur éteint attendent jusqu'à un jour.",
+	"settings.slack.computerAway": "Cet ordinateur n'est pas connecté pour le moment. Réessayez quand il sera allumé."
 }

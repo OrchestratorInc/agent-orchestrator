@@ -31,7 +31,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { isCloudWorkspaceProject, normalizeWorkingDirectory, projectConfigText } from "../lib/cloud-project-repos";
 import { CloudProjectEnvironmentSettings, ProjectEnvironmentSettings } from "./ProjectEnvironmentSettings";
 import { SecretsSection } from "./settings/SecretsSection";
-import { SlackSection } from "./settings/SlackSection";
+import { ComputerSlackSection, SlackSection } from "./settings/SlackSection";
 import { useCloudProjectsQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { useAppShortcut } from "../hooks/useAppShortcut";
@@ -184,8 +184,10 @@ function useSettingsLayer(
 		: orchestratorMode === "v2");
 	const meUserId = useCloudMeUserId(isCloudProjectSettings);
 	// Only the orchestrator's owner gives it a Slack bot.
-	const projectSlack = asOrchestrator && isCloudProjectSettings && projectOffering.features?.includes(SLACK_FEATURE) === true &&
-		(cloudSettingsProject?.privateOrchestrator === true || (meUserId !== undefined && cloudSettingsProject?.createdByUserId === meUserId));
+	const projectSlack = asOrchestrator && (isCloudProjectSettings
+		? projectOffering.features?.includes(SLACK_FEATURE) === true &&
+			(cloudSettingsProject?.privateOrchestrator === true || (meUserId !== undefined && cloudSettingsProject?.createdByUserId === meUserId))
+		: slack);
 	const orchestratorWorkspace = asOrchestrator && isCloudProjectSettings && isCloudWorkspaceProject(cloudSettingsProject);
 	const orgOwnsCoder = useOrgCoderConfig(orchestratorWorkspace && offering.hasCoder, cloudOrgId).data != null;
 	const globalHistory = useSectionHistory<GlobalSettingsSection>("general");
@@ -493,8 +495,10 @@ function useSettingsLayer(
 			if (displaySettings?.scope === "project" && projectSecrets && cloudOrgId !== undefined && activeProjectSection === "secrets") {
 				return <SecretsSection orgId={cloudOrgId} scope={{ projectId: displaySettings.projectId }} titleHidden />;
 			}
-			if (displaySettings?.scope === "project" && projectSlack && cloudOrgId !== undefined && activeProjectSection === "slack") {
-				return <SlackSection orgId={cloudOrgId} projectId={displaySettings.projectId} orchestratorName={cloudSettingsProject?.identity?.name ?? cloudSettingsProject?.displayName ?? ""} />;
+			if (displaySettings?.scope === "project" && projectSlack && activeProjectSection === "slack") {
+				return cloudOrgId !== undefined
+					? <SlackSection orgId={cloudOrgId} orchestrator={{ name: cloudSettingsProject?.identity?.name ?? cloudSettingsProject?.displayName ?? "", place: { projectId: displaySettings.projectId } }} />
+					: <ComputerSlackSection orgId={offering.org?.id ?? ""} projectId={displaySettings.projectId} hostId={remoteHostId} />;
 			}
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "environment") {
 				return isCloudProjectSettings && cloudOrgId !== undefined

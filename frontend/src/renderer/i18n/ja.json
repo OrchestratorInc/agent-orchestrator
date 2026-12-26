@@ -7888,5 +7888,10 @@
 	"settings.slack.teammates": "チームメイトも使用可能",
 	"settings.slack.teammatesDescription": "このオーケストレーターを共有している相手です。それぞれが先に設定で自分の Slack を接続します。",
 	"settings.slack.channels": "チャンネルで返信",
-	"settings.slack.channelsDescription": "オフの場合は、ダイレクトメッセージにのみ返信します。"
+	"settings.slack.channelsDescription": "オフの場合は、ダイレクトメッセージにのみ返信します。",
+	"settings.slack.linkThisComputer": "先に 設定 › {{page}} で「{{setting}}」をオンにしてください。",
+	"settings.slack.linkOtherComputer": "先に {{computer}} の 設定 › {{page}} で「{{setting}}」をオンにしてください。",
+	"settings.slack.unlinkedComputer": "リンクされていないコンピューター",
+	"settings.slack.computerOff": "コンピューターの電源が切れている間のメッセージは、最長 1 日保留されます。",
+	"settings.slack.computerAway": "このコンピューターは現在接続されていません。電源が入っているときにもう一度お試しください。"
 }

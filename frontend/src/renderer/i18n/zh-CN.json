@@ -7870,5 +7870,10 @@
 	"settings.slack.teammates": "队友可以使用",
 	"settings.slack.teammatesDescription": "已获共享此编排器的人。每个人需先在设置中连接自己的 Slack。",
 	"settings.slack.channels": "在频道中回复",
-	"settings.slack.channelsDescription": "关闭后，它只回复私信。"
+	"settings.slack.channelsDescription": "关闭后，它只回复私信。",
+	"settings.slack.linkThisComputer": "请先在 设置 › {{page}} 中打开“{{setting}}”。",
+	"settings.slack.linkOtherComputer": "请先在 {{computer}} 的 设置 › {{page}} 中打开“{{setting}}”。",
+	"settings.slack.unlinkedComputer": "未关联的电脑",
+	"settings.slack.computerOff": "电脑关机期间发送的消息最多等待一天。",
+	"settings.slack.computerAway": "这台电脑目前未连接。请在它开机后重试。"
 }

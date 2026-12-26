@@ -7888,5 +7888,10 @@
 	"settings.slack.teammates": "팀원도 사용 가능",
 	"settings.slack.teammatesDescription": "이 오케스트레이터를 공유받은 사람입니다. 각자 먼저 설정에서 자신의 Slack을 연결해야 합니다.",
 	"settings.slack.channels": "채널에서 답변",
-	"settings.slack.channelsDescription": "끄면 다이렉트 메시지에만 답변합니다."
+	"settings.slack.channelsDescription": "끄면 다이렉트 메시지에만 답변합니다.",
+	"settings.slack.linkThisComputer": "먼저 설정 › {{page}}에서 '{{setting}}'을(를) 켜세요.",
+	"settings.slack.linkOtherComputer": "먼저 {{computer}}의 설정 › {{page}}에서 '{{setting}}'을(를) 켜세요.",
+	"settings.slack.unlinkedComputer": "연결되지 않은 컴퓨터",
+	"settings.slack.computerOff": "컴퓨터가 꺼져 있는 동안 보낸 메시지는 최대 하루 동안 대기합니다.",
+	"settings.slack.computerAway": "이 컴퓨터는 지금 연결되어 있지 않습니다. 컴퓨터가 켜져 있을 때 다시 시도하세요."
 }

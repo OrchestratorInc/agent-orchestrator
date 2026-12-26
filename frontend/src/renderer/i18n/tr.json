@@ -7868,5 +7868,10 @@
 	"settings.slack.teammates": "Ekip arkadaşları kullanabilir",
 	"settings.slack.teammatesDescription": "Bu orkestratörün paylaşıldığı kişiler. Her biri önce Ayarlar'da kendi Slack hesabını bağlar.",
 	"settings.slack.channels": "Kanallarda yanıtla",
-	"settings.slack.channelsDescription": "Kapalıyken yalnızca doğrudan mesajlara yanıt verir."
+	"settings.slack.channelsDescription": "Kapalıyken yalnızca doğrudan mesajlara yanıt verir.",
+	"settings.slack.linkThisComputer": "Önce Ayarlar › {{page}} bölümünde \"{{setting}}\" seçeneğini açın.",
+	"settings.slack.linkOtherComputer": "Önce {{computer}} üzerinde Ayarlar › {{page}} bölümünde \"{{setting}}\" seçeneğini açın.",
+	"settings.slack.unlinkedComputer": "Bağlanmamış bilgisayar",
+	"settings.slack.computerOff": "Bilgisayar kapalıyken gönderilen mesajlar bir güne kadar bekler.",
+	"settings.slack.computerAway": "Bu bilgisayar şu anda bağlı değil. Açık olduğunda tekrar deneyin."
 }

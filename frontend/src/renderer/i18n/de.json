@@ -7888,5 +7888,10 @@
 	"settings.slack.teammates": "Teammitglieder können ihn nutzen",
 	"settings.slack.teammatesDescription": "Personen, mit denen dieser Orchestrator geteilt ist. Alle verbinden zuerst ihr eigenes Slack in den Einstellungen.",
 	"settings.slack.channels": "In Kanälen antworten",
-	"settings.slack.channelsDescription": "Wenn aus, antwortet er nur auf Direktnachrichten."
+	"settings.slack.channelsDescription": "Wenn aus, antwortet er nur auf Direktnachrichten.",
+	"settings.slack.linkThisComputer": "Aktiviere zuerst „{{setting}}“ unter Einstellungen › {{page}}.",
+	"settings.slack.linkOtherComputer": "Aktiviere zuerst auf {{computer}} „{{setting}}“ unter Einstellungen › {{page}}.",
+	"settings.slack.unlinkedComputer": "Nicht verknüpfter Computer",
+	"settings.slack.computerOff": "Nachrichten an einen ausgeschalteten Computer warten bis zu einen Tag.",
+	"settings.slack.computerAway": "Dieser Computer ist gerade nicht verbunden. Versuche es erneut, wenn er eingeschaltet ist."
 }

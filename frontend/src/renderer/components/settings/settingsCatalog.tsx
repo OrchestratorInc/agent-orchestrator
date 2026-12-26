@@ -26,7 +26,7 @@ import { ReportProblemContent } from "./ReportProblemContent";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
 import { PersonalSecretsSection } from "./PersonalSecretsSection";
 import { SettingsSection } from "./SettingsSection";
-import { PersonalSlackSection } from "./SlackSection";
+import { SlackSettings } from "./SlackSection";
 import { StorageSection } from "./StorageSection";
 import { teamsUnavailable } from "../../hooks/useTeams";
 import { TeamsSection } from "./TeamsSection";
@@ -172,7 +172,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		icon: MessageSquare,
 		label: (t) => t("settings.slack.title"),
 		visible: ({ cloudEnabled, slack }) => cloudEnabled && slack === true,
-		render: (t, titleHidden) => <PersonalSlackSection title={t("settings.slack.title")} titleHidden={titleHidden} />,
+		render: (_t, titleHidden) => <SlackSettings titleHidden={titleHidden} />,
 	},
 	{
 		id: "billing",

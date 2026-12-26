@@ -8440,5 +8440,10 @@
 	"settings.slack.teammates": "Доступен коллегам",
 	"settings.slack.teammatesDescription": "Тем, у кого есть доступ к этому оркестратору. Каждый сначала подключает свой Slack в настройках.",
 	"settings.slack.channels": "Отвечать в каналах",
-	"settings.slack.channelsDescription": "Если выключено, бот отвечает только на личные сообщения."
+	"settings.slack.channelsDescription": "Если выключено, бот отвечает только на личные сообщения.",
+	"settings.slack.linkThisComputer": "Сначала включите «{{setting}}» в разделе «Настройки» › «{{page}}».",
+	"settings.slack.linkOtherComputer": "Сначала на {{computer}} включите «{{setting}}» в разделе «Настройки» › «{{page}}».",
+	"settings.slack.unlinkedComputer": "Непривязанный компьютер",
+	"settings.slack.computerOff": "Сообщения, отправленные, пока компьютер выключен, ждут до суток.",
+	"settings.slack.computerAway": "Этот компьютер сейчас не подключён. Повторите попытку, когда он будет включён."
 }
