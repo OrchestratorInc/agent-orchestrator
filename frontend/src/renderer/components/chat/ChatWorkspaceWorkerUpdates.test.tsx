@@ -2099,8 +2099,11 @@ describe("Orchestrator V2 chat", () => {
 			const view = show(sentAgain([busy, joinedBy(50)]), props);
 			expect(workingRows()).toHaveLength(1);
 			view.unmount();
-			show(sentAgain([busy]), { wakeTurnIds: new Set(["t3", "t5"]) });
-			expect(workingRows()).toHaveLength(0);
+			for (const wakeTurnIds of [new Set(["t3", "t5"]), new Set(["t5"])]) {
+				const quiet = show(sentAgain([busy]), { wakeTurnIds });
+				expect(workingRows()).toHaveLength(0);
+				quiet.unmount();
+			}
 		});
 
 		it("still says a worker chat is working", () => {

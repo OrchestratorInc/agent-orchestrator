@@ -5927,7 +5927,7 @@ export function Timeline({
 			for (let id = first; id && !chain.has(id); id = retried.get(id)) { chain.add(id); first = id; }
 			return [chain.size > 1 ? snapshot.items.filter((item) => item.turnId && chain.has(item.turnId)) : group.items, Boolean(first && daemonTurns?.has(first))];
 		};
-		const unseen = daemonTurns && !nextPrompt ? snapshot.turns.find((turn) => turn.state === "running" && turn.retryOfTurnId && !drawn.some((group) => group.turnId === turn.id)) : undefined;
+		const unseen = daemonTurns && !nextPrompt ? snapshot.turns.find((turn) => turn.state === "running" && turn.retryOfTurnId && !daemonTurns.has(turn.id) && !drawn.some((group) => group.turnId === turn.id)) : undefined;
 		const awaitedUnseen = unseen !== undefined && userAwaits(...awaitedWork({ turnId: unseen.id, items: [] }));
 		const shown = daemonTurns
 			? drawn.flatMap((group) => {
