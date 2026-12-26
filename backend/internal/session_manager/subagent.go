@@ -311,6 +311,9 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 	if err != nil {
 		return wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
 	}
+	if in.record.BorrowsWorkspace() {
+		env[ports.EnvWorkspaceOwnerSessionID] = string(ws.SessionID)
+	}
 	if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 		m.augmentAgentRuntimeEnv(agent, env)
 		if err := m.prepareSubagentWorkspace(ctx, agent, in, ws.Path, systemPromptFile, env); err != nil {

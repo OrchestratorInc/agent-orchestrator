@@ -5506,6 +5506,13 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ports.ErrAgentAuthRequired)
 		}
 	}
+	launchCommitted := false
+	restoreHooks := m.saveRuntimeLaunch(ctx, agent, rec, launchPath)
+	defer func() {
+		if !launchCommitted {
+			restoreHooks()
+		}
+	}()
 	if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, forceFresh), false); err != nil {
 		return RestoreResult{}, relaunchFailed("agent hooks", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
@@ -5743,6 +5750,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		m.cleanupSystemPromptDir(rec.ID)
 		return RestoreResult{}, relaunchFailed("record launch", errors.Errorf("%s %s: completed: %w", operation, rec.ID, err))
 	}
+	launchCommitted = true
 	if initialization != nil {
 		if err := m.initializeNativeRestore(ctx, rec, handle, launchID, initialization); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
@@ -9305,6 +9313,13 @@ func (m *Manager) prepareChatControllerEnv(
 	if err != nil {
 		return rec, nil, errors.Errorf("persist browser capability verifier: %w", err)
 	}
+	if rec.BorrowsWorkspace() {
+		ws, err := m.sessionWorkspace(ctx, rec)
+		if err != nil {
+			return rec, nil, err
+		}
+		env[ports.EnvWorkspaceOwnerSessionID] = string(ws.SessionID)
+	}
 	return rec, env, nil
 }
 
@@ -9651,6 +9666,13 @@ type runtimeLaunchPreparer interface {
 	PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error
 }
 
+// runtimeLaunchSaver is an optional Agent capability for undoing
+// GetAgentHooks and PrepareRuntimeLaunch when a relaunch fails before its
+// generation commits. The returned function restores what was installed.
+type runtimeLaunchSaver interface {
+	SaveRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) (func(context.Context) error, error)
+}
+
 // workspaceCleaner is an optional Agent capability for durable agent-side state
 // that should be released only after AO has actually removed the workspace.
 type workspaceCleaner interface {
@@ -9733,6 +9755,26 @@ func (m *Manager) prepareRuntimeLaunch(ctx context.Context, agent ports.Agent, i
 	}
 	restore.apply(&cfg)
 	return preparer.PrepareRuntimeLaunch(ctx, cfg)
+}
+
+// saveRuntimeLaunch returns a function that undoes a relaunch's agent hooks.
+func (m *Manager) saveRuntimeLaunch(ctx context.Context, agent ports.Agent, rec domain.SessionRecord, workspacePath string) func() {
+	saver, ok := agent.(runtimeLaunchSaver)
+	if !ok || rec.BorrowsWorkspace() {
+		return func() {}
+	}
+	restore, err := saver.SaveRuntimeLaunch(ctx, ports.WorkspaceHookConfig{SessionID: string(rec.ID), WorkspacePath: workspacePath, DataDir: m.dataDir})
+	if err != nil {
+		m.logger.Warn("relaunch: failed to save agent hooks", "sessionID", rec.ID, "error", err)
+		return func() {}
+	}
+	return func() {
+		restoreCtx, cancel := spawnRollbackContext(ctx)
+		defer cancel()
+		if err := restore(restoreCtx); err != nil {
+			m.logger.Warn("relaunch rollback: failed to restore agent hooks", "sessionID", rec.ID, "error", err)
+		}
+	}
 }
 
 func (m *Manager) cleanupPreparedAgentWorkspace(ctx context.Context, agent ports.Agent, id domain.SessionID, workspacePath string, env map[string]string) {

@@ -1047,6 +1047,10 @@ type AgentConnectorArgs interface {
 	ConnectorArgs(ctx context.Context, servers []ChatMCPServerConfig, token, file string) (args []string, env map[string]string, err error)
 }
 
+// EnvWorkspaceOwnerSessionID names the session that owns the folder a borrowing
+// subagent works in, so hook scripts shared there can tell the two apart.
+const EnvWorkspaceOwnerSessionID = "AO_WORKSPACE_OWNER_SESSION_ID"
+
 // WorkspaceHookConfig carries inputs needed to install workspace-local agent hooks.
 type WorkspaceHookConfig struct {
 	Config           AgentConfig
