@@ -391,3 +391,13 @@ func assertPreviewErrorCode(t *testing.T, err error, code string) {
 		t.Fatalf("error = %#v, want %s", err, code)
 	}
 }
+
+func TestManagerRefusesWalledWorktree(t *testing.T) {
+	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	walled := filepath.Join(t.TempDir(), ".orchestrator-sandbox", "project", "session")
+	_, err := manager.Start(context.Background(), "session", walled, "", nil)
+	var serviceErr Error
+	if !errors.As(err, &serviceErr) || serviceErr.Code != "PREVIEW_WALLED" {
+		t.Fatalf("Start(walled) error = %v, want PREVIEW_WALLED", err)
+	}
+}

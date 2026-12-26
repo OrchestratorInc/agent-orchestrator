@@ -54,7 +54,7 @@ describe("AO action batching", () => {
 		await user.click(screen.getByRole("button", { name: "Spawned 2 agents" }));
 		expect(screen.getByRole("button", { name: /Spawned an agent, Completed, Reviewer/i })).toHaveAttribute("aria-expanded", "false");
 		await user.click(screen.getByRole("button", { name: /Spawned an agent, Completed, Reviewer/i }));
-		expect(screen.getByRole("link", { name: "Open session" })).toHaveAttribute("href", "ao://sessions/mer/child");
+		expect(screen.getByRole("link", { name: "Open worker" })).toHaveAttribute("href", "ao://sessions/mer/child");
 		expect(screen.getByText("Reviewer")).toBeInTheDocument();
 		expect(screen.getByText("codex")).toBeInTheDocument();
 		expect(screen.queryByText("unused prose")).not.toBeInTheDocument();
@@ -67,11 +67,11 @@ describe("AO action batching", () => {
 		const user = userEvent.setup();
 		const base = action("9", "session.renamed", { previousDisplayName: "Old", displayName: "New" });
 		const { rerender } = render(<ActivityRow activity={base} />);
-		expect(screen.getAllByRole("button", { name: /Renamed a session/i })).toHaveLength(1);
-		await user.click(screen.getByRole("button", { name: /Renamed a session/i }));
+		expect(screen.getAllByRole("button", { name: /Renamed a worker/i })).toHaveLength(1);
+		await user.click(screen.getByRole("button", { name: /Renamed a worker/i }));
 		expect(screen.getByText("Old -> New")).toBeInTheDocument();
 		rerender(<ActivityRow activity={{ ...base, revision: 3, status: "failed", detail: { ...base.detail, error: "name rejected" } }} />);
-		expect(screen.getAllByRole("button", { name: /Renamed a session/i })).toHaveLength(1);
+		expect(screen.getAllByRole("button", { name: /Renamed a worker/i })).toHaveLength(1);
 		expect(screen.getByText("name rejected")).toBeInTheDocument();
 		expect(screen.getAllByText("Failed").length).toBeGreaterThan(0);
 	});

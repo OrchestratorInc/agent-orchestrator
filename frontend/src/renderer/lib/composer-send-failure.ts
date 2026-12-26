@@ -10,11 +10,14 @@ export const SEND_REJECTION_CODES = [
 	"TASK_CREATE_FAILED",
 	// An archived chat could not be restored, so its message was never sent.
 	"SESSION_RESTORE_FAILED",
+	// Only older daemons still send CHAT_ANNOTATION_LIMIT.
 	"CHAT_FILE_REFERENCE_INVALID", "CHAT_ANNOTATION_LIMIT", "CHAT_FILE_REFERENCES_SIDE_UNSUPPORTED",
 	// Cloud validation failures reject the request before durable acceptance.
 	"validation_error",
 	"INVALID_BODY",
 	"CHAT_MESSAGE_EMPTY",
+	"CHAT_MESSAGE_ID_REQUIRED",
+	"CHAT_SESSION_RESET_FAILED",
 	"INVALID_RESOURCE",
 	"UNSUPPORTED_ATTACHMENT_TYPE",
 	"INVALID_ATTACHMENT_DATA",
@@ -32,6 +35,11 @@ export const SEND_REJECTION_CODES = [
 	// composer; nothing was accepted, so the text goes back to the draft.
 	"COMPOSER_LOCKED",
 	"COMPOSER_LEASE_LOST",
+	// The agent holds a rollback that is not settled, or that left its history
+	// apart from the chat. The daemon refuses the send before recording it, so
+	// the draft goes back with the way out: roll back again.
+	"CHAT_ROLLBACK_UNCONFIRMED",
+	"CHAT_ROLLBACK_DIVERGED",
 	// Excerpts are verified before AppendUserMessage, so retrying the same
 	// references can only fail again; return them to the draft for removal.
 	"CHAT_EXCERPT_INVALID",
@@ -46,6 +54,21 @@ export const SEND_REJECTION_CODES = [
 	"CHAT_SIDE_RECREATE_REQUIRED",
 	"CHAT_SIDE_CLOSED",
 	"CHAT_SIDE_IDEMPOTENCY_CONFLICT",
+	"CHAT_GOAL_INVALID",
+	"CHAT_GOALS_UNSUPPORTED",
+	// Mentioned orchestrators are checked before AppendUserMessage; the last one stops the send in the app.
+	"BOT_MENTIONS_V2_ONLY",
+	"BOT_MENTION_NEEDS_MESSAGE_ID",
+	"BOT_MENTIONS_ORCHESTRATOR_ONLY",
+	"TOO_MANY_BOT_MENTIONS",
+	"BOT_MENTION_SELF",
+	"BOT_REMOVED",
+	"BOT_PAUSED",
+	"BOT_UNAVAILABLE",
+	"BOT_MENTIONS_UNSUPPORTED",
+	"BOT_MENTIONS_USER_ONLY",
+	"BOT_MENTION_ATTACHMENTS",
+	"BOT_MENTION_UNSUPPORTED",
 ] as const;
 type SendRejectionCode = (typeof SEND_REJECTION_CODES)[number];
 
@@ -56,7 +79,6 @@ type SendRejectionCode = (typeof SEND_REJECTION_CODES)[number];
  * API's own code from `SEND_REJECTION_CODES` instead.
  */
 export const COMPOSER_FAILURE_CODES = [
-	"ANNOTATION_LIMIT",
 	"MENTION_LIMIT",
 	"EXCERPT_TOO_LONG",
 	"MESSAGE_TOO_LONG",

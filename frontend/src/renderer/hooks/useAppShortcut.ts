@@ -91,6 +91,105 @@ const TERMINAL_SELECTOR = ".xterm, .terminal-surface, [data-testid='session-term
  * Pass `enabled: false` to stop listening (e.g. while the owning surface is not
  * the active one).
  */
+type KeydownSubscriber = {
+	id: AppShortcutId;
+	handlerRef: { current: (event: AppShortcutEvent) => void };
+	shouldHandleRef: { current: () => boolean };
+};
+
+const keydownBubbleSubscribers = new Set<KeydownSubscriber>();
+const keydownCaptureSubscribers = new Set<KeydownSubscriber>();
+let bubbleKeydownInstalled = false;
+let captureKeydownInstalled = false;
+
+function dispatchShortcutKeydown(
+	subscribers: Set<KeydownSubscriber>,
+	event: KeyboardEvent,
+	beforeTerminal: boolean,
+): void {
+	// All bindings require Ctrl/Alt/Meta (shared/shortcuts.ts); skip plain typing keys.
+	if (
+		!event.metaKey &&
+		!event.ctrlKey &&
+		!event.altKey &&
+		event.key !== "Escape" &&
+		event.key !== "PageUp" &&
+		event.key !== "PageDown"
+	) {
+		return;
+	}
+	if ((event.defaultPrevented && !claimedEvents.has(event)) || event.isComposing || event.repeat) return;
+	const isMac = isMacPlatform();
+	const chord = {
+		key: event.key,
+		code: event.code,
+		ctrl: event.ctrlKey,
+		meta: event.metaKey,
+		shift: event.shiftKey,
+		alt: event.altKey,
+	};
+	const overrides = useKeybindingsStore.getState().overrides;
+	const target = event.target instanceof Element ? event.target : null;
+	for (const subscriber of Array.from(subscribers)) {
+		if (!subscribers.has(subscriber)) continue;
+		if (event.defaultPrevented && !claimedEvents.has(event)) return;
+		const { id, handlerRef, shouldHandleRef } = subscriber;
+		if (!matchesAppShortcut(id, chord, isMac, overrides)) continue;
+		if (!shouldHandleRef.current()) continue;
+		const userOverrode = matchedByUserOverride(id, chord, isMac, overrides);
+		if (beforeTerminal && (!userOverrode || !target?.closest(".xterm"))) continue;
+		if (
+			!isMac &&
+			shortcutYieldsToTerminal(id, chord, userOverrode) &&
+			target?.closest(TERMINAL_SELECTOR)
+		) {
+			continue;
+		}
+		if (!claimedEvents.has(event)) uiUsage.shortcutUsed(id, "key");
+		claimedEvents.add(event);
+		event.preventDefault();
+		if (beforeTerminal) event.stopPropagation();
+		handlerRef.current(id === "jump-to-session" ? { id, index: Number(event.key) - 1 } : { id });
+	}
+}
+
+function handleBubbleKeydown(event: KeyboardEvent): void {
+	dispatchShortcutKeydown(keydownBubbleSubscribers, event, false);
+}
+
+function handleCaptureKeydown(event: KeyboardEvent): void {
+	dispatchShortcutKeydown(keydownCaptureSubscribers, event, true);
+}
+
+function listenToKeydown(subscriber: KeydownSubscriber, capture: boolean): () => void {
+	keydownBubbleSubscribers.add(subscriber);
+	if (!bubbleKeydownInstalled) {
+		bubbleKeydownInstalled = true;
+		window.addEventListener("keydown", handleBubbleKeydown);
+	}
+	if (capture) {
+		keydownCaptureSubscribers.add(subscriber);
+		if (!captureKeydownInstalled) {
+			captureKeydownInstalled = true;
+			window.addEventListener("keydown", handleCaptureKeydown, true);
+		}
+	}
+	return () => {
+		keydownBubbleSubscribers.delete(subscriber);
+		if (keydownBubbleSubscribers.size === 0 && bubbleKeydownInstalled) {
+			bubbleKeydownInstalled = false;
+			window.removeEventListener("keydown", handleBubbleKeydown);
+		}
+		if (capture) {
+			keydownCaptureSubscribers.delete(subscriber);
+			if (keydownCaptureSubscribers.size === 0 && captureKeydownInstalled) {
+				captureKeydownInstalled = false;
+				window.removeEventListener("keydown", handleCaptureKeydown, true);
+			}
+		}
+	};
+}
+
 export function useAppShortcut(
 	id: AppShortcutId,
 	handler: (event: AppShortcutEvent) => void,
@@ -117,49 +216,10 @@ export function useAppShortcut(
 	}, [id, enabled]);
 	useEffect(() => {
 		if (!enabled) return;
-		const isMac = isMacPlatform();
-		const onKeyDown = (event: KeyboardEvent, beforeTerminal = false) => {
-			if ((event.defaultPrevented && !claimedEvents.has(event)) || event.isComposing || event.repeat) return;
-			const chord = {
-				key: event.key,
-				code: event.code,
-				ctrl: event.ctrlKey,
-				meta: event.metaKey,
-				shift: event.shiftKey,
-				alt: event.altKey,
-			};
-			const overrides = useKeybindingsStore.getState().overrides;
-			if (!matchesAppShortcut(id, chord, isMac, overrides)) return;
-			if (!shouldHandleRef.current()) return;
-			const target = event.target instanceof Element ? event.target : null;
-			const userOverrode = matchedByUserOverride(id, chord, isMac, overrides);
-			// xterm consumes Ctrl+letter keydowns before they can bubble to the
-			// window. Claim a custom contextual Find here only when a chat can
-			// handle it. Defaults, IME and ineligible contexts still reach xterm.
-			if (beforeTerminal && (!userOverrode || !target?.closest(".xterm"))) return;
-			if (
-				!isMac &&
-				shortcutYieldsToTerminal(id, chord, userOverrode) &&
-				target?.closest(TERMINAL_SELECTOR)
-			) {
-				return;
-			}
-			// The chords main leaves to the page (find, add selection) and, with no
-			// main process, all of them. Counted once however many handlers claim it.
-			if (!claimedEvents.has(event)) uiUsage.shortcutUsed(id, "key");
-			claimedEvents.add(event);
-			event.preventDefault();
-			if (beforeTerminal) event.stopPropagation();
-			handlerRef.current(id === "jump-to-session" ? { id, index: Number(event.key) - 1 } : { id });
-		};
-		const bubble = (event: KeyboardEvent) => onKeyDown(event);
-		const capture = (event: KeyboardEvent) => onKeyDown(event, true);
-		window.addEventListener("keydown", bubble);
-		if (id === "find-in-chat") window.addEventListener("keydown", capture, true);
-		return () => {
-			window.removeEventListener("keydown", bubble);
-			if (id === "find-in-chat") window.removeEventListener("keydown", capture, true);
-		};
+		return listenToKeydown(
+			{ id, handlerRef, shouldHandleRef },
+			id === "find-in-chat",
+		);
 	}, [id, enabled]);
 }
 

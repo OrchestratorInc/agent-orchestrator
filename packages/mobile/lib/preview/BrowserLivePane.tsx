@@ -11,7 +11,7 @@ import { BrowserStreamSupervisor } from "../browserStreamSupervisor";
 import { commandSupported, type BrowserCommand, type BrowserFrame, type BrowserTransport, type BrowserViewState } from "../browserTransport";
 import { browserJPEGDataURI, browserWheelDeltaFromDrag, containBrowserFrame, normalizedFramePoint, type BrowserFrameRect } from "../browserLiveProtocol";
 import { machineState, rejectedMachineLine } from "../hostRoute";
-import { useApp } from "../store";
+import { useAppSelector } from "../store";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import type { Theme } from "../theme";
 import { ToastHost } from "../Toast";
@@ -46,7 +46,7 @@ const subscribeAppState = (listener: (state: string) => void) => {
 	const subscription = AppState.addEventListener("change", listener);
 	return () => subscription.remove();
 };
-const currentAppState = () => AppState.currentState;
+const currentAppState = () => AppState.currentState ?? "unknown";
 const subscribeNetwork = (listener: (connected: boolean) => void) => {
 	const subscription = addNetworkStateListener((state) => listener(state.isConnected !== false));
 	return () => subscription.remove();
@@ -86,8 +86,10 @@ export type BrowserLivePaneProps = {
 };
 
 export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, openURLRef, onCanOpenURL, headerItem = null, transport, browserName = "desktop browser" }: BrowserLivePaneProps) {
-	const app = useApp();
-	const { config } = app;
+	const config = useAppSelector((s) => s.config);
+	const appMachine = useAppSelector(machineState);
+	const unpaired = useAppSelector((s) => s.paired === false);
+	const errorStatus = useAppSelector((s) => s.errorStatus);
 	// A supplied stream doesn't go through the paired machine, so that
 	// machine's reconnects don't restart it.
 	const localConfig = transport ? null : config;
@@ -98,10 +100,10 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	// refused this phone (by the same rule as every other screen, see
 	// machineState) or none is paired. Null with a connection, so nothing here
 	// restarts the stream.
-	const state = config ? "ok" : machineState(app);
-	const away = localConfig || transport ? null : app.paired === false ? "unpaired" : state === "ok" ? "reconnecting" : state;
+	const state = config ? "ok" : appMachine;
+	const away = localConfig || transport ? null : unpaired ? "unpaired" : state === "ok" ? "reconnecting" : state;
 	// The board's words for the refusal, as one line.
-	const rejection = away === "rejected" ? rejectedMachineLine(app.errorStatus) : undefined;
+	const rejection = away === "rejected" ? rejectedMachineLine(errorStatus) : undefined;
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const insets = useSafeAreaInsets();

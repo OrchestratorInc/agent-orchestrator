@@ -152,7 +152,7 @@ func TestPrepareImportedSessionRemapsOnlyPrivateCopyAndReusesIt(t *testing.T) {
 	}
 	p := New()
 	p.importVersion = func(context.Context) (string, error) { return supportedImportVersion, nil }
-	r := ports.ImportedSessionRelocation{NativeSessionID: importTestID, ConfigDir: root, TranscriptPath: path, SourceCWD: cwd, LaunchCWD: launch, Chat: true, SourceFingerprint: fingerprint, DataDir: t.TempDir()}
+	r := ports.ImportedSessionRelocation{NativeSessionID: importTestID, ConfigDir: root, TranscriptPath: path, SourceCWD: cwd, LaunchCWD: launch, Chat: true, SourceFingerprint: fingerprint, DataDir: t.TempDir(), SessionID: "first-import"}
 	ref, err := p.PrepareImportedSession(ctx, r)
 	if err != nil {
 		t.Fatal(err)
@@ -175,6 +175,15 @@ func TestPrepareImportedSessionRemapsOnlyPrivateCopyAndReusesIt(t *testing.T) {
 	}
 	if after, err := ImportFingerprint(ctx, root, path); err != nil || after != fingerprint {
 		t.Fatalf("source changed: %v", err)
+	}
+	other := r
+	other.SessionID = "later-import"
+	fresh, err := p.PrepareImportedSession(ctx, other)
+	if err != nil || fresh.ConfigDir == ref.ConfigDir {
+		t.Fatalf("a later import reused %s: %+v, %v", ref.ConfigDir, fresh, err)
+	}
+	if copied, err := ReadImportArchive(ctx, fresh.ConfigDir, fresh.TranscriptPath); err != nil || len(copied.Messages) != 2 {
+		t.Fatalf("later import copy = %+v, %v", copied, err)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
@@ -199,7 +208,7 @@ func TestPrepareImportedSessionRefusesUnknownBinaryAndChangedSelection(t *testin
 	ctx := context.Background()
 	root, path, cwd := importFixture(t)
 	p := New()
-	p.importVersion = func(context.Context) (string, error) { return "1.5.14", nil }
+	p.importVersion = func(context.Context) (string, error) { return "1.6.0", nil }
 	r := ports.ImportedSessionRelocation{NativeSessionID: importTestID, ConfigDir: root, TranscriptPath: path, SourceCWD: cwd, LaunchCWD: t.TempDir(), DataDir: t.TempDir(), Chat: true, SourceFingerprint: "wrong"}
 	if _, err := p.PrepareImportedSession(ctx, r); err == nil {
 		t.Fatal("unknown binary accepted")
@@ -356,8 +365,8 @@ func TestImportedReopenSurvivesCLIUpgradeButPreparationStaysPinned(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeVersion("1.5.14")
-	if version, err := importBinaryVersion(ctx, binary); err != nil || version != "1.5.14" {
+	writeVersion("1.6.0")
+	if version, err := importBinaryVersion(ctx, binary); err != nil || version != "1.6.0" {
 		t.Fatalf("upgraded fake binary = %q,%v", version, err)
 	}
 	restore := ports.RestoreConfig{Session: ports.SessionRef{WorkspacePath: launch, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: terminal.NativeSessionID, ports.MetadataKeyImportSourceNativeID: importTestID, ports.MetadataKeyImportResumeNativeID: terminal.NativeSessionID, ports.MetadataKeyImportConfigDir: terminal.ConfigDir}}}
@@ -372,7 +381,7 @@ func TestImportedReopenSurvivesCLIUpgradeButPreparationStaysPinned(t *testing.T)
 		t.Fatalf("ACP after CLI update = %v", err)
 	}
 	r.DataDir = t.TempDir()
-	if _, err := p.PrepareImportedSession(ctx, r); err == nil || !strings.Contains(err.Error(), "version 1.5.13") {
+	if _, err := p.PrepareImportedSession(ctx, r); err == nil || !strings.Contains(err.Error(), "1.5.13 or a later 1.5 release") {
 		t.Fatalf("new preparation after CLI update = %v", err)
 	}
 	for _, ref := range []ports.NativeSessionRef{terminal, chat} {
@@ -440,5 +449,24 @@ func TestPrivateImportReopensAfterNativeFormatChanges(t *testing.T) {
 	}
 	if again, err := p.PrepareImportedSession(ctx, ports.ImportedSessionRelocation{NativeSessionID: importTestID, ConfigDir: root, TranscriptPath: path, SourceCWD: cwd, LaunchCWD: launch, DataDir: filepath.Dir(filepath.Dir(filepath.Dir(ref.ConfigDir))), Chat: true, SourceFingerprint: fingerprint}); err != nil || again != ref {
 		t.Fatalf("prepared recovery after native format change = %+v, %v", again, err)
+	}
+}
+
+// Agy ships often (#10747: 1.5.27 was refused for not being 1.5.13). New
+// imports take any 1.5 release from 1.5.13; the native schema audit still
+// refuses one whose storage changed.
+func TestCheckImportVersionAcceptsLater1_5Releases(t *testing.T) {
+	for version, want := range map[string]bool{
+		"1.5.13": true, "1.5.14": true, "1.5.27": true, "agy 1.5.27": true,
+		"1.5.12": false, "1.4.99": false, "1.6.0": false, "2.0.0": false, "dev": false, "": false,
+	} {
+		p := &Plugin{importVersion: func(context.Context) (string, error) { return version, nil }}
+		err := p.CheckImportVersion(context.Background())
+		if (err == nil) != want {
+			t.Errorf("CheckImportVersion(%q) = %v, want accepted=%v", version, err, want)
+		}
+		if err != nil && !strings.Contains(err.Error(), "1.5.13 or a later 1.5 release") {
+			t.Errorf("CheckImportVersion(%q) refusal = %q, want the supported range named", version, err)
+		}
 	}
 }

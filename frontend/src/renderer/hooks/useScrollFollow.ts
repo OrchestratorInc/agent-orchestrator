@@ -42,7 +42,14 @@ type Flight = { from: number; to: number; aimedAt: number; deliberate: boolean }
  * would sit still and only play once the reader is back, gliding them down
  * through content that arrived while they were away.
  */
-export function useScrollFollow(getNode: () => HTMLElement | null) {
+export function useScrollFollow(
+	getNode: () => HTMLElement | null,
+	/**
+	 * Every move is an instant write, a send and Jump to latest included. A chat of
+	 * bubbles has no motion: each message lands in place and the view stays on it.
+	 */
+	instantGrowth = false,
+) {
 	const reducedMotion = useReducedMotion();
 	const snap = useRef(false);
 	snap.current = cannotAnimate() || Boolean(reducedMotion);
@@ -160,9 +167,9 @@ export function useScrollFollow(getNode: () => HTMLElement | null) {
 		}
 		const gap = end - node.scrollTop;
 		if (gap <= SETTLE_PX) return;
-		if (gap <= FOLLOW_INSTANT_PX) write(node, end);
+		if (gap <= FOLLOW_INSTANT_PX || instantGrowth) write(node, end);
 		else smoothTo(node, end);
-	}, [getNode]);
+	}, [getNode, instantGrowth]);
 	const followEndRef = useRef(followEnd);
 	followEndRef.current = followEnd;
 
@@ -171,13 +178,13 @@ export function useScrollFollow(getNode: () => HTMLElement | null) {
 		if (!node) return;
 		// A deliberate jump (send, Jump to latest) overrides any pending wheel hold.
 		holdUntil.current = 0;
-		if (instant()) {
+		if (instant() || instantGrowth) {
 			flight.current = null;
 			write(node, node.scrollHeight);
 			return;
 		}
 		smoothTo(node, endOf(node), true);
-	}, [getNode]);
+	}, [getNode, instantGrowth]);
 
 	/**
 	 * Re-issue the smooth scroll in flight at the current end. Call after an instant

@@ -72,7 +72,7 @@ describe("push registration across machines", () => {
 			let token: unknown = "pending";
 			void expoPushToken({ ask: false }).then((value) => { token = value; });
 			await vi.advanceTimersByTimeAsync(60_000);
-			expect(token).toBeNull();
+			expect(token).toEqual({ reason: "token-failed" });
 		} finally {
 			vi.useRealTimers();
 		}
@@ -192,7 +192,11 @@ describe("push registration across machines", () => {
 		await registerForPush(config("h_a"));
 		await registerForPush(config("h_b"));
 		expect(registerPushDevice).toHaveBeenNthCalledWith(1, config("h_a"), expect.objectContaining({ hostName: "Host A" }));
-		expect(registerPushDevice).toHaveBeenNthCalledWith(2, config("h_b"), expect.objectContaining({ hostName: "Host B" }));
+		expect(registerPushDevice).toHaveBeenNthCalledWith(2, config("h_b"), expect.objectContaining({ hostName: "Host B", onlyHost: false }));
+		const { removeHost } = await import("./hosts");
+		await removeHost("h_b");
+		await registerForPush(config("h_a"));
+		expect(registerPushDevice).toHaveBeenLastCalledWith(config("h_a"), expect.objectContaining({ onlyHost: true }));
 	});
 
 	it("keeps one registration when the same machine changes address", async () => {

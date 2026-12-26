@@ -55,6 +55,10 @@ func OriginDefaultBranch(ctx context.Context, worktree string) (string, error) {
 			return branch, nil
 		}
 	}
+	return advertisedDefaultBranch(ctx, worktree)
+}
+
+func advertisedDefaultBranch(ctx context.Context, worktree string) (string, error) {
 	out, err := runGit(ctx, worktree, nil, nil, "ls-remote", "--symref", "origin", "HEAD")
 	if err != nil {
 		return "", remoteError(err, out)
