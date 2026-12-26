@@ -2687,6 +2687,7 @@
 	"settings.updates.featurePinned": "Le PR #{{pr}} est épinglé mais pas encore installé.",
 	"settings.updates.featureTracking": "Les mises à jour automatiques, si elles sont activées, suivent le PR #{{pr}} jusqu'à votre retour à la version principale ou au retrait du build.",
 	"settings.updates.latest": "Vous utilisez la dernière version.",
+	"settings.updates.latestAtLastCheck": "Lors de la dernière vérification réussie, vous utilisiez la dernière version.",
 	"settings.updates.needInstalledApp": "Les mises à jour nécessitent l'application installée.",
 	"settings.updates.noFeatureReleases": "Aucune version de fonctionnalité active.",
 	"settings.updates.notChecked": "Aucune recherche de mise à jour effectuée.",

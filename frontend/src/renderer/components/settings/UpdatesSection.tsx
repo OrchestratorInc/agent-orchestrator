@@ -714,7 +714,7 @@ function updateStatusCopy(
 		case "downloaded":
 			return { label: t("settings.updates.downloaded"), detail: targetDetail(status, t), tone: "default" };
 		case "not-available":
-			return { label: t("settings.updates.latest"), detail: null, tone: "default" };
+			return { label: status.checkError ? t("settings.updates.latestAtLastCheck") : t("settings.updates.latest"), detail: null, tone: "default" };
 		case "unsupported":
 			return { label: status.message ?? t("settings.updates.needInstalledApp"), detail: null, tone: "default" };
 		case "error":

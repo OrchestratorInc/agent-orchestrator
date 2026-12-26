@@ -2629,6 +2629,7 @@
 	"settings.updates.featurePinned": "PR #{{pr}}이(가) 고정되어 있지만 아직 설치되지 않았습니다.",
 	"settings.updates.featureTracking": "자동 업데이트가 켜져 있으면 홈으로 돌아가거나 빌드가 종료될 때까지 PR #{{pr}}을(를) 계속 추적합니다.",
 	"settings.updates.latest": "최신 버전을 사용 중입니다.",
+	"settings.updates.latestAtLastCheck": "마지막으로 확인에 성공했을 때는 최신 버전이었습니다.",
 	"settings.updates.needInstalledApp": "업데이트에는 설치된 앱이 필요합니다.",
 	"settings.updates.noFeatureReleases": "진행 중인 기능 릴리스가 없습니다.",
 	"settings.updates.notChecked": "아직 업데이트를 확인하지 않았습니다.",
