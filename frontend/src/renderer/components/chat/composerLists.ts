@@ -63,11 +63,12 @@ export type ListEnter =
 export function listEnter(line: string, column: number, previous: string[]): ListEnter | undefined {
 	const item = parseListItem(line);
 	if (!item || column < item.prefix.length || insideFence(previous)) return undefined;
-	if (line.length === item.prefix.length) {
+	const empty = line.length === item.prefix.length;
+	const boxOnly = !item.task && column === line.length && /^\[[ xX]\]$/.test(line.slice(item.prefix.length));
+	if (empty || boxOnly) {
 		const above = previous.at(-1);
-		return above !== undefined && parseListItem(above)
-			? { kind: "exit", edit: { remove: line.length, insert: "" } }
-			: undefined;
+		if (above !== undefined && parseListItem(above)) return { kind: "exit", edit: { remove: line.length, insert: "" } };
+		if (empty) return undefined;
 	}
 	return { kind: "continue", text: `\n${itemPrefix(item, item.indent, item.number === undefined ? undefined : item.number + 1, "new")}` };
 }
