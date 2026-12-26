@@ -105,6 +105,58 @@ describe("ArtifactPageFrame scroll", () => {
 		expect(postMessage).toHaveBeenLastCalledWith({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { scrollReport: true } }, "*");
 	});
 
+	it("restores zoom then the last reading position on a same-file revision change, and does not restore across a file switch", () => {
+		const zoom = new ArtifactZoomController(1.5);
+		const memory = new ArtifactScrollMemory();
+		const { rerender } = render(
+			<ArtifactZoomContext.Provider value={zoom}>
+				<ArtifactScrollMemoryContext.Provider value={memory}>
+					<ArtifactPageFrame revision="v1" src="http://ao-inline-artifact.sess-1.localhost/report.html" title="report.html" />
+				</ArtifactScrollMemoryContext.Provider>
+			</ArtifactZoomContext.Provider>,
+		);
+		const firstWindow = frame().contentWindow!;
+		act(() => { frame().dispatchEvent(new Event("load")); });
+		post({ jsonrpc: "2.0", method: "ao/scroll", params: { x: 0, y: 720 } }, firstWindow);
+		expect(memory.current()).toEqual({ x: 0, y: 720 });
+
+		rerender(
+			<ArtifactZoomContext.Provider value={zoom}>
+				<ArtifactScrollMemoryContext.Provider value={memory}>
+					<ArtifactPageFrame revision="v2" src="http://ao-inline-artifact.sess-1.localhost/report.html" title="report.html" />
+				</ArtifactScrollMemoryContext.Provider>
+			</ArtifactZoomContext.Provider>,
+		);
+		expect(memory.pendingPosition()).toEqual({ x: 0, y: 720 });
+		const secondFrame = frame();
+		const secondPostMessage = vi.spyOn(secondFrame.contentWindow!, "postMessage");
+		act(() => { secondFrame.dispatchEvent(new Event("load")); });
+		const messages = secondPostMessage.mock.calls.map(([data]) => data as { params?: Record<string, unknown> });
+		const zoomIndex = messages.findIndex((msg) => msg.params?.zoom === 1.5);
+		const scrollIndex = messages.findIndex((msg) => msg.params?.scrollReport === true);
+		expect(zoomIndex).toBeGreaterThanOrEqual(0);
+		expect(scrollIndex).toBeGreaterThan(zoomIndex);
+		expect(messages[scrollIndex]?.params?.scrollTo).toEqual({ x: 0, y: 720 });
+		expect(memory.pendingPosition()).toBeUndefined();
+
+		memory.clear();
+		rerender(
+			<ArtifactZoomContext.Provider value={zoom}>
+				<ArtifactScrollMemoryContext.Provider value={memory}>
+					<ArtifactPageFrame revision="v1" src="http://ao-inline-artifact.sess-1.localhost/other.html" title="other.html" />
+				</ArtifactScrollMemoryContext.Provider>
+			</ArtifactZoomContext.Provider>,
+		);
+		const otherFrame = screen.getByTitle("other.html") as HTMLIFrameElement;
+		const otherPostMessage = vi.spyOn(otherFrame.contentWindow!, "postMessage");
+		act(() => { otherFrame.dispatchEvent(new Event("load")); });
+		expect(otherPostMessage).toHaveBeenLastCalledWith({
+			jsonrpc: "2.0",
+			method: "ui/notifications/host-context-changed",
+			params: { scrollReport: true },
+		}, "*");
+	});
+
 	it("asks for no scroll reports where no scroll is kept", () => {
 		render(
 			<ArtifactZoomContext.Provider value={new ArtifactZoomController()}>
