@@ -1049,3 +1049,190 @@ describe("annotation composer dictation", () => {
 		expect(notice?.textContent).toBe("Microphone access is off.");
 	});
 });
+
+describe("annotation on an agent tab's viewer", () => {
+	const page = { url: "https://agent.example/a", title: "Agent page" };
+	const context = {
+		url: page.url,
+		title: page.title,
+		tag: "button",
+		id: "save",
+		classes: [],
+		selector: "button#save",
+		size: { width: 80, height: 30 },
+		rect: { x: 10, y: 20, width: 80, height: 30 },
+		visibleText: "Save",
+		computedStyle: {},
+	};
+	let requests: Array<Record<string, unknown>> = [];
+	let located: unknown = { x: 110, y: 220, width: 80, height: 30 };
+	const spies: Array<{ mockRestore: () => void }> = [];
+
+	function fromViewer(data: Record<string, unknown>): void {
+		window.dispatchEvent(new MessageEvent("message", { data, source: window }));
+	}
+
+	function setRemoteMode(enabled: boolean): void {
+		const listener = electronMocks.listeners.get("browser:annotation:setMode");
+		if (!listener) throw new Error("annotation mode listener was not registered");
+		listener({}, { enabled, remote: true });
+	}
+
+	beforeEach(() => {
+		document.body.innerHTML = '<canvas id="c"></canvas>';
+		document.documentElement.dataset.aoAnnotate = "1";
+		requests = [];
+		located = { x: 110, y: 220, width: 80, height: 30 };
+		// jsdom lays nothing out: a stand-in's box is where its fixed style puts it.
+		spies.push(vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			const [x, y, width, height] = [this.style.left, this.style.top, this.style.width, this.style.height].map((v) => Number.parseFloat(v) || 0);
+			return { x, y, left: x, top: y, width, height, right: x + width, bottom: y + height, toJSON: () => ({}) } as DOMRect;
+		}));
+		// The viewer, in the page's world: it answers what the preload posts.
+		spies.push(vi.spyOn(window, "postMessage").mockImplementation(((data: unknown) => {
+			const request = data as Record<string, unknown>;
+			if (typeof request?.aoAnnotate !== "string") return;
+			requests.push(request);
+			const answer =
+				request.aoAnnotate === "inspect"
+					? { context, rect: { x: 100, y: 200, width: 80, height: 30 } }
+					: { rects: (request.selectors as string[]).map(() => located) };
+			queueMicrotask(() => fromViewer({ aoAnnotateReply: request.id, page, ...answer }));
+		}) as typeof window.postMessage));
+		fromViewer({ aoAnnotatePage: page });
+		electronMocks.send.mockClear();
+		setRemoteMode(true);
+	});
+
+	afterEach(() => {
+		setRemoteMode(false);
+		for (const spy of spies.splice(0)) spy.mockRestore();
+		delete document.documentElement.dataset.aoAnnotate;
+		document.body.innerHTML = "";
+	});
+
+	it("picks the agent's element through the viewer and annotates the agent's page", async () => {
+		document.getElementById("c")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer")).not.toBeNull());
+		expect(requests[0]).toMatchObject({ aoAnnotate: "inspect", x: 130, y: 215 });
+		const session = latestSession();
+		expect(session.page.url).toBe(page.url);
+		expect(session.draft?.target.context).toMatchObject({ selector: "button#save", visibleText: "Save" });
+		// Adjusting would restyle the stand-in, not the agent's page.
+		expect(overlayRoot().querySelector('[data-action="adjust"]')).toBeNull();
+	});
+
+	it("keeps presses from reaching the agent's page while annotating", () => {
+		const canvas = document.getElementById("c")!;
+		const pressed = vi.fn();
+		canvas.addEventListener("mousedown", pressed);
+		canvas.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+		expect(pressed).not.toHaveBeenCalled();
+		setRemoteMode(false);
+		canvas.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+		expect(pressed).toHaveBeenCalledTimes(1);
+	});
+
+	it("moves an annotation's marker with its element as the agent's page scrolls", async () => {
+		document.getElementById("c")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer-note")).not.toBeNull());
+		const note = overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")!;
+		note.value = "Make this primary";
+		note.dispatchEvent(new Event("input"));
+		overlayRoot().querySelector<HTMLButtonElement>('[data-action="add"]')!.click();
+		document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector<HTMLElement>(".marker")?.style.top).toBe(`${220 - 9}px`));
+		// Gone from the page: no marker until it is back.
+		located = null;
+		document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".marker")).toBeNull());
+	});
+
+	it.each(["https://agent.example/b", "about:blank"])("ends annotating when the agent's page moves to %s", (url) => {
+		fromViewer({ aoAnnotatePage: { url, title: "B" } });
+		expect(electronMocks.send).toHaveBeenCalledWith("browser:annotation:cancel", { reason: "navigation" });
+	});
+
+	it("keeps an unmoved marker, so a press or focus on it survives the position checks", async () => {
+		document.getElementById("c")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer-note")).not.toBeNull());
+		const note = overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")!;
+		note.value = "Make this primary";
+		note.dispatchEvent(new Event("input"));
+		overlayRoot().querySelector<HTMLButtonElement>('[data-action="add"]')!.click();
+		document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector<HTMLElement>(".marker")?.style.top).toBe(`${220 - 9}px`));
+		const marker = overlayRoot().querySelector(".marker");
+		const asked = requests.length;
+		document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+		await vi.waitFor(() => expect(requests.length).toBeGreaterThan(asked));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(overlayRoot().querySelector(".marker")).toBe(marker);
+	});
+
+	it("keeps the stored annotations when a reloaded viewer reports its page after annotating resumes", async () => {
+		const stored = createBrowserAnnotationSession(page.url, page.title);
+		stored.annotations.push({ id: "a1", number: 1, kind: "comment", body: "Saved", target: { context }, adjustments: [] } as unknown as (typeof stored.annotations)[number]);
+		setRemoteMode(false);
+		// A reloaded preload does not know the agent's page yet.
+		fromViewer({ aoAnnotatePage: { url: "about:blank", title: "" } });
+		electronMocks.listeners.get("browser:annotation:setMode")!({}, { enabled: true, remote: true, session: stored });
+		fromViewer({ aoAnnotatePage: page });
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".marker")).not.toBeNull());
+		overlayRoot().querySelector<HTMLElement>(".marker")!.click();
+		await vi.waitFor(() => expect(overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")?.value).toBe("Saved"));
+		expect(latestSession().page.url).toBe(page.url);
+		expect(latestSession().annotations).toHaveLength(1);
+	});
+
+	it("does not send a batch discarded while its send waits for paint", async () => {
+		document.getElementById("c")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer-note")).not.toBeNull());
+		const note = overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")!;
+		note.value = "Make this primary";
+		note.dispatchEvent(new Event("input"));
+		overlayRoot().querySelector<HTMLButtonElement>('[data-action="add"]')!.click();
+		electronMocks.invoke.mockClear();
+		const action = electronMocks.listeners.get("browser:annotation:action")!;
+		action({}, "submit");
+		action({}, "discard-all");
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(electronMocks.invoke).not.toHaveBeenCalledWith("browser:annotation:submit", expect.anything());
+	});
+
+	it("stops annotating a page main has yet to hear of, whose saved batch it could not hand over", () => {
+		const start = () => electronMocks.listeners.get("browser:annotation:setMode")!({}, { enabled: true, remote: true, pageUrl: "https://agent.example/left" });
+		const moved = ["browser:annotation:cancel", { reason: "navigation" }];
+		setRemoteMode(false);
+		start();
+		expect(electronMocks.send).toHaveBeenCalledWith(...moved);
+		// The same when a reloaded viewer reports the page only afterwards.
+		fromViewer({ aoAnnotatePage: { url: "about:blank", title: "" } });
+		electronMocks.send.mockClear();
+		start();
+		expect(electronMocks.send).not.toHaveBeenCalledWith(...moved);
+		fromViewer({ aoAnnotatePage: page });
+		expect(electronMocks.send).toHaveBeenCalledWith(...moved);
+		expect(document.querySelector("[data-ao-annotation-root]")).toBeNull();
+	});
+
+	it("drops a pick asked for before annotating was turned off and on again", async () => {
+		const canvas = document.getElementById("c")!;
+		canvas.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		setRemoteMode(false);
+		setRemoteMode(true);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(overlayRoot().querySelector(".composer")).toBeNull();
+		canvas.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer")).not.toBeNull());
+	});
+
+	it("turns down remote annotating on a viewer that cannot answer it", () => {
+		setRemoteMode(false);
+		delete document.documentElement.dataset.aoAnnotate;
+		electronMocks.send.mockClear();
+		setRemoteMode(true);
+		expect(electronMocks.send).toHaveBeenCalledWith("browser:annotation:cancel", { reason: "cancel" });
+		expect(document.querySelector("[data-ao-annotation-root]")).toBeNull();
+	});
+});

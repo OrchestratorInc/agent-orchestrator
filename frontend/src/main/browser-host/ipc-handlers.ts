@@ -139,7 +139,7 @@ export type BrowserIpcContext = {
     event: IpcMainEvent,
     annotationSession: BrowserAnnotationSession,
   ) => void;
-  discardAnnotationFromPage: (event: IpcMainEvent) => void;
+  discardAnnotationFromPage: (event: IpcMainEvent, input?: { pageUrl?: unknown }) => void;
 };
 
 export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
@@ -619,5 +619,6 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     (event, annotationSession: BrowserAnnotationSession) =>
       updateAnnotationState(event, annotationSession),
   );
-  on("browser:annotation:discard", (event) => discardAnnotationFromPage(event));
+  on("browser:annotation:discard", (event, input) =>
+    discardAnnotationFromPage(event, input as { pageUrl?: unknown } | undefined));
 }

@@ -5964,7 +5964,7 @@ describe("agent browser runtime", () => {
 		const viewer = `${AGENT_VIEWER}?embed=1&sq=70&ss=1`;
 		// The sync runs off the reporting tab's own event.
 		const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-		type Tab = { id: string; url: string; title: string; active: boolean; favicon?: string; remote?: { tabId: string }; preview?: boolean };
+		type Tab = { id: string; url: string; title: string; active: boolean; favicon?: string; remote?: { tabId: string; annotate?: boolean }; preview?: boolean };
 		// A remote session's view: its first tab (t1) and the agent browser (a1, views[1]).
 		const openAgent = async (store?: BrowserProfileStore, sessionId = "sess-1") => {
 			const host = setupTabHost(store);
@@ -6601,15 +6601,77 @@ describe("agent browser runtime", () => {
 			expect(findOpened()).toBe(true);
 		});
 
-		it("never starts annotating on an agent tab, whose page is its viewer's picture", async () => {
-			const { invoke, agent, views, viewId } = await openAgent();
+		it("annotates an agent tab only through a viewer that answers the overlay", async () => {
+			const { invoke, agent, views, viewId, tabs, sent, sendFromTab } = await openAgent();
 			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			// A viewer from before remote annotating: its page is only a picture.
+			agent.emitConsoleMessage(0, report());
+			await settle();
 			await invoke("browser:annotation:setMode", { viewId, enabled: true });
 			expect(agent.send).not.toHaveBeenCalledWith("browser:annotation:setMode", expect.objectContaining({ enabled: true }));
-			// A person's tab annotates as before.
+			expect((await tabs()).find(({ id }) => id === "a1")?.remote).toEqual({ tabId: "R1" });
+			// One that answers it: the overlay picks through it, on the agent's page.
+			agent.emitConsoleMessage(0, report({ annotate: true }));
+			await settle();
+			expect((await tabs()).find(({ id }) => id === "a1")?.remote).toEqual({ tabId: "R1", annotate: true });
+			await invoke("browser:annotation:setMode", { viewId, enabled: true });
+			expect(agent.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.objectContaining({ enabled: true, remote: true }));
+			// Discarding the batch keeps the overlay on the agent's page.
+			agent.send.mockClear();
+			await invoke("browser:annotation:discard", { viewId });
+			expect(agent.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.objectContaining({ enabled: true, remote: true, pageUrl: "https://en.wikipedia.org/wiki/Starfish" }));
+			// Another page has its own batch, so the shell's count follows it.
+			sent.length = 0;
+			agent.emitConsoleMessage(0, report({ annotate: true, url: "https://other.example/" }));
+			expect(sent).toContainEqual({ channel: "browser:annotation:state", payload: { viewId, count: 0, screenshotCount: 0, hasDraft: false } });
+			// Late messages about the page it left touch neither this page's count nor its batch.
+			const batch = (url: string) => ({
+				version: 1,
+				page: { url },
+				annotations: [{ id: "a1", number: 1, kind: "comment", body: "Saved", target: { context: { url, tag: "a", classes: [], selector: "a", size: { width: 1, height: 1 }, computedStyle: {} } }, adjustments: [], createdAt: "", updatedAt: "" }],
+				screenshots: [],
+			});
+			sendFromTab("browser:annotation:state", agent.id, batch("https://other.example/"));
+			sent.length = 0;
+			sendFromTab("browser:annotation:state", agent.id, batch("https://left.example/"));
+			expect(sent.filter(({ channel }) => channel === "browser:annotation:state")).toEqual([]);
+			agent.send.mockClear();
+			sendFromTab("browser:annotation:discard", agent.id, { pageUrl: "https://left.example/" });
+			// Nor does a discard from a viewer that knows no page yet.
+			sendFromTab("browser:annotation:discard", agent.id, { pageUrl: "" });
+			expect(agent.send).not.toHaveBeenCalled();
+			expect(sent).toContainEqual({ channel: "browser:annotation:state", payload: { viewId, count: 1, screenshotCount: 0, hasDraft: false } });
+			// A person's tab annotates as before, as no remote page.
 			await invoke("browser:selectTab", { viewId, tabId: "t1" });
 			await invoke("browser:annotation:setMode", { viewId, enabled: true });
-			expect(views[0].webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.objectContaining({ enabled: true }));
+			expect(views[0].webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.not.objectContaining({ remote: true }));
+		});
+
+		it.each([
+			["moved away and back", ["https://other.example/", "https://example.com/"], false],
+			["stayed", [], true],
+		])("sends an annotation snapshot only of the page it is about: the page %s", async (_name, moves, kept) => {
+			const { invoke, invokeFromTab, agent, viewId, sent } = await openAgent();
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			agent.emitConsoleMessage(0, report({ annotate: true, url: "https://example.com/" }));
+			await settle();
+			let release!: (image: unknown) => void;
+			const capturePage = vi.fn(() => new Promise((resolve) => { release = resolve; }));
+			Object.assign(agent, { capturePage });
+			const submit = invokeFromTab("browser:annotation:submit", agent.id, { session: submittedAnnotationSession("https://example.com/") });
+			await vi.waitFor(() => expect(capturePage).toHaveBeenCalled());
+			for (const url of moves) agent.emitConsoleMessage(0, report({ annotate: true, url }));
+			release({
+				isEmpty: () => false,
+				toJPEG: () => Buffer.from("snapshot"),
+				toPNG: () => Buffer.from("png-snapshot"),
+				getSize: () => ({ width: 640, height: 480 }),
+				resize: vi.fn(),
+			});
+			await submit;
+			const submitted = sent.find(({ channel }) => channel === "browser:annotation:submitted");
+			expect(submitted).toBeDefined();
+			expect("snapshot" in (submitted!.payload as object)).toBe(kept);
 		});
 
 		// How many viewers each view has loaded (a tab starts on about:blank).

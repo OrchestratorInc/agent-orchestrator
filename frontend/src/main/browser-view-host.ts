@@ -145,6 +145,7 @@ import {
 } from "./browser-host/utils";
 import {
   annotationPageKey,
+  annotationPageUrl,
   annotationSessionFor,
   cancelAnnotation,
   isSameAnnotationPage,
@@ -936,8 +937,13 @@ export function createBrowserViewHost(
         });
         if (kind) shellWebContents.send("browser:usage", kind);
       }
+      const annotatedPage = annotationPageKey(annotationPageUrl(entry));
       entry.remote = report;
       entry.agentTab ||= report.tabId;
+      if (annotationPageKey(annotationPageUrl(entry)) !== annotatedPage) {
+        entry.remotePageMoves = (entry.remotePageMoves ?? 0) + 1;
+        if (session.activeTabId === entry.tabId) pushAnnotationState(options, entry);
+      }
       if (entry.pendingRemoteURL && report.tabs.some(({ id }) => id === report.tabId)) {
         const pending = entry.pendingRemoteURL;
         entry.pendingRemoteURL = undefined;
@@ -3578,9 +3584,12 @@ export function createBrowserViewHost(
     if (!browserSession || !browserSession.tabs.size) return;
     assertProfileStable(browserSession);
     const active = activeEntry(browserSession);
-    // An agent tab shows the agent's page as its viewer's picture: a pick
-    // would land on the viewer's canvas and report the viewer's address.
-    if (input.enabled && active.agentTab !== undefined) return;
+    // An agent tab shows the agent's page as its viewer's picture: the
+    // overlay asks the viewer what is under the pointer (remote mode), so
+    // only a viewer that answers it can be annotated. An older one's picks
+    // would land on its canvas.
+    const remote = active.agentTab !== undefined;
+    if (input.enabled && remote && !active.remote?.annotate) return;
     if (!input.enabled) {
       for (const entry of browserSession.tabs.values()) {
         if (entry !== active && !entry.annotationEnabled) continue;
@@ -3610,6 +3619,7 @@ export function createBrowserViewHost(
     const annotationSession = annotationSessionFor(active);
     active.view.webContents.send("browser:annotation:setMode", {
       enabled: true,
+      ...(remote ? { remote: true, pageUrl: active.remote?.url } : {}),
       ...(annotationSession ? { session: annotationSession } : {}),
       ...(active.annotationTheme ? { theme: active.annotationTheme } : {}),
       ...(active.annotationDictation ? { dictation: true } : {}),
@@ -3624,8 +3634,14 @@ export function createBrowserViewHost(
     const entry = tabsByWebContentsId.get(event.sender.id);
     if (!entry || !isValidAnnotationSession(annotationSession)) return;
     storeAnnotationSession(entry, annotationSession);
-    pushAnnotationState(options, entry, annotationSession);
+    if (onAnnotatedPage(entry, annotationPageKey(annotationSession.page.url)))
+      pushAnnotationState(options, entry, annotationSession);
   };
+
+  // An agent tab's viewer outlives the agent's pages, so a message about one
+  // page can arrive when the tab already shows another.
+  const onAnnotatedPage = (entry: BrowserEntry, pageKey: string): boolean =>
+    entry.agentTab === undefined || annotationPageKey(annotationPageUrl(entry)) === pageKey;
 
   const forwardAnnotationSubmit = async (
     event: IpcMainInvokeEvent,
@@ -3657,6 +3673,7 @@ export function createBrowserViewHost(
       // highlight overlay after this handler resolves, so the frame we grab
       // here still has the selection ring(s) on it and not the prompt box
       // (the preload hides that synchronously before invoking).
+      const moves = entry.remotePageMoves;
       const snapshot = await captureAnnotationSnapshot(entry);
       if (
         entries.get(viewId) !== browserSession ||
@@ -3671,7 +3688,7 @@ export function createBrowserViewHost(
         pageKey,
         sessionToken,
         session: payload.session,
-        ...(snapshot ? { snapshot } : {}),
+        ...(snapshot && moves === entry.remotePageMoves && onAnnotatedPage(entry, pageKey) ? { snapshot } : {}),
       };
       shellWebContents.send("browser:annotation:submitted", forwarded);
     });
@@ -3708,20 +3725,24 @@ export function createBrowserViewHost(
   };
 
   const discardAnnotationSession = (entry: BrowserEntry): void => {
-    entry.annotationSessions.delete(
-      annotationPageKey(entry.view.webContents.getURL()),
-    );
+    entry.annotationSessions.delete(annotationPageKey(annotationPageUrl(entry)));
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
+      ...(entry.agentTab !== undefined ? { remote: true, pageUrl: entry.remote?.url } : {}),
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
       ...(entry.annotationDictation ? { dictation: true } : {}),
     });
     pushAnnotationState(options, entry);
   };
 
-  const discardAnnotationFromPage = (event: IpcMainEvent): void => {
+  const discardAnnotationFromPage = (event: IpcMainEvent, input?: { pageUrl?: unknown }): void => {
     const entry = tabsByWebContentsId.get(event.sender.id);
-    if (entry) discardAnnotationSession(entry);
+    if (!entry) return;
+    if (entry.agentTab === undefined || typeof input?.pageUrl !== "string") return discardAnnotationSession(entry);
+    // Only the page discarded there: this tab may show another by now, or its viewer know none yet.
+    if (input.pageUrl && onAnnotatedPage(entry, annotationPageKey(input.pageUrl))) return discardAnnotationSession(entry);
+    entry.annotationSessions.delete(annotationPageKey(input.pageUrl));
+    pushAnnotationState(options, entry);
   };
 
   const completeAnnotation = (
@@ -3735,8 +3756,10 @@ export function createBrowserViewHost(
     if (!entry) return;
     const stored = entry.annotationSessions.get(input.pageKey);
     if (!stored || stored.token !== input.sessionToken) return;
-    entry.annotationEnabled = false;
     if (input.success) entry.annotationSessions.delete(input.pageKey);
+    // Annotating already started again on the agent's next page.
+    if (entry.annotationEnabled && !onAnnotatedPage(entry, input.pageKey)) return;
+    entry.annotationEnabled = false;
     const active = activeEntry(browserSession) === entry;
     // The page keeps its own copy of the batch and only drops it when handed
     // a replacement, so a sent batch is replaced even on a background tab.

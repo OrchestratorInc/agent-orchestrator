@@ -239,6 +239,7 @@ export function wireNavEvents(
     const annotationSession = annotationSessionFor(entry);
     contents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
+      ...(entry.agentTab !== undefined ? { remote: true, pageUrl: entry.remote?.url } : {}),
       ...(annotationSession ? { session: annotationSession } : {}),
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
       ...(entry.annotationDictation ? { dictation: true } : {}),

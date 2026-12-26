@@ -91,11 +91,18 @@ export function annotationPageKey(url: string): string {
   }
 }
 
+// The page a tab's annotations are on: an agent tab's is the agent's page its
+// viewer reports, not the viewer's own address.
+export function annotationPageUrl(entry: BrowserEntry): string {
+  if (entry.agentTab !== undefined && entry.remote?.url) return entry.remote.url;
+  return entry.view.webContents.getURL();
+}
+
 export function annotationSessionFor(
   entry: BrowserEntry,
 ): BrowserAnnotationSession | undefined {
   return entry.annotationSessions.get(
-    annotationPageKey(entry.view.webContents.getURL()),
+    annotationPageKey(annotationPageUrl(entry)),
   )?.session;
 }
 

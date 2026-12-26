@@ -9,8 +9,10 @@ import {
 	type BrowserAnnotationDraft,
 	type BrowserAdjustmentProperty,
 	type BrowserAnnotationCancelReason,
+	type BrowserAnnotationContext,
 	type BrowserAnnotationKind,
 	type BrowserAnnotationPageMode,
+	type BrowserAnnotationSession,
 	type BrowserAnnotationTarget,
 	type BrowserAnnotationTheme,
 	type BrowserSavedAnnotation,
@@ -24,6 +26,15 @@ import { isTrustedUserEvent } from "./shared/trusted-event";
 import { cssEase, EASE_IN_OUT, EASE_OUT, MOTION_MS, MOTION_S } from "./renderer/lib/motion";
 
 let enabled = false;
+/**
+ * Remote mode: this page is an agent tab's viewer, which shows the agent's
+ * page as a picture on a canvas. Picks go through the viewer to the agent's
+ * page (see "Remote mode" below), and the annotations are on that page.
+ */
+let remote = false;
+let remotePage: { url: string; title: string } = { url: "", title: "" };
+const pageUrl = (): string => (remote ? remotePage.url : window.location.href);
+const pageTitle = (): string | undefined => (remote ? remotePage.title : document.title) || undefined;
 let session = createBrowserAnnotationSession(window.location.href, document.title || undefined);
 let hoveredElement: Element | null = null;
 let selectedElement: Element | null = null;
@@ -170,11 +181,27 @@ ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPa
 	if (input?.theme) theme = input.theme;
 	dictationAllowed = input?.dictation === true;
 	const nextEnabled = Boolean(input?.enabled);
+	// Only a viewer that answers the overlay is annotated remotely; main checks
+	// its report before turning annotation on.
+	if (nextEnabled) remote = input?.remote === true && document.documentElement?.dataset.aoAnnotate === "1";
+	if (nextEnabled && input?.remote === true && !remote) {
+		ipcRenderer.send("browser:annotation:cancel", { reason: "cancel" });
+		return;
+	}
+	const mainPage = nextEnabled && remote ? (input?.pageUrl ?? null) : null;
+	// Main has yet to hear of this page, so it could not hand over its saved batch.
+	if (mainPage !== null && remotePage.url !== "" && !samePage(mainPage, remotePage.url)) {
+		if (enabled) setEnabled(false, "navigation");
+		else ipcRenderer.send("browser:annotation:cancel", { reason: "navigation" });
+		return;
+	}
+	heldPageUrl = mainPage;
 	// Clear any in-progress composer before applying the stored session when
 	// leaving mode, so a stale draft from main cannot reopen the input.
 	if (!nextEnabled) clearOpenDraft();
-	if (input?.session && samePage(input.session.page.url, window.location.href)) session = input.session;
-	else if (!samePage(session.page.url, window.location.href)) session = createBrowserAnnotationSession(window.location.href, document.title || undefined);
+	heldSession = nextEnabled && remote && remotePage.url === "" ? (input?.session ?? null) : null;
+	if (input?.session && samePage(input.session.page.url, pageUrl())) session = input.session;
+	else if (!samePage(session.page.url, pageUrl())) session = createBrowserAnnotationSession(pageUrl(), pageTitle());
 	if (!nextEnabled && session.draft) {
 		delete session.draft;
 		emitState();
@@ -250,6 +277,7 @@ function clearOpenDraft(): void {
 }
 
 function installListeners(): void {
+	if (remote) installRemoteListeners();
 	document.addEventListener("pointermove", handlePointerMove, true);
 	document.addEventListener("click", handleClick, true);
 	document.addEventListener("keydown", handleKeyDown, true);
@@ -258,6 +286,7 @@ function installListeners(): void {
 }
 
 function removeListeners(): void {
+	removeRemoteListeners();
 	document.removeEventListener("pointermove", handlePointerMove, true);
 	document.removeEventListener("click", handleClick, true);
 	document.removeEventListener("keydown", handleKeyDown, true);
@@ -268,6 +297,7 @@ function removeListeners(): void {
 function handlePointerMove(event: PointerEvent): void {
 	if (!enabled || isOverlayEvent(event) || session.draft) return;
 	shadow?.querySelector(".hover")?.classList.remove("hover--tracking");
+	if (remote) { hoverRemote(event.clientX, event.clientY); return; }
 	const target = annotationTarget(event.target);
 	if (target === hoveredElement) return;
 	hoveredElement = target;
@@ -280,6 +310,12 @@ function handleClick(event: MouseEvent): void {
 		event.preventDefault();
 		event.stopImmediatePropagation();
 		closeComposer();
+		return;
+	}
+	if (remote) {
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		void pickRemote(event.clientX, event.clientY);
 		return;
 	}
 	const target = annotationTarget(event.target);
@@ -318,7 +354,7 @@ function openComposer(element: Element, annotation?: BrowserSavedAnnotation): vo
 	hoveredElement = null;
 	composerAnchorRect = copyRect(element.getBoundingClientRect());
 	adjustmentLocks = emptyAdjustmentLocks();
-	const target: BrowserAnnotationTarget = annotation?.target ?? { context: createBrowserAnnotationContext(element) };
+	const target: BrowserAnnotationTarget = annotation?.target ?? { context: remoteContexts.get(element) ?? createBrowserAnnotationContext(element) };
 	session.draft = annotation
 		? { id: annotation.id, kind: annotation.kind, body: annotation.body, target, adjustments: annotation.adjustments.map((item) => ({ ...item })) }
 		: { kind: "comment", body: "", target, adjustments: [] };
@@ -373,10 +409,14 @@ function saveDraft(): boolean {
 async function submitBatch(): Promise<void> {
 	if (!saveDraft() || session.annotations.length === 0) return;
 	const root = ensureOverlay();
+	// The agent's page can move during these waits and annotating start again there.
+	const batch = session;
+	const run = remoteRun;
 	root.querySelectorAll<HTMLElement>(".chrome").forEach((item) => { item.hidden = true; });
 	await waitForPaint();
-	await ipcRenderer.invoke("browser:annotation:submit", { session });
-	setEnabled(false, "disabled");
+	if (batch === discardedSession) return;
+	await ipcRenderer.invoke("browser:annotation:submit", { session: batch });
+	if (run === remoteRun) setEnabled(false, "disabled");
 }
 
 async function captureScreenshot(): Promise<void> {
@@ -408,14 +448,18 @@ function discardAll(): void {
 		if (element) restoreAdjustments(element, annotation.adjustments);
 	}
 	if (selectedElement && session.draft) restoreAdjustments(selectedElement, session.draft.adjustments);
-	session = createBrowserAnnotationSession(window.location.href, document.title || undefined);
+	const discardedUrl = heldSession?.page.url ?? session.page.url;
+	discardedSession = session;
+	session = createBrowserAnnotationSession(pageUrl(), pageTitle());
+	heldSession = null;
+	if (remote) dropRemoteWork();
 	selectedElement = null;
 	hoveredElement = null;
 	adjustmentBaseline = new WeakMap();
 	editableTextTargets = new WeakMap();
 	adjustmentLocks = emptyAdjustmentLocks();
 	composerAnchorRect = null;
-	ipcRenderer.send("browser:annotation:discard");
+	ipcRenderer.send("browser:annotation:discard", { pageUrl: discardedUrl });
 	emitState();
 	renderAll();
 }
@@ -610,7 +654,7 @@ function renderComposer(): void {
 	mount.innerHTML = `
 		<form class="composer chrome composer--comment" aria-label="Annotate selection">
 			<div class="composer-input-row">
-				${ADJUST_MODE_ENABLED ? `<button type="button" data-action="adjust" class="adjust-button" aria-label="Adjust element" title="Adjust element">${adjustIcon()}</button>` : ""}
+				${adjustAllowed() ? `<button type="button" data-action="adjust" class="adjust-button" aria-label="Adjust element" title="Adjust element">${adjustIcon()}</button>` : ""}
 				<textarea class="composer-note" rows="1" aria-label="Comment" placeholder="Add a comment..."></textarea>
 				${dictationAllowed ? `<button type="button" data-action="dictate" class="dictate-button" aria-label="Dictate" aria-pressed="false" title="Dictate">${icon("mic")}</button>` : ""}
 				<button type="button" data-action="add" class="add-button" aria-label="Add annotation" title="Add annotation">${icon("arrow")}</button>
@@ -668,7 +712,7 @@ function renderComposer(): void {
 	resize();
 	// A re-opened saved adjustment arrives already expanded; the composer itself
 	// appeared instantly, so there is nothing to open *from*.
-	if (ADJUST_MODE_ENABLED && draft.kind === "adjustment" && target) {
+	if (adjustAllowed() && draft.kind === "adjustment" && target) {
 		promoteAdjustmentPanel(form, target, resize, { instant: true });
 	}
 }
@@ -1444,7 +1488,7 @@ function setElementValue(element: Element, property: BrowserAdjustmentProperty, 
 }
 
 function applyAllAdjustments(): void {
-	if (showingOriginal) return;
+	if (showingOriginal || remote) return;
 	for (const annotation of session.annotations) {
 		const element = resolveTarget(annotation.target);
 		if (!element) continue;
@@ -1479,6 +1523,7 @@ function setOriginalPreview(next: boolean): void {
 }
 
 function resolveTarget(target: BrowserAnnotationTarget): Element | null {
+	if (remote) return remoteLocated.get(target.context.selector) ?? null;
 	const context = target.context;
 	const exact = uniqueQuery(context.selector);
 	if (exact) return exact;
@@ -1905,7 +1950,7 @@ function overlayStyles(): string {
 	`;
 }
 
-function cleanupOverlay(): void { dictation.halt(); host?.remove(); host = null; shadow = null; }
+function cleanupOverlay(): void { dictation.halt(); host?.remove(); host = null; shadow = null; clearStandIns(); }
 function isOverlayEvent(event: Event): boolean { return Boolean(host && event.composedPath().includes(host)); }
 function waitForPaint(): Promise<void> { return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))); }
 function nextAnnotationNumber(): number { return session.annotations.reduce((max, item) => Math.max(max, item.number), 0) + 1; }
@@ -1927,3 +1972,249 @@ function elementCaption(element: Element): { kind: string; text: string } {
 
 function escapeAttribute(value: string): string { return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 function escapeHtml(value: string): string { return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+// Remote mode. An agent tab's viewer draws the agent's page on a canvas, so
+// there are no elements here to pick. The viewer answers over postMessage (it
+// runs in the page's world, this preload in its own): what the agent's page
+// has under a point, and where annotated elements are now, as boxes in this
+// window. Each remote element gets an invisible stand-in element at its box,
+// so the hover ring, markers and composer work as on any page. Adjustments
+// stay off: they would restyle the stand-in, not the agent's page.
+
+type RemoteRect = { x: number; y: number; width: number; height: number };
+
+/** What each stand-in stands for. */
+const remoteContexts = new WeakMap<Element, BrowserAnnotationContext>();
+/** Stand-ins of annotated elements, by selector, kept on them as the page moves. */
+const remoteLocated = new Map<string, HTMLElement>();
+const standInRects = new WeakMap<Element, RemoteRect>();
+const remoteReplies = new Map<string, (data: Record<string, unknown>) => void>();
+let remoteSeq = 0;
+/** Grows as annotating starts and stops: a reply asked for in an earlier run is dropped. */
+let remoteRun = 0;
+/** The stored session after a viewer reload, until the viewer reports its page. */
+let heldSession: BrowserAnnotationSession | null = null;
+/** The batch last discarded, so a send still waiting for paint drops it. */
+let discardedSession: BrowserAnnotationSession | null = null;
+/** The page main took the held session from. */
+let heldPageUrl: string | null = null;
+let standInRoot: HTMLDivElement | null = null;
+let hoverStandIn: HTMLElement | null = null;
+let hoverBusy = false;
+let hoverNext: { x: number; y: number } | null = null;
+let relocateTimer: ReturnType<typeof setInterval> | null = null;
+let relocateSoon: ReturnType<typeof setTimeout> | null = null;
+const REMOTE_PRESS_EVENTS = ["pointerdown", "pointerup", "mousedown", "mouseup", "dblclick", "auxclick", "contextmenu"] as const;
+
+function adjustAllowed(): boolean {
+	return ADJUST_MODE_ENABLED && !remote;
+}
+
+window.addEventListener("message", (event) => {
+	if (event.source !== window) return;
+	const data = event.data as Record<string, unknown> | null;
+	if (!data || typeof data !== "object") return;
+	if (typeof data.aoAnnotateReply === "string") {
+		const done = remoteReplies.get(data.aoAnnotateReply);
+		// Too late, or asked for in an earlier run: its page may be an old one.
+		if (!done) return;
+		remoteReplies.delete(data.aoAnnotateReply);
+		done(data);
+		notePage(data.page);
+	} else if ("aoAnnotatePage" in data) notePage(data.aoAnnotatePage);
+});
+
+function askViewer(request: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+	return new Promise((resolve) => {
+		const id = `ao-annotate-${++remoteSeq}`;
+		const timer = setTimeout(() => {
+			remoteReplies.delete(id);
+			resolve(null);
+		}, 5_000);
+		remoteReplies.set(id, (data) => {
+			clearTimeout(timer);
+			resolve(data);
+		});
+		window.postMessage({ ...request, id }, "*");
+	});
+}
+
+/** The agent's page, as the viewer reports it; moving to another page ends annotating it. */
+function notePage(value: unknown): void {
+	const page = value as { url?: unknown; title?: unknown } | null;
+	if (!page || typeof page !== "object" || typeof page.url !== "string" || page.url === "") return;
+	const known = remotePage.url !== "";
+	const moved = known && !samePage(remotePage.url, page.url);
+	remotePage = /^https?:\/\//i.test(page.url)
+		? { url: page.url, title: typeof page.title === "string" ? page.title : "" }
+		: { url: "", title: "" };
+	if (!remote) return;
+	if (!known && enabled && remotePage.url !== "") startRemotePage();
+	if (!moved) return;
+	clearStandIns();
+	if (enabled) setEnabled(false, "navigation");
+}
+
+function startRemotePage(): void {
+	const held = heldSession;
+	heldSession = null;
+	if (heldPageUrl !== null && !samePage(heldPageUrl, remotePage.url)) return setEnabled(false, "navigation");
+	if (held && samePage(held.page.url, remotePage.url)) session = held;
+	else if (!samePage(session.page.url, remotePage.url)) session = createBrowserAnnotationSession(pageUrl(), pageTitle());
+	sanitizeSessionAdjustments();
+	renderAll();
+	void relocate();
+}
+
+function remoteRect(value: unknown): RemoteRect | null {
+	const r = value as RemoteRect | null;
+	if (!r || typeof r !== "object") return null;
+	return [r.x, r.y, r.width, r.height].every((n) => typeof n === "number" && Number.isFinite(n)) ? r : null;
+}
+
+function sameRect(left: RemoteRect | undefined, right: RemoteRect): boolean {
+	return left !== undefined && left.x === right.x && left.y === right.y && left.width === right.width && left.height === right.height;
+}
+
+function remoteContext(value: unknown): BrowserAnnotationContext | null {
+	const c = value as BrowserAnnotationContext | null;
+	if (!c || typeof c !== "object" || typeof c.tag !== "string" || typeof c.selector !== "string" || typeof c.url !== "string") return null;
+	if (!Array.isArray(c.classes) || !c.size || !remoteRect(c.rect)) return null;
+	const context = { ...c, computedStyle: c.computedStyle && typeof c.computedStyle === "object" ? c.computedStyle : {} };
+	for (const key of ["title", "id", "testId", "role", "visibleText", "selectedText", "ariaLabel"] as const)
+		if (typeof context[key] !== "string") delete context[key];
+	return context;
+}
+
+function standIn(rect: RemoteRect, existing?: HTMLElement | null): HTMLElement {
+	if (!standInRoot?.isConnected) {
+		standInRoot = document.createElement("div");
+		standInRoot.setAttribute("data-ao-annotation-stand-ins", "");
+		standInRoot.style.cssText = "position:fixed;inset:0;pointer-events:none;visibility:hidden";
+		(document.documentElement ?? document.body).appendChild(standInRoot);
+	}
+	const element = existing?.isConnected ? existing : document.createElement("div");
+	element.style.cssText = `position:fixed;left:${rect.x}px;top:${rect.y}px;width:${rect.width}px;height:${rect.height}px`;
+	standInRects.set(element, rect);
+	if (!element.isConnected) standInRoot.appendChild(element);
+	return element;
+}
+
+function clearStandIns(): void {
+	standInRoot?.remove();
+	standInRoot = null;
+	hoverStandIn = null;
+	remoteLocated.clear();
+}
+
+async function inspectRemote(x: number, y: number): Promise<{ context: BrowserAnnotationContext; rect: RemoteRect } | null> {
+	const reply = await askViewer({ aoAnnotate: "inspect", x, y });
+	const context = remoteContext(reply?.context);
+	const rect = remoteRect(reply?.rect);
+	return context && rect ? { context, rect } : null;
+}
+
+function hoverRemote(x: number, y: number): void {
+	if (hoverBusy) {
+		hoverNext = { x, y };
+		return;
+	}
+	hoverBusy = true;
+	const run = remoteRun;
+	void inspectRemote(x, y).then((found) => {
+		if (run !== remoteRun) return;
+		hoverBusy = false;
+		const next = hoverNext;
+		hoverNext = null;
+		if (!enabled || !remote || session.draft) return;
+		if (found) {
+			hoverStandIn = standIn(found.rect, hoverStandIn);
+			remoteContexts.set(hoverStandIn, found.context);
+			hoveredElement = hoverStandIn;
+		} else hoveredElement = null;
+		renderHover();
+		if (next) hoverRemote(next.x, next.y);
+	});
+}
+
+async function pickRemote(x: number, y: number): Promise<void> {
+	const run = remoteRun;
+	const found = await inspectRemote(x, y);
+	if (!found || run !== remoteRun || !enabled || !remote || remotePage.url === "" || session.draft) return;
+	const element = standIn(found.rect, remoteLocated.get(found.context.selector));
+	remoteContexts.set(element, found.context);
+	remoteLocated.set(found.context.selector, element);
+	openComposer(element);
+	scheduleRelocate();
+}
+
+/** Moves the stand-ins of annotated elements to where the agent's page has them now. */
+async function relocate(): Promise<void> {
+	if (!enabled || !remote) return;
+	const selectors = [...new Set([...session.annotations.map((item) => item.target.context.selector), ...(session.draft ? [session.draft.target.context.selector] : [])])];
+	if (selectors.length === 0) return;
+	const run = remoteRun;
+	const reply = await askViewer({ aoAnnotate: "locate", selectors });
+	const rects: unknown = reply?.rects;
+	if (run !== remoteRun || !enabled || !remote || !Array.isArray(rects)) return;
+	let changed = false;
+	selectors.forEach((selector, index) => {
+		const rect = remoteRect(rects[index]);
+		const current = remoteLocated.get(selector);
+		if (rect) {
+			if (current?.isConnected && sameRect(standInRects.get(current), rect)) return;
+			changed = true;
+			remoteLocated.set(selector, standIn(rect, current));
+		} else if (current && current !== selectedElement) {
+			// Gone from the page for now: its marker hides until it is back.
+			changed = true;
+			current.remove();
+			remoteLocated.delete(selector);
+		}
+	});
+	// Rebuilding the markers drops their focus and any press in progress.
+	if (changed) refreshPositions();
+}
+
+function scheduleRelocate(): void {
+	if (relocateSoon) clearTimeout(relocateSoon);
+	relocateSoon = setTimeout(() => {
+		relocateSoon = null;
+		void relocate();
+	}, 120);
+}
+
+// A press on the canvas would reach the agent's page as a click: while
+// annotating, presses are picks. Wheels still scroll it.
+function blockRemotePress(event: Event): void {
+	if (!enabled || !remote || isOverlayEvent(event)) return;
+	event.preventDefault();
+	event.stopImmediatePropagation();
+}
+
+function dropRemoteWork(): void {
+	remoteRun++;
+	remoteReplies.clear();
+	hoverBusy = false;
+	hoverNext = null;
+}
+
+function installRemoteListeners(): void {
+	remoteRun++;
+	for (const type of REMOTE_PRESS_EVENTS) document.addEventListener(type, blockRemotePress, true);
+	document.addEventListener("wheel", scheduleRelocate, { capture: true, passive: true });
+	window.addEventListener("resize", scheduleRelocate, true);
+	if (!relocateTimer) relocateTimer = setInterval(() => void relocate(), 800);
+	void relocate();
+}
+
+function removeRemoteListeners(): void {
+	dropRemoteWork();
+	for (const type of REMOTE_PRESS_EVENTS) document.removeEventListener(type, blockRemotePress, true);
+	document.removeEventListener("wheel", scheduleRelocate, true);
+	window.removeEventListener("resize", scheduleRelocate, true);
+	if (relocateTimer) clearInterval(relocateTimer);
+	relocateTimer = null;
+	if (relocateSoon) clearTimeout(relocateSoon);
+	relocateSoon = null;
+}
