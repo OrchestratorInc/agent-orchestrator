@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
-import { taskSections, type TaskDefinition, canPlan, canSplit, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
+import { taskSections, type TaskDefinition, canPlan, canSplit, reviewOutcomeLabel, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { sortedSessions, type WorkspaceSummary } from "../types/workspace";
 import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleDot, FolderTree, Laptop, MessageSquarePlus, Pencil, Plus, RefreshCw, Search, Server, X } from "./app-icons";
@@ -123,6 +123,7 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 	const host = task.execution_host || task.hosts.map(h => h === "pc" ? "PC" : h === "any" ? "Any machine" : h).join(", ");
 	const details = !task.summary && <dl>
 		<Definition definition={task.definition} />
+		<AssessmentDetails task={task} />
 		{Object.entries({ Owner: task.split ? null : task.owner ?? "Unassigned", Reviewer: task.reviewer,
 			[t("pilot.split.parent")]: task.split_level && task.split_level > 1 ? task.parent : null,
 			[t("pilot.split.base")]: task.split_level && task.split_level > 1 && !task.split ?
@@ -140,7 +141,7 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 			<Status width={16} className={done ? "pilot-green" : ""} />
 			<span>
 				<span className="pilot-title">{task.title}</span>
-				<small>{task.id} · {task.priority}{task.archived_at && " · Archived"}{!task.progress && " · " + (host === "pc" ? "PC" : host)}</small>
+				<small>{task.id} · {task.priority}{task.assessment?.risk === "high" && " · High risk"}{task.assessment?.scope === "large" && " · Large"}{task.archived_at && " · Archived"}{!task.progress && " · " + (host === "pc" ? "PC" : host)}</small>
 			</span>
 			{task.progress ? <span className="pilot-count">{task.progress.done} / {task.progress.total}{task.state === "cancelled" && " · " + t("pilot.split.cancelled")}</span> :
 				<small className={done ? "pilot-green" : ""}>{task.state === "open" && task.feedback ? "Changes requested" : task.state}</small>}
@@ -166,6 +167,18 @@ function Definition({ definition }: { definition?: TaskDefinition | null }) {
 		<dt>Task type</dt><dd>{definition.type === "execution" ? "Execution" : "Discovery"}</dd>
 		{taskSections[definition.type].map(([key, label]) => definition[key] &&
 			<div key={key}><dt>{label}</dt><dd>{definition[key]}</dd></div>)}
+	</>;
+}
+
+/** The assessment and the review outcome side by side, to see if the levels were too low. */
+export function AssessmentDetails({ task }: { task: PilotTask }) {
+	const a = task.assessment;
+	return <>
+		<div><dt>Assessment</dt><dd>{a ? `Judgement ${a.judgement} · Risk ${a.risk} · Scope ${a.scope}` : "Not assessed"}</dd></div>
+		{a && <div><dt>Reason</dt><dd>{a.reason}</dd></div>}
+		{!!a?.skills?.length && <div><dt>Skills</dt><dd>{a.skills.join(", ")}</dd></div>}
+		{a && <div><dt>Allowed agents</dt><dd>{a.allowed_agents?.length ? a.allowed_agents.join(", ") : "Not set"}</dd></div>}
+		{!task.summary && task.reviewer && <div><dt>Review outcome</dt><dd>{reviewOutcomeLabel(task)}</dd></div>}
 	</>;
 }
 
