@@ -95,8 +95,11 @@ func (c *conversation) RequestPermission(
 		kind := pointerValue(params.ToolCall.Kind)
 		// The provider runs ask-first here, so an allowed edit or command in a mode
 		// that accepts it runs without asking the user.
-		if (changesFiles(params.ToolCall.Kind) && acceptsEdits(mode)) ||
-			(kind == acpsdk.ToolKindExecute && ports.NormalizePermissionMode(mode) == ports.PermissionModeAuto) {
+		autoAllow := changesFiles(params.ToolCall.Kind) && acceptsEdits(mode)
+		if !autoAllow && kind == acpsdk.ToolKindExecute && ports.NormalizePermissionMode(mode) == ports.PermissionModeAuto {
+			_, autoAllow = executeCommand(params.ToolCall.RawInput)
+		}
+		if autoAllow {
 			if allow, ok := allowOnceOption(params); ok {
 				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
 			}
@@ -185,6 +188,24 @@ func executeCommand(raw any) (string, bool) {
 		return strings.Join(words, " "), len(words) > 0
 	}
 	return "", false
+}
+
+func executeDir(raw any, workDir string) string {
+	input, ok := raw.(map[string]any)
+	if !ok {
+		return ""
+	}
+	for _, key := range []string{"cwd", "Cwd"} {
+		dir, ok := input[key].(string)
+		if !ok || strings.TrimSpace(dir) == "" {
+			continue
+		}
+		if !filepath.IsAbs(dir) && workDir != "" {
+			return workDir + string(filepath.Separator) + dir
+		}
+		return dir
+	}
+	return ""
 }
 
 func mergePermissionToolCall(stored *toolState, call acpsdk.ToolCallUpdate) acpsdk.ToolCallUpdate {
@@ -359,7 +380,7 @@ func (c *conversation) blockedForOrchestrator(call acpsdk.ToolCallUpdate, policy
 	if kind == acpsdk.ToolKindExecute || kind == "" {
 		command, ok := executeCommand(call.RawInput)
 		if ok {
-			return policy.Command(command, "")
+			return policy.Command(command, executeDir(call.RawInput, policy.WorkDir))
 		}
 		if kind == acpsdk.ToolKindExecute && !aoMCPToolCall(call) {
 			return "the command could not be read"

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -600,4 +601,175 @@ func TestACPNoFileEditsLogsNoCredentials(t *testing.T) {
 			t.Fatalf("blocked-call log lacks %q:\n%s", want, out)
 		}
 	}
+}
+
+func TestACPNoFileEditsUsesExecuteCwd(t *testing.T) {
+	root := t.TempDir()
+	workDir := filepath.Join(root, "ws")
+	artifacts := filepath.Join(root, "artifacts", "ao-1")
+	otherRepo := filepath.Join(root, "other-repo")
+	otherSubdir := filepath.Join(otherRepo, "backend")
+	for _, dir := range []string{workDir, artifacts, filepath.Join(otherRepo, ".git"), otherSubdir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("MkdirAll(%q): %v", dir, err)
+		}
+	}
+	options := []acpsdk.PermissionOption{
+		{OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
+		{OptionId: "reject-once", Name: "Reject", Kind: acpsdk.PermissionOptionKindRejectOnce},
+	}
+	check := func(t *testing.T, input map[string]any, want acpsdk.PermissionOptionId) {
+		t.Helper()
+		conv := &conversation{
+			noFileEdits:    true,
+			permissionMode: ports.PermissionModeBypassPermissions,
+			writableDir:    artifacts,
+			workDir:        workDir,
+			events:         make(chan ports.ChatEvent, 1),
+		}
+		response, err := conv.RequestPermission(t.Context(), acpsdk.RequestPermissionRequest{
+			ToolCall: acpsdk.ToolCallUpdate{
+				ToolCallId: "call-1",
+				Kind:       acpsdk.Ptr(acpsdk.ToolKindExecute),
+				RawInput:   input,
+			},
+			Options: options,
+		})
+		if err != nil {
+			t.Fatalf("RequestPermission: %v", err)
+		}
+		if response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != want {
+			t.Fatalf("response = %#v, want %s", response, want)
+		}
+		if want == "reject-once" {
+			reason, _ := response.Meta[denyReasonMeta].(string)
+			if reason == "" || strings.Contains(reason, "the command could not be read") {
+				t.Fatalf("deny reason = %q, want policy refusal", reason)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		input map[string]any
+		want  acpsdk.PermissionOptionId
+	}{
+		{"artifact write via Cwd", map[string]any{"CommandLine": "echo x > report.md", "Cwd": artifacts}, "allow-once"},
+		{"artifact write via cwd", map[string]any{"command": "echo x > report.md", "cwd": artifacts}, "allow-once"},
+		{"other repo write via Cwd", map[string]any{"CommandLine": "rm ../main.go", "Cwd": otherSubdir}, "reject-once"},
+		{"other repo write via relative Cwd", map[string]any{"CommandLine": "rm ../main.go", "Cwd": filepath.Join("..", "other-repo", "backend")}, "reject-once"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check(t, tc.input, tc.want)
+		})
+	}
+	t.Run("other repo write via symlink parent Cwd", func(t *testing.T) {
+		if err := os.Symlink(otherSubdir, filepath.Join(artifacts, "link")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		symlinkParentCwd := strings.Join([]string{"..", "artifacts", "ao-1", "link", ".."}, string(filepath.Separator))
+		check(t, map[string]any{"CommandLine": "echo x > main.go", "Cwd": symlinkParentCwd}, "reject-once")
+		check(t, map[string]any{"CommandLine": "cd .; echo x > main.go", "Cwd": symlinkParentCwd}, "reject-once")
+	})
+}
+
+func TestACPNoFileEditsAOMCPDoesNotUseAutoExecuteShortcut(t *testing.T) {
+	options := []acpsdk.PermissionOption{
+		{OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
+		{OptionId: "reject-once", Name: "Reject", Kind: acpsdk.PermissionOptionKindRejectOnce},
+	}
+	for _, tc := range []struct {
+		name  string
+		title string
+		input map[string]any
+	}{
+		{
+			name:  "agy ao MCP call",
+			title: "Spawning a worker",
+			input: map[string]any{
+				"ServerName": "ao",
+				"ToolName":   "session_spawn",
+				"Arguments":  map[string]any{"prompt": "test"},
+			},
+		},
+		{
+			name:  "titled ao MCP call",
+			title: "mcp(ao/session_spawn)",
+			input: map[string]any{"prompt": "test"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			conv := newPermissionTestConversation()
+			conv.noFileEdits = true
+			conv.writableDir = "/nonexistent-ao/artifacts/ao-1"
+			conv.workDir = "/repo"
+			conv.permissionMode = ports.PermissionModeAuto
+
+			done := make(chan acpsdk.RequestPermissionResponse, 1)
+			errCh := make(chan error, 1)
+			go func() {
+				resp, err := conv.RequestPermission(ctx, acpsdk.RequestPermissionRequest{
+					ToolCall: acpsdk.ToolCallUpdate{
+						ToolCallId: "call-mcp",
+						Kind:       acpsdk.Ptr(acpsdk.ToolKindExecute),
+						Title:      acpsdk.Ptr(tc.title),
+						RawInput:   tc.input,
+					},
+					Options: options,
+				})
+				if err != nil {
+					errCh <- err
+					return
+				}
+				done <- resp
+			}()
+
+			select {
+			case ev := <-conv.events:
+				if ev.Kind != ports.ChatEventApprovalRequested {
+					t.Fatalf("event = %v, want ChatEventApprovalRequested", ev.Kind)
+				}
+				if err := conv.ResolveRequest(ctx, ev.RequestID, ports.ChatDecision{ID: "allow-once"}); err != nil {
+					t.Fatalf("ResolveRequest: %v", err)
+				}
+			case resp := <-done:
+				t.Fatalf("resolved without prompting in auto mode: %#v", resp)
+			case err := <-errCh:
+				t.Fatalf("RequestPermission: %v", err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for ChatEventApprovalRequested")
+			}
+
+			select {
+			case resp := <-done:
+				if resp.Outcome.Selected == nil || resp.Outcome.Selected.OptionId != "allow-once" {
+					t.Fatalf("response = %#v, want allow-once", resp)
+				}
+			case err := <-errCh:
+				t.Fatalf("RequestPermission: %v", err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for RequestPermission response")
+			}
+		})
+	}
+
+	t.Run("shell command still auto-allows in auto mode", func(t *testing.T) {
+		conv := newPermissionTestConversation()
+		conv.noFileEdits = true
+		conv.writableDir = "/nonexistent-ao/artifacts/ao-1"
+		conv.workDir = "/repo"
+		conv.permissionMode = ports.PermissionModeAuto
+		resp, err := conv.RequestPermission(t.Context(), acpsdk.RequestPermissionRequest{
+			ToolCall: acpsdk.ToolCallUpdate{
+				ToolCallId: "call-cmd",
+				Kind:       acpsdk.Ptr(acpsdk.ToolKindExecute),
+				RawInput:   map[string]any{"CommandLine": "git status"},
+			},
+			Options: options,
+		})
+		if err != nil || resp.Outcome.Selected == nil || resp.Outcome.Selected.OptionId != "allow-once" {
+			t.Fatalf("response = %#v, %v, want allow-once", resp, err)
+		}
+	})
 }

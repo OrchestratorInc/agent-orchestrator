@@ -46,6 +46,13 @@ func (p Policy) Edit(path string) string {
 func (p Policy) Command(command, dir string) string {
 	if dir == "" {
 		dir = p.WorkDir
+	} else {
+		if !filepath.IsAbs(dir) && p.WorkDir != "" {
+			dir = p.WorkDir + string(filepath.Separator) + dir
+		}
+		if filepath.IsAbs(dir) {
+			dir = resolveLinks(dir)
+		}
 	}
 	s := newScan(p, dir)
 	s.source(command)
