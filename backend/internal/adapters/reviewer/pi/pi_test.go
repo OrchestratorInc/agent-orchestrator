@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -18,10 +19,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/reviewgateway"
 )
 
-func testReviewer(help string) *Reviewer {
+func testReviewer(output string) *Reviewer {
 	return &Reviewer{
 		resolveBinary: func(context.Context) (string, error) { return "pi", nil },
-		runHelp:       func(context.Context, string) ([]byte, error) { return []byte(help), nil },
+		runProbe:      func(*exec.Cmd) ([]byte, error) { return []byte(output), nil },
 	}
 }
 
@@ -101,7 +102,7 @@ func TestExtensionRejectsCommandInjectionSurfaces(t *testing.T) {
 func TestReviewCommandIsInteractiveAndIsolated(t *testing.T) {
 	inv := testInvocation(t, "run-1", "https://github.com/acme/widgets/pull/42", "0123456789abcdef")
 	inv.Config = ports.AgentConfig{Model: "  provider-b/vendor/model-b  ", Effort: " high "}
-	r := testReviewer("")
+	r := testReviewer("provider  model  context  max-out  thinking  images\nprovider-b  vendor/model-b  128K  16K  yes  no")
 	inv.Prompt = "Read and follow the AO review task in `/ao/task.md`."
 	inv.SystemPromptFile = filepath.Join(inv.TaskPromptRoot, "system.md")
 	spec, err := r.ReviewCommand(context.Background(), inv)
@@ -156,6 +157,41 @@ func TestReviewCommandIsInteractiveAndIsolated(t *testing.T) {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("extension contains forbidden unrestricted surface %q", forbidden)
 		}
+	}
+}
+
+func TestReviewCommandRejectsUnavailableModelBeforeReplacingManifest(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	r := testReviewer("")
+	spec, err := r.ReviewCommand(t.Context(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.RunID = "run-2"
+	inv.Config.Model = "provider-b/unknown"
+	inv.ProjectEnv = map[string]string{"PI_CODING_AGENT_DIR": t.TempDir(), "PROJECT_SETTING": "example"}
+	for _, diagnostic := range []string{
+		`Warning: No models match pattern "provider-b/unknown"`,
+		`Error: Model "provider-b/unknown" not found. Use --list-models to see available models.`,
+		`Warning: Model "unknown" not found for provider "provider-b". Using custom model id.`,
+	} {
+		r.runProbe = func(cmd *exec.Cmd) ([]byte, error) {
+			want := []string{"--models", inv.Config.Model, "--model", inv.Config.Model, "--list-models"}
+			if len(cmd.Args) < len(want) || !slices.Equal(cmd.Args[len(cmd.Args)-len(want):], want) || !slices.Contains(cmd.Args, "--offline") {
+				t.Fatalf("unexpected Pi model probe: %q", cmd.Args)
+			}
+			if !slices.Contains(cmd.Env, "PI_CODING_AGENT_DIR="+spec.Env["PI_CODING_AGENT_DIR"]) || !slices.Contains(cmd.Env, "PROJECT_SETTING=example") {
+				t.Fatal("probe did not use the reviewer profile and project environment")
+			}
+			return []byte(diagnostic + "\nprovider  model  context\nprovider-a  other  128K\n"), nil
+		}
+		if _, err := r.ReviewCommand(t.Context(), inv); err == nil || !strings.Contains(err.Error(), inv.Config.Model) {
+			t.Fatalf("expected unavailable model error for %q, got %v", diagnostic, err)
+		}
+	}
+	if got := readActiveManifest(t, spec.Env["AO_PI_REVIEW_MANIFEST_POINTER"]).Tasks; len(got) != 1 || got[0].RunID != "run-1" {
+		t.Fatalf("rejected launch replaced the current review: %+v", got)
 	}
 }
 

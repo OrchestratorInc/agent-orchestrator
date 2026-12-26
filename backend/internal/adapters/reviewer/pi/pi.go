@@ -9,16 +9,21 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	agentpi "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reviewgateway"
 )
 
@@ -44,16 +49,14 @@ var extensionSource []byte
 // Reviewer launches Pi's live TUI with only AO's structured review tools.
 type Reviewer struct {
 	resolveBinary func(context.Context) (string, error)
-	runHelp       func(context.Context, string) ([]byte, error)
+	runProbe      func(*exec.Cmd) ([]byte, error)
 }
 
 // New returns the production Pi reviewer adapter.
 func New() *Reviewer {
 	return &Reviewer{
 		resolveBinary: agentpi.ResolvePiBinary,
-		runHelp: func(ctx context.Context, binary string) ([]byte, error) {
-			return aoprocess.CommandContext(ctx, binary, "--help").CombinedOutput()
-		},
+		runProbe:      (*exec.Cmd).CombinedOutput,
 	}
 }
 
@@ -70,7 +73,7 @@ func (r *Reviewer) ReviewPreflight(ctx context.Context, _ string) error {
 	if err != nil {
 		return err
 	}
-	out, err := r.runHelp(ctx, binary)
+	out, err := r.runProbe(aoprocess.CommandContext(ctx, binary, "--help"))
 	if err != nil {
 		return errors.Errorf("run pi --help: %w", err)
 	}
@@ -112,7 +115,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err := os.MkdirAll(sessionDir, 0o700); err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("create Pi reviewer session directory: %w", err)
 	}
-	reviewEnv, manifestPointer, err := activateManifest(inv)
+	reviewEnv, err := prepareManifest(inv)
 	if err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("prepare Pi reviewer manifest: %w", err)
 	}
@@ -123,6 +126,21 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 	if err := seedHostConfig(ctx, reviewEnv.ConfigRoot, hostDir, hookutil.AtomicWriteFile); err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("seed Pi reviewer config: %w", err)
+	}
+	envVars := reviewEnv.TUIEnvironment()
+	// Pi prefers PI_CODING_AGENT_DIR over HOME.
+	envVars["PI_CODING_AGENT_DIR"] = filepath.Join(reviewEnv.ConfigRoot, ".pi", "agent")
+	if model := strings.TrimSpace(inv.Config.Model); model != "" {
+		env := agentlaunch.MergeEnv(inv.ProjectEnv, envVars)
+		env = providerkeys.HoldBack(ctx, env, inv.DataDir, string(r.Harness()))
+		agentbase.ApplyEnvOverrides(env, inv.EndpointEnv, runtime.GOOS == "windows")
+		if err := r.checkModel(ctx, binary, reviewEnv.WorkingDirectory, env, model); err != nil {
+			return ports.ReviewCommandSpec{}, err
+		}
+	}
+	manifestPointer, err := activateManifest(reviewEnv)
+	if err != nil {
+		return ports.ReviewCommandSpec{}, err
 	}
 
 	argv := []string{
@@ -147,15 +165,47 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if inv.Prompt != "" {
 		argv = append(argv, inv.Prompt)
 	}
-	envVars := reviewEnv.TUIEnvironment()
-	// Pi prefers PI_CODING_AGENT_DIR over HOME.
-	envVars["PI_CODING_AGENT_DIR"] = filepath.Join(reviewEnv.ConfigRoot, ".pi", "agent")
 	envVars["AO_PI_REVIEW_WORKSPACE"] = inv.WorkspacePath
 	envVars["AO_PI_REVIEW_PROMPT_ROOT"] = inv.TaskPromptRoot
 	envVars["AO_PI_REVIEW_SESSION"] = string(inv.WorkerSessionID)
 	envVars["AO_PI_REVIEW_MANIFEST_POINTER"] = manifestPointer
 	envVars["AO_PI_REVIEW_SIGN_INS"] = filepath.Join(reviewEnv.ConfigRoot, ".pi", signInsFilename)
 	return ports.ReviewCommandSpec{Argv: argv, Env: envVars}, nil
+}
+
+func (r *Reviewer) checkModel(ctx context.Context, binary, dir string, env map[string]string, model string) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	// Pi resolves --models against available models and --model against the full catalog.
+	cmd := aoprocess.CommandContext(ctx, binary, "--offline", "--no-approve", "--no-extensions", "--no-mcp",
+		"--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files",
+		"--models", model, "--model", model, "--list-models")
+	cmd.Dir = dir
+	cmd.Env = providerkeys.EnvList(agentlaunch.ProcessEnvForLaunchBinary(ctx, binary), env)
+	cmd.WaitDelay = 2 * time.Second
+	aoprocess.ConfigureTreeCancellation(cmd)
+	out, err := r.runProbe(cmd)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return errors.Errorf("check Pi reviewer model: %w", err)
+	}
+	// Pi 1.11 reports unresolved selectors as diagnostics even when --list-models exits zero.
+	listed := false
+	for line := range strings.Lines(string(out)) {
+		if strings.Contains(line, "No models match pattern") || strings.Contains(line, "No models available") ||
+			strings.Contains(line, "Error: Model ") || strings.Contains(line, "Using custom model id.") {
+			return errors.Errorf("Pi reviewer model %q is unavailable or ambiguous; choose a provider/model from pi --list-models", model)
+		}
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "provider" && fields[1] == "model" {
+			listed = true
+		}
+	}
+	if !listed {
+		return errors.New("could not verify the Pi reviewer model: unexpected pi --list-models output")
+	}
+	return nil
 }
 
 // ReviewRestoreCommand restores a recorded Pi reviewer pane by relaunching with
@@ -170,13 +220,17 @@ func (*Reviewer) ReviewMessage(ctx context.Context, inv ports.ReviewInvocation) 
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if _, _, err := activateManifest(inv); err != nil {
+	env, err := prepareManifest(inv)
+	if err != nil {
 		return "", errors.Errorf("prepare Pi reviewer manifest: %w", err)
+	}
+	if _, err := activateManifest(env); err != nil {
+		return "", err
 	}
 	return inv.Prompt, nil
 }
 
-func activateManifest(inv ports.ReviewInvocation) (reviewgateway.Environment, string, error) {
+func prepareManifest(inv ports.ReviewInvocation) (reviewgateway.Environment, error) {
 	tasks := inv.ReviewQueue
 	if len(tasks) == 0 {
 		tasks = []ports.ReviewTask{{RunID: inv.RunID, PRURL: inv.PRURL, TargetSHA: inv.TargetSHA}}
@@ -188,19 +242,19 @@ func activateManifest(inv ports.ReviewInvocation) (reviewgateway.Environment, st
 			TaskPromptFile: inv.TaskPromptFile,
 		})
 	}
-	env, err := reviewgateway.PrepareEnvironment(inv.DataDir, reviewgateway.Manifest{
+	return reviewgateway.PrepareEnvironment(inv.DataDir, reviewgateway.Manifest{
 		ReviewerID: inv.ReviewerID, WorkerSessionID: inv.WorkerSessionID,
 		WorkspacePath: inv.WorkspacePath, TaskPromptRoot: inv.TaskPromptRoot,
 		Tasks: manifestTasks,
 	})
-	if err != nil {
-		return reviewgateway.Environment{}, "", err
-	}
+}
+
+func activateManifest(env reviewgateway.Environment) (string, error) {
 	pointerPath := filepath.Join(env.Root, manifestPointerFilename)
 	if err := hookutil.AtomicWriteFile(pointerPath, []byte(env.ManifestPath+"\n"), 0o600); err != nil {
-		return reviewgateway.Environment{}, "", errors.Errorf("write active manifest pointer: %w", err)
+		return "", errors.Errorf("write active manifest pointer: %w", err)
 	}
-	return env, pointerPath, nil
+	return pointerPath, nil
 }
 
 // ReviewCancel selects Pi's official interactive Escape cancellation key.
