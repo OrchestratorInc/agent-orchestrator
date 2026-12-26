@@ -796,12 +796,16 @@ describe("An orchestrator's wakes on its chat screen", () => {
 	const history = [said("report", "t0", "user", "automation", "Worker finished"), said("summary", "t0", "assistant", "provider", "The worker is done.")];
 	const line = { kind: "activity", id: "line", activityKind: "system", detail: { event: "orchestrator.v2" } };
 	const back = { ...line, id: "back", detail: { event: "orchestrator.v1" } };
+	const lateReply = { ...line, id: "late", turnId: "t9", detail: { event: "bot_reply", botReply: { name: "QA", projectId: "project-2", sessionId: "orch-2", status: "answered", text: "Looks good." } } };
+	const lateTell = { ...line, id: "late", turnId: "t9", summary: "Done.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Done." } } };
 
 	it.each([
 		["with no V1/V2 line", [...history, ...items], ["report", "summary", "ask", "answer", "tell"]],
 		["with the line written after them", [...history, ...items, line], ["report", "summary", "ask", "answer", "tell", "line"]],
 		["with the line before them", [...history, line, ...items], ["report", "summary", "line", "ask", "answer", "tell"]],
 		["after the computer went back to V1 and to V2 again", [back, ...history, ...items], ["back", "report", "summary", "ask", "answer", "tell"]],
+		["after a mention's answer that came once the computer was back on V1", [back, lateReply, ...history, ...items], ["back", "late", "report", "summary", "ask", "answer", "tell"]],
+		["after a message recorded once the computer was back on V1", [back, lateTell, ...history, ...items], ["back", "late", "report", "summary", "ask", "answer", "tell"]],
 		["when there are none yet", history, ["report", "summary"]],
 	])("are hidden without hiding the V1 turns above, %s", async (_case, list, expected) => {
 		fixtures.orchestratorMode = "v2";

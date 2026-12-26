@@ -239,9 +239,9 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	return list;
 }
 
-/** What only V2 writes: a wake, subagents' results, a [digest] reply or a message to the user. */
-function isV2Only(item: ConversationItem): boolean {
-	if (isOrchestratorMessage(item) || isDigestReply(item)) return true;
+/** What only a V2 turn holds as it runs: a wake, subagents' results or a [digest] reply. */
+function isV2Turn(item: ConversationItem): boolean {
+	if (isDigestReply(item)) return true;
 	return item.kind === "message" && isDaemonLead(item) && (/^What's new:|^Why you woke: /.test(item.text) || isSubagentResults(item));
 }
 
@@ -251,13 +251,18 @@ function isV2Only(item: ConversationItem): boolean {
  * starts a stretch too. With neither, nothing is known to be V2's.
  */
 function provenEras(items: readonly ConversationItem[]): boolean[] {
-	const proven = new Set(items.filter(isV2Only).map((item) => item.turnId ?? item.id));
+	const turnOf = (item: ConversationItem) => item.turnId ?? item.id;
+	const ran = new Set(items.filter(isV2Turn).map(turnOf));
+	const proven = new Set([...ran, ...items.filter(isOrchestratorMessage).map(turnOf)]);
 	let v2 = orchestratorEras(items, false)[0] ?? false;
+	let wentBack = false;
 	return items.map((item) => {
 		const line = orchestratorEraMarker(item);
-		if (line) v2 = line === "v2";
-		// Once per turn: one that runs across a "v1" line does not undo it.
-		else if (proven.delete(item.turnId ?? item.id)) v2 = true;
+		if (line) {
+			v2 = line === "v2";
+			wentBack ||= !v2;
+		// Once per turn: one that runs across a "v1" line does not undo it, nor does a message recorded after it.
+		} else if (proven.delete(turnOf(item)) && (!wentBack || ran.has(turnOf(item)))) v2 = true;
 		return v2;
 	});
 }
