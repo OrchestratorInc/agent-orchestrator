@@ -26,7 +26,7 @@ export type MakerNSISConfig = {
 	executableName?: string;
 	// Path to the Windows .ico used for the app and installer.
 	icon?: string;
-	// Any extra electron-builder `nsis` options, merged over our defaults.
+	// Extra electron-builder `nsis` options, except the reserved update recovery include.
 	nsis?: Record<string, unknown>;
 	// Any extra electron-builder `win` options (e.g. a hard-coded
 	// signtoolOptions/azureSignOptions override), merged over our defaults.
@@ -113,8 +113,11 @@ export default class MakerNSIS extends MakerBase<MakerNSISConfig> {
 	}
 
 	override async make({ dir, targetArch, appName }: MakerOptions): Promise<string[]> {
-		const { buildForge } = await import("app-builder-lib");
 		const cfg = this.config ?? {};
+		if (cfg.nsis?.include !== undefined) {
+			throw new Error("MakerNSIS reserves nsis.include for Windows update recovery");
+		}
+		const { buildForge } = await import("app-builder-lib");
 		// electron-updater has one Windows latest.yml for every architecture and
 		// picks the entry whose file name contains process.arch, so the ARM64
 		// installer must say arm64 while x64 keeps its existing name.
@@ -172,9 +175,9 @@ export default class MakerNSIS extends MakerBase<MakerNSISConfig> {
 							allowToChangeInstallationDirectory: true,
 							createDesktopShortcut: true,
 							createStartMenuShortcut: true,
-							include,
 							artifactName: `Agent Orchestrator Setup \${version}${archSuffix}.\${ext}`,
 							...cfg.nsis,
+							include,
 						},
 					},
 				},
