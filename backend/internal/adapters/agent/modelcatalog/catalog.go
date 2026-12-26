@@ -72,6 +72,8 @@ type commandSpec struct {
 	// retryEmpty reruns a listing that exits cleanly with no output once.
 	// OpenCode 2 prints nothing the first time it runs in a new folder.
 	retryEmpty bool
+	// loginRejected recognizes a failed run's output that means sign-in is required.
+	loginRejected func(output string) bool
 	// env adds to the environment of the model command.
 	env map[string]string
 	// killTree stops the command's children too when it times out, for CLIs
@@ -163,7 +165,8 @@ var commandSpecs = map[string]commandSpec{
 	"opencode":    {args: []string{"models"}, parser: parseProviderIDLines},
 	"opencode-v2": {args: []string{"models"}, parser: parseProviderIDLines, retryEmpty: true},
 	"grok":        {args: []string{"--no-auto-update", "models"}, parser: parseGrokModels},
-	"cursor":      {args: []string{"models"}, parser: parseCursorModels},
+	// `status` reads only the local login, so `models` is the first call Cursor can reject.
+	"cursor":      {args: []string{"models"}, parser: parseCursorModels, loginRejected: authprobe.CursorLoginRejected},
 	"agy":         {args: []string{"models"}, argsForEnv: agyModelArgs, parser: parseAgyModels},
 	"kilocode":    {args: []string{"models"}, parser: parseProviderIDLines},
 	"pi":          {args: []string{"--list-models"}, parser: parsePiModels},
@@ -666,7 +669,11 @@ func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir str
 		output, stderr, err = runModelCommand(spec.command(runCtx, binary, workingDir, env))
 	}
 	if err != nil {
-		return base, modelDiscoveryError(runCtx, agentID, err, combineCommandOutput(output, stderr))
+		combined := combineCommandOutput(output, stderr)
+		if spec.loginRejected != nil && !errors.Is(err, exec.ErrWaitDelay) && runCtx.Err() == nil && spec.loginRejected(string(combined)) {
+			return base, errors.Errorf("%s model discovery: %w: %s", agentID, ports.ErrAgentModelDiscoverySignInRequired, discoveryErrorDetail(combined))
+		}
+		return base, modelDiscoveryError(runCtx, agentID, err, combined)
 	}
 	models, err := spec.parser(output)
 	if err != nil {
