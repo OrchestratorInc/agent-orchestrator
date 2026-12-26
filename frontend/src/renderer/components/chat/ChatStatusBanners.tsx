@@ -107,8 +107,8 @@ export const ReauthBanner = memo(function ReauthBanner({
 function ReauthLogInButton({ harness, sessionId, hostId, cloud }: { harness: string; sessionId?: string; hostId?: string; cloud: boolean }) {
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const provider = !cloud && sessionId ? agentAccountProviderFor(harness) : null;
-	const sessionAccounts = useSessionAgentAccounts(provider ? sessionId : undefined, hostId);
+	const provider = !hostId && !cloud && sessionId ? agentAccountProviderFor(harness) : null;
+	const sessionAccounts = useSessionAgentAccounts(provider ? sessionId : undefined);
 	const sessionAccountId = provider ? sessionAccounts.data?.[provider] : undefined;
 	return (
 		<Button type="button" size="sm" variant="secondary" className="shrink-0" disabled={provider !== null && sessionAccounts.isPending}

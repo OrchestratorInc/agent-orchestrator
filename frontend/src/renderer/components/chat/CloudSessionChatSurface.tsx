@@ -4390,7 +4390,6 @@ export function CloudSessionChatSurface({
 			onCancelQueuedTurn={readOnly || session.isTerminated === true ? undefined : (turnId) => cancelQueued.mutateAsync(turnId)}
 			canCancelQueuedMessage={canCancelQueuedMessage}
 			cancelQueuedTurnPendingTurnId={cancelQueued.isPending ? cancelQueued.variables : undefined}
-			showSteerButton
 			excerptsEnabled
 			// Agent actions only for people who can prompt it (the same rule as a thread's Also send to agent).
 			canAskAgent={!readOnly && session.isTerminated !== true}

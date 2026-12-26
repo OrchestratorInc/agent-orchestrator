@@ -857,7 +857,6 @@ export interface ChatWorkspaceProps {
 		/** The chat excerpts the steer replies to. */
 		excerpts?: ChatDraftExcerptReference[],
 	) => Promise<ChatSteerOutcome | void>;
-	showSteerButton?: boolean;
 	sendPending?: boolean;
 	steerPending?: boolean;
 	/** Why the last steer was refused, from the daemon's typed answer. */
@@ -1210,7 +1209,6 @@ function ChatWorkspaceContent({
 	cloudAttachments,
 	nativeImages,
 	onSteer,
-	showSteerButton,
 	sendPending,
 	steerPending,
 	steerRefusal,
@@ -3569,7 +3567,6 @@ function ChatWorkspaceContent({
 										// has not reached the provider, so there is nothing to steer.
 										onSteer={newWorkDisabled ? undefined : steer}
 										steerTakesExcerpts={Boolean(snapshot.supportsSteerExcerpts)}
-										showSteerButton={showSteerButton}
 										canSteer={Boolean(onSteer) && !(quietWork && !session?.cloud) && turn?.state === "running" && !stoppingTurn}
 										sendPending={sendPending || agentResuming}
 										steerPending={steerPending}
@@ -9954,7 +9951,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 					const found = accounts[reading];
 					store.setLoginReturnAccount(sessionId, found);
 					// Settings opened before the account was known: sign in that saved account.
-					if (found && store.settingsModal?.scope === "global") {
+					if (found && !hostId && store.settingsModal?.scope === "global") {
 						useUiStore.setState({ accountLogin: found });
 					}
 				},
@@ -9967,7 +9964,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 			focusAgentId: snapshot.harness,
 			...(hostId ? { hostId } : {}),
 			harnessView: cloud ? "cloud" : "local",
-			...(accountId ? { loginAccountId: accountId } : { startLogin: true }),
+			...(accountId && !hostId ? { loginAccountId: accountId } : { startLogin: true }),
 			preserveProject: true,
 		});
 	});
