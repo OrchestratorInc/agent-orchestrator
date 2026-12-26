@@ -37429,6 +37429,25 @@ components:
         turnId:
           type: string
       type: object
+    ReviewFinding:
+      properties:
+        body:
+          type: string
+        line:
+          type: integer
+        path:
+          type: string
+        side:
+          enum:
+          - ""
+          - LEFT
+          - RIGHT
+          type: string
+      required:
+      - path
+      - line
+      - body
+      type: object
     ReviewRun:
       properties:
         autoInjectReview:
@@ -37472,6 +37491,10 @@ components:
           - daemon_restarted
           - cancel_unconfirmed
           type: string
+        findings:
+          items:
+            $ref: '#/components/schemas/ReviewFinding'
+          type: array
         firstActivityAt:
           format: date-time
           type:
@@ -37489,6 +37512,17 @@ components:
           - "null"
           - string
         prUrl:
+          type: string
+        publishError:
+          type: string
+        publishState:
+          enum:
+          - ""
+          - pending
+          - publishing
+          - published
+          - failed
+          - uncertain
           type: string
         reviewId:
           type: string
@@ -41291,8 +41325,14 @@ components:
         body:
           description: Review body recorded by AO. Required for changes_requested.
           type: string
+        comments:
+          description: Inline comments for a review AO posts.
+          items:
+            $ref: '#/components/schemas/ReviewFinding'
+          type: array
         githubReviewId:
-          description: Id of the GitHub PR review the reviewer posted, if any.
+          description: Id of the GitHub PR review the reviewer posted itself. Claude
+            Code and Codex reviewers leave it out and AO posts their review.
           type: string
         reviews:
           description: Batched review results recorded by one reviewer CLI command.
@@ -41311,8 +41351,14 @@ components:
         body:
           description: Review body recorded by AO. Required for changes_requested.
           type: string
+        comments:
+          description: Inline comments for a review AO posts.
+          items:
+            $ref: '#/components/schemas/ReviewFinding'
+          type: array
         githubReviewId:
-          description: Id of the GitHub PR review the reviewer posted, if any.
+          description: Id of the GitHub PR review the reviewer posted itself. Claude
+            Code and Codex reviewers leave it out and AO posts their review.
           type: string
         runId:
           description: Review run id being completed.

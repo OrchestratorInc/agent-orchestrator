@@ -13058,6 +13058,13 @@ export interface components {
             state?: "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed";
             turnId?: string;
         };
+        ReviewFinding: {
+            body: string;
+            line: number;
+            path: string;
+            /** @enum {string} */
+            side?: "" | "LEFT" | "RIGHT";
+        };
         ReviewRun: {
             autoInjectReview: boolean;
             batchId: string;
@@ -13074,6 +13081,7 @@ export interface components {
             endedAt?: null | string;
             /** @enum {string} */
             failureReason?: "preflight_failed" | "launch_failed" | "never_started" | "exited_during_launch" | "turn_ended_without_submit" | "process_exited" | "timed_out" | "daemon_restarted" | "cancel_unconfirmed";
+            findings?: components["schemas"]["ReviewFinding"][];
             /** Format: date-time */
             firstActivityAt?: null | string;
             githubReviewId: string;
@@ -13082,6 +13090,9 @@ export interface components {
             /** Format: date-time */
             launchingAt?: null | string;
             prUrl: string;
+            publishError?: string;
+            /** @enum {string} */
+            publishState?: "" | "pending" | "publishing" | "published" | "failed" | "uncertain";
             reviewId: string;
             sessionId: string;
             /** Format: date-time */
@@ -14565,7 +14576,9 @@ export interface components {
         SubmitReviewInput: {
             /** @description Review body recorded by AO. Required for changes_requested. */
             body?: string;
-            /** @description Id of the GitHub PR review the reviewer posted, if any. */
+            /** @description Inline comments for a review AO posts. */
+            comments?: components["schemas"]["ReviewFinding"][];
+            /** @description Id of the GitHub PR review the reviewer posted itself. Claude Code and Codex reviewers leave it out and AO posts their review. */
             githubReviewId?: string;
             /** @description Batched review results recorded by one reviewer CLI command. */
             reviews?: components["schemas"]["SubmitReviewItem"][];
@@ -14577,7 +14590,9 @@ export interface components {
         SubmitReviewItem: {
             /** @description Review body recorded by AO. Required for changes_requested. */
             body?: string;
-            /** @description Id of the GitHub PR review the reviewer posted, if any. */
+            /** @description Inline comments for a review AO posts. */
+            comments?: components["schemas"]["ReviewFinding"][];
+            /** @description Id of the GitHub PR review the reviewer posted itself. Claude Code and Codex reviewers leave it out and AO posts their review. */
             githubReviewId?: string;
             /** @description Review run id being completed. */
             runId: string;

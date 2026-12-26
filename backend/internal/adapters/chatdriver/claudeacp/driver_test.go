@@ -518,15 +518,15 @@ func TestReviewerPermissionPolicyAllowsOnlyTheSubmitCommands(t *testing.T) {
 		req    acpsdk.RequestPermissionRequest
 		want   acpsdk.PermissionOptionId
 	}{
-		{"review POST", worker, request(acpsdk.ToolKindExecute, post), "allow"},
+		{"review POST is AO's job", worker, request(acpsdk.ToolKindExecute, post), "reject"},
 		{"ao review submit for the worker", worker, request(acpsdk.ToolKindExecute, submit), "allow"},
 		{"ao review submit for another worker", "proj-8", request(acpsdk.ToolKindExecute, submit), "reject"},
-		{"launch without a worker", "", request(acpsdk.ToolKindExecute, post), "reject"},
+		{"launch without a worker", "", request(acpsdk.ToolKindExecute, submit), "reject"},
 		{"shell write", worker, request(acpsdk.ToolKindExecute, "touch pwned"), "reject"},
-		{"submit with a chained command", worker, request(acpsdk.ToolKindExecute, post+"; rm -rf ."), "reject"},
-		{"file edit", worker, request(acpsdk.ToolKindEdit, post), "reject"},
+		{"submit with a chained command", worker, request(acpsdk.ToolKindExecute, submit+"; rm -rf ."), "reject"},
+		{"file edit", worker, request(acpsdk.ToolKindEdit, submit), "reject"},
 		{"omitted kind", worker, acpsdk.RequestPermissionRequest{Options: options, ToolCall: acpsdk.ToolCallUpdate{
-			ToolCallId: "call-1", RawInput: map[string]any{"command": post},
+			ToolCallId: "call-1", RawInput: map[string]any{"command": submit},
 		}}, "reject"},
 		{"no input", worker, acpsdk.RequestPermissionRequest{Options: options, ToolCall: acpsdk.ToolCallUpdate{
 			ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute),
@@ -543,7 +543,7 @@ func TestReviewerPermissionPolicyAllowsOnlyTheSubmitCommands(t *testing.T) {
 			{OptionId: "allow_always", Kind: acpsdk.PermissionOptionKindAllowAlways},
 			{OptionId: "reject", Kind: acpsdk.PermissionOptionKindRejectOnce},
 		}, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute),
-			RawInput: map[string]any{"command": post}}}, "reject"},
+			RawInput: map[string]any{"command": submit}}}, "reject"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -65,6 +65,15 @@
 // same-named repos on GitHub and GitLab (or on different GitLab instances)
 // never pass validation.
 //
+// # Posting reviews
+//
+// PublishReview posts each finding as an inline discussion on the diff version
+// of the reviewed commit, then the summary as a merge-request note. Each note
+// ends with a hidden marker of the review run, which a retry uses to skip what
+// is already posted. FetchReviewThreads reads the markers back: the summary
+// becomes a review and asks for nothing itself, while replies to it are
+// feedback. Only markers in notes by the token's own account count.
+//
 // # Rate limiting
 //
 // A 429 response is parsed into a RateLimitError exposing Retry-After and

@@ -817,7 +817,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 
 	queueRuns := append([]domain.ReviewRun{}, restarted...)
 	queueRuns = append(queueRuns, created...)
-	queue := reviewQueue(queueRuns)
+	queue := reviewQueue(queueRuns, trackedPRs)
 	launchRun := queueRuns[0]
 	freshReviewer := replaceSurface || (modelChanged && !keepServingReviewer)
 	launchAgentSessionID := reviewRow.AgentSessionID
@@ -1761,14 +1761,20 @@ func reviewLaunchSpec(
 	}
 }
 
-func reviewQueue(runs []domain.ReviewRun) []ports.ReviewTask {
+func reviewQueue(runs []domain.ReviewRun, prs []domain.PullRequest) []ports.ReviewTask {
 	queue := make([]ports.ReviewTask, 0, len(runs))
 	for _, run := range runs {
-		queue = append(queue, ports.ReviewTask{
+		task := ports.ReviewTask{
 			RunID:     run.ID,
 			PRURL:     run.PRURL,
 			TargetSHA: run.TargetSHA,
-		})
+		}
+		for _, pr := range prs {
+			if isGitLabMergeRequest(pr.URL) && pr.URL == run.PRURL && pr.HeadSHA == run.TargetSHA {
+				task.BaseSHA = pr.BaseSHA
+			}
+		}
+		queue = append(queue, task)
 	}
 	return queue
 }

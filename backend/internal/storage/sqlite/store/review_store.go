@@ -278,6 +278,8 @@ func (s *Store) TransitionReviewRun(ctx context.Context, id string, from []domai
 		Verdict:            p.verdict,
 		Body:               p.body,
 		GithubReviewID:     p.githubReviewID,
+		Findings:           p.findings,
+		PublishState:       p.publishState,
 		AutoInjectReview:   p.autoInjectReview,
 		ReviewerModel:      p.reviewerModel,
 		FailureReason:      p.failureReason,
@@ -390,6 +392,8 @@ type reviewRunPatchSQL struct {
 	verdict            string
 	body               sql.NullString
 	githubReviewID     sql.NullString
+	findings           sql.NullString
+	publishState       sql.NullString
 	autoInjectReview   sql.NullBool
 	reviewerModel      sql.NullString
 	failureReason      string
@@ -416,6 +420,12 @@ func reviewRunPatchParams(p domain.ReviewRunPatch) reviewRunPatchSQL {
 	if p.GithubReviewID != nil {
 		out.githubReviewID = sql.NullString{String: *p.GithubReviewID, Valid: true}
 	}
+	if p.Findings != nil {
+		out.findings = sql.NullString{String: reviewFindingsJSON(p.Findings), Valid: true}
+	}
+	if p.PublishState != "" {
+		out.publishState = sql.NullString{String: string(p.PublishState), Valid: true}
+	}
 	if p.AutoInjectReview != nil {
 		out.autoInjectReview = sql.NullBool{Bool: *p.AutoInjectReview, Valid: true}
 	}
@@ -429,6 +439,59 @@ func reviewRunPatchParams(p domain.ReviewRunPatch) reviewRunPatchSQL {
 	out.cancelRequestedAt = timePtrToNullTime(p.CancelRequestedAt)
 	out.endedAt = timePtrToNullTime(p.EndedAt)
 	return out
+}
+
+func reviewFindingsJSON(findings []domain.ReviewFinding) string {
+	if len(findings) == 0 {
+		return "[]"
+	}
+	data, err := json.Marshal(findings)
+	if err != nil {
+		return "[]"
+	}
+	return string(data)
+}
+
+func reviewFindingsFromJSON(raw string) []domain.ReviewFinding {
+	var findings []domain.ReviewFinding
+	if err := json.Unmarshal([]byte(raw), &findings); err != nil || len(findings) == 0 {
+		return nil
+	}
+	return findings
+}
+
+// ResubmitReviewRunAfterFailedPublish stores a corrected body and findings on
+// a completed run whose publication failed, making it publishable again.
+func (s *Store) ResubmitReviewRunAfterFailedPublish(ctx context.Context, id, body string, findings []domain.ReviewFinding) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.ResubmitReviewRunAfterFailedPublish(ctx, gen.ResubmitReviewRunAfterFailedPublishParams{Body: body, Findings: reviewFindingsJSON(findings), ID: id})
+	if err != nil {
+		return false, errors.Errorf("resubmit review run %s: %w", id, err)
+	}
+	return n > 0, nil
+}
+
+// ClaimReviewRunPublication moves a pending publication to publishing. It
+// reports false when another caller already claimed it.
+func (s *Store) ClaimReviewRunPublication(ctx context.Context, id string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.ClaimReviewRunPublication(ctx, id)
+	if err != nil {
+		return false, errors.Errorf("claim review run %s publication: %w", id, err)
+	}
+	return n > 0, nil
+}
+
+// FinishReviewRunPublication records the outcome of a claimed publication.
+func (s *Store) FinishReviewRunPublication(ctx context.Context, id string, state domain.ReviewPublishState, publishError, githubReviewID string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.FinishReviewRunPublication(ctx, gen.FinishReviewRunPublicationParams{PublishState: string(state), PublishError: publishError, GithubReviewID: githubReviewID, ID: id}); err != nil {
+		return errors.Errorf("finish review run %s publication: %w", id, err)
+	}
+	return nil
 }
 
 func reviewRunStatusesJSON(statuses []domain.ReviewRunStatus) (string, error) {
@@ -748,6 +811,9 @@ func reviewRunFromRow(r gen.ReviewRun) domain.ReviewRun {
 		Verdict:                 r.Verdict,
 		Body:                    r.Body,
 		GithubReviewID:          r.GithubReviewID,
+		Findings:                reviewFindingsFromJSON(r.Findings),
+		PublishState:            domain.ReviewPublishState(r.PublishState),
+		PublishError:            r.PublishError,
 		CreatedAt:               r.CreatedAt,
 		DeliveredAt:             deliveredAt,
 		AutoInjectReview:        r.AutoInjectReview,

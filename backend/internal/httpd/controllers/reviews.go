@@ -98,19 +98,21 @@ type KillReviewResponse struct {
 
 // SubmitReviewItem is one review result in a batched submit request.
 type SubmitReviewItem struct {
-	RunID          string `json:"runId" description:"Review run id being completed."`
-	Verdict        string `json:"verdict" description:"Review verdict: approved or changes_requested."`
-	Body           string `json:"body,omitempty" description:"Review body recorded by AO. Required for changes_requested."`
-	GithubReviewID string `json:"githubReviewId,omitempty" description:"Id of the GitHub PR review the reviewer posted, if any."`
+	RunID          string                 `json:"runId" description:"Review run id being completed."`
+	Verdict        string                 `json:"verdict" description:"Review verdict: approved or changes_requested."`
+	Body           string                 `json:"body,omitempty" description:"Review body recorded by AO. Required for changes_requested."`
+	Comments       []domain.ReviewFinding `json:"comments,omitempty" description:"Inline comments for a review AO posts."`
+	GithubReviewID string                 `json:"githubReviewId,omitempty" description:"Id of the GitHub PR review the reviewer posted itself. Claude Code and Codex reviewers leave it out and AO posts their review."`
 }
 
 // SubmitReviewInput is the body of POST /api/v1/sessions/{sessionId}/reviews/submit.
 type SubmitReviewInput struct {
-	RunID          string             `json:"runId,omitempty" description:"Review run id being completed."`
-	Verdict        string             `json:"verdict,omitempty" description:"Review verdict: approved or changes_requested."`
-	Body           string             `json:"body,omitempty" description:"Review body recorded by AO. Required for changes_requested."`
-	GithubReviewID string             `json:"githubReviewId,omitempty" description:"Id of the GitHub PR review the reviewer posted, if any."`
-	Reviews        []SubmitReviewItem `json:"reviews,omitempty" description:"Batched review results recorded by one reviewer CLI command."`
+	RunID          string                 `json:"runId,omitempty" description:"Review run id being completed."`
+	Verdict        string                 `json:"verdict,omitempty" description:"Review verdict: approved or changes_requested."`
+	Body           string                 `json:"body,omitempty" description:"Review body recorded by AO. Required for changes_requested."`
+	Comments       []domain.ReviewFinding `json:"comments,omitempty" description:"Inline comments for a review AO posts."`
+	GithubReviewID string                 `json:"githubReviewId,omitempty" description:"Id of the GitHub PR review the reviewer posted itself. Claude Code and Codex reviewers leave it out and AO posts their review."`
+	Reviews        []SubmitReviewItem     `json:"reviews,omitempty" description:"Batched review results recorded by one reviewer CLI command."`
 }
 
 // AutoReviewInspector reads the latest diagnostic auto-review decision for a session.
@@ -440,6 +442,7 @@ func (c *ReviewsController) submit(w http.ResponseWriter, r *http.Request) {
 				RunID:          item.RunID,
 				Verdict:        domain.ReviewVerdict(item.Verdict),
 				Body:           item.Body,
+				Findings:       item.Comments,
 				GithubReviewID: item.GithubReviewID,
 			})
 		}
@@ -448,6 +451,7 @@ func (c *ReviewsController) submit(w http.ResponseWriter, r *http.Request) {
 			RunID:          in.RunID,
 			Verdict:        domain.ReviewVerdict(in.Verdict),
 			Body:           in.Body,
+			Findings:       in.Comments,
 			GithubReviewID: in.GithubReviewID,
 		})
 	}
