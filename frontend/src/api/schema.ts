@@ -10891,6 +10891,7 @@ export interface components {
             /** @enum {string} */
             role: "user" | "assistant";
             senderDisplayName?: string;
+            senderHost?: components["schemas"]["MessageSenderHost"];
             senderProjectId?: string;
             senderSessionId?: string;
             /** Format: int64 */
@@ -12124,6 +12125,11 @@ export interface components {
             /** @enum {string} */
             status: "merged" | "enqueued" | "pending";
         };
+        MessageSenderHost: {
+            hostId: string;
+            projectId?: string;
+            sessionId: string;
+        };
         MobileDeviceResponse: {
             /** Format: date-time */
             createdAt: string;
@@ -13305,6 +13311,7 @@ export interface components {
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
             message: string;
+            senderHost?: components["schemas"]["MessageSenderHost"];
             senderName?: string;
             senderSessionId?: string;
             userAuthored?: boolean;
@@ -14600,6 +14607,7 @@ export interface components {
             clientMessageId?: string;
             excerpts?: components["schemas"]["ConversationExcerptReferenceRequest"][];
             recoverOnly?: boolean;
+            senderHost?: components["schemas"]["MessageSenderHost"];
             senderName?: string;
             senderSessionId?: string;
             text: string;
