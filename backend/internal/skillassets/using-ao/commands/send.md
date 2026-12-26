@@ -8,7 +8,8 @@ current turn ends; it does not reach the running turn. To correct or redirect
 an agent mid-turn, use `--steer`.
 
 A message the user sends to an orchestrator in Orchestrator V2 is the exception:
-it always reaches the running turn, or runs next.
+it always reaches the running turn, or runs next. A message sent with `ao send`
+does not count as the user's here, from a script or another computer either.
 
 ## Syntax
 

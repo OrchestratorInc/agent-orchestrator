@@ -652,8 +652,8 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	held := false
 	if !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
 		held, err = c.queueHeld(ctx)
-		held = held || c.userWaits(ctx)
 	}
+	held = held || c.userWaits(ctx)
 	var batch []domain.QueuedTurn
 	if err == nil && !held {
 		batch, err = c.claimSteerBatch(ctx)
@@ -814,6 +814,9 @@ func (c *Controller) SteerOrSend(
 			turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
 			return SteerOrSendResult{Turn: turn}, err
 		}
+	} else if c.relayedSteerQueues(ctx) {
+		turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
+		return SteerOrSendResult{Turn: turn}, err
 	}
 
 	if _, active := c.awaitAcknowledgedTurn(ctx); active {

@@ -539,7 +539,7 @@ func (s *Service) RunNow(ctx context.Context, id domain.AutomationID) (domain.Au
 	now := s.clock().UTC()
 	queue := func() (domain.AutomationRun, bool, error) {
 		return store.InsertManualAutomationRun(ctx, domain.AutomationRun{
-			ID: domain.AutomationRunID("automation-run-" + s.newID()), AutomationID: id,
+			ID: domain.AutomationRunID(domain.AutomationRunIDPrefix + s.newID()), AutomationID: id,
 			ScheduledFor: now, Status: domain.AutomationRunPending, CreatedAt: now, UpdatedAt: now,
 			Manual: true,
 		})
