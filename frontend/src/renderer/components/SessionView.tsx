@@ -1596,7 +1596,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setPaneDraftClose({ keys: departing, boundaries: parseChatDraftBoundaryKinds(departing.flatMap(paneDraftRisks)) ?? [], next, proceed });
 	};
 	/** `updateGroups` for the person's own layout changes: one that unmounts an unsafe pane asks first. */
-	const changeLayout = (update: (current: TabGroup[]) => TabGroup[]) => askBeforeDropping(update, () => updateGroups(update));
+	const changeLayout = (update: (current: TabGroup[]) => TabGroup[], then?: () => void) => askBeforeDropping(update, () => {
+		updateGroups(update);
+		then?.();
+	});
 	const changeLayoutRef = useRef(changeLayout);
 	changeLayoutRef.current = changeLayout;
 	const paneDraftSignature = useMemo(() => {
@@ -2542,13 +2545,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				};
 			}
 			if (!splittableKeys.has(anchor) || !splittableKeys.has(key)) return {};
-			const split = (side: "right" | "bottom") => () => {
-				updateGroups((current) => splitBeside(current, anchor, key, side));
-				selectTab(key);
-			};
+			const split = (side: "right" | "bottom") => () =>
+				changeLayoutRef.current((current) => splitBeside(current, anchor, key, side), () => selectTab(key));
 			return { right: split("right"), down: split("bottom") };
 		};
-	}, [isOrchestrator, selectTab, selectedTabKey, session, splitPanes, splittableKeys, updateGroups]);
+	}, [isOrchestrator, selectTab, selectedTabKey, session, splitPanes, splittableKeys]);
 	const splitScreenRef = useRef<HTMLDivElement | null>(null);
 	// Clicking into a pane focuses its member, as clicking its name does. This
 	// listens natively: terminals are portaled from the shared cache, so React
@@ -3226,6 +3227,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				if (paneRegistrationRef.current !== registration) {
 					throw new PaneCommandError("VIEW_CHANGED", "The AO window moved to another session before the file could be split.");
 				}
+				const [departing] = departingUnsafePanes(splitBeside(groups, anchor, `file:${path}`, side));
+				if (departing) throw unsavedPaneDraft(departing);
 				openCenterFile(path);
 				updateGroups((current) => splitBeside(current, anchor, `file:${path}`, side));
 			} else if (sessionPaneId(tab)) {
@@ -3244,12 +3247,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				if (!sessionPaneFits(anchor, tab, side)) {
 					throw new PaneCommandError("NO_ROOM", `A pane there would be under ${MIN_PANE_PX}px. Close or remove a pane, or split the other way (--side).`);
 				}
+				const [departing] = departingUnsafePanes(splitSessionPaneBeside(groups, anchor, tab, side));
+				if (departing) throw unsavedPaneDraft(departing);
 				const under = sessionPaneId(anchor) ? selectedTabKey : anchor;
 				if (under !== selectedTabKey) selectTab(under);
 				updateGroups((current) => splitSessionPaneBeside(current, anchor, tab, side));
 			} else {
 				requireTab(tab);
 				if (tab === anchor) throw new PaneCommandError("INVALID_PANE_COMMAND", "A tab cannot be split beside itself.");
+				const [departing] = departingUnsafePanes(splitBeside(groups, anchor, tab, side));
+				if (departing) throw unsavedPaneDraft(departing);
 				updateGroups((current) => splitBeside(current, anchor, tab, side));
 				selectTab(tab);
 			}
