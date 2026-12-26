@@ -1,8 +1,11 @@
 package domain
 
 import (
+	"cmp"
+	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -122,6 +125,16 @@ func (i *OrchestratorIdentity) SetObjective(objective string) {
 	i.ObjectiveTemplate, i.ObjectiveRules, i.PRWatch, i.PRWatchLimit = "", "", false, 0
 }
 
+// SetObjectiveTemplate makes the objective a ready one: its template's rules and PR watch replace the current ones.
+// An unknown template, or one with no objective, leaves the identity as it is.
+func (i *OrchestratorIdentity) SetObjectiveTemplate(template string) {
+	rules, ok := OrchestratorObjectiveTemplateRules(template)
+	if !ok || i.Objective == "" {
+		return
+	}
+	i.ObjectiveTemplate, i.ObjectiveRules, i.PRWatch = template, rules, OrchestratorObjectiveTemplateNeedsPRWatch(template)
+}
+
 // PRWatchMax is how many different PRs the orchestrator may watch at once.
 func (i OrchestratorIdentity) PRWatchMax() int {
 	if i.PRWatchLimit <= 0 {
@@ -134,4 +147,74 @@ func (i OrchestratorIdentity) PRWatchMax() int {
 // It lives under the data dir so it never dirties a repo checkout.
 func ProjectObjectivePath(dataDir string, id ProjectID) string {
 	return filepath.Join(dataDir, "project-files", string(id), ProjectObjectiveFileName)
+}
+
+// NewOrchestratorDefaultColors picks a default color for each project with neither a chosen nor a saved one, in
+// registration order: the palette color fewest projects use, earliest in the palette on a tie. A chosen color counts
+// once however many chose it, so with nothing saved yet this is the order the colors were always shown in.
+func NewOrchestratorDefaultColors(projects []ProjectRecord) map[string]string {
+	ordered := slices.Clone(projects)
+	slices.SortStableFunc(ordered, func(a, b ProjectRecord) int { return a.RegisteredAt.Compare(b.RegisteredAt) })
+	uses := map[string]int{}
+	chosen := map[string]bool{}
+	for _, project := range ordered {
+		if identity := project.Config.Identity; identity != nil && identity.Color != "" {
+			base, _, _ := strings.Cut(identity.Color, ".")
+			chosen[base] = true
+		} else if project.DefaultColor != "" {
+			uses[project.DefaultColor]++
+		}
+	}
+	for base := range chosen {
+		uses[base]++
+	}
+	out := map[string]string{}
+	for _, project := range ordered {
+		if identity := project.Config.Identity; (identity != nil && identity.Color != "") || project.DefaultColor != "" {
+			continue
+		}
+		pick := OrchestratorDefaultColors[0]
+		for _, color := range OrchestratorDefaultColors[1:] {
+			if uses[color] < uses[pick] {
+				pick = color
+			}
+		}
+		out[project.ID] = pick
+		uses[pick]++
+	}
+	return out
+}
+
+// OrchestratorNames is the name each project's orchestrator goes by, never the same for two, ignoring case.
+func OrchestratorNames(projects []ProjectRecord) map[string]string {
+	ordered := slices.Clone(projects)
+	slices.SortStableFunc(ordered, func(a, b ProjectRecord) int { return a.RegisteredAt.Compare(b.RegisteredAt) })
+	names := make(map[string]string, len(ordered))
+	taken := map[string]bool{}
+	chosen := func(project ProjectRecord) string {
+		if project.Config.Identity == nil {
+			return ""
+		}
+		return project.Config.Identity.Name
+	}
+	for _, project := range ordered {
+		if name := chosen(project); name != "" && !taken[strings.ToLower(name)] {
+			names[project.ID], taken[strings.ToLower(name)] = name, true
+		}
+	}
+	for _, project := range ordered {
+		if names[project.ID] != "" {
+			continue
+		}
+		base := cmp.Or(chosen(project), project.DisplayName)
+		if strings.TrimSpace(base) == "" {
+			base = project.ID
+		}
+		name := base
+		for i := 2; taken[strings.ToLower(name)]; i++ {
+			name = fmt.Sprintf("%s-%d", base, i)
+		}
+		names[project.ID], taken[strings.ToLower(name)] = name, true
+	}
+	return names
 }

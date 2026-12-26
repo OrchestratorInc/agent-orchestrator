@@ -259,6 +259,21 @@ type AwakeState struct {
 	Document string
 }
 
+type BotMention struct {
+	OriginSessionID domain.SessionID
+	OriginProjectID domain.ProjectID
+	ClientMessageID string
+	OriginName      string
+	TargetProjectID domain.ProjectID
+	TargetSessionID domain.SessionID
+	TargetName      string
+	State           domain.BotMentionState
+	NeedsInputTold  int64
+	Reply           string
+	ReplyShared     int64
+	CreatedAt       time.Time
+}
+
 type ChangeLog struct {
 	Seq       int64
 	ProjectID *domain.ProjectID
@@ -486,6 +501,8 @@ type ConversationTurn struct {
 	ReleasedAfterSequence sql.NullInt64
 	ReleasedRank          sql.NullInt64
 	ProviderSwitchJson    string
+	Model                 string
+	ReasoningEffort       string
 }
 
 type DeletedSessionAccountUsage struct {
@@ -601,6 +618,15 @@ type OrchestratorFollowUp struct {
 	MaxAttempts        int64
 	PRSeen             string
 	Outcome            string
+	CreatedTurnID      string
+	FiredTurnID        string
+}
+
+type OrchestratorOpenWake struct {
+	WakeKey   string
+	SessionID string
+	Data      string
+	OpenedAt  time.Time
 }
 
 type OrchestratorPromptLaunch struct {
@@ -754,6 +780,7 @@ type Project struct {
 	RootManaged      int64
 	OrchestratorID   string
 	IdentityRevision int64
+	DefaultColor     string
 }
 
 type Report struct {
@@ -951,6 +978,7 @@ type Session struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 type SessionAgentAccount struct {
@@ -975,8 +1003,7 @@ type SessionArtifact struct {
 }
 
 type SessionArtifactVersion struct {
-	SessionID    domain.SessionID
-	Path         string
+	ArtifactID   string
 	Version      int64
 	Sha256       string
 	Size         int64
@@ -1061,6 +1088,7 @@ type SessionInterfaceTransitionMessage struct {
 	ClientMessageID string
 	SenderSessionID string
 	AuthoredByUser  bool
+	SenderName      string
 }
 
 type SessionNumFloor struct {
@@ -1153,6 +1181,12 @@ type ShellTerminal struct {
 	EndedAt                   sql.NullTime
 	LastAgentHarness          string
 	AgentConversationID       string
+}
+
+type SwitchContinueOutcome struct {
+	ConversationID string
+	IdempotencyKey string
+	ResultJson     string
 }
 
 type TelemetryEvent struct {

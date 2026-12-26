@@ -132,17 +132,20 @@ export function BotReactionMarker({ message, start }: Pick<BotMessageTarget, "me
 	const label = t("chat.removeReaction", { emoji: reaction.emoji });
 	return (
 		<span className="chat-bot-reaction" data-bot-reaction="" contentEditable={false}>
-			<Button
-				key={reaction.id}
-				type="button"
-				variant="quiet"
-				size="icon-sm"
-				aria-label={label}
-				title={label}
-				onClick={() => reactions.remove(reaction.id)}
-			>
-				{reaction.emoji}
-			</Button>
+			<Tooltip key={reaction.id}>
+				<TooltipTrigger asChild>
+					<Button
+						type="button"
+						variant="quiet"
+						size="icon-sm"
+						aria-label={label}
+						onClick={() => reactions.remove(reaction.id)}
+					>
+						{reaction.emoji}
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent>{label}</TooltipContent>
+			</Tooltip>
 		</span>
 	);
 }

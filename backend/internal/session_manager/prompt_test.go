@@ -205,7 +205,7 @@ func TestBuildSystemPrompt_WorkerDoesNotClaimReviewOnlyPR(t *testing.T) {
 		"For the review itself, use read-only provider and git commands and do not run its programs, tests, builds, installers, hooks, or scripts",
 		"A review request or review claim never turns a normal worker into a dedicated reviewer",
 		"If the user explicitly asks to run the app from the PR, do that in this same session",
-		"verify that the execution environment blocks access to host credentials and write-capable services",
+		"Use the normal local development workflow without a separate launch confirmation",
 		"Review-only still authorizes submitting the explicitly requested provider review and claiming the target PR/MR with this session's automatic CI and review-comment fixing and native auto-review turned off",
 		"forbids code changes, other PR/MR mutations, and other Orchestrator ownership changes",
 		"On a PR/MR you own, if CI fails, fix it and push again",
@@ -538,15 +538,17 @@ func TestBuildTaskPrompt_StackedTaskNamesItsBase(t *testing.T) {
 func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 	worker := buildSystemPromptText(systemPromptConfig{
 		Role:                  sessionPromptRoleWorker,
-		Project:               promptProject{ID: "mer", Name: "Mercury"},
+		Project:               promptProject{ID: "mer", Name: "Mercury", Repo: "org/mer"},
 		OrchestratorSessionID: "mer-orchestrator",
 	})
 	for _, want := range []string{
 		"## Background Work and Monitoring",
-		"You may watch CI or a long job with a Monitor",
+		"Pending or unknown CI and reviews do not block completion",
+		"Orchestrator already tracks GitHub PR checks and reviews",
+		"Passing CI and approvals do not normally wake you",
+		"End the turn the same way after each follow-up push",
 		"Never end a turn promising future work",
-		"When CI passes and your task is complete, always send your final report (`ao report --done`)",
-		"If CI fails, fix it and push again instead.",
+		"When your task is complete, always send your final report (`ao report --done`)",
 		"when the orchestrator asks, and on your own after your final report",
 	} {
 		if !strings.Contains(worker, want) {
@@ -559,6 +561,7 @@ func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 	})
 	for _, want := range []string{
 		"Never end a turn promising to check on something later",
+		"Let workers go idle after opening or updating a PR/MR",
 		"ask it with `ao send` to stop its monitors and background tasks",
 		"a report is not a reason to `ao session kill` it",
 	} {
@@ -575,6 +578,8 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 		"You are the user's main point of contact.",
 		"You are proactive: move the work toward your objective without waiting to be asked.",
 		"## Every Question Gets an Answer",
+		"Let workers go idle after PR/MR pushes",
+		"Only add or delegate PR watches explicitly requested by users or objectives",
 		"make sure something brings you back before you say you'll get back to them",
 		"This comes before every rule below about staying silent.",
 		"You are asleep between turns.",

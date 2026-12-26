@@ -13,6 +13,7 @@ import type { Theme } from "../../lib/theme";
 import { useResolvedTheme } from "../../stores/ui-store";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import type { InstallJob } from "./installState";
 import { OtherComputersSection } from "./OtherComputersSection";
 import { SettingsRow } from "./SettingsRow";
@@ -430,9 +431,14 @@ function PermissionsGear({ label: labelOverride, busy, disabled, onClick }: { la
 	const { t } = useTranslation();
 	const label = labelOverride ?? t("settings.computerUse.openPermissions");
 	return (
-		<Button loading={busy} type="button" size="icon-sm" variant="ghost" aria-label={label} title={label} aria-busy={busy || undefined} disabled={disabled} onClick={onClick}>
-			<Settings aria-hidden="true" />
-		</Button>
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button loading={busy} type="button" size="icon-sm" variant="ghost" aria-label={label} aria-busy={busy || undefined} disabled={disabled} onClick={onClick}>
+					<Settings aria-hidden="true" />
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent>{label}</TooltipContent>
+		</Tooltip>
 	);
 }
 

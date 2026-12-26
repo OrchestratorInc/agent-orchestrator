@@ -2,36 +2,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { type OrchestratorMode, useOrchestratorMode } from "../../hooks/useOrchestratorMode";
+import type { RemoteHost } from "../../hooks/useRemoteHosts";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sessionUiKey } from "../../lib/hosts";
 import { isArchivedSession } from "../../lib/standalone-archive";
 import { applyOrder } from "../../lib/sidebar-order";
-import { orchestratorActivityTime, recentOrchestratorProjectIds, type useSidebarViewStore } from "../../stores/sidebar-view-store";
+import { botFaceKey, botFaceOf, useBotFaceStore } from "../../stores/bot-face-store";
+import { orchestratorActivityTime, type useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
-import { isSessionRowWorking } from "../../lib/session-presentation";
 import { useUiStore } from "../../stores/ui-store";
-import { CLOUD_PROJECT_KIND, isOrchestratorSession, isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
+import { CLOUD_PROJECT_KIND, isOrchestratorSession, isProjectBotWorkspace, isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
 
-/**
- * A project V2 shows as a bot: a local or self-hosted one whose daemon knows
- * bots, or a cloud one whose control plane offers orchestrators, as long as
- * its orchestrator agent can run in Chat. A project on an agent with no Chat
- * UI, a standalone agent and a project shared from another organization stay
- * as they are.
- */
-export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
-	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent
-		&& (!workspace.shared || isGuestOrchestrator(workspace));
-}
-
-/**
- * A whole Cloud project shared from another organization that its creator
- * switched to V2: the guest sees that orchestrator and talks to it, but can't
- * start or change it. Single shared sessions stay in their project's list.
- */
-export function isGuestOrchestrator(workspace: Pick<WorkspaceSummary, "shared" | "cloudOrchestratorMode">): boolean {
-	return Boolean(workspace.shared?.wholeProject) && workspace.cloudOrchestratorMode === "v2";
-}
+export { isGuestOrchestrator, isProjectBotWorkspace } from "../../types/workspace";
 
 /**
  * Whether a project shows as Orchestrator V2. A Cloud project its creator
@@ -88,20 +70,24 @@ export function useProjectBotViewActive(workspace: Pick<WorkspaceSummary, "id" |
 
 export type BotWorkspace = WorkspaceSummary & { identity: NonNullable<WorkspaceSummary["identity"]> };
 
+export function isOwnOrchestrator(project: BotWorkspace, cloudUserId?: string): boolean {
+	return !project.shared && (project.kind !== CLOUD_PROJECT_KIND || !project.cloudCreatedByUserId || project.cloudCreatedByUserId === cloudUserId);
+}
+
 export function sidebarOrchestrators(
 	projects: readonly WorkspaceSummary[],
 	remoteProjects: readonly WorkspaceSummary[],
-	{ orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds }: Pick<
+	{ orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId = "" }: Pick<
 		ReturnType<typeof useSidebarViewStore.getState>,
 		"orchestratorProjectIds" | "orchestratorOrder" | "orchestratorSort" | "orchestratorActivityAt" | "pinnedOrchestratorIds"
-	>,
+	> & { cloudUserId?: string },
 	workerOwners = sidebarWorkerOwners([...projects, ...remoteProjects]),
 ) {
 	const bots = [...projects, ...remoteProjects].filter((project): project is BotWorkspace => isProjectBotWorkspace(project));
 	const key = (project: WorkspaceSummary) => sessionUiKey(project.id, project.hostId);
 	const byId = new Map(bots.map((project) => [key(project), project]));
 	const pinned = new Set(pinnedOrchestratorIds);
-	const projectIds = new Set(orchestratorProjectIds ?? recentOrchestratorProjectIds(bots, orchestratorActivityAt));
+	const projectIds = new Set([...(orchestratorProjectIds ?? []), ...bots.filter((project) => isOwnOrchestrator(project, cloudUserId) && (project.identity.setUp || project.sessions.some(isOrchestratorSession))).map(key)]);
 	for (const owner of workerOwners.values()) projectIds.add(key(owner));
 	const listed = [...projectIds].flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
 	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);
@@ -109,6 +95,50 @@ export function sidebarOrchestrators(
 	if (orchestratorSort === "name") return [...pins, ...listed.sort((a, b) => a.identity.name.localeCompare(b.identity.name))];
 	const activity = (project: BotWorkspace) => orchestratorActivityTime(project, orchestratorActivityAt[key(project)]);
 	return [...pins, ...listed.sort((a, b) => activity(b) - activity(a))];
+}
+
+export type OrchestratorPlace = { key: string; kind: "local" | "cloud" | "host"; hostId?: string; label?: string; projects: BotWorkspace[]; ids: string[] };
+
+/** The sidebar's orchestrators: the Pinned section's in pin order, then the rest under where they run. */
+export function orchestratorSidebarLayout(sorted: readonly BotWorkspace[], pinnedIds: readonly string[], remoteHosts: readonly Pick<RemoteHost, "hostId" | "label">[], placeOrder: readonly string[] = []) {
+	const pins = new Set(pinnedIds);
+	const isPinned = (project: BotWorkspace) => pins.has(sessionUiKey(project.id, project.hostId));
+	return { pinned: sorted.filter(isPinned), places: orderPlaces(groupOrchestratorsByPlace(sorted.filter((project) => !isPinned(project)), remoteHosts), placeOrder) };
+}
+
+function orderPlaces(places: OrchestratorPlace[], order: readonly string[]): OrchestratorPlace[] {
+	if (!order.length) return places;
+	const rank = (place: OrchestratorPlace) => {
+		const index = order.indexOf(place.key);
+		return index === -1 ? order.length : index;
+	};
+	return [...places].sort((a, b) => rank(a) - rank(b));
+}
+
+function groupOrchestratorsByPlace(listed: readonly BotWorkspace[], remoteHosts: readonly Pick<RemoteHost, "hostId" | "label">[]): OrchestratorPlace[] {
+	const local: BotWorkspace[] = [];
+	const cloud: BotWorkspace[] = [];
+	const hosts = new Map<string, BotWorkspace[]>();
+	for (const project of listed) {
+		if (project.hostId) hosts.set(project.hostId, [...(hosts.get(project.hostId) ?? []), project]);
+		else if (project.kind === CLOUD_PROJECT_KIND || newestActiveOrchestrator(project.sessions)?.cloud) cloud.push(project);
+		else local.push(project);
+	}
+	const hostOrder = new Map(remoteHosts.map((host, index) => [host.hostId, index]));
+	const remote = [...hosts].sort(([a], [b]) => (hostOrder.get(a) ?? hostOrder.size) - (hostOrder.get(b) ?? hostOrder.size));
+	const ids = (projects: readonly BotWorkspace[]) => projects.map((project) => sessionUiKey(project.id, project.hostId));
+	return [
+		...(local.length ? [{ key: "local", kind: "local" as const, projects: local, ids: ids(local) }] : []),
+		...(cloud.length ? [{ key: "cloud", kind: "cloud" as const, projects: cloud, ids: ids(cloud) }] : []),
+		...remote.map(([hostId, projects]) => ({
+			key: `host:${hostId}`,
+			kind: "host" as const,
+			hostId,
+			label: remoteHosts.find((host) => host.hostId === hostId)?.label || hostId,
+			projects,
+			ids: ids(projects),
+		})),
+	];
 }
 
 export function projectBotTarget(workspace: Pick<WorkspaceSummary, "id" | "hostId">) {
@@ -143,6 +173,7 @@ type OrchestratorsRailProps = {
 function OrchestratorFaces({ renderOrchestrator, workspaces, remoteWorkspaces = [] }: OrchestratorsRailProps) {
 	const navigate = useNavigate();
 	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
+	const faces = useBotFaceStore((store) => store.faces);
 	// The orchestrator whose view is showing, keyed "host:id" (the host empty on this machine).
 	const showing = useRouterState({
 		select: (state) => {
@@ -158,8 +189,9 @@ function OrchestratorFaces({ renderOrchestrator, workspaces, remoteWorkspaces = 
 				const key = `${workspace.hostId ?? ""}:${workspace.id}`;
 				const session = newestActiveOrchestrator(workspace.sessions);
 				const hostLabel = hosts.find((host) => host.hostId === workspace.hostId)?.label;
+				const shared = session ? botFaceOf(faces, botFaceKey(workspace.hostId, session.id)) : undefined;
 				return renderOrchestrator({
-					working: !!session && isSessionRowWorking(session),
+					working: shared === "working",
 					orchestrator: { id: key, name: [workspace.identity?.name ?? workspace.name, hostLabel].filter(Boolean).join(" · "), color: workspace.identity?.color ?? "" },
 					active: key === showing,
 					open: () => void navigate(projectBotTarget(workspace)),

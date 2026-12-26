@@ -148,7 +148,7 @@ func TestServeRejectsTerminalInputWhileSessionGateIsClosed(t *testing.T) {
 	recv(t, conn, chTerminal, msgOpened, time.Second)
 	conn.in <- clientMsg{Ch: chTerminal, ID: "worker-1", Type: msgData, Data: base64.StdEncoding.EncodeToString([]byte("unsafe\n"))}
 	errFrame := recv(t, conn, chTerminal, msgError, time.Second)
-	if errFrame.ID != "worker-1" || errFrame.Error == "" {
+	if errFrame.ID != "worker-1" || errFrame.Error == "" || !errFrame.InputRefused {
 		t.Fatalf("error frame = %#v", errFrame)
 	}
 	time.Sleep(20 * time.Millisecond)

@@ -52,8 +52,7 @@ const (
 const EventHarnessResumeFailed = "ao.harness.update_resume_failed"
 
 type idleUpdateRun struct {
-	cancelled chan struct{}
-	cancel    sync.Once
+	cancel context.CancelFunc
 	// running is set once sessions are being stopped; the run can no longer
 	// be cancelled, and launches wait for it.
 	running bool
@@ -91,7 +90,8 @@ func (s *Service) startIdleUpdate(ctx context.Context, plan Plan, baseline *inst
 		Command: displayCommand(plan), ExpectedDestination: plan.ExpectedDestination,
 		Notice: plan.Notice, StartedAt: &now, UpdatedAt: &now,
 	}
-	run := &idleUpdateRun{cancelled: make(chan struct{})}
+	waitContext, cancel := context.WithCancel(s.backgroundContext)
+	run := &idleUpdateRun{cancel: cancel}
 	s.jobs[target] = job
 	if s.idleUpdates == nil {
 		s.idleUpdates = make(map[Target]*idleUpdateRun)
@@ -102,12 +102,14 @@ func (s *Service) startIdleUpdate(ctx context.Context, plan Plan, baseline *inst
 	// installer runs, and a daemon restart simply drops the wait.
 	initial := *job
 	if !s.beginWorker() {
+		cancel()
 		s.finishIdleUpdate(job, run, StatusInterrupted, "daemon shutdown interrupted the update")
 		return initial, nil
 	}
 	go func() { //nolint:gosec // bounded daemon-owned worker intentionally outlives the request.
 		defer s.workers.Done()
-		s.runIdleUpdate(s.backgroundContext, plan, baseline, job, run)
+		defer cancel()
+		s.runIdleUpdate(waitContext, plan, baseline, job, run)
 	}()
 	return initial, nil
 }
@@ -134,10 +136,11 @@ func (s *Service) runIdleUpdate(ctx context.Context, plan Plan, baseline *instal
 		}
 		select {
 		case <-ctx.Done():
-			s.finishIdleUpdate(job, run, StatusInterrupted, "daemon shutdown interrupted the update")
-			return
-		case <-run.cancelled:
-			s.finishIdleUpdate(job, run, StatusInterrupted, "Update cancelled; sessions were left as they were.")
+			message := "Update cancelled; sessions were left as they were."
+			if s.backgroundContext.Err() != nil {
+				message = "daemon shutdown interrupted the update"
+			}
+			s.finishIdleUpdate(job, run, StatusInterrupted, message)
 			return
 		case <-ticker.C:
 		}
@@ -176,12 +179,10 @@ func (s *Service) runIdleBatch(ctx context.Context, coordinator IdleUpdateCoordi
 		return nil, false
 	}
 	s.mu.Lock()
-	select {
-	case <-run.cancelled:
+	if ctx.Err() != nil {
 		s.mu.Unlock()
 		gate.Unlock()
 		return nil, false
-	default:
 	}
 	run.running = true
 	s.mu.Unlock()
@@ -192,6 +193,11 @@ func (s *Service) runIdleBatch(ctx context.Context, coordinator IdleUpdateCoordi
 		s.mu.Unlock()
 		s.setHarnessChanging(target, false)
 		gate.Unlock()
+	}
+	if !s.recheckPlannedInstall(ctx, plan, baseline) {
+		release()
+		s.finishIdleUpdate(job, run, StatusFailed, fmt.Sprintf("Could not confirm the same %s installation after waiting for idle sessions; nothing was updated. Refresh and retry the update.", target))
+		return nil, true
 	}
 	stopped, err := coordinator.StopHarnessSessions(ctx, domain.AgentHarness(target))
 	if err == nil {
@@ -276,9 +282,9 @@ func (s *Service) CancelAgentOperation(ctx context.Context, target Target) (Job,
 		s.mu.Unlock()
 		return Job{}, ErrNotWaiting
 	}
-	// Closed under the lock runIdleBatch checks it with, so an accepted cancel
+	// Cancel under the lock runIdleBatch checks, so an accepted cancel
 	// always wins over a batch about to stop sessions.
-	run.cancel.Do(func() { close(run.cancelled) })
+	run.cancel()
 	s.mu.Unlock()
 	// Report the outcome the worker is about to record.
 	deadline := time.Now().Add(2 * time.Second)

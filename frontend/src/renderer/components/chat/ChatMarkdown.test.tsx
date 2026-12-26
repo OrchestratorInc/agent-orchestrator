@@ -34,6 +34,7 @@ import {
 } from "./ChatMarkdown";
 import { ChatPathMenuContext } from "../ChatPathMenu";
 import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
+import { TurnResults } from "./ChatTimelineItems";
 import { WorkerUpdateRows } from "./WorkerUpdates";
 import { ChatImageSourceProvider } from "./chat-image-source";
 
@@ -869,6 +870,16 @@ describe("ChatMarkdown", () => {
 		expect(container.querySelectorAll("[data-link-favicon]")).toHaveLength(1);
 	});
 
+	it("keeps a web link's icon in one unbreakable unit that adds no text to the link", () => {
+		renderWithQueries(<ChatMarkdown text="take a look at https://auth.orchestrator.inc/" />);
+		const link = screen.getByRole("link", { name: "https://auth.orchestrator.inc/" });
+		const favicon = link.querySelector("[data-link-favicon]")!;
+		expect(favicon).toHaveClass("whitespace-nowrap");
+		expect(favicon).toHaveAttribute("aria-hidden", "true");
+		expect(favicon.firstElementChild).toHaveClass("inline-flex");
+		expect(link.textContent).toBe("https://auth.orchestrator.inc/");
+	});
+
 	it("opens links while streaming, as once settled", async () => {
 		const onSessionLinkOpen = vi.fn();
 		const onLinkOpen = vi.fn();
@@ -1216,6 +1227,32 @@ describe("ChatMarkdown", () => {
 		view.rerender(path());
 		expect(screen.queryByRole("link")).not.toBeInTheDocument();
 		expect(screen.getByText("plan.md")).toBeInTheDocument();
+	});
+
+	it("shows a linked turn artifact once and keeps a worker’s same-named preview clickable", async () => {
+		const artifact = { kind: "markdown" as const, path: "plan.md", name: "plan.md", size: 10, updatedAt: "2026-11-10T10:00:00Z" };
+		linkSource.workspaces = [{ id: "project", sessions: ["home", "worker"].map((id) => ({ id, artifactFiles: [artifact] })) }];
+		const openSession = vi.fn();
+		const openArtifact = vi.fn();
+		const workerLink = "ao://sessions/project/worker/artifacts/plan.md";
+		vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+		try {
+			renderWithQueries(
+				<ChatLinkProvider onSessionLinkOpen={openSession}>
+					<ChatImageSourceProvider sessionId="home" artifacts={[artifact]}>
+						<TurnResults reportedArtifacts={[{ path: "plan.md", status: "added" }]} onOpenArtifact={openArtifact}>
+							<ReplyArtifactCards hrefs={["ao://sessions/project/home/artifacts/plan.md", workerLink]} />
+						</TurnResults>
+					</ChatImageSourceProvider>
+				</ChatLinkProvider>,
+			);
+			await userEvent.click(screen.getByRole("button", { name: "plan.md" }));
+			expect(openSession).toHaveBeenCalledWith(workerLink);
+			await userEvent.click(screen.getByRole("button", { name: "Open plan.md, created in this turn" }));
+			expect(openArtifact).toHaveBeenCalledWith({ path: "plan.md" });
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("reads the list again, once, for a linked worker artifact it does not list yet, then draws its card", () => {

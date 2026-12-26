@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
 	ensureReadiness: vi.fn(),
 	ensureTargetedReadiness: vi.fn(),
 	agentValues: [] as string[],
+	nextAgent: undefined as string | undefined,
 	agentCatalog: undefined as { agents: ReturnType<typeof import("../test/agent-readiness-fixtures").agentReadiness>[] } | undefined,
 	cloudProjects: [] as Array<{ id: string; displayName: string; repositoryUrl: string; defaultBranch: string; config: Record<string, unknown> }>,
 	cloudCreateSession: vi.fn(),
@@ -92,7 +93,7 @@ vi.mock("./CreateProjectAgentSheet", () => ({
 				data-value={value}
 				data-manage-view={manageView}
 				disabled={disabled}
-				onClick={() => onChange(value === "codex" ? "claude-code" : "codex")}
+				onClick={() => onChange(h.nextAgent ?? (value === "codex" ? "claude-code" : "codex"))}
 			/>
 		);
 	},
@@ -107,10 +108,11 @@ vi.mock("../lib/api-client", () => ({
 	},
 	apiErrorCode: (error: { code?: string }) => error?.code,
 	apiErrorMessage: (error: { message?: string }, fallback = "err") => error?.message ?? fallback,
+	apiErrorDetails: () => undefined,
 }));
 
 vi.mock("../lib/host-clients", () => ({
-	clientForSessionHost: (host?: string) => ({ GET: host ? h.remoteGet : h.get }),
+	clientForSessionHost: (host?: string) => ({ GET: host ? h.remoteGet : h.get, POST: host ? h.remotePost : h.post }),
 	clientForHost: () => ({ GET: h.remoteGet, POST: h.remotePost, DELETE: h.remoteDelete }),
 	connectedHosts: () => h.connectedHostIds,
 	subscribeConnectedHosts: () => () => undefined,
@@ -262,6 +264,7 @@ async function waitForTaskReady() {
 beforeEach(() => {
 	h.realPermissionDiscovery = false;
 	useUiStore.setState({ developerMode: true, remoteHosts: true });
+	window.localStorage.removeItem("ao.agents.known.v1");
 	h.agentCatalog = { agents: AGENT_OPTIONS.map((id) => agentReadiness(id, agentLabel(id))) };
 	// An older control plane, unless a test says otherwise.
 	h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("404 page not found", { status: 404 }));
@@ -321,6 +324,7 @@ afterEach(() => {
 	resetKeptTaskPreparationsForTests();
 	vi.unstubAllGlobals();
 	h.agentValues.length = 0;
+	h.nextAgent = undefined;
 	window.localStorage.removeItem("ao.taskComposer.preferences.v1");
 	clearCachedAgentModels("codex");
 });
@@ -1083,6 +1087,87 @@ describe("TaskComposer", () => {
 		);
 	});
 
+	it("lets a Claude task switch to Freebuff and choose effort in Terminal UI", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({ __standalone__: {
+			lastAgent: "claude-code", agents: { "claude-code": { model: "opus", mode: "", effort: "high" } },
+		} }));
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code"), agentReadiness("freebuff", "Freebuff")] };
+		h.nextAgent = "freebuff";
+		h.get.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code"] } };
+			if (path.includes("/models")) {
+				const freebuff = options?.params?.path?.agent === "freebuff";
+				return { data: { agent: freebuff ? "freebuff" : "claude-code", selectionMode: "catalog", models: freebuff ? [
+					{ id: "mimo/mimo-v2.5", label: "MiMo", isDefault: true },
+					{ id: "z-ai/glm-5.3-flash", label: "GLM 5.3 Flash", efforts: ["low", "high"], defaultEffort: "high" },
+				] : [{ id: "opus", label: "Opus", isDefault: true, efforts: ["low", "high"], defaultEffort: "high" }], allowCustom: false } };
+			}
+			return { data: { status: "ok", project: { config: {} } } };
+		});
+		h.post.mockResolvedValueOnce({ data: { session: { id: "freebuff-worker" } } });
+		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
+		expect(await screen.findByRole("button", { name: "Effort" })).toHaveTextContent("High");
+		fireEvent.click(screen.getByLabelText("Agent"));
+		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "freebuff"));
+		await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "GLM 5.3 Flash" }));
+		const effort = await screen.findByRole("button", { name: "Effort" });
+		expect(effort).toHaveTextContent("High");
+		await userEvent.click(effort);
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Low" }));
+		fireEvent.change(task(), { target: { value: "Chat with Freebuff" } });
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/sessions", expect.objectContaining({
+			body: expect.objectContaining({ harness: "freebuff", model: "z-ai/glm-5.3-flash", effort: "low", mode: "tui" }),
+		})));
+	});
+
+	it("replaces a stale Freebuff effort when its model catalog changes", async () => {
+		h.get.mockImplementation(async (path: string) => path.includes("/models")
+			? { data: { agent: "freebuff", selectionMode: "catalog", models: [
+				{ id: "z-ai/glm-5.3-flash", label: "GLM 5.3 Flash", isDefault: true, efforts: ["low", "high", "max"], defaultEffort: "high" },
+			], allowCustom: false } }
+			: { data: { defaultSessionMode: "tui", status: "ok", project: { config: { worker: {
+				agent: "freebuff", agentConfig: { model: "z-ai/glm-5.3-flash" },
+			} } } } });
+		h.post.mockResolvedValueOnce({ data: { workerId: "freebuff-worker" } });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		await userEvent.click(await screen.findByRole("button", { name: "Effort" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Max" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("Max"));
+		act(() => queryClient.setQueryData(["agent-models", "freebuff", ""], {
+			agent: "freebuff", selectionMode: "catalog", models: [
+				{ id: "z-ai/glm-5.3-flash", label: "GLM 5.3 Flash", isDefault: true, efforts: ["low", "high"], defaultEffort: "high" },
+			], allowCustom: false,
+		}));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High"));
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.objectContaining({
+			body: expect.objectContaining({ agent: "freebuff" }),
+		})));
+		// The stale "max" is dropped; the model default ("high") needs no override.
+		const body = h.post.mock.calls.at(-1)?.[1]?.body as { effort?: string };
+		expect(body.effort === undefined || body.effort === "high").toBe(true);
+	});
+
+	it("explicitly clears inherited Freebuff effort when the selected model has no effort settings", async () => {
+		h.get.mockImplementation(async (path: string) => path.includes("/models")
+			? { data: { agent: "freebuff", selectionMode: "catalog", models: [
+				{ id: "mimo/mimo-v2.5", label: "MiMo", isDefault: true },
+			], allowCustom: false } }
+			: { data: { defaultSessionMode: "tui", status: "ok", project: { config: { worker: {
+				agent: "freebuff", agentConfig: { model: "mimo/mimo-v2.5", effort: "high" },
+			} } } } });
+		h.post.mockResolvedValueOnce({ data: { workerId: "freebuff-worker" } });
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("MiMo"));
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.objectContaining({
+			body: expect.objectContaining({ agent: "freebuff", effort: "" }),
+		})));
+	});
+
 	it("selects and sends a middle effort when the model reports levels but no default", async () => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {
@@ -1718,6 +1803,24 @@ describe("TaskComposer", () => {
 		fireEvent.change(task(), { target: { value: "Another task" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenLastCalledWith("org-1", expect.objectContaining({ reasoningEffort: "high" }), { idempotencyKey: expect.any(String) }));
+	});
+
+	it("gives the new chat page a cloud project's effort and approval, and starts the task on them", async () => {
+		const queryClient = cloudFixture("claude-code", { model: "opus", effort: "max", permissions: "accept-edits" });
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([
+			{ id: "opus", displayName: "Opus", default: true, efforts: ["low", "medium", "high", "max"], defaultEffort: "medium" },
+		]));
+		let composer!: ReturnType<typeof useTaskLaunch>;
+		const Capture = () => { composer = useTaskLaunch({ projectId: "cloud-1" }); return null; };
+		render(<Wrap queryClient={queryClient}><Capture /><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(composer.turnSettings).toMatchObject({ reasoningEffort: "max", approvalMode: "accept-edits" }));
+		fireEvent.change(task(), { target: { value: "Do the work" } });
+		await waitForTaskReady();
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+		const request = h.cloudCreateSession.mock.calls[0]?.[1];
+		expect([undefined, "max"]).toContain(request.reasoningEffort);
+		expect(request.approvalMode).toBeUndefined();
 	});
 
 	it("starts a cloud task in the terminal when that is the default", async () => {
@@ -5155,6 +5258,38 @@ describe("useTaskLaunch on the new chat page", () => {
 		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
 	});
 
+	it("starts a chat without a project on the saved OpenCode 2 default with no provider connections", async () => {
+		const agent = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" });
+		agent.authentication.reasonCode = "auth_no_connections";
+		h.agentCatalog = { agents: [agent] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") {
+				return { data: { defaultSessionMode: "chat", chatHarnesses: [agent.id],
+					standaloneDefault: { agent: agent.id, model: "opencode/big-pickle" } } };
+			}
+			if (path.includes("/models")) {
+				return { data: { agent: agent.id, selectionMode: "catalog", allowCustom: true, refreshRecommended: false,
+					models: [{ id: "opencode/big-pickle", label: "Big Pickle" }] } };
+			}
+			return { data: {} };
+		});
+		h.post.mockResolvedValue({ data: { session: { id: "standalone-1" } } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect({
+			agent: ref.task?.agent.value,
+			model: ref.task?.turnSettings.model,
+			canSubmit: ref.task?.canSubmit,
+			error: ref.task?.remoteLoadError,
+		}).toEqual({ agent: agent.id, model: "opencode/big-pickle", canSubmit: true, error: undefined }));
+		expect(ref.task?.agentChoices).toEqual([{ id: agent.id, label: "OpenCode" }]);
+		await act(async () => {
+			await expect(ref.task?.launch("Say hello", { interfaceMode: "chat" })).resolves.toBe("standalone-1");
+		});
+		expect(h.post).toHaveBeenCalledWith("/api/v1/sessions", expect.objectContaining({
+			body: expect.objectContaining({ harness: agent.id, mode: "chat", prompt: "Say hello" }),
+		}));
+	});
+
 	it("falls back to the agent's own default when the Settings default model is not listed", async () => {
 		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-gone" } });
 		const ref = launcher("__standalone__");
@@ -5326,6 +5461,138 @@ describe("useTaskLaunch on the new chat page", () => {
 		await screen.findByText("No agent is ready. Set one up in Settings.");
 	});
 
+	it("starts on the agent known from the last run while its checks have not finished", async () => {
+		const unchecked = (id: string) => {
+			const agent = agentReadiness(id, agentLabel(id), { installation: "unknown", authentication: "unknown", freshness: "stale" });
+			return { ...agent, installation: { ...agent.installation, attemptedAt: null }, authentication: { ...agent.authentication, attemptedAt: null, checkedAt: null } };
+		};
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "__standalone__" });
+			return null;
+		}
+		h.agentCatalog = { agents: [unchecked("codex"), unchecked("goose")] };
+		const firstRun = render(<Wrap><Launcher /></Wrap>);
+		expect(task.remoteLoadError).toBeUndefined();
+		expect(task.agent.value).toBe("");
+		expect(task.status).toBeUndefined();
+		firstRun.unmount();
+
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex"), agentReadiness("goose", "Goose", { authentication: "unauthorized" })] };
+		render(<Wrap><Launcher /></Wrap>).unmount();
+
+		h.agentCatalog = { agents: [unchecked("codex"), unchecked("goose")] };
+		const restarted = render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		expect(task.agent.value).toBe("codex");
+		expect(task.remoteLoadError).toBeUndefined();
+		expect(task.agentChoices).toContainEqual({ id: "codex", label: "Codex" });
+		restarted.unmount();
+
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex", { authentication: "unauthorized" }), agentReadiness("goose", "Goose", { authentication: "unauthorized" })] };
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.remoteLoadError).toBe("No agent is ready. Set one up in Settings."));
+		expect(task.agent.value).toBe("");
+	});
+
+	it("drops the no-agent error once the retry of a failed first check finds an agent", async () => {
+		const failed = agentReadiness("codex", "Codex", { installation: "unknown", authentication: "unknown", freshness: "stale" });
+		h.agentCatalog = { agents: [{ ...failed, installation: { ...failed.installation, checkedAt: null }, authentication: { ...failed.authentication, attemptedAt: null, checkedAt: null } }] };
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "__standalone__" });
+			return null;
+		}
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const page = render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await waitFor(() => expect(task.remoteLoadError).toBe("No agent is ready. Set one up in Settings."));
+
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		page.rerender(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await waitFor(() => expect(task.agent.value).toBe("codex"));
+		expect(task.remoteLoadError).toBeUndefined();
+	});
+
+	it("keeps the selected agent once a brief is typed, while other checks finish", async () => {
+		const pending = agentReadiness("codex", "Codex", { installation: "unknown", authentication: "unknown", freshness: "stale" });
+		const codexUnchecked = { ...pending, installation: { ...pending.installation, attemptedAt: null, checkedAt: null }, authentication: { ...pending.authentication, attemptedAt: null, checkedAt: null } };
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({ __standalone__: { lastAgent: "codex", agents: {} } }));
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "__standalone__" });
+			return null;
+		}
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const show = (agents: Array<ReturnType<typeof agentReadiness>>) => {
+			h.agentCatalog = { agents };
+			return <Wrap queryClient={queryClient}><Launcher /></Wrap>;
+		};
+		const goose = agentReadiness("goose", "Goose");
+		const codex = agentReadiness("codex", "Codex");
+		const page = render(show([codexUnchecked, goose]));
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		expect(task.agent.value).toBe("goose");
+
+		act(() => task.noteBriefTyped());
+		page.rerender(show([codex, goose]));
+		expect(task.agent.value).toBe("goose");
+
+		page.rerender(show([codex, agentReadiness("goose", "Goose", { authentication: "unauthorized" })]));
+		await waitFor(() => expect(task.agent.value).toBe("codex"));
+		page.unmount();
+
+		window.localStorage.removeItem("ao.agents.known.v1");
+		const untyped = render(show([codexUnchecked, goose]));
+		expect(task.agent.value).toBe("goose");
+		untyped.rerender(show([codex, goose]));
+		expect(task.agent.value).toBe("codex");
+	});
+
+	it("keeps a picked model with its agent, and drops it when that agent turns out signed out", async () => {
+		const goose = agentReadiness("goose", "Goose");
+		const codex = agentReadiness("codex", "Codex");
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({ __standalone__: { lastAgent: "codex", agents: {} } }));
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "__standalone__" });
+			return null;
+		}
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const show = (agents: Array<ReturnType<typeof agentReadiness>>) => {
+			h.agentCatalog = { agents };
+			return <Wrap queryClient={queryClient}><Launcher /></Wrap>;
+		};
+		const page = render(show([goose]));
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, model: "goose-model" }));
+		page.rerender(show([codex, goose]));
+		expect(task.agent.value).toBe("goose");
+		expect(task.launchSnapshot().model).toBe("goose-model");
+
+		page.rerender(show([codex, agentReadiness("goose", "Goose", { authentication: "unauthorized" })]));
+		await waitFor(() => expect(task.agent.value).toBe("codex"));
+		expect(task.launchSnapshot().model).not.toBe("goose-model");
+	});
+
+	it("says no agent is ready after ten seconds even if a slow check has not finished", async () => {
+		vi.useFakeTimers();
+		try {
+			const pending = agentReadiness("hermes", "Hermes", { installation: "unknown", authentication: "unknown", freshness: "stale" });
+			h.agentCatalog = { agents: [{ ...pending, installation: { ...pending.installation, attemptedAt: null, checkedAt: null }, authentication: { ...pending.authentication, attemptedAt: null, checkedAt: null } }] };
+			let task!: ReturnType<typeof useTaskLaunch>;
+			function Launcher() {
+				task = useTaskLaunch({ projectId: "__standalone__" });
+				return null;
+			}
+			const page = render(<Wrap><Launcher /></Wrap>);
+			await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+			expect(task.remoteLoadError).toBeUndefined();
+			await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
+			expect(task.remoteLoadError).toBe("No agent is ready. Set one up in Settings.");
+			page.unmount();
+		} finally { vi.useRealTimers(); }
+	});
+
 	it("reports no load error for Scratchpad once an agent is ready", async () => {
 		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
 		render(<Wrap><LoadError /></Wrap>);
@@ -5457,6 +5724,30 @@ describe("useTaskLaunch on the new chat page", () => {
 		expect(h.delete).not.toHaveBeenCalledWith(...agentStop);
 		await act(async () => { answer({}); });
 		await waitFor(() => expect(h.delete).toHaveBeenCalledWith(...agentStop));
+	});
+
+	it("stops the early agent when a check signs it out and leaves no other", async () => {
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockResolvedValue({ data: { status: "ok", project: { id: "proj-1", config: {} } } });
+		h.delete.mockResolvedValue({});
+		h.put.mockResolvedValue({});
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}/tasks/prepare"
+			? { data: { taskPreparation: "proj-1-7" } }
+			: { data: {} });
+		function Launcher() {
+			const task = useTaskLaunch({ projectId: "proj-1" });
+			return <p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p>;
+		}
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const page = render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("proj-1-7 ready");
+		await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
+		expect(h.delete).not.toHaveBeenCalled();
+
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code", { authentication: "unauthorized" })] };
+		page.rerender(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await waitFor(() => expect(h.delete).toHaveBeenCalledWith("/api/v1/task-preparations/{token}/agent", { params: { path: { token: "proj-1-7" } } }));
+		expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", expect.anything());
 	});
 
 	it("stops the early agent when the user picks a branch of their own", async () => {
@@ -5846,6 +6137,153 @@ describe("Chat launch permission discovery recovery", () => {
 		expect(delegate).toHaveBeenCalledTimes(2);
 		expect(delegate.mock.calls[0][0].body.mode).toBeUndefined();
 		expect(delegate.mock.calls[1][0].body.mode).toBe("tui");
+	});
+});
+
+describe("Chat launch with an agent too old for Chat", () => {
+	it("asks to update the agent to the version Chat needs and starts that update", async () => {
+		h.agentCatalog = { agents: [agentReadiness("copilot", "GitHub Copilot")] };
+		let jobStatus = "running";
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["copilot"] } };
+			if (path === "/api/v1/agents/install-jobs") {
+				return { data: { jobs: [jobStatus === "failed"
+					? { target: "copilot", status: "failed", error: "npm exited with code 1", startedAt: "2026-12-20T10:00:00Z" }
+					: { target: "copilot", status: "failed", error: "an earlier run failed", startedAt: "2026-12-20T09:00:00Z" }] } };
+			}
+			if (path === "/api/v1/agents/{agent}/update-advisory") {
+				return { data: { agentId: "copilot", status: "behind_latest", currentVersion: "1.0.80", latestVersion: "1.0.99", maintenanceMethod: "npm" } };
+			}
+			if (path.includes("/models")) return { data: { agent: "copilot", selectionMode: "text", models: [], allowCustom: true } };
+			return { data: { status: "ok", project: { agent: "copilot", config: {} } } };
+		});
+		const install = vi.fn(async (_options: unknown) => ({ data: { target: "copilot", status: "running", startedAt: "2026-12-20T10:00:00Z" } }));
+		h.post.mockImplementation(async (path: string, options) => {
+			if (path === "/api/v1/orchestrators/delegate") return { error: { code: "CHAT_AGENT_UPDATE_REQUIRED", message: "too old", details: { agent: "copilot", minimumVersion: "1.0.93", installedVersion: "1.0.80" } } };
+			if (path === "/api/v1/agents/{agent}/install") return install(options);
+			return { data: {} };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Fix the bug" } });
+		await waitFor(() => expect(startTask()).toBeEnabled());
+		fireEvent.click(startTask());
+		await screen.findByText("Update GitHub Copilot to version v1.0.93 to use Chat.");
+		fireEvent.click(screen.getByRole("button", { name: "Update" }));
+		await screen.findByText("Updating GitHub Copilot. Start the task again once it finishes.");
+		expect(install).toHaveBeenCalledWith(expect.objectContaining({ body: { method: "npm", operation: "update", expectedVersion: "1.0.99" } }));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(screen.queryByText("an earlier run failed")).not.toBeInTheDocument();
+		jobStatus = "failed";
+		await screen.findByText("npm exited with code 1", undefined, { timeout: 3000 });
+	});
+
+	it.each([
+		["lost the run", () => ({ data: { jobs: [] } })],
+		["stopped answering", () => ({ error: { message: "daemon unavailable" } })],
+	])("calls an update interrupted when the daemon %s and offers Update again", async (_case, readJobs) => {
+		h.agentCatalog = { agents: [agentReadiness("copilot", "GitHub Copilot")] };
+		const jobReads = vi.fn(readJobs);
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["copilot"] } };
+			if (path === "/api/v1/agents/install-jobs") return jobReads();
+			if (path === "/api/v1/agents/{agent}/update-advisory") {
+				return { data: { agentId: "copilot", status: "behind_latest", currentVersion: "1.0.80", latestVersion: "1.0.99", maintenanceMethod: "npm" } };
+			}
+			if (path.includes("/models")) return { data: { agent: "copilot", selectionMode: "text", models: [], allowCustom: true } };
+			return { data: { status: "ok", project: { agent: "copilot", config: {} } } };
+		});
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/orchestrators/delegate") return { error: { code: "CHAT_AGENT_UPDATE_REQUIRED", message: "too old", details: { agent: "copilot", minimumVersion: "1.0.93" } } };
+			if (path === "/api/v1/agents/{agent}/install") return { data: { target: "copilot", status: "waiting_for_idle", startedAt: "2026-12-20T10:00:00Z" } };
+			return { data: {} };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Fix the bug" } });
+		await waitFor(() => expect(startTask()).toBeEnabled());
+		fireEvent.click(startTask());
+		fireEvent.click(await screen.findByRole("button", { name: "Update" }));
+		await screen.findByText("Updating GitHub Copilot. Start the task again once it finishes.");
+		await waitFor(() => expect(jobReads).toHaveBeenCalled());
+		expect(screen.getByText("Updating GitHub Copilot. Start the task again once it finishes.")).toBeInTheDocument();
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now + 31_000);
+		try {
+			await screen.findByText("The GitHub Copilot update stopped before it finished. Update again to retry.", undefined, { timeout: 3000 });
+			expect(screen.getByRole("button", { name: "Update" })).toBeInTheDocument();
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it("keeps watching an update while the window is hidden and polling pauses", async () => {
+		h.agentCatalog = { agents: [agentReadiness("copilot", "GitHub Copilot")] };
+		const jobReads = vi.fn(() => ({ data: { jobs: [{ target: "copilot", status: "running", startedAt: "2026-12-20T10:00:00Z" }] } }));
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["copilot"] } };
+			if (path === "/api/v1/agents/install-jobs") return jobReads();
+			if (path === "/api/v1/agents/{agent}/update-advisory") {
+				return { data: { agentId: "copilot", status: "behind_latest", currentVersion: "1.0.80", latestVersion: "1.0.99", maintenanceMethod: "npm" } };
+			}
+			if (path.includes("/models")) return { data: { agent: "copilot", selectionMode: "text", models: [], allowCustom: true } };
+			return { data: { status: "ok", project: { agent: "copilot", config: {} } } };
+		});
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/orchestrators/delegate") return { error: { code: "CHAT_AGENT_UPDATE_REQUIRED", message: "too old", details: { agent: "copilot", minimumVersion: "1.0.93" } } };
+			if (path === "/api/v1/agents/{agent}/install") return { data: { target: "copilot", status: "waiting_for_idle", startedAt: "2026-12-20T10:00:00Z" } };
+			return { data: {} };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Fix the bug" } });
+		await waitFor(() => expect(startTask()).toBeEnabled());
+		fireEvent.click(startTask());
+		fireEvent.click(await screen.findByRole("button", { name: "Update" }));
+		await waitFor(() => expect(jobReads).toHaveBeenCalled());
+		act(() => focusManager.setFocused(false));
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now + 31_000);
+		try {
+			await new Promise((resolve) => setTimeout(resolve, 1_500));
+			expect(screen.getByText("Updating GitHub Copilot. Start the task again once it finishes.")).toBeInTheDocument();
+			const reads = jobReads.mock.calls.length;
+			act(() => focusManager.setFocused(true));
+			await waitFor(() => expect(jobReads.mock.calls.length).toBeGreaterThan(reads), { timeout: 3000 });
+			expect(screen.getByText("Updating GitHub Copilot. Start the task again once it finishes.")).toBeInTheDocument();
+		} finally {
+			clock.mockRestore();
+			focusManager.setFocused(undefined);
+		}
+	});
+
+	it("keeps a newer launch's result when an earlier update finishes late", async () => {
+		h.agentCatalog = { agents: [agentReadiness("copilot", "GitHub Copilot")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["copilot"] } };
+			if (path === "/api/v1/agents/{agent}/update-advisory") {
+				return { data: { agentId: "copilot", status: "behind_latest", currentVersion: "1.0.80", latestVersion: "1.0.99", maintenanceMethod: "npm" } };
+			}
+			if (path.includes("/models")) return { data: { agent: "copilot", selectionMode: "text", models: [], allowCustom: true } };
+			return { data: { status: "ok", project: { agent: "copilot", config: {} } } };
+		});
+		let finishInstall!: (value: unknown) => void;
+		const delegate = vi.fn()
+			.mockResolvedValueOnce({ error: { code: "CHAT_AGENT_UPDATE_REQUIRED", message: "too old", details: { agent: "copilot", minimumVersion: "1.0.93" } } })
+			.mockResolvedValueOnce({ error: { code: "INTERNAL", message: "The second launch failed." } });
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/orchestrators/delegate") return delegate();
+			if (path === "/api/v1/agents/{agent}/install") return new Promise((resolve) => { finishInstall = resolve; });
+			return { data: {} };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Fix the bug" } });
+		await waitFor(() => expect(startTask()).toBeEnabled());
+		fireEvent.click(startTask());
+		fireEvent.click(await screen.findByRole("button", { name: "Update" }));
+		await waitFor(() => expect(finishInstall).toEqual(expect.any(Function)));
+		fireEvent.click(startTask());
+		await screen.findByText("The second launch failed.");
+		await act(async () => { finishInstall({ data: { target: "copilot", status: "running" } }); });
+		expect(screen.getByText("The second launch failed.")).toBeInTheDocument();
+		expect(screen.queryByText("Updating GitHub Copilot. Start the task again once it finishes.")).not.toBeInTheDocument();
 	});
 });
 

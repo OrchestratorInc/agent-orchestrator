@@ -10,12 +10,14 @@ import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useSettings } from "../hooks/useSettings";
 import { useCloudOffering } from "../hooks/useCloudOffering";
+import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { useCloudSession } from "../lib/cloud-session";
 import { useMyTeams } from "../hooks/useTeams";
 import { useNotificationPreferences } from "../hooks/useNotificationPreferences";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
-import { SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE } from "../lib/cloud-offering";
-import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
+import { CODER_PROVIDER, OWN_CODER_NEEDS_PLAN_FEATURE, SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
+import { COMPOSER_SELECTOR, useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
+import { queryShown } from "../lib/dom-selectors";
 import { useSectionHistory } from "../hooks/useSectionHistory";
 import { SwipeNavigation, type SwipeNavigationActions } from "./SwipeNavigation";
 import { GlobalSettingsForm } from "./GlobalSettingsForm";
@@ -26,7 +28,7 @@ import { CloudProjectInstructionsSettings, CloudProjectRepositoriesSettings } fr
 import { CloudProjectSharingSettings } from "./CloudProjectSharingSettings";
 import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { isCloudWorkspaceProject } from "../lib/cloud-project-repos";
+import { isCloudWorkspaceProject, normalizeWorkingDirectory, projectConfigText } from "../lib/cloud-project-repos";
 import { CloudProjectEnvironmentSettings, ProjectEnvironmentSettings } from "./ProjectEnvironmentSettings";
 import { SecretsSection } from "./settings/SecretsSection";
 import { useCloudProjectsQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
@@ -86,9 +88,11 @@ function useSettingsLayer(
 	// Reads the daemon settings the dialog tree already queries; no extra fetch.
 	const { cloudEnabled } = useCloudGate();
 	// The org's offering decides the cloud pages: the bring-your-own-Coder page
-	// only when it includes coder, Upgrade only for self-serve billing.
+	// only when the org may connect one or a plan would let it, Upgrade only for
+	// self-serve billing.
 	const offering = useCloudOffering();
-	const { customCoder, selfServeBilling } = offering;
+	const { selfServeBilling } = offering;
+	const customCoder = offering.customCoder || offering.features?.includes(OWN_CODER_NEEDS_PLAN_FEATURE) === true;
 	// Signed out, Upgrade still lists the plans, each with a sign-in.
 	const signedOut = useCloudSession().status === "unauthenticated";
 	const apiKeys = offering.features?.includes(SERVICE_KEYS_FEATURE) === true;
@@ -176,6 +180,8 @@ function useSettingsLayer(
 	const asOrchestrator = isProjectSettings && (isCloudProjectSettings
 		? cloudSettingsProject?.orchestratorMode === "v2" && cloudSettingsProject.identity !== undefined
 		: orchestratorMode === "v2");
+	const orchestratorWorkspace = asOrchestrator && isCloudProjectSettings && isCloudWorkspaceProject(cloudSettingsProject);
+	const orgOwnsCoder = useOrgCoderConfig(orchestratorWorkspace && offering.hasCoder, cloudOrgId).data != null;
 	const globalHistory = useSectionHistory<GlobalSettingsSection>("general");
 	const activeSection = globalHistory.current;
 	const globalRequestRef = useRef<{ modal: SettingsModal; section: GlobalSettingsSection } | null>(null);
@@ -211,8 +217,14 @@ function useSettingsLayer(
 	// instructions added to its agents' prompts live on the control plane.
 	if (isCloudProjectSettings) {
 		// A workspace's repositories are all its own, side by side in its folder.
-		const workspace = isCloudWorkspaceProject(cloudProjectRecord.data ?? cloudProject);
-		projectSections.push({ id: "repositories", label: workspace ? t("settings.cloudProject.workspaceRepositories", { defaultValue: "Workspace repositories" }) : t("settings.project.repositories", { defaultValue: "Repositories" }), icon: FolderGit2 });
+		const workspace = isCloudWorkspaceProject(cloudSettingsProject);
+		// An orchestrator's General page already lists, adds and removes them. The page
+		// stays while it shows the working folder, which is edited nowhere else.
+		const workingFolder = cloudSettingsProject !== undefined &&
+			((orgOwnsCoder && projectSandboxProvider(cloudSettingsProject.config, offering) === CODER_PROVIDER) ||
+				normalizeWorkingDirectory(projectConfigText(cloudSettingsProject.config, "workingDirectory")) !== "");
+		// Not offered until the project has loaded, so it never shows and then goes.
+		if (cloudSettingsProject && (!orchestratorWorkspace || workingFolder)) projectSections.push({ id: "repositories", label: workspace ? t("settings.cloudProject.workspaceRepositories", { defaultValue: "Workspace repositories" }) : t("settings.project.repositories", { defaultValue: "Repositories" }), icon: FolderGit2 });
 		projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
 		projectSections.push({ id: "sandbox", label: t("settings.project.sandbox.title"), icon: Box });
 	} else if (canShowInstructions) {
@@ -232,7 +244,7 @@ function useSettingsLayer(
 	// The list is final only once the Cloud lookup and, for a Cloud project, its
 	// offering (Sharing) have loaded; until then the requested page stands, so a
 	// Cloud page never flashes General while it loads.
-	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded));
+	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded && (cloudSettingsProject !== undefined || cloudProjectRecord.isError)));
 	const activeProjectSection: ProjectSettingsSection = !projectSectionsKnown || projectSections.some((section) => section.id === requestedProjectSection) ? requestedProjectSection : "general";
 	useEffect(() => {
 		if (pendingProjectSection && projectSaveState.phase === "saved" && !projectSaveState.dirty) {
@@ -353,10 +365,11 @@ function useSettingsLayer(
 		// Warm Mobile as soon as global Settings opens: its pairing state and Keep
 		// awake are known before the page is first drawn, so nothing pops in or
 		// flips after it opens.
-		void queryClient.prefetchQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus });
+		void queryClient.prefetchQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus }).then(() => {
+			if (queryClient.getQueryData<{ enabled?: boolean }>(mobileStatusQueryKey)?.enabled !== true) return;
+			return queryClient.prefetchQuery({ queryKey: mobilePairingCodeQueryKey, queryFn: fetchPairingCode, staleTime: PAIRING_CODE_REFRESH_MS });
+		});
 		void queryClient.prefetchQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices });
-		// Fails quietly while Connect Mobile is off; the page fetches it once on.
-		void queryClient.prefetchQuery({ queryKey: mobilePairingCodeQueryKey, queryFn: fetchPairingCode, staleTime: PAIRING_CODE_REFRESH_MS });
 	}, [queryClient, settingsModal?.scope]);
 
 	const selectProjectSection = (id: ProjectSettingsSection, navigate = () => projectHistory.visit(id)) => {
@@ -583,6 +596,30 @@ export function SettingsProvider({
 	);
 }
 
+/** The opener itself, else the control that replaced it once the sidebar is back, else the composer or the page heading. */
+function restoreSettingsOpenerFocus(opener: HTMLElement | null) {
+	if (opener?.isConnected && opener !== document.body) {
+		opener.focus({ preventScroll: true });
+		return;
+	}
+	requestAnimationFrame(() => {
+		if (document.activeElement !== document.body) return;
+		const id = opener?.dataset.telemetryId;
+		const replacements = Array.from(id ? document.querySelectorAll<HTMLElement>(`[data-telemetry-id="${id}"]:not([tabindex="-1"])`) : [])
+			.filter((element) => !element.closest("[inert]") && sidebarRowKey(element) === sidebarRowKey(opener));
+		const target = replacements.length > 1
+			? replacements.find((element) => element.getAttribute("aria-label") === opener?.getAttribute("aria-label"))
+			: replacements[0];
+		(target ?? queryShown<HTMLElement>(COMPOSER_SELECTOR) ?? queryShown<HTMLElement>('main h1[tabindex="-1"]'))?.focus({ preventScroll: true });
+	});
+}
+
+/** Rows of one kind share a telemetry id, so the session or project tells them apart. */
+function sidebarRowKey(element: HTMLElement | null): string | undefined {
+	const row = element?.closest<HTMLElement>("[data-session-row], [data-project-id]");
+	return row?.dataset.sessionRow ?? row?.dataset.projectId;
+}
+
 function ActiveSettingsBridge({
 	settingsModal,
 	routedProjectIsCloud: staticRoutedProjectIsCloud,
@@ -611,15 +648,18 @@ function ActiveSettingsBridge({
 	const activeRef = useRef(active);
 	activeRef.current = active;
 	const isOpen = active !== null;
+	// Before the store update below: it swaps the sidebar, which unmounts the Settings button.
+	const openerRef = useRef<HTMLElement | null>(null);
+	useLayoutEffect(() => {
+		if (isOpen) openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+	}, [isOpen]);
 	useLayoutEffect(() => {
 		store.set(active ? { active, layers: [globalLayer] } : null);
 	}, [active, globalLayer, store]);
 	useLayoutEffect(() => () => store.set(null), [store]);
-	// Hand focus back to whatever opened settings once the page closes.
 	useEffect(() => {
 		if (!isOpen) return;
-		const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-		return () => { if (opener?.isConnected) opener.focus({ preventScroll: true }); };
+		return () => restoreSettingsOpenerFocus(openerRef.current);
 	}, [isOpen]);
 	// Settings sections follow the app's navigation chords while the page is
 	// open: previous/next (⌘⇧[ ⌘⇧], ⌃Tab, ⌘⌥←/→) step through the section list and
@@ -688,6 +728,11 @@ let nextSettingsBrowserRequestId = 0;
 export function SettingsPane() {
 	const page = useSettingsPageValue();
 	const scrollerRef = useRef<HTMLDivElement>(null);
+	const pageRef = useRef<HTMLDivElement>(null);
+	const isOpen = page !== null;
+	useEffect(() => {
+		if (isOpen) pageRef.current?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+	}, [isOpen]);
 	const [browserRequest, setBrowserRequest] = useState<{ id: number; url: string } | null>(null);
 	const openSettingsBrowser = useCallback((url: string) => {
 		setBrowserRequest({ id: ++nextSettingsBrowserRequestId, url });
@@ -702,10 +747,10 @@ export function SettingsPane() {
 	const layer = page.active;
 	return (
 		<SettingsBrowserLinkContext.Provider value={openSettingsBrowser}>
-		<div className="flex min-h-0 flex-1 flex-col" data-testid="settings-page">
+		<div className="flex min-h-0 flex-1 flex-col" data-testid="settings-page" ref={pageRef}>
 			<PageTopbar
 				lead={
-					<PageTopbarTitle as="h1">
+					<PageTopbarTitle as="h1" tabIndex={-1}>
 						{layer.title}
 						{layer.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}</span>}
 					</PageTopbarTitle>

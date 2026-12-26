@@ -187,3 +187,21 @@ func TestCheckStaleNoFile(t *testing.T) {
 		t.Errorf("CheckStale with no file = %+v, want nil", live)
 	}
 }
+
+func TestCheckStaleAfterPowerLoss(t *testing.T) {
+	for name, content := range map[string]string{
+		"empty":     "",
+		"zeroed":    "\x00\x00\x00\x00",
+		"truncated": `{"pid": 123, "po`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "running.json")
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if live, err := CheckStale(path); live != nil || err != nil {
+				t.Fatalf("CheckStale = %+v, %v; want no daemon and no error, so the next one can start", live, err)
+			}
+		})
+	}
+}
