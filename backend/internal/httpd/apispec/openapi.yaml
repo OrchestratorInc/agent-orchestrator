@@ -24204,8 +24204,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: List what simulators, emulators and session packages take on this computer's
-        disk
+      summary: List what simulators, emulators, session packages and saved app builds
+        take on this computer's disk
       tags:
       - storage
   /api/v1/storage/delete:
@@ -24250,8 +24250,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Delete one simulator, emulator, or session's installed packages and
-        app builds
+      summary: Delete one simulator, emulator, saved app build, or session's installed
+        packages and app builds
       tags:
       - storage
   /api/v1/system/github-auth:
@@ -41574,6 +41574,7 @@ components:
           - simulator
           - emulator
           - session
+          - build
           type: string
       required:
       - kind
@@ -41594,7 +41595,8 @@ components:
           - "null"
           - string
         detail:
-          description: A device's OS version, or the id of a session's project.
+          description: A device's OS version, or the id of a session's or build's
+            project.
           type: string
         ended:
           description: The files of a session that ended.
@@ -41603,11 +41605,13 @@ components:
           type: string
         kind:
           description: session is the installed packages and app builds in a session's
-            folder.
+            folder. build is a debug app saved for a project's sessions, named by
+            its platform.
           enum:
           - simulator
           - emulator
           - session
+          - build
           type: string
         name:
           type: string
