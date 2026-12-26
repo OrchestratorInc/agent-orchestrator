@@ -57,7 +57,7 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 	want.OwnerID, want.OwnerName = "b", "Second bot"
 	want.Model, want.Mode, want.Effort = "capable", "", "low"
 	want.UpdatedAt = now.Add(time.Minute)
-	if updated, err := store.UpdateAutomation(ctx, want); err != nil || !updated {
+	if updated, err := store.UpdateAutomation(ctx, want.ID, func(domain.Automation) (domain.Automation, error) { return want, nil }); err != nil || !updated {
 		t.Fatalf("UpdateAutomation: updated=%v err=%v", updated, err)
 	}
 	got, ok, err = store.GetAutomation(ctx, want.ID)
@@ -66,7 +66,7 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 	}
 	stale.OwnerID, stale.OwnerName = "", ""
 	stale.DisplayName = "Renamed"
-	if ok, err := store.UpdateAutomation(ctx, stale); err != nil || !ok {
+	if ok, err := store.UpdateAutomation(ctx, stale.ID, func(domain.Automation) (domain.Automation, error) { return stale, nil }); err != nil || !ok {
 		t.Fatal("rename failed", err)
 	}
 	if renamed, ok, err := store.GetAutomation(ctx, want.ID); err != nil || !ok || renamed.OwnerID != "b" || renamed.OwnerName != "Second bot" || renamed.DisplayName != stale.DisplayName {
@@ -74,7 +74,7 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 	}
 	got.TemplateID = "custom" // Store updates must never rewrite origin.
 	got.UseCase = "ci_triage"
-	if ok, err := store.UpdateAutomation(ctx, got); err != nil || !ok {
+	if ok, err := store.UpdateAutomation(ctx, got.ID, func(domain.Automation) (domain.Automation, error) { return got, nil }); err != nil || !ok {
 		t.Fatalf("update: %v %v", ok, err)
 	}
 	updated, ok, err := store.GetAutomation(ctx, got.ID)
@@ -332,7 +332,7 @@ func TestAutomationUpdatePersistsAllMutableFields(t *testing.T) {
 	rec.NextRunAt = now.Add(7 * 24 * time.Hour)
 	rec.LastRunAt = &lastRun
 	rec.UpdatedAt = now.Add(2 * time.Hour)
-	updated, err := store.UpdateAutomation(ctx, rec)
+	updated, err := store.UpdateAutomation(ctx, rec.ID, func(domain.Automation) (domain.Automation, error) { return rec, nil })
 	if err != nil || !updated {
 		t.Fatalf("UpdateAutomation: updated=%v err=%v", updated, err)
 	}
@@ -342,6 +342,48 @@ func TestAutomationUpdatePersistsAllMutableFields(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, rec) {
 		t.Fatalf("updated automation = %#v, want %#v", got, rec)
+	}
+}
+
+func TestAutomationUpdateRepeatsAnEditOvertakenByAnotherWrite(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "scheduled")
+	ctx := context.Background()
+	now := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	rec := domain.Automation{
+		ID: "automation-1", ProjectID: "scheduled", DisplayName: "Triage",
+		TemplateID: "custom", UseCase: "unknown",
+		Prompt: "Review issues", Kind: domain.KindWorker, RRuleText: "FREQ=DAILY",
+		Timezone: "UTC", Enabled: true, NextRunAt: now, CreatedAt: now, UpdatedAt: now,
+	}
+	if _, err := store.CreateAutomation(ctx, rec); err != nil {
+		t.Fatalf("CreateAutomation: %v", err)
+	}
+	edits := 0
+	updated, err := store.UpdateAutomation(ctx, rec.ID, func(cur domain.Automation) (domain.Automation, error) {
+		edits++
+		if edits == 1 {
+			// Another edit is saved while this one is being prepared.
+			if _, err := store.UpdateAutomation(ctx, rec.ID, func(other domain.Automation) (domain.Automation, error) {
+				// The same timestamp: the conflict check must not rely on it.
+				other.Prompt = "Review pull requests"
+				return other, nil
+			}); err != nil {
+				t.Fatalf("inner UpdateAutomation: %v", err)
+			}
+		}
+		cur.DisplayName = "Weekly triage"
+		return cur, nil
+	})
+	if err != nil || !updated {
+		t.Fatalf("UpdateAutomation: updated=%v err=%v", updated, err)
+	}
+	got, _, err := store.GetAutomation(ctx, rec.ID)
+	if err != nil {
+		t.Fatalf("GetAutomation: %v", err)
+	}
+	if edits != 2 || got.DisplayName != "Weekly triage" || got.Prompt != "Review pull requests" {
+		t.Fatalf("edits=%d name=%q prompt=%q, want 2 edits keeping both changes", edits, got.DisplayName, got.Prompt)
 	}
 }
 
@@ -602,7 +644,7 @@ func TestClaimKeepsQueuedCalls(t *testing.T) {
 	}
 }
 
-func TestInsertCalledAutomationRunRefusesAPausedAutomation(t *testing.T) {
+func TestInsertCalledAutomationRunRefusesPausedAndDeletedAutomations(t *testing.T) {
 	store := newTestStore(t)
 	seedProject(t, store, "scheduled")
 	ctx := context.Background()
@@ -619,6 +661,12 @@ func TestInsertCalledAutomationRunRefusesAPausedAutomation(t *testing.T) {
 	}
 	if _, ok, err := store.GetAutomationRun(ctx, "run-1"); err != nil || ok {
 		t.Fatalf("paused automation got run ok=%v err=%v", ok, err)
+	}
+	if deleted, err := store.DeleteAutomation(ctx, run.AutomationID); err != nil || !deleted {
+		t.Fatalf("delete automation = %v, %v", deleted, err)
+	}
+	if status, err := store.InsertCalledAutomationRun(ctx, run, now.Add(-time.Hour), 20); err != nil || status != domain.AutomationCallMissing {
+		t.Fatalf("insert after deletion = %q %v, want missing", status, err)
 	}
 }
 
