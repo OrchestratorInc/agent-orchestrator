@@ -1949,8 +1949,8 @@ func run(t *testing.T, binary string, args ...string) {
 	}
 }
 
-// BaseRef is the comparison base every spawn carries; only an import's
-// StartRef may move where a fresh branch or workspace root begins.
+// BaseRef is the comparison base every spawn carries; for a fresh branch only an
+// import's StartRef moves where it begins. A workspace root starts from its supplied base.
 func TestWorkspaceIntegrationOnlyStartRefMovesTheSeed(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()
@@ -1995,8 +1995,8 @@ func TestWorkspaceIntegrationOnlyStartRefMovesTheSeed(t *testing.T) {
 		t.Cleanup(func() { _ = ws.DestroyWorkspaceProject(ctx, info) })
 		return gitOutput(t, git, info.Worktrees[0].Path, "rev-parse", "HEAD")
 	}
-	if got := project("ordinary-root", ""); got != defaultSHA {
-		t.Fatalf("ordinary workspace root starts at %s, want the default %s", got, defaultSHA)
+	if got := project("ordinary-root", ""); got != sideSHA {
+		t.Fatalf("ordinary workspace root starts at %s, want the supplied base %s", got, sideSHA)
 	}
 	if got := project("imported-root", sideSHA); got != sideSHA {
 		t.Fatalf("imported workspace root starts at %s, want %s", got, sideSHA)

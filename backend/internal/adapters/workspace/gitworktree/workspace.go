@@ -697,7 +697,15 @@ func inParallel(count int, work func(int)) {
 
 func (w *Workspace) resolveWorkspaceProjectBase(ctx, remoteCtx context.Context, repo *workspaceProjectRepo, root bool, branch string, localOnly bool) error {
 	if root {
-		refs, err := w.resolveWorkspaceRootRefs(ctx, remoteCtx, repo.repoPath, repo.baseBranch, repo.baseRef == "" && !localOnly)
+		if repo.baseRef != "" {
+			refs, err := w.seedFromBaseRef(ctx, repo.repoPath, branch, repo.baseRef)
+			if err != nil {
+				return errors.Errorf("gitworktree: resolve workspace repo %q base: %w", repo.name, err)
+			}
+			repo.seedRef, repo.baseRef = refs.seedRef, refs.baseRef
+			return nil
+		}
+		refs, err := w.resolveWorkspaceRootRefs(ctx, remoteCtx, repo.repoPath, repo.baseBranch, !localOnly)
 		if err != nil {
 			return errors.Errorf("gitworktree: resolve workspace repo %q base: %w", repo.name, err)
 		}
