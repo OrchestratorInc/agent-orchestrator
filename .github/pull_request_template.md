@@ -1,14 +1,10 @@
-<!-- Replace these prompts. Short prose is fine. Guide and examples:
-https://github.com/OrchestratorInc/agent-orchestrator/blob/main/.agents/skills/pr-description/SKILL.md
-Public context only. Describe security fixes as hardening without exploit steps. Omit session links and IDs. -->
-
-**Change** — Who sees what difference, and why is it worth merging?
-
-**Decision** — Would you merge now? Say how confident you are and why. Give the strongest objection, what could break and any question or check that would settle it.
-
-**Proof** — What did you check, what happened before and after, and what failed or remains unknown?
-
+<!--
+Write for someone new to this PR. Lead with one line on who benefits, what changes and why it matters.
+Would you merge now? Give your confidence, the strongest objection, any judgment call and what could break.
+Show the check and result, including gaps. UI changes need matched before and after images.
 Tests kept: none, or the serious regression other checks would miss.
 
-<!-- UI needs matched before and after images. Caption where to look. Attach media here, never commit it.
-Optional details can explain implementation and omissions. Keep blockers and rollout order above. -->
+Choose your own format. Add notes or visuals wherever they help.
+Public context only. Describe security fixes as hardening without exploit steps. Omit session links and IDs.
+Guide and examples: https://github.com/OrchestratorInc/agent-orchestrator/blob/main/.agents/skills/pr-description/SKILL.md
+-->
