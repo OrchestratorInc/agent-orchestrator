@@ -731,7 +731,7 @@ export function SettingsPane() {
 				// the whole center panel away.
 				<div
 					aria-busy={!entry.isBodyReady}
-					className={cn("settings-thin-scrollbar edge-fade [--edge-fade-end-size:0px] relative min-h-0 flex-1 overflow-y-auto", entry !== layer && "hidden")}
+					className={cn("settings-thin-scrollbar edge-fade [--edge-fade-end-size:0px] relative min-h-0 flex-1 overflow-y-auto scrollbar-gutter-stable", entry !== layer && "hidden")}
 					key={entry.bodyKey}
 					ref={entry === layer ? scrollerRef : undefined}
 				>
