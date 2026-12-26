@@ -482,7 +482,7 @@ function Timeline({
 				if (roomLift.covering() && !keyboardMoving.value) requestAnimationFrame(() => latestFollowTail.current());
 			}}
 		/>
-	), [cardGlide, composerGrowth, followRef, keyboardMoving, keyboardOffset, roomLift]);
+	), [cardGlide, composerGrowth, followRef, keyboardMoving, keyboardOffset, menuUp, roomLift]);
 	// On Android the conversation is held to the composer through the keyboard's
 	// stretch behind the navigation bar, where the composer has already come to
 	// rest (ChatComposer's `dockRise`). Lines typed raise it as scroll room (see
