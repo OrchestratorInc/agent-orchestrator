@@ -261,7 +261,7 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 		<>
 			<SettingsSection title={t("settings.updates.versionSection")} sectionId="updates" titleHidden={titleHidden} grouped groupClassName="settings-even-rows">
 				<UpdateActions
-					status={manualCheckFailure ? { ...status, state: "error", message: manualCheckFailure, errorInfo: undefined } : status}
+					status={manualCheckFailure ? { ...status, state: "error", message: manualCheckFailure, errorInfo: undefined, offline: undefined } : status}
 					manualCheckRequestId={manualCheckRequestId}
 					startManualCheck={startManualCheck}
 					finishManualCheck={finishManualCheck}
@@ -487,6 +487,7 @@ function UpdateActions({
 	// empties and refills. It reads "Checking…" only when the updater itself is.
 	const rowState: UpdateState = showStatusState ? displayState : status.state;
 	const statusCopy = updateStatusCopy(rowState, status, t);
+	const checkFailed = Boolean(status.offline || status.checkError || status.staleCheckNudge || status.checksFailing);
 	const bytes = status.transferred !== undefined && status.total !== undefined
 		? t("settings.updates.bytes", { downloaded: (status.transferred / 1_000_000).toFixed(1), total: (status.total / 1_000_000).toFixed(1) })
 		: null;
@@ -574,11 +575,12 @@ function UpdateActions({
 							"text-sm leading-5",
 							// A failure is a sentence to read in full; every other state is a
 							// short label that stays on one line.
-							statusCopy.tone === "error" ? "text-pretty text-error" : "truncate text-settings-label",
+							statusCopy.tone === "default" ? "truncate" : "text-pretty",
+							statusCopy.tone === "error" ? "text-error" : "text-settings-label",
 							rowState === "downloading" && "tabular-nums",
 						)}
 						// A truncated label stays readable on hover.
-						title={statusCopy.tone === "error" ? undefined : statusCopy.label}
+						title={statusCopy.tone === "default" ? statusCopy.label : undefined}
 					>
 						{statusCopy.label}
 					</p>
@@ -591,9 +593,10 @@ function UpdateActions({
 								</span>
 							))}
 						</p>
-					) : checkedAt ? (
+					) : null}
+					{checkedAt && (detailParts.length === 0 || (status.offline && !downloading)) ? (
 						<p className="mt-0.5 truncate text-control leading-4 text-settings-muted tabular-nums" data-testid="update-checked-at">
-							<span title={checkedAt}>{now - status.checkedAt! < 60_000 ? t("settings.updates.checkedJustNow", { defaultValue: "Checked just now" }) : t("settings.updates.checkedMinutesAgo", { defaultValue: "Checked {{count}} minutes ago", count: Math.floor((now - status.checkedAt!) / 60_000) })}</span>
+							<span title={checkedAt}>{checkFailed ? t("settings.updates.lastSuccessfulCheck", { time: checkedAt }) : now - status.checkedAt! < 60_000 ? t("settings.updates.checkedJustNow", { defaultValue: "Checked just now" }) : t("settings.updates.checkedMinutesAgo", { defaultValue: "Checked {{count}} minutes ago", count: Math.floor((now - status.checkedAt!) / 60_000) })}</span>
 						</p>
 					) : null}
 					{/* The visible progress is the Updating button's fill; this keeps the
@@ -603,13 +606,19 @@ function UpdateActions({
 					)}
 					{/* The primary error already explains the failed check. Keep a separate
 					    notice only when it adds information (for example beside a staged build). */}
-					{status.checkError && !(displayState === "error" && status.message === status.checkError) && (
-						<UpdateNotice tone="error" text={localizedUpdateError(status.checkError, status.checkErrorInfo, t("settings.updates.updateFailed"), t)} />
-					)}
-					{!status.checkError && !status.staleCheckNudge && status.checksFailing && (
+					{status.offline ? (
+						statusCopy.tone !== "offline" && rowState !== "checking" && (
+							<UpdateNotice tone="warning" text={t("settings.updates.offline")} />
+						)
+					) : status.staleCheckNudge ? (
+						<UpdateNotice tone="warning" text={t("settings.updates.networkStale")} />
+					) : status.checkError ? (
+						!(displayState === "error" && status.message === status.checkError) && (
+							<UpdateNotice tone="error" text={localizedUpdateError(status.checkError, status.checkErrorInfo, t("settings.updates.updateFailed"), t)} />
+						)
+					) : status.checksFailing ? (
 						<UpdateNotice tone="warning" text={t("settings.updates.checksFailing")} />
-					)}
-					{status.staleCheckNudge && <UpdateNotice tone="warning" text={t("settings.updates.networkStale")} />}
+					) : null}
 				</div>
 				<div className="flex shrink-0 items-center justify-end gap-2 self-center">
 					{/* Reflect every download, including automatic and channel-switch work. */}
@@ -695,7 +704,11 @@ function updateStatusCopy(
 	state: UpdateState,
 	status: UpdateStatus,
 	t: TFunction,
-): { label: string; detail: string | null; tone: "default" | "error" } {
+): { label: string; detail: string | null; tone: "default" | "offline" | "error" } {
+	const checkErrorShown = state === "error" && (status.errorInfo?.phase === "check" || status.errorInfo?.phase === "return");
+	if (status.offline && (state === "idle" || state === "not-available" || checkErrorShown)) {
+		return { label: t("settings.updates.offline"), detail: null, tone: "offline" };
+	}
 	switch (state) {
 		case "checking":
 			return { label: t("settings.updates.checking"), detail: null, tone: "default" };
@@ -714,7 +727,13 @@ function updateStatusCopy(
 		case "downloaded":
 			return { label: t("settings.updates.downloaded"), detail: targetDetail(status, t), tone: "default" };
 		case "not-available":
-			return { label: t("settings.updates.latest"), detail: null, tone: "default" };
+			return {
+				label: status.checkError || status.staleCheckNudge || status.checksFailing
+					? t("settings.updates.latestUnconfirmed")
+					: t("settings.updates.latest"),
+				detail: null,
+				tone: "default",
+			};
 		case "unsupported":
 			return { label: status.message ?? t("settings.updates.needInstalledApp"), detail: null, tone: "default" };
 		case "error":
