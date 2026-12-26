@@ -144,7 +144,7 @@ import { closeSidebarTab, isDockableView, panelTabId, panelTabView } from "../li
 import { DockedPanelChip, DockedPanelHost, DockedSessionChip } from "./DockedPanel";
 import { samePRUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
-import type { ArtifactOpenRequest } from "./SessionArtifactsView";
+import { useFullscreenArtifact, type ArtifactOpenRequest } from "./SessionArtifactsView";
 import { SessionTopbarActions } from "./SessionTopbarActions";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { PageTopbar, PageTopbarTrailingAction } from "./PageTopbar";
@@ -3433,8 +3433,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		}
 	}, [hostId, queryClient, sessionId, t]);
 
+	const { fullscreenArtifact, openFullscreenArtifact } = useFullscreenArtifact(session, hostId);
 	const handleOpenArtifact = useCallback(
-		(target: { feedback?: boolean; path: string }) => {
+		(target: { feedback?: boolean; fullscreen?: boolean; path: string }) => {
+			if (target.fullscreen) {
+				openFullscreenArtifact(target.path);
+				return;
+			}
 			setBrowserPopOutState({ sessionId, phase: "docked" });
 			setFilesPoppedOut(false);
 			transitionInspectorView("artifacts");
@@ -3444,7 +3449,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				[uiSessionId]: { feedback: target.feedback, path: target.path, key: nextArtifactRequestKey() },
 			}));
 		},
-		[sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
+		[openFullscreenArtifact, sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
 	);
 
 	// A deliverable the agent registers with `ao artifact add` while the user
@@ -4916,6 +4921,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				}}
 				onOpenChange={(open) => { if (!open) setPaneDraftClose(null); }}
 			/>
+			{fullscreenArtifact}
 			{pendingFileClose?.sessionId === uiSessionId ? <DirtyFileCloseDialog
 				key={pendingFileClose.kind === "close" ? `${uiSessionId}:${pendingFileClose.path}` : `${uiSessionId}:${pendingFileClose.kind}`}
 				intent={pendingFileClose.kind}
@@ -5037,7 +5043,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// own `active`, which also moves focus, so closing the Browser leaves focus
 	// where it was.
 	return (
-		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted}>
+		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted && !fullscreenArtifact}>
 			<WorkerLabelContext.Provider value={workerLabels}>
 				<AppBrowserLinkContext.Provider value={browserLink}>{view}</AppBrowserLinkContext.Provider>
 			</WorkerLabelContext.Provider>

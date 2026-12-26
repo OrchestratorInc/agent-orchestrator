@@ -15,7 +15,7 @@ const primaryModifier = () => (isMacPlatform() ? { metaKey: true } : { ctrlKey: 
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AppBrowserLinkContext } from "./AppLink";
-import { initialArtifactsView, SessionArtifactsView } from "./SessionArtifactsView";
+import { initialArtifactsView, SessionArtifactsView, useFullscreenArtifact } from "./SessionArtifactsView";
 import { TooltipProvider } from "./ui/tooltip";
 
 // The signed-in person's control-plane user ID: only a cloud session's creator shares its files.
@@ -1148,6 +1148,34 @@ describe("SessionArtifactsView", () => {
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(screen.getByTestId("artifact-view")).toBe(viewer);
 		expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
+	});
+
+	it.each(["Escape", "Close"])("opens straight in full screen beside an untouched panel, and %s returns to the opener", async (how) => {
+		const Chat = () => {
+			const { fullscreenArtifact, openFullscreenArtifact } = useFullscreenArtifact(session());
+			return <><button onClick={() => openFullscreenArtifact("notes.md")} type="button">card</button>{fullscreenArtifact}</>;
+		};
+		const panel = { isOpen: false, view: "summary" as const, artifactsView: { path: "report.html", zoom: 2 } };
+		useUiStore.setState({ inspectorSessions: { "sess-1": panel } });
+		renderView(<Chat />);
+		await userEvent.click(screen.getByRole("button", { name: "card" }));
+
+		const overlay = screen.getByRole("dialog", { name: "notes.md" });
+		expect(overlay.parentElement).toBe(document.body);
+		expect(within(overlay).queryByRole("button", { name: "Return to panel" })).not.toBeInTheDocument();
+		await userEvent.click(within(overlay).getByRole("button", { name: "start editing" }));
+		await userEvent.keyboard("{Escape}");
+		expect(overlay).toBeInTheDocument();
+		expect(within(overlay).getByRole("button", { name: "Close" })).toBeDisabled();
+		await userEvent.click(within(overlay).getByRole("button", { name: "stop editing" }));
+
+		if (how === "Escape") await userEvent.keyboard("{Escape}");
+		else await userEvent.click(within(overlay).getByRole("button", { name: "Close" }));
+
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("artifact-view")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "card" })).toHaveFocus();
+		expect(useUiStore.getState().inspectorSessions["sess-1"]).toBe(panel);
 	});
 
 	it("steps through the list with Left and Right or its buttons in full screen, wrapping at its ends, but not from a text field or with a modifier", async () => {
