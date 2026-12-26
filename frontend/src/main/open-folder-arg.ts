@@ -1,6 +1,9 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 
+// A link is never a folder, with or without "//". One letter is a Windows drive.
+const URL_SCHEME = /^[a-z][a-z0-9+.-]+:/i;
+
 // Windows/Linux: dropping a folder onto the app's taskbar icon or a desktop/
 // Start-menu shortcut launches (or, if already running, re-signals) the app
 // with the folder's path as a plain positional argv entry — unlike every
@@ -18,7 +21,7 @@ import path from "node:path";
 export function parseOpenFolderPathArg(argv: string[]): string | undefined {
 	const bootstrapAppIndex = process.defaultApp ? 1 : -1;
 	for (const [index, entry] of argv.entries()) {
-		if (index === bootstrapAppIndex || entry.startsWith("-") || entry.includes("://")) continue;
+		if (index === bootstrapAppIndex || entry.startsWith("-") || entry.includes("://") || URL_SCHEME.test(entry)) continue;
 		try {
 			if (statSync(path.resolve(entry)).isDirectory()) return path.resolve(entry);
 		} catch {
