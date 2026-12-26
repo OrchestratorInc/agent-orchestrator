@@ -893,20 +893,23 @@ func (q *Queries) FailPendingConversationApprovals(ctx context.Context, arg Fail
 
 const failPendingConversationInputs = `-- name: FailPendingConversationInputs :exec
 UPDATE conversation_activities
-SET status = 'failed', revision = revision + 1, updated_at = ?
-WHERE conversation_id = ? AND kind = 'user_input' AND status = 'pending'
+SET status = 'failed', revision = revision + 1, updated_at = ?1
+WHERE conversation_id = ?2 AND kind = 'user_input' AND status = 'pending'
+  AND (CAST(?3 AS TEXT) = '' OR instr(request_id, CAST(?3 AS TEXT)) <> 1)
 `
 
 type FailPendingConversationInputsParams struct {
 	UpdatedAt      time.Time
 	ConversationID string
+	KeptPrefix     string
 }
 
 // A structured input request is held by an in-memory provider RPC just like an
 // approval. If that controller disappears, the old card must stop accepting
-// answers because there is no longer a provider call to receive one.
+// answers because there is no longer a provider call to receive one. Requests
+// whose id starts with kept_prefix need no provider call and stay open.
 func (q *Queries) FailPendingConversationInputs(ctx context.Context, arg FailPendingConversationInputsParams) error {
-	_, err := q.db.ExecContext(ctx, failPendingConversationInputs, arg.UpdatedAt, arg.ConversationID)
+	_, err := q.db.ExecContext(ctx, failPendingConversationInputs, arg.UpdatedAt, arg.ConversationID, arg.KeptPrefix)
 	return err
 }
 

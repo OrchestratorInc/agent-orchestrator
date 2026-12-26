@@ -2073,11 +2073,13 @@ WHERE conversation_id = ? AND kind = 'approval' AND status = 'pending';
 
 -- A structured input request is held by an in-memory provider RPC just like an
 -- approval. If that controller disappears, the old card must stop accepting
--- answers because there is no longer a provider call to receive one.
+-- answers because there is no longer a provider call to receive one. Requests
+-- whose id starts with kept_prefix need no provider call and stay open.
 -- name: FailPendingConversationInputs :exec
 UPDATE conversation_activities
-SET status = 'failed', revision = revision + 1, updated_at = ?
-WHERE conversation_id = ? AND kind = 'user_input' AND status = 'pending';
+SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at)
+WHERE conversation_id = sqlc.arg(conversation_id) AND kind = 'user_input' AND status = 'pending'
+  AND (CAST(sqlc.arg(kept_prefix) AS TEXT) = '' OR instr(request_id, CAST(sqlc.arg(kept_prefix) AS TEXT)) <> 1);
 
 -- A project conversation can move to a new orchestrator while the old provider
 -- stream is still closing. Settle only requests owned by turns from that old

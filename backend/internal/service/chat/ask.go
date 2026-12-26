@@ -93,6 +93,27 @@ func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Quest
 	return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}, nil
 }
 
+// restoreAskQuestions takes over the ask_user questions left open by an earlier
+// daemon. The calls that asked them are gone, so an answer goes out as the
+// user's next message.
+func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivity) {
+	for _, activity := range activities {
+		if activity.Status != domain.ActivityStatusPending || !strings.HasPrefix(activity.RequestID, askRequestPrefix) {
+			continue
+		}
+		var detail struct {
+			Schema json.RawMessage `json:"schema"`
+		}
+		if json.Unmarshal(activity.Detail, &detail) != nil {
+			continue
+		}
+		if c.askQuestions == nil {
+			c.askQuestions = map[string]*askQuestion{}
+		}
+		c.askQuestions[activity.RequestID] = &askQuestion{questions: askuser.FormQuestions(detail.Schema)}
+	}
+}
+
 // resolveAskQuestion answers an ask_user question. A call still waiting gets
 // the answer as its result; otherwise an accepted answer is returned as a
 // ChatInputAnswerMessage for the caller to send as the user's next message.
