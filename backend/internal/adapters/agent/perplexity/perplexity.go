@@ -317,6 +317,7 @@ func (p *Plugin) NativeConversationID(
 	return id, id != "", nil
 }
 
+// PrepareInterfaceHandoffStorage prepares the bridge state for a Perplexity interface switch.
 func (p *Plugin) PrepareInterfaceHandoffStorage(
 	ctx context.Context,
 	session ports.SessionRef,
@@ -351,6 +352,9 @@ func (p *Plugin) PrepareInterfaceHandoffStorage(
 	}
 	if response := strings.TrimSpace(session.Metadata[metadataKeyLatestAssistantUpdate]); response != "" {
 		state.Transcript = append(state.Transcript, bridgestate.TranscriptRow{Role: "agent", Text: response})
+	}
+	if len(state.Transcript) == 0 {
+		return errors.Errorf("Perplexity has no settled Terminal checkpoint to replay in Chat")
 	}
 	return bridgestate.PrepareNativeSessionState(stateDir, state)
 }
