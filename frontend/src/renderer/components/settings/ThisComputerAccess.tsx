@@ -64,6 +64,7 @@ export function ThisComputerAccess() {
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
 	const accountHostsKey = accountHostsQuery(cloudBaseUrl, accountId).queryKey;
+	const accountHostsKey = accountHostsQuery(cloudBaseUrl, accountId).queryKey;
 	const [pending, setPending] = useState<DeviceAccess | null>(null);
 	const [needsConnector, setNeedsConnector] = useState<DeviceAccess | null>(null);
 	const [error, setError] = useState("");
@@ -80,7 +81,7 @@ export function ThisComputerAccess() {
 		refetchInterval: (query) => mobileStatusRefetchInterval(query.state.data),
 	});
 	const accountHosts = useQuery({
-		...accountHostsQuery(cloudBaseUrl),
+		...accountHostsQuery(cloudBaseUrl, accountId),
 		enabled: usable,
 		refetchOnMount: "always",
 		refetchInterval: 30_000,

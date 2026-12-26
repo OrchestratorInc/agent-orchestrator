@@ -28,7 +28,7 @@ export function useSlackOrchestrators(orgId: string) {
 	const local = useWorkspaceQuery();
 	const remote = useRemoteWorkspaces();
 	const thisComputer = useQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus });
-	const accountHosts = useQuery({ ...accountHostsQuery(cloudBaseUrl), enabled: Boolean(cloudBaseUrl && accountId), refetchOnMount: "always" });
+	const accountHosts = useQuery({ ...accountHostsQuery(cloudBaseUrl, accountId), enabled: Boolean(cloudBaseUrl && accountId), refetchOnMount: "always" });
 
 	const hereId = thisComputer.data?.hostId || undefined;
 	const computer = (hostId: string | undefined): SlackComputer => {
@@ -42,7 +42,7 @@ export function useSlackOrchestrators(orgId: string) {
 	};
 	const onCloud = (workspace: WorkspaceSummary) => workspace.cloudOrgId !== undefined;
 	const offered = (workspace: WorkspaceSummary) => isProjectBotWorkspace(workspace) && (onCloud(workspace)
-		? workspace.cloudOrgId === orgId && workspace.cloudOrchestratorMode === "v2" && meUserId !== undefined && workspace.cloudCreatedByUserId === meUserId
+		? workspace.cloudOrgId === orgId && workspace.cloudOrchestratorMode === "v2" && (workspace.cloudPrivateOrchestrator === true || (meUserId !== undefined && workspace.cloudCreatedByUserId === meUserId))
 		: mode === "v2");
 	const orchestrators = [...local.data ?? [], ...remote.data].filter(offered).map((workspace): SlackOrchestrator & { projectId: string; remoteHostId?: string } => {
 		const name = workspace.identity?.name ?? workspace.name;
@@ -60,6 +60,8 @@ export function useSlackOrchestrators(orgId: string) {
 		orchestrators,
 		computer,
 		loading: local.isLoading || thisComputer.isLoading || accountHosts.isLoading,
+		/** A connected machine has not said yet which orchestrators it has. */
+		discovering: remote.pendingHostIds.length > 0,
 		error: local.error ?? thisComputer.error,
 	};
 }

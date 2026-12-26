@@ -64,6 +64,14 @@ describe("SlackConnectHost", () => {
 		expect(cloud.client.connectSlack).toHaveBeenCalledTimes(1);
 	});
 
+	it("finishes the one started here when a page opens the link with another", async () => {
+		startSlackAttempt(authorization, { orgId: "org-1", userId: "user-1", baseUrl: "https://cp.test" });
+		vi.spyOn(aoBridge.cloud, "takePendingSlackReturn").mockResolvedValueOnce({ state: "t".repeat(43), code: "5" }).mockResolvedValueOnce({ state, code: "12.34" }).mockResolvedValue(null);
+		show(<SlackConnectHost />);
+		await waitFor(() => expect(showGlobalToast).toHaveBeenCalledWith("Connected to Acme", undefined, "success"));
+		expect(cloud.client.connectSlack).toHaveBeenCalledTimes(1);
+	});
+
 	it.each([
 		["nobody started here", {}, null],
 		["another account started", {}, "user-2"],
