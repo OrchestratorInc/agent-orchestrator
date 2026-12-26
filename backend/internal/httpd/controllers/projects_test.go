@@ -233,6 +233,26 @@ func TestProjectsAPI_UpdateSettings(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_JSON")
 }
 
+func TestProjectsAPI_AddReportsGitOwnershipRefusal(t *testing.T) {
+	srv := newTestServer(t)
+	repo := gitRepo(t, "ownership-fixture")
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/projects", `{"path":`+quote(repo)+`,"projectId":"ownership-fixture"}`)
+	t.Logf("registration returned %d: %s", status, body)
+	assertErrorCode(t, body, status, http.StatusBadRequest, "PROJECT_DUBIOUS_OWNERSHIP")
+	if strings.Contains(string(body), "safe.directory") || strings.Contains(string(body), "fatal:") {
+		t.Fatalf("response leaked raw Git stderr: %s", body)
+	}
+
+	body, status, _ = doRequest(t, srv, "GET", "/api/v1/projects/ownership-fixture", "")
+	if status != http.StatusNotFound {
+		t.Fatalf("rejected repository was registered: %d: %s", status, body)
+	}
+}
+
 func TestProjectsAPI_AddValidationAndConflicts(t *testing.T) {
 
 	srv := newTestServer(t)
