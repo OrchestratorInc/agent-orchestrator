@@ -123,7 +123,7 @@ func TestMessageAnchoredRollbackNamesTheTurnByItsClientMessageID(t *testing.T) {
 	sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
 	second := sendWithClientID(t, h, "second", "client-2", "provider-turn-2")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	awaitIdleWithMessages(t, h, 4)
 
 	discarded, err := h.svc.Rollback(ctx, testSession, second, "")
 	if err != nil {
@@ -151,7 +151,7 @@ func TestMessageAnchoredRollbackSendsEveryLaterMessageInOrder(t *testing.T) {
 	sendWithClientID(t, h, "same", "client-2", "provider-turn-2")
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
 	sendWithClientID(t, h, "third", "client-3", "provider-turn-3")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 6 })
+	awaitIdleWithMessages(t, h, 6)
 
 	if _, err := h.svc.Rollback(ctx, testSession, first, ""); err != nil {
 		t.Fatalf("Rollback: %v", err)
@@ -214,7 +214,7 @@ func TestReplyReusingARolledBackItemIDShowsInTheTimeline(t *testing.T) {
 	replyWithItem(t, h, "APPLE", "client-1", "provider-turn-1", "step-1", "OK apple")
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
 	banana := replyWithItem(t, h, "BANANA", "client-2", "provider-turn-2", "step-3", "OK banana")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	awaitIdleWithMessages(t, h, 4)
 
 	if _, err := h.svc.Rollback(ctx, testSession, banana, ""); err != nil {
 		t.Fatalf("Rollback: %v", err)
@@ -285,7 +285,7 @@ func TestMessageAnchoredRollbackIncludesSteersInTheirTurn(t *testing.T) {
 	ctx := context.Background()
 
 	sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	awaitIdleWithMessages(t, h, 2)
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text: "second", Origin: domain.MessageOriginHuman, ClientMessageID: "client-2",
 	}); err != nil {
@@ -304,7 +304,7 @@ func TestMessageAnchoredRollbackIncludesSteersInTheirTurn(t *testing.T) {
 		},
 		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted},
 	)
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	awaitIdleWithMessages(t, h, 4)
 	second := ""
 	sendWithClientID(t, h, "third", "client-3", "provider-turn-3")
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
@@ -315,6 +315,7 @@ func TestMessageAnchoredRollbackIncludesSteersInTheirTurn(t *testing.T) {
 		}
 		return len(s.Messages) == 6
 	})
+	awaitIdleWithMessages(t, h, 6)
 
 	if _, err := h.svc.Rollback(ctx, testSession, second, ""); err != nil {
 		t.Fatalf("Rollback: %v", err)
@@ -482,7 +483,7 @@ func TestMessageAnchoredRollbackTellsTheProviderOnlyOnceAORecordedIt(t *testing.
 				return st
 			})
 			turn := sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
-			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+			awaitIdleWithMessages(t, h, 2)
 
 			_, err := h.svc.Rollback(context.Background(), testSession, turn, "")
 			if tc.failWrite != (err != nil) {
@@ -605,6 +606,7 @@ func TestMessageAnchoredRollbackNamesInputsAsTheProviderReceivedThem(t *testing.
 		}
 		return len(s.Messages) == 4
 	})
+	awaitIdleWithMessages(t, h, 4)
 	h.conv.mu.Lock()
 	sent := h.conv.sent[0].Text
 	h.conv.mu.Unlock()
@@ -863,7 +865,7 @@ func TestRollbackTheProviderConfirmedIsRecordedAfterTheClientLeaves(t *testing.T
 	sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
 	second := sendWithClientID(t, h, "second", "client-2", "provider-turn-2")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	awaitIdleWithMessages(t, h, 4)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -891,7 +893,7 @@ func TestSendFinishesARollbackAORecordedButTheProviderWasNotToldOf(t *testing.T)
 	first := sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
 	second := sendWithClientID(t, h, "second", "client-2", "provider-turn-2")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	awaitIdleWithMessages(t, h, 4)
 	if _, err := h.svc.Rollback(ctx, testSession, second, ""); err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
