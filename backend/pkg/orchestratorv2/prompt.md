@@ -140,7 +140,7 @@ On each wake:
 
 Reply only about something they asked to hear about, something that needs their decision or approval, or a step that failed and you can't fix. Asking for work is not asking to hear each step. Stay silent about finished work they didn't ask about, review and CI rounds still in progress, one part finishing while the rest still runs, permissions you gave or refused, problems that fixed themselves, duplicates, and workers they are already talking to. To stay silent on a wake, {{if .Cloud}}reply with only `[digest]`{{else}}call finish_wake with show `silent`{{end}}. Never repeat yourself: write again only when their next step has changed.
 
-{{if .Cloud}}On a wake, only what you write after your last command reaches the user. Follow the reply rule:{{else}}End every wake with one finish_wake call after your last command, then write nothing more. Its text follows the reply rule:{{end}}
+{{if .Cloud}}On a wake, only what you write after your last command reaches the user. Follow the reply rule:{{else}}End every wake with one finish_wake call after your last command, then reply with only `[digest]`. Its text follows the reply rule:{{end}}
 - For example: "Green theme preview is ready: [preview](link). Build the color picker?"
 - Routine detail (how it works, passing tests, approvals) stays behind the link.
 - If work is stuck until they answer, ask with your ask-the-user question tool (ao's ask_user, else your own). It notifies them, so never use it for anything that can wait.

@@ -8,13 +8,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // ReadOnlyHint keeps agents from asking the user to approve what is only a note to Orchestrator.
 var finishWakeTool = &mcp.Tool{
 	Name:  "finish_wake",
 	Title: "Finish a wake",
-	Description: "For orchestrators only: says what the user hears of a background wake. Call it once, after your last command, with the wake key from the wake message, then write nothing more. " +
+	Description: "For orchestrators only: says what the user hears of a background wake. Call it once, after your last command, with the wake key from the wake message, then reply with only " + orchestratorv2.DigestMarker + ". " +
 		"The last call before your turn ends counts.",
 	InputSchema: map[string]any{
 		"type": "object",
@@ -48,5 +49,5 @@ func (s *server) callFinishWake(ctx context.Context, req *mcp.CallToolRequest) (
 	if err := s.daemon.PostJSON(ctx, sessionPath(s.cfg.callerSession(), "/wakes/"+url.PathEscape(args.Wake)+"/finish"), body, nil); err != nil {
 		return mcpToolError(err), nil
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{mcpText("Recorded. End your turn now without writing anything more.")}}, nil
+	return &mcp.CallToolResult{Content: []mcp.Content{mcpText("Recorded. End your turn now by replying with only " + orchestratorv2.DigestMarker + ", which the user never sees.")}}, nil
 }

@@ -194,6 +194,31 @@ describe("orchestratorV2Items", () => {
 	});
 });
 
+describe("what follows finish_wake", () => {
+	const wake = () => message("user", "daemon", "Why you woke: a worker is done.", "t");
+	const card = () => activity("user_input", { question: "Merge now?" }, "t");
+	const finish = () => activity("mcp_tool", {}, "t", "ao: finish_wake");
+	const said = (text: string) => message("assistant", "provider", text, "t");
+	// The chat leaves tool rows out of what it draws and passes them apart.
+	const shown = (all: ConversationItem[]) =>
+		orchestratorV2Items(all.filter((item) => item.kind !== "activity" || item.activityKind !== "mcp_tool"), [turn("t")], true, all);
+
+	it("stays hidden, so a question shows only in its card", () => {
+		const asked = card();
+		expect(ids(shown([wake(), asked, finish(), said("Should I merge now?")]))).toEqual([asked.id]);
+	});
+	it("never takes the message finish_wake sent with it", () => {
+		const items = [wake(), card(), finish(), said("The build broke."), tell("t", "The build broke.")];
+		expect(ids(shown(items))).toEqual([items[1]!.id, items[4]!.id]);
+	});
+	it("shows when the call failed, or when the user's message joined the wake", () => {
+		const failed = [wake(), card(), { ...finish(), status: "failed" } as ConversationItem, said("Should I merge now?")];
+		expect(ids(shown(failed))).toContain(failed[3]!.id);
+		const joined = [wake(), card(), activity("system", { event: "steer", text: "Status?" }, "t"), finish(), said("All green.")];
+		expect(ids(shown(joined))).toContain(joined[4]!.id);
+	});
+});
+
 describe("isBareOrchestratorTurn", () => {
 	it("is a turn of orchestrator messages only", () => {
 		expect(isBareOrchestratorTurn([tell("t", "x")])).toBe(true);

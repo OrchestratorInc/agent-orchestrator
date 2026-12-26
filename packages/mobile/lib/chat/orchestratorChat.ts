@@ -147,7 +147,15 @@ function isYours(item: ConversationItem): boolean {
 	if (isUserWritten(item)) return true;
 	if (item.kind !== "activity") return false;
 	if (item.activityKind === "approval" || item.activityKind === "user_input") return true;
-	return item.activityKind === "system" && item.detail?.event === "steer" && !item.detail.senderSessionId;
+	return isUserSteer(item);
+}
+
+function isUserSteer(item: ConversationItem): boolean {
+	return item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "steer" && !item.detail.senderSessionId;
+}
+
+function isFinishedWake(item: ConversationItem): boolean {
+	return item.kind === "activity" && item.activityKind === "mcp_tool" && item.status === "completed" && /\bfinish_wake\b/.test(item.summary);
 }
 
 /**
@@ -167,6 +175,16 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	const results = new Set<string>();
 	const lastStep = new Map<string, number>();
 	const lastReply = new Map<string, number>();
+	// finish_wake already says all the user hears of a wake, so what follows it, which Claude Code asks for when a turn
+	// ends without text, is left out. In a wake the user's message joined it can be their answer.
+	const finished = new Map<string, number>();
+	for (const item of steps) {
+		if (item.turnId && isFinishedWake(item)) finished.set(item.turnId, item.sequence);
+	}
+	for (const item of items) {
+		if (item.turnId && isUserSteer(item)) finished.delete(item.turnId);
+	}
+	const afterFinish = (item: ConversationItem) => item.kind === "message" && item.role === "assistant" && item.sequence > (finished.get(item.turnId ?? "") ?? Infinity);
 	for (const item of items) {
 		if (!item.turnId) continue;
 		if (!seen.has(item.turnId)) {
@@ -182,7 +200,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 			if (isSubagentResults(item)) results.add(item.turnId);
 		}
 		if (isYours(item)) yourTurns.add(item.turnId);
-		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item)) replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(item.text)]);
+		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item) && !afterFinish(item)) replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(item.text)]);
 		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item) && item.text.trim()) lastReply.set(item.turnId, Math.max(item.sequence, lastReply.get(item.turnId) ?? -1));
 	}
 	for (const item of results.size ? steps : []) {
@@ -209,7 +227,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		if (isDigestReply(item)) return false;
 		const turnId = item.turnId;
 		if (turnId && daemonTurns.has(turnId) && !yourTurns.has(turnId) && !accountFailure(turnById.get(turnId))) return isOrchestratorMessage(item);
-		if (turnId && daemonTurns.has(turnId) && repeatsReply(item)) return false;
+		if (turnId && daemonTurns.has(turnId) && (afterFinish(item) || repeatsReply(item))) return false;
 		return true;
 	});
 	// A wake that failed on the account before any work has nothing but its hidden

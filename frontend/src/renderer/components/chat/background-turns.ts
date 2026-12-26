@@ -181,6 +181,19 @@ export function userAwaits(items: readonly ConversationItem[], openedByDaemon: b
 		((isSpoken(item) && !(item as ConversationMessage).streaming && !isDigestReply(item)) || isOrchestratorMessage(item)));
 }
 
+const isFinishedWake = (item: ConversationItem) =>
+	item.kind === "activity" && item.activityKind === "mcp_tool" && item.status === "completed" && /\bfinish_wake\b/.test(item.summary);
+
+/**
+ * Leaves out what the orchestrator wrote after finish_wake, which already says all the user hears of the wake: Claude
+ * Code asks for more text when a turn ends without any. In a wake the user's message joined it can be their answer.
+ */
+function untilFinished(items: readonly ConversationItem[]): readonly ConversationItem[] {
+	const finished = items.findLast(isFinishedWake);
+	if (!finished || items.some(isHumanSteer)) return items;
+	return items.filter((item) => item.sequence < finished.sequence || !isSpoken(item));
+}
+
 /** A wake the user's message joined speaks to the user only from there; what it said before stays hidden, unless nothing followed. */
 function fromUserSteer(said: readonly ConversationItem[], items: readonly ConversationItem[], outcome: Outcome | undefined): readonly ConversationItem[] {
 	const steer = said.find(isHumanSteer);
@@ -198,14 +211,15 @@ function fromUserSteer(said: readonly ConversationItem[], items: readonly Conver
  * passes through its outcome. An approval, a question or a turn that failed on
  * the user's account still shows whole, less what its tell repeats of its reply.
  * One the user's message joined shows what it says from that message on.
- * A reply marked for the digest never shows, whoever opened its turn.
+ * A reply marked for the digest never shows, whoever opened its turn, nor one
+ * written after finish_wake.
  */
 export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>): readonly ConversationItem[] {
 	const said = items.some(isDigestReply) ? items.filter((item) => !isDigestReply(item)) : items;
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return said;
 	if (!said.some(isYours) && !(outcome && accountFailure(outcome))) return items.filter(isOrchestratorMessage);
-	const answer = fromUserSteer(said, items, outcome);
+	const answer = fromUserSteer(untilFinished(said), items, outcome);
 	const replies = answer.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
 	const shown = answer.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
 	return shown.length === items.length && shown.every((item, index) => item === items[index]) ? items : shown;

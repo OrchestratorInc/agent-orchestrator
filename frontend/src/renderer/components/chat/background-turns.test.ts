@@ -90,3 +90,32 @@ describe("a wake the user's message joined", () => {
 		expect(shown([lead("wake"), agent, say("answer", 4, "Noted.")], "completed")).toEqual([]);
 	});
 });
+
+describe("what follows finish_wake", () => {
+	const say = (id: string, sequence: number, text: string): ConversationMessage => ({
+		kind: "message", id, turnId: "wake", sequence, revision: 0, role: "assistant", origin: "provider", streaming: false, createdAt: "2026-12-20T00:00:01Z", text,
+	});
+	const act = (id: string, sequence: number, extra: Partial<ConversationActivity>): ConversationActivity => ({
+		kind: "activity", id, turnId: "wake", sequence, revision: 0, activityKind: "system", status: "completed", summary: "", createdAt: "2026-12-20T00:00:01Z", ...extra,
+	});
+	const card = act("card", 2, { activityKind: "user_input", summary: "Merge now?" });
+	const finish = act("finish", 3, { activityKind: "mcp_tool", summary: "ao: finish_wake" });
+	const told = act("told", 5, { summary: "The build broke.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "The build broke." } } });
+	const shown = (items: Parameters<typeof shownWakeItems>[0]) =>
+		shownWakeItems(items, { state: "completed" }, new Set(["wake"])).map((item) => item.id);
+
+	it("stays hidden, so a question shows only in its card", () => {
+		expect(shown([lead("wake"), card, finish, say("again", 4, "Should I merge now?")])).toEqual(["wake-lead", "card", "finish"]);
+	});
+
+	it("never takes the message finish_wake sent with it", () => {
+		expect(shown([lead("wake"), card, finish, say("again", 4, "The build broke."), told])).toEqual(["wake-lead", "card", "finish", "told"]);
+	});
+
+	it("shows when the call failed, or when the user's message joined the wake", () => {
+		const text = say("again", 4, "Should I merge now?");
+		expect(shown([lead("wake"), card, { ...finish, status: "failed" }, text])).toContain("again");
+		const steer = act("steer", 2.5, { summary: "Status?", detail: { event: "steer", origin: "human", text: "Status?" } });
+		expect(shown([lead("wake"), card, steer, finish, text])).toContain("again");
+	});
+});

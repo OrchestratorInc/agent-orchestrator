@@ -589,7 +589,7 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 		"Reply only about something they asked to hear about, something that needs their decision or approval, or a step that failed and you can't fix.",
 		"Stay silent about finished work they didn't ask about, review and CI rounds still in progress, one part finishing while the rest still runs, permissions you gave or refused, problems that fixed themselves, duplicates, and workers they are already talking to.",
 		"To stay silent on a wake, call finish_wake with show `silent`",
-		"End every wake with one finish_wake call after your last command, then write nothing more.",
+		"End every wake with one finish_wake call after your last command, then reply with only `[digest]`.",
 		"One line under 200 characters",
 		"not the whole report unless they asked for it",
 		"ask with your ask-the-user question tool",
