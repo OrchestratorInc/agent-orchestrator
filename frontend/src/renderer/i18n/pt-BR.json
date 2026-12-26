@@ -2803,6 +2803,8 @@
 	"worker.archivedCount": "Workers arquivados ({{count}})",
 	"shell.sessions": "Sessões",
 	"shell.orchestrators": "Orquestradores",
+	"shell.globalOrchestrator": "Todos os projetos",
+	"shell.globalOrchestratorHint": "Um único orquestrador para todos os projetos",
 	"shell.orchestratorsOptions": "Opções de orquestradores",
 	"shell.sortBy": "Ordenar por",
 	"shell.sortRecent": "Recentes",

@@ -45,6 +45,36 @@ func scopePrompt(t *testing.T, mgr *Manager, kind domain.SessionKind, id domain.
 	return strings.Join(prompts, "\n\n")
 }
 
+func TestGlobalOrchestratorDelegatedWorkerUsesProjectOrchestratorReports(t *testing.T) {
+	mgr, store, _ := newChatManager(t, &recordingLauncher{})
+	seedV2Orchestrator(store, domain.ActivityIdle)
+	mode := domain.OrchestratorModeV2
+	mgr.SetOrchestratorMode(modeSetting(&mode))
+	store.sessions["global-orchestrator"] = domain.SessionRecord{
+		ID: "global-orchestrator", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex,
+		Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle},
+	}
+	store.sessions["global-worker"] = domain.SessionRecord{
+		ID: "global-worker", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+		Mode: domain.SessionModeChat, ParentSessionID: "global-orchestrator",
+		Activity: domain.Activity{State: domain.ActivityIdle},
+	}
+	prompt, err := mgr.buildSystemPrompt(context.Background(), domain.KindWorker, "mer", "global-worker", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ao report --done --note", "ao report --blocked --note", "ao report --waiting --note", "your orchestrator"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("global-delegated worker prompt missing %q", want)
+		}
+	}
+	for _, stale := range []string{"--checkpoint", "the session that started you"} {
+		if strings.Contains(prompt, stale) {
+			t.Errorf("global-delegated worker prompt still says %q", stale)
+		}
+	}
+}
+
 func TestV2OrchestratorPromptLeavesOutHandsOnSections(t *testing.T) {
 	prompt := scopePrompt(t, v2ScopeManager(t, domain.OrchestratorModeV2), domain.KindOrchestrator, "mer-orchestrator")
 	for _, want := range []string{

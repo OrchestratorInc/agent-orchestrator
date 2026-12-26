@@ -3822,7 +3822,62 @@ func (s *Service) fixedOrchestratorPermissions(ctx context.Context, cfg StartCon
 	if cfg.Kind != domain.KindOrchestrator || conversationOwner(cfg).Kind != domain.ConversationOwnerSession {
 		return "", false, nil
 	}
-	return s.fixedPermissionsFor(ctx, domain.KindOrchestrator, cfg.Harness)
+	mode, fixed, err := s.fixedPermissionsFor(ctx, domain.KindOrchestrator, cfg.Harness)
+	if err != nil || !fixed {
+		return mode, fixed, err
+	}
+	if cfg.ProjectID == "" && mode == ports.PermissionModeBypassPermissions {
+		if err := s.checkGlobalOrchestratorCallerCeiling(ctx, cfg.SessionID, mode); err != nil {
+			return "", false, err
+		}
+	}
+	return mode, fixed, nil
+}
+
+// checkGlobalOrchestratorCallerCeiling refuses a session-owned global
+// orchestrator when the session that started it runs under a lower approval
+// mode than the fixed bypass V2 would give the orchestrator.
+func (s *Service) checkGlobalOrchestratorCallerCeiling(ctx context.Context, sessionID domain.SessionID, fixedMode ports.PermissionMode) error {
+	if s.sessions == nil || s.store == nil {
+		return nil
+	}
+	record, ok, err := s.sessions.GetSession(ctx, sessionID)
+	if err != nil {
+		return errors.Errorf("read global orchestrator session %s: %w", sessionID, err)
+	}
+	if !ok || record.ParentSessionID == "" {
+		return nil
+	}
+	// Check the immediate session that started the orchestrator: a subagent
+	// whose own mode was lowered must not inherit its ancestor's bypass.
+	parent, found, err := s.sessions.GetSession(ctx, record.ParentSessionID)
+	if err != nil {
+		return errors.Errorf("read global orchestrator caller %s: %w", record.ParentSessionID, err)
+	}
+	if !found {
+		return errors.Errorf("%w: the global orchestrator's starting session %s cannot be read", ports.ErrChatPermissionModeUnsupported, record.ParentSessionID)
+	}
+	mode := parent.Metadata.Permissions
+	conversation, err := s.store.ConversationForSession(ctx, parent.ID)
+	if err == nil {
+		if conversation.Settings.ApprovalMode != "" {
+			mode = conversation.Settings.ApprovalMode
+		}
+	} else if !errors.Is(err, domain.ErrNoConversation) {
+		return errors.Errorf("read global orchestrator caller settings %s: %w", parent.ID, err)
+	}
+	if mode == "" {
+		mode = ports.PermissionModeAuto
+	}
+	ceiling := domain.PortablePermissionMode(parent.Harness, mode)
+	rank := func(mode domain.PermissionMode) int {
+		return slices.Index(ports.PermissionModesStrictestFirst, mode)
+	}
+	if rank(ceiling) < rank(fixedMode) {
+		return errors.Errorf("%w: the global orchestrator requires bypass permissions, which %s's %q approval mode does not allow",
+			ports.ErrChatPermissionModeUnsupported, parent.ID, ceiling)
+	}
+	return nil
 }
 
 // subagentModeOutsideV2 is the mode a subagent starts in: no looser than the

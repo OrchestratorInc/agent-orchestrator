@@ -15,6 +15,8 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -114,6 +116,14 @@ type commander interface {
 	StageAttachments(ctx context.Context, id domain.SessionID, attachments []ports.SpawnAttachment) ([]string, error)
 	PrepareTaskWorkspace(context.Context, domain.ProjectRecord) (domain.TaskPreparationToken, error)
 	CancelTaskPreparation(context.Context, domain.TaskPreparationToken) error
+}
+
+// orchestratorLaunchPreflighter checks, before a clean global replacement
+// retires the working coordinator, that its replacement can actually launch:
+// the Chat preflight the spawn would repeat afterwards. Optional so focused
+// session-service fakes need not implement it.
+type orchestratorLaunchPreflighter interface {
+	PreflightOrchestratorStart(ctx context.Context, harness domain.AgentHarness, requestedMode domain.SessionMode, permissions domain.PermissionMode) error
 }
 
 // interfaceTransitionCommander is an optional command capability. Keeping it
@@ -691,6 +701,29 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 // failure reports the agent the daemon picked as defaulted.
 type harnessDefaultedKey struct{}
 
+// ensureAgentLaunchReadiness runs the installation and account checks a launch
+// cannot skip. A replacement calls it before retiring a working session so a
+// missing agent never costs the live one.
+func (s *Service) ensureAgentLaunchReadiness(ctx context.Context, harness domain.AgentHarness, accountID string) error {
+	if s.agentReadiness == nil || harness == "" {
+		return nil
+	}
+	readiness, err := s.agentReadiness.EnsureAgentReadiness(ctx, string(harness), domain.AgentReadinessPurposeLaunch)
+	if err != nil {
+		return err
+	}
+	if readiness.Installation.State == domain.AgentInstallationNotInstalled {
+		return apierr.Invalid("AGENT_BINARY_NOT_FOUND", "The selected agent harness is not installed", map[string]any{"agentId": harness})
+	}
+	if harness == domain.HarnessCodex &&
+		readiness.Authentication.State == domain.AgentAuthenticationUnauthorized &&
+		readiness.Authentication.Freshness == domain.AgentReadinessFresh &&
+		(s.runsOnComputerLogin == nil || s.runsOnComputerLogin(ctx, harness, accountID)) {
+		return apierr.Conflict("CODEX_ACCOUNT_AUTH_UNVERIFIED", "Add or sign in to a Codex account in Settings before starting a Codex session", nil)
+	}
+	return nil
+}
+
 func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
 	var project domain.ProjectRecord
 	var err error
@@ -1197,6 +1230,11 @@ func (s *Service) SpawnOrchestrator(
 	requestedMode domain.SessionMode,
 	approval domain.PermissionMode,
 ) (domain.Session, error) {
+	if projectID == "" {
+		// No project: the one global orchestrator, which coordinates work
+		// across every project instead of a single project's workers.
+		return s.spawnGlobalOrchestrator(ctx, clean, requestedMode, approval)
+	}
 	project, err := s.requireProject(ctx, projectID)
 	if err != nil {
 		return domain.Session{}, err
@@ -1229,6 +1267,131 @@ func (s *Service) SpawnOrchestrator(
 		}
 	}
 	return s.spawnOrchestratorLocked(ctx, projectID, project, clean, requestedMode, approval, "")
+}
+
+// spawnGlobalOrchestrator is SpawnOrchestrator with no project: the single
+// projectless orchestrator. It has no project roles or greeting to inherit,
+// so it runs the daemon's preferred agent and the same ensure/replace
+// contract as a project orchestrator, keyed on the empty project.
+// agentApprovalCaller reports an agent session or agent token, not the user.
+// The global orchestrator's approval mode is a user decision, like changing
+// a project's permission mode in V2.
+func agentApprovalCaller(ctx context.Context) bool {
+	if caller.From(ctx) != "" {
+		return true
+	}
+	switch access.CallerFrom(ctx).Kind {
+	case access.CallerSession, access.CallerToken:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) spawnGlobalOrchestrator(
+	ctx context.Context,
+	clean bool,
+	requestedMode domain.SessionMode,
+	approval domain.PermissionMode,
+) (domain.Session, error) {
+	unlock := s.lockOrchestratorProject("")
+	defer unlock()
+	existing, err := s.activeOrchestrators(ctx, "")
+	if err != nil {
+		return domain.Session{}, err
+	}
+	mode := requestedMode
+	if len(existing) > 0 && !clean {
+		return newestSession(existing), nil
+	}
+	if approval != "" && agentApprovalCaller(ctx) {
+		// The global coordinator spans every project, so an agent session or
+		// token does not pick its approval mode: that is a separate user
+		// decision, like changing a project's permission mode in V2. Agents
+		// may still ensure it exists on the daemon's/user's default.
+		return domain.Session{}, apierr.Invalid("SPAWN_PERMISSION_EXCEEDS_POLICY",
+			"approvalMode for the global orchestrator is chosen by the user, not by an agent session or token", nil)
+	}
+	// Resolve the agent and verify it can launch before retiring anything: a
+	// clean replacement that cannot start must fail with the working global
+	// still running.
+	var harness domain.AgentHarness
+	if s.preferredAgent != nil {
+		harness = s.preferredAgent(ctx)
+	}
+	if harness == "" {
+		return domain.Session{}, apierr.Invalid("GLOBAL_ORCHESTRATOR_AGENT_UNAVAILABLE", "No agent is available to run the global orchestrator", nil)
+	}
+	if len(existing) > 0 {
+		incumbent := newestSession(existing)
+		if mode == "" {
+			mode = incumbent.Mode
+		}
+		if approval == "" {
+			approval = s.orchestratorApprovalChoice(ctx, incumbent)
+		}
+		if err := ctx.Err(); err != nil {
+			return domain.Session{}, toSpawnAPIError(err)
+		}
+		if err := s.ensureAgentLaunchReadiness(ctx, harness, ""); err != nil {
+			return domain.Session{}, err
+		}
+		if preflighter, ok := s.manager.(orchestratorLaunchPreflighter); ok {
+			if err := preflighter.PreflightOrchestratorStart(ctx, harness, mode, approval); err != nil {
+				return domain.Session{}, toSpawnAPIError(err)
+			}
+		}
+		retireCtx := context.WithoutCancel(ctx)
+		for _, orch := range existing {
+			before, live := s.liveSessionBeforeEnd(retireCtx, orch.ID)
+			_ = s.sendRetireNotice(retireCtx, orch.ID)
+			retireErr := s.manager.RetireForReplacement(ports.WithStopReport(retireCtx), orch.ID)
+			s.recordKillOutcome(retireCtx, before, live, retireErr)
+			if retireErr != nil {
+				return domain.Session{}, toAPIError(retireErr)
+			}
+		}
+	}
+	spawnCtx := ctx
+	if len(existing) > 0 {
+		// The old global is already retired; a client disconnect must not abort
+		// the replacement and leave the daemon without a coordinator. The
+		// spawn's own request budget still bounds it.
+		spawnCtx = context.WithoutCancel(ctx)
+	}
+	sess, _, _, err := s.spawn(spawnCtx, ports.SpawnConfig{
+		Kind:          domain.KindOrchestrator,
+		Harness:       harness,
+		Async:         true,
+		RequestedMode: mode,
+		AgentConfig: ports.AgentConfig{
+			Permissions: approval,
+		},
+	})
+	if err != nil {
+		return domain.Session{}, err
+	}
+	return sess, nil
+}
+
+// orchestratorApprovalChoice is the approval mode a clean global replacement
+// carries when the request omits one: the user's saved choice for the
+// incumbent's conversation (the mode V2 replaced, when it fixed one), else the
+// session's stored approval mode.
+func (s *Service) orchestratorApprovalChoice(ctx context.Context, incumbent domain.Session) domain.PermissionMode {
+	if conversations, ok := s.store.(interface {
+		ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
+	}); ok {
+		if conversation, err := conversations.ConversationForSession(ctx, incumbent.ID); err == nil {
+			if conversation.ReplacedApprovalMode != nil && *conversation.ReplacedApprovalMode != "" {
+				return *conversation.ReplacedApprovalMode
+			}
+			if conversation.Settings.ApprovalMode != "" {
+				return conversation.Settings.ApprovalMode
+			}
+		}
+	}
+	return incumbent.Metadata.Permissions
 }
 
 // spawnOrchestratorLocked is SpawnOrchestrator for a caller that already
@@ -1321,7 +1484,22 @@ func (s *Service) setupBudget(ctx context.Context, project domain.ProjectRecord)
 
 func (s *Service) activeOrchestrators(ctx context.Context, projectID domain.ProjectID) ([]domain.Session, error) {
 	active := true
-	return s.List(ctx, ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
+	sessions, err := s.List(ctx, ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	if projectID != "" {
+		return sessions, nil
+	}
+	// An empty project filter lists every session; the global orchestrator
+	// is the projectless one among them.
+	projectless := sessions[:0]
+	for _, sess := range sessions {
+		if sess.ProjectID == "" {
+			projectless = append(projectless, sess)
+		}
+	}
+	return projectless, nil
 }
 
 const orchestratorRetireNotice = "AO is replacing this project orchestrator. Stop coordinating new work now; a fresh orchestrator will take over in a new workspace."

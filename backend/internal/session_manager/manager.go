@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1489,12 +1490,21 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// A request may leave out its parent or name another session. The session
 	// that sent it is the parent when it acts for a V2 orchestrator.
 	if from := domain.SessionID(caller.From(ctx)); from != "" && from != cfg.ParentSessionID {
-		v2, err := m.actsForV2Orchestrator(ctx, from)
-		if err != nil {
-			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
-		}
-		if v2 {
+		if cfg.ProjectID == "" && cfg.Kind == domain.KindOrchestrator {
+			// The global coordinator has no project policy to take a ceiling
+			// from. An agent session that starts it becomes its parent so the
+			// caller's own approval mode caps the coordinator's (clampToParent
+			// below): a worker cannot start the daemon-wide coordinator with
+			// more permission than the worker itself runs with.
 			cfg.ParentSessionID = from
+		} else {
+			v2, err := m.actsForV2Orchestrator(ctx, from)
+			if err != nil {
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+			}
+			if v2 {
+				cfg.ParentSessionID = from
+			}
 		}
 	}
 	if cfg.ClientRequestID != "" {
@@ -1530,7 +1540,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if standalone {
 		projectKind = domain.ProjectKindScratch
 	}
-	if standalone && cfg.Kind != domain.KindWorker {
+	if standalone && cfg.Kind != domain.KindWorker && cfg.Kind != domain.KindOrchestrator {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: standalone sessions must be workers")
 	}
 	if projectKind == domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) != "" {
@@ -1626,6 +1636,14 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	if cfg.AgentConfig.Permissions == "" && !inheritsOrchestrator {
 		cfg.AgentConfig.Permissions = appPermissions
+	}
+	// A session-owned global V2 orchestrator runs in Chat with permissions
+	// bypassed. Refuse it before any durable state when the starting session's
+	// approval ceiling is below bypass, so the fixed mode cannot exceed it.
+	if cfg.ProjectID == "" && cfg.Kind == domain.KindOrchestrator {
+		if err := m.checkGlobalOrchestratorCallerCeiling(ctx, cfg.ParentSessionID, resolvedHarness, project.Config); err != nil {
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+		}
 	}
 	// A per-project role override picks the harness when the spawn names none,
 	// so a project can default workers to one agent and orchestrators to another.
@@ -10518,4 +10536,32 @@ func (m *Manager) logRelaunchFailure(operation string, id domain.SessionID, err 
 	if errors.As(err, &relaunchErr) {
 		m.logger.Warn(operation+": relaunch failed", "sessionID", id, "step", relaunchErr.Step, "error", err)
 	}
+}
+
+// checkGlobalOrchestratorCallerCeiling refuses a session-owned global V2
+// orchestrator whose starting session's approval ceiling is below the fixed
+// bypass mode Chat applies. It runs before retirement (PreflightOrchestratorStart)
+// and again when the spawn commits.
+func (m *Manager) checkGlobalOrchestratorCallerCeiling(ctx context.Context, parentID domain.SessionID, harness domain.AgentHarness, project domain.ProjectConfig) error {
+	if parentID == "" || !m.chatOnlyOrchestrator(ctx, domain.KindOrchestrator) ||
+		!slices.Contains(m.chatPermissionModes(ctx, harness), ports.PermissionModeBypassPermissions) {
+		return nil
+	}
+	parent, found, err := m.store.GetSession(ctx, parentID)
+	if err != nil {
+		return errors.Errorf("load parent session %s: %w", parentID, err)
+	}
+	if !found {
+		return nil
+	}
+	settings, err := m.parentSettings(ctx, parent)
+	if err != nil {
+		return err
+	}
+	ceiling := m.childPermissionCeiling(settings.ApprovalMode, harness, project)
+	if permissionRank(ceiling) < permissionRank(ports.PermissionModeBypassPermissions) {
+		return errors.Errorf("%w: the global V2 orchestrator runs with permissions bypassed, which the starting session's %q approval mode does not allow",
+			ErrSpawnPermissionExceedsPolicy, ceiling)
+	}
+	return nil
 }

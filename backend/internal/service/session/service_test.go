@@ -19,6 +19,8 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -3174,6 +3176,213 @@ func TestTeardownProjectStopsOnKillError(t *testing.T) {
 	}
 	if len(fc.cleanupProjects) != 0 {
 		t.Fatalf("cleanup projects = %#v, want none after kill failure", fc.cleanupProjects)
+	}
+}
+
+func TestSpawnGlobalOrchestratorCreatesProjectlessOrchestrator(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	// A project's own orchestrator must not satisfy the global ensure.
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator}
+
+	fc := &fakeCommander{}
+	svc := &Service{
+		manager: fc,
+		store:   st,
+		preferredAgent: func(context.Context) domain.AgentHarness {
+			return domain.HarnessClaudeCode
+		},
+	}
+
+	sess, err := svc.SpawnOrchestrator(context.Background(), "", false, "", "")
+	if err != nil {
+		t.Fatalf("SpawnOrchestrator(global): %v", err)
+	}
+	if sess.ProjectID != "" || sess.Kind != domain.KindOrchestrator {
+		t.Fatalf("global orchestrator = project %q kind %q, want projectless orchestrator", sess.ProjectID, sess.Kind)
+	}
+	if !fc.spawned || fc.spawnedCfg.ProjectID != "" || fc.spawnedCfg.Kind != domain.KindOrchestrator || fc.spawnedCfg.Harness != domain.HarnessClaudeCode {
+		t.Fatalf("spawned cfg = %+v, want projectless orchestrator on the preferred agent", fc.spawnedCfg)
+	}
+	if len(fc.retired) != 0 {
+		t.Fatalf("project orchestrators retired = %v, want none", fc.retired)
+	}
+}
+
+func TestSpawnGlobalOrchestratorCleanWithoutAgentKeepsExisting(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["global-1"] = domain.SessionRecord{ID: "global-1", Kind: domain.KindOrchestrator}
+
+	fc := &fakeCommander{}
+	svc := &Service{
+		manager: fc,
+		store:   st,
+		preferredAgent: func(context.Context) domain.AgentHarness {
+			return ""
+		},
+	}
+
+	if _, err := svc.SpawnOrchestrator(context.Background(), "", true, "", ""); err == nil {
+		t.Fatal("clean global spawn without an agent succeeded, want error")
+	}
+	if len(fc.retired) != 0 {
+		t.Fatalf("retired = %v, want the working global kept when no agent can replace it", fc.retired)
+	}
+}
+
+func TestSpawnGlobalOrchestratorAgentCallerCannotChooseApprovalMode(t *testing.T) {
+	st := newFakeStore()
+	fc := &fakeCommander{}
+	svc := &Service{manager: fc, store: st, preferredAgent: func(context.Context) domain.AgentHarness {
+		return domain.HarnessClaudeCode
+	}}
+	ctx := caller.With(context.Background(), "worker-1")
+
+	if _, err := svc.SpawnOrchestrator(ctx, "", true, "", domain.PermissionModeBypassPermissions); err == nil {
+		t.Fatal("agent caller chose the global orchestrator approval mode, want refusal")
+	}
+	if fc.spawned || len(fc.retired) != 0 {
+		t.Fatalf("spawned=%v retired=%v, want nothing before the refusal", fc.spawned, fc.retired)
+	}
+}
+
+func TestSpawnGlobalOrchestratorAgentTokenCannotChooseApprovalMode(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["global-1"] = domain.SessionRecord{ID: "global-1", Kind: domain.KindOrchestrator}
+	fc := &fakeCommander{}
+	svc := &Service{manager: fc, store: st, preferredAgent: func(context.Context) domain.AgentHarness {
+		return domain.HarnessClaudeCode
+	}}
+	ctx := access.WithCaller(context.Background(), access.Caller{
+		Kind: access.CallerToken, ID: "ops-token", Grant: &access.Grant{Level: access.LevelOperate},
+	})
+	if _, err := svc.SpawnOrchestrator(ctx, "", true, "", domain.PermissionModeBypassPermissions); err == nil {
+		t.Fatal("agent token chose the global orchestrator approval mode, want refusal")
+	}
+	if fc.spawned || len(fc.retired) != 0 {
+		t.Fatalf("spawned=%v retired=%v, want nothing before the refusal", fc.spawned, fc.retired)
+	}
+}
+
+func TestSpawnGlobalOrchestratorChecksReadinessBeforeRetiring(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["global-1"] = domain.SessionRecord{ID: "global-1", Kind: domain.KindOrchestrator}
+	fc := &fakeCommander{}
+	readiness := &fakeAgentReadiness{snapshot: domain.AgentReadinessSnapshot{
+		Installation: domain.AgentInstallationObservation{State: domain.AgentInstallationNotInstalled},
+	}}
+	svc := &Service{
+		manager: fc, store: st, agentReadiness: readiness,
+		preferredAgent: func(context.Context) domain.AgentHarness { return domain.HarnessClaudeCode },
+	}
+
+	_, err := svc.SpawnOrchestrator(context.Background(), "", true, "", "")
+	if err == nil {
+		t.Fatal("clean global spawn with an uninstalled agent succeeded, want error")
+	}
+	if len(fc.retired) != 0 || fc.spawned {
+		t.Fatalf("retired=%v spawned=%v, want the working global kept", fc.retired, fc.spawned)
+	}
+	if readiness.calls != 1 || readiness.purpose != domain.AgentReadinessPurposeLaunch {
+		t.Fatalf("readiness calls=%d purpose=%q, want one launch check", readiness.calls, readiness.purpose)
+	}
+}
+
+type preflightCommander struct {
+	*fakeCommander
+	preflightErr   error
+	preflightCalls int
+	retiredAtCall  int
+}
+
+func (f *preflightCommander) PreflightOrchestratorStart(context.Context, domain.AgentHarness, domain.SessionMode, domain.PermissionMode) error {
+	f.preflightCalls++
+	f.retiredAtCall = len(f.retired)
+	return f.preflightErr
+}
+
+func TestSpawnGlobalOrchestratorCleanCarriesIncumbentApprovalMode(t *testing.T) {
+	st := newFakeStore()
+	existing := domain.SessionRecord{ID: "global-1", Kind: domain.KindOrchestrator}
+	existing.Metadata.Permissions = domain.PermissionModeAuto
+	st.sessions["global-1"] = existing
+	fc := &fakeCommander{}
+	svc := &Service{manager: fc, store: st, preferredAgent: func(context.Context) domain.AgentHarness {
+		return domain.HarnessClaudeCode
+	}}
+	ctx := access.WithCaller(context.Background(), access.Caller{
+		Kind: access.CallerToken, ID: "ops-token", Grant: &access.Grant{Level: access.LevelOperate},
+	})
+	if _, err := svc.SpawnOrchestrator(ctx, "", true, "", ""); err != nil {
+		t.Fatalf("SpawnOrchestrator(global clean): %v", err)
+	}
+	if got := fc.spawnedCfg.AgentConfig.Permissions; got != domain.PermissionModeAuto {
+		t.Fatalf("replacement approval = %q, want the incumbent's %q carried", got, domain.PermissionModeAuto)
+	}
+}
+
+func TestSpawnGlobalOrchestratorChecksPreflightBeforeRetiring(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["global-1"] = domain.SessionRecord{ID: "global-1", Kind: domain.KindOrchestrator}
+	pc := &preflightCommander{fakeCommander: &fakeCommander{}, preflightErr: errors.New("chat preflight failed")}
+	svc := &Service{
+		manager: pc, store: st,
+		preferredAgent: func(context.Context) domain.AgentHarness { return domain.HarnessClaudeCode },
+	}
+
+	if _, err := svc.SpawnOrchestrator(context.Background(), "", true, "", ""); err == nil {
+		t.Fatal("clean global spawn ignored its preflight failure")
+	}
+	if pc.preflightCalls != 1 || pc.retiredAtCall != 0 || len(pc.retired) != 0 || pc.spawned {
+		t.Fatalf("preflight calls=%d retiredAtCall=%d retired=%v spawned=%v, want preflight before any retirement",
+			pc.preflightCalls, pc.retiredAtCall, pc.retired, pc.spawned)
+	}
+}
+
+func TestSpawnGlobalOrchestratorReplacementSurvivesRequestCancellation(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["global-1"] = domain.SessionRecord{ID: "global-1", Kind: domain.KindOrchestrator}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fc := &fakeCommander{}
+	fc.retireFunc = func(_ context.Context, id domain.SessionID) error {
+		cancel()
+		fc.retired = append(fc.retired, id)
+		return nil
+	}
+	svc := &Service{
+		manager: fc, store: st,
+		preferredAgent: func(context.Context) domain.AgentHarness { return domain.HarnessClaudeCode },
+	}
+
+	if _, err := svc.SpawnOrchestrator(ctx, "", true, "", ""); err != nil {
+		t.Fatalf("replacement after retirement failed on request cancellation: %v", err)
+	}
+	if !fc.spawned {
+		t.Fatal("replacement did not spawn after the old global was retired")
+	}
+	if fc.spawnCtx.Err() != nil {
+		t.Fatalf("spawn context err=%v, want a detached replacement context", fc.spawnCtx.Err())
+	}
+}
+
+func TestSpawnGlobalOrchestratorEnsuresExistingProjectlessOrchestrator(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["global-1"] = domain.SessionRecord{ID: "global-1", Kind: domain.KindOrchestrator}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator}
+
+	fc := &fakeCommander{}
+	svc := &Service{manager: fc, store: st}
+
+	sess, err := svc.SpawnOrchestrator(context.Background(), "", false, "", "")
+	if err != nil {
+		t.Fatalf("SpawnOrchestrator(global): %v", err)
+	}
+	if sess.ID != "global-1" {
+		t.Fatalf("global orchestrator = %q, want the existing projectless one", sess.ID)
+	}
+	if fc.spawned {
+		t.Fatal("ensure must not spawn a second global orchestrator")
 	}
 }
 

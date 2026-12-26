@@ -67,6 +67,9 @@ vi.mock("../lib/api-client", () => ({
 		PATCH: patchMock,
 		POST: postMock,
 	},
+	// A save invalidates the workspace list; without this the refetch throws and
+	// TanStack retries it a second later, right at findByRole's default timeout.
+	hasTrustedApiBaseUrl: () => false,
 	apiErrorCode: (error: unknown) =>
 		typeof error === "object" && error !== null && "code" in error
 			? String((error as { code: unknown }).code)
