@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -113,5 +115,81 @@ func TestUserTurnStartedAtIsOnlyForTurnsTheUserLed(t *testing.T) {
 	}
 	if joined, err := s.TurnAbsorbedBy(ctx, "asked"); err != nil || joined != "" {
 		t.Fatalf("absorbed by %q, err=%v", joined, err)
+	}
+}
+
+// A wake stopped for the user's message ends in the turn its work ran again in; what that turn said after the user joined it is the user's.
+func TestWakeTurnUserFollowsTheRedeliveredWakeAndReadsWhatTheUserHeard(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	prompt := domain.ConversationMessage{ID: "wake-prompt", Text: "Why you woke: B is done.", Origin: domain.MessageOriginAutomation}
+	_, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", prompt, "wake", histClock)
+	must(err)
+	must(s.BindTurnToProvider(ctx, "wake", "provider-wake", histClock))
+	must(s.SettleTurn(ctx, conversation, "provider-wake", domain.TurnStateInterrupted, "", histClock))
+	if state, _, err := s.WakeTurnReply(ctx, "wake"); err != nil || state != domain.TurnStateInterrupted {
+		t.Fatalf("stopped wake = %q %v, want interrupted", state, err)
+	}
+
+	prompt.ID = "again-prompt"
+	_, err = s.AppendRetryUserMessage(ctx, conversation, session, "gen-1", prompt, "again", "wake", histClock)
+	must(err)
+	if state, _, err := s.WakeTurnReply(ctx, "wake"); err != nil || state != "" {
+		t.Fatalf("wake sent again = %q %v, want still open", state, err)
+	}
+	must(s.BindTurnToProvider(ctx, "again", "provider-again", histClock))
+	must(s.AppendAssistantDelta(ctx, conversation, "before", "provider-again", "Noted privately.", "before", histClock))
+	if endedIn, joined, said, err := s.WakeTurnUser(ctx, "wake"); err != nil || endedIn != "again" || joined || len(said) != 0 {
+		t.Fatalf("before the user = %q %v %v %v", endedIn, joined, said, err)
+	}
+	must(s.UpsertActivity(ctx, conversation, "provider-again", domain.ConversationActivity{
+		ID: "ask", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "Status?", ProviderItemID: "ask",
+		Detail: []byte(`{"event":"steer","origin":"human","text":"Status?"}`),
+	}, histClock))
+	must(s.AppendAssistantDelta(ctx, conversation, "after", "provider-again", "All green.", "after", histClock))
+	if endedIn, joined, said, err := s.WakeTurnUser(ctx, "wake"); err != nil || endedIn != "again" || !joined || !slices.Equal(said, []string{"All green."}) {
+		t.Fatalf("after the user = %q %v %v %v", endedIn, joined, said, err)
+	}
+	must(s.UpsertActivity(ctx, conversation, "provider-again", domain.ConversationActivity{
+		ID: "ask-2", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "And CI?", ProviderItemID: "ask-2",
+		Detail: []byte(`{"event":"steer","origin":"human","text":"And CI?"}`),
+	}, histClock))
+	must(s.AppendAssistantDelta(ctx, conversation, "digest", "provider-again", "[digest] CI is green.", "digest", histClock))
+	must(s.SettleTurn(ctx, conversation, "provider-again", domain.TurnStateCompleted, "", histClock))
+	if _, joined, said, err := s.WakeTurnUser(ctx, "wake"); err != nil || !joined || !slices.Equal(said, []string{"[digest] CI is green."}) {
+		t.Fatalf("after the user's second message = %v %v %v, want only what answers it", joined, said, err)
+	}
+}
+
+func TestAWakeSentAgainManyTimesIsStillOpenWhileItsLastTurnRuns(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	for i := range 40 {
+		id := fmt.Sprintf("wake-%d", i)
+		prompt := domain.ConversationMessage{ID: "prompt-" + id, Text: "Why you woke: B is done.", Origin: domain.MessageOriginAutomation}
+		var err error
+		if i == 0 {
+			_, err = s.AppendUserMessage(ctx, conversation, session, "gen-1", prompt, id, histClock)
+		} else {
+			_, err = s.AppendRetryUserMessage(ctx, conversation, session, "gen-1", prompt, id, fmt.Sprintf("wake-%d", i-1), histClock)
+		}
+		if err == nil {
+			err = s.BindTurnToProvider(ctx, id, "provider-"+id, histClock)
+		}
+		if err == nil && i < 39 {
+			err = s.SettleTurn(ctx, conversation, "provider-"+id, domain.TurnStateInterrupted, "", histClock)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if state, _, err := s.WakeTurnReply(ctx, "wake-0"); err != nil || state != "" {
+		t.Fatalf("wake = %q %v, want still open", state, err)
 	}
 }

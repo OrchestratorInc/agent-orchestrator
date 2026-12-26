@@ -28,7 +28,7 @@ import { AlertTriangle, Loader2 } from "@/components/app-icons";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
-import { daemonTurnIds } from "./background-turns";
+import { daemonTurnIds, isHumanSteer } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
@@ -63,6 +63,7 @@ import { subscribeSessionSearchReveal, takeSessionSearchReveal, type SessionSear
 import { sessionUiKey } from "../../lib/hosts";
 import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { readChatLastModel, rememberChatLastModel } from "../../lib/chat-last-model";
+import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { clientForSessionHost } from "../../lib/host-clients";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
@@ -99,12 +100,24 @@ import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
 import { useComposerReferences } from "./useComposerReferences";
 import { useComposerBots } from "./useComposerBots";
+import type { SubagentTabsHost } from "./SubagentPanel";
 import { withoutRemoteControlNotices } from "../../lib/remote-control-notice";
 
 export interface ConversationWorkState {
 	controllerBusy: boolean;
 	hasRunningTurn: boolean;
 	queuedTurnCount: number;
+}
+
+function wireExcerpts(excerpts: readonly ChatDraftExcerptReference[] | undefined) {
+	return excerpts?.map((excerpt) => ({
+		id: excerpt.id, order: excerpt.order, snapshot: excerpt.snapshot,
+		conversationId: excerpt.conversationId,
+		messageId: excerpt.messageId,
+		revision: excerpt.revision,
+		text: excerpt.text,
+		comment: excerpt.comment,
+	}));
 }
 
 /**
@@ -122,6 +135,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	connectorsContainer,
 	subagentContainer,
 	onRevealSubagents,
+	subagentTabs,
 	session,
 	hostId,
 	assetBaseUrl,
@@ -213,6 +227,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	subagentContainer?: HTMLDivElement | null;
 	/** Brings the Subagents tab up the way the host switches any inspector tab, resizing it on the way. */
 	onRevealSubagents?: () => void;
+	/** Set where each subagent opens in a tab of its own (an orchestrator's page). */
+	subagentTabs?: SubagentTabsHost;
 	session: WorkspaceSession;
 	/** Owning daemon for a remote session; omitted for the local daemon. */
 	hostId?: string;
@@ -342,12 +358,15 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		acknowledgeAcceptedTurn,
 		acknowledgeLocalEcho,
 		localEchos = [],
+		pendingAcceptedRequestId,
 		pendingAcceptedTurnId,
 	} = commands;
 	const conversationWorkKnown = Boolean(snapshot);
 	const [sideWork, setSideWork] = useState(false);
 	const acceptedLocalTurnObserved = Boolean(
-		pendingAcceptedTurnId && snapshot?.turns.some((turn) => turn.id === pendingAcceptedTurnId),
+		pendingAcceptedTurnId && (snapshot?.turns.some((turn) => turn.id === pendingAcceptedTurnId) ||
+			// A message that joined the running turn has no turn of its own.
+			(pendingAcceptedRequestId && snapshot?.items.some((item) => isHumanSteer(item) && item.detail?.clientMessageId === pendingAcceptedRequestId))),
 	);
 	const acceptedLocalWorkPending = Boolean(pendingAcceptedTurnId && !acceptedLocalTurnObserved);
 	const controllerBusy =
@@ -574,7 +593,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// Why the picked agent has no modes, once its Chat check has failed.
 	const pendingUnavailable = displayedSwitch ? permissionModes?.unavailable.get(displayedSwitch.harness) : undefined;
 	const accountSwitch = useSessionAccountSwitch(session, hostId ?? session.hostId);
-	const account = accountSwitch.choice;
+	const account = accountSwitch.loading ? undefined : accountSwitch.choice;
 	const agentSwitch = useMemo(
 		() => currentHarness && !session.cloud && !newWorkDisabled
 			? { projectId: session.workspaceId, hostId, pending: displayedSwitch, pendingPermissionModes, chatPermissionMode, onPendingChange: choosePendingSwitch, disabled: switchBlocked, ultracode, autoCompact, account }
@@ -596,12 +615,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			),
 		);
 		const queuedTurnIds = new Set(snapshot.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id));
+		const steeredIds = new Set(snapshot.items.flatMap((item) => isHumanSteer(item) ? item.detail?.clientMessageId ?? [] : []));
 		for (const echo of localEchos) {
 			if (echo.opening && !isSeededConversationSnapshot(snapshot) && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
 			else if (
 				echo.turnId && durableHumanTurnIds.has(echo.turnId) &&
 				!(echo.backgroundWake && queuedTurnIds.has(echo.turnId))
 			) acknowledgeLocalEcho?.(echo.turnId);
+			else if (echo.turnId && steeredIds.has(echo.clientMessageId)) acknowledgeLocalEcho?.(echo.turnId);
 		}
 	}, [acknowledgeLocalEcho, localEchos, snapshot]);
 	useEffect(() => {
@@ -680,7 +701,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		if (session.kind !== "worker" || !snapshot?.harness || !skillsSettled) return;
 		rememberChatSkills(snapshot.harness, hostId, skills, session.workspaceId);
 	}, [hostId, session.kind, session.workspaceId, skills, skillsSettled, snapshot?.harness]);
-	const { paths, truncated, isLoading: filePathsLoading } = useWorkspaceFilePaths(session.id, Boolean(snapshot) && !session.needsResume, hostId);
+	const { paths, truncated, isLoading: filePathsLoading } = useWorkspaceFilePaths(session.id, Boolean(snapshot) && !session.needsResume && session.provisionState !== "provisioning", hostId);
 	const composerReferences = useComposerReferences(session, hostId, Boolean(snapshot) && !session.needsResume && !session.cloud);
 	const composerBots = useComposerBots(session.workspaceId, Boolean(snapshot) && !hostId && !session.cloud && !session.needsResume && isOrchestratorSession(session) && orchestratorMode === "v2");
 	// Files picked into a draft are leased to it, so a removed chip or a
@@ -807,8 +828,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const subagentPanel = useMemo(
 		() => subagentContainer === undefined || !onRevealSubagents
 			? undefined
-			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: reportSubagents, models },
-		[models, onRevealSubagents, reportSubagents, subagentContainer],
+			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: reportSubagents, tabs: subagentTabs, models },
+		[models, onRevealSubagents, reportSubagents, subagentContainer, subagentTabs],
 	);
 	const attachToSide = useAttachSelectionToSide(uiSessionId, snapshot?.conversationId, sideChats, openSideInspector);
 
@@ -852,7 +873,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		return items === renderSnapshot.items && !switchingTurnId ? renderSnapshot : { ...renderSnapshot, items, switchingTurnId };
 	}, [commands.switchingTurnId, itemFilter, renderSnapshot]);
 	// A filtered view can drop the messages that open AO's turns, so they are read before it.
-	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot.items) : undefined), [itemFilter, renderSnapshot]);
+	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot) : undefined), [itemFilter, renderSnapshot]);
 	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? renderSnapshot?.items : undefined);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
 	const sendWhenReady = async (input: Parameters<typeof commands.send>[0]) => {
@@ -1025,13 +1046,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			setRunningBaseline(undefined);
 			return;
 		}
-		const fallbackModelId = runningTurn.model || liveModel || snapshot?.settings?.model;
+		const fallbackModelId = runningTurn.model || liveModel || (!settingsLoading ? snapshot?.settings?.model : undefined);
 		const fallbackEffort = runningTurn.reasoningEffort !== undefined
 			? runningTurn.reasoningEffort
 			: !settingsLoading ? (currentEffortOption?.currentValue ?? snapshot?.settings?.reasoningEffort) : undefined;
 		setRunningBaseline((current) => {
 			if (current?.turnId === runningTurn.id) {
-				const nextModel = runningTurn.model || current.modelId;
+				const nextModel = runningTurn.model || current.modelId || fallbackModelId;
 				const nextEffort = runningTurn.reasoningEffort !== undefined
 					? runningTurn.reasoningEffort
 					: (current.effort !== undefined ? current.effort : fallbackEffort);
@@ -1069,16 +1090,17 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		runningTurn &&
 		!pendingSwitch &&
 		currentHarness &&
+		!settingsLoading &&
 		(
 			(activeModelId && pendingCurrentModelId && activeModelId !== pendingCurrentModelId) ||
-			(!settingsLoading && hasPendingEffortDiff(activeEffort, pendingCurrentEffort))
+			hasPendingEffortDiff(activeEffort, pendingCurrentEffort)
 		),
 	);
 	const activeTurnInfo = useMemo(
-		() => runningTurn && currentHarness
+		() => runningTurn && currentHarness && !settingsLoading
 			? { harness: currentHarness, modelId: activeModelId, modelLabel: activeModelLabel, effort: activeEffort }
 			: undefined,
-		[activeEffort, activeModelId, activeModelLabel, currentHarness, runningTurn],
+		[activeEffort, activeModelId, activeModelLabel, currentHarness, runningTurn, settingsLoading],
 	);
 	const agentSwitchWithActive = useMemo(
 		() => agentSwitch ? { ...agentSwitch, activeTurn: activeTurnInfo } : undefined,
@@ -1479,14 +1501,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						...(botMentions.length ? { botMentions } : {}),
 						clientMessageId,
 						fileReferences,
-						excerpts: excerpts?.map((excerpt) => ({
-							id: excerpt.id, order: excerpt.order, snapshot: excerpt.snapshot,
-							conversationId: excerpt.conversationId,
-							messageId: excerpt.messageId,
-							revision: excerpt.revision,
-							text: excerpt.text,
-							comment: excerpt.comment,
-						})),
+						excerpts: wireExcerpts(excerpts),
 					};
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
@@ -1580,7 +1595,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// covers the window before the controller reports, and it is the last word
 				// afterwards, since the capability is a property of the driver.
 				// A message for another agent is not guidance for the running turn, so it queues.
-				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold && !pendingSwitch ? commands.steer : undefined}
+				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold && !pendingSwitch
+					? (text, attachments, clientMessageId, recoverOnly, _mentions, excerpts) => excerpts?.length
+						? commands.steer(text, attachments, clientMessageId, recoverOnly, wireExcerpts(excerpts))
+						: commands.steer(text, attachments, clientMessageId, recoverOnly)
+					: undefined}
 				sendPending={commands.sendPending}
 				steerPending={commands.steerPending}
 				steerRefusal={commands.steerRefusal}

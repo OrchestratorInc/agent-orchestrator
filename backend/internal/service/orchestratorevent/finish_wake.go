@@ -224,6 +224,8 @@ func (o *Outcomes) decide(ctx context.Context, w *openWake, answered bool, reply
 		if c.Show == domain.WakeShowDigest {
 			return DigestMarker + " " + c.Text, reason, false, nil
 		}
+		// The user who joined the wake may have read the same words in the chat.
+		w.unseen = !slices.Contains(w.said, c.Text)
 		return c.Text, reason, false, nil
 	}
 	owed, err := o.owed(ctx, *w)
@@ -240,11 +242,15 @@ func (o *Outcomes) decide(ctx context.Context, w *openWake, answered bool, reply
 			return "", "", false, err
 		}
 		if !on {
+			w.unseen = true
 			return line, "digest off for work the user asked for", false, nil
 		}
 	}
 	if reply != "" || (o.d.Remind == nil && !owed) {
 		return reply, "final reply", false, nil
+	}
+	if w.answeredUser && !owed {
+		return "", "the user's message joined it", false, nil
 	}
 	if w.TurnID != "" {
 		joined, err := o.d.Store.TurnAbsorbedBy(ctx, w.TurnID)

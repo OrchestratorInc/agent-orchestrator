@@ -1,6 +1,7 @@
 package orchestratorevent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -31,6 +32,9 @@ type outcomeRig struct {
 	notifyErr error
 	// replies is what the orchestrator ended each turn by saying, by turn id.
 	replies map[string]string
+	users   map[string][]string
+	// resent is the turn a stopped wake's input was sent again in, by turn id.
+	resent map[string]string
 	// turnOver ends every turn the orchestrator was given; until then each wake's turn is running.
 	turnOver *bool
 	// turnState is how those turns ended; empty means completed.
@@ -44,6 +48,8 @@ type replyStore struct {
 	replies   map[string]string
 	turnOver  *bool
 	turnState *domain.TurnState
+	users     map[string][]string
+	resent    map[string]string
 }
 
 func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.TurnState, string, error) {
@@ -56,14 +62,19 @@ func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.Turn
 	return domain.TurnStateCompleted, s.replies[turnID], nil
 }
 
+func (s replyStore) WakeTurnUser(_ context.Context, turnID string) (string, bool, []string, error) {
+	said, joined := s.users[turnID]
+	return cmp.Or(s.resent[turnID], turnID), joined, said, nil
+}
+
 func newOutcomeRig(t *testing.T) *outcomeRig {
 	t.Helper()
-	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
+	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, users: map[string][]string{}, resent: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
 		ArtifactDir: func(id domain.SessionID) string { return filepath.Join(r.artifacts, string(id)) },
-		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
+		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState, users: r.users, resent: r.resent}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
 		Record: func(_ context.Context, _ domain.SessionID, msg domain.OrchestratorMessage) error {
 			if err := r.recordErr; err != nil {
 				r.recordErr = nil
@@ -1337,6 +1348,39 @@ func TestWakeSaysWhetherTheUserAskedForAnythingBehindIt(t *testing.T) {
 	}
 }
 
+// The chat already shows what a wake said once the user's message joined it, so only what it hides is told.
+func TestWakeTheUserJoinedTellsOnlyWhatTheChatHides(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reply string
+		said  []string
+		told  string
+	}{
+		"answered":                 {"All green.", []string{"All green."}, ""},
+		"answered, wake digested":  {"[digest] Merged #12.", []string{"All green.", "[digest] Merged #12."}, ""},
+		"answer marked for digest": {"[digest] All green.", []string{"[digest] All green."}, "All green."},
+		"question marked digest":   {"[digest] Merge #12?", []string{"All green.", "[digest] Merge #12?"}, "Merge #12?"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOutcomeRig(t)
+			worker := r.session(domain.KindWorker)
+			r.report(worker, domain.ReportBlocked, "Which region should I deploy to?")
+			r.afterGather()
+			if len(r.delivery.sent) != 1 {
+				t.Fatalf("submissions = %+v", r.delivery.sent)
+			}
+			r.users["turn-1"] = tc.said
+			r.endWakeTurn(tc.reply)
+			told := ""
+			for _, note := range r.notes {
+				told += note.Text
+			}
+			if told != tc.told || len(r.o.open) != 0 {
+				t.Fatalf("told %q, open %+v; want %q and the wake ended", told, r.o.open, tc.told)
+			}
+		})
+	}
+}
+
 func TestFinishWakeChoices(t *testing.T) {
 	r := newOutcomeRig(t)
 	r.report(r.session(domain.KindWorker), domain.ReportStuck, "migration fails")
@@ -1420,5 +1464,105 @@ func TestWakeThatJoinedARunningTurnIsNotReminded(t *testing.T) {
 	_ = r.h.Tick(r.ctx)
 	if len(r.delivery.sent) != 1 || r.noteTexts() != "" {
 		t.Fatalf("sent = %+v, told = %q, want no reminder or notice", r.delivery.sent, r.noteTexts())
+	}
+}
+
+// The turn end and the reply's own callback come in either order.
+func TestAWakeSentAgainKeepsItsReplyWhicheverCallbackComesFirst(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.setDigest(false)
+	r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region should I deploy to?")
+	r.afterGather()
+	const reply = "[digest] All green."
+	r.users["turn-1"], r.resent["turn-1"] = []string{reply}, "turn-again"
+	orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r.o.TurnReplied(r.ctx, orchestrator, "turn-again", reply, true)
+	r.endWakeTurn(reply)
+
+	if len(r.notes) != 1 || r.notes[0].Text != "All green." || len(r.o.open) != 0 {
+		t.Fatalf("notes = %+v, open %+v; want the answer told once and the wake ended", r.notes, r.o.open)
+	}
+}
+
+func TestAFailedTellKeepsThatTheUserJoinedTheWake(t *testing.T) {
+	r := newOutcomeRig(t)
+	r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region should I deploy to?")
+	r.afterGather()
+	const reply = "[digest] All green."
+	r.users["turn-1"], r.resent["turn-1"], r.replies["turn-again"] = []string{reply}, "turn-again", reply
+	r.recordErr = errors.New("chat write failed")
+	r.endWakeTurn(reply)
+	r.tick(r.h)
+
+	if len(r.notes) != 1 || r.notes[0].Text != "All green." || len(r.pendingDigestTexts()) != 0 {
+		t.Fatalf("notes = %+v digest = %v, want the answer told on retry", r.notes, r.pendingDigestTexts())
+	}
+}
+
+// What finish_wake holds is not in the chat, so a wake the user joined still tells it unless the chat shows the same words.
+func TestAChoiceInAWakeTheUserJoined(t *testing.T) {
+	for name, tc := range map[string]struct {
+		show  domain.WakeShow
+		text  string
+		reply string
+		said  []string
+		told  string
+	}{
+		"now, other answer":      {domain.WakeShowNow, "Use Decimal.", "", []string{"CI is green."}, "Use Decimal."},
+		"now, same answer":       {domain.WakeShowNow, "Use Decimal.", "", []string{"Use Decimal."}, ""},
+		"now, no answer":         {domain.WakeShowNow, "Use Decimal.", "", []string{}, "Use Decimal."},
+		"silent after answering": {domain.WakeShowSilent, "", "CI is green.", []string{"CI is green."}, ""},
+		"no choice, digest off":  {"", "", "[digest] Use Decimal.", []string{"CI is green.", "[digest] Use Decimal."}, "Use Decimal."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOutcomeRig(t)
+			r.setDigest(false)
+			key := r.askedWake()
+			if tc.show != "" {
+				if code := r.finish(key, tc.show, tc.text); code != "" {
+					t.Fatalf("finish = %q", code)
+				}
+			}
+			r.users["turn-1"], r.resent["turn-1"], r.replies["turn-again"] = tc.said, "turn-again", tc.reply
+			r.endWakeTurn(tc.reply)
+			if got := r.noteTexts(); got != tc.told || len(r.o.open) != 0 {
+				t.Fatalf("told = %q, open %+v; want %q and the wake ended", got, r.o.open, tc.told)
+			}
+		})
+	}
+}
+
+func TestAnUndecidedWakeTheUserJoinedIsRemindedOnlyWhenSomethingIsOwed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		asked bool
+		said  []string
+		sent  int
+	}{
+		"answered":            {false, []string{"CI is green."}, 1},
+		"not answered":        {false, []string{}, 2},
+		"answered, work owed": {true, []string{"CI is green."}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOutcomeRig(t)
+			r.o.d.Remind = r.delivery.Submit
+			if tc.asked {
+				r.askedWake()
+			} else {
+				r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region?")
+				r.afterGather()
+			}
+			r.users["turn-1"] = tc.said
+			r.endWakeTurn("")
+			if err := r.h.Tick(r.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if len(r.delivery.sent) != tc.sent {
+				t.Fatalf("sent = %d, want %d", len(r.delivery.sent), tc.sent)
+			}
+		})
 	}
 }

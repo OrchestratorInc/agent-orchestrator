@@ -126,14 +126,15 @@ func digestParams(item domain.OrchestratorDigestItem) gen.CreateOrchestratorDige
 	}
 }
 
-// TurnAbsorbedBy is the running turn a steered turn joined, or "" when it ran on its own.
+// TurnAbsorbedBy is the running turn a steered turn, or the later one its input was sent again in, joined; "" when it
+// ran on its own.
 func (s *Store) TurnAbsorbedBy(ctx context.Context, turnID string) (string, error) {
-	turn, err := s.qr.SelectConversationTurnByID(ctx, turnID)
+	turn, err := s.redeliveredTurn(ctx, turnID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	if err != nil {
-		return "", errors.Errorf("read turn %s: %w", turnID, err)
+		return "", err
 	}
 	return turn.PromotedToTurnID.String, nil
 }
@@ -170,15 +171,16 @@ func (s *Store) UserTurnStartedAt(ctx context.Context, id domain.SessionID, at t
 // WakeTurnReply reports the state a turn ended in, or "" while it has not, and what a completed turn ended
 // by saying: its assistant text after its last tool call, or "" when it ended on a tool call, said nothing,
 // or was absorbed into another turn. A failed or stopped turn has no reply: its last text is narration it
-// never got to finish.
+// never got to finish. A turn stopped for the user's message and sent again ends with that later turn.
 func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (domain.TurnState, string, error) {
-	turn, err := s.qr.SelectConversationTurnByID(ctx, turnID)
+	turn, err := s.redeliveredTurn(ctx, turnID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", nil
 	}
 	if err != nil {
-		return "", "", errors.Errorf("read turn %s: %w", turnID, err)
+		return "", "", err
 	}
+	turnID = turn.ID
 	if !turn.State.Terminal() {
 		return "", "", nil
 	}
@@ -202,4 +204,72 @@ func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (domain.TurnSt
 		}
 	}
 	return turn.State, strings.Join(parts, "\n\n"), nil
+}
+
+// WakeTurnUser reports the turn a wake ended in, whether the user's own message joined it, and what the
+// orchestrator wrote after the latest one, over every turn its input was sent again in.
+func (s *Store) WakeTurnUser(ctx context.Context, turnID string) (endedIn string, joined bool, said []string, err error) {
+	turns, err := s.redeliveredTurns(ctx, turnID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return turnID, false, nil, nil
+	}
+	if err != nil {
+		return "", false, nil, err
+	}
+	for _, turn := range turns {
+		endedIn = turn.ID
+		after, err := s.qr.SelectTurnLastUserSteerSequence(ctx, nullableString(turn.ID))
+		if err != nil {
+			return "", false, nil, errors.Errorf("read user steer of turn %s: %w", turn.ID, err)
+		}
+		if after > 0 {
+			joined, said = true, nil
+		}
+		if !joined {
+			continue
+		}
+		texts, err := s.qr.SelectTurnAssistantTextsAfter(ctx, gen.SelectTurnAssistantTextsAfterParams{
+			TurnID: nullableString(turn.ID), AfterSequence: after,
+		})
+		if err != nil {
+			return "", false, nil, errors.Errorf("read replies of turn %s: %w", turn.ID, err)
+		}
+		said = append(said, texts...)
+	}
+	return endedIn, joined, said, nil
+}
+
+func (s *Store) redeliveredTurn(ctx context.Context, turnID string) (gen.ConversationTurn, error) {
+	turns, err := s.redeliveredTurns(ctx, turnID)
+	if err != nil {
+		return gen.ConversationTurn{}, err
+	}
+	return turns[len(turns)-1], nil
+}
+
+// redeliveredTurns follows a turn that was stopped or failed through the ones its input was sent again in.
+func (s *Store) redeliveredTurns(ctx context.Context, turnID string) ([]gen.ConversationTurn, error) {
+	var turns []gen.ConversationTurn
+	seen := map[string]bool{}
+	for next := turnID; !seen[next]; {
+		seen[next] = true
+		turn, err := s.qr.SelectConversationTurnByID(ctx, next)
+		if err != nil {
+			return nil, errors.Errorf("read turn %s: %w", next, err)
+		}
+		turns = append(turns, turn)
+		if turn.State != domain.TurnStateInterrupted && turn.State != domain.TurnStateFailed {
+			break
+		}
+		next, err = s.qr.SelectConversationRetryTurnIDBySource(ctx, gen.SelectConversationRetryTurnIDBySourceParams{
+			ConversationID: turn.ConversationID, RetryOfTurnID: nullableString(turn.ID),
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return nil, errors.Errorf("read redelivery of turn %s: %w", turn.ID, err)
+		}
+	}
+	return turns, nil
 }
