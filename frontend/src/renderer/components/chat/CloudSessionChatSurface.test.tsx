@@ -1904,6 +1904,34 @@ describe("CloudSessionChatSurface", () => {
 		expect(other.turns[0].usageLimit).toBeUndefined();
 	});
 
+	// A Cloud worker numbers its reply items from one again on each attempt of a turn.
+	it("keeps each attempt's reply apart, and says a refusal that ended several attempts once", () => {
+		const limit = "You've hit your 5-hour limit · resets 11am (UTC)";
+		const at = (hour: number, second: number) => `2026-11-27T0${hour}:00:0${second}Z`;
+		const delta = (sequence: number, attempt: number, itemId: string, text: string): CloudCpClientEvent => (
+			{ sessionId: session.id, sequence, type: "chat.assistant_delta", payload: { turnId: "turn-1", attempt, itemId, text }, createdAt: at(attempt, 4) }
+		);
+		const start = (sequence: number, attempt: number): CloudCpClientEvent => (
+			{ sessionId: session.id, sequence, type: "chat.turn_started", payload: { turnId: "turn-1", attempt }, createdAt: at(attempt, 1) }
+		);
+		const refused = (sequence: number, attempt: number): CloudCpClientEvent => (
+			{ sessionId: session.id, sequence, type: "chat.turn_aborted", payload: { turnId: "turn-1", attempt, error: limit, reason: "usage_limit" }, createdAt: at(attempt, 5) }
+		);
+		const events: CloudCpClientEvent[] = [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "review it", turnId: "turn-1" }, createdAt: at(1, 0) },
+			start(2, 1), delta(3, 1, "acp-text-1", "I read the parser first."), delta(4, 1, "acp-text-2", limit), refused(5, 1),
+			start(6, 2), delta(7, 2, "acp-text-1", limit), refused(8, 2),
+			start(9, 3), delta(10, 3, "acp-text-1", limit), refused(11, 3),
+		];
+		const replies = (snapshot: ReturnType<typeof toSnapshot>) => snapshot.items.flatMap((item) => item.kind === "message" && item.role === "assistant" ? [item.text] : []);
+		// Still at the limit: the turn says it, so no reply repeats it.
+		expect(replies(toSnapshot(session, events))).toEqual(["I read the parser first."]);
+		const resumed = toSnapshot(session, [...events, start(12, 4), delta(13, 4, "acp-text-1", "Reading "), delta(14, 4, "acp-text-1", "the diff now.")]);
+		expect(replies(resumed)).toEqual(["I read the parser first.", limit, "Reading the diff now."]);
+		// Only the attempt that runs is still being written.
+		expect(resumed.items.flatMap((item) => item.kind === "message" && item.role === "assistant" ? [item.streaming] : [])).toEqual([false, false, true]);
+	});
+
 	// A control plane that holds a turn at its agent's usage limit offers it for
 	// Resume and auto-resume, and the queue behind it waits: nothing reads as Thinking.
 	it("offers a turn the control plane holds at its agent's usage limit, with the queue behind it waiting", () => {
