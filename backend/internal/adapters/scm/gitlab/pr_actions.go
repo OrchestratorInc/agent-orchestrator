@@ -42,6 +42,7 @@ func (p *Provider) ChangePullRequestState(ctx context.Context, request ports.SCM
 		return err
 	}
 	path := fmt.Sprintf("/projects/%s/merge_requests/%d", projectPath(request.PR.Repo.Owner, request.PR.Repo.Name), request.PR.Number)
+	defer repoWrites.Add(1)
 	resp, err := client.doMERGE(ctx, path, nil, struct {
 		StateEvent string `json:"state_event"`
 	}{StateEvent: event})
@@ -82,6 +83,7 @@ func (p *Provider) PostComment(ctx context.Context, request ports.SCMCommentRequ
 	} else {
 		path += "/notes"
 	}
+	defer repoWrites.Add(1)
 	resp, err := client.doPOST(ctx, path, nil, struct {
 		Body string `json:"body"`
 	}{Body: request.Body})

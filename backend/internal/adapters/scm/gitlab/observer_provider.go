@@ -3,6 +3,7 @@ package gitlab
 import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -146,12 +147,15 @@ func makeGitLabRepo(host, owner, name string) ports.SCMRepo {
 // RepoPRListGuard
 // ---------------------------------------------------------------------------
 
-// RepoPRListGuard returns an ETag-based guard for the open merge-request list
+// RepoPRListGuard returns an ETag-based guard for the merge-request list
 // of a project, allowing the observer to skip unchanged data.
 func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag string) (ports.SCMGuardResult, error) {
+	if p.cache != nil && p.cache.shouldSkipRepoPRListGuard(repo.Host, repo.Repo, etag) {
+		return ports.SCMGuardResult{ETag: etag, NotModified: true}, nil
+	}
 	path := fmt.Sprintf("/projects/%s/merge_requests", projectPath(repo.Owner, repo.Name))
 	q := url.Values{
-		"state":    {"opened"},
+		"state":    {"all"},
 		"order_by": {"updated_at"},
 		"sort":     {"desc"},
 		"per_page": {"1"},
@@ -161,9 +165,13 @@ func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag
 		return ports.SCMGuardResult{}, err
 	}
 
+	writes := repoWrites.Load()
 	resp, err := hc.doRESTWithETag(ctx, path, q, etag)
 	if err != nil {
 		return ports.SCMGuardResult{}, err
+	}
+	if p.cache != nil {
+		p.cache.recordRepoPRListGuard(repo.Host, repo.Repo, etag, resp.ETag, resp.NotModified, isEmptyJSONList(resp.Body), writes)
 	}
 	return ports.SCMGuardResult{
 		ETag:        resp.ETag,
@@ -218,6 +226,9 @@ func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, update
 	})
 	if err != nil {
 		return nil, err
+	}
+	if len(result) > 0 && p.cache != nil {
+		p.cache.resetRepoPRListGuard(repo.Host, repo.Repo)
 	}
 	return result, nil
 }
@@ -395,6 +406,9 @@ func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, he
 	if headSHA == "" {
 		return ports.SCMGuardResult{}, errors.Errorf("gitlab scm: empty head SHA: %w", ErrNotFound)
 	}
+	if p.cache != nil && p.cache.shouldSkipCommitChecksGuard(repo.Host, repo.Repo, headSHA, etag) {
+		return ports.SCMGuardResult{ETag: etag, NotModified: true}, nil
+	}
 	path := fmt.Sprintf("/projects/%s/pipelines", projectPath(repo.Owner, repo.Name))
 	q := url.Values{
 		"sha":      {headSHA},
@@ -411,12 +425,42 @@ func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, he
 	if err != nil {
 		return ports.SCMGuardResult{}, err
 	}
-	h := sha256.Sum256(resp.Body)
-	newETag := hex.EncodeToString(h[:])
+	newETag := pipelineBodyETag(resp.Body)
+	if p.cache != nil {
+		terminal, ok := classifyPipelineGuardBody(resp.Body)
+		p.cache.recordCommitChecksGuard(repo.Host, repo.Repo, headSHA, etag, newETag, terminal, ok)
+	}
 	return ports.SCMGuardResult{
 		ETag:        newETag,
 		NotModified: etag == newETag,
 	}, nil
+}
+
+func pipelineBodyETag(body []byte) string {
+	h := sha256.Sum256(body)
+	return hex.EncodeToString(h[:])
+}
+
+func isEmptyJSONList(body []byte) bool {
+	return bytes.Equal(bytes.TrimSpace(body), []byte("[]"))
+}
+
+func classifyPipelineGuardBody(body []byte) (terminal, ok bool) {
+	var pipelines []restPipeline
+	if err := json.Unmarshal(body, &pipelines); err != nil || pipelines == nil {
+		return false, false
+	}
+	if len(pipelines) == 0 {
+		return true, true
+	}
+	switch pipelines[0].Status {
+	case "success", "failed", "canceled", "skipped", "manual":
+		return true, true
+	case "created", "waiting_for_resource", "preparing", "pending", "running", "canceling", "scheduled":
+		return false, true
+	default:
+		return false, false
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -658,6 +702,9 @@ func (p *Provider) fetchCI(ctx context.Context, repo ports.SCMRepo, headSHA stri
 	resp, err := hc.doGET(ctx, path, q)
 	if err != nil {
 		return ports.SCMCIObservation{}, errors.Errorf("fetch pipelines: %w", err)
+	}
+	if p.cache != nil {
+		p.cache.noteCommitChecksRefresh(repo.Host, repo.Repo, headSHA, pipelineBodyETag(resp.Body))
 	}
 
 	var pipelines []restPipeline
