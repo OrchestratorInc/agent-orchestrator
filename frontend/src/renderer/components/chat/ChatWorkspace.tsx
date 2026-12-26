@@ -2461,7 +2461,7 @@ function ChatWorkspaceContent({
 		}
 		const savedIds = Object.keys(readChatSessionDraft(draftScope).elicitations ?? {});
 		if (savedIds.length === 0) {
-			hasSavedElicitationDraftsRef.current = false;
+			hasSavedElicitationDraftsRef.current = Boolean(stablePendingUserInput);
 			return;
 		}
 		const turnRunning = turn?.state === "running";
