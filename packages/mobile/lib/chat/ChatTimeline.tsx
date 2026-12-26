@@ -202,7 +202,7 @@ import { AccountHandoffRow, UsageLimitNotice } from "./UsageLimitNotice";
 import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
-import { ConversationHarness, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { ConversationHarness, HostSenderMessage, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
 import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
 import { samePullRequest } from "../../../shared/chat/pull-request-automation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
@@ -1861,7 +1861,10 @@ const TimelineItem = memo(function TimelineItem({
 		// The note that asks a new orchestrator to open its chat is for the agent only (as on desktop).
 		if (item.role === "user" && item.origin !== "human" && item.clientMessageId?.startsWith("orchestrator-greeting:")) return null;
 		const shared = orchestratorOn ? sharedFrom(item) : null;
-		if (shared) return <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
+		if (shared) {
+			const card = <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
+			return item.senderHost ? <HostSenderMessage sender={item.senderHost} body={shared.body} createdAt={item.createdAt} fallback={card} /> : card;
+		}
 		if (item.role === "user") {
 			return <OriginMessageView message={item} fallback={<OriginMessage label={item.senderLabel || (item.origin === "automation" ? "Automation" : "Orchestrator")} text={item.text} />} />;
 		}
@@ -1900,7 +1903,10 @@ const TimelineItem = memo(function TimelineItem({
 		// Another agent's message that arrived mid-turn names its sender, as one
 		// between turns does, and is marked steered as the person's own steer is.
 		const shared = orchestratorOn ? sharedFrom(item) : null;
-		if (shared) return <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
+		if (shared) {
+			const card = <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
+			return detail.senderHost ? <HostSenderMessage sender={detail.senderHost} body={shared.body} createdAt={item.createdAt} fallback={card} /> : card;
+		}
 		if (isAutomationSteer(detail)) {
 			const sender = detail.senderSessionId?.trim();
 			// AO Cloud's pull request feedback, queued then steered: its event, as it read while queued.

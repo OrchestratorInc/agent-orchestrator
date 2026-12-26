@@ -87,12 +87,14 @@ RETURNING id, session_id, source_mode, target_mode, policy, phase,
 
 -- name: EnqueueSessionInterfaceTransitionMessage :exec
 INSERT INTO session_interface_transition_messages (
-    transition_id, client_message_id, message, created_at, sender_session_id, authored_by_user, sender_name
+    transition_id, client_message_id, message, created_at, sender_session_id, authored_by_user, sender_name,
+    sender_host_id, sender_host_session_id, sender_host_project_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ListPendingSessionInterfaceTransitionMessages :many
-SELECT id, transition_id, client_message_id, message, created_at, delivered_at, sender_session_id, authored_by_user, sender_name
+SELECT id, transition_id, client_message_id, message, created_at, delivered_at, sender_session_id, authored_by_user, sender_name,
+       sender_host_id, sender_host_session_id, sender_host_project_id
 FROM session_interface_transition_messages
 WHERE transition_id = ? AND delivered_at IS NULL
 ORDER BY id;

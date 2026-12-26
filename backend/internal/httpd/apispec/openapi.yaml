@@ -31677,6 +31677,8 @@ components:
           type: string
         senderDisplayName:
           type: string
+        senderHost:
+          $ref: '#/components/schemas/MessageSenderHost'
         senderProjectId:
           type: string
         senderSessionId:
@@ -34888,6 +34890,23 @@ components:
       - status
       - stateChangedAt
       type: object
+    MessageSenderHost:
+      properties:
+        hostId:
+          maxLength: 128
+          minLength: 1
+          type: string
+        projectId:
+          maxLength: 128
+          type: string
+        sessionId:
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+      - hostId
+      - sessionId
+      type: object
     MobileDeviceResponse:
       properties:
         createdAt:
@@ -37828,6 +37847,8 @@ components:
           maxLength: 4096
           minLength: 1
           type: string
+        senderHost:
+          $ref: '#/components/schemas/MessageSenderHost'
         senderName:
           maxLength: 60
           type: string
@@ -41125,6 +41146,8 @@ components:
           type: array
         recoverOnly:
           type: boolean
+        senderHost:
+          $ref: '#/components/schemas/MessageSenderHost'
         senderName:
           maxLength: 60
           type: string

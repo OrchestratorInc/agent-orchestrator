@@ -23,11 +23,11 @@ async function connect(hostId: string, port: number) {
 beforeEach(() => useUiStore.setState({ developerMode: true, remoteHosts: true }));
 
 it("refreshes a streaming host after its notifications are marked read through the API", async () => {
-	const listeners = new Map<string, () => void>();
+	const listeners = new Map<string, (event: Event) => void>();
 	class EventSourceStub {
 		onopen: (() => void) | null = null;
 		onerror: (() => void) | null = null;
-		addEventListener(type: string, listener: () => void) { listeners.set(type, listener); }
+		addEventListener(type: string, listener: (event: Event) => void) { listeners.set(type, listener); }
 		close() {}
 	}
 	vi.stubGlobal("EventSource", EventSourceStub);
@@ -41,10 +41,10 @@ it("refreshes a streaming host after its notifications are marked read through t
 	const disconnect = connectRemoteNotificationStreams(queryClient);
 	const { result, unmount } = renderHook(() => useRemoteNotificationHosts("unread"), { wrapper: provider });
 	try {
-		act(() => { listeners.get("ready")?.(); });
+		act(() => { listeners.get("ready")?.(new Event("ready")); });
 		await waitFor(() => expect(result.current.totalUnreadCount).toBe(36));
 		unreadCount = 4;
-		act(() => { listeners.get("notification_read_changed")?.(); });
+		act(() => { listeners.get("notification_read_changed")?.(new Event("notification_read_changed")); });
 		await waitFor(() => expect(result.current.totalUnreadCount).toBe(4));
 	} finally {
 		unmount();

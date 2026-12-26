@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const strandsMigrationVersion = 20261226131329445
+const strandsMigrationVersion = 20261226181727535
 
 func TestMigrationAllowsStrandsAndReversesSchema(t *testing.T) {
 	db := openMigratedDatabaseCopy(t, 20261224060000000)
