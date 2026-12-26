@@ -5,8 +5,9 @@ facts. Choose the approach that best explains your own change.
 
 ## A one-line fix
 
-**Frontend PRs can pass design lint again.** One unused style name in
-the bot demo blocked every frontend PR. Removing it cleared the only error.
+**One obsolete style name in the bot demo is blocking every frontend PR.**
+Removing it clears the only design lint error without changing how the
+message bubble looks.
 
 I'd merge with high confidence. The name suggests an animation, but a search
 found no CSS or test using it. Restoring motion would be a separate design
@@ -16,13 +17,14 @@ decision. Type checks and the test suite were left to CI. Tests kept: none.
 
 ## A measured speedup
 
-**The memory window and `ao session top` no longer start two processes
-per chat on every refresh on macOS and Linux.** With 50 live chats on Linux,
-the wait fell from 1.3 seconds to under a tenth of a second. A stopped
-chat can now stay visible for up to two seconds.
+**The memory window and `ao session top` now refresh faster with many chats open.**
+In our Linux benchmark with 50 live chats, the wait fell from 1.3 seconds
+to under a tenth of a second. The trade-off is that a stopped chat can now
+stay visible for up to two seconds.
 
-One process list already tells us which chats are running, so we can drop
-the separate checks. Windows already avoided that cost.
+On macOS and Linux, each refresh used to start two processes per chat.
+One process list already tells us which chats are running, so the change
+removes those extra checks. Windows already avoided that cost.
 
 | Linux, two runs per build | Before | After |
 | --- | --- | --- |
@@ -37,12 +39,13 @@ fail on main. Tests kept: none.
 
 ## A product decision inside a small fix
 
-**The Windows installer switches to npm for OpenCode because winget dropped
-the package.** Anyone without npm now has to install it first.
+**The Windows installer switches from winget to npm for OpenCode.**
+Winget dropped the package, so installs currently fail. The proposed
+fix requires Windows users to have npm installed.
 
-In 14 days the app recorded 63 attempts to install OpenCode
-through winget on Windows. All failed, affecting 40 people. Removing the
-two-line override reuses the existing npm plan.
+In 14 days the app recorded 63 attempts to install OpenCode through winget
+on Windows. All failed, affecting 40 people. Removing the two-line override
+reuses the existing npm plan.
 
 I'm sure the old plan is broken. I'd wait on the replacement. Are we willing
 to require Windows users to install npm first? I'd also want one real Windows
@@ -52,9 +55,10 @@ install that confirms the app finds OpenCode afterward. Tests kept: none.
 
 ## A UI change that reaches 15 files
 
-**After this PR, you can send a reply to a running agent instead of
-waiting for its turn to finish.** Older hosts, Cloud chats and agents without this capability still
-queue replies.
+**You can now quote a message and send it to a running agent without
+waiting for its turn to finish.** Previously, plain messages could reach
+the agent mid-turn but quoted replies had to wait. Older hosts, Cloud
+chats and agents without this capability still queue replies.
 
 **I'd wait for a delivery check.** I'm confident the hint is correct, less
 sure the quote always arrives. An older host could silently drop it, so

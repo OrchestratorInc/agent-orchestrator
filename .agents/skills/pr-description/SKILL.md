@@ -9,16 +9,14 @@ Picture a teammate scanning a long queue of PRs. They know the product,
 but they missed the conversation that led to this change. They haven't
 read the issue or opened the diff.
 
-**Their first decision is whether this deserves attention now.** Start
-the description with “After this PR, …” by default. In one line, contrast
-what people experience today with what will change for them and why it
-matters. Use the words they'd use to describe the product.
+**Their first decision is whether this deserves attention now.** Lead with
+the impact in one line. Give them enough context to tell what happens
+today and what would change if they merged. Either can come first.
 
-**Assume they stop after the first few lines.** Could they explain to
-another teammate what was wrong, what this PR does about it, who it
-affects and what might give them pause? Give them that picture while
-they skim. Use the rest to back it up and help them decide whether to
-merge. The [examples](examples.md) show different ways to do this.
+**Assume they stop after the first few lines.** Could they explain to a
+teammate who’s affected, why the change matters and what might give them
+pause? Use the rest to back it up and help them decide whether to merge.
+The [examples](examples.md) show different ways to do this.
 
 - **Would you merge now?** Give your honest confidence and the strongest
   reason against. Separate the judgment call from regression risk. Even an
