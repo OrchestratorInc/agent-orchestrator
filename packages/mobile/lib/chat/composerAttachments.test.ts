@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, type ComposerAttachment } from "./composerAttachments";
+import { longPasteIn, pastedTextAttachment } from "./longPaste";
 
 const photo = (id: string): ComposerAttachment => ({ id, kind: "image", name: `${id}.jpg`, bytes: 3, image: { mimeType: "image/jpeg", data: "/9j/" } });
-import { longPasteIn, pastedTextAttachment } from "./longPaste";
 
 describe("composer attachments", () => {
 	it("keeps each session's attachments apart and updates from the stored value", () => {
