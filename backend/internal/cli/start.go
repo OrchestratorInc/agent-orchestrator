@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,13 +16,14 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 )
 
 // releaseRepo is the GitHub "owner/repo" that `ao start` fetches the desktop app
 // from. It defaults to the production target and is overridable at build time so
 // a test binary fetches from the fork without a source edit:
 //
-//	go build -ldflags "-X github.com/aoagents/agent-orchestrator/backend/internal/cli.releaseRepo=harshitsinghbhandari/agent-orchestrator" ./cmd/ao
+//	go build -ldflags "-X github.com/aoagents/agent-orchestrator/backend/internal/cli.releaseRepo=harshitsinghbhandari/agent-orchestrator -X github.com/aoagents/agent-orchestrator/backend/internal/cli.releaseTeamID=<team>" ./cmd/ao
 //
 // Mirrors how version.go's Version var is stamped by release tooling.
 //
@@ -30,6 +32,9 @@ import (
 // is not a contract: the same staleness that stranded the baked update feed
 // (#3523) would strand every `ao start` download the day that redirect stops.
 var releaseRepo = "Untrivial-ai/agent-orchestrator"
+
+// releaseTeamID is the Apple Developer ID team that signs the macOS build.
+var releaseTeamID = "X9LNSP8MC2"
 
 // appBundleName is the macOS bundle directory name produced by electron-forge
 // (spaced, per frontend/forge.config.ts).
@@ -584,8 +589,9 @@ func (c *commandContext) fetchApp(ctx context.Context, w io.Writer) (string, err
 	}
 }
 
-// fetchAppDarwin downloads the latest macOS release zip and unpacks it into a
-// staging dir under ~/.ao/staging, returning the .app bundle path (spec §6.3).
+// fetchAppDarwin downloads the latest macOS release zip, unpacks and checks it in
+// ~/.ao/staging-unverified, moves it to ~/.ao/staging and returns the .app path
+// there (spec §6.3).
 func (c *commandContext) fetchAppDarwin(ctx context.Context, w io.Writer) (string, error) {
 	asset, err := assetName()
 	if err != nil {
@@ -597,17 +603,28 @@ func (c *commandContext) fetchAppDarwin(ctx context.Context, w io.Writer) (strin
 	if err != nil {
 		return "", err
 	}
+	lock, err := datadirlock.AcquireNamed(ctx, stateDir, "start-download.lock", 0)
+	switch {
+	case errors.Is(err, datadirlock.ErrLocked):
+		return "", fmt.Errorf("another `ao start` is already downloading the app; try again when it finishes")
+	case err != nil && !errors.Is(err, datadirlock.ErrUnsupported):
+		return "", err
+	}
+	defer func() { _ = lock.Release() }()
+
 	staging := filepath.Join(stateDir, "staging")
+	// An interrupted run must not leave an unchecked app where a later start finds it.
+	unverified := filepath.Join(stateDir, "staging-unverified")
 	// Clear any stale or partial prior unpack so ditto extracts into a clean dir
 	// (a leftover bundle could otherwise merge with the new one).
-	if err := os.RemoveAll(staging); err != nil {
+	if err := os.RemoveAll(unverified); err != nil {
 		return "", fmt.Errorf("clear staging dir: %w", err)
 	}
-	if err := os.MkdirAll(staging, 0o750); err != nil {
+	if err := os.MkdirAll(unverified, 0o750); err != nil {
 		return "", fmt.Errorf("create staging dir: %w", err)
 	}
 
-	zipPath := filepath.Join(staging, asset)
+	zipPath := filepath.Join(unverified, asset)
 	if err := c.download(ctx, w, url, asset, zipPath); err != nil {
 		return "", fmt.Errorf("download %s: %w", url, err)
 	}
@@ -616,15 +633,39 @@ func (c *commandContext) fetchAppDarwin(ctx context.Context, w io.Writer) (strin
 	// it so a quiet `ao start` doesn't look hung after the download finishes.
 	_, _ = fmt.Fprintln(w, "Unpacking...")
 	// ditto preserves the .app code signature; plain unzip corrupts it (spec §6.3).
-	if out, err := c.deps.CommandOutput(ctx, "ditto", "-x", "-k", zipPath, staging); err != nil {
+	if out, err := c.deps.CommandOutput(ctx, "ditto", "-x", "-k", zipPath, unverified); err != nil {
 		return "", fmt.Errorf("ditto unpack: %w: %s", err, out)
 	}
 
-	appPath := filepath.Join(staging, appBundleName)
-	if !isUsableBundle(appPath) {
-		return "", fmt.Errorf("ao start: %s not found in unpacked release at %s", appBundleName, staging)
+	unverifiedApp := filepath.Join(unverified, appBundleName)
+	if !isUsableBundle(unverifiedApp) {
+		return "", fmt.Errorf("ao start: %s not found in unpacked release at %s", appBundleName, unverified)
 	}
-	return appPath, nil
+	_, _ = fmt.Fprintln(w, "Verifying...")
+	if err := c.verifyDarwinApp(ctx, unverifiedApp, releaseTeamID); err != nil {
+		err = fmt.Errorf("ao start: the downloaded app did not pass the Orchestrator signature check, so it was not opened: %w", err)
+		if rmErr := os.RemoveAll(unverified); rmErr != nil {
+			err = errors.Join(err, fmt.Errorf("delete the refused download: %w", rmErr))
+		}
+		return "", err
+	}
+	if err := os.RemoveAll(staging); err != nil {
+		return "", fmt.Errorf("clear staging dir: %w", err)
+	}
+	if err := os.Rename(unverified, staging); err != nil {
+		return "", fmt.Errorf("move the verified app into place: %w", err)
+	}
+	return filepath.Join(staging, appBundleName), nil
+}
+
+// verifyDarwinApp checks that the bundle is intact and signed with the given
+// team's Developer ID, the identity macOS holds every later update to.
+func (c *commandContext) verifyDarwinApp(ctx context.Context, appPath, teamID string) error {
+	requirement := `anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "` + teamID + `"`
+	if out, err := c.deps.CommandOutput(ctx, "/usr/bin/codesign", "--verify", "--deep", "--strict", "-R="+requirement, appPath); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // fetchAppWindows downloads the NSIS installer into staging, runs it silently,
