@@ -166,6 +166,7 @@ import { TerminalPane } from "../TerminalPane";
 import {
 	ActivityRow,
 	ApprovalCard,
+	approvalAnnouncement,
 	AssistantMessage,
 	CompactionMarker,
 	LiveWorkingMarkOverride,
@@ -288,7 +289,7 @@ import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivi
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
-import { ElicitationDock, ElicitationHistory, QueuedAnswers } from "./ElicitationDock";
+import { ElicitationDock, ElicitationHistory, questionAnnouncement, QueuedAnswers } from "./ElicitationDock";
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
@@ -2657,6 +2658,15 @@ function ChatWorkspaceContent({
 			) : undefined,
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
+	const requestAnnouncement = useMemo(
+		() =>
+			stablePendingApproval
+				? approvalAnnouncement(stablePendingApproval)
+				: stablePendingUserInput
+					? questionAnnouncement(stablePendingUserInput, snapshot.harness)
+					: undefined,
+		[snapshot.harness, stablePendingApproval, stablePendingUserInput],
+	);
 	const canSteerQueuedMessage =
 		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && !steerUnsupported && turn?.state === "running" && !stoppingTurn;
 	// Starting the queue sends its earliest turn, which may be one the dock does not
@@ -3456,6 +3466,8 @@ function ChatWorkspaceContent({
 										onFloatingStackResize={followComposerReserve}
 										approval={composerApproval}
 										elicitation={composerElicitation}
+										requestAnnouncement={requestAnnouncement}
+										requestAnnouncementId={(stablePendingApproval ?? stablePendingUserInput)?.id}
 										onSend={handleComposerSend}
 										freshSessionEnabled={freshSessionEnabled}
 										mentions={composerMentions}
@@ -8763,7 +8775,6 @@ const TurnGroup = memo(function TurnGroup({
 			    already looking at. */}
 			{group.plan && !bubbleReplies ? <TurnPlan plan={group.plan} live={group.live && !quiet} stateKey={group.turnId} /> : null}
 			</TurnResults>
-			{group.live ? <TurnLiveStatus blocked={group.blocked} /> : null}
 			{/* No assistant prose to hang the undo on — still offer it so a tool-only
 			    turn is not stuck without a way back. A stopped or failed turn carries
 			    it on its outcome's row instead. One whose compaction row already said
@@ -8800,16 +8811,6 @@ const TurnGroup = memo(function TurnGroup({
 		</TurnCommandRuns.Provider>
 	);
 });
-
-/** The one live state that has no row of its own: a decision the reader has to make. */
-function TurnLiveStatus({ blocked }: { blocked?: boolean }) {
-	if (!blocked) return null;
-	return (
-		<span role="alert" className="sr-only">
-			The agent is waiting for your decision.
-		</span>
-	);
-}
 
 const TimelineItem = memo(function TimelineItem({
 	item,
