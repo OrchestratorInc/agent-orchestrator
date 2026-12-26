@@ -493,6 +493,20 @@ func (s *Store) UpdateSessionModel(ctx context.Context, id domain.SessionID, mod
 	return rows > 0, nil
 }
 
+// UpdateSessionEffort changes only the selected effort, like UpdateSessionModel.
+func (s *Store) UpdateSessionEffort(ctx context.Context, id domain.SessionID, effort string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.UpdateSessionEffort(ctx, gen.UpdateSessionEffortParams{
+		ID:     id,
+		Effort: effort,
+	})
+	if err != nil {
+		return false, fmt.Errorf("update session effort for %s: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
 // UpdateSessionArtifactOutput changes only artifact_dir and
 // session_output_type, leaving concurrent lifecycle/controller/activity
 // writes intact. lifecycle.Manager.ReconcileSessionOutputType uses this

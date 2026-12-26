@@ -250,6 +250,10 @@ export type WorkspaceSession = {
 	 * a repeated preview of the same target.
 	 */
 	previewRevision?: number;
+	/** The agent model id. A Chat choice updates it. Absent means the provider default. */
+	model?: string;
+	/** The reasoning effort chosen with the model. Absent means the provider default. */
+	effort?: string;
 	/** The session's git diff against its base, when known. */
 	changedFiles?: ChangedFile[];
 	/** Pre-filled commit subject for the Git rail, when known. */

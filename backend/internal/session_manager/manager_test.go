@@ -226,6 +226,18 @@ func (f *fakeStore) UpdateSessionModel(_ context.Context, id domain.SessionID, m
 	f.sessions[id] = rec
 	return true, nil
 }
+func (f *fakeStore) UpdateSessionEffort(_ context.Context, id domain.SessionID, effort string) (bool, error) {
+	if f.updateSessionErr != nil {
+		return false, f.updateSessionErr
+	}
+	rec, ok := f.sessions[id]
+	if !ok {
+		return false, nil
+	}
+	rec.Metadata.Effort = effort
+	f.sessions[id] = rec
+	return true, nil
+}
 
 func (f *fakeStore) SetSessionProvisionedWorkspace(_ context.Context, id domain.SessionID, branch, workspacePath, workspaceRepoPath string, now time.Time) (bool, error) {
 	rec, ok := f.sessions[id]
@@ -5228,6 +5240,41 @@ func TestPersistChatModel(t *testing.T) {
 	}
 	if st.sessions["mer-1"].Metadata.Model != "" {
 		t.Fatalf("cleared model = %q, want provider default", st.sessions["mer-1"].Metadata.Model)
+	}
+}
+
+// TestPersistChatEffort checks that a ChatUI effort choice reaches the session
+// metadata without a change to the model or the resume identity.
+func TestPersistChatEffort(t *testing.T) {
+	m, st, _, _ := newManager()
+	st.sessions["mer-1"] = domain.SessionRecord{
+		ID:        "mer-1",
+		ProjectID: "mer",
+		Kind:      domain.KindWorker,
+		Harness:   domain.HarnessClaudeCode,
+		Metadata: domain.SessionMetadata{
+			AgentSessionID: "claude-native-1",
+			Model:          "opus",
+			Effort:         "medium",
+		},
+		Activity: domain.Activity{State: domain.ActivityActive},
+	}
+
+	if err := m.PersistChatEffort(ctx, "mer-1", " high "); err != nil {
+		t.Fatalf("PersistChatEffort: %v", err)
+	}
+	rec := st.sessions["mer-1"]
+	if rec.Metadata.Effort != "high" || rec.Metadata.Model != "opus" || rec.Metadata.AgentSessionID != "claude-native-1" {
+		t.Fatalf("metadata = %+v, want effort high with model and resume identity kept", rec.Metadata)
+	}
+	if err := m.PersistChatEffort(ctx, "mer-1", ""); err != nil {
+		t.Fatalf("PersistChatEffort(empty): %v", err)
+	}
+	if st.sessions["mer-1"].Metadata.Effort != "" {
+		t.Fatalf("cleared effort = %q, want provider default", st.sessions["mer-1"].Metadata.Effort)
+	}
+	if err := m.PersistChatEffort(ctx, "missing", "low"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("PersistChatEffort(missing) = %v, want ErrNotFound", err)
 	}
 }
 

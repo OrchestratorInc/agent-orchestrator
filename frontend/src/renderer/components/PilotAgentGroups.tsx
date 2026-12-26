@@ -1,9 +1,15 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { QUEUE_ROLES } from "../../shared/pilot-tree";
+import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
+import { recordedModelName } from "../lib/agent-model-choices";
+import { agentLabel } from "../lib/agent-options";
 import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 import { ChevronDown, ChevronRight } from "./app-icons";
 import { PilotRoleMenu, PilotRoleRequests, queueRoleOf, useQueueRoles, useRoleLabel } from "./PilotRoles";
+import { formatEffortLabel } from "./settings/EffortPicker";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
 type Entry = { session: WorkspaceSession; host?: string };
 export type PilotProject = { id: string; name: string; entries: Entry[] };
@@ -40,6 +46,46 @@ function readCollapsed(): Set<string> {
 function bucketOf(tier: string | undefined, session: WorkspaceSession): Bucket {
 	if (tier) return (ROLE_ORDER as readonly string[]).includes(tier) ? tier as Bucket : "other";
 	return isOrchestratorSession(session) ? "orchestrator" : "worker";
+}
+
+/**
+ * The row text after the title. The short text shows the machine, the model and
+ * the effort. The full text adds the agent type for the tooltip. Without a model
+ * the agent type stays in the short text.
+ */
+export function agentRowMeta(machine: string, agent: string, model?: string, effort?: string): { short: string; full: string } {
+	const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ");
+	return model ? { short: join(machine, model, effort), full: join(machine, agent, model, effort) } : { short: join(machine, agent, effort), full: join(machine, agent, effort) };
+}
+
+function AgentRow({ project, entry, pending, current, select }: {
+	project: string;
+	entry: Entry;
+	pending?: string;
+	current: boolean;
+	select: (project: string, entry: Entry) => void;
+}) {
+	const { t } = useTranslation();
+	const { session, host } = entry;
+	const title = session.title || session.id;
+	const model = session.model?.trim() || undefined;
+	const effort = session.effort && session.effort !== "default" ? formatEffortLabel(session.effort, t) : undefined;
+	// The session stores the model id. Its name comes from the catalog of the host that runs it.
+	const catalog = useQuery({ ...agentModelsQueryOptions(session.provider, "", host, true), enabled: Boolean(model) }).data;
+	const meta = agentRowMeta(host ? "the-closet" : "PC", agentLabel(session.provider),
+		model && recordedModelName(session.provider, model, catalog?.models ?? []), effort);
+	return <div className="pilot-agent-row">
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<button aria-current={current} onClick={() => select(project, entry)}>
+					<span>{title}</span>
+					<small>{meta.short}{pending && " · " + pending}</small>
+				</button>
+			</TooltipTrigger>
+			<TooltipContent side="right">{meta.full}</TooltipContent>
+		</Tooltip>
+		<PilotRoleMenu project={project} entry={entry} title={title} />
+	</div>;
 }
 
 function Heading({ open, level, name, count, toggle }: { open: boolean; level: "project" | "role"; name: string; count: number; toggle: () => void }) {
@@ -81,18 +127,9 @@ function ProjectAgents({ project, collapsed, toggle, activeProject, activeId, ac
 				const roleOpen = !collapsed.has(key);
 				return <div key={bucket} className="pilot-agent-role" role="group" aria-label={project.name + " " + label(bucket)}>
 					<Heading open={roleOpen} level="role" name={label(bucket)} count={members.length} toggle={() => toggle(key)} />
-					{roleOpen && members.map(({ entry, role }) => {
-						const { session, host } = entry;
-						const title = session.title || session.id;
-						return <div key={agentKey(project.id, entry)} className="pilot-agent-row">
-							<button aria-current={project.id === activeProject && session.id === activeId && host === activeHost} onClick={() => select(project.id, entry)}>
-								<span>{title}</span>
-								<small>{host ? "the-closet" : "PC"} · {session.provider === "claude-code" ? "Claude" : session.provider}
-									{role.pending && " · " + t("pilot.role.requested", { role: roleLabel(role.pending.role) })}</small>
-							</button>
-							<PilotRoleMenu project={project.id} entry={entry} title={title} />
-						</div>;
-					})}
+					{roleOpen && members.map(({ entry, role }) => <AgentRow key={agentKey(project.id, entry)} project={project.id} entry={entry}
+						current={project.id === activeProject && entry.session.id === activeId && entry.host === activeHost} select={select}
+						pending={role.pending ? t("pilot.role.requested", { role: roleLabel(role.pending.role) }) : undefined} />)}
 				</div>;
 			})}
 		</>}
@@ -120,8 +157,8 @@ export function PilotAgentGroups({ projects, activeProject, activeId, activeHost
 		}
 	}
 
-	return <nav className="pilot-agent-groups" aria-label="Agents">
+	return <TooltipProvider><nav className="pilot-agent-groups" aria-label="Agents">
 		{projects.map(project => <ProjectAgents key={project.id} project={project} collapsed={collapsed} toggle={toggle}
 			activeProject={activeProject} activeId={activeId} activeHost={activeHost} select={select} />)}
-	</nav>;
+	</nav></TooltipProvider>;
 }
