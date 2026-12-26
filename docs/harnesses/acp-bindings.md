@@ -15,7 +15,7 @@ agent plugin. AO never downloads, packages, or substitutes the provider CLI.
 | Harness | Launch | Model | Permissions | Standing instructions |
 | --- | --- | --- | --- | --- |
 | Auggie | `auggie --acp` | `--model` at launch and `session/set_model` | ACP requests; `accept-edits`/`bypass` auto-resolve | session-private `--rules` file |
-| Autohand | `autohand --acp` | `session/set_config_option` or legacy `session/set_model` (catalog `provider/model` matched to the listed id) | Interactive launch baseline; Ask mode raises ACP requests; `accept-edits`/`auto` auto-resolve, `bypass` selects YOLO | first-prompt preamble (ACP ignores `--sys-prompt`/`--append-system-prompt`) |
+| Autohand | `autohand --acp` | `session/set_config_option` or legacy `session/set_model` (catalog `provider/model` matched to the listed id) | Interactive launch baseline; Ask mode raises ACP requests; `accept-edits` auto-approves file changes only; `auto`/`bypass` auto-approve requests | first-prompt preamble (ACP ignores `--sys-prompt`/`--append-system-prompt`) |
 | Cline | `cline --acp` | `CLINE_MODEL`/`CLINE_PROVIDER` env (saved model forwarded) and `session/set_config_option` | `--auto-approve true` for `auto`/`bypass`; `accept-edits` auto-resolves edit tools | not injectable (ACP ignores `--system`) |
 | Goose | `goose acp` | session-advertised model options | `GOOSE_MODE` env (`approve`/`smart_approve`/`auto`) | not injectable |
 | Kilo Code | `kilocode acp` | `session/set_config_option` (`model`, `effort`) | `KILO_CONFIG_CONTENT` permission map | `KILO_CONFIG_CONTENT` generated primary agent |
@@ -25,9 +25,10 @@ agent plugin. AO never downloads, packages, or substitutes the provider CLI.
 Autohand needs its own account sign-in before either surface runs: the CLI
 stops with "Not signed in" until `autohand login` has stored an account token
 in its config file. Provider keys choose the model, not the AO account sign-in.
-AO therefore reports Autohand
-as signed in only for an account token that has not expired (durable `ahc_`
-tokens carry no expiry) and offers **Log in to Autohand** otherwise. Chat runs
+AO reports a usable local account token as signed in unless its recorded expiry
+is parseable and in the past; durable `ahc_` tokens carry no expiry. Missing or
+unparseable expiry is inconclusive, and the provider decides whether sign-in
+is still valid. A missing or known-expired token offers **Log in to Autohand**. Chat runs
 the CLI's built-in ACP server (`autohand --acp`, 0.9.8 or newer). The separate
 `@autohandai/autohand-acp` adapter is archived and is not used: it rejects
 durable tokens because it requires `auth.expiresAt`, and it lists only an
@@ -37,7 +38,9 @@ OpenRouter model. On Autohand 0.9.14, set `ui.completionReportEnabled` to
 an interactive permission baseline with a per-run override (without changing
 the saved config), so a native unrestricted baseline cannot survive an AO
 approval downgrade. Autohand's explicit saved native allow/deny rules still
-apply; AO handles the approval requests Autohand actually emits. Use AO's
+apply; AO handles the approval requests Autohand actually emits. Autohand cannot
+serve as a restricted V2 orchestrator because these native rules may bypass
+AO's file-edit and publish restrictions; choose another agent for that role. Use AO's
 approval selector, not `/yolo`, `/automode` or `/settings`, to change approvals.
 Standing instructions are sent again after `/new`.
 
@@ -109,8 +112,8 @@ sign-in. It does not treat an empty response as proof that authentication failed
 - Approval changes that a binding fixes at process launch are rejected with
   `ErrACPSetterUnsupported` rather than silently ignored; the UI tells the user
   to restart Chat. Bindings that resolve approvals per ACP request instead
-  (Auggie, Autohand, Kiro, Vibe) apply a mid-session change on the next tool
-  call and ship no such validator. Goose compares the launched `GOOSE_MODE`
+  (Auggie, Autohand, Kiro, Vibe) apply a mid-session change on the next ACP
+  permission request and ship no such validator. Goose compares the launched `GOOSE_MODE`
   rather than the AO mode, so switching between `auto` and `bypass` -- which
   launch identically -- does not demand a restart. Cline likewise compares its
   launched `--auto-approve` value.

@@ -25,12 +25,7 @@ import (
 
 // Autohand's ACP session modes (0.9.8 through 0.9.14 advertise default, plan,
 // yolo and automode).
-const (
-	// modeAsk sends each action that needs approval to the client.
-	modeAsk = "default"
-	// modeYOLO approves every action without asking the client.
-	modeYOLO = "yolo"
-)
+const modeAsk = "default"
 
 // New launches `autohand --acp` from the binary resolved by the existing
 // Autohand agent plugin.
@@ -41,6 +36,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 func newDriver(plugin nativeacp.Plugin, probe nativeacp.VersionProbe, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:              domain.HarnessAutohand,
+		RefuseNoFileEdits:    true,
 		Configure:            nativeacp.RefuseDisabledTools("Autohand ACP", configure),
 		SessionMode:          sessionMode,
 		SessionOptions:       sessionOptions,
@@ -51,7 +47,7 @@ func newDriver(plugin nativeacp.Plugin, probe nativeacp.VersionProbe, log *slog.
 		ValidatePrompt:       validatePrompt,
 		VersionProbe:         probe,
 		// Ask mode raises every gated action over ACP. AO answers them itself
-		// only in its auto modes; default and accept-edits keep the user's
+		// only in its auto and bypass modes; default and accept-edits keep the user's
 		// approval flow (accept-edits allows a file change once).
 		PermissionPolicy: permissionPolicy(),
 	}, log)
@@ -65,17 +61,12 @@ func configure(context.Context, acpdriver.LaunchConfig) ([]string, map[string]st
 	return []string{"--acp", "--set", "permissions.mode=interactive", "--set", "permissions.rememberSession=false"}, nil, nil
 }
 
-// sessionMode maps AO's approval vocabulary onto Autohand's mode ids. Every
-// mode short of bypass stays in Ask, so each gated action reaches AO's
-// permission policy and stays visible in the chat. Bypass selects YOLO, where
-// Autohand asks nothing. Plan and Auto are Autohand workflows, not approval
-// levels, so AO never selects them.
+// Keep the provider in Ask even on AO Bypass so a live downgrade takes effect
+// on the next ACP permission request instead of leaving the active turn in YOLO.
 func sessionMode(permission ports.PermissionMode) string {
 	switch ports.NormalizePermissionMode(permission) {
-	case ports.PermissionModeDefault, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
+	case ports.PermissionModeDefault, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
 		return modeAsk
-	case ports.PermissionModeBypassPermissions:
-		return modeYOLO
 	default:
 		return ""
 	}

@@ -3,6 +3,8 @@ package autohandacp
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"slices"
 	"testing"
 
@@ -37,14 +39,12 @@ func TestConfigureRefusesTextOnlyLaunches(t *testing.T) {
 	}
 }
 
-// Every mode short of bypass keeps Autohand in Ask, so gated actions reach
-// AO's permission policy; bypass selects YOLO.
 func TestSessionModeMapsAOApprovalsOntoAutohandModes(t *testing.T) {
 	for permission, want := range map[ports.PermissionMode]string{
 		ports.PermissionModeDefault:           modeAsk,
 		ports.PermissionModeAcceptEdits:       modeAsk,
 		ports.PermissionModeAuto:              modeAsk,
-		ports.PermissionModeBypassPermissions: modeYOLO,
+		ports.PermissionModeBypassPermissions: modeAsk,
 	} {
 		if got := sessionMode(permission); got != want {
 			t.Fatalf("sessionMode(%q) = %q, want %q", permission, got, want)
@@ -128,7 +128,7 @@ func TestPermissionPolicyHandlesAllAOModes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if gotMode := sessionMode(tt.mode); tt.mode != ports.PermissionModeBypassPermissions && gotMode != modeAsk {
+			if gotMode := sessionMode(tt.mode); gotMode != modeAsk {
 				t.Fatalf("sessionMode(%q) = %q, want %q", tt.mode, gotMode, modeAsk)
 			}
 			gotID, gotHandled := policy(tt.mode, req(tt.kind))
@@ -136,5 +136,19 @@ func TestPermissionPolicyHandlesAllAOModes(t *testing.T) {
 				t.Fatalf("policy(%q) = (%q, %v), want (%q, %v)", tt.mode, gotID, gotHandled, tt.wantID, tt.wantHandled)
 			}
 		})
+	}
+}
+
+func TestAutohandRefusesRestrictedLaunchAndResume(t *testing.T) {
+	driver := New(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := context.Background()
+	work := t.TempDir()
+	if _, err := driver.Start(ctx, ports.ChatStartConfig{WorkspacePath: work, NoFileEdits: true}); !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+		t.Fatalf("Start error = %v, want restricted launch refused before provider access", err)
+	}
+	for _, reconnect := range []bool{false, true} {
+		if _, err := driver.Resume(ctx, ports.ChatResumeConfig{WorkspacePath: work, ProviderConversationID: "native-session", NoFileEdits: true, ReconnectOnly: reconnect}); !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+			t.Fatalf("Resume reconnect=%v error = %v, want restricted restore refused before provider access", reconnect, err)
+		}
 	}
 }
