@@ -754,11 +754,11 @@ function Timeline({
 		follow.glides = keyboardOffset !== undefined && !reduceMotion;
 		follow.sync();
 	}, [follow, keyboardOffset, opened, reduceMotion]);
-	const committedEnd = () => {
-		const scroll = listRef.current?.getNativeScrollRef() as { getInnerViewRef?(): ViewInstance | null } | null | undefined;
-		const height = scroll?.getInnerViewRef?.()?.getBoundingClientRect().height ?? contentHeight.current;
-		return contentEnd(height, viewportHeight.current - scrollInset.current, restingTop);
+	const drawnRects = () => {
+		const scroll = listRef.current?.getNativeScrollRef() as (ViewInstance & { getInnerViewRef?(): ViewInstance | null }) | null | undefined;
+		return { frame: scroll?.getBoundingClientRect(), content: scroll?.getInnerViewRef?.()?.getBoundingClientRect() };
 	};
+	const committedEnd = () => contentEnd(drawnRects().content?.height ?? contentHeight.current, viewportHeight.current - scrollInset.current, restingTop);
 	// Following the end past a row the reader opened loses it; the follow resumes if the end hardly moved.
 	const { readerOpens, afterOpening } = useStableFunctionProps({
 		readerOpens: () => {
@@ -787,7 +787,10 @@ function Timeline({
 		const letGo = wasHeld.current && floor === undefined;
 		wasHeld.current = floor !== undefined;
 		if (!letGo || followsTail.current || dragging.current) return;
-		if (committedEnd() - scrollOffset.current >= RESUME_SLOP) return setShowJump(true);
+		// Android drops the last scroll event of a burst, so where the content is drawn has to agree.
+		const { frame, content } = drawnRects();
+		const drawn = frame && content ? frame.y - content.y : scrollOffset.current;
+		if (committedEnd() - Math.min(drawn, scrollOffset.current) >= RESUME_SLOP) return setShowJump(true);
 		setFollowsTail(true);
 		setShowJump(false);
 		requestAnimationFrame(() => latestFollowTail.current());
