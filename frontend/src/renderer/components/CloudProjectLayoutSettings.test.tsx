@@ -251,7 +251,7 @@ it("keeps saved Cloud instructions when an older refresh finishes after the save
 	const refresh = client.invalidateQueries({ queryKey: ["cloud-project-settings"] });
 	await waitFor(() => expect(finishRefresh).toBeDefined());
 	await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
-	await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
+	await waitFor(() => expect(client.getQueryData(["cloud-project-settings", "https://cloud.test", "org-1", "p"])).toMatchObject({ config: { agentRules: "New worker." } }));
 	await act(async () => {
 		finishRefresh({ project: project({ agentRules: "Stale worker." }) });
 		await refresh;

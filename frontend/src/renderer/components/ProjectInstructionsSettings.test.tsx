@@ -236,7 +236,7 @@ describe("ProjectInstructionsSettings", () => {
 		const refresh = client.invalidateQueries({ queryKey: ["project", "p"] });
 		await waitFor(() => expect(finishRefresh).toBeDefined());
 		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
-		await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
+		await waitFor(() => expect(client.getQueryData(["project", "p"])).toMatchObject({ config: { agentRules: "New worker." } }));
 		await act(async () => {
 			finishRefresh({ data: { status: "ok", project: { id: "p", name: "Example", config: { agentRules: "Stale worker." } } } });
 			await refresh;
