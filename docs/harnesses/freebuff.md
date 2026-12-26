@@ -46,7 +46,8 @@ restore any Freebuff session that carries them, before writing any Freebuff
 state, with `STANDING_INSTRUCTIONS_UNSUPPORTED`. In practice every AO worker
 and orchestrator session carries standing instructions, so Freebuff sessions
 cannot start until a private channel is qualified with live evidence. Agent
-pickers show Freebuff disabled ("Can't start yet") until then.
+pickers show Freebuff disabled ("Can't start yet") until then, signed in or
+not, and its page in Settings says so.
 AO terminal messages, including follow-ups and lifecycle notifications, use
 Freebuff's native bracketed paste handler to preserve multiline text. Large
 messages appear as a native pasted-text attachment. Terminal escape sequences

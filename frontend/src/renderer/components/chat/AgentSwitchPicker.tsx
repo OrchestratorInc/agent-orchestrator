@@ -11,6 +11,7 @@ import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, u
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryOptions, isRefreshingCatalog, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useAgentManagementMenu } from "../../hooks/useAgentManagementMenu";
+import { canStartSessions } from "../../../../../packages/shared/session/session-unavailable-agents";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../../hooks/useAgentReadinessQuery";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useSettings } from "../../hooks/useSettings";
@@ -563,7 +564,7 @@ export function AgentModelPicker({
 		return name.startsWith(query) && query.length >= name.split(" ")[0].length;
 	};
 	// A match its agent cannot take now, or the agent cannot run, is listed dimmed and passed over by Enter.
-	const searchPickable = (row: PickerRow) => row.setup !== undefined || (pickable(row.harness) && !row.model.unavailableReason);
+	const searchPickable = (row: PickerRow) => (row.setup !== undefined ? canStartSessions(row.harness) : pickable(row.harness) && !row.model.unavailableReason);
 	const setupAction = (reason: string) => reason === t("agentSwitch.notInstalled") ? t("settings.harness.install")
 		: reason === t("agentSwitch.notSignedIn") ? t("shell.signIn")
 		: t("settings.harness.setup");
@@ -870,7 +871,7 @@ export function AgentModelPicker({
 							agent={row.harness}
 							label={row.label}
 							reason={row.setup}
-							action={setupAction(row.setup)}
+							action={canStartSessions(row.harness) ? setupAction(row.setup) : undefined}
 							optionId={optionID?.(row.id)}
 							searchActive={row.id === searchActiveID}
 							divided={index > 0 && matches[index - 1]?.setup === undefined}
@@ -1320,7 +1321,7 @@ function SetupRow({ agent, label, reason, action, optionId, searchActive, divide
 	agent: string;
 	label: string;
 	reason: string;
-	action: string;
+	action?: string;
 	optionId?: string;
 	searchActive: boolean;
 	divided: boolean;
@@ -1332,6 +1333,7 @@ function SetupRow({ agent, label, reason, action, optionId, searchActive, divide
 				id={optionId}
 				searchActive={searchActive}
 				textValue={label}
+				disabled={!action}
 				onSelect={() => onSetup(agent)}
 				className="text-xs text-foreground"
 			>
@@ -1340,7 +1342,7 @@ function SetupRow({ agent, label, reason, action, optionId, searchActive, divide
 					<span className="truncate font-medium">{label}</span>
 					<span className="truncate text-label text-muted-foreground">{reason}</span>
 				</span>
-				<span className="shrink-0 rounded-md bg-interactive-active px-2 py-1 text-caption font-medium">{action}</span>
+				{action ? <span className="shrink-0 rounded-md bg-interactive-active px-2 py-1 text-caption font-medium">{action}</span> : null}
 			</OptionMenuItem>
 		</div>
 	);

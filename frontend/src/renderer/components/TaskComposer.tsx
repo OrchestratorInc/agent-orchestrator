@@ -1901,7 +1901,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		launchableLocalDefault,
 		chatAgents: chatSwitchTargets(settings?.chatHarnesses),
 		fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
-		reasons: { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") },
+		reasons: { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup"), cannotStart: t("agentSwitch.cannotStart") },
 	}), [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, launchableLocalDefault, settings?.chatHarnesses, t]);
 	const catalogProjectId = isCloudProject || isStandalone ? "" : projectId ?? "";
 	// A pick from the picker's other agents: that agent, with the model and effort chosen
