@@ -4048,13 +4048,15 @@ func (m *Manager) recordTermination(ctx context.Context, id domain.SessionID, dr
 }
 
 func (m *Manager) recordKillTermination(ctx context.Context, id domain.SessionID, dropRestoreMarker bool, result *KillResult) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
-	defer cancel()
 	var markerErr error
 	if dropRestoreMarker {
-		markerErr = retryWhileDatabaseLocked(ctx, func() error { return m.store.DeleteSessionWorktrees(ctx, id) })
+		markerCtx, cancelMarker := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
+		markerErr = retryWhileDatabaseLocked(markerCtx, func() error { return m.store.DeleteSessionWorktrees(markerCtx, id) })
+		cancelMarker()
 	}
-	if err := retryWhileDatabaseLocked(ctx, func() error { return m.lcm.MarkTerminated(ctx, id) }); err != nil {
+	termCtx, cancelTerm := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
+	defer cancelTerm()
+	if err := retryWhileDatabaseLocked(termCtx, func() error { return m.lcm.MarkTerminated(termCtx, id) }); err != nil {
 		return errors.Errorf("kill %s: %w", id, errors.Join(err, markerErr))
 	}
 	result.terminated = true
@@ -4078,6 +4080,9 @@ func retryWhileDatabaseLocked(ctx context.Context, write func() error) error {
 		case <-ctx.Done():
 			return err
 		case <-time.After(databaseLockedRetryDelay):
+			if ctx.Err() != nil {
+				return err
+			}
 		}
 	}
 }
@@ -4265,6 +4270,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 		if err := m.recordKillTermination(ctx, id, !workspaceProject, &result); err != nil {
 			return result, err
 		}
+		var cancelAdmission context.CancelFunc
+		ctx, cancelAdmission = context.WithTimeout(context.WithoutCancel(ctx), budget)
+		defer cancelAdmission()
 		if cleanup == keepWorkspace {
 			m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable)
 			return result, nil

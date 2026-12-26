@@ -14170,15 +14170,37 @@ func (l *lockedLCM) MarkTerminated(ctx context.Context, id domain.SessionID) err
 	return l.fakeLCM.MarkTerminated(ctx, id)
 }
 
+type lockedMarkerStore struct {
+	*fakeStore
+	unlockAt time.Time
+}
+
+func (l *lockedMarkerStore) GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.ProjectRecord{}, false, err
+	}
+	return l.fakeStore.GetProject(ctx, id)
+}
+
+func (l *lockedMarkerStore) DeleteSessionWorktrees(ctx context.Context, id domain.SessionID) error {
+	if time.Now().Before(l.unlockAt) {
+		time.Sleep(5 * time.Second)
+		return fmt.Errorf("delete session worktrees: %w", busyDatabaseError{})
+	}
+	return l.fakeStore.DeleteSessionWorktrees(ctx, id)
+}
+
 func TestKill_WaitsOutALockedDatabase(t *testing.T) {
 	for _, tc := range []struct {
-		name               string
-		reviewer, terminal time.Duration
-		terminated         bool
+		name                       string
+		reviewer, terminal, marker time.Duration
+		wantErr, terminated        bool
 	}{
-		{"reviewer write", 25 * time.Second, 0, true},
-		{"termination write", 0, 25 * time.Second, true},
-		{"longer than the budget", time.Hour, 0, false},
+		{name: "reviewer write", reviewer: 25 * time.Second, terminated: true},
+		{name: "termination write", terminal: 25 * time.Second, terminated: true},
+		{name: "restore marker", marker: 25 * time.Second, terminated: true},
+		{name: "longer than the budget", reviewer: time.Hour, wantErr: true},
+		{name: "restore marker longer than the budget", marker: time.Hour, wantErr: true, terminated: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -14186,12 +14208,13 @@ func TestKill_WaitsOutALockedDatabase(t *testing.T) {
 				st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Activity: domain.Activity{State: domain.ActivityExited}}
 				m.SetReviewerTerminator(&lockedReviewerTerminator{unlockAt: time.Now().Add(tc.reviewer)})
 				m.lcm = &lockedLCM{fakeLCM: &fakeLCM{store: st}, unlockAt: time.Now().Add(tc.terminal)}
+				m.store = &lockedMarkerStore{fakeStore: st, unlockAt: time.Now().Add(tc.marker)}
 
 				_, err := m.Kill(context.Background(), "mer-1")
-				if (err == nil) != tc.terminated {
-					t.Fatalf("kill error = %v, want success %v", err, tc.terminated)
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("kill error = %v, want error %v", err, tc.wantErr)
 				}
-				if !tc.terminated && !errors.As(err, &busyDatabaseError{}) {
+				if tc.wantErr && !errors.As(err, &busyDatabaseError{}) {
 					t.Fatalf("kill error = %v, want the database error", err)
 				}
 				if got := st.sessions["mer-1"].IsTerminated; got != tc.terminated {
@@ -14200,6 +14223,24 @@ func TestKill_WaitsOutALockedDatabase(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestRequestKill_SchedulesCleanupWhenTerminalIntentOutlastsTeardown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, st, _, ws := newManager()
+		st.sessions["mer-1"] = mkLive("mer-1")
+		m.killTeardown = 20 * time.Second
+		m.lcm = &lockedLCM{fakeLCM: &fakeLCM{store: st}, unlockAt: time.Now().Add(25 * time.Second)}
+		m.store = &lockedMarkerStore{fakeStore: st}
+
+		result, err := m.RequestKill(context.Background(), "mer-1")
+		if err != nil {
+			t.Fatalf("RequestKill: %v", err)
+		}
+		if !st.sessions["mer-1"].IsTerminated || ws.destroyed != 1 {
+			t.Fatalf("terminated=%v workspace=%d result=%+v, want terminated and cleaned up", st.sessions["mer-1"].IsTerminated, ws.destroyed, result)
+		}
+	})
 }
 
 // TestKill_TerminatesEvenWhenTeardownBudgetExpires is the third #5463 path,
