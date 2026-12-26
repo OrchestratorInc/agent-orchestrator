@@ -55,6 +55,8 @@ var (
 // transferStaleAfter is when an unfinished transfer's files are swept.
 const transferStaleAfter = 7 * 24 * time.Hour
 
+const transferCleanupBudget = 2 * time.Minute
+
 var (
 	transferIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$`)
 	commitSHAPattern  = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -670,15 +672,36 @@ func (m *Manager) archiveMovedWorktree(ctx context.Context, rec domain.SessionRe
 	}
 	ws := workspaceInfo(rec)
 	if _, err := os.Stat(ws.Path); err == nil {
+		if rec.IsTerminated {
+			if err := m.runPreRemove(rec, ws.Path); err != nil {
+				return err
+			}
+			// The untimed hook may outlast the caller's deadline. Removal gets a
+			// fresh budget that shutdown still stops; the marker then survives.
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(m.backgroundContext, transferCleanupBudget)
+			defer cancel()
+		}
 		if _, err := m.workspace.StashUncommitted(ctx, ws); err != nil {
 			return err
 		}
 		if err := m.workspace.ForceDestroy(ctx, ws); err != nil {
 			return err
 		}
-		m.cleanupAgentWorkspace(ctx, rec, ws.Path)
 		m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionRemoved)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if errors.Is(err, os.ErrNotExist) {
+		// The caller's deadline may be spent. The rest gets the same fresh,
+		// shutdown-aware budget as removal after the hook.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(m.backgroundContext, transferCleanupBudget)
+		defer cancel()
+	} else {
+		return err
+	}
+	// Agent state outlives the folder, so a replay after removal clears it too.
+	// If shutdown cut it short, the error keeps the marker for the next boot.
+	m.cleanupAgentWorkspace(ctx, rec, ws.Path)
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return m.releaseTransferBranch(ctx, rec, departure)
@@ -1105,7 +1128,7 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 	} else if !ok {
 		return domain.SessionMovedTo{}, ErrTransferNotPending
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), transferCleanupBudget)
 	defer cancel()
 	if dest.Resumed && rec.Harness == domain.HarnessClaudeCode {
 		if err := removeMovedConversation(dir); err != nil {
@@ -1157,6 +1180,12 @@ type transferCleanup struct {
 }
 
 // A restart can interrupt cleanup after the destination has been recorded.
+//
+// An ended source's Cleanup steps run without a time limit, so its replay runs
+// in the background: one stuck step must not hold up startup recovery of every
+// other session. CommitTransfer still serializes it with other moves of the
+// session, shutdown stops it, and the marker stays until cleanup succeeds. A
+// source that is still running is ended here, before the live pass checks it.
 func (m *Manager) retryTransferCleanup(ctx context.Context) {
 	if m.dataDir == "" {
 		return
@@ -1176,9 +1205,17 @@ func (m *Manager) retryTransferCleanup(ctx context.Context) {
 		if err != nil || !ok || moved.TransferID != entry.Name() {
 			continue
 		}
-		if _, err := m.CommitTransfer(ctx, cleanup.Source, entry.Name(), cleanup.Destination); err != nil {
-			m.logger.Warn("transfer: cleanup remains pending", "sessionID", cleanup.Source, "error", err)
+		transferID := entry.Name()
+		replay := func(ctx context.Context) {
+			if _, err := m.CommitTransfer(ctx, cleanup.Source, transferID, cleanup.Destination); err != nil {
+				m.logger.Warn("transfer: cleanup remains pending", "sessionID", cleanup.Source, "error", err)
+			}
 		}
+		if rec, err := m.getRecord(ctx, cleanup.Source); err == nil && rec.IsTerminated {
+			m.runInBackground(func() { replay(m.backgroundContext) })
+			continue
+		}
+		replay(ctx)
 	}
 }
 
