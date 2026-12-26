@@ -393,6 +393,7 @@
 	"chat.usageLimit.resetsAt": "将于 {{time}} 重置。",
 	"chat.usageLimit.waiting": "自动恢复正在等待重试。",
 	"chat.usageLimit.resume": "恢复",
+	"chat.usageLimit.resumeOn": "使用 {{name}} 恢复",
 	"chat.usageLimit.cancelAutoResume": "取消自动恢复",
 	"chat.usageLimit.autoResume": "重置时自动恢复",
 	"chat.usageLimit.switchAgent": "要立即继续，请在下方选择其他智能体。",
