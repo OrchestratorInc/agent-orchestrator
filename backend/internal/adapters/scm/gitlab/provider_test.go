@@ -1223,6 +1223,30 @@ func TestSCMCredentialsAvailable_HostTokens(t *testing.T) {
 	if err == nil {
 		t.Errorf("no default token + hostToken error: want non-nil error, got nil")
 	}
+
+	// Default token transient error + valid hostToken → true.
+	pDefaultErrWithHost, _ := NewProvider(ProviderOptions{
+		Client:             NewClient(ClientOptions{Token: errSrc}),
+		SkipTokenPreflight: true,
+		AllowedHosts:       []string{"gitlab.internal"},
+		HostTokens: map[string]TokenSource{
+			"gitlab.internal": StaticTokenSource("host-token-123"),
+		},
+	})
+	avail, err = pDefaultErrWithHost.SCMCredentialsAvailable(context.Background())
+	if err != nil || !avail {
+		t.Errorf("default transient error + valid hostToken: want (true, nil), got (%v, %v)", avail, err)
+	}
+
+	// Default token transient error, no hostTokens → false with error (retryable).
+	pDefaultErrOnly, _ := NewProvider(ProviderOptions{
+		Client:             NewClient(ClientOptions{Token: errSrc}),
+		SkipTokenPreflight: true,
+	})
+	avail, err = pDefaultErrOnly.SCMCredentialsAvailable(context.Background())
+	if avail || err == nil {
+		t.Errorf("default transient error, no hostTokens: want (false, non-nil err), got (%v, %v)", avail, err)
+	}
 }
 
 // errorTokenSource is a test TokenSource that always returns the given error.
