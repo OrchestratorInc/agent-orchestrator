@@ -636,7 +636,7 @@ function ArtifactViewerBody({
 							{remotePage ? (
 								<HostArtifactPageFrame cacheGroup={`host:${hostId}:${sessionId}:${artifact.path}`} cacheKey={`host:${hostId}:${sessionId}:${artifact.path}:${artifact.updatedAt}`} hostId={hostId} key={`${page}:${artifact.updatedAt}`} path={artifact.path} sessionId={sessionId} title={artifact.name} url={page} />
 							) : (
-								<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} owner={{ sessionId, path: artifact.path }} revision={artifact.updatedAt} src={page} title={artifact.name} />
+								<ArtifactPageFrame key={page} owner={{ sessionId, path: artifact.path }} revision={artifact.updatedAt} src={page} title={artifact.name} />
 							)}
 						</ArtifactPageFeedback>
 					</ArtifactZoomContext.Provider>
