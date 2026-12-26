@@ -22,6 +22,10 @@ import { SettingsSection } from "./SettingsSection";
 import { ThisComputerAccess } from "./ThisComputerAccess";
 
 type SavedHost = { hostId: string; label: string; url: string };
+type AddLink = { label: string; url: string; code: string };
+
+// A link main handed over after this page had already closed, for its next mount.
+let undeliveredLink: AddLink | null = null;
 
 export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) {
 	const { t } = useTranslation();
@@ -31,6 +35,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const setAutoUpdate = useUiStore((state) => state.setAutoUpdateRemoteHosts);
 	const syncHarnessUpdates = useUiStore((state) => state.syncHarnessUpdates);
 	const setSyncHarnessUpdates = useUiStore((state) => state.setSyncHarnessUpdates);
+	const setPageOpen = useUiStore((state) => state.setRemoteHostsPageOpen);
 	const { status, signIn } = useCloudSession();
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
@@ -45,12 +50,15 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const [editing, setEditing] = useState<SavedHost | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [formError, setFormError] = useState("");
+	const [fromLink, setFromLink] = useState(false);
+	const [offeredLink, setOfferedLink] = useState<AddLink | null>(null);
 	const [confirmingRemoval, setConfirmingRemoval] = useState<SavedHost | null>(null);
 	const [confirmingUpdate, setConfirmingUpdate] = useState<(SavedHost & { version: string }) | null>(null);
 	const [askingUpdate, setAskingUpdate] = useState("");
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState("");
 	const formRef = useRef<HTMLFormElement>(null);
+	const formInUseRef = useRef(false);
 	const localVersion = useHostUpdateStore((state) => state.localVersion);
 	const hostUpdates = useHostUpdateStore((state) => state.byUrl);
 	const localUpdate = useUpdateStatus();
@@ -75,6 +83,50 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [status]);
 
+	useEffect(() => {
+		setPageOpen(true);
+		return () => setPageOpen(false);
+	}, [setPageOpen]);
+
+	const formInUse = busy || editing !== null || label !== "" || url !== "" || password !== "";
+	useEffect(() => {
+		formInUseRef.current = formInUse;
+	}, [formInUse]);
+
+	const fillFromLink = (link: AddLink) => {
+		formInUseRef.current = true;
+		setEditing(null);
+		setLabel(link.label);
+		setUrl(link.url);
+		setPassword(link.code);
+		setFormError("");
+		setFromLink(true);
+		setOfferedLink(null);
+	};
+
+	useEffect(() => {
+		if (status === "loading") return;
+		let live = true;
+		const take = async () => {
+			const link = await aoBridge.remotes.takePendingAddLink() ?? undeliveredLink;
+			undeliveredLink = null;
+			if (!link || status !== "authenticated") return;
+			if (!live) {
+				undeliveredLink = link;
+				return;
+			}
+			if (formInUseRef.current) setOfferedLink(link);
+			else fillFromLink(link);
+			formRef.current?.scrollIntoView?.({ block: "nearest" });
+		};
+		void take();
+		const off = aoBridge.remotes.onAddLink(() => void take());
+		return () => {
+			live = false;
+			off();
+		};
+	}, [status]);
+
 	const askAppHost = async (host: SavedHost) => {
 		if (askingUpdate) return;
 		setAskingUpdate(host.url);
@@ -95,6 +147,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		setUrl("");
 		setPassword("");
 		setFormError("");
+		setFromLink(false);
 	};
 
 	const save = async (event: FormEvent<HTMLFormElement>) => {
@@ -224,6 +277,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 							setUrl(host.url);
 							setPassword("");
 							setFormError("");
+							setFromLink(false);
 							formRef.current?.scrollIntoView?.({ block: "nearest" });
 						}} size="icon-sm" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-md" /></Button>
 						<Button aria-label={t("remote.removeHost", { label: host.label })} disabled={busy || removeBusy} onClick={() => {
@@ -246,6 +300,15 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		<form className="flex w-full flex-col" onSubmit={(event) => void save(event)} ref={formRef}>
 			<SettingsSection title={editing ? t("remote.editHost", { label: editing.label }) : t("remote.addHost")} grouped>
 				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t("remote.setupHint")}</p>
+				{fromLink && !editing ? <p className="settings-content-row text-pretty text-control leading-4 text-warning" role="status">{t("remote.filledFromLink")}</p> : null}
+				{offeredLink ? (
+					<SettingsRow label={t("remote.linkOffered")} description={<span className="wrap-anywhere" role="status">{t("remote.linkOfferedDescription", { name: offeredLink.label, address: offeredLink.url })}</span>}>
+						<div className="flex items-center gap-1">
+							<Button onClick={() => setOfferedLink(null)} size="sm" type="button" variant="quiet">{t("usage.plan.dismiss")}</Button>
+							<Button disabled={busy} onClick={() => fillFromLink(offeredLink)} size="sm" type="button" variant="quiet">{t("profile.pictureReplace")}</Button>
+						</div>
+					</SettingsRow>
+				) : null}
 				<SettingsRow label={t("remote.name")}><Input aria-label={t("remote.name")} className="w-80 max-w-full" disabled={busy} maxLength={64} onChange={(event) => setLabel(event.target.value)} required value={label} /></SettingsRow>
 				<SettingsRow label={t("mobile.address")}><Input aria-label={t("mobile.address")} className="w-80 max-w-full" disabled={busy} inputMode="url" onChange={(event) => setUrl(event.target.value)} placeholder={t("remote.addressPlaceholder")} required value={url} /></SettingsRow>
 				<SettingsRow label={t("remote.connectionPassword")}><Input aria-label={t("remote.connectionPassword")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setPassword(event.target.value)} placeholder={editing?.hostId ? t("remote.keepPassword") : undefined} required={!editing?.hostId} type="password" value={password} /></SettingsRow>

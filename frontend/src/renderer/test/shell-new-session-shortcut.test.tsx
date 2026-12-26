@@ -19,7 +19,7 @@ const shellMocks = vi.hoisted(() => {
 		keyboardShortcutsListener: undefined as (() => void) | undefined,
 		quitConfirmListener: undefined as ((request: { keepsRunning: boolean }) => void) | undefined,
 		newShellTerminalListener: undefined as (() => void) | undefined,
-		openSettingsListener: undefined as (() => void) | undefined,
+		openSettingsListener: undefined as ((section?: string) => void) | undefined,
 		previousSessionListener: undefined as (() => void) | undefined,
 		nextSessionListener: undefined as (() => void) | undefined,
 		appShortcutListeners: new Set<(event: AppShortcutEvent) => void>(),
@@ -100,7 +100,7 @@ const shellMocks = vi.hoisted(() => {
 			createdAt: new Date().toISOString(),
 			optimistic: true as const,
 		})),
-		onOpenSettingsShortcut: vi.fn((listener: () => void) => {
+		onOpenSettingsShortcut: vi.fn((listener: (section?: string) => void) => {
 			state.openSettingsListener = listener;
 			return vi.fn();
 		}),
@@ -1503,6 +1503,17 @@ describe("shell application shortcut subscriptions", () => {
 
 		expect(useUiStore.getState().settingsModal).toEqual({ scope: "global" });
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
+	});
+
+	it("leaves an open Remote hosts page mounted when a link asks for it", async () => {
+		await renderShell();
+		act(() => shellMocks.state.openSettingsListener?.("remoteHosts"));
+		const opened = useUiStore.getState().settingsModal;
+		expect(opened).toMatchObject({ scope: "global", section: "remoteHosts" });
+		act(() => useUiStore.getState().setRemoteHostsPageOpen(true));
+		act(() => shellMocks.state.openSettingsListener?.("remoteHosts"));
+		expect(useUiStore.getState().settingsModal).toBe(opened);
+		act(() => useUiStore.getState().setRemoteHostsPageOpen(false));
 	});
 
 	// Sidebar order for the fixture: sess-3, sess-1 (newest first; terminated
