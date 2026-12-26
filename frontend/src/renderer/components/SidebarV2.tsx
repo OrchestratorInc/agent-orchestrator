@@ -248,6 +248,10 @@ function useReorderSensors(keyboardOptions = KEYBOARD_SENSOR_OPTIONS) {
 	);
 }
 
+const PLACE_SORTABLE_PREFIX = "place:";
+const placeSortableId = (key: string) => `${PLACE_SORTABLE_PREFIX}${key}`;
+const placeKeyOf = (id: string) => id.slice(PLACE_SORTABLE_PREFIX.length);
+const isPlaceDrag = (entry: { data: DataRef } | null | undefined) => entry?.data.current?.kind === "place";
 const isPinnedOrchestrator = (entry: { data: DataRef } | null | undefined) => entry?.data.current?.pinned === true;
 const sameDropSide = (a: { data: DataRef } | null | undefined, b: { data: DataRef }) => isPinnedOrchestrator(a) === isPinnedOrchestrator(b) && a?.data.current?.place === b.data.current?.place;
 
@@ -800,7 +804,8 @@ export const SidebarV2 = memo(function SidebarV2({
 		() => sidebarOrchestrators(projectWorkspaces, remoteWorkspaces, { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId }, workerOwners),
 		[projectWorkspaces, remoteWorkspaces, orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId, workerOwners],
 	);
-	const orchestratorLayout = useMemo(() => orchestratorSidebarLayout(sortedBots, pinnedOrchestratorIds, remoteHosts), [sortedBots, pinnedOrchestratorIds, remoteHosts]);
+	const placeOrder = useSidebarViewStore((state) => state.placeOrder);
+	const orchestratorLayout = useMemo(() => orchestratorSidebarLayout(sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder), [sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder]);
 	const listedBots = useMemo(() => [...orchestratorLayout.pinned, ...orchestratorLayout.places.flatMap((place) => place.projects)], [orchestratorLayout]);
 	const projectAvatars = useProjectAvatars(projectWorkspaces);
 	const { mutate: pinSessionMutate } = usePinSession();
@@ -1647,6 +1652,8 @@ function OrchestratorsSection({
 	const setPinnedOpen = useSidebarViewStore((state) => state.setPinnedOpen);
 	const pinnedKeys = useMemo(() => pinned.map((project) => sessionUiKey(project.id, project.hostId)), [pinned]);
 	const listedIds = useMemo(() => places.flatMap((place) => place.ids), [places]);
+	const placeIds = useMemo(() => places.map((place) => placeSortableId(place.key)), [places]);
+	const setPlaceOrder = useSidebarViewStore((state) => state.setPlaceOrder);
 	const labelled = places.length > 1 || places[0]?.kind === "host";
 	const placeOf = useMemo(
 		() => new Map(places.flatMap((place) => place.ids.map((id) => [id, place.key] as const))),
@@ -1715,6 +1722,15 @@ function OrchestratorsSection({
 	}, [listedIds, setOrchestratorOrder, setSort]);
 
 	const onDragStart = useCallback(({ active }: DragStartEvent) => {
+		if (isPlaceDrag(active)) {
+			dragListRef.current = listRef.current;
+			const groups = Array.from(listRef.current?.querySelectorAll("[data-orchestrator-place]") ?? []);
+			const first = groups.at(0);
+			const last = groups.at(-1);
+			dragBlockRef.current = first && last ? { first, last } : null;
+			setListDragging(true);
+			return;
+		}
 		const activeId = String(active.id);
 		const activePinned = pinnedIds.includes(activeId);
 		const list = (activePinned ? pinnedListRef : listRef).current;
@@ -1732,6 +1748,17 @@ function OrchestratorsSection({
 		const activeId = String(active.id);
 		const overId = over ? String(over.id) : null;
 		dragClickGuard.markDragEnded(activeId);
+		if (isPlaceDrag(active)) {
+			flushSync(() => {
+				const next = overId && isPlaceDrag(over) ? reorderById(placeIds, activeId, overId) : null;
+				if (next) {
+					const keys = next.map(placeKeyOf);
+					setPlaceOrder([...keys, ...useSidebarViewStore.getState().placeOrder.filter((key) => !keys.includes(key))]);
+				}
+				setListDragging(false);
+			});
+			return;
+		}
 		const activePinned = pinnedIds.includes(activeId);
 		flushSync(() => {
 			if (overId && pinnedIds.includes(overId) === activePinned && placeOf.get(overId) === placeOf.get(activeId)) {
@@ -1741,7 +1768,7 @@ function OrchestratorsSection({
 			}
 			setListDragging(false);
 		});
-	}, [dragClickGuard, listedIds, pinnedIds, pinnedKeys, placeOf, setOrchestratorOrder, setPinnedOrchestratorOrder]);
+	}, [dragClickGuard, listedIds, pinnedIds, pinnedKeys, placeIds, placeOf, setOrchestratorOrder, setPinnedOrchestratorOrder, setPlaceOrder]);
 
 	const onDragCancel = useCallback(() => setListDragging(false), []);
 	const renderRow = (project: BotWorkspace, inPinned = false) => {
@@ -1847,17 +1874,21 @@ function OrchestratorsSection({
 					testId="sidebar-orchestrators-scroller"
 					wrapperClassName="flex flex-col grow"
 				>
-					<SortableContext items={listedIds} strategy={verticalListSortingStrategy}>
+					<SortableContext items={placeIds} strategy={verticalListSortingStrategy}>
 						<div className={rowsClass} ref={listRef}>
 							{places.map((place) => (
 								<OrchestratorPlaceGroup
+									consumeDragClick={dragClickGuard.consumeClick}
 									detailed={detailed}
 									host={place.hostId ? remoteHosts.find((host) => host.hostId === place.hostId) : undefined}
 									key={place.key}
 									labelled={labelled}
+									listIsDragging={listDragging}
 									place={place}
 								>
-									{place.projects.map((project) => renderRow(project))}
+									<SortableContext items={place.ids} strategy={verticalListSortingStrategy}>
+										{place.projects.map((project) => renderRow(project))}
+									</SortableContext>
 								</OrchestratorPlaceGroup>
 							))}
 						</div>
@@ -1873,11 +1904,15 @@ function clearStuckRows(list: HTMLElement | null, enabled: boolean) {
 	return enabled && list && scroller ? keepStuckOrchestratorRowsClear(list, scroller) : undefined;
 }
 
-function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
+const PLACE_SORTABLE_DATA = { kind: "place" } as const;
+
+function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDragging, consumeDragClick, children }: {
 	place: OrchestratorPlace;
 	host?: RemoteHost;
 	detailed: boolean;
 	labelled: boolean;
+	listIsDragging: boolean;
+	consumeDragClick: (id: string) => boolean;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -1902,6 +1937,9 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 	const [removeError, setRemoveError] = useState("");
 	const cloudBaseUrl = useSettings().settings?.cloudControlPlaneUrl ?? "";
 	const actions = labelled && remote && host ? host : undefined;
+	const placeId = placeSortableId(place.key);
+	const sortable = useSortable({ animateLayoutChanges: noLayoutAnimation, data: PLACE_SORTABLE_DATA, disabled: !labelled || editing, id: placeId });
+	const dragHandle = { ...sortable.attributes, ...sortable.listeners, ref: sortable.setActivatorNodeRef };
 	const beginRename = () => {
 		renamingRef.current = true;
 		cancelledRef.current = false;
@@ -2006,10 +2044,14 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 						/>
 					) : (
 						<Pressable
+							{...dragHandle}
 							aria-expanded={!collapsed}
 							className="group/place-toggle flex h-full min-w-0 flex-1 items-center gap-1 rounded-sm text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
 							data-orchestrator-place-toggle=""
-							onClick={() => place.hostId && setHostCollapsed(place.hostId, !collapsed)}
+							onClick={() => {
+								if (consumeDragClick(placeId)) return;
+								if (place.hostId) setHostCollapsed(place.hostId, !collapsed);
+							}}
 							type="button"
 						>
 							<span className="min-w-0 truncate">{label}</span>
@@ -2054,12 +2096,20 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 		</ContextMenu>
 	) : labelled ? (
 		<div className="flex h-7 shrink-0 items-center gap-1.5 pl-2.5 pr-1 pt-1 text-caption text-passive" data-orchestrator-place-label="">
-			<span className="min-w-0 flex-1 truncate">{label}</span>
+			<span {...dragHandle} className="min-w-0 flex-1 truncate rounded-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring">{label}</span>
 			{status}
 		</div>
 	) : null;
 	return (
-		<div aria-label={labelled ? label : undefined} className="flex flex-col" data-orchestrator-place={place.kind} role={labelled ? "group" : undefined}>
+		<div
+			aria-label={labelled ? label : undefined}
+			className={cn("flex flex-col", sortable.isDragging && "relative z-chrome opacity-60")}
+			data-orchestrator-place={place.kind}
+			ref={sortable.setNodeRef}
+			role={labelled ? "group" : undefined}
+			// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
+			style={sortableRowStyle({ ...sortable, dropTransitionDisabled: !listIsDragging })}
+		>
 			{heading}
 			{actions ? (
 				<ConfirmDialog
