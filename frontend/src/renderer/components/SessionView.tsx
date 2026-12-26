@@ -2849,7 +2849,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					// A working or flagged session shows its sidebar mark beside the logo,
 					// so a pane waiting on the user reads the same as its row. A quiet one
 					// shows nothing: being on screen keeps it read.
-					status: paneIndicator === null ? undefined : <SessionStatusDot indicator={paneIndicator} session={shown} />,
+					status: paneIndicator === null ? undefined : <SessionStatusDot session={shown} />,
 				};
 			}
 			if (key === SESSION_TAB_KEY) {
