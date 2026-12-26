@@ -214,10 +214,10 @@ func ResolveCopilotBinary(ctx context.Context) (string, error) {
 		if home, err := os.UserHomeDir(); err == nil {
 			candidates = append(candidates, filepath.Join(home, ".copilot", "bin", "copilot.exe"))
 		}
+		candidates = append(candidates, binaryutil.WindowsPackageManagerBinCandidates("copilot")...)
 		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
 			candidates = append(candidates, filepath.Join(localAppData, "GitHubCopilotCLI", "copilot.exe"))
 		}
-		candidates = append(candidates, binaryutil.WindowsPackageManagerBinCandidates("copilot")...)
 		for _, candidate := range candidates {
 			if hookutil.IsExecutableFile(candidate) {
 				return candidate, nil
