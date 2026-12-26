@@ -13,10 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func symlink(t *testing.T, target, path string) {
 	t.Helper()
+	testenv.RequireSymlink(t)
 	err := os.Symlink(target, path)
 	if errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.EOPNOTSUPP) || (runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission)) {
 		t.Skipf("symlink creation unsupported: %v", err)

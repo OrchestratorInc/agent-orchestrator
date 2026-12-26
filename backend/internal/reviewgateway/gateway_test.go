@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func testManifest(t *testing.T) Manifest {
@@ -40,7 +42,7 @@ func TestPrepareEnvironmentUsesPrivateAOOwnedDirectoriesAndImmutableManifest(t *
 			t.Fatalf("path %q is outside data dir %q", path, dataDir)
 		}
 		info, err := os.Stat(path)
-		if err != nil || info.Mode().Perm() != 0o700 {
+		if err != nil || (testenv.HasUnixModes() && info.Mode().Perm() != 0o700) {
 			t.Fatalf("directory %q mode = %v, err = %v", path, info.Mode().Perm(), err)
 		}
 	}
@@ -48,7 +50,7 @@ func TestPrepareEnvironmentUsesPrivateAOOwnedDirectoriesAndImmutableManifest(t *
 		t.Fatalf("TUI environment = %#v", got)
 	}
 	info, err := os.Stat(env.ManifestPath)
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || (testenv.HasUnixModes() && info.Mode().Perm() != 0o600) {
 		t.Fatalf("manifest mode = %v, err = %v", info.Mode().Perm(), err)
 	}
 
@@ -75,7 +77,7 @@ func TestPrepareHostTrustedEnvironmentUsesPrivateAOOwnedDirectories(t *testing.T
 		if relErr != nil || strings.HasPrefix(rel, "..") || statErr != nil {
 			t.Fatalf("private AO-owned directory %q: rel=%q relErr=%v statErr=%v", path, rel, relErr, statErr)
 		}
-		if info.Mode().Perm() != 0o700 {
+		if testenv.HasUnixModes() && info.Mode().Perm() != 0o700 {
 			t.Fatalf("private AO-owned directory %q mode = %v", path, info.Mode().Perm())
 		}
 	}

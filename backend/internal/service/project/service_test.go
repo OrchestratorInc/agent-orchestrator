@@ -2612,6 +2612,7 @@ func TestManager_InitializeRepositoryCreatesNewProjectFolder(t *testing.T) {
 	t.Run("refuses a path in Orchestrator's state and makes no folders", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		t.Setenv("GIT_CEILING_DIRECTORIES", home)
 		_, err := m.InitializeRepository(ctx, project.InitializeRepositoryInput{Path: filepath.Join(home, ".ao", "x", "y"), Create: true})
 		wantCode(t, err, "PROJECT_SETUP_PATH_UNSAFE")

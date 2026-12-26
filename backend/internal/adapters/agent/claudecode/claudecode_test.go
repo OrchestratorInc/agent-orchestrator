@@ -1459,6 +1459,7 @@ func TestPreLaunchMarksAutoDefaultNudgeSeenOnlyWhenOffered(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv("CLAUDE_CONFIG_DIR", "")
 			settingsPath := filepath.Join(home, ".claude", "settings.json")
 			if tt.userSettings != "" {
@@ -1590,6 +1591,7 @@ func TestClaudeLaunchConfigPathsFollowTheLaunchConfigDir(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv("CLAUDE_CONFIG_DIR", tt.daemon)
 			settings, global, err := claudeLaunchConfigPaths(tt.env)
 			if err != nil {
@@ -1610,6 +1612,7 @@ func TestPreLaunchUsesTheLaunchClaudeConfigDir(t *testing.T) {
 	home := t.TempDir()
 	daemonDir := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", daemonDir)
 	homeSeed := `{"userID":"home"}`
 	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(homeSeed), 0o600); err != nil {

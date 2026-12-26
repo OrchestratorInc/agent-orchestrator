@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestPiExtensionOnlyEndsSessionOnQuit(t *testing.T) {
@@ -172,8 +174,6 @@ if [ "$1" = "--version" ]; then
 fi
 exit 2
 `
-	if err := os.WriteFile(path, []byte(source), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return path
+	cmdSource := "@echo off\nif \"%~1\"==\"--version\" (\n  echo pi " + version + "\n  exit /b 0\n)\nexit /b 2\n"
+	return testenv.WriteScript(t, path, source, cmdSource)
 }

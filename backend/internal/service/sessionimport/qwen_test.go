@@ -69,7 +69,7 @@ func qwenConversation(project string) []map[string]any {
 
 func TestQwenTranscriptParsing(t *testing.T) {
 	root := t.TempDir()
-	project := "/work/repo"
+	project := workRepo
 	path := writeQwenChat(t, root, project, qwenID, qwenConversation(project))
 
 	got, err := readTranscript(context.Background(), domain.HarnessQwen, root, path)
@@ -101,7 +101,7 @@ func TestQwenTranscriptParsing(t *testing.T) {
 
 func TestQwenDiscoverSkipsArchiveAndNonTranscripts(t *testing.T) {
 	root := t.TempDir()
-	project := "/work/repo"
+	project := workRepo
 	writeQwenChat(t, root, project, qwenID, qwenConversation(project))
 	// Archived chats and non-transcript files in the project dir must not be offered.
 	projectDir := filepath.Join(root, "projects", "-synthetic-"+qwenID)
@@ -136,7 +136,7 @@ func TestQwenDiscoverSkipsArchiveAndNonTranscripts(t *testing.T) {
 
 func TestQwenNativeIdentityMismatch(t *testing.T) {
 	root := t.TempDir()
-	path := writeQwenChat(t, root, "/work/repo", qwenID, []map[string]any{
+	path := writeQwenChat(t, root, workRepo, qwenID, []map[string]any{
 		{"type": "user", "provenance": "real_user", "sessionId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "timestamp": time.Now(),
 			"message": map[string]any{"role": "user", "parts": []map[string]any{{"text": "hi"}}}},
 	})
@@ -148,7 +148,7 @@ func TestQwenNativeIdentityMismatch(t *testing.T) {
 func TestQwenPromptlessIsNotAConversation(t *testing.T) {
 	root := t.TempDir()
 	// Only assistant output and injected context, no real user prompt.
-	path := writeQwenChat(t, root, "/work/repo", qwenID, []map[string]any{
+	path := writeQwenChat(t, root, workRepo, qwenID, []map[string]any{
 		{"type": "user", "provenance": "system", "timestamp": time.Now(),
 			"message": map[string]any{"role": "user", "parts": []map[string]any{{"text": "injected"}}}},
 		{"type": "assistant", "provenance": "assistant_output", "timestamp": time.Now(),
@@ -193,10 +193,10 @@ func TestQwenOversizeAndTornRecords(t *testing.T) {
 	maxRecordBytes, maxSkimString = 1024, 512
 	t.Cleanup(func() { maxRecordBytes, maxSkimString = oldRecord, oldString })
 	root := t.TempDir()
-	records := qwenConversation("/work/repo")
+	records := qwenConversation(workRepo)
 	records = append(records, map[string]any{"type": "assistant", "provenance": "assistant_output",
 		"message": map[string]any{"parts": []map[string]any{{"text": strings.Repeat("x", 4096)}, {"text": "Readable tail"}}}})
-	path := writeQwenChat(t, root, "/work/repo", qwenID, records)
+	path := writeQwenChat(t, root, workRepo, qwenID, records)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +279,7 @@ func TestQwenTranscriptFollowsActiveBranchAfterRewind(t *testing.T) {
 					qwenLinkedRecord("a3", "tool", "assistant", "replacement answer"),
 					qwenLinkedRecord("metadata", "a3", "system", ""))
 			}
-			path := writeQwenChat(t, root, "/work/repo", qwenID, records)
+			path := writeQwenChat(t, root, workRepo, qwenID, records)
 			got, err := readTranscript(context.Background(), domain.HarnessQwen, root, path)
 			if err != nil {
 				t.Fatal(err)
@@ -298,7 +298,7 @@ func TestQwenTranscriptFollowsActiveBranchAfterRewind(t *testing.T) {
 
 func TestQwenRewindToStartRefusesDiscardedConversation(t *testing.T) {
 	root := t.TempDir()
-	path := writeQwenChat(t, root, "/work/repo", qwenID, []map[string]any{
+	path := writeQwenChat(t, root, workRepo, qwenID, []map[string]any{
 		qwenLinkedRecord("u1", "", "user", "discarded prompt"),
 		qwenLinkedRecord("a1", "u1", "assistant", "discarded answer"),
 		qwenLinkedRecord("rewind", "", "system", ""),
@@ -312,7 +312,7 @@ func TestQwenParentTraversalIsBounded(t *testing.T) {
 	for _, parent := range []string{"missing", "a1"} {
 		t.Run(parent, func(t *testing.T) {
 			root := t.TempDir()
-			path := writeQwenChat(t, root, "/work/repo", qwenID, []map[string]any{
+			path := writeQwenChat(t, root, workRepo, qwenID, []map[string]any{
 				qwenLinkedRecord("old", "", "user", "unreachable prompt"),
 				qwenLinkedRecord("u1", parent, "user", "reachable prompt"),
 				qwenLinkedRecord("a1", "u1", "assistant", "reachable answer"),
@@ -343,7 +343,7 @@ func TestQwenUserDisplayProjection(t *testing.T) {
 			if tc.payload != nil {
 				user["systemPayload"] = tc.payload
 			}
-			path := writeQwenChat(t, root, "/work/repo", qwenID, []map[string]any{user, qwenLinkedRecord("a1", "u1", "assistant", "visible reply")})
+			path := writeQwenChat(t, root, workRepo, qwenID, []map[string]any{user, qwenLinkedRecord("a1", "u1", "assistant", "visible reply")})
 			got, err := readTranscript(context.Background(), domain.HarnessQwen, root, path)
 			if tc.want == "" {
 				if err == nil {
@@ -367,7 +367,7 @@ func TestQwenAbandonedTextDoesNotShortenActiveBranch(t *testing.T) {
 	maxHeldText = 64
 	t.Cleanup(func() { maxHeldText = oldLimit })
 	root := t.TempDir()
-	path := writeQwenChat(t, root, "/work/repo", qwenID, []map[string]any{
+	path := writeQwenChat(t, root, workRepo, qwenID, []map[string]any{
 		qwenLinkedRecord("u1", "", "user", "opening"),
 		qwenLinkedRecord("abandoned", "u1", "user", strings.Repeat("x", 256)),
 		qwenLinkedRecord("rewind", "u1", "system", ""),
@@ -398,7 +398,7 @@ func TestQwenAggregatesSameUUIDFragments(t *testing.T) {
 	delete(usage, "message")
 	usage["usageMetadata"] = map[string]any{"totalTokenCount": 1}
 	usage["timestamp"] = latest
-	path := writeQwenChat(t, root, "/work/repo", qwenID, []map[string]any{
+	path := writeQwenChat(t, root, workRepo, qwenID, []map[string]any{
 		qwenLinkedRecord("abandoned", "", "user", "discarded question"),
 		qwenLinkedRecord("prompt", "", "user", "question"), first, second, tool, usage,
 	})
@@ -424,7 +424,7 @@ func TestQwenUserFragmentsKeepFirstDisplayProjection(t *testing.T) {
 			first["systemPayload"] = map[string]any{"displayText": display}
 			second := qwenLinkedRecord("prompt", "", "user", "PRIVATE SECOND MODEL INPUT")
 			second["systemPayload"] = map[string]any{"displayText": "later fragment projection"}
-			path := writeQwenChat(t, root, "/work/repo", qwenID, []map[string]any{first, second, qwenLinkedRecord("reply", "prompt", "assistant", "answer")})
+			path := writeQwenChat(t, root, workRepo, qwenID, []map[string]any{first, second, qwenLinkedRecord("reply", "prompt", "assistant", "answer")})
 			got, err := readTranscript(context.Background(), domain.HarnessQwen, root, path)
 			if display == "" {
 				if err == nil {
@@ -458,7 +458,7 @@ func TestQwenFragmentTextBudget(t *testing.T) {
 			maxHeldText = tc.limit
 			t.Cleanup(func() { maxHeldText = oldLimit })
 			root := t.TempDir()
-			path := writeQwenChat(t, root, "/work/repo", qwenID, []map[string]any{
+			path := writeQwenChat(t, root, workRepo, qwenID, []map[string]any{
 				qwenLinkedRecord("prompt", "", "user", "1234567890"),
 				qwenLinkedRecord("prompt", "", "user", tc.fragment),
 			})
@@ -483,7 +483,7 @@ func TestQwenNonConversationRecordsDoNotChangeLeaf(t *testing.T) {
 			if subtype == "foreign" {
 				extra["type"] = "foreign"
 			}
-			path := writeQwenChat(t, root, "/work/repo", qwenID, []map[string]any{qwenLinkedRecord("prompt", "", "user", "question"), qwenLinkedRecord("reply", "prompt", "assistant", "answer"), extra})
+			path := writeQwenChat(t, root, workRepo, qwenID, []map[string]any{qwenLinkedRecord("prompt", "", "user", "question"), qwenLinkedRecord("reply", "prompt", "assistant", "answer"), extra})
 			got, err := readTranscript(context.Background(), domain.HarnessQwen, root, path)
 			if err != nil {
 				t.Fatal(err)

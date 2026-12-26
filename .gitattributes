@@ -2,3 +2,5 @@
 backend/internal/httpd/apispec/openapi.yaml text eol=lf
 frontend/src/api/schema.ts text eol=lf
 frontend/src/renderer/routeTree.gen.ts text eol=lf
+# Golden files that tests compare byte for byte with rendered output.
+backend/internal/service/team/spec/testdata/*.md text eol=lf

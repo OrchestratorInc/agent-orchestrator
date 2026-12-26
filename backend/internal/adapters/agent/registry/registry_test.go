@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestGeminiAdapterIsSelectable(t *testing.T) {
@@ -311,9 +312,8 @@ func ensureAgentBinary(t *testing.T, name string) {
 		version = "0.10.0"
 	}
 	script := "#!/usr/bin/env sh\nif [ \"${1:-}\" = \"--version\" ]; then\n  echo \"" + name + " " + version + "\"\nfi\nexit 0\n"
-	if err := os.WriteFile(binPath, []byte(script), 0755); err != nil {
-		t.Fatalf("write fake agent binary %q: %v", binPath, err)
-	}
+	cmdScript := "@echo off\nif \"%~1\"==\"--version\" echo " + name + " " + version + "\nexit /b 0\n"
+	testenv.WriteScript(t, binPath, script, cmdScript)
 
 	old := os.Getenv("PATH")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+old)

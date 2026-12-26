@@ -29,6 +29,7 @@ func versionBinary(t *testing.T, script string) string {
 	}
 	t.Setenv("PATH", dir)
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	return path
 }
@@ -143,6 +144,7 @@ func TestResolveBinaryForMajorMissing(t *testing.T) {
 	}
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	t.Setenv("VOLTA_HOME", t.TempDir())
 	t.Setenv("FNM_DIR", t.TempDir())
 	isolateVersionResolver(t)
@@ -251,6 +253,7 @@ func TestResolveBinaryForMajorReturnsCancellationOverEarlierMismatch(t *testing.
 	}
 	t.Setenv("PATH", first+string(os.PathListSeparator)+second)
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv("VOLTA_HOME", t.TempDir())
 	t.Setenv("FNM_DIR", t.TempDir())
@@ -295,6 +298,7 @@ func TestResolveBinaryForMajorUsesDistinctManagedLaunchers(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	binaryutil.SetManagedBinDir(dir)
 	t.Cleanup(func() { binaryutil.SetManagedBinDir("") })

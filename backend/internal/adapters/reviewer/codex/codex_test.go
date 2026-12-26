@@ -2,12 +2,12 @@ package codex
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 type captureAgent struct {
@@ -78,9 +78,7 @@ func TestReviewCommandUsesReadOnlySandbox(t *testing.T) {
 
 func TestReviewCommandEmitsConfiguredCodexEffort(t *testing.T) {
 	binDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.WriteScript(t, filepath.Join(binDir, "codex"), "#!/bin/sh\n", "@exit /b 0\n")
 	t.Setenv("PATH", binDir)
 
 	got, err := New().ReviewCommand(context.Background(), ports.ReviewInvocation{

@@ -13,6 +13,7 @@ func TestCollectorDiscoversGrokUsageSnapshot(t *testing.T) {
 	t.Setenv("GROK_HOME", "")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	roots, err := DefaultSourceRoots(context.Background(), t.TempDir())
 	mustNoError(t, err)
 	if roots.GrokSessions != filepath.Join(home, ".grok", "sessions") {

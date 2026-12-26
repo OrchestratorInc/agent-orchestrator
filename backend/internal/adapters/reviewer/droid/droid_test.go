@@ -10,10 +10,11 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestReviewCommandUsesAutonomousInteractiveSettings(t *testing.T) {
-	r := &Reviewer{resolveBinary: func(context.Context) (string, error) { return "/opt/droid", nil }}
+	r := &Reviewer{resolveBinary: func(context.Context) (string, error) { return testenv.AbsPath("/opt/droid"), nil }}
 	if r.ReviewProcessReusable() {
 		t.Fatal("Droid reviewer tasks must launch fresh with their initial prompt")
 	}
@@ -27,7 +28,7 @@ func TestReviewCommandUsesAutonomousInteractiveSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	settingsPath := filepath.Join(root, settingsFilename)
-	want := []string{"/opt/droid", "--settings", settingsPath, "--append-system-prompt-file", inv.SystemPromptFile, "--cwd", inv.WorkspacePath, inv.Prompt}
+	want := []string{testenv.AbsPath("/opt/droid"), "--settings", settingsPath, "--append-system-prompt-file", inv.SystemPromptFile, "--cwd", inv.WorkspacePath, inv.Prompt}
 	if !slices.Equal(spec.Argv, want) || spec.InitialMessage != "" {
 		t.Fatalf("spec = %#v, want argv %#v", spec, want)
 	}
@@ -72,9 +73,9 @@ func TestReviewPromptReadinessHintsDelayInitialInjection(t *testing.T) {
 }
 
 func TestReviewCommandPreflightValidationAndCancel(t *testing.T) {
-	r := &Reviewer{resolveBinary: func(context.Context) (string, error) { return "/opt/droid", nil }}
+	r := &Reviewer{resolveBinary: func(context.Context) (string, error) { return testenv.AbsPath("/opt/droid"), nil }}
 	spec, err := r.ReviewCommand(context.Background(), ports.ReviewInvocation{})
-	if err != nil || !slices.Equal(spec.Argv, []string{"/opt/droid"}) {
+	if err != nil || !slices.Equal(spec.Argv, []string{testenv.AbsPath("/opt/droid")}) {
 		t.Fatalf("spec = %#v, %v", spec, err)
 	}
 	r.resolveBinary = func(context.Context) (string, error) { return "droid", nil }

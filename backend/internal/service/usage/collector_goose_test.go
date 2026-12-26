@@ -11,6 +11,7 @@ import (
 func TestDefaultSourceRootsResolvesGooseSessions(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("GOOSE_PATH_ROOT", "")
 	t.Setenv("XDG_DATA_HOME", "")

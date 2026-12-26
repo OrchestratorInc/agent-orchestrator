@@ -22,6 +22,7 @@ const qwenZaiSettings = `{
 func TestQwenProviderHintResolvesSettingsRoute(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("QWEN_HOME", "")
 	t.Setenv("OPENAI_BASE_URL", "")
 	mustWriteQwenSettings(t, filepath.Join(home, ".qwen", "settings.json"), qwenZaiSettings)
@@ -46,6 +47,7 @@ func TestQwenProviderHintPrefersWorkspaceSettings(t *testing.T) {
 	home := t.TempDir()
 	workspace := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("QWEN_HOME", "")
 	t.Setenv("OPENAI_BASE_URL", "")
 	mustWriteQwenSettings(t, filepath.Join(home, ".qwen", "settings.json"), qwenZaiSettings)
@@ -96,6 +98,7 @@ func mustWriteQwenSettings(t *testing.T, path, contents string) {
 func TestQwenProviderHintSurvivesAnotherSessionsSelection(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("QWEN_HOME", "")
 	t.Setenv("OPENAI_BASE_URL", "")
 	settingsPath := filepath.Join(home, ".qwen", "settings.json")

@@ -1885,6 +1885,7 @@ func TestModelsUsesCapabilityAwareFallbackWhenDiscoveryCannotRun(t *testing.T) {
 		t.Run(tc.agent, func(t *testing.T) {
 			emptyHome := t.TempDir()
 			t.Setenv("HOME", emptyHome)
+			t.Setenv("USERPROFILE", emptyHome)
 			t.Setenv("XDG_CONFIG_HOME", emptyHome)
 			svc := NewWithAgents([]agentregistry.HarnessAgent{
 				harnessAgent(tc.agent, tc.agent, ports.ErrAgentBinaryNotFound),

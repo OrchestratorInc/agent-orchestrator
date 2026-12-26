@@ -298,6 +298,7 @@ func TestResolvePrimeAgentBinaryFromNPMGlobalHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("PATH", t.TempDir())
 
 	original := primeAgentBinarySpec

@@ -218,6 +218,7 @@ func TestInvalidateModelCatalogsClearsAuthWarningAndRediscovers(t *testing.T) {
 func TestClaudeDiscoveryFailureUsesCachedModelsWithoutStaticFallback(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("ANTHROPIC_MODEL", "")
 	var fail atomic.Bool

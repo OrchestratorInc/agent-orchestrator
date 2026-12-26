@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBrowserDownloadManager } from "./browser-download-manager";
+import { canSymlink } from "./test-fixtures/can-symlink";
 
 const temporaryDirectories: string[] = [];
 
@@ -88,6 +89,10 @@ class FakeDownloadItem extends EventEmitter {
 	isPaused = () => this.paused;
 	canResume = () => this.resumable;
 }
+
+
+// The user may not make symbolic links on Windows; see can-symlink.ts.
+const itSymlink = canSymlink ? it : it.skip;
 
 describe("browser download manager", () => {
 	it.each(["active", "completed", "cancelled"] as const)("preserves a newer %s download when removing older completed history", async (status) => {
@@ -257,7 +262,7 @@ describe("browser download manager", () => {
 		expect(existsSync(savePath)).toBe(false);
 	});
 
-	it("retains the completed-file directory and symlink security checks", async () => {
+	itSymlink("retains the completed-file directory and symlink security checks", async () => {
 		const test = setup();
 		const item = new FakeDownloadItem();
 		test.start(item);
@@ -333,7 +338,8 @@ describe("browser download manager", () => {
 	});
 
 	it.each(["cancelled", "interrupted"])("only removes %s history when its path has been manually reused", async (status) => {
-		for (const replacement of ["file", "directory", "symlink", "missing"] as const) {
+		// The symlink case needs the link right (see can-symlink.ts); the others run everywhere.
+		for (const replacement of (["file", "directory", "symlink", "missing"] as const).filter((kind) => kind !== "symlink" || canSymlink)) {
 			const test = setup();
 			const item = new FakeDownloadItem();
 			test.start(item);

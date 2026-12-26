@@ -19,6 +19,7 @@ func TestClineFirstOpenUsesExactImportedRootAndAOExecutionDirectory(t *testing.T
 		t.Run(map[bool]string{true: "native import", false: "malformed history refused"}[valid], func(t *testing.T) {
 			home, root, source, workspace, binDir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv("CLINE_DIR", "")
 			// The import root differs from the launch default, so AO must pass it explicitly.
 			t.Setenv("CLINE_DATA_DIR", "")

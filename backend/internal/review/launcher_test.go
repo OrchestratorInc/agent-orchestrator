@@ -266,6 +266,7 @@ func TestLauncherSpawnPrependsNodeRuntimeForNodeShimReviewer(t *testing.T) {
 		}
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("PATH", emptyPath)
 	t.Setenv("VOLTA_HOME", filepath.Join(home, ".volta"))
 	t.Setenv("FNM_DIR", filepath.Join(home, ".fnm"))

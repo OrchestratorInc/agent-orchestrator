@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestModelCommandUsesProjectWorkingDirectory(t *testing.T) {
@@ -30,11 +31,9 @@ func TestModelCommandUsesProjectWorkingDirectory(t *testing.T) {
 // OpenCode 2.0.14 exits 0 with no output the first time `models` runs in a
 // folder, so every new project started with a failed, empty catalog.
 func TestOpenCodeV2RetriesEmptyFirstRunInNewFolder(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "opencode2")
 	script := "#!/bin/sh\nif [ ! -f seen ]; then : > seen; exit 0; fi\nprintf 'anthropic/claude-opus-5-5\\n'\n"
-	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	cmdScript := "@echo off\nif not exist seen (\n  type nul > seen\n  exit /b 0\n)\necho anthropic/claude-opus-5-5\n"
+	binary := testenv.WriteScript(t, filepath.Join(t.TempDir(), "opencode2"), script, cmdScript)
 	env := map[string]string{"HOME": t.TempDir(), "XDG_CACHE_HOME": t.TempDir(), "XDG_CONFIG_HOME": t.TempDir()}
 	catalog, err := discoverCommandCatalog(context.Background(), "opencode-v2", binary, t.TempDir(), env, true)
 	if err != nil {
