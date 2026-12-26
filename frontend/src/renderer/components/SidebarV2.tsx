@@ -251,7 +251,7 @@ function useReorderSensors(keyboardOptions = KEYBOARD_SENSOR_OPTIONS) {
 const PLACE_SORTABLE_PREFIX = "place:";
 const placeSortableId = (key: string) => `${PLACE_SORTABLE_PREFIX}${key}`;
 const placeKeyOf = (id: string) => id.slice(PLACE_SORTABLE_PREFIX.length);
-const isPlaceDrag = (entry: { data: DataRef } | null | undefined) => entry?.data.current?.kind === "place";
+const isPlaceDrag = (entry: { data?: DataRef } | null | undefined) => entry?.data?.current?.kind === "place";
 const isPinnedOrchestrator = (entry: { data: DataRef } | null | undefined) => entry?.data.current?.pinned === true;
 const sameDropSide = (a: { data: DataRef } | null | undefined, b: { data: DataRef }) => isPinnedOrchestrator(a) === isPinnedOrchestrator(b) && a?.data.current?.place === b.data.current?.place;
 
