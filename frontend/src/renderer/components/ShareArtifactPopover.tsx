@@ -706,7 +706,7 @@ function SharePanel({
 	// once its Publish has made the link.
 	const [stagedTeams, setStagedTeams] = useState<ArtifactTeam[]>([]);
 	const recipientInput = useRef<HTMLInputElement>(null);
-	const [removing, setRemoving] = useState<string>();
+	const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set());
 	const [changingAccess, setChangingAccess] = useState(false);
 	// Teams and workspaces are for a team workspace on a paid Cloud plan, as
 	// session sharing offers them; anyone else shares with people by email,
@@ -784,7 +784,7 @@ function SharePanel({
 	};
 	const showPublished = (share: CloudShareLink, extra: Partial<Extract<Phase, { kind: "published" }>> = {}) => {
 		if (grantChanges.current.shareId !== share.id) {
-			setRemoving(undefined);
+			setRemoving(new Set());
 			grantChanges.current = { shareId: share.id, revision: 0, tail: Promise.resolve(true), pending: new Map<string, Promise<CloudShareGrants | undefined>>() };
 		}
 		setPhase({ kind: "published", share, ...extra });
@@ -1115,7 +1115,7 @@ function SharePanel({
 	// Stops the link being shared with one person, team or workspace.
 	const removeGrant = async (shown: Extract<Phase, { kind: "published" }>, grantId: string, removingKey: string, failed: GrantFailure = "artifacts.share.people.removeFailed"): Promise<boolean> => {
 		startAction();
-		setRemoving(removingKey);
+		setRemoving((current) => new Set(current).add(removingKey));
 		const shareId = shown.share.id;
 		const changes = grantChanges.current;
 		const revision = changes.revision;
@@ -1131,7 +1131,8 @@ function SharePanel({
 				}
 			}
 			if (changes !== grantChanges.current) return true;
-			if (pending || revision !== changes.revision || shown.checkingGrants) loadGrants(shareId);
+			const superseded = revision !== changes.revision;
+			if (pending || superseded || shown.checkingGrants) loadGrants(shareId);
 			else ++changes.revision;
 			setPhase((current) => {
 				if (current.kind !== "published" || current.share.id !== shareId) return current;
@@ -1141,7 +1142,7 @@ function SharePanel({
 					teams: before.teams.filter((grant) => grant.id !== grantId),
 					workspaces: before.workspaces.filter((grant) => grant.id !== grantId),
 				};
-				return { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, error: undefined };
+				return { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, error: superseded ? current.error : undefined };
 			});
 			return true;
 		} catch (error) {
@@ -1150,7 +1151,13 @@ function SharePanel({
 			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
 			return false;
 		} finally {
-			if (changes === grantChanges.current) setRemoving((key) => key === removingKey ? undefined : key);
+			if (changes === grantChanges.current) {
+				setRemoving((current) => {
+					const next = new Set(current);
+					next.delete(removingKey);
+					return next;
+				});
+			}
 		}
 	};
 	const removePerson = (shown: Extract<Phase, { kind: "published" }>, person: ArtifactPerson) => {

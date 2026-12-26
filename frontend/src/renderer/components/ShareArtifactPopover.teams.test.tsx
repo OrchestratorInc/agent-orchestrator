@@ -138,6 +138,33 @@ describe("ShareArtifactButton on a team workspace", () => {
 		expect(screen.getByRole("button", { name: "Only people with access" })).toBeTruthy();
 	});
 
+	it("keeps each removal disabled until its own request settles", async () => {
+		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
+		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
+		const editor = { id: "editor", email: "editor@example.test", createdAt: "" };
+		vi.spyOn(aoBridge.cloudShare, "grants").mockResolvedValueOnce({ ...none, people: [editor], teams: [design] }).mockResolvedValue({ ...none, people: [editor] });
+		const team = Promise.withResolvers<void>();
+		const person = Promise.withResolvers<void>();
+		const remove = vi.spyOn(aoBridge.cloudShare, "removeGrant").mockReturnValueOnce(team.promise).mockReturnValueOnce(person.promise);
+		renderButton(cloudFile);
+		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
+		const removeTeam = await screen.findByRole("button", { name: "Remove access for Design" });
+		const removeEditor = screen.getByRole("button", { name: "Remove access for editor@example.test" });
+		await userEvent.click(removeTeam);
+		await userEvent.click(removeEditor);
+		expect(removeTeam).toBeDisabled();
+		expect(removeEditor).toBeDisabled();
+		await userEvent.click(removeTeam);
+		expect(remove).toHaveBeenCalledTimes(2);
+		await act(async () => person.reject(new Error("offline")));
+		expect(removeEditor).toBeEnabled();
+		expect(removeTeam).toBeDisabled();
+		await act(async () => team.resolve());
+		expect(screen.queryByText("Design")).toBeNull();
+		expect(screen.getByText("editor@example.test")).toBeTruthy();
+		expect(screen.getByRole("alert")).toHaveTextContent("Removing access failed");
+	});
+
 	it("keeps a pending invite visible after removing a team from a delayed lookup", async () => {
 		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
 		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
