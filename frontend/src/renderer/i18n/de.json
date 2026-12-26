@@ -3434,6 +3434,7 @@
 	"files.imageAlt": "Version „{{side}}“ von {{file}}",
 	"files.diffTruncated": "Diff-Vorschau gekürzt.",
 	"files.contentTruncated": "Gerenderte Vorschau gekürzt.",
+	"files.showingFirstPart": "Es werden die ersten {{shown}} von {{size}} angezeigt.",
 	"files.copyCode": "Code kopieren",
 	"files.retry": "Erneut versuchen",
 	"files.reviewPollingStopped": "Nach wiederholten Fehlern nicht mehr automatisch geprüft.",

@@ -604,6 +604,14 @@ const api = {
 				ipcRenderer.off("window:fullscreen", wrapped);
 			};
 		},
+		isScreenReaderOn: () => ipcRenderer.invoke("window:isScreenReaderOn") as Promise<boolean>,
+		onScreenReader: (listener: (on: boolean) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, on: boolean) => listener(on);
+			ipcRenderer.on("window:screenReader", wrapped);
+			return () => {
+				ipcRenderer.off("window:screenReader", wrapped);
+			};
+		},
 		isFocused: () => ipcRenderer.invoke("window:isFocused") as Promise<boolean>,
 		onFocused: (listener: (focused: boolean) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, focused: boolean) => listener(focused);

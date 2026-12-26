@@ -44,7 +44,7 @@ import {
 	RetryButton,
 	type FileAnnotationModel,
 } from "./WorkspaceDiffView";
-import { BinaryArtifactPreview, ReadOnlyFileView } from "./ReadOnlyFileView";
+import { BinaryArtifactPreview, formatBytes, ReadOnlyFileView } from "./ReadOnlyFileView";
 import { FileMediaPreview } from "./FileMediaPreview";
 import { OfficePreview } from "./office/OfficePreview";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
@@ -80,8 +80,13 @@ function canRenderSvg(path: string, detail: WorkspaceFileDetail): boolean {
 	return !detail.deleted && !detail.binary && !detail.contentTruncated && isSvgPath(path);
 }
 
-function canRenderTable(path: string, detail: WorkspaceFileDetail): boolean {
-	return !detail.deleted && !detail.binary && !detail.contentTruncated && isDelimitedTextPath(path);
+/** An artifact table too long to show whole shows its first rows. */
+function showsFirstRows(path: string, detail: WorkspaceFileDetail, source: FilesSource): boolean {
+	return source.kind === "artifact" && detail.contentTruncated && detail.content !== "" && isDelimitedTextPath(path);
+}
+
+function canRenderTable(path: string, detail: WorkspaceFileDetail, source: FilesSource): boolean {
+	return !detail.deleted && !detail.binary && (!detail.contentTruncated || showsFirstRows(path, detail, source)) && isDelimitedTextPath(path);
 }
 
 function canRenderMermaid(path: string, detail: WorkspaceFileDetail): boolean {
@@ -451,7 +456,7 @@ export function FileContentPane({
 		? fileMediaKind(path) : undefined;
 	const mediaOnly = Boolean(mediaKind && !detail.imageMediaType);
 	const markdownAvailable = canRenderMarkdown(path, detail);
-	const renderedAvailable = markdownAvailable || canRenderSvg(path, detail) || canRenderTable(path, detail) || canRenderMermaid(path, detail);
+	const renderedAvailable = markdownAvailable || canRenderSvg(path, detail) || canRenderTable(path, detail, source) || canRenderMermaid(path, detail);
 	const hasDisplayModeChoice = !singleView && !mediaOnly && (detail.status !== "unmodified" || renderedAvailable);
 	const fileName = filePathBasename(path);
 	const newerLiveText = canReadLiveText && liveText.data?.exists && !liveText.data.binary && !liveText.data.truncated && liveText.dataUpdatedAt >= query.dataUpdatedAt && liveText.data.content !== detail.content;
@@ -494,9 +499,14 @@ export function FileContentPane({
 
 	const renderedView = markdownAvailable
 		? <MarkdownFileView content={detail.content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source)} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />
-		: canRenderTable(path, detail) ? <TableFileView content={detail.content} path={path} />
+		: canRenderTable(path, detail, source) ? <TableFileView content={detail.content} cut={detail.contentTruncated} path={path} />
 		: canRenderMermaid(path, detail) ? <div className="p-3"><MermaidBlock code={detail.content} /></div>
 		: <SvgFileView content={detail.content} notes={source.kind === "artifact" && source.savedVersion === undefined} path={path} />;
+	const firstRowsNotice = effectiveMode === "rendered" && renderedAvailable && showsFirstRows(path, detail, source) ? (
+		<p className="border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning" role="status">
+			{t("files.showingFirstPart", { shown: formatBytes(new Blob([detail.content]).size), size: formatBytes(detail.size) })}
+		</p>
+	) : null;
 	const beginEditing = () => {
 		setMode("file");
 		if (source.kind !== "memory") {
@@ -727,6 +737,7 @@ export function FileContentPane({
 		<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 			{toolbarNode}
 			<EditProvider createEditor={createReviewEditor}>
+			{firstRowsNotice}
 			<div className="contents" data-artifact-find-content="" data-file-line-count={lineCount} data-artifact-find-unavailable={detail.contentTruncated ? "partial" : (detail.binary && !mediaKind || mediaKind && mediaKind !== "pdf" || effectiveMode === "rendered" && canRenderSvg(path, detail)) ? "unavailable" : undefined}>{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}</div>
 			</EditProvider>
 			{saveError ? <p className="border-t border-error/40 bg-error/10 px-3 py-2 text-xs text-error" role="alert">{saveError}</p> : null}

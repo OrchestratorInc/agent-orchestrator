@@ -102,6 +102,8 @@ export const aoBridge: AoBridge =
 			onMaximized: () => () => undefined,
 			isFullScreen: async () => false,
 			onFullScreen: () => () => undefined,
+			isScreenReaderOn: async () => false,
+			onScreenReader: () => () => undefined,
 			isFocused: async () => (typeof document !== "undefined" ? document.hasFocus() : true),
 			onFocused: (listener: (focused: boolean) => void) => {
 				if (typeof window === "undefined") return () => undefined;

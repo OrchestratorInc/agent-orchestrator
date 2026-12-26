@@ -140,6 +140,34 @@ test("a Markdown artifact thumbnail hides behind a file tab @T0", async ({ page 
 	await expect(preview).toBeVisible();
 });
 
+test("a CSV artifact lines up its columns, and text selected in it keeps columns and rows @T0", async ({ page }) => {
+	const name = "rows.csv";
+	const rawUrl = `http://127.0.0.1:8080/artifact-fixture/${name}`;
+	const lines = Array.from({ length: 60 }, (_, index) => `${index},item ${index},,${index * 2}`);
+	const csv = ["id,name,note,total", ...lines].join("\n");
+	await page.route(rawUrl, (route) => route.fulfill({ contentType: "text/csv", body: csv }));
+	await openChatSession(page, after, filePath, "See the table.", false, {
+		kind: "file", name, path: name, rawUrl, size: csv.length, updatedAt: "2026-10-27T00:00:01Z",
+	});
+	await page.getByRole("button", { name: /^Open rows\.csv/ }).click();
+	const table = page.getByRole("table").filter({ has: page.getByRole("button", { name: "total" }) });
+	await expect(table.locator("tbody tr")).toHaveCount(60);
+	const cell = table.getByRole("cell", { name: "item 0", exact: true });
+	await expect(cell).toBeInViewport();
+	const left = (locator: Locator) => locator.evaluate((element) => element.getBoundingClientRect().left);
+	expect(Math.abs(await left(cell) - await left(table.getByRole("columnheader", { name: "name" })))).toBeLessThanOrEqual(1);
+	const selected = await table.evaluate((element: HTMLTableElement) => {
+		const rows = element.querySelectorAll<HTMLTableRowElement>("tbody tr");
+		const range = document.createRange();
+		range.setStart(rows[38]!.cells[0]!.firstChild!, 0);
+		range.setEndAfter(rows[41]!.cells[3]!.firstChild!);
+		getSelection()!.removeAllRanges();
+		getSelection()!.addRange(range);
+		return getSelection()!.toString();
+	});
+	expect(selected).toBe(lines.slice(38, 42).join("\n").replaceAll(",", "\t"));
+});
+
 async function openFilesTab(page: Page, id: string, project: string, selectedPath = filePath) {
 	await page.goto(`${origin}/#/projects/${project}/sessions/${id}`, { waitUntil: "domcontentloaded" });
 	const inspector = await openInspector(page);

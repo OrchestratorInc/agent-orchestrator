@@ -4010,6 +4010,7 @@
 	"files.imageAlt": "{{file}} öğesinin {{side}} sürümü",
 	"files.diffTruncated": "Fark önizlemesi kısaltıldı.",
 	"files.contentTruncated": "Oluşturulan önizleme kısaltıldı.",
+	"files.showingFirstPart": "{{size}} boyutundaki dosyanın ilk {{shown}} kadarı gösteriliyor.",
 	"files.copyCode": "Kodu kopyalayın",
 	"files.retry": "Yeniden dene",
 	"files.reviewPollingStopped": "Tekrarlanan hatalardan sonra otomatik kontrol durduruldu.",

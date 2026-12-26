@@ -40,6 +40,7 @@ vi.mock("../hooks/usePierreFileHighlight", () => ({ usePierreFileHighlightReady:
 vi.mock("./office/OfficePreview", () => ({ OfficePreview: ({ kind, version }: { kind: string; version: string }) => <span data-testid="office-preview">{`${kind} ${version}`}</span> }));
 vi.mock("./ReadOnlyFileView", () => ({
 	BinaryArtifactPreview: () => null,
+	formatBytes: (bytes: number) => `${bytes} B`,
 	ReadOnlyFileView: ({ detail }: { detail: { binary: boolean; content: string; contentTruncated: boolean; size: number } }) => (
 		<div>
 			<code>{detail.content}</code>
@@ -309,6 +310,19 @@ describe("ArtifactFileView", () => {
 		await waitFor(() => expect(screen.getByTestId("artifact-truncated")).toHaveTextContent("true"));
 		expect(screen.getByTestId("artifact-binary")).toHaveTextContent("false");
 		expect(screen.getByTestId("artifact-size")).toHaveTextContent(String(256 * 1024 + 1));
+	});
+
+	it("shows the first rows of a too long table, whole rows only, and says so", async () => {
+		const line = `${"a".repeat(5000)},1\n`;
+		const text = `name,delta\n${line.repeat(220)}`;
+		fetchMock.mockResolvedValue(new Response(text, { status: 200, headers: { "content-length": String(text.length) } }));
+		renderWithQuery(<ArtifactFileView artifactName="rows.csv" path="rows.csv" rawUrl={RAW_URL} sessionId="sess-1" />);
+		expect(await screen.findByRole("status")).toHaveTextContent(/^Showing the first .+ of .+\.$/);
+		const whole = Math.floor((1024 * 1024 - 11) / line.length);
+		await waitFor(() => expect(screen.getByRole("table").querySelectorAll("tbody tr")).toHaveLength(whole));
+		expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", String(whole + 1));
+		expect([...screen.getByRole("table").querySelectorAll("tbody tr")].at(-1)).toHaveTextContent(/^a{5000}1$/);
+		expect(screen.queryByRole("button", { name: "Edit file" })).not.toBeInTheDocument();
 	});
 
 	it("shows one view of a markdown artifact, with no file/rendered switch", async () => {

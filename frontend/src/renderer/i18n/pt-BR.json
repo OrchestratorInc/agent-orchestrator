@@ -3515,6 +3515,7 @@
 	"files.imageAlt": "Versão “{{side}}” de {{file}}",
 	"files.diffTruncated": "Pré-visualização do diff truncada.",
 	"files.contentTruncated": "Pré-visualização renderizada truncada.",
+	"files.showingFirstPart": "Mostrando os primeiros {{shown}} de {{size}}.",
 	"files.copyCode": "Copiar código",
 	"files.retry": "Tentar novamente",
 	"files.reviewPollingStopped": "Verificação interrompida após falhas repetidas.",

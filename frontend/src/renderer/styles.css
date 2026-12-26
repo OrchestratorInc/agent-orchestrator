@@ -461,6 +461,12 @@ html[data-modal-handoff] .dialog-overlay,
 	animation: none !important;
 }
 
+/* Laid out only near the screen; until then --undrawn-height stands in. */
+@utility draw-near-screen {
+	content-visibility: auto;
+	contain-intrinsic-block-size: auto var(--undrawn-height);
+}
+
 @utility modal-shake {
 	animation: project-import-shake var(--duration-panel) var(--ease-in-out);
 }
