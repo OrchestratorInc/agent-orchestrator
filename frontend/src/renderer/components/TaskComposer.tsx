@@ -69,6 +69,7 @@ import {
 	isReadyAgent,
 	unknownAgentReadiness,
 } from "../lib/agent-select-options";
+import { awaitsFirstCheck, rememberKnownAgents, withKnownAgents } from "../lib/known-agents";
 import { cloudSessionsQueryKey, seedCreatedFreestyleSession, seedCreatedStandaloneAgent, useCachedProjectListed, useCloudProjectsQuery } from "../hooks/useWorkspaceQuery";
 import {
 	agentModelEffortsQueryOptions,
@@ -754,7 +755,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 		};
 	}, [hostId, prepareProjectId]);
-	const agentsQuery = useAgentReadinessQuery(true, hostId);
+	const agentsQuery = useAgentReadinessQuery(true, hostId, { followFirstChecks: true });
 	const { settings, error: settingsError } = useSettings(hostId);
 	// The composer preselects the agent and model a spawn would actually use
 	// instead of parking the controls on a "default" label the user has to
@@ -770,7 +771,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 				agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string };
 		  }
 		| undefined;
-	const agentCatalog = agentsQuery.data;
+	const agentCatalog = useMemo(
+		() => agentsQuery.data && !hostId ? { ...agentsQuery.data, agents: withKnownAgents(agentsQuery.data.agents) } : agentsQuery.data,
+		[agentsQuery.data, hostId],
+	);
+	useEffect(() => {
+		if (agentsQuery.data && !hostId) rememberKnownAgents(agentsQuery.data.agents);
+	}, [agentsQuery.data, hostId]);
+	const agentsUnchecked = agentsQuery.data?.agents.some(awaitsFirstCheck) ?? false;
 	const listedAgent = (id = "") => isCloudProject ? id : listedAgentId(id, agentCatalog?.agents);
 	const projectWorkerAgent = listedAgent(projectConfig?.worker?.agent);
 	const globalDefaultAgent = listedAgent(projectQuery.data?.agent);
@@ -1468,7 +1476,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Scratchpad has no project agent to fall back to: with no ready agent, or no agent
 	// list at all, a send could never start, so it says why at once.
 	const standaloneAgentError = !isCloudProject && selectedAgent === ""
-		? agentsQuery.error instanceof Error ? agentsQuery.error.message : agentsQuery.isSuccess ? t("newTask.noReadyAgent") : undefined
+		? agentsQuery.error instanceof Error ? agentsQuery.error.message : agentsQuery.isSuccess && !agentsUnchecked ? t("newTask.noReadyAgent") : undefined
 		: isCloudProject && selectedAgent === "" && cloudConnectionsQuery.isSuccess ? t("newTask.noReadyAgent") : undefined;
 	// Scratchpad never reads a project, but its disabled query still sees an entry
 	// another view cached under the same key, so that entry's error is not its own.
@@ -2034,7 +2042,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		isSubmitting,
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
 		error,
-		status,
+		status: status ?? (!isCloudProject && selectedAgent === "" && agentsUnchecked ? t("newTask.checkingAgents") : undefined),
 		errorAction: errorAction === "update-agent" && agentUpdate ? {
 			label: agentUpdate.starting ? t("newTask.updatingAgent") : t("newTask.updateAgent"),
 			onClick: () => void startAgentUpdate(agentUpdate.agent),

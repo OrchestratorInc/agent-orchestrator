@@ -1875,6 +1875,7 @@
 	"newTask.restoreBrief": "恢复消息",
 	"newTask.restoreNeedsEmptyBox": "请先发送或清空消息框，再恢复这条消息。",
 	"newTask.noReadyAgent": "没有可用的智能体。请在设置中配置一个。",
+	"newTask.checkingAgents": "正在检查你的智能体…",
 	"standalone.workspaceName": "会话",
 	"standalone.cloudWorkspaceName": "Cloud 会话",
 	"standalone.sessionOption": "独立会话",

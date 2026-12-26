@@ -1914,6 +1914,7 @@
 	"newTask.restoreBrief": "Restaurar mensagem",
 	"newTask.restoreNeedsEmptyBox": "Envie ou limpe a caixa de mensagem e depois restaure esta.",
 	"newTask.noReadyAgent": "Nenhum agente está pronto. Configure um nas Configurações.",
+	"newTask.checkingAgents": "Verificando seus agentes…",
 	"standalone.workspaceName": "Sessões",
 	"standalone.cloudWorkspaceName": "Sessão na Cloud",
 	"standalone.sessionOption": "Sessão independente",

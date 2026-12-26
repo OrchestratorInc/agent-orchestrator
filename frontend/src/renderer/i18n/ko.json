@@ -1875,6 +1875,7 @@
 	"newTask.restoreBrief": "메시지 복원",
 	"newTask.restoreNeedsEmptyBox": "메시지 상자를 보내거나 비운 다음 이 메시지를 복원하세요.",
 	"newTask.noReadyAgent": "준비된 에이전트가 없습니다. 설정에서 하나를 설정하세요.",
+	"newTask.checkingAgents": "에이전트를 확인하는 중…",
 	"standalone.workspaceName": "세션",
 	"standalone.cloudWorkspaceName": "Cloud 세션",
 	"standalone.sessionOption": "독립 세션",

@@ -264,6 +264,7 @@ async function waitForTaskReady() {
 beforeEach(() => {
 	h.realPermissionDiscovery = false;
 	useUiStore.setState({ developerMode: true, remoteHosts: true });
+	window.localStorage.removeItem("ao.agents.known.v1");
 	h.agentCatalog = { agents: AGENT_OPTIONS.map((id) => agentReadiness(id, agentLabel(id))) };
 	// An older control plane, unless a test says otherwise.
 	h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("404 page not found", { status: 404 }));
@@ -5458,6 +5459,40 @@ describe("useTaskLaunch on the new chat page", () => {
 		h.agentCatalog = { agents: [agentReadiness("goose", "Goose", { authentication: "unauthorized" })] };
 		render(<Wrap><LoadError /></Wrap>);
 		await screen.findByText("No agent is ready. Set one up in Settings.");
+	});
+
+	it("starts on the agent known from the last run while its checks have not finished", async () => {
+		const unchecked = (id: string) => {
+			const agent = agentReadiness(id, agentLabel(id), { installation: "unknown", authentication: "unknown", freshness: "stale" });
+			return { ...agent, installation: { ...agent.installation, attemptedAt: null }, authentication: { ...agent.authentication, attemptedAt: null, checkedAt: null } };
+		};
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "__standalone__" });
+			return null;
+		}
+		h.agentCatalog = { agents: [unchecked("codex"), unchecked("goose")] };
+		const firstRun = render(<Wrap><Launcher /></Wrap>);
+		expect(task.remoteLoadError).toBeUndefined();
+		expect(task.agent.value).toBe("");
+		expect(task.status).toBe("Checking your agents…");
+		firstRun.unmount();
+
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex"), agentReadiness("goose", "Goose", { authentication: "unauthorized" })] };
+		render(<Wrap><Launcher /></Wrap>).unmount();
+
+		h.agentCatalog = { agents: [unchecked("codex"), unchecked("goose")] };
+		const restarted = render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		expect(task.agent.value).toBe("codex");
+		expect(task.remoteLoadError).toBeUndefined();
+		expect(task.agentChoices).toContainEqual({ id: "codex", label: "Codex" });
+		restarted.unmount();
+
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex", { authentication: "unauthorized" }), agentReadiness("goose", "Goose", { authentication: "unauthorized" })] };
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.remoteLoadError).toBe("No agent is ready. Set one up in Settings."));
+		expect(task.agent.value).toBe("");
 	});
 
 	it("reports no load error for Scratchpad once an agent is ready", async () => {

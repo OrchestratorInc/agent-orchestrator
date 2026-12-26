@@ -1849,6 +1849,7 @@
 	"newTask.restoreBrief": "Вернуть сообщение",
 	"newTask.restoreNeedsEmptyBox": "Отправьте или очистите поле сообщения, затем восстановите это.",
 	"newTask.noReadyAgent": "Нет готового агента. Настройте его в Настройках.",
+	"newTask.checkingAgents": "Проверяем ваших агентов…",
 	"standalone.workspaceName": "Сессии",
 	"standalone.cloudWorkspaceName": "Сессия в Cloud",
 	"standalone.sessionOption": "Отдельная сессия",
