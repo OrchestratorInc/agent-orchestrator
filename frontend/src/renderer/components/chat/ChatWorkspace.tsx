@@ -239,6 +239,7 @@ import {
 	TaskNamedLine,
 	terminatedBy,
 	useEndedSpawns,
+	usePreloadSenderHosts,
 	useWorkerUpdateIndex,
 	waitingSpawns,
 	WorkerUpdateIndexContext,
@@ -5856,6 +5857,7 @@ export function Timeline({
 	}, [snapshot.batchedDeliveries, snapshot.items, workerUpdates]);
 	const workerUpdateIndex = useWorkerUpdateIndex(snapshot.items);
 	const endedSpawns = useEndedSpawns(snapshot.items);
+	usePreloadSenderHosts(snapshot.items);
 	const [readSubagentSessions, setSubagentSessions] = useState<ReadonlyMap<string, SubagentSession>>();
 	const subagentSessions = readSubagentSessions ?? NO_SUBAGENT_SESSIONS;
 	const hasSubagentSpawns = useMemo(() => snapshot.items.some(isSubagentSpawn), [snapshot.items]);

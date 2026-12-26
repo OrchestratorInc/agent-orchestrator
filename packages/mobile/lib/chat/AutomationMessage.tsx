@@ -30,7 +30,7 @@ import { haptics } from "../haptics";
 import { sessionHostId } from "../hostedRows";
 import { Feather, type FeatherIconName } from "../icons";
 import { openGitHub } from "../openGitHub";
-import { useOrchestratorSessions } from "../orchestrator/useWorkerOwners";
+import { useOrchestratorSessions, useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -68,7 +68,7 @@ import {
 	type WorkerUpdate,
 } from "./automationMessages";
 import { OrchestratorBubble } from "./OrchestratorBubble";
-import type { ConversationItem, ConversationMessage } from "./types";
+import type { ConversationItem, ConversationMessage, SenderHost } from "./types";
 
 /** `HH:MM` in the device's zone, written by hand: Hermes' Intl is partial. */
 export function clockTime(iso: string): string {
@@ -389,6 +389,48 @@ function FromAgent({ update }: { update: WorkerUpdate }) {
 					<Text style={styles.time}>{clockTime(update.createdAt)}</Text>
 				</View>
 				<Folded><ChatMarkdown text={safeMarkdown(update.body)} /></Folded>
+			</View>
+		</View>
+	);
+}
+
+/**
+ * What a session on another of the user's machines sent here, named by that
+ * machine's host id: its orchestrator's face and name (a worker's is its
+ * orchestrator's face), with the machine's current name, opening it there.
+ * A machine this phone is not paired with keeps `fallback`.
+ */
+export function HostSenderMessage({ sender, body, createdAt, fallback }: { sender: SenderHost; body: string; createdAt: string; fallback: ReactNode }) {
+	const styles = useThemedStyles(makeStyles);
+	const hostName = useAppSelector((state) => state.hostStates.find((host) => host.hostId === sender.hostId)?.name);
+	const session = useAppSelector((state) => state.allSessions.find((entry) => entry.hostId === sender.hostId && entry.id === sender.sessionId));
+	const orchestratorOf = useOrchestratorSessions();
+	const ownerOf = useWorkerOwners(sender.hostId);
+	if (hostName === undefined) return <>{fallback}</>;
+	const projectId = sender.projectId || session?.projectId;
+	const open = projectId
+		? () => { haptics.tap(); router.push({ pathname: "/session/[id]", params: { id: sender.sessionId, projectId, hostId: sender.hostId } }); }
+		: undefined;
+	const orchestrator = orchestratorOf(sender.hostId, sender.sessionId);
+	const face = orchestrator ?? (session ? ownerOf(session) : undefined);
+	const name = orchestrator?.name || session?.displayName || sender.sessionId;
+	const place = [hostName, formatReplyTime(createdAt)].filter(Boolean).join(" · ");
+	if (face) {
+		return (
+			<OrchestratorBubble testID="agent-message" look={face.look} name={name} note={place} onOpen={open}>
+				<Folded><ChatMarkdown text={safeMarkdown(body)} fitsText /></Folded>
+			</OrchestratorBubble>
+		);
+	}
+	return (
+		<View style={styles.event} testID="agent-message">
+			<View style={styles.lead}><WorkerLogo session={session} /></View>
+			<View style={styles.eventBody}>
+				<View style={styles.eventHeading}>
+					<Text numberOfLines={1} onPress={open} suppressHighlighting style={[styles.headingText, styles.strong]}>{name}</Text>
+					<Text numberOfLines={1} style={styles.time}>{[hostName, clockTime(createdAt)].filter(Boolean).join(" · ")}</Text>
+				</View>
+				<Folded><ChatMarkdown text={safeMarkdown(body)} /></Folded>
 			</View>
 		</View>
 	);
