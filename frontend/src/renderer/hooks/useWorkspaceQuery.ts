@@ -503,6 +503,17 @@ function cachedRemoteWorkspaces(queryClient: QueryClient, hostId: string): Works
 	return projects && sessions ? toRemoteWorkspaces(hostId, projects, sessions) : undefined;
 }
 
+/** A machine's project list as last read: the same array until a read changes it. */
+export function cachedRemoteProjects(queryClient: QueryClient, hostId: string) {
+	return queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteProjects>>>(remoteProjectsQueryKey(hostId));
+}
+
+/** The running orchestrator of a project on another machine, from its lists as last read. */
+export function cachedRemoteOrchestrator(queryClient: QueryClient, hostId: string, projectId: string): WorkspaceSession | undefined {
+	const workspace = cachedRemoteWorkspaces(queryClient, hostId)?.find((candidate) => candidate.id === projectId);
+	return workspace ? newestActiveOrchestrator(workspace.sessions) : undefined;
+}
+
 function cachedRemoteReadAt(queryClient: QueryClient, hostId: string): number | undefined {
 	const projectsAt = queryClient.getQueryState(remoteProjectsQueryKey(hostId))?.dataUpdatedAt;
 	const sessionsAt = queryClient.getQueryState(remoteSessionsQueryKey(hostId))?.dataUpdatedAt;

@@ -131,3 +131,19 @@ func TestNumericPRRefOnAnotherMachineNeedsTheURL(t *testing.T) {
 		t.Fatalf("err = %v, want a request for the full PR URL", err)
 	}
 }
+
+func TestNumericPRRefUsesTheSessionRepositoryCheckedOutHere(t *testing.T) {
+	t.Setenv("AO_SESSION_REPOSITORIES", "o/r,o/sibling")
+	project := projectDetails{Repo: "https://github.com/o/r"}
+	for origin, want := range map[string]string{
+		"git@github.com:o/sibling.git": "https://github.com/o/sibling/pull/9",
+		"https://github.com/me/r.git":  "https://github.com/o/r/pull/9",
+	} {
+		c := &commandContext{deps: Deps{CommandOutputInDir: func(context.Context, string, string, ...string) ([]byte, error) {
+			return []byte(origin + "\n"), nil
+		}}}
+		if got, err := c.resolvePRRef(context.Background(), "9", project); err != nil || got != want {
+			t.Errorf("origin %s: got %q, %v; want %q", origin, got, err, want)
+		}
+	}
+}
