@@ -40,6 +40,14 @@ describe("pullRequestChipLabel", () => {
 		expect(pullRequestChipLabel(`${PR}/files`, "#12")).toBeUndefined();
 		expect(pullRequestChipLabel("https://github.com/acme/api/issues/12", "#12")).toBeUndefined();
 	});
+
+	it("keeps a PR number's leading zeroes out of the chip and makes none of an invalid number", () => {
+		const url = (id: string) => `https://github.com/acme/api/pull/${id}`;
+		expect(pullRequestChipLabel(url("0012"), url("0012"))).toEqual({ number: 12 });
+		expect(pullRequestChipLabel(url("0"), url("0"))).toBeUndefined();
+		expect(pullRequestChipLabel(url("0"), "#0")).toBeUndefined();
+		expect(pullRequestChipLabel(url("9007199254740993"), url("9007199254740993"))).toBeUndefined();
+	});
 });
 
 describe("pull request links in chat", () => {
@@ -67,6 +75,11 @@ describe("pull request links in chat", () => {
 		render(<ChatMarkdown text={`See ${PR}`} />);
 		const chip = screen.getByRole("link", { name: "#12, merged" });
 		expect(chip.querySelector("svg")?.getAttribute("class")).toContain("text-status-merged");
+	});
+
+	it("marks a chip, so a bubble can colour it for its own fill", () => {
+		render(<ChatMarkdown text={`See ${PR}`} />);
+		expect(screen.getByRole("link", { name: "#12" })).toHaveAttribute("data-pr-chip");
 	});
 
 	it("keeps a draft's icon in the muted text colour", () => {

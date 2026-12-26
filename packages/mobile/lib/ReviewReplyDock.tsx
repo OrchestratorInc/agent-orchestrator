@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { replyQuote } from "../../shared/review/review-messages";
 import { AppSymbol } from "./AppSymbol";
+import { useSettledField } from "./chat/useSettledField";
 import { RECONNECTING_ACTION_COPY, userFacingError } from "./connectionError";
 import { haptics } from "./haptics";
 import { usePressFeedback } from "./pressFeedback";
@@ -39,6 +40,9 @@ export function ReviewReplyDock({
 	const styles = useThemedStyles(makeStyles);
 	const { comment } = target;
 	const [text, setText] = useState(() => comment.kind === "inline" ? "" : replyQuote(comment.author, comment.body));
+	const latestText = useRef(text);
+	const field = useRef<TextInputInstance>(null);
+	const { settle, blurred } = useSettledField(field);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const closeFeedback = usePressFeedback("icon");
@@ -50,6 +54,7 @@ export function ReviewReplyDock({
 		if (connected) setError((current) => current === RECONNECTING_ACTION_COPY ? "" : current);
 	}, [connected]);
 	const send = async () => {
+		const trimmed = latestText.current.trim();
 		if (!trimmed || busy) return;
 		setBusy(true);
 		setError("");
@@ -75,8 +80,10 @@ export function ReviewReplyDock({
 				{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
 				<View style={styles.field}>
 					<TextInput
+						ref={field}
 						value={text}
-						onChangeText={(next) => { setText(next); if (error) setError(""); }}
+						onChangeText={(next) => { latestText.current = next; setText(next); if (error) setError(""); }}
+						onBlur={blurred}
 						multiline
 						autoFocus
 						editable={!busy}
@@ -92,7 +99,7 @@ export function ReviewReplyDock({
 						accessibilityLabel="Post reply"
 						accessibilityState={{ disabled: !trimmed || busy, busy }}
 						disabled={!trimmed || busy}
-						onPress={() => void send()}
+						onPress={() => settle(() => { void send(); })}
 						android_ripple={sendFeedback.android_ripple}
 						style={({ pressed }) => [styles.send, !trimmed && !busy && styles.disabled, pressed && sendFeedback.pressed]}
 					>

@@ -1003,6 +1003,7 @@ func TestInitializeAdvertisesCapabilitiesTheSDKCannotCarry(t *testing.T) {
 	var sent strings.Builder
 	transport, writer, _ := newLegacyACPTransport(nopWriteCloser{&sent})
 	transport.advertiseClientCapability("subagents", map[string]any{})
+	transport.advertiseClientCapability("session", map[string]any{"compaction": map[string]any{}})
 	request := func(method string, params any) {
 		t.Helper()
 		encoded, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
@@ -1034,6 +1035,9 @@ func TestInitializeAdvertisesCapabilitiesTheSDKCannotCarry(t *testing.T) {
 	if subagents, ok := first["subagents"].(map[string]any); !ok || len(subagents) != 0 ||
 		first["_meta"].(map[string]any)["subagents"] != true || first["planCapabilities"] == nil {
 		t.Fatalf("initialize capabilities = %v; want subagents {} beside the SDK's own", first)
+	}
+	if nestedMap(nestedMap(first, "session"), "compaction") == nil {
+		t.Fatalf("initialize capabilities = %v; want session.compaction beside the SDK's own", first)
 	}
 	if _, again := capabilitiesOf(lines[2])["subagents"]; again {
 		t.Fatal("the capability goes on the conversation's one initialize only")

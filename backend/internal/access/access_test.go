@@ -91,6 +91,7 @@ func TestNewGrantRejectsBadInput(t *testing.T) {
 
 func TestGrantCheck(t *testing.T) {
 	read := mustGrant(t, LevelRead, nil, time.Time{})
+	readAPI := mustGrant(t, LevelRead, []string{"api"}, time.Time{})
 	operate := mustGrant(t, LevelOperate, nil, time.Time{})
 	operateAPI := mustGrant(t, LevelOperate, []string{"api"}, time.Time{})
 	manageAPI := mustGrant(t, LevelManage, []string{"api"}, time.Time{})
@@ -134,6 +135,8 @@ func TestGrantCheck(t *testing.T) {
 		"worker in another project":                {grant: operateAPI, action: "orchestrator.delegate", project: "web", known: true, want: ReasonProject},
 		"read may not start a worker":              {grant: read, action: "orchestrator.delegate", project: "api", known: true, want: ReasonLevel},
 		"operate may message its chat":             {grant: operateAPI, action: "chat.message.send", project: "api", known: true},
+		"read may see a task's status":             {grant: readAPI, action: "session.task", project: "api", known: true},
+		"task status in another project":           {grant: readAPI, action: "session.task", project: "web", known: true, want: ReasonProject},
 	} {
 		refusal := tc.grant.Check(mustAction(t, tc.action), tc.project, tc.known)
 		got := ""

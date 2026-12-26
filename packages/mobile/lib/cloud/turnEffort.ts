@@ -3,7 +3,7 @@ import { cloudSessionModel } from "./conversation";
 import type { CloudChatModel, CloudSession } from "./types";
 
 type SessionEffort = Pick<CloudSession, "model" | "currentModel" | "currentReasoningEffort">;
-type TurnPick = { model?: string; reasoningEffort?: string };
+type TurnPick = { model?: string; reasoningEffort?: string; fastMode?: boolean };
 
 /** The level the session's turns run at, its owner's Chat pick else the one it launched with; none for the model's default. */
 function sessionEffort(session: SessionEffort): string | undefined {
@@ -35,7 +35,7 @@ export function withSessionEffort(models: CloudChatModel[], session: SessionEffo
 }
 
 /**
- * The model and effort a cloud chat turn carries: the ones its composer
+ * The model, effort and Fast mode a cloud chat turn carries: the ones its composer
  * shows, as the desktop's chat sends. A turn without them runs whatever the
  * worker's Claude session holds, which after a wake is Claude Code's default.
  * `models` are withSessionEffort's.
@@ -43,9 +43,14 @@ export function withSessionEffort(models: CloudChatModel[], session: SessionEffo
 export function cloudTurnSettings(models: readonly CloudChatModel[], session: SessionEffort, settings: TurnPick): TurnPick {
 	const model = settings.model ?? cloudSessionModel(session);
 	const listed = listedModel(models, model);
+	if (listed?.unavailableReason && !settings.model) return settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {};
 	const levels = listed?.efforts?.filter((level) => level.toLowerCase() !== "default") ?? [];
 	const shown = settings.reasoningEffort
 		?? (!listed ? (model === cloudSessionModel(session) ? sessionEffort(session) : undefined)
 			: levels.length ? listed.defaultEffort ?? levels[fallbackEffortIndex(levels)] : undefined);
-	return { ...(model ? { model } : {}), ...(shown ? { reasoningEffort: shown } : {}) };
+	return {
+		...(model ? { model } : {}),
+		...(shown ? { reasoningEffort: shown } : {}),
+		...(settings.fastMode && listed?.supportsFast ? { fastMode: true } : {}),
+	};
 }

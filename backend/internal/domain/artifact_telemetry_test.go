@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestArtifactContentCategory(t *testing.T) {
 	for path, want := range map[string]string{
@@ -29,10 +32,19 @@ func TestArtifactContentCategory(t *testing.T) {
 		"talk.ppt":        "presentation",
 		"pitch.odp":       "presentation",
 		"letter.rtf":      "text",
+		"src/main.go":     "code",
+		"App.TSX":         "code",
+		"fix.patch":       "code",
+		"run.sh":          "code",
+		"style.css":       "code",
+		"query.sql":       "code",
+		"eda.ipynb":       "notebook",
+		"site.zip":        "archive",
+		"logs.tar.gz":     "archive",
 		"notes.weird-ext": "other",
 		"brand.icon":      "other",
-		"Makefile":        "other",
-		".env":            "other",
+		"Makefile":        "no_extension",
+		".env":            "no_extension",
 	} {
 		got := ArtifactContentCategory(path)
 		if got != want {
@@ -42,9 +54,24 @@ func TestArtifactContentCategory(t *testing.T) {
 			t.Errorf("ArtifactContentCategory(%q) = %q, which ValidArtifactContentCategory refuses", path, got)
 		}
 	}
-	for _, hostile := range []string{"", "HTML", "/Users/alice/a.html", "png", "docx", "Document", "JSON", "yml", "tsv"} {
+	for _, hostile := range []string{"", "HTML", "/Users/alice/a.html", "png", "docx", "Document", "JSON", "yml", "tsv", "py", "ipynb", "zip", "Bundle"} {
 		if ValidArtifactContentCategory(hostile) {
 			t.Errorf("ValidArtifactContentCategory(%q) = true", hostile)
+		}
+	}
+}
+
+func TestArtifactExtensionsBelongToOneCategory(t *testing.T) {
+	seen := map[string]string{}
+	for category, extensions := range artifactExtensionGroups {
+		if !ValidArtifactContentCategory(category) {
+			t.Errorf("category %q is not in ValidArtifactContentCategory", category)
+		}
+		for _, extension := range strings.Fields(extensions) {
+			if other, ok := seen[extension]; ok {
+				t.Errorf("extension %q is in both %q and %q", extension, other, category)
+			}
+			seen[extension] = category
 		}
 	}
 }

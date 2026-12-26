@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -160,6 +161,16 @@ const defaultSteerExternalReadyWait = time.Second
 // agent to take the guidance. Antigravity hands off at once.
 const defaultSteerPromptWait = 5 * time.Second
 
+func sessionSteeringParams(interrupt bool) func(string, []acpsdk.ContentBlock) (any, error) {
+	return func(sessionID string, prompt []acpsdk.ContentBlock) (any, error) {
+		meta := map[string]any{"steering": map[string]any{"idleBehavior": "promptRequired"}}
+		if interrupt {
+			meta["orchestrator.inc/interrupt"] = true
+		}
+		return map[string]any{"sessionId": sessionID, "prompt": prompt, "_meta": meta}, nil
+	}
+}
+
 // sessionSteeringRequest is ACP's _session/steering extension, as implemented
 // by claude-agent-acp, codex-acp, and OMP. promptRequired is load-bearing: if
 // the turn ends before the request arrives, the agent hands the text back to
@@ -169,15 +180,7 @@ var sessionSteeringRequest = SteerRequest{
 		return extensionSupported(init.Meta, "steering")
 	},
 	Method: steeringMethod,
-	Params: func(sessionID string, prompt []acpsdk.ContentBlock) (any, error) {
-		return map[string]any{
-			"sessionId": sessionID,
-			"prompt":    prompt,
-			"_meta": map[string]any{
-				"steering": map[string]any{"idleBehavior": "promptRequired"},
-			},
-		}, nil
-	},
+	Params: sessionSteeringParams(false),
 	Outcome: func(raw json.RawMessage) (SteerOutcome, error) {
 		var response steeringResponse
 		if err := json.Unmarshal(raw, &response); err != nil {
@@ -316,6 +319,12 @@ func (c *conversation) Steer(
 	request := c.steering.request
 	if request == nil {
 		request = &sessionSteeringRequest
+	}
+	if request == &sessionSteeringRequest && c.harness == domain.HarnessClaudeCode &&
+		domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser) {
+		immediate := *request
+		immediate.Params = sessionSteeringParams(true)
+		request = &immediate
 	}
 	return c.steerByRequest(ctx, request, providerTurnID, sessionID, prompt)
 }
@@ -759,7 +768,25 @@ func (c *conversation) finishTurnPrompt(turnID string, seq int, resp acpsdk.Prom
 		}
 	}
 	final, done := c.turnEndLocked(turnID)
-	if !done && result && len(c.outstanding) > 0 {
+	var cont *questionContinuation
+	var contSessionID string
+	var contEventID string
+	var contCtx context.Context
+	if done && c.questionContinuation != nil && c.questionContinuation.turnID == turnID &&
+		!c.closed && !c.detaching && !c.elicitationActive && (c.interrupt == nil || c.interrupt.turnID != turnID) {
+		cont = c.questionContinuation
+		c.questionContinuation = nil
+		contSessionID = c.sessionID
+		contEventID = hostResultEventID(final.resp, final.err)
+		contCtx = c.turnCtx
+		c.outstanding = map[int]bool{0: true}
+		c.turnResult = nil
+		c.lastAnswer = nil
+		c.adoptedPrompt = false
+		c.steerSettledTurn = ""
+		done = false
+	}
+	if !done && cont == nil && result && len(c.outstanding) > 0 {
 		// The host has ended the turn; its other prompts' answers are on
 		// their way. A steer command's answer could still go missing, so
 		// the wait for them is bounded.
@@ -770,6 +797,10 @@ func (c *conversation) finishTurnPrompt(turnID string, seq int, resp acpsdk.Prom
 		go c.finishAfterStragglers(turnID, c.turnResult, wait)
 	}
 	c.mu.Unlock()
+	if cont != nil {
+		go c.runQuestionContinuation(contCtx, turnID, contSessionID, contEventID, cont.prompt)
+		return
+	}
 	if done {
 		c.finishPrompt(turnID, final.resp, final.err)
 	} else if err != nil && !lostSession {
