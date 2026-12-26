@@ -266,7 +266,7 @@ export function buildRankedAgentOptions({
 
 /** Installed, with a sign-in that works, is not needed, or has credentials not yet verified. */
 export function startsLocally(agent: AgentInfo): boolean {
-	return agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
+	return canStartSessions(agent.id) && agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
 }
 
 export type ComposerAgentChoice = { id: string; label: string; unavailable?: string };
