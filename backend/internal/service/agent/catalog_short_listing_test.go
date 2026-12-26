@@ -286,7 +286,7 @@ func TestAgyAccountChangeAcceptsShortListing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.requeueCatalog("", cached)
+	queueCachedModels(t, svc, cached)
 	got, err := svc.RevalidateModels(context.Background(), "agy", "")
 	if err != nil {
 		t.Fatal(err)
@@ -342,7 +342,7 @@ func TestAgyAccountChangeAcceptsShortListingAfterAFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.requeueCatalog("", cached)
+	queueCachedModels(t, svc, cached)
 	if _, err := svc.RevalidateModels(context.Background(), "agy", ""); err != nil {
 		t.Fatal(err)
 	}

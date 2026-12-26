@@ -2,10 +2,10 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "../lib/api-client";
 import { cacheAgentModels, readCachedAgentModels } from "../lib/agent-model-cache";
-import { agentModelsQueryOptions, invalidateAgentModelCatalogs, modelCatalogAuthIssue, type AgentModelCatalog } from "./useAgentModelsQuery";
+import { agentModelsQueryOptions, invalidateAgentModelCatalogs, modelCatalogAuthIssue, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "./useAgentModelsQuery";
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { GET: vi.fn() },
+	apiClient: { GET: vi.fn(), POST: vi.fn() },
 	apiErrorMessage: () => "Model request failed",
 }));
 
@@ -272,6 +272,57 @@ describe("cached model loading", () => {
 		}
 	});
 
+	it("drops delayed revalidation and effort results across login, even when the network ignores cancellation", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const old = Promise.withResolvers<{ data: AgentModelCatalog }>();
+		const fresh = { ...catalog, models: [{ id: "after", label: "After" }] };
+		vi.mocked(apiClient.POST).mockReturnValueOnce(old.promise as never).mockResolvedValue({ data: fresh } as never);
+		const options = {
+			queryKey: ["agent-model-revalidation", "local", "codex", "", "t1"],
+			queryFn: () => revalidateAgentModels("codex", ""),
+		};
+		const effortsKey = ["agent-model-efforts", "codex", "", "model-one"];
+		const effort = Promise.withResolvers<string>();
+		const pending = Promise.allSettled([
+			client.fetchQuery(options),
+			client.fetchQuery({ queryKey: effortsKey, queryFn: () => effort.promise }),
+		]);
+		await invalidateAgentModelCatalogs(client, "codex");
+		const freshLoad = client.fetchQuery(options);
+		old.resolve({ data: { ...catalog, warning: "Not signed in" } });
+		effort.resolve("old");
+		await pending;
+		expect(await freshLoad).toEqual(fresh);
+		expect(client.getQueryData(effortsKey)).toBeUndefined();
+		expect(readCachedAgentModels("codex", "")?.models).toEqual(fresh.models);
+		client.clear();
+	});
+
+	it("shares overlapping refreshes by scope, then allows a retry after failure", async () => {
+		const delayed = Promise.withResolvers<never>();
+		vi.mocked(apiClient.POST).mockReturnValueOnce(delayed.promise as never).mockResolvedValue({ data: catalog } as never);
+		const requests = Promise.allSettled([refreshAgentModels("codex", "one"), refreshAgentModels("codex", "two")]);
+		delayed.reject(new Error("offline"));
+		expect((await requests).map((result) => result.status)).toEqual(["rejected", "rejected"]);
+		expect(await refreshAgentModels("codex", "")).toEqual(catalog);
+		expect(apiClient.POST).toHaveBeenCalledTimes(2);
+	});
+
+	it("never reuses a delayed manual refresh across login or another credential scope", async () => {
+		const client = new QueryClient();
+		const old = Promise.withResolvers<{ data: AgentModelCatalog }>();
+		const fresh = { ...catalog, models: [{ id: "after", label: "After" }] };
+		vi.mocked(apiClient.POST).mockReturnValueOnce(old.promise as never).mockResolvedValue({ data: fresh } as never);
+		const pending = Promise.allSettled([refreshAgentModels("codex", "")]);
+		expect(await refreshAgentModels("codex", "@cred:api_key")).toEqual(fresh);
+		await invalidateAgentModelCatalogs(client, "codex");
+		expect(await refreshAgentModels("codex", "")).toEqual(fresh);
+		old.resolve({ data: catalog });
+		expect((await pending)[0].status).toBe("rejected");
+		expect(readCachedAgentModels("codex", "")?.models).toEqual(fresh.models);
+		client.clear();
+	});
+
 	it("clears all saved project catalogs for the changed login without touching another host", async () => {
 		cacheAgentModels(catalog, "codex", "");
 		cacheAgentModels(catalog, "codex", "project-two");
@@ -336,6 +387,7 @@ describe("invalidateAgentModelCatalogs", () => {
 		const keys = {
 			local: ["agent-models", "claude-code", ""],
 			localProject: ["agent-models", "claude-code", "proj-1"],
+			explicitLocal: ["agent-models", "local", "claude-code", "", "catalog"],
 			otherAgent: ["agent-models", "codex", ""],
 			remote: ["agent-models", "box-a", "claude-code", ""],
 			pickerRevalidation: ["agent-model-revalidation", "claude-code", "", "t1"],
@@ -344,6 +396,7 @@ describe("invalidateAgentModelCatalogs", () => {
 			remoteRevalidation: ["agent-model-revalidation", "box-a", "claude-code", "", "t1"],
 			otherRevalidation: ["agent-model-revalidation", "", "codex", "", "t1"],
 			localEfforts: ["agent-model-efforts", "claude-code", "", "model-a"],
+			explicitEfforts: ["agent-model-efforts", "local", "claude-code", "", "model-a"],
 			remoteEfforts: ["agent-model-efforts", "box-a", "claude-code", "", "model-a"],
 			otherEfforts: ["agent-model-efforts", "codex", "", "model-a"],
 		} as const;
@@ -352,10 +405,10 @@ describe("invalidateAgentModelCatalogs", () => {
 		return { client, keys, invalidated };
 	}
 
-	it("drops one agent's local catalogs and revalidations only", async () => {
+	it.each([undefined, "local"])("drops only local catalogs, revalidations and efforts for host %s", async (hostId) => {
 		const { client, keys, invalidated } = seeded();
-		await invalidateAgentModelCatalogs(client, "claude-code");
-		expect([keys.local, keys.localProject, keys.pickerRevalidation, keys.composerRevalidation, keys.settingsRevalidation, keys.localEfforts].every(invalidated)).toBe(true);
+		await invalidateAgentModelCatalogs(client, "claude-code", hostId);
+		expect([keys.local, keys.localProject, keys.explicitLocal, keys.explicitEfforts, keys.pickerRevalidation, keys.composerRevalidation, keys.settingsRevalidation, keys.localEfforts].every(invalidated)).toBe(true);
 		expect([keys.otherAgent, keys.remote, keys.remoteRevalidation, keys.otherRevalidation, keys.remoteEfforts, keys.otherEfforts].some(invalidated)).toBe(false);
 	});
 

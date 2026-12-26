@@ -50,7 +50,10 @@ const releaseStreaks = new WeakMap<object, { epoch: number; base: number }>();
  * agent, so this is one schedule however many pickers are open.
  */
 export function unverifiedCatalogRefreshMs(query: Query<CloudModelCatalog, Error, CloudModelCatalog, readonly unknown[]>): number | false {
-	if (query.state.data?.source !== "release") return false;
+	if (query.state.data?.source !== "release") {
+		releaseStreaks.delete(query);
+		return false;
+	}
 	let streak = releaseStreaks.get(query);
 	if (!streak || streak.epoch !== focusEpoch) {
 		// The streak's first read is the one in flight, else the one that gave
@@ -214,8 +217,9 @@ export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }
 	const supported = (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent);
 	const active = enabled && supported && Boolean(orgId);
 	const queryEnabled = active && (connections.data !== undefined || connections.isError);
+	const connection = agentConnection(connections.data, agent);
 	const query = useQuery({
-		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: orgId ?? "", agent, connection: agentConnection(connections.data, agent) }),
+		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: orgId ?? "", agent, connection }),
 		// Asked once the connections are known, so their arrival does not ask twice.
 		enabled: queryEnabled,
 	});
@@ -223,9 +227,9 @@ export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }
 	const readAgainKey = readAgainAfterMs?.join(",") ?? "";
 	useEffect(() => {
 		if (!queryEnabled || !readAgainKey) return;
-		const timers = readAgainKey.split(",").map((delay) => setTimeout(() => { void refetch(); }, Number(delay)));
+		const timers = readAgainKey.split(",").map((delay) => setTimeout(() => { void refetch({ cancelRefetch: false }); }, Number(delay)));
 		return () => { for (const timer of timers) clearTimeout(timer); };
-	}, [queryEnabled, readAgainKey, refetch, orgId, agent]);
+	}, [queryEnabled, readAgainKey, refetch, baseUrl, userId, orgId, agent, connection?.id, connection?.updatedAt]);
 	const catalog = active ? query.data : undefined;
 	return {
 		catalog,
@@ -240,11 +244,11 @@ export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }
  * Has every open Cloud model list of the account and agent read again, after
  * something showed what the account runs (a session's own list).
  */
-export function invalidateCloudModelCatalogs(
+export async function invalidateCloudModelCatalogs(
 	queryClient: QueryClient,
 	scope: { baseUrl: string; userId: string; orgId: string; agent: string },
 ): Promise<void> {
-	return queryClient.invalidateQueries({
-		queryKey: cloudModelCatalogQueryPrefix(scope.baseUrl, scope.userId, scope.orgId, scope.agent),
-	});
+	const queryKey = cloudModelCatalogQueryPrefix(scope.baseUrl, scope.userId, scope.orgId, scope.agent);
+	await queryClient.cancelQueries({ queryKey });
+	await queryClient.invalidateQueries({ queryKey });
 }

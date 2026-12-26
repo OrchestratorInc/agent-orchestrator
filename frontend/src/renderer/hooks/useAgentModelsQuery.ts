@@ -1,5 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
-import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import { queryOptions, type QueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { foldClaudeAliasDefault } from "../lib/agent-model-choices";
@@ -131,34 +131,48 @@ export function modelCatalogAuthIssue(catalog: Pick<AgentModelCatalog, "warning"
 	return undefined;
 }
 
-/**
- * Drop every cached catalog for one agent, including the background
- * revalidation results keyed off it, so mounted pickers re-read the daemon.
- * Call after anything that can change what the agent's login allows.
- */
-export async function invalidateAgentModelCatalogs(queryClient: QueryClient, agentId: string, hostId?: string): Promise<unknown> {
-	const queryKey = hostId ? ["agent-models", hostId, agentId] : agentModelsQueryPrefix(agentId);
-	// Cancel inactive catalog reads too, so the next task read cannot dedupe
-	// onto a request made before the login changed.
-	await queryClient.cancelQueries({ queryKey });
+const pendingRefreshes = new Map<string, {
+	host: string;
+	agentId: string;
+	controller: AbortController;
+	request: Promise<AgentModelCatalog>;
+}>();
+
+function sharedRefresh(agentId: string, scope: string, mode: "refresh" | "revalidate", hostId?: string, catalogOnly = false) {
+	const host = hostId || LOCAL_HOST;
+	const key = JSON.stringify([host, agentId, modelCatalogScope(scope), mode, catalogOnly]);
+	const pending = pendingRefreshes.get(key);
+	if (pending) return pending.request;
+	const controller = new AbortController();
+	const request = requestAgentModels(agentId, scope, mode, hostId, catalogOnly, controller.signal).finally(() => {
+		if (pendingRefreshes.get(key)?.request === request) pendingRefreshes.delete(key);
+	});
+	pendingRefreshes.set(key, { host, agentId, controller, request });
+	return request;
+}
+
+export async function invalidateAgentModelCatalogs(queryClient: QueryClient, agentId: string, hostId?: string): Promise<void> {
+	const host = hostId || LOCAL_HOST;
+	const filters: QueryFilters = {
+		predicate: ({ queryKey: [root, first, second] }) => {
+			if (root !== "agent-models" && root !== "agent-model-revalidation" && root !== "agent-model-efforts") return false;
+			if (host !== LOCAL_HOST) return first === host && second === agentId;
+			return first === agentId || ((first === "" || first === LOCAL_HOST) && second === agentId);
+		},
+	};
+	for (const [key, pending] of pendingRefreshes) {
+		if (pending.agentId === agentId && pending.host === host) {
+			pendingRefreshes.delete(key);
+			pending.controller.abort();
+		}
+	}
+	await queryClient.cancelQueries(filters);
 	clearCachedAgentModels(agentId, hostId);
-	return Promise.all([
-		queryClient.invalidateQueries({ queryKey }),
-		queryClient.invalidateQueries({
-			predicate: ({ queryKey: [root, first, second] }) => {
-				if (root !== "agent-model-revalidation" && root !== "agent-model-efforts") return false;
-				// Pickers key these as [root, agent, …] or [root, host, agent, …].
-				if (hostId) return first === hostId && second === agentId;
-				if (root === "agent-model-efforts") return first === agentId;
-				// Revalidation spells the local host as absent, "" or LOCAL_HOST.
-				return first === agentId || ((first === "" || first === LOCAL_HOST) && second === agentId);
-			},
-		}),
-	]);
+	await queryClient.invalidateQueries(filters, { cancelRefetch: false });
 }
 
 export function refreshAgentModels(agentId: string, scope: string, hostId?: string, catalogOnly = false) {
-	return requestAgentModels(agentId, scope, "refresh", hostId, catalogOnly);
+	return sharedRefresh(agentId, scope, "refresh", hostId, catalogOnly);
 }
 
 export function agentModelEffortsQueryKey(agentId: string, scope: string, model: string, hostId?: string) {
@@ -201,5 +215,5 @@ export function agentModelEffortsQueryOptions(agentId: string, scope: string, mo
 }
 
 export function revalidateAgentModels(agentId: string, scope: string, hostId?: string) {
-	return requestAgentModels(agentId, scope, "revalidate", hostId);
+	return sharedRefresh(agentId, scope, "revalidate", hostId);
 }

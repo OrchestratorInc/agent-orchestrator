@@ -1,7 +1,7 @@
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_UNVERIFIED_CATALOG_REFRESH_MS, REFRESHED_CATALOG_READS_AFTER_OPEN_MS, UNVERIFIED_CATALOG_REFRESH_MS, useCloudModelCatalog } from "./useCloudModelCatalog";
+import { MAX_UNVERIFIED_CATALOG_REFRESH_MS, REFRESHED_CATALOG_READS_AFTER_OPEN_MS, UNVERIFIED_CATALOG_REFRESH_MS, invalidateCloudModelCatalogs, useCloudModelCatalog } from "./useCloudModelCatalog";
 
 const listUserAgentModels = vi.hoisted(() => vi.fn());
 vi.mock("./useCloudCp", () => ({
@@ -49,6 +49,35 @@ describe("useCloudModelCatalog", () => {
 	const release = { source: "release", cliVersion: "0.165.0", models: [{ id: "gpt-6-luna", displayName: "Luna", default: true }] };
 	const after = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 
+	it("replaces a pending first read after a worker listing, ignoring its late release response", async () => {
+		const old = Promise.withResolvers<typeof release>();
+		listUserAgentModels.mockReturnValueOnce(old.promise).mockResolvedValue({ ...release, source: "worker" });
+		const seen: Array<string | undefined> = [];
+		const client = new QueryClient();
+		render(<QueryClientProvider client={client}><Probe onState={(source) => seen.push(source)} /></QueryClientProvider>);
+		await after(10);
+		const scope = { baseUrl: "https://cp.test", userId: "user-1", orgId: "org-1", agent: "codex" };
+		const invalidated = invalidateCloudModelCatalogs(client, scope);
+		await after(10);
+		expect(seen.at(-1)).toBe("worker");
+		old.resolve(release);
+		await invalidated;
+		await after(UNVERIFIED_CATALOG_REFRESH_MS);
+		expect(seen.at(-1)).toBe("worker");
+		expect(listUserAgentModels).toHaveBeenCalledTimes(2);
+	});
+
+	it("shares scheduled follow-ups when two views wait on the same slow account listing", async () => {
+		const delayed = Promise.withResolvers<typeof release>();
+		listUserAgentModels.mockResolvedValueOnce({ ...release, source: "worker" }).mockReturnValue(delayed.promise);
+		render(<QueryClientProvider client={new QueryClient()}><ReadAgainProbe /><ReadAgainProbe /></QueryClientProvider>);
+		await after(10_010);
+		expect(listUserAgentModels).toHaveBeenCalledTimes(2);
+		expect(listUserAgentModels.mock.calls[1][2].signal.aborted).toBe(false);
+		delayed.resolve(release);
+		await after(10);
+	});
+
 	it("reads the release list less often the longer it stays the release list: 15s, 30s, 60s, 120s, up to 5 minutes", async () => {
 		listUserAgentModels.mockResolvedValue(release);
 		render(<QueryClientProvider client={new QueryClient()}><Probe onState={() => undefined} /></QueryClientProvider>);
@@ -67,6 +96,20 @@ describe("useCloudModelCatalog", () => {
 			expect(listUserAgentModels).toHaveBeenCalledTimes(index + 2);
 		}
 		expect(MAX_UNVERIFIED_CATALOG_REFRESH_MS).toBe(5 * 60_000);
+	});
+
+	it("starts a fresh polling schedule when a verified list falls back to the release list", async () => {
+		const client = new QueryClient();
+		listUserAgentModels.mockResolvedValue(release);
+		render(<QueryClientProvider client={client}><Probe onState={() => undefined} /></QueryClientProvider>);
+		await after(UNVERIFIED_CATALOG_REFRESH_MS + 10);
+		expect(listUserAgentModels).toHaveBeenCalledTimes(2);
+		listUserAgentModels.mockResolvedValueOnce({ ...release, source: "worker" });
+		await act(async () => { await client.refetchQueries(); });
+		await act(async () => { await client.refetchQueries(); });
+		expect(listUserAgentModels).toHaveBeenCalledTimes(4);
+		await after(UNVERIFIED_CATALOG_REFRESH_MS + 10);
+		expect(listUserAgentModels).toHaveBeenCalledTimes(5);
 	});
 
 	it("starts again at 15s when the window regains focus", async () => {
