@@ -27,6 +27,10 @@ const acpReplayFrames = 20543
 
 // The test binary doubles as the detached host, as in the ACP driver's tests.
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "--version" && os.Getenv("MUSE_NO_AUTO_UPDATE") == "1" {
+		_, _ = fmt.Fprintln(os.Stdout, "Muse Code 1.4.25")
+		os.Exit(0)
+	}
 	if len(os.Args) >= 8 && os.Args[1] == "chat-host" {
 		if os.Args[5] != string(persistenthost.ProtocolACP) || os.Args[7] != "--" {
 			os.Exit(2)

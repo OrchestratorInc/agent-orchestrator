@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/muse"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -35,7 +37,7 @@ func TestConfigureLaunchArgsAndEnv(t *testing.T) {
 		},
 		{
 			name:     "trims and forwards model",
-			cfg:      acpdriver.LaunchConfig{Permissions: ports.PermissionModeAcceptEdits, Model: " muse-ember-1.1 "},
+			cfg:      acpdriver.LaunchConfig{Permissions: ports.PermissionModeAcceptEdits, Model: " muse-ember-1.1 ", SystemPrompt: " AO standing instructions "},
 			wantArgs: []string{"acp", "--trust-workspace", "--model", "muse-ember-1.1"},
 		},
 		{
@@ -53,6 +55,9 @@ func TestConfigureLaunchArgsAndEnv(t *testing.T) {
 			}
 			if !reflect.DeepEqual(args, tt.wantArgs) {
 				t.Fatalf("args = %v, want %v", args, tt.wantArgs)
+			}
+			if got := env[muse.DeveloperPromptEnvVar]; got != strings.TrimSpace(tt.cfg.SystemPrompt) {
+				t.Fatalf("developer prompt = %q, want %q", got, tt.cfg.SystemPrompt)
 			}
 			if got := env[experimentalACPEnv]; got != "on" {
 				t.Fatalf("env[%s] = %q, want %q", experimentalACPEnv, got, "on")
@@ -121,6 +126,20 @@ func TestHiddenCommands(t *testing.T) {
 	for _, name := range []string{"compact", "plan"} {
 		if hiddenCommands(acpsdk.AvailableCommand{Name: name}) {
 			t.Errorf("command %q should stay visible", name)
+		}
+	}
+}
+
+func TestVersionFloor(t *testing.T) {
+	for output, ok := range map[string]bool{
+		"Muse Code 1.4.25 (1.4.25-R9361.1)": true,
+		"Muse Code 1.4.24":                  true,
+		"Muse Code 1.4.23":                  false,
+		"Muse Code 1.3.9":                   false,
+		"muse":                              false,
+	} {
+		if err := validateVersionOutput(output); (err == nil) != ok {
+			t.Errorf("validateVersionOutput(%q) = %v, want ok=%v", output, err, ok)
 		}
 	}
 }

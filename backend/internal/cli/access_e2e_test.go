@@ -663,6 +663,120 @@ func TestSendWaitExitsOneWhenTheTurnFails(t *testing.T) {
 	}
 }
 
+func TestSendSteerWaitFollowsTheQueuedTurn(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	created := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
+	busySince, earlierEnds, picksUp, finishes := created.Add(time.Hour), created.Add(time.Hour+time.Minute),
+		created.Add(time.Hour+time.Minute+time.Second), created.Add(time.Hour+2*time.Minute)
+	type observed struct {
+		state, queuedTurn string
+		at                time.Time
+	}
+	for _, tc := range []struct {
+		name         string
+		outcome      string
+		turnID       string
+		observations []observed
+		wantReply    string
+		wantCode     int
+		wantPolls    int
+	}{
+		{"queued then completed", "sent", "turn-b", []observed{{"idle", "queued", earlierEnds}, {"active", "running", picksUp}, {"active", "completed", finishes}}, "queued reply", 0, 3},
+		{"missing from first snapshot", "sent", "turn-b", []observed{{"idle", "", earlierEnds}, {"idle", "completed", finishes}}, "queued reply", 0, 2},
+		{"batched into another turn", "sent", "turn-b", []observed{{"idle", "batched", earlierEnds}, {"active", "batched completed", finishes}}, "batched reply", 0, 2},
+		{"cancelled while queued", "sent", "turn-b", []observed{{"idle", "queued", earlierEnds}, {"idle", "cancelled", finishes}}, "", 1, 2},
+		{"missing receipt ID", "sent", "", nil, "", 1, 0},
+		{"steered normally", "steered", "", []observed{{"idle", "", earlierEnds}}, "earlier reply", 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sent, polls, conversationReads := false, 0, 0
+			var last observed
+			var mu sync.Mutex
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch r.Method + " " + r.URL.Path {
+				case "POST /api/v1/sessions/api-1/conversation/steer-or-send":
+					sent = true
+					w.WriteHeader(http.StatusAccepted)
+					if tc.outcome == "steered" {
+						_ = json.NewEncoder(w).Encode(map[string]any{"outcome": "steered", "providerTurnId": "p-1"})
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"outcome": "sent", "turnId": tc.turnID, "state": "queued"})
+				case "GET /api/v1/sessions/api-1/conversation":
+					conversationReads++
+					turns := []any{map[string]any{"id": "turn-a", "state": "completed"}, map[string]any{"id": "turn-c", "state": "completed"}}
+					response := map[string]any{
+						"messages": []any{
+							map[string]any{"id": "reply-a", "turnId": "turn-a", "role": "assistant", "sequence": 1, "text": "earlier reply"},
+							map[string]any{"id": "reply-b", "turnId": "turn-b", "role": "assistant", "sequence": 2, "text": "queued reply"},
+							map[string]any{"id": "reply-c", "turnId": "turn-c", "role": "assistant", "sequence": 3, "text": "batched reply"},
+							map[string]any{"id": "reply-d", "turnId": "turn-d", "role": "assistant", "sequence": 4, "text": "unrelated later reply"},
+						},
+					}
+					switch last.queuedTurn {
+					case "":
+					case "batched", "batched completed":
+						state := "running"
+						if last.queuedTurn == "batched completed" {
+							state = "completed"
+						}
+						turns[1] = map[string]any{"id": "turn-c", "state": state}
+						response["batchedDeliveries"] = []any{map[string]any{"turnId": "turn-b", "deliveredWithTurnId": "turn-c"}}
+					default:
+						turns = append(turns, map[string]any{"id": "turn-b", "state": last.queuedTurn})
+					}
+					response["turns"] = turns
+					_ = json.NewEncoder(w).Encode(response)
+				case "GET /api/v1/sessions/api-1/history":
+					_ = json.NewEncoder(w).Encode(map[string]any{"total": 1, "turns": []any{map[string]any{"agentResponse": "earlier reply"}}})
+				case "GET /api/v1/sessions/api-1":
+					now := observed{"active", "", busySince}
+					if sent {
+						if len(tc.observations) == 0 {
+							t.Error("wait started without a turn ID")
+							w.WriteHeader(http.StatusInternalServerError)
+							return
+						}
+						now = tc.observations[min(polls, len(tc.observations)-1)]
+						polls++
+					}
+					last = now
+					_ = json.NewEncoder(w).Encode(map[string]any{"session": map[string]any{
+						"id": "api-1", "status": "idle", "createdAt": created,
+						"activity": map[string]any{"state": now.state, "lastActivityAt": now.at},
+					}})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			writeRunFileFor(t, cfg, server)
+			clock := created.Add(2 * time.Hour)
+			deps := Deps{
+				ProcessAlive: func(int) bool { return true },
+				Now:          func() time.Time { return clock },
+				Sleep:        func(d time.Duration) { clock = clock.Add(d) },
+			}
+			out, _, err := executeCLI(t, deps, "send", "api-1", "and the docs", "--steer", "--wait", "--timeout", "20s", "--json")
+			var result sendResult
+			if decodeErr := json.Unmarshal([]byte(out), &result); decodeErr != nil {
+				t.Fatalf("reply %q is not JSON: %v", out, decodeErr)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if ExitCode(err) != tc.wantCode || result.Reply != tc.wantReply || polls != tc.wantPolls {
+				t.Errorf("reply %q, polls %d, error %v; want reply %q, polls %d, exit %d", result.Reply, polls, err, tc.wantReply, tc.wantPolls, tc.wantCode)
+			}
+			if tc.outcome == "steered" && conversationReads != 0 {
+				t.Errorf("ordinary steer read %d conversations", conversationReads)
+			}
+		})
+	}
+}
+
 func TestTokenIsNotPresentedFromInsideASession(t *testing.T) {
 	cfg := setConfigEnv(t)
 	var authorization, session string

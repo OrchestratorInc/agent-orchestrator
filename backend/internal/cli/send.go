@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type sendOptions struct {
@@ -27,6 +28,8 @@ type sendOptions struct {
 	timeout         time.Duration
 	// result is set for --json: it is filled in and nothing else is printed.
 	result *sendResult
+	// delivery carries the receipt for --wait.
+	delivery *steerOrSendAPIResponse
 }
 
 // sendResult is what `ao send --json` prints.
@@ -98,7 +101,8 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 			"`ao pane send <tab> <text>`; `ao pane` lists the terminal tab keys.\n\n" +
 			"With --wait, block until the session next finishes a turn or asks for an\n" +
 			"answer, with the exit codes of `ao session wait`. A state the session was\n" +
-			"already in before the message does not count. With --json as well, the\n" +
+			"already in before the message does not count. A --steer message queued as\n" +
+			"its own turn is waited for until that turn ends. With --json as well, the\n" +
 			"result includes the agent's reply.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.applyArgs(cmd, args); err != nil {
@@ -163,6 +167,8 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 		return fmt.Errorf("%[1]s is in the middle of a turn, so --wait would return when that turn ends, before this message is answered; "+
 			"run `ao session wait %[1]s` first, or add --steer. The message was not sent", session)
 	}
+	var receipt steerOrSendAPIResponse
+	opts.delivery = &receipt
 	delivery, err := c.sendMessage(cmd.Context(), opts)
 	if err != nil {
 		return err
@@ -172,6 +178,23 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 	waitOpts := sessionWaitOptions{
 		timeout: opts.timeout, interval: 2 * time.Second,
 		after: map[string]time.Time{session: before.Session.Activity.LastActivityAt},
+	}
+
+	if receipt.Outcome == "sent" {
+		waitOpts.turn = receipt.TurnID
+	}
+	if delivery == "queued" || receipt.Outcome == "sent" && receipt.TurnID == "" {
+		err = fmt.Errorf("the message was accepted, but the daemon did not provide a turn to wait for; do not send it again")
+		if opts.result == nil {
+			return err
+		}
+		if writeErr := writeJSON(cmd.OutOrStdout(), opts.result); writeErr != nil {
+			return writeErr
+		}
+		return err
+	}
+	if opts.result != nil && waitOpts.turn != "" {
+		waitOpts.reply = &opts.result.Reply
 	}
 	if opts.result != nil {
 		waitOpts.result = &wait
@@ -190,7 +213,7 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 	if wait.SessionID != "" {
 		opts.result.Wait = &wait
 	}
-	if err == nil {
+	if err == nil && waitOpts.turn == "" {
 		var history sessionHistoryResponse
 		if readErr := c.getJSON(cmd.Context(), "sessions/"+url.PathEscape(session)+"/history?limit=1", &history); readErr != nil {
 			err = fmt.Errorf("the message was sent and answered, but reading the reply failed; read it with %s: %w",
@@ -339,7 +362,7 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 		}
 		return delivery, nil
 	}
-	return "", c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
+	return "", c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result, opts.delivery)
 }
 
 func (c *commandContext) sender(ctx context.Context) (name, session string) {
@@ -387,6 +410,7 @@ func (c *commandContext) steerMessage(
 	sessionPath, message, sender, senderName, clientMessageID string,
 	recoverOnly bool,
 	into *sendResult,
+	delivered *steerOrSendAPIResponse,
 ) error {
 	if clientMessageID == "" {
 		clientMessageID = uuid.NewString()
@@ -417,6 +441,9 @@ func (c *commandContext) steerMessage(
 		}
 		return err
 	}
+	if delivered != nil {
+		*delivered = result
+	}
 	if into != nil {
 		into.ClientMessageID = clientMessageID
 		into.Delivery = &result
@@ -441,6 +468,12 @@ func (c *commandContext) steerMessage(
 	}
 	if result.Duplicate {
 		_, _ = fmt.Fprintln(c.deps.Out, "Message was already accepted; delivery state is unchanged.")
+		return nil
+	}
+	if result.State == string(domain.TurnStateQueued) {
+		_, _ = fmt.Fprintf(c.deps.Out,
+			"Message queued as the agent's next turn with delivery handle %s; it is delivered when the agent can take it.\n",
+			clientMessageID)
 		return nil
 	}
 	_, _ = fmt.Fprintf(c.deps.Out,
