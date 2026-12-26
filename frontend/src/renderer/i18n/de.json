@@ -393,6 +393,7 @@
 	"chat.usageLimit.resetsAt": "Wird um {{time}} zurückgesetzt.",
 	"chat.usageLimit.waiting": "Die automatische Fortsetzung wartet auf einen erneuten Versuch.",
 	"chat.usageLimit.resume": "Fortsetzen",
+	"chat.usageLimit.resumeOn": "Mit {{name}} fortsetzen",
 	"chat.usageLimit.cancelAutoResume": "Automatische Fortsetzung abbrechen",
 	"chat.usageLimit.autoResume": "Nach Zurücksetzung automatisch fortsetzen",
 	"chat.usageLimit.switchAgent": "Um jetzt weiterzumachen, wähle unten einen anderen Agenten.",

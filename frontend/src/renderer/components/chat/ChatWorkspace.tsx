@@ -388,6 +388,8 @@ export interface ChatRetryControl {
 	 * to it and carries on there. Without it, Resume replays the prompt on the agent that hit the limit.
 	 */
 	resumeOnPick?: (turnId: string) => void | Promise<unknown>;
+	/** What Resume carries on with now, when the composer has another agent or model picked than the one at its limit. */
+	resumeOn?: string;
 	pending?: boolean;
 	error?: string;
 	turnId?: string;
@@ -3388,6 +3390,7 @@ function ChatWorkspaceContent({
 										className="justify-end"
 										usageLimit={limitedTurn.usageLimit}
 										onResume={() => { void Promise.resolve(retryControl.resumeOnPick ? retryControl.resumeOnPick(limitedTurn.id) : retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
+										resumeOn={retryControl.resumeOn}
 										onAutoResumeChange={retryControl.setAutoResume
 											? (enabled) => { void Promise.resolve(retryControl.setAutoResume?.(limitedTurn.id, enabled)).catch(() => undefined); }
 											: undefined}

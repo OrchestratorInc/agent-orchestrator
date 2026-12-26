@@ -393,6 +393,7 @@
 	"chat.usageLimit.resetsAt": "{{time}}에 초기화됩니다.",
 	"chat.usageLimit.waiting": "자동 재개가 재시도를 기다리고 있습니다.",
 	"chat.usageLimit.resume": "재개",
+	"chat.usageLimit.resumeOn": "{{name}}(으)로 재개",
 	"chat.usageLimit.cancelAutoResume": "자동 재개 취소",
 	"chat.usageLimit.autoResume": "초기화 시 자동 재개",
 	"chat.usageLimit.switchAgent": "지금 계속하려면 아래에서 다른 에이전트를 선택하세요.",
