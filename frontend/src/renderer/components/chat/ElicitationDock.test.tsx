@@ -1,7 +1,9 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
+import { useUiStore } from "../../stores/ui-store";
 import type { ConversationActivity } from "../../types/conversation";
 import { ElicitationDock } from "./ElicitationDock";
 import codexInput from "../../../../../backend/internal/adapters/chatdriver/codexappserver/testdata/user_input.json";
@@ -27,6 +29,36 @@ function otherAnswerFor(questionId: string) {
 }
 
 describe("ElicitationDock", () => {
+	it("offers 1Password only on a secret card that asks for one value", async () => {
+		const user = userEvent.setup();
+		const onResolve = vi.fn();
+		useUiStore.setState({ developerMode: true });
+		const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+		client.setQueryData(["secret-accounts", "local"], [{ id: "work", name: "Work", account: "acme.1password.com" }]);
+		const card = (labels: string[]) => ({
+			...activity({
+				message: "Shop login",
+				schema: {
+					required: labels.map((_, index) => `secret_${index}`),
+					properties: Object.fromEntries(labels.map((title, index) => [`secret_${index}`, { type: "string", title, writeOnly: true }])),
+					secretRequest: { reason: "To sign in." },
+				},
+			}),
+			requestId: "ao-ask-1",
+		});
+		const view = render(<ElicitationDock activity={card(["Password", "PIN"])} onResolve={onResolve} />, {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		expect(screen.queryByRole("button", { name: /From/ })).not.toBeInTheDocument();
+		view.rerender(<ElicitationDock activity={card(["Password"])} onResolve={onResolve} />);
+		expect(screen.getByLabelText("Password")).toHaveAttribute("type", "password");
+		await user.click(screen.getByRole("button", { name: /From/ }));
+		await user.click(await screen.findByRole("menuitem", { name: "Work" }));
+		await user.type(screen.getByLabelText("Password"), "op://Work/Shop/password");
+		await user.click(screen.getByRole("button", { name: "Save securely" }));
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("ao-ask-1", "accept", { onePassword: { accountId: "work", reference: "op://Work/Shop/password" } });
+	});
+
 	it("renders Codex question, header and option descriptions and submits the native question id", async () => {
 		const user = userEvent.setup();
 		const onResolve = vi.fn();

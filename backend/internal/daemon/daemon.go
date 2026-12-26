@@ -1384,6 +1384,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	agentAuthSvc := agentauth.NewWithAgentResolver(hostCommands, agentSvc, shellTermSvc, cfg.DataDir)
 	defer agentAuthSvc.Close()
 	agentAuthSvc.SetSecretReader(secretsSvc)
+	agentAuthSvc.ReadLinkedKeys(ctx)
 	secretsSvc.SetUnlink(agentAuthSvc.UnlinkAccount)
 	agentAuthSvc.SetEndpointChanged(func(string) { agentAccountSvc.NotifyCustomEndpointChanged() })
 	agentSvc.SetCodexAccountLoginTerminalOpener(shellTermSvc)

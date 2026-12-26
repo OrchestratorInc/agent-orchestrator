@@ -1731,7 +1731,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				"harness", cfg.Harness, "error", ports.ErrChatUnsupported)
 			mode = domain.SessionModeTUI
 		} else {
-			env, err := m.chatPreflightEnv(cfg, project.Config.Env)
+			env, err := m.chatPreflightEnv(ctx, cfg, project.Config.Env)
 			if err != nil {
 				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 			}
@@ -9043,7 +9043,8 @@ func (m *Manager) runtimeEnvForHarness(id domain.SessionID, project domain.Proje
 // runtimeEnvForHarness, so admission and launch agree on which provider keys
 // exist. Subscription-account environment is left to the launch: resolving it
 // now would bind the provider default to a session that does not exist yet.
-func (m *Manager) chatPreflightEnv(cfg ports.SpawnConfig, projectEnv map[string]string) (map[string]string, error) {
+func (m *Manager) chatPreflightEnv(ctx context.Context, cfg ports.SpawnConfig, projectEnv map[string]string) (map[string]string, error) {
+	providerkeys.AwaitLinked(ctx, m.dataDir, string(cfg.Harness))
 	return m.runtimeEnvChecked("", cfg.ProjectID, cfg.IssueID, projectEnv, cfg.AgentAccountID, cfg.Harness)
 }
 
@@ -9092,7 +9093,6 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		return false
 	}
 	if m.dataDir != "" {
-		providerkeys.AwaitLinked(m.dataDir)
 		keys, _, err := providerkeys.ForSession(m.dataDir, string(harness))
 		if err != nil {
 			m.logger.Warn("provider environment unavailable", "error", err)
@@ -9278,6 +9278,7 @@ func (m *Manager) prepareWorkerLaunchEnv(
 	rec domain.SessionRecord,
 	projectEnv map[string]string,
 ) (domain.SessionRecord, map[string]string, error) {
+	providerkeys.AwaitLinked(ctx, m.dataDir, string(rec.Harness))
 	env, verifier, err := m.launchRuntimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, projectEnv, rec.Harness)
 	if err != nil {
 		return rec, nil, err
@@ -9298,6 +9299,7 @@ func (m *Manager) prepareChatControllerEnv(
 	projectEnv map[string]string,
 	expected domain.SessionControllerOwner,
 ) (domain.SessionRecord, map[string]string, error) {
+	providerkeys.AwaitLinked(ctx, m.dataDir, string(rec.Harness))
 	env, verifier, err := m.launchRuntimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, projectEnv, rec.Harness)
 	if err != nil {
 		return rec, nil, err

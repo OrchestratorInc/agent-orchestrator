@@ -541,11 +541,12 @@ func TestKeyInOnePasswordStaysLinkedAndIsReadAgainAtStart(t *testing.T) {
 		t.Fatalf("before the read = %+v, %v", key, err)
 	}
 	restarted.SetSecretReader(reader)
-	providerkeys.AwaitLinked(dir)
+	restarted.ReadLinkedKeys(ctx)
+	providerkeys.AwaitLinked(ctx, dir, "goose")
 	if count := <-reader.reads; count != 1 {
 		t.Fatalf("read %d keys at start, want 1", count)
 	}
-	inject, _, err := providerkeys.ForSession(dir, "opencode")
+	inject, _, err := providerkeys.ForSession(dir, "goose")
 	if err != nil || inject["OPENROUTER_API_KEY"] != "vault-value-1234567" {
 		t.Fatalf("session keys = %v, %v", inject, err)
 	}

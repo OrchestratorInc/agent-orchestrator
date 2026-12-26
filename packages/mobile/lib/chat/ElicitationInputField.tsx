@@ -73,6 +73,8 @@ export function ElicitationInputField({ name, property, required, value, onChang
 				secureTextEntry
 				autoCapitalize="none"
 				autoCorrect={false}
+				textContentType="none"
+				autoComplete="off"
 				maxLength={property.maxLength}
 				style={styles.secretInput}
 			/> : <ElicitationTextField label={label} value={value} numeric={property.type === "number" || property.type === "integer"} maxLength={property.maxLength} onChange={onChange} onFocus={reveal ? () => reveal(textField.current, textInput.current) : undefined} />}

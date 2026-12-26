@@ -2,6 +2,7 @@ package onepassword
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -44,7 +45,7 @@ func TestReadSecretsKeepsEachValueWithItsReference(t *testing.T) {
 			t.Setenv("PATH", dir+":/usr/bin:/bin")
 			t.Setenv("OP_CALLS", calls)
 			t.Setenv("OP_NO_INJECT", test.noInject)
-			got, err := New(nil).ReadSecrets(context.Background(), "my.1password.com", []string{"op://v/a/f", "op://v/b/f"})
+			got, err := New(slog.New(slog.DiscardHandler)).ReadSecrets(context.Background(), "my.1password.com", []string{"op://v/a/f", "op://v/b/f"})
 			if err != nil || !slices.Equal(got, test.values) {
 				t.Fatalf("values = %q, %v", got, err)
 			}

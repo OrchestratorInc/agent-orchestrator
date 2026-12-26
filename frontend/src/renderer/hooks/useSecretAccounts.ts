@@ -27,8 +27,9 @@ export function useSecretAccounts(hostId?: string, enabled = true) {
 
 /** The 1Password accounts a value on this host can be read from: none until one is added in Settings. */
 export function useSecretSources(hostId?: string, enabled = true): SecretAccount[] {
-	const developerMode = useUiStore((state) => state.developerMode);
-	return useSecretAccounts(hostId, enabled && developerMode).data ?? NO_ACCOUNTS;
+	const shown = useUiStore((state) => state.developerMode) && enabled;
+	const { data } = useSecretAccounts(hostId, shown);
+	return shown && data ? data : NO_ACCOUNTS;
 }
 
 export function useInvalidateSecretAccounts(hostId?: string) {

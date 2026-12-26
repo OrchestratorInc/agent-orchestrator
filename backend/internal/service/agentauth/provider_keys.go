@@ -93,7 +93,7 @@ func (s *Service) ProviderKeys(context.Context) ([]ProviderKey, error) {
 	}
 	references, err := providerkeys.References(s.dataDir)
 	if err != nil {
-		return nil, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be read.")
+		return nil, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", keyStoreUnreadable)
 	}
 	out := make([]ProviderKey, 0, len(providerKeyCatalog))
 	for name, info := range providerKeyCatalog {
@@ -187,7 +187,7 @@ func (s *Service) storeProviderKeyReporting(ctx context.Context, name, secret st
 	if secret == "" {
 		references, err := providerkeys.References(s.dataDir)
 		if err != nil {
-			return false, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be read.")
+			return false, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", keyStoreUnreadable)
 		}
 		if existing, linked := references[name]; linked {
 			reference = &existing

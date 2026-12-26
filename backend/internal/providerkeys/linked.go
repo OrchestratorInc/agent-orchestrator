@@ -6,23 +6,27 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// referenceFilename lists the variables whose key stays in 1Password, with
-// each one's reference. It never holds a value.
+// referenceFilename maps variables to 1Password references, never values.
 const referenceFilename = "provider-api-keys-1password.json"
 
-// linked holds the values read from 1Password, per data directory. They live
-// in this process's memory only.
+// linked holds the values read from 1Password, in memory only.
 var (
 	linkedMu sync.Mutex
 	linked   = map[string]map[string]string{}
-	reading  = map[string]chan struct{}{}
+	reading  = map[string]linkedRead{}
 )
+
+type linkedRead struct {
+	done      chan struct{}
+	harnesses []string
+}
 
 // References returns the 1Password reference of each linked variable.
 func References(dataDir string) (map[string]domain.SecretReference, error) {
@@ -81,23 +85,26 @@ func linkedValues(dataDir string) map[string]string {
 	return maps.Clone(linked[dataDir])
 }
 
-// BeginLinkedRead makes AwaitLinked wait until the returned func is called.
-func BeginLinkedRead(dataDir string) (done func()) {
-	finished := make(chan struct{})
+// BeginLinkedRead makes AwaitLinked hold harnesses until done is called.
+func BeginLinkedRead(dataDir string, harnesses []string) (done func()) {
+	read := linkedRead{done: make(chan struct{}), harnesses: harnesses}
 	linkedMu.Lock()
-	reading[dataDir] = finished
+	reading[dataDir] = read
 	linkedMu.Unlock()
-	return func() { close(finished) }
+	return func() { close(read.done) }
 }
 
-// AwaitLinked waits while the linked keys are read for the first time, so a
-// session launched right after startup still gets its key.
-func AwaitLinked(dataDir string) {
+// AwaitLinked waits for harness's linked keys to be read after startup.
+func AwaitLinked(ctx context.Context, dataDir, harness string) {
 	linkedMu.Lock()
-	finished := reading[dataDir]
+	read := reading[dataDir]
 	linkedMu.Unlock()
-	if finished != nil {
-		<-finished
+	if !slices.Contains(read.harnesses, harness) {
+		return
+	}
+	select {
+	case <-read.done:
+	case <-ctx.Done():
 	}
 }
 

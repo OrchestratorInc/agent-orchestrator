@@ -3,8 +3,10 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -14,9 +16,7 @@ import (
 
 // SecretFiles saves the values a user gives an agent in private files.
 type SecretFiles interface {
-	Read(ctx context.Context, reference domain.SecretReference) (string, error)
-	SaveFile(ctx context.Context, value string) (string, error)
-	RemoveFiles(paths ...string)
+	SaveFile(ctx context.Context, value string, reference *domain.SecretReference) (string, error)
 }
 
 type secretCard struct {
@@ -39,7 +39,7 @@ func (s *Service) RequestSecret(ctx context.Context, id domain.SessionID, reques
 		return secretrequest.Response{}, err
 	}
 	if request.Value != "" {
-		path, err := s.secretFiles.SaveFile(ctx, request.Value)
+		path, err := s.secretFiles.SaveFile(ctx, request.Value, nil)
 		if err != nil {
 			return secretrequest.Response{}, err
 		}
@@ -73,9 +73,12 @@ func (c *Controller) RequestSecret(ctx context.Context, request secretrequest.Re
 	return response, nil
 }
 
-// resolveSecretCard answers a request_secret card. The card stays open until
-// its values are saved, so a locked 1Password or a full disk can be retried.
+// The card stays open until its values are saved, so a locked 1Password can be retried.
 func (c *Controller) resolveSecretCard(ctx context.Context, requestID string, question *askQuestion, response ports.ChatInputResponse) error {
+	if caller := access.CallerFrom(ctx).Kind; response.Action == ports.ChatInputActionAccept && (caller == access.CallerSession || caller == access.CallerToken) {
+		return apierr.Forbidden("SECRET_ANSWER_FORBIDDEN", "Only the user can fill in a secret card. Tell them it waits in that session's chat, and never ask for the value. "+
+			"If they cannot open that chat, decline the card, call request_secret yourself and send that session the file's path.")
+	}
 	card := question.secret
 	c.mu.Lock()
 	if card.saving {
@@ -105,7 +108,7 @@ func (c *Controller) resolveSecretCard(ctx context.Context, requestID string, qu
 	}
 	c.mu.Unlock()
 	if err != nil {
-		card.remove(files)
+		removeFiles(files)
 		return err
 	}
 	message := ""
@@ -123,16 +126,9 @@ func (card *secretCard) save(ctx context.Context, content map[string]any) ([]sec
 	}
 	files := make([]secretrequest.File, 0, len(values))
 	for _, value := range values {
-		text := value.Text
-		if value.Reference != nil {
-			text, err = card.files.Read(ctx, *value.Reference)
-		}
-		path := ""
-		if err == nil {
-			path, err = card.files.SaveFile(ctx, text)
-		}
+		path, err := card.files.SaveFile(ctx, value.Text, value.Reference)
 		if err != nil {
-			card.remove(files)
+			removeFiles(files)
 			return nil, err
 		}
 		files = append(files, secretrequest.File{Name: value.Name, Path: path})
@@ -140,8 +136,8 @@ func (card *secretCard) save(ctx context.Context, content map[string]any) ([]sec
 	return files, nil
 }
 
-func (card *secretCard) remove(files []secretrequest.File) {
+func removeFiles(files []secretrequest.File) {
 	for _, file := range files {
-		card.files.RemoveFiles(file.Path)
+		_ = os.Remove(file.Path)
 	}
 }

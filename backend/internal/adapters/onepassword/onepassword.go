@@ -59,6 +59,7 @@ func (r Reader) inject(ctx context.Context, path, account string, references []s
 	for _, reference := range references {
 		template.WriteString("{{ " + reference + " }}" + separator)
 	}
+	// op ignores a template piped to its stdin.
 	file, err := os.CreateTemp("", "ao-op-inject-*")
 	if err != nil {
 		return nil, false
@@ -91,9 +92,7 @@ func (r Reader) run(ctx context.Context, path, command string, args ...string) (
 	cmd.WaitDelay = 5 * time.Second
 	output, err := cmd.Output()
 	if err != nil {
-		if r.log != nil {
-			r.log.Warn("1Password read failed", "command", command, "exit_code", cmd.ProcessState.ExitCode(), "timed_out", ctx.Err() != nil)
-		}
+		r.log.Warn("1Password read failed", "command", command, "exit_code", cmd.ProcessState.ExitCode(), "timed_out", ctx.Err() != nil)
 		return "", false
 	}
 	return string(output), true

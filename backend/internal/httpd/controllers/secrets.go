@@ -7,7 +7,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/secrets"
@@ -20,8 +19,7 @@ type SecretsService interface {
 	Accounts(ctx context.Context) ([]secrets.Account, error)
 	SaveAccount(ctx context.Context, id, name, account string) (secrets.Account, error)
 	RemoveAccount(ctx context.Context, id string) error
-	Read(ctx context.Context, reference domain.SecretReference) (string, error)
-	SaveFile(ctx context.Context, value string) (string, error)
+	SaveFile(ctx context.Context, value string, reference *domain.SecretReference) (string, error)
 }
 
 // SecretsController owns the 1Password accounts and the private secret files.
@@ -94,20 +92,7 @@ func (c *SecretsController) saveFile(w http.ResponseWriter, r *http.Request) {
 	if !decodeSecretBody(w, r, &req) {
 		return
 	}
-	value := req.Value
-	if req.Reference != nil {
-		if value != "" {
-			envelope.WriteError(w, r, apierr.Invalid("SECRET_VALUE_INVALID", "Send a value or a reference, not both.", nil))
-			return
-		}
-		read, err := c.Svc.Read(r.Context(), *req.Reference)
-		if err != nil {
-			envelope.WriteError(w, r, err)
-			return
-		}
-		value = read
-	}
-	path, err := c.Svc.SaveFile(r.Context(), value)
+	path, err := c.Svc.SaveFile(r.Context(), req.Value, req.Reference)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

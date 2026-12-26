@@ -56,7 +56,7 @@ export function SecretRequestForm({ activity, hostId, submitting, disabled, onRe
 				</div>
 				{fields.map(([name, property], index) => (
 					<div key={name} className="grid gap-1.5">
-						{single ? null : (
+						{single && property.title === activity.detail?.message ? null : (
 							<label className="text-xs text-muted-foreground" htmlFor={`${id}-${index}`}>
 								{required.has(name) ? String(property.title) : t("secret.optional", { label: String(property.title) })}
 							</label>

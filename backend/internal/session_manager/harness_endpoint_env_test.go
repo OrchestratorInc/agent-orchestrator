@@ -360,7 +360,7 @@ func TestRuntimeEnvStopsLaunchOnBrokenEndpointBeforeResolvingAccount(t *testing.
 	if env, _, err := manager.launchRuntimeEnvForHarness("session", "project", "", nil, domain.HarnessCodex); err == nil || env != nil {
 		t.Fatalf("broken endpoint must stop terminal launch, got a usable env=%t, err=%v", env != nil, err)
 	}
-	if env, err := manager.chatPreflightEnv(ports.SpawnConfig{Harness: domain.HarnessCodex}, nil); err == nil || env != nil {
+	if env, err := manager.chatPreflightEnv(t.Context(), ports.SpawnConfig{Harness: domain.HarnessCodex}, nil); err == nil || env != nil {
 		t.Fatalf("broken endpoint must stop Chat admission, got a usable env=%t, err=%v", env != nil, err)
 	}
 	if len(accounts.ids) != 0 {

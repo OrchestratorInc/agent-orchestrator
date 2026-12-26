@@ -23,7 +23,7 @@ func (s *server) callRequestSecret(ctx context.Context, req *mcp.CallToolRequest
 	var args secretrequest.Request
 	if len(req.Params.Arguments) > 0 {
 		if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-			return mcpToolError(errors.New("invalid arguments")), nil
+			return mcpToolError(errors.Errorf("invalid arguments: %w", err)), nil
 		}
 	}
 	request, err := secretrequest.Validate(args)

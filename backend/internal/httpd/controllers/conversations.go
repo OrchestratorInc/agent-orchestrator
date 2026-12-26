@@ -17,7 +17,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	sessioncaller "github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -1483,11 +1482,6 @@ func (c *ConversationsController) resolveInput(w http.ResponseWriter, r *http.Re
 	if action != ports.ChatInputActionAccept && len(req.Content) > 0 {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_INPUT_CONTENT_INVALID", "content is only allowed with accept", nil)
-		return
-	}
-	if secretrequest.ReferenceIn(req.Content) != nil && access.CallerFrom(r.Context()).Grant != nil {
-		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden",
-			"SECRET_REFERENCE_FORBIDDEN", "only the user can answer from 1Password", nil)
 		return
 	}
 	requestID, ok := conversationRequestID(w, r)

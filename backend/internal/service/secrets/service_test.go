@@ -31,7 +31,7 @@ func (f *fakeReader) ReadSecrets(_ context.Context, account string, references [
 func TestSecretFilesArePrivateAndExpire(t *testing.T) {
 	dir := t.TempDir()
 	svc := New(dir, &fakeReader{}, slog.New(slog.DiscardHandler))
-	path, err := svc.SaveFile(context.Background(), "hunter2")
+	path, err := svc.SaveFile(context.Background(), "hunter2", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,14 +53,6 @@ func TestSecretFilesArePrivateAndExpire(t *testing.T) {
 	svc.sweep(time.Now().Add(25 * time.Hour))
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("file after a day: %v, want it deleted", err)
-	}
-	outside := filepath.Join(dir, "keep")
-	if err := os.WriteFile(outside, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	svc.RemoveFiles(outside, filepath.Join(filepath.Dir(path), "..", "keep"))
-	if _, err := os.Stat(outside); err != nil {
-		t.Fatalf("RemoveFiles deleted a file outside its folder: %v", err)
 	}
 }
 

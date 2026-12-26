@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kimiacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
@@ -8136,24 +8137,19 @@ func TestUnconfirmedAnswerKeepsReceiptOnRetry(t *testing.T) {
 }
 
 type secretFiles struct {
-	vault   map[string]string
-	saved   []string
-	removed []string
+	vault map[string]string
+	saved []string
 }
 
-func (f *secretFiles) Read(_ context.Context, reference domain.SecretReference) (string, error) {
-	if value := f.vault[reference.Reference]; value != "" {
-		return value, nil
+func (f *secretFiles) SaveFile(_ context.Context, value string, reference *domain.SecretReference) (string, error) {
+	if reference != nil {
+		if value = f.vault[reference.Reference]; value == "" {
+			return "", errors.New("1Password is locked")
+		}
 	}
-	return "", errors.New("1Password is locked")
-}
-
-func (f *secretFiles) SaveFile(_ context.Context, value string) (string, error) {
 	f.saved = append(f.saved, value)
 	return fmt.Sprintf("/private/%d", len(f.saved)), nil
 }
-
-func (f *secretFiles) RemoveFiles(paths ...string) { f.removed = append(f.removed, paths...) }
 
 func TestRequestSecretKeepsTheValueOutOfTheChat(t *testing.T) {
 	h := newHarness(t)
@@ -8178,6 +8174,14 @@ func TestRequestSecretKeepsTheValueOutOfTheChat(t *testing.T) {
 	if err := accept(shown.Activities[0].RequestID, map[string]any{"secret_0": "ada@example.com"}); err == nil {
 		t.Fatal("a card with a required value missing was accepted")
 	}
+	for _, kind := range []string{access.CallerSession, access.CallerToken} {
+		agent := access.WithCaller(ctx, access.Caller{Kind: kind})
+		if err := h.ctrl.ResolveInput(agent, shown.Activities[0].RequestID, ports.ChatInputResponse{
+			Action: ports.ChatInputActionAccept, Content: map[string]any{"secret_0": "ada@example.com", "secret_1": "from-an-agent"},
+		}); err == nil || !strings.Contains(err.Error(), "Only the user") {
+			t.Fatalf("a %s filled in the card: %v", kind, err)
+		}
+	}
 	if err := accept(shown.Activities[0].RequestID, map[string]any{"secret_0": "ada@example.com", "secret_1": "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
@@ -8187,7 +8191,7 @@ func TestRequestSecretKeepsTheValueOutOfTheChat(t *testing.T) {
 
 	reference := domain.SecretReference{AccountID: "work", Reference: "op://Work/Shop/token"}
 	fromVault := map[string]any{"onePassword": map[string]any{"accountId": reference.AccountID, "reference": reference.Reference}}
-	late, err := h.ctrl.RequestSecret(ctx, secretrequest.Request{Label: "Shop token", Reason: "To deploy."}, files, 0)
+	late, err := h.ctrl.RequestSecret(ctx, secretrequest.Request{Label: "Shop token", Reason: "To deploy.", Fields: []secretrequest.Field{{Name: "token", Label: "Token"}}}, files, 0)
 	if err != nil || late.Status != secretrequest.StatusPending {
 		t.Fatalf("unanswered request = %+v, %v", late, err)
 	}

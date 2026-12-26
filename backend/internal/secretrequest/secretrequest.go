@@ -183,8 +183,8 @@ type Value struct {
 	Reference *domain.SecretReference
 }
 
-// ReferenceIn returns the 1Password reference an answer holds, if any.
-func ReferenceIn(content map[string]any) *domain.SecretReference {
+// referenceIn returns the 1Password reference an answer holds, if any.
+func referenceIn(content map[string]any) *domain.SecretReference {
 	given, ok := content[referenceKey].(map[string]any)
 	if !ok {
 		return nil
@@ -196,11 +196,11 @@ func ReferenceIn(content map[string]any) *domain.SecretReference {
 
 // Values reads the answers from the form's content.
 func Values(request Request, content map[string]any) ([]Value, error) {
-	if reference := ReferenceIn(content); reference != nil {
-		if len(request.Fields) > 0 {
+	if reference := referenceIn(content); reference != nil {
+		if len(request.Fields) > 1 {
 			return nil, errors.New("this card asks for several values; type them in")
 		}
-		return []Value{{Reference: reference}}, nil
+		return []Value{{Name: request.inputs()[0].Name, Reference: reference}}, nil
 	}
 	out := []Value{}
 	for index, input := range request.inputs() {

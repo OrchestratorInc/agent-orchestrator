@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -16,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -88,7 +87,7 @@ func (s *Service) storeAccounts(accounts []Account) error {
 	})
 	data, err := json.Marshal(accounts)
 	if err == nil {
-		err = hookutil.AtomicWriteFile(filepath.Join(s.dataDir, accountsFile), data, 0o600)
+		err = harnessendpoint.WriteFileAtomic(filepath.Join(s.dataDir, accountsFile), data)
 	}
 	if err != nil {
 		return apierr.Unavailable("SECRET_ACCOUNTS_UNAVAILABLE", "The 1Password account could not be saved.")
@@ -207,8 +206,19 @@ func (s *Service) ReadAll(ctx context.Context, references []domain.SecretReferen
 	return out
 }
 
-// SaveFile writes value to a new file only this user can read and returns its path.
-func (s *Service) SaveFile(_ context.Context, value string) (string, error) {
+// SaveFile writes value, or the secret at reference, to a new file only this
+// user can read and returns its path.
+func (s *Service) SaveFile(ctx context.Context, value string, reference *domain.SecretReference) (string, error) {
+	if reference != nil {
+		if value != "" {
+			return "", apierr.Invalid("SECRET_VALUE_INVALID", "Send a value or a reference, not both.", nil)
+		}
+		read, err := s.Read(ctx, *reference)
+		if err != nil {
+			return "", err
+		}
+		value = read
+	}
 	if strings.TrimSpace(value) == "" || len(value) > maxValueBytes {
 		return "", apierr.Invalid("SECRET_VALUE_INVALID", "Enter a secret of up to 64 KB.", nil)
 	}
@@ -217,25 +227,14 @@ func (s *Service) SaveFile(_ context.Context, value string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", unavailable
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // Directories need execute permission; access is owner-only.
 		return "", unavailable
 	}
-	name := make([]byte, 16)
-	_, _ = rand.Read(name)
-	path := filepath.Join(dir, hex.EncodeToString(name))
-	if err := hookutil.AtomicWriteFile(path, []byte(value), 0o600); err != nil {
+	path := filepath.Join(dir, rand.Text())
+	if err := harnessendpoint.WriteFileAtomic(path, []byte(value)); err != nil {
 		return "", unavailable
 	}
 	return path, nil
-}
-
-// RemoveFiles deletes files whose answer never reached the agent.
-func (s *Service) RemoveFiles(paths ...string) {
-	for _, path := range paths {
-		if filepath.Dir(path) == filepath.Join(s.dataDir, filesDir) {
-			_ = os.Remove(path)
-		}
-	}
 }
 
 // Run deletes expired files now and every hour until ctx ends.

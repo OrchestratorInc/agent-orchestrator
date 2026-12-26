@@ -9,29 +9,34 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
+const keyStoreUnreadable = "Orchestrator's provider key store could not be read."
+
 // SecretReader reads keys the user keeps in 1Password.
 type SecretReader interface {
 	Read(ctx context.Context, reference domain.SecretReference) (string, error)
 	ReadAll(ctx context.Context, references []domain.SecretReference) map[domain.SecretReference]string
 }
 
-// SetSecretReader lets a provider key live in 1Password, and reads the linked
-// ones in the background, all at once so the user approves once. With no
-// linked key it reads nothing. Call it once, before the service is used.
-func (s *Service) SetSecretReader(reader SecretReader) {
-	s.secrets = reader
+// SetSecretReader lets a provider key live in 1Password.
+func (s *Service) SetSecretReader(reader SecretReader) { s.secrets = reader }
+
+// ReadLinkedKeys reads every linked key in the background, all at once so the
+// user approves once. Call it once, when the daemon starts.
+func (s *Service) ReadLinkedKeys(ctx context.Context) {
 	references, err := providerkeys.References(s.dataDir)
 	if err != nil || len(references) == 0 {
 		return
 	}
-	done := providerkeys.BeginLinkedRead(s.dataDir)
+	wanted := make([]domain.SecretReference, 0, len(references))
+	harnesses := []string{}
+	for name, reference := range references {
+		wanted = append(wanted, reference)
+		harnesses = append(harnesses, providerKeyCatalog[name].agents...)
+	}
+	done := providerkeys.BeginLinkedRead(s.dataDir, harnesses)
 	go func() {
 		defer done()
-		wanted := make([]domain.SecretReference, 0, len(references))
-		for _, reference := range references {
-			wanted = append(wanted, reference)
-		}
-		values := reader.ReadAll(context.Background(), wanted)
+		values := s.secrets.ReadAll(ctx, wanted)
 		for name, reference := range references {
 			s.activateLinkedKey(name, reference, strings.TrimSpace(values[reference]))
 		}
@@ -40,6 +45,9 @@ func (s *Service) SetSecretReader(reader SecretReader) {
 
 // activateLinkedKey uses value for name if name is still linked to reference.
 func (s *Service) activateLinkedKey(name string, reference domain.SecretReference, value string) {
+	if value == "" {
+		return
+	}
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	references, err := providerkeys.References(s.dataDir)
@@ -47,9 +55,6 @@ func (s *Service) activateLinkedKey(name string, reference domain.SecretReferenc
 		return
 	}
 	providerkeys.SetLinkedValue(s.dataDir, name, value)
-	if value == "" {
-		return
-	}
 	_ = providerkeys.ExportForProbes(name, value)
 	if invalidator, ok := s.agents.(authenticationInvalidator); ok {
 		for _, agentID := range providerKeyCatalog[name].agents {
@@ -61,7 +66,7 @@ func (s *Service) activateLinkedKey(name string, reference domain.SecretReferenc
 func (s *Service) refreshLinkedKey(ctx context.Context, name string) error {
 	references, err := providerkeys.References(s.dataDir)
 	if err != nil {
-		return apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be read.")
+		return apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", keyStoreUnreadable)
 	}
 	reference, linked := references[name]
 	if !linked {
@@ -79,7 +84,7 @@ func (s *Service) refreshLinkedKey(ctx context.Context, name string) error {
 func (s *Service) UnlinkAccount(ctx context.Context, accountID string) error {
 	references, err := providerkeys.References(s.dataDir)
 	if err != nil {
-		return apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be read.")
+		return apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", keyStoreUnreadable)
 	}
 	for name, reference := range references {
 		if reference.AccountID != accountID {
@@ -100,9 +105,7 @@ func (s *Service) readReference(ctx context.Context, reference domain.SecretRefe
 	return strings.TrimSpace(value), err
 }
 
-// linkableMethod reports whether method saves its key only in AO's store, so a
-// reference can take the key's place. Continue's provider methods also write
-// the key into Continue's own configuration.
+// Continue also writes its provider keys into its own configuration, so those cannot be linked.
 func linkableMethod(agentID, method string) bool {
 	name, ok := environmentMethod(agentID, method)
 	return ok && (agentID != "continue" || name == "CONTINUE_API_KEY")

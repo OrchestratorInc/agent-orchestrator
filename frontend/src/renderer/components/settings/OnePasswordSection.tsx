@@ -182,12 +182,12 @@ function RemoveAccountDialog({ hostId, account, onClose, onRemoved }: {
 		<ConfirmDialog
 			open
 			title={t("settings.secrets.removeTitle", { name: account.name })}
-			description={used.length > 0 ? t("settings.onePassword.removeUsed", { keys: used.join(", ") }) : t("settings.onePassword.removeUnused")}
+			description={!providerKeys.data ? "" : used.length > 0 ? t("settings.onePassword.removeUsed", { keys: used.join(", ") }) : t("settings.onePassword.removeUnused")}
 			confirmLabel={t("settings.secrets.remove")}
 			destructive
 			busy={busy}
-			error={error}
-			confirmDisabled={providerKeys.isPending}
+			error={error ?? providerKeys.error?.message}
+			confirmDisabled={!providerKeys.data}
 			onConfirm={() => void remove()}
 			onOpenChange={(open) => !open && !busy && onClose()}
 		/>
