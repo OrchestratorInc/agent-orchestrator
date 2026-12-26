@@ -52,6 +52,17 @@ and resolve the threads you fixed. With several PRs, look at every failure and
 comment first, then order the work by blockers, stack order, failing scope, and
 user priority.
 
+After opening or updating your own PR, finish the claim and any requested work,
+report the link and what you know about checks, then end the turn. This also
+applies after a fix. Orchestrator already tracks GitHub PR checks and reviews.
+When enabled, CI failures, merge conflicts and actionable review feedback reach
+idle owners. Passing checks and approvals do not normally wake them. Do not
+poll after ordinary pushes. When the task requires a result, wait and recheck
+in the foreground at intervals until the result is known for the latest head.
+Scheduled PR owners must confirm passing CI on the latest push before reporting
+done. Start a separate watcher like `gh pr checks --watch` only if the user
+explicitly requests one.
+
 ## Admin merge
 
 Only when the human explicitly requests an admin merge and project rules allow

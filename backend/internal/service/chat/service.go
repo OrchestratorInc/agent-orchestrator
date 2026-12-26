@@ -129,6 +129,7 @@ type Service struct {
 	draftCleared    func(domain.SessionID)
 	wakeMu          sync.Mutex
 	waking          map[domain.SessionID]int
+	sendHolds       map[domain.SessionID]chan struct{}
 	wakeRuns        map[domain.SessionID]*wakeRun
 	backgroundWakes map[domain.SessionID]*backgroundWake
 	// sleptForWake is when a relay last put an exited agent to sleep to wake
@@ -480,6 +481,7 @@ func New(opts Options) *Service {
 		probeLocks:             make(map[domain.AgentHarness]*sync.Mutex),
 		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
 		waking:                 make(map[domain.SessionID]int),
+		sendHolds:              map[domain.SessionID]chan struct{}{},
 		wakeRuns:               make(map[domain.SessionID]*wakeRun),
 		backgroundWakes:        make(map[domain.SessionID]*backgroundWake),
 		sleptForWake:           make(map[domain.SessionID]time.Time),
@@ -2028,7 +2030,7 @@ func (s *Service) Send(
 	}
 	if err != nil {
 		if s.reports != nil {
-			_ = s.reports.ReleasePiggyback(ctx, reports, err)
+			s.releasePiggyback(ctx, id, reports, err)
 		}
 		return turn, err
 	}
@@ -2036,7 +2038,7 @@ func (s *Service) Send(
 	if s.reports != nil {
 		if turn.ID == "" {
 			// A retried client message did not record the newly claimed reports.
-			_ = s.reports.ReleasePiggyback(ctx, reports, errors.New("duplicate chat message"))
+			s.releasePiggyback(ctx, id, reports, errors.New("duplicate chat message"))
 			return turn, nil
 		}
 		if err := s.reports.AcceptPiggyback(ctx, reports, turn.ID); err != nil {
@@ -2044,6 +2046,12 @@ func (s *Service) Send(
 		}
 	}
 	return turn, nil
+}
+
+func (s *Service) releasePiggyback(ctx context.Context, id domain.SessionID, reports reportsvc.PreparedBatch, cause error) {
+	if err := s.reports.ReleasePiggyback(ctx, reports, cause); err != nil {
+		s.log.Error("chat send: release worker reports", "session", id, "error", err)
+	}
 }
 
 // SendForOwner sends a user message to an owner-specific chat controller.
@@ -2325,8 +2333,8 @@ func (s *Service) ResolveInput(
 	if !errors.As(err, &asMessage) {
 		return err
 	}
-	_, err = s.Send(ctx, id, asMessage.UserMessage(requestID))
-	return err
+	turn, err := s.Send(ctx, id, asMessage.UserMessage(requestID))
+	return controller.finishInputSend(ctx, requestID, response, asMessage, turn, err)
 }
 
 // ResolveInputForOwner answers structured input for an owner-specific controller.
@@ -2340,8 +2348,8 @@ func (s *Service) ResolveInputForOwner(ctx context.Context, owner domain.Convers
 	if !errors.As(err, &asMessage) {
 		return err
 	}
-	_, err = s.SendForOwner(ctx, owner, asMessage.UserMessage(requestID))
-	return err
+	turn, err := s.SendForOwner(ctx, owner, asMessage.UserMessage(requestID))
+	return controller.finishInputSend(ctx, requestID, response, asMessage, turn, err)
 }
 
 // Interrupt cancels a session's in-flight turn.
@@ -3366,23 +3374,25 @@ func (s *Service) StartChat(ctx context.Context, cfg StartConfig) (StartResult, 
 type StartResult = ports.ChatControllerStarted
 
 // StartChatTurn delivers the initial prompt as a normal turn. sender is the
-// session that wrote it (the orchestrator that spawned this one), or empty.
+// session (the orchestrator that spawned this one) or automation that wrote it, or empty.
 //
 // It goes through the controller rather than the mode-gated Send, because the
 // session row is still being written when spawn calls this: reading the persisted
 // mode here would race the write that sets it.
-func (s *Service) StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
+func (s *Service) StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	controller, err := s.Controller(id)
 	if err != nil {
 		return "", err
 	}
 	turn, err := controller.Send(ctx, s.resolveSteerSender(ctx, ports.ChatUserMessage{
 		Text:               text,
-		SenderSessionID:    string(sender),
+		SenderSessionID:    string(sender.SessionID),
+		SenderDisplayName:  sender.AutomationName,
+		ClientMessageID:    string(sender.AutomationRunID),
 		SpawnOpeningPrompt: true,
 		// A brief an orchestrator wrote is still the user's task: it is delivered and
 		// queued as theirs, and the sender only names who wrote it.
-		AuthoredByUser: sender != "",
+		AuthoredByUser: sender.SessionID != "",
 		// The initial prompt is the user's task brief. Origin records who AUTHORED
 		// a message, not who delivered it — the daemon carrying it to the provider
 		// no more makes it the daemon's message than the network makes it the

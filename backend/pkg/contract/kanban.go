@@ -71,11 +71,14 @@ type KanbanSessionFacts struct {
 	// interrupted, the same state the timeline shows. That is usually the
 	// person pressing Stop, but an account switch can settle a turn the same
 	// way. It only speaks while the worker is idle: a new turn supersedes it.
-	Interrupted       bool
-	HasArtifactOutput bool
-	AutoReview        bool
-	AutoInjectReview  bool
-	AutoInjectCI      bool
+	Interrupted bool
+	// OnlySubagentsActive reports that Activity is active because of the
+	// session's subagents while its own worker is idle.
+	OnlySubagentsActive bool
+	HasArtifactOutput   bool
+	AutoReview          bool
+	AutoInjectReview    bool
+	AutoInjectCI        bool
 	// HumanPromptAt is when a person last prompted the worker. Messages from
 	// other sessions (an orchestrator's wrap-up note, a report) and passive
 	// changes such as PR polls, CI results, previews and artifact writes never
@@ -1123,9 +1126,12 @@ func workingNow(session SessionFacts, now time.Time, noSignalGrace time.Duration
 }
 
 // workingDisplayStatus names what a working agent was handed, when AO handed
-// it failing CI or review feedback on one of its live PRs; otherwise it is
-// just working.
+// it failing CI or review feedback on one of its live PRs; otherwise, or when
+// only its subagents work, it is just working.
 func workingDisplayStatus(session KanbanSessionFacts, prs []KanbanPRFacts) DisplayStatus {
+	if session.OnlySubagentsActive {
+		return DisplayWorking
+	}
 	live := liveKanbanPRs(prs)
 	for _, pr := range live {
 		if ciFailsOnPR(pr) && session.AutoInjectCI {

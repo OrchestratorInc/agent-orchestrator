@@ -71,6 +71,7 @@ const LOST_SEND_RESEND_MAX_ATTEMPT_MS = 60_000;
 import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/connectionWaits";
 import { trackMessageSent } from "../telemetry/messagesSent";
 import { excerptDraftText } from "./responseQuotes";
+import { mentionRefused, type BotMention } from "./botMentions";
 import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, retriedDraft, type PendingSendRecord } from "./pendingSend";
 
 /**
@@ -129,6 +130,7 @@ export type PendingSend = {
 	restored?: boolean;
 	/** A send that also switches the chat's agent; see switchProviderAndSend. */
 	providerSwitch?: ProviderSwitchInput;
+	botMentions?: BotMention[];
 };
 
 export type ConversationAction =
@@ -205,7 +207,7 @@ export type MobileConversation = {
 	 * the composer held it, where `text` adds to it (Ultracode's prefix): a
 	 * retry's completion is matched to it.
 	 */
-	send(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, id?: string, typed?: string): Promise<string>;
+	send(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, id?: string, typed?: string, botMentions?: BotMention[]): Promise<string>;
 	retrySend(id: string): Promise<void>;
 	discardSend(id: string): Promise<void>;
 	acknowledgeSend(id: string): Promise<void>;
@@ -832,6 +834,8 @@ export function useMobileConversation(
 				}
 			}
 			setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "sending", error: undefined }));
+			// An earlier try under this id may have arrived, whatever a later one is answered.
+			let mayHaveArrived = pending.state === "failed" || Boolean(pending.restored);
 			const attempt = async (route: ServerConfig) => {
 				let recovered = false;
 				if (needsAttachmentRecovery(Boolean(pending.restored), pending.hasAttachments, Boolean(pending.attachments?.length || pending.resources?.length))) {
@@ -861,6 +865,7 @@ export function useMobileConversation(
 						attachments: pending.attachments,
 						resources: pending.resources,
 						excerpts: pending.excerpts,
+						...(pending.botMentions ? { botMentions: pending.botMentions } : {}),
 					};
 					// A retry after the chat already took the new agent is an ordinary
 					// send, as on desktop: the switch went through and only the send did not.
@@ -895,6 +900,7 @@ export function useMobileConversation(
 						// A long upload that ran out its time is not silently redone.
 						if (!isUnreachableError(cause) || Date.now() - startedAt > LOST_SEND_RESEND_MAX_ATTEMPT_MS || !here()) throw cause;
 						lost = cause;
+						mayHaveArrived = true;
 					}
 					// The next try, once there is a route for it.
 					for (;;) {
@@ -924,6 +930,20 @@ export function useMobileConversation(
 				// networks or lost signal mid-send.
 				const message = isUnreachableError(cause) ? SEND_CONNECTION_LOST_COPY : conversationActionError(cause);
 				if (pending.kind === "steer" && pendingKeyRef.current === pendingKey) setActionCodes((old) => ({ ...old, steer: conversationErrorCode(cause) }));
+				if (pendingKey && mentionRefused(conversationErrorCode(cause))) {
+					const status = mayHaveArrived ? await conversationMessageStatus(route, sessionId, pending.id).catch(() => "unknown") : "missing";
+					if (status === "received") {
+						setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
+						await refresh().catch(() => {});
+						return;
+					}
+					// Refused before anything was accepted: the composer takes the message back.
+					// A record that cannot be cleared keeps the banner instead: it would block the next send.
+					if (via && status === "missing" && await clearPendingSend(pendingKey, pending.id).then(() => true, () => false)) {
+						setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
+						throw new Error(message);
+					}
+				}
 				setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "failed", error: message }));
 				// The record stays for the banner's Retry, which resends it under the
 				// same key: the composer leaves it to that (ChatComposer's `deliveryUncertain`).
@@ -991,7 +1011,7 @@ export function useMobileConversation(
 	// received or never arrived, it is cleared and the new send goes; only a
 	// machine that cannot say keeps the refusal. Returns the failed send's id
 	// when the machine has it and the new send is the same message.
-	const settleFailedSend = useCallback(async (route: ServerConfig, candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments" | "attachmentsKey">): Promise<string | undefined> => {
+	const settleFailedSend = useCallback(async (route: ServerConfig, candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions" | "hasAttachments" | "attachmentsKey">): Promise<string | undefined> => {
 		const failed = pendingSendsRef.current.find((item) => item.state === "failed");
 		if (!failed || !pendingKey || options?.reviewId) return undefined;
 		const conflict = pendingSendConflict(failed, candidate);
@@ -1004,7 +1024,7 @@ export function useMobileConversation(
 	}, [options?.reviewId, pendingKey, sessionId, setPendingSendsFor]);
 
 	const sendUntracked = useCallback(
-		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, requestedId?: string, typed?: string) => {
+		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, requestedId?: string, typed?: string, botMentions?: BotMention[]) => {
 			if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 			const id = requestedId ?? clientMessageId();
 			const stillHere = sameVisit();
@@ -1023,6 +1043,7 @@ export function useMobileConversation(
 					kind: "send", draftText: excerptDraftText(text, excerpts), hasAttachments: Boolean(attachments?.length || resources?.length),
 					...(attachmentsKey ? { attachmentsKey } : {}),
 					...(providerSwitch ? { providerSwitch } : {}),
+					...(botMentions ? { botMentions } : {}),
 				});
 				if (delivered) {
 					restore();
@@ -1042,6 +1063,7 @@ export function useMobileConversation(
 					...(attachments?.length && !resources?.length ? { attachmentsStaged: true } : {}),
 					...(attachmentsKey ? { attachmentsKey } : {}),
 					...(providerSwitch ? { providerSwitch } : {}),
+					...(botMentions ? { botMentions } : {}),
 				});
 			} catch (cause) {
 				restore();

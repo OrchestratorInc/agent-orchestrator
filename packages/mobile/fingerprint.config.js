@@ -31,6 +31,11 @@
 // code is hashed again and moves the runtime. Never throw here: Expo swallows a config
 // error and drops every rule in this file.
 //
+// `extra.importantUpdate` in app.json changes with every important update
+// (scripts/publish-important-update.cjs). It reaches phones in the update's manifest and
+// never touches native code, but left in the hash it would give that very update a
+// runtime no installed app has. It is taken out of the config before hashing.
+//
 // The rule behind all of these: never let a fingerprint input differ between machines
 // or between the build state and the publish state.
 //
@@ -56,6 +61,17 @@ function changesOnlyJs(file) {
 	}
 }
 
+function withoutImportantUpdate(contents) {
+	try {
+		const config = JSON.parse(contents.toString());
+		if (config.extra?.importantUpdate === undefined) return contents;
+		delete config.extra.importantUpdate;
+		return JSON.stringify(config);
+	} catch {
+		return contents;
+	}
+}
+
 /** @type {import('@expo/fingerprint').Config} */
 module.exports = {
 	ignorePaths: [
@@ -67,4 +83,6 @@ module.exports = {
 		...(changesOnlyJs(jsOnlyPatch) ? [jsOnlyPatch] : []),
 	],
 	sourceSkips: ["PackageJsonScriptsAll"],
+	fileHookTransform: (source, chunk) =>
+		source.type === "contents" && source.id === "expoConfig" && chunk ? withoutImportantUpdate(chunk) : chunk,
 };
