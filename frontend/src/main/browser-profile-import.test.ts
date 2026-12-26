@@ -1068,7 +1068,7 @@ describe("BrowserProfileImportService", () => {
 		expect(result.entries[0]!.warnings).toContainEqual({ code: "expired-cookies-skipped", count: 1 });
 	});
 
-	it("leaves anti-bot cookies behind, since they only work in the browser that earned them", async () => {
+	it("skips browser-bound cookies only on the sites that issued them", async () => {
 		const root = await fixtureRoot();
 		const appData = path.join(root, "roaming");
 		const profileRoot = path.join(appData, "Mozilla", "Firefox", "Profiles", "legacy.default-release");
@@ -1081,6 +1081,10 @@ describe("BrowserProfileImportService", () => {
 				lastAccessed INTEGER, creationTime INTEGER
 			);
 			INSERT INTO moz_cookies VALUES ('.example.com', 'session', 'keep', '/', 1893456000, 1, 1, '', 2, 1);
+			INSERT INTO moz_cookies VALUES ('.google.com', 'SID', 'keep', '/', 1893456000, 1, 1, '', 2, 1);
+			INSERT INTO moz_cookies VALUES ('.google.com', 'SIDCC', 'drop', '/', 1893456000, 1, 1, '', 2, 1);
+			INSERT INTO moz_cookies VALUES ('accounts.google.com', '__Secure-1PSIDCC', 'drop', '/', 1893456000, 1, 1, '', 2, 1);
+			INSERT INTO moz_cookies VALUES ('notgoogle.com', 'SIDCC', 'keep', '/', 1893456000, 1, 1, '', 2, 1);
 			INSERT INTO moz_cookies VALUES ('.example.com', 'cf_clearance', 'drop', '/', 1893456000, 1, 1, '', 2, 1);
 			INSERT INTO moz_cookies VALUES ('.example.com', '__cf_bm', 'drop', '/', 1893456000, 1, 1, '', 2, 1);
 			INSERT INTO moz_cookies VALUES ('.example.com', 'datadome', 'drop', '/', 1893456000, 1, 1, '', 2, 1);
@@ -1115,7 +1119,9 @@ describe("BrowserProfileImportService", () => {
 			destination: { mode: "merge", name: "Anti-bot" },
 		}, vi.fn());
 
-		expect(setCookie.mock.calls.map(([details]) => details.name)).toEqual(["session"]);
+		expect(setCookie.mock.calls.map(([details]) => [details.name, details.value]).sort()).toEqual([
+			["SID", "keep"], ["SIDCC", "keep"], ["session", "keep"],
+		]);
 	});
 
 	it.each([0, 2, 5_000, 5_002])("imports only visited Firefox places and counts truncation with %i visited URLs", async (visitedCount) => {
@@ -1380,6 +1386,13 @@ describe("BrowserProfileImportService", () => {
 		const root = await fixtureRoot();
 		const { localAppData } = await createChromeFixture(root);
 		await addChromeProfile(localAppData, "Profile 1", "Work", "secondary", "Newer title");
+		for (const directory of ["Default", "Profile 1"]) {
+			const db = new Database(path.join(localAppData, "Google", "Chrome", "User Data", directory, "Network", "Cookies"));
+			const insert = db.prepare("INSERT INTO cookies VALUES (?, ?, ?, X'', '/', 0, 1, 1, 1, '', 1, 1)");
+			insert.run(".google.com", "SID", directory);
+			if (directory === "Profile 1") insert.run("mail.google.com", "GMAIL_AT", directory);
+			db.close();
+		}
 		const stateDir = path.join(root, "ao-state");
 		const profileStore = new BrowserProfileStore({ stateDir });
 		await profileStore.load();
@@ -1409,6 +1422,16 @@ describe("BrowserProfileImportService", () => {
 		}, vi.fn());
 
 		expect(importedCookies.find((cookie) => cookie.name === "session")?.value).toBe("usable");
+		expect(importedCookies.find((cookie) => cookie.name === "SID")?.value).toBe("Default");
+		expect(importedCookies.some((cookie) => cookie.name === "GMAIL_AT")).toBe(false);
+
+		const personal = new Database(path.join(localAppData, "Google", "Chrome", "User Data", "Default", "Network", "Cookies"));
+		personal.exec("UPDATE cookies SET name = 'PREF' WHERE name = 'SID'");
+		personal.close();
+		const { cookies } = await service.readCookies(source.id, source.profiles.map((profile) => profile.id), new AbortController().signal);
+		expect(cookies.filter(({ name }) => name === "SID" || name === "GMAIL_AT").map(({ value }) => value)).toEqual(["Profile 1", "Profile 1"]);
+		expect(cookies.some(({ name }) => name === "PREF")).toBe(false);
+
 		const profileId = result.entries[0]!.destinationProfile.id;
 		const persisted = JSON.parse(await readFile(
 			path.join(stateDir, "browser-history", `${profileId}.json`),
