@@ -11,6 +11,7 @@ const clients = new Map<HostId, ReturnType<typeof createClient<paths>>>();
 const listeners = new Set<() => void>();
 let snapshot: HostId[] = [];
 let shownLabels: ReadonlyMap<HostId, string> = new Map();
+const connectedLabels = new Map<HostId, string>();
 
 function publish(): void {
 	snapshot = [...hosts.keys()];
@@ -55,6 +56,8 @@ export function showHostLabel(hostId: HostId, label?: string): void {
 	if (label === undefined) next.delete(hostId);
 	else next.set(hostId, label);
 	shownLabels = next;
+	const host = hosts.get(hostId);
+	if (host) hosts.set(hostId, { ...host, label: label ?? connectedLabels.get(hostId) ?? host.label });
 	publish();
 }
 
@@ -87,12 +90,15 @@ export async function connectHost(url: string, hostId?: HostId, shouldAdopt: () 
 		if (oldId !== host.hostId && oldHost.url === host.url) {
 			hosts.delete(oldId);
 			clients.delete(oldId);
+			connectedLabels.delete(oldId);
 			replaced = true;
 		}
 	}
 	const previous = hosts.get(host.hostId);
 	if (previous?.base !== host.base) clients.delete(host.hostId);
-	hosts.set(host.hostId, host);
+	connectedLabels.set(host.hostId, host.label);
+	const shown = shownLabels.get(host.hostId);
+	hosts.set(host.hostId, shown === undefined ? host : { ...host, label: shown });
 	if (replaced || !previous || previous.base !== host.base || previous.label !== host.label || previous.url !== host.url) publish();
 	return host;
 }
@@ -102,6 +108,7 @@ export async function disconnectHost(hostId: HostId): Promise<void> {
 	if (!host) return;
 	hosts.delete(hostId);
 	clients.delete(hostId);
+	connectedLabels.delete(hostId);
 	publish();
 	await aoBridge.remotes.disconnect(host.url);
 }

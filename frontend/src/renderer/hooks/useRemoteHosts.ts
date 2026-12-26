@@ -90,6 +90,8 @@ const HEALTH_ERRORS = {
 
 let renames = 0;
 const latestRename = new Map<string, number>();
+/** Saved renames by host id, with the name the machine had before: the next list without that name ends the shown one. */
+const savedRenames = new Map<string, string>();
 
 /**
  * Renames a machine as Settings does: on the account when it is listed there,
@@ -101,6 +103,7 @@ export async function renameRemoteHost(host: Pick<RemoteHost, "hostId" | "label"
 	if (!label || label === host.label) return false;
 	const id = ++renames;
 	latestRename.set(host.hostId, id);
+	savedRenames.delete(host.hostId);
 	showHostLabel(host.hostId, label);
 	try {
 		if (!await aoBridge.remotes.rename(host.url, label)) {
@@ -108,6 +111,7 @@ export async function renameRemoteHost(host: Pick<RemoteHost, "hostId" | "label"
 			if (health !== "online") throw new Error(appI18n.t(HEALTH_ERRORS[health]));
 			await disconnectHost(host.hostId);
 		}
+		if (latestRename.get(host.hostId) === id) savedRenames.set(host.hostId, host.label);
 		requestRemoteHostsRefresh();
 		return true;
 	} catch (error) {
@@ -340,9 +344,14 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		});
 		return next.some((host, index) => host !== hosts[index]) ? next : hosts;
 	}, [hosts, shownLabels]);
-	// A rename's name stays shown until the saved list carries it.
+	// A rename's name stays shown until the saved list carries it, or a newer name once it is saved.
 	useEffect(() => {
-		for (const host of hosts) if (shownLabels.get(host.hostId) === host.label) showHostLabel(host.hostId);
+		for (const host of hosts) {
+			const before = savedRenames.get(host.hostId);
+			if (shownLabels.get(host.hostId) !== host.label && (before === undefined || before === host.label)) continue;
+			savedRenames.delete(host.hostId);
+			showHostLabel(host.hostId);
+		}
 	}, [hosts, shownLabels]);
 	const visible = enabled ? named : NO_HOSTS;
 	// Searching across machines reads which saved machines exist and which are

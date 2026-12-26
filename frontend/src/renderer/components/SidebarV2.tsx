@@ -1950,10 +1950,12 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 							autoFocus
 							className="min-w-0 flex-1 appearance-none border-0 bg-transparent! p-0 text-caption text-foreground outline-none ring-0 focus:outline-none focus:ring-0"
 							data-orchestrator-place-editor=""
+							maxLength={64}
 							onBlur={commitRename}
 							onChange={(event) => setDraft(event.target.value)}
 							onFocus={(event) => event.currentTarget.select()}
 							onKeyDown={(event) => {
+								if (event.nativeEvent.isComposing) return;
 								if (event.key === "Enter") {
 									event.preventDefault();
 									event.currentTarget.blur();
