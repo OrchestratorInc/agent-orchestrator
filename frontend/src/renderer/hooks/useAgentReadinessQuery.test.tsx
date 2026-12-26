@@ -130,7 +130,10 @@ describe("agent readiness query", () => {
 			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 			expect(result.current.data?.agents[0]?.installation.state).toBe("unknown");
 			getMock.mockResolvedValue({ data: { agents: [ready] } });
-			await act(async () => { await vi.advanceTimersByTimeAsync(30_100); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(29_000); });
+			expect(getMock).toHaveBeenCalledTimes(1);
+			await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
+			expect(getMock).toHaveBeenCalledTimes(2);
 			expect(result.current.data?.agents[0]?.installation.state).toBe("installed");
 			const reads = getMock.mock.calls.length;
 			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
