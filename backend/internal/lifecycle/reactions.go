@@ -158,7 +158,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// the nudge send loop (returned as rearmErr) so a persist failure here cannot
 	// discard CI/review nudges an unstable PR still queues below.
 	var rearmErr error
-	if mergeabilityClearsConflict(o.Mergeability) {
+	conflictCleared := mergeabilityClearsConflict(o.Mergeability) ||
+		(scm != nil && blockedWithoutConflicts(o.Mergeability, scm.PR.ProviderMergeable, scm.PR.ProviderMergeStateStatus))
+	if conflictCleared {
 		rearmErr = m.rearmMergeConflict(ctx, o.URL)
 	}
 	// A genuinely dead session — terminated, or its pane already exited to a
@@ -354,7 +356,18 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			if o.URL != "" {
 				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 			}
-			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: string(o.Mergeability), msg: msg, maxAttempts: 0, urgent: true,
+			// A rebase changes the PR head. If polling missed the clean
+			// interval, notify once for the new head. Base churn alone
+			// must not repeat a prompt for an outstanding conflict.
+			head := pr.HeadSHA
+			if scm != nil {
+				head = firstSCMNonEmpty(scm.PR.HeadSHA, head)
+			}
+			sig := string(o.Mergeability)
+			if head != "" {
+				sig += ":" + head
+			}
+			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: sig, msg: msg, maxAttempts: 0, urgent: true,
 				fb: base.with(deliverytelemetry.FeedbackMergeConflict, time.Time{})})
 		}
 	}
@@ -365,7 +378,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		// A conflict ends only when mergeability definitively clears it, not
 		// while GitHub is still computing it (UNKNOWN).
 		keep := ""
-		if !mergeabilityClearsConflict(o.Mergeability) {
+		if !conflictCleared {
 			keep = mergeConflictKey(o.URL)
 		}
 		m.fb.pruneHolds(o.URL, nudges, keep)
@@ -561,6 +574,15 @@ func mergeConflictKey(prURL string) string { return "merge-conflict:" + prURL }
 // provider rollup that ruled conflicts out first, so both are definitive.
 func mergeabilityClearsConflict(state domain.Mergeability) bool {
 	return state == domain.MergeMergeable || state == domain.MergeUnstable
+}
+
+// GitHub reports a computed clean merge as MERGEABLE, GitLab as can_be_merged.
+func blockedWithoutConflicts(state domain.Mergeability, providerMergeable, providerMergeState string) bool {
+	if state != domain.MergeBlocked {
+		return false
+	}
+	mergeable := strings.ToUpper(strings.TrimSpace(providerMergeable))
+	return mergeable == "MERGEABLE" || mergeable == "CAN_BE_MERGED" || strings.EqualFold(strings.TrimSpace(providerMergeState), "mergeable")
 }
 
 // rearmMergeConflict clears the merge-conflict dedup entry for prURL so a later
