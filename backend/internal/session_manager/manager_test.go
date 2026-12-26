@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -4849,18 +4850,26 @@ func TestKillMergedChecksUseHoldsAndFenceBeforeTeardown(t *testing.T) {
 		})
 	}
 	t.Run("releases fence after termination", func(t *testing.T) {
-		m, st, _, ws := newManager()
-		rec := mkLive("mer-1")
+		m, st, ws, rec := newCleanupFixture(t, "cleanup-marker")
 		rec.Mode = domain.SessionModeChat
 		rec.Metadata.ControllerGeneration = "original"
 		rec.Activity.State = domain.ActivityIdle
 		st.sessions[rec.ID] = rec
 		terminatedAtRelease := false
+		releasedBeforePreRemove := false
 		releasedBeforeDestroy := false
+		preRemoveCalls := 0
 		chat := &mergeFenceChat{}
 		chat.onRelease = func() {
 			terminatedAtRelease = st.sessions[rec.ID].IsTerminated
 		}
+		origRunCleanupStep := runCleanupStep
+		runCleanupStep = func(context.Context, string, string, map[string]string, io.Writer) error {
+			preRemoveCalls++
+			releasedBeforePreRemove = chat.released == 1
+			return nil
+		}
+		t.Cleanup(func() { runCleanupStep = origRunCleanupStep })
 		ws.destroyHook = func() {
 			releasedBeforeDestroy = chat.released == 1
 		}
@@ -4868,9 +4877,9 @@ func TestKillMergedChecksUseHoldsAndFenceBeforeTeardown(t *testing.T) {
 		terminated, err := m.KillMergedIf(ctx, rec.ID, rec.ControllerOwner(), func(context.Context, domain.SessionRecord) (bool, error) {
 			return true, nil
 		})
-		if err != nil || !terminated || chat.stops != 1 || chat.released != 1 || !terminatedAtRelease || ws.destroyed != 1 || !releasedBeforeDestroy {
-			t.Fatalf("terminated=%v stops=%d released=%d terminatedAtRelease=%v destroyed=%d releasedBeforeDestroy=%v err=%v",
-				terminated, chat.stops, chat.released, terminatedAtRelease, ws.destroyed, releasedBeforeDestroy, err)
+		if err != nil || !terminated || chat.stops != 1 || chat.released != 1 || !terminatedAtRelease || preRemoveCalls != 1 || !releasedBeforePreRemove || ws.destroyed != 1 || !releasedBeforeDestroy {
+			t.Fatalf("terminated=%v stops=%d released=%d terminatedAtRelease=%v preRemoveCalls=%d releasedBeforePreRemove=%v destroyed=%d releasedBeforeDestroy=%v err=%v",
+				terminated, chat.stops, chat.released, terminatedAtRelease, preRemoveCalls, releasedBeforePreRemove, ws.destroyed, releasedBeforeDestroy, err)
 		}
 	})
 	t.Run("missing session skips teardown", func(t *testing.T) {
