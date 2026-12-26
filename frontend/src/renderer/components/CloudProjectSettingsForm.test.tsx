@@ -220,6 +220,8 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("Opus 5.6"));
 		expect(screen.getByRole("button", { name: "Worker Effort" })).toHaveTextContent("High");
 		expect(screen.getByRole("button", { name: "Orchestrator model" })).toHaveTextContent("Sonnet 5.6");
+		expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveTextContent("Opus 5.6");
+		expect(screen.getByRole("button", { name: "Reviewer Effort" })).toHaveTextContent("Medium");
 		expect(mocks.patch).not.toHaveBeenCalled();
 
 		await userEvent.click(screen.getByRole("button", { name: "Worker Effort" }));
