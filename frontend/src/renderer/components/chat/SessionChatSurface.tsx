@@ -25,7 +25,7 @@ import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from ".
  */
 
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode, type SyntheticEvent } from "react";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
 import { daemonTurnIds, isHumanSteer } from "./background-turns";
@@ -107,6 +107,38 @@ export interface ConversationWorkState {
 	controllerBusy: boolean;
 	hasRunningTurn: boolean;
 	queuedTurnCount: number;
+}
+
+const QUEUE_PRESS_GUARD_MS = 500;
+
+/** Swallows presses that begin on the boxes above the composer just after the switch bar left and they dropped into its place. */
+function useQueuePressGuard(barShown: boolean) {
+	const guardedUntil = useRef(0);
+	const swallowedPointers = useRef(new Set<number>());
+	useLayoutEffect(() => {
+		if (!barShown) return;
+		guardedUntil.current = 0;
+		return () => { guardedUntil.current = performance.now() + QUEUE_PRESS_GUARD_MS; };
+	}, [barShown]);
+	return useMemo(() => {
+		const swallow = (event: SyntheticEvent) => {
+			event.preventDefault();
+			event.stopPropagation();
+		};
+		return {
+			onPointerDownCapture: (event: PointerEvent) => {
+				const stack = (event.target as Element).closest(".chat-composer-floating-stack");
+				swallowedPointers.current.delete(event.pointerId);
+				if (event.nativeEvent.timeStamp >= guardedUntil.current || !event.currentTarget.contains(stack)) return;
+				swallowedPointers.current.add(event.pointerId);
+				swallow(event);
+			},
+			// A click carries its press's pointerId; keyboard and screen reader clicks have none, so they are never held back.
+			onClickCapture: (event: SyntheticEvent) => {
+				if (swallowedPointers.current.delete((event.nativeEvent as globalThis.PointerEvent).pointerId)) swallow(event);
+			},
+		};
+	}, []);
 }
 
 function wireExcerpts(excerpts: readonly ChatDraftExcerptReference[] | undefined) {
@@ -1116,6 +1148,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		!newWorkDisabled &&
 		(pendingSwitch || sameAgentPendingDiff),
 	);
+	const queuePressGuard = useQueuePressGuard(showPendingModelSwitchBar);
 	const handleSwitchAndContinue = useLatestCallback(() => {
 		if (!runningTurn || pendingInteractionBlocked) return;
 		if (pendingSwitch) {
@@ -1374,7 +1407,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	return (
 		<>
 		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
-		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
+		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined} {...queuePressGuard}>
 			{refreshError && !hostUnreachable && !hostMissedCheck ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
 			{sideChatContainer ? createPortal(sideChats.panel, sideChatContainer) : onSideChatTabsChange ? sideChats.closeDialog : null}
 			{accountSwitch.dialog}
