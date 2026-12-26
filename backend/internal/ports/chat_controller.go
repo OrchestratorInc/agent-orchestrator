@@ -5,7 +5,11 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
+
+// ErrChatHandoffPreserveFence cancels a handoff preparation for daemon shutdown without reopening intake or draining queued turns.
+var ErrChatHandoffPreserveFence = errors.New("chat handoff canceled for daemon shutdown")
 
 const (
 	// ChatStartHandshakeLimit bounds each request that starts a chat agent:

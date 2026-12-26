@@ -3270,6 +3270,12 @@ func (c *Controller) BeginHandoff(
 	if err := c.ArmHandoff(ctx, policy); err != nil {
 		return err
 	}
+	abort := func() {
+		if errors.Is(context.Cause(ctx), ports.ErrChatHandoffPreserveFence) {
+			return
+		}
+		c.AbortHandoff()
+	}
 
 	if policy == domain.SessionInterfaceTransitionInterrupt {
 		// Target preflight has succeeded. Settle every accepted queue row while
@@ -3282,12 +3288,12 @@ func (c *Controller) BeginHandoff(
 		_, err := c.store.CancelAllQueuedTurns(ctx, c.conversation.ID, c.now())
 		c.sendMu.Unlock()
 		if err != nil {
-			c.AbortHandoff()
+			abort()
 			return errors.Errorf("prepare interrupt handoff: cancel queued turns: %w", err)
 		}
 		if active {
 			if err := c.interruptForHandoff(ctx); err != nil {
-				c.AbortHandoff()
+				abort()
 				return err
 			}
 		}
@@ -3305,7 +3311,7 @@ func (c *Controller) BeginHandoff(
 		// projected and before its drain ran. Claim it now so drain mode cannot
 		// report quiescent while accepted work is still waiting.
 		if err := c.drain(ctx); err != nil {
-			c.AbortHandoff()
+			abort()
 			return errors.Errorf("drain queued turns before handoff: %w", err)
 		}
 	}
@@ -3329,7 +3335,7 @@ func (c *Controller) BeginHandoff(
 				return nil
 			case err != nil:
 				c.sendMu.Unlock()
-				c.AbortHandoff()
+				abort()
 				return errors.Errorf("check queued turns before handoff: %w", err)
 			case policy == domain.SessionInterfaceTransitionDrain:
 				held, err := c.queueHeld(ctx)
@@ -3350,7 +3356,7 @@ func (c *Controller) BeginHandoff(
 				}
 				if err != nil {
 					c.sendMu.Unlock()
-					c.AbortHandoff()
+					abort()
 					return errors.Errorf("drain queued turns during handoff: %w", err)
 				}
 			}
@@ -3358,7 +3364,7 @@ func (c *Controller) BeginHandoff(
 		c.sendMu.Unlock()
 		select {
 		case <-ctx.Done():
-			c.AbortHandoff()
+			abort()
 			return ctx.Err()
 		case <-c.stopped:
 			return nil
