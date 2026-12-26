@@ -2,12 +2,15 @@ package dictation
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -375,5 +378,281 @@ func TestInstallProgressIsOneRangeThatNeverGoesBackwards(t *testing.T) {
 	s.stepProgress(1)
 	if got := read(); got != progressScale {
 		t.Fatalf("end of the last step = %d, want %d", got, progressScale)
+	}
+}
+
+func TestTinyASRCatalogIsPinnedAndPathsAreIsolated(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	count := 0
+	first := ""
+	for _, m := range models {
+		if !m.tinyasrPack() {
+			continue
+		}
+		if first == "" {
+			first = m.id
+		}
+		count++
+		if len(m.revision) != 40 || len(m.checksum) != 64 || m.bytes <= 0 || m.license == "" {
+			t.Fatalf("unpinned model: %s", m.id)
+		}
+		if got := strings.Join(m.languages, "-"); got != m.pack {
+			t.Fatalf("model %s languages = %v, want pack %s", m.id, m.languages, m.pack)
+		}
+		rel, err := filepath.Rel(s.root, s.modelPath(m))
+		if err != nil || strings.HasPrefix(rel, "..") {
+			t.Fatal("model escapes root")
+		}
+	}
+	if count != 38 || first != "tinyasr/en-ru-uk" {
+		t.Fatalf("tinyasr catalog has %d models starting %q, want 38 starting tinyasr/en-ru-uk", count, first)
+	}
+	if tinyasrSourceVersion == "" || tinyasrVad.Size <= 0 || len(tinyasrVad.SHA256) != 64 || tinyasrPara.Size <= 0 || len(tinyasrPara.SHA256) != 64 {
+		t.Fatalf("unpinned tinyasr shared assets: revision %q vad %+v para %+v", tinyasrSourceVersion, tinyasrVad, tinyasrPara)
+	}
+}
+
+func TestTinyASRAvailabilityIsMacOSOnly(t *testing.T) {
+	m, ok := findModel("tinyasr/en-ru-uk")
+	if !ok {
+		t.Fatal("tinyasr/en-ru-uk not in catalog")
+	}
+	for _, env := range []hostEnv{
+		{goos: "linux", goarch: "arm64", glibcMajor: 2, glibcMinor: 35},
+		{goos: "windows", goarch: "amd64"},
+	} {
+		if available, reason := modelAvailability(m, env); available || !strings.Contains(reason, "macOS") {
+			t.Fatalf("%s: available=%v reason=%q, want macOS-only refusal", env.goos, available, reason)
+		}
+	}
+	if available, reason := modelAvailability(m, hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 14}); !available {
+		t.Fatalf("darwin: unavailable (%s)", reason)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestTinyASRInstallDownloadsAndUnpacks(t *testing.T) {
+	m := stubTinyASRDownloads(t)
+	s := New(t.TempDir())
+	defer s.Close()
+	s.host = hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 14}
+	if err := s.installTinyASR(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(s.modelPath(m))
+	if err != nil || string(data) != "fake pack model" {
+		t.Fatalf("pack = %q, %v", data, err)
+	}
+	vad, err := os.ReadFile(s.tinyasrVadPath())
+	if err != nil || string(vad) != "fake vad" {
+		t.Fatalf("vad = %q, %v", vad, err)
+	}
+	if !s.downloaded(m) {
+		t.Fatal("model not downloaded after install")
+	}
+}
+
+// stubTinyASRDownloads replaces the pinned TinyASR assets and the HTTP client
+// with small gzip fixtures served from memory for the life of the test.
+func stubTinyASRDownloads(t *testing.T) modelSpec {
+	t.Helper()
+	gzipped := func(payload string) []byte {
+		var buf bytes.Buffer
+		w := gzip.NewWriter(&buf)
+		_, _ = w.Write([]byte(payload))
+		_ = w.Close()
+		return buf.Bytes()
+	}
+	assetOf := func(b []byte) tinyasrAsset {
+		sum := sha256.Sum256(b)
+		return tinyasrAsset{Size: int64(len(b)), SHA256: hex.EncodeToString(sum[:])}
+	}
+	packGz, vadGz, paraGz := gzipped("fake pack model"), gzipped("fake vad"), gzipped("fake para")
+
+	origVad, origPara, origClient := tinyasrVad, tinyasrPara, downloadClient
+	t.Cleanup(func() { tinyasrVad, tinyasrPara, downloadClient = origVad, origPara, origClient })
+	tinyasrVad = assetOf(vadGz)
+	tinyasrVad.Filename = "silero_vad.onnx.gz"
+	tinyasrPara = assetOf(paraGz)
+	tinyasrPara.Filename = "tinypar.tpar.gz"
+	index := slices.IndexFunc(models, func(m modelSpec) bool { return m.id == "tinyasr/en-ru-uk" })
+	if index < 0 {
+		t.Fatal("tinyasr/en-ru-uk not in catalog")
+	}
+	orig := models[index]
+	t.Cleanup(func() { models[index] = orig })
+	models[index].bytes = int64(len(packGz))
+	models[index].checksum = assetOf(packGz).SHA256
+
+	downloadClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		var body []byte
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/silero_vad.onnx.gz"):
+			body = vadGz
+		case strings.HasSuffix(r.URL.Path, "/tinypar.tpar.gz"):
+			body = paraGz
+		case strings.HasSuffix(r.URL.Path, "/en-ru-uk.tzf.gz"):
+			body = packGz
+		default:
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body)), ContentLength: int64(len(body)), Header: make(http.Header)}, nil
+	})}
+	return models[index]
+}
+
+func TestTinyASRInstallThroughService(t *testing.T) {
+	m := stubTinyASRDownloads(t)
+	s := New(t.TempDir())
+	defer s.Close()
+	s.host = hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 14}
+	if err := s.Install(context.Background(), m.id); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	done := s.installDone
+	s.mu.Unlock()
+	if done == nil {
+		t.Fatal("install did not start")
+	}
+	<-done
+	s.mu.Lock()
+	failure, installing := s.failure, s.installing
+	s.mu.Unlock()
+	if failure != "" || installing != "" {
+		t.Fatalf("install failure %q, still installing %q", failure, installing)
+	}
+	for path, want := range map[string]string{
+		s.modelPath(m):      "fake pack model",
+		s.tinyasrVadPath():  "fake vad",
+		s.tinyasrParaPath(): "fake para",
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != want {
+			t.Fatalf("%s = %q, %v; want %q", path, data, err, want)
+		}
+	}
+	if !s.downloaded(m) {
+		t.Fatal("TinyASR pack not marked downloaded after Service.Install")
+	}
+	if fileExists(s.uvPath()) {
+		t.Fatal("TinyASR install must not download the Phonon/Python runtime")
+	}
+	if s.installed(m) {
+		t.Fatal("pack reported installed before the user-installed runner exists")
+	}
+	if err := os.MkdirAll(filepath.Dir(s.tinyasrRunnerPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.tinyasrRunnerPath(), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !s.installed(m) {
+		t.Fatal("pack not installed once the runner is in place")
+	}
+}
+
+func TestTinyASRInstallRejectsOtherPlatforms(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	s.host = hostEnv{goos: "linux", goarch: "arm64", glibcMajor: 2, glibcMinor: 35}
+	err := s.Install(context.Background(), "tinyasr/en-ru-uk")
+	if err == nil {
+		t.Fatal("installed a TinyASR pack on Linux")
+	}
+	var conflict ConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("install error = %v, want ConflictError", err)
+	}
+	if !strings.Contains(err.Error(), "macOS") {
+		t.Fatalf("install error = %v, want the availability reason", err)
+	}
+}
+
+func TestTinyASRRunnerPathResolution(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	wantDefault := filepath.Join(s.root, "tinyasr", "ao-tinyasr")
+	if got := s.tinyasrRunnerPath(); got != wantDefault {
+		t.Fatalf("default runner path = %q, want %q", got, wantDefault)
+	}
+	if s.tinyasrRunnerInstalled() {
+		t.Fatal("runner reported installed before any runner exists")
+	}
+	t.Setenv("AO_TINYASR_BIN", "relative/ao-tinyasr")
+	if got := s.tinyasrRunnerPath(); got != wantDefault {
+		t.Fatalf("relative AO_TINYASR_BIN = %q, want default %q", got, wantDefault)
+	}
+	runner := filepath.Join(t.TempDir(), "ao-tinyasr")
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AO_TINYASR_BIN", runner)
+	if got := s.tinyasrRunnerPath(); got != runner {
+		t.Fatalf("absolute AO_TINYASR_BIN = %q, want %q", got, runner)
+	}
+	if s.tinyasrRunnerInstalled() {
+		t.Fatal("non-executable file reported as an installed runner")
+	}
+	if err := os.Chmod(runner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !s.tinyasrRunnerInstalled() {
+		t.Fatal("executable runner not reported installed")
+	}
+	status, err := s.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.TinyasrRunnerInstalled || status.TinyasrRunnerPath != runner {
+		t.Fatalf("status runner = installed %v path %q, want true/%q", status.TinyasrRunnerInstalled, status.TinyasrRunnerPath, runner)
+	}
+}
+
+func TestTinyASRSelectRequiresAvailability(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	m, ok := findModel("tinyasr/en-ru-uk")
+	if !ok {
+		t.Fatal("tinyasr/en-ru-uk not in catalog")
+	}
+	for _, path := range []string{s.modelPath(m), s.tinyasrVadPath(), s.marker(m)} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.host = hostEnv{goos: "linux", goarch: "arm64", glibcMajor: 2, glibcMinor: 35}
+	err := s.Select(context.Background(), m.id)
+	if err == nil {
+		t.Fatal("selected an unavailable TinyASR pack")
+	}
+	var conflict ConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("select error = %v, want ConflictError", err)
+	}
+	if !strings.Contains(err.Error(), "macOS") {
+		t.Fatalf("select error = %v, want the availability reason", err)
+	}
+	// The separate runner program must also be installed (it is not shipped
+	// with Orchestrator); a dummy executable stands in for ao-tinyasr here.
+	if err := os.MkdirAll(filepath.Dir(s.tinyasrRunnerPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.tinyasrRunnerPath(), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.host = hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 14}
+	if err := s.Select(context.Background(), m.id); err != nil {
+		t.Fatalf("select on macOS: %v", err)
+	}
+	if s.selected != m.id {
+		t.Fatalf("selected = %q, want %s", s.selected, m.id)
 	}
 }

@@ -307,3 +307,14 @@ it("does not open the chooser or start dictating while a download is running", a
 	expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 	expect(start).not.toHaveBeenCalled();
 });
+
+it("offers the lightweight TinyASR pack in the first-use chooser", async () => {
+	const lightweight = { id: "tinyasr/en-ru-uk", installed: false, available: true, downloadBytes: 33400935 };
+	api.GET.mockResolvedValue({ data: { ...initial, models: [native, model, lightweight] } });
+	render(<Harness />);
+	await userEvent.click(screen.getByText("Dictate"));
+	expect(await screen.findByRole("button", { name: "Use lightweight model" })).toBeEnabled();
+	expect(screen.getByRole("dialog")).toHaveTextContent("TinyASR");
+	expect(screen.getByRole("dialog")).toHaveTextContent("Lightweight");
+	expect(screen.getByRole("dialog")).toHaveTextContent("33 MB");
+});

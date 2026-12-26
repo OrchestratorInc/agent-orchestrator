@@ -135,6 +135,7 @@ it("migrates legacy localStorage language to the daemon once and honors language
 		selected: "handy-computer/whisper-small-gguf",
 		stage: "",
 		supported: true,
+		tinyasrRunnerInstalled: false,
 	};
 	const confirmed = { ...unconfigured, language: "it-IT", languageConfigured: true };
 	mocks.get.mockResolvedValue({ data: unconfigured });
@@ -269,6 +270,76 @@ it("uses the native helper only when native macOS is selected", async () => {
 	expect(mocks.nativeCancel).toHaveBeenCalledTimes(1);
 	expect(Socket.instances).toHaveLength(0);
 	expect(microphone).not.toHaveBeenCalled();
+});
+
+it("routes a selected TinyASR pack through the native helper with its model path", async () => {
+	mocks.get.mockResolvedValue({
+		data: {
+			selected: "tinyasr/en-ru-uk",
+			models: [{ id: "tinyasr/en-ru-uk", installed: true, path: "/models/tinyasr/en-ru-uk" }],
+		},
+	});
+	await dictationClient.start();
+	expect(mocks.nativeStart).toHaveBeenCalledWith(expect.any(Number), { tinyAsrModelPath: "/models/tinyasr/en-ru-uk" });
+	expect(Socket.instances).toHaveLength(0);
+	expect(microphone).not.toHaveBeenCalled();
+});
+
+it("falls back to Apple dictation when the TinyASR helper refuses to start", async () => {
+	mocks.get.mockResolvedValue({
+		data: {
+			selected: "tinyasr/en-ru-uk",
+			models: [{ id: "tinyasr/en-ru-uk", installed: true, path: "/models/tinyasr/en-ru-uk" }],
+		},
+	});
+	mocks.nativeStart.mockResolvedValueOnce(false);
+	await dictationClient.start();
+	expect(mocks.nativeStart).toHaveBeenCalledTimes(2);
+	expect(mocks.nativeStart).toHaveBeenNthCalledWith(1, expect.any(Number), { tinyAsrModelPath: "/models/tinyasr/en-ru-uk" });
+	expect(mocks.nativeStart).toHaveBeenNthCalledWith(2, expect.any(Number), { onDeviceOnly: true });
+	expect(Socket.instances).toHaveLength(0);
+});
+
+it("falls back to Apple dictation when the TinyASR helper errors before listening", async () => {
+	mocks.get.mockResolvedValue({
+		data: {
+			selected: "tinyasr/en-ru-uk",
+			models: [{ id: "tinyasr/en-ru-uk", installed: true, path: "/models/tinyasr/en-ru-uk" }],
+		},
+	});
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	const run = mocks.nativeStart.mock.calls[0][0] as number;
+	for (const listener of [...mocks.nativeListeners]) (listener as (event: unknown) => void)({ type: "error", run, message: "model failed to load" });
+	for (const listener of [...mocks.nativeListeners]) (listener as (event: unknown) => void)({ type: "exit", run });
+	await vi.waitFor(() => expect(mocks.nativeStart).toHaveBeenCalledTimes(2));
+	expect(mocks.nativeStart).toHaveBeenNthCalledWith(2, run, { onDeviceOnly: true });
+	expect(events).toEqual([]);
+	off();
+});
+
+it("does not start the helper when stop was requested while authorization was pending", async () => {
+	mocks.get.mockResolvedValue({
+		data: {
+			selected: "tinyasr/en-ru-uk",
+			models: [{ id: "tinyasr/en-ru-uk", installed: true, path: "/models/tinyasr/en-ru-uk" }],
+		},
+	});
+	const { aoBridge } = await import("./bridge");
+	const authorize = vi.spyOn(aoBridge.dictation, "authorize");
+	let release!: (value: { granted: boolean }) => void;
+	authorize.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+	try {
+		const started = dictationClient.start();
+		await vi.waitFor(() => expect(authorize).toHaveBeenCalled());
+		await dictationClient.stop();
+		release({ granted: true });
+		await started;
+		expect(mocks.nativeStart).not.toHaveBeenCalled();
+	} finally {
+		authorize.mockRestore();
+	}
 });
 
 it("releases permission granted after stop without switching back to listening", async () => {

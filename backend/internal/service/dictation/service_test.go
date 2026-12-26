@@ -291,6 +291,10 @@ func TestOpenRefusesAForcedLanguagePhononCannotHonor(t *testing.T) {
 	s := New(t.TempDir())
 	defer s.Close()
 	installedModel(t, s, "phonon-2.5")
+	// On macOS the default selection is native-macos; select Phonon explicitly.
+	if err := s.Select(context.Background(), "phonon-2.5"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Open(context.Background(), "de"); err == nil || !strings.Contains(err.Error(), "cannot be forced") {
 		t.Fatalf("got %v", err)
 	}

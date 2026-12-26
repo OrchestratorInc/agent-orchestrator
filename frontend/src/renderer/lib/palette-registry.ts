@@ -94,6 +94,7 @@ const SECTION_KEYWORDS: Partial<Record<GlobalSettingsSection, string[]>> = {
 	mobile: ["phone", "ios", "android", "pair", "qr code", "lan", "tunnel", "cloudflared", "encryption"],
 	browserProfiles: ["browser", "profiles", "chrome"],
 	computerUse: ["cua", "desktop control", "screen", "automation"],
+	dictation: ["tinyasr", "microphone", "speech", "voice", "transcribe", "transcription"],
 	updates: ["upgrade", "release", "version"],
 	shortcuts: ["keyboard", "keybindings", "hotkeys"],
 	help: ["support"],
@@ -137,6 +138,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "remote-enable", section: "remoteHosts", label: "remote.enable", keywords: ["remote access"] },
 	{ id: "saved-hosts", section: "remoteHosts", label: "remote.savedHosts", keywords: ["servers", "ssh"] },
 	{ id: "connection-password", section: "remoteHosts", label: "remote.connectionPassword", keywords: ["password"] },
+	{ id: "dictation", section: "dictation", label: "settings.dictation", keywords: ["tinyasr", "microphone"] },
 	{ id: "mobile", section: "mobile", label: "settings.mobile", keywords: [] },
 	{ id: "mobile-devices", section: "mobile", label: "mobile.devices.title", keywords: ["phones", "paired devices"] },
 	{ id: "keep-awake", section: "mobile", label: "mobile.keepAwake.label", keywords: ["sleep", "caffeinate", "lid closed", "clamshell"] },
@@ -245,11 +247,12 @@ export function choiceValue(itemId: string): string | undefined {
 	return itemId.startsWith("choice:") ? itemId.split(":").slice(2).join(":") : undefined;
 }
 
-type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; mac?: boolean; windows?: boolean; notificationsEnabled?: boolean; prefs?: PalettePreferences };
+type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; dictation?: boolean; mac?: boolean; windows?: boolean; notificationsEnabled?: boolean; prefs?: PalettePreferences };
 
 /** Mirrors the settings catalog's and General page's visibility rules for the entries here. */
-function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, mac = false, windows = false, notificationsEnabled = true }: SettingsVisibility): boolean {
+function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, dictation = false, mac = false, windows = false, notificationsEnabled = true }: SettingsVisibility): boolean {
 	if (entry.section === "diagnostics" && !(developerMode && diagnostics)) return false;
+	if (entry.section === "dictation" && !dictation) return false;
 	if (entry.when === "developerMode") return developerMode;
 	if (entry.when === "mac") return mac;
 	if (entry.when === "notWindows") return !windows;

@@ -13,7 +13,8 @@ import {
 import workletURL from "./dictation-worklet.js?url&no-inline";
 
 const listeners = new Set<(event: DictationEvent) => void>();
-let active: { nativeRun?: number; stop(): Promise<void>; cancel(): void } | undefined;
+let bridgeUnsubscribe: (() => void) | undefined;
+let active: { nativeRun?: number; listeningSeen?: boolean; tinyAsrFallback?: () => void; tinyAsrFailed?: boolean; stop(): Promise<void>; cancel(): void } | undefined;
 let generation = 0;
 let finishRequested = false;
 const emit = (event: DictationEvent) => {
@@ -35,12 +36,31 @@ export const dictationClient = {
 	},
 	onEvent(listener: (event: DictationEvent) => void) {
 		listeners.add(listener);
-		const unsubscribe = aoBridge.dictation.onEvent((event) => {
-			if (active?.nativeRun !== undefined && active.nativeRun === event.run) listener(event);
-		});
+		if (!bridgeUnsubscribe) {
+			bridgeUnsubscribe = aoBridge.dictation.onEvent((event) => {
+				if (active?.nativeRun === undefined || active.nativeRun !== event.run) return;
+				if (event.type === "listening") {
+					active.listeningSeen = true;
+					active.tinyAsrFailed = false;
+					active.tinyAsrFallback = undefined;
+				}
+				if (!active.listeningSeen && (event.type === "error" || event.type === "exit") && active.tinyAsrFallback) {
+					const fallback = active.tinyAsrFallback;
+					active.tinyAsrFallback = undefined;
+					active.tinyAsrFailed = true;
+					fallback();
+					return;
+				}
+				if (event.type === "exit" && active.tinyAsrFailed && !active.listeningSeen) return;
+				emit(event);
+			});
+		}
 		return () => {
 			listeners.delete(listener);
-			unsubscribe();
+			if (listeners.size === 0) {
+				bridgeUnsubscribe?.();
+				bridgeUnsubscribe = undefined;
+			}
 		};
 	},
 	async start() {
@@ -61,21 +81,47 @@ export const dictationClient = {
 		if (started !== generation) return;
 		const selectedModel = data.models?.find((model) => model.id === data.selected);
 		const language = dictationLanguageForModel(sharedLanguage, selectedModel);
-		if (data.selected === "native-macos") {
+		// Path without Installed: the pack is downloaded but the runner may
+		// be gone; starting then fails over to Apple dictation below instead
+		// of reporting the selected model missing.
+		const tinyAsrModel = data.selected.startsWith("tinyasr/")
+			? data.models.find((model) => model.id === data.selected && model.path)
+			: undefined;
+		if (data.selected === "native-macos" || tinyAsrModel) {
 			if (!nativeDictationAvailable())
 				throw new AoError("DICTATION_NATIVE_DESKTOP_REQUIRED", "macOS dictation needs the desktop app. Choose a downloaded model in Settings → Dictation.");
 			const access = await aoBridge.dictation.authorize();
 			if (started !== generation) return;
+			if (finishRequested) return;
 			if (!access.granted) throw new AoError("DICTATION_ACCESS_DENIED", access.message ?? "Dictation is not available.");
 			active = {
 				nativeRun: started,
+				tinyAsrFallback: tinyAsrModel ? () => void fallBackToNative() : undefined,
 				stop: () => aoBridge.dictation.stop(),
 				cancel: () => {
 					void aoBridge.dictation.cancel();
 				},
 			};
-			const accepted = await aoBridge.dictation.start(started, { onDeviceOnly: true, ...(language ? { language } : {}) });
+			const fallBackToNative = async (): Promise<boolean> => {
+				if (active) active.tinyAsrFallback = undefined;
+				if (started !== generation || finishRequested) return false;
+				const nativeAccess = await aoBridge.dictation.authorize();
+				if (started !== generation || finishRequested || !nativeAccess.granted) return false;
+				return aoBridge.dictation.start(started, { onDeviceOnly: true, ...(language ? { language } : {}) });
+			};
+			const accepted = await aoBridge.dictation.start(
+				started,
+				tinyAsrModel ? { tinyAsrModelPath: tinyAsrModel.path, tinyAsrRunnerPath: data.tinyasrRunnerPath } : { onDeviceOnly: true, ...(language ? { language } : {}) },
+			);
 			if (started !== generation) return;
+			if (!accepted && tinyAsrModel) {
+				const fellBack = await fallBackToNative();
+				if (started !== generation) return;
+				if (fellBack) {
+					if (finishRequested) await active?.stop();
+					return;
+				}
+			}
 			if (!accepted) {
 				active = undefined;
 				throw new AoError("DICTATION_START_FAILED", "Dictation is not available.");

@@ -383,7 +383,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 										(model) =>
 											model.id === status.data?.selected &&
 											model.installed &&
-											(model.id !== "native-macos" || nativeDictationAvailable()),
+											((model.id !== "native-macos" && !model.id.startsWith("tinyasr/")) || nativeDictationAvailable()),
 									)))
 						}
 						onClick={() => {
@@ -422,6 +422,11 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 							aria-label={t("dictation.searchModels")}
 						/>
 					</div>
+					{status.data && !status.data.tinyasrRunnerInstalled && status.data.tinyasrRunnerPath && status.data.models.some((model) => model.id.startsWith("tinyasr/") && model.available) ? (
+						<div className="settings-content-row text-xs text-muted-foreground" role="note">
+							{t("dictation.tinyasrRunnerHint", { path: status.data.tinyasrRunnerPath })}
+						</div>
+					) : null}
 					{status.data?.models
 						.filter((model) =>
 							`${model.name} ${model.description ?? ""} ${model.languages?.join(" ") ?? ""}`
@@ -432,9 +437,9 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 							<div key={model.id} className="settings-content-row flex items-center justify-between gap-4">
 								<div className="min-w-0">
 									<div className="text-sm font-medium">
-										{model.id.startsWith("handy-computer/") ? (
+										{model.id.startsWith("handy-computer/") || model.id.startsWith("tinyasr/") ? (
 											<a
-												href={`https://huggingface.co/${model.id}`}
+												href={`https://huggingface.co/${model.id.startsWith("tinyasr/") ? "TelegramMessenger/TinyASR" : model.id}`}
 												target="_blank"
 												rel="noreferrer"
 												className="hover:underline"
@@ -502,7 +507,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 										<Button
 											size="sm"
 											variant="outline"
-											disabled={busy || !model.available}
+											disabled={busy || !model.available || (model.id.startsWith("tinyasr/") && !nativeDictationAvailable())}
 											onClick={() => void change("install", model.id)}
 										>
 											{model.available ? t("dictation.download") : t("dictation.unavailable")}
