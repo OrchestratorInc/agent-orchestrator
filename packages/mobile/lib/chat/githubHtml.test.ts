@@ -251,7 +251,7 @@ describe("hostile and unusual comment HTML", () => {
 	});
 
 	it("writes a summary in what a summary draws: bold, code and links, emphasis as words", () => {
-		const [section] = githubSegments('<details><summary><em>Why</em> <strong>now</strong> <code>x</code> <a href="https://github.com/o/r">docs</a></summary>body</details>');
+		const [section] = githubSegments(`<details title='x > y'><summary title="a > b"><em>Why</em> <strong>now</strong> <code>x</code> <a href="https://github.com/o/r">docs</a></summary>body</details>`);
 		expect(section).toEqual({ kind: "details", summary: "Why **now** `x` [docs](https://github.com/o/r)", body: [{ kind: "markdown", text: "body" }] });
 	});
 

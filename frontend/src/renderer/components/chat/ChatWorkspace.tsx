@@ -69,7 +69,7 @@ import {
 import { registerChatSurface } from "../../lib/chat-context-bus";
 import { createPortal } from "react-dom";
 import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, ShieldCheck, TriangleAlert, Undo2, Wrench } from "@/components/app-icons";
-import { AnimatePresence, motion, Reorder, usePresence, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, usePresence, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { ChatSelectionActions } from "./ChatSelectionActions";
@@ -153,7 +153,7 @@ import {
 	type SessionProvisionStep,
 } from "../../types/workspace";
 import { AgentAvatar } from "../AgentAvatar";
-import { DraggableWorkspaceTab, SessionPaneTab, SessionTabSlot } from "../CenterPane";
+import { DraggableWorkspaceTab, SessionPaneTab, SessionTabSlot, WorkspaceTabGroup } from "../CenterPane";
 import { useSplitCloseFocused, useSplitHiddenTabKeys } from "../split-pane-context";
 import { TabContextMenu, type TabMenuSpec } from "../TabContextMenu";
 import { Button } from "../ui/button";
@@ -239,6 +239,7 @@ import {
 	TaskNamedLine,
 	terminatedBy,
 	useEndedSpawns,
+	usePreloadSenderHosts,
 	useWorkerUpdateIndex,
 	waitingSpawns,
 	WorkerUpdateIndexContext,
@@ -291,7 +292,7 @@ import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
-import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
+import { ImportedAgentBlocked, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
 import { HostAwayBanner } from "../HostOfflineStatus";
 import type { AgentBlock } from "../../lib/session-import";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
@@ -322,7 +323,6 @@ import { SessionOwnerCrumb } from "../SessionOwnerCrumb";
 import {
 	activeTurn,
 	activityPlan,
-	brokenMcpServers,
 	can,
 	isCompaction,
 	orchestratorModeMarker,
@@ -775,7 +775,7 @@ export interface ChatWorkspaceProps {
 	/** Opens a chat file path in the OS default app on local desktop (e.g. Cmd/Ctrl-click). */
 	onOpenFileDefault?: (path: string) => void | Promise<void>;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;
 	/**
 	 * Resolves sent file references where the daemon cannot (a Cloud session).
@@ -857,7 +857,6 @@ export interface ChatWorkspaceProps {
 		/** The chat excerpts the steer replies to. */
 		excerpts?: ChatDraftExcerptReference[],
 	) => Promise<ChatSteerOutcome | void>;
-	showSteerButton?: boolean;
 	sendPending?: boolean;
 	steerPending?: boolean;
 	/** Why the last steer was refused, from the daemon's typed answer. */
@@ -1210,7 +1209,6 @@ function ChatWorkspaceContent({
 	cloudAttachments,
 	nativeImages,
 	onSteer,
-	showSteerButton,
 	sendPending,
 	steerPending,
 	steerRefusal,
@@ -1348,7 +1346,7 @@ function ChatWorkspaceContent({
 	// A running turn cannot be running without a controller: it settles instead of
 	// spinning forever (#6064).
 	const turn = activeTurn(snapshot, { controllerStopped });
-	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !activeRemoteHostId && !session?.cloud;
+	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !session?.cloud;
 	const startupState =
 		session?.provisionState === "provisioning" || session?.provisionState === "failed"
 			? session.provisionState
@@ -2441,7 +2439,6 @@ function ChatWorkspaceContent({
 			: undefined;
 	const discarded = snapshot.turns.filter((t) => t.rolledBack).length;
 
-	const brokenServers = useMemo(() => brokenMcpServers(snapshot), [snapshot]);
 	const editHumanMessage = onEditMessage;
 	const live = providerLive(snapshot);
 	const pendingApproval = useMemo(
@@ -3052,7 +3049,8 @@ function ChatWorkspaceContent({
 		};
 	}, [pendingReaction, stableReactions, removedReactions, removedReactionKey]);
 	const translateBotError = useChatDraftTranslation();
-	const botActionsEnabled = Boolean(bot && onSend && excerptsEnabled && draftPersistenceAvailable &&
+	const v1BotEra = Boolean(useContext(BotEraLook));
+	const botActionsEnabled = Boolean(bot && !v1BotEra && onSend && excerptsEnabled && draftPersistenceAvailable &&
 		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && !sendBlockedReason);
 	const actOnBotMessage = useStableCallback(async ({ message, text, start }: BotMessageTarget, emoji?: string) => {
 		if (!botActionsEnabled || !onSend || message.streaming || !text.trim()) return;
@@ -3429,14 +3427,6 @@ function ChatWorkspaceContent({
 									) : null}
 									{connectorDock}
 									{goalDock}
-									<McpServerBanner
-										key={draftScopeKey}
-										sessionId={uiSessionId}
-										incarnation={draftScope.incarnation}
-										servers={brokenServers}
-										placement={conversationEmpty ? "below" : "above"}
-										active={!workspaceActiveTabKey && !reviewerActive && !shellActive}
-									/>
 									{importBlock && session ? (
 										<ImportedAgentBlocked agent={session.provider} block={importBlock} />
 									) : session?.mode === "tui" && session.needsResume ? (
@@ -3569,7 +3559,6 @@ function ChatWorkspaceContent({
 										// has not reached the provider, so there is nothing to steer.
 										onSteer={newWorkDisabled ? undefined : steer}
 										steerTakesExcerpts={Boolean(snapshot.supportsSteerExcerpts)}
-										showSteerButton={showSteerButton}
 										canSteer={Boolean(onSteer) && !(quietWork && !session?.cloud) && turn?.state === "running" && !stoppingTurn}
 										sendPending={sendPending || agentResuming}
 										steerPending={steerPending}
@@ -3586,6 +3575,7 @@ function ChatWorkspaceContent({
 										assetBaseUrl={assetBaseUrl}
 										assetSessionId={assetSessionId ?? snapshot.sessionId}
 										remoteHost={Boolean(activeRemoteHostId)}
+										cloud={Boolean(session?.cloud)}
 										acceptedClientMessageIds={acceptedClientMessageIds}
 										parkUnsentSends={parkUnsentSends}
 										steerOutcomes={steerOutcomes}
@@ -4176,14 +4166,7 @@ function ChatHeader({
 										/>
 									)}
 								</SessionTabSlot>
-								<Reorder.Group
-									as="div"
-									axis="x"
-									className="flex items-stretch self-stretch"
-									data-tab-dock-items=""
-									onReorder={onReorderAuxiliaryTabs}
-									values={orderedAuxiliaryTabs.map((tab) => tab.key)}
-								>
+								<WorkspaceTabGroup onReorder={onReorderAuxiliaryTabs}>
 									{orderedAuxiliaryTabs.map((tab) => tab.kind === "shell" ? (
 										<ShellTerminalTabEntry
 											isActive={tab.terminal.handleId === shellActiveHandleId && !workspaceActiveTabKey}
@@ -4216,7 +4199,7 @@ function ChatHeader({
 											)}
 										</DraggableWorkspaceTab>
 									))}
-								</Reorder.Group>
+								</WorkspaceTabGroup>
 								{workspaceTabActions}
 								</div>
 							</motion.div>
@@ -4676,7 +4659,7 @@ export function Timeline({
 	onOpenFiles?: () => void;
 	onOpenFile?: (path: string, line?: number) => void;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	retryControl?: ChatRetryControl;
 	composerRecoveryTurnId?: string;
 	onEditHumanMessage?: ChatWorkspaceProps["onEditMessage"];
@@ -5760,9 +5743,6 @@ export function Timeline({
 
 	const readable = useMemo(() => readableItems(snapshot), [snapshot]);
 	const items = useStableList(readable, itemKey, sameContent);
-	const seenHumanMessageIds = useRef<Set<string> | undefined>(undefined);
-	const lastSeenLatestSequence = useRef<number | undefined>(undefined);
-	const [newHumanMessageIds, setNewHumanMessageIds] = useState<ReadonlySet<string>>(new Set());
 	const editedMessageVisible = Boolean(
 		messageEdit &&
 		items.some(
@@ -5826,44 +5806,6 @@ export function Timeline({
 		itemKey,
 		sameContent,
 	);
-	// Keyed by identity, not row id: the local echo already played the entrance, so the
-	// durable row that replaces it must not announce itself a second time. A layout
-	// effect, so the flag lands before the bubble's first paint: set after it, the
-	// entrance would restart from opacity 0 and the bubble would blink.
-	useLayoutEffect(() => {
-		const humanMessages = timelineItems.filter(
-			(item): item is ConversationMessage =>
-				item.kind === "message" && item.role === "user" && item.origin === "human",
-		);
-		const humanMessageKeys = new Set(humanMessages.map(itemKey));
-		if (!seenHumanMessageIds.current) {
-			seenHumanMessageIds.current = humanMessageKeys;
-			lastSeenLatestSequence.current = snapshot.latestSequence;
-			return;
-		}
-		const openingTurnId = openingStartedAt ? snapshot.turns[0]?.id : undefined;
-		const added = new Set(
-			humanMessages
-				.filter(
-					(item) =>
-						!seenHumanMessageIds.current?.has(itemKey(item)) &&
-						item.sequence > (lastSeenLatestSequence.current ?? -Infinity) &&
-						// A prompt the reader did not watch arrive (sent from another device
-						// while they were away, or while the window was hidden) is history.
-						item.sequence > (entranceGate.floor ?? -Infinity) &&
-						// A local echo can appear while hidden with no new snapshot to raise
-						// the floor (a send that resolved after the reader left); it is seen
-						// here, so it never enters on their return.
-						!pageHidden() &&
-						// The brief that started the chat made its entrance on the new chat page.
-						!(openingTurnId && item.turnId === openingTurnId),
-				)
-				.map(itemKey),
-		);
-		seenHumanMessageIds.current = humanMessageKeys;
-		lastSeenLatestSequence.current = snapshot.latestSequence;
-		if (added.size > 0) setNewHumanMessageIds(added);
-	}, [timelineItems, snapshot.latestSequence, openingStartedAt, snapshot.turns]);
 	const previousEchoIds = useRef<ReadonlySet<string>>(new Set(localEchos.map((echo) => echo.clientMessageId)));
 	const previousComposerSends = useRef(composerSends);
 	const previousSends = useRef({ sessionId: snapshot.sessionId, ids: sentMessageIds });
@@ -5915,6 +5857,7 @@ export function Timeline({
 	}, [snapshot.batchedDeliveries, snapshot.items, workerUpdates]);
 	const workerUpdateIndex = useWorkerUpdateIndex(snapshot.items);
 	const endedSpawns = useEndedSpawns(snapshot.items);
+	usePreloadSenderHosts(snapshot.items);
 	const [readSubagentSessions, setSubagentSessions] = useState<ReadonlyMap<string, SubagentSession>>();
 	const subagentSessions = readSubagentSessions ?? NO_SUBAGENT_SESSIONS;
 	const hasSubagentSpawns = useMemo(() => snapshot.items.some(isSubagentSpawn), [snapshot.items]);
@@ -7830,7 +7773,6 @@ export function Timeline({
 										inlineEditOutcomeNotice)}
 									branchPoints={branchPoints}
 									editableTurns={editableTurns}
-									newHumanMessageIds={turnNewHumanMessageIds(turn, newHumanMessageIds)}
 									onActivateBranch={canActivateBranch ? activateBranch : undefined}
 									activateBranchPending={activateBranchPending}
 									activateBranchDisabled={activateBranchDisabled || Boolean(durableTurn)}
@@ -8239,7 +8181,6 @@ const TurnGroup = memo(function TurnGroup({
 	login,
 	busy,
 	queued,
-	newHumanMessageIds,
 	startup,
 	setupHoldsLiveRow = false,
 	onSelectAnnotation,
@@ -8258,7 +8199,7 @@ const TurnGroup = memo(function TurnGroup({
 	onOpenFiles?: () => void;
 	onOpenFile?: (path: string, line?: number) => void;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	onEditHumanMessage?: ChatWorkspaceProps["onEditMessage"];
 	messageEdit?: MessageEditDraft;
 	onStartMessageEdit: (message: ConversationMessage) => void;
@@ -8289,7 +8230,6 @@ const TurnGroup = memo(function TurnGroup({
 	busy?: boolean;
 	/** This turn was recorded but not sent, so its message can say so. */
 	queued: boolean;
-	newHumanMessageIds: ReadonlySet<string>;
 	/** The opening turn of a starting session: its setup checklist. */
 	startup?: ComponentProps<typeof SessionStartup> & { label?: string };
 	/** Setup holds the live row of this turn's live group, so it shows no compaction there. */
@@ -8526,7 +8466,6 @@ const TurnGroup = memo(function TurnGroup({
 			activateBranchError={activateBranchError}
 			busy={busy}
 			queued={queued}
-			newHumanMessageIds={newHumanMessageIds}
 			showCopy={!endsWithOutcome && run.items[0]?.id === copyableMessageId}
 			live={group.live}
 			onRollback={
@@ -8886,7 +8825,6 @@ const TimelineItem = memo(function TimelineItem({
 	activateBranchError,
 	busy,
 	queued,
-	newHumanMessageIds,
 	showCopy,
 	live,
 	onRollback,
@@ -8930,7 +8868,6 @@ const TimelineItem = memo(function TimelineItem({
 	 * so. A group is one turn, so this holds for every item in it.
 	 */
 	queued?: boolean;
-	newHumanMessageIds: ReadonlySet<string>;
 	/** This is the final assistant response of a turn that has finished. */
 	showCopy?: boolean;
 	live?: boolean;
@@ -8996,8 +8933,6 @@ const TimelineItem = memo(function TimelineItem({
 					sessionId={sessionId}
 					apiBaseUrl={apiBaseUrl}
 					queued={queued}
-					animateIn={newHumanMessageIds.has(itemKey(item))}
-					entranceKey={itemKey(item)}
 					onEdit={editAvailable ? (_turnID, text) => onSubmitMessageEdit(text) : undefined}
 					editing={editing}
 					editText={editing ? messageEdit?.text : undefined}
@@ -10798,15 +10733,10 @@ const EMPTY_DISCLOSURE_OVERRIDES: Readonly<Record<string, boolean>> = Object.fre
 
 /**
  * What a turn reads of the timeline-wide flags, so a send or steer redraws only
- * the turns it changes. A turn uses the new-message ids only for its own human
- * messages' entrance, `editBusy` only in the message being edited, and `busy`
- * only on an approval card; other turns get the same value every time and keep
- * their memoized render.
+ * the turns it changes. A turn uses `editBusy` only in the message being edited,
+ * and `busy` only on an approval card; other turns get the same value every time
+ * and keep their memoized render.
  */
-const NO_NEW_HUMAN_MESSAGES: ReadonlySet<string> = new Set();
-function turnNewHumanMessageIds(group: TimelineGroup, ids: ReadonlySet<string>): ReadonlySet<string> {
-	return ids.size > 0 && group.items.some((item) => ids.has(itemKey(item))) ? ids : NO_NEW_HUMAN_MESSAGES;
-}
 function turnEditing(group: TimelineGroup, edit: MessageEditDraft | undefined): boolean {
 	return Boolean(edit && group.items.some((item) => item.kind === "message" && item.turnId === edit.turnId));
 }

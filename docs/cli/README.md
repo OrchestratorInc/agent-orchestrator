@@ -743,9 +743,13 @@ the report. Re-running skips rows that already exist.
 | `ao artifact add <path>...`         | `POST /api/v1/sessions/{id}/artifact-registrations` |
 | `ao artifact ls <session>`          | `GET /api/v1/sessions/{id}`; lists its `artifactFiles` |
 | `ao artifact get <session> <path>`  | `GET /api/v1/sessions/{id}/artifact-files/{path}?source=1`; saves the file under its own name in the current folder (refused if that file exists), `-o FILE` elsewhere, `-o -` to standard output. Up to 64 MiB. |
-| `ao artifact share [<session>] <path>` | `POST /api/v1/sessions/{id}/artifact-snapshots` (copy, part hashes, uploads), then Orchestrator Cloud's `/me/artifact-shares` upload and finalize routes with the `ao login` sign-in, always with access `restricted` and `privateOnly`, then `POST .../artifact-snapshots/{snapshotId}/share-record`. With `--host cloud`, `POST /orgs/{org}/sessions/{id}/artifacts/share` and `PUT /api/v1/share-links` on this machine. Refused (exit `5`) when the file's link is public or shared with someone. Inside a session, only that session. |
+| `ao artifact share [<session>] <path>` | `POST /api/v1/sessions/{id}/artifact-snapshots` (copy, part hashes, uploads), then Orchestrator Cloud's `/me/artifact-shares` upload and finalize routes with the `ao login` sign-in, always with access `restricted` and `privateOnly`, then `POST .../artifact-snapshots/{snapshotId}/share-record`. With `--host cloud`, `POST /orgs/{org}/sessions/{id}/artifacts/share` and `PUT /api/v1/share-links` on this machine. Refused (exit `5`) when the file's link is public or shared with someone. Inside a session, only that session. In an Orchestrator Cloud session (the run-file says `hosted`), no sign-in: `POST /api/v1/sessions/{id}/artifact-shares` with the `path`, and `unshare` and `shares` use `DELETE` (with `?path=`) and `GET` on that route. |
 | `ao artifact unshare [<session>] <path>` | `DELETE /me/artifact-shares/{shareId}` on Orchestrator Cloud, then `DELETE /api/v1/share-links/{shareId}` |
 | `ao artifact shares [<session>]`    | `GET /api/v1/share-links`, then Orchestrator Cloud's `GET /me/artifact-shares` and each link's grants |
+| `ao secrets [list]`                 | Orchestrator Cloud sessions only: `GET /api/v1/sessions/{id}/secrets` on the session's daemon. Names, modes, placeholders and how to use each, never a value. Elsewhere it says it works only in an Orchestrator Cloud session; so do the next three rows. |
+| `ao skills list` / `fetch <folder>` / `save <dir> [--folder <name>]` | `GET /api/v1/sessions/{id}/personal-skills`, `POST .../personal-skills/{folder}/fetch` (prints the installed folder), `POST .../personal-skills` with the absolute `dir` and `folder` |
+| `ao repo-request <owner/repo> [--action <a>] [--wait [--timeout <d>]]` | `POST /api/v1/sessions/{id}/repo-requests`; `--wait` polls `GET .../repo-requests/{requestId}` every 15 s while it is `pending`, and exits `4` at `--timeout`. The daemon checks an approved repository out beside the session's checkout. `declined` fails with the reason. |
+| `ao worker pause <worker-session-id>` | `POST /api/v1/sessions/{id}/pause` for one of the caller's workers |
 | `ao render <file.html>`             | `POST /api/v1/sessions/{id}/renders` (`/renders/check` validates first) |
 | `ao pane ls/split/run/read/send/close/interrupt/remove/ungroup/focus` | `/api/v1/sessions/{id}/panes`, `/panes/input`, `/panes/output` |
 | `ao cloud advise [--workers N]`     | `GET /api/v1/desktop/cloud-suggestions/sessions/{id}/advice`; needs the session capability |
@@ -1047,7 +1051,9 @@ are preserved and must match too; `gitlab.example.com:8443` is a different
 authority from `gitlab.example.com`.
 
 Both `ao session claim-pr 42` and `ao spawn --claim-pr 42` resolve numbers against
-canonical when configured, otherwise origin. A full PR/MR URL may name either
+canonical when configured, otherwise origin. In an Orchestrator Cloud session,
+a bare number run inside one of the session's other repositories resolves
+against that repository instead. A full PR/MR URL may name either
 identity. Unrelated repositories and different hosts/providers remain rejected.
 Removing `canonicalRepoURL` restores origin-only claims. This does not unlink PRs
 already claimed or move existing worktrees. Repository identity is read at claim

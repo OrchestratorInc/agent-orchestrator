@@ -545,7 +545,7 @@ async function openLocalProjectSources(user: ReturnType<typeof userEvent.setup>)
 }
 
 function fireDrag(
-	type: "dragStart" | "dragOver" | "drop",
+	type: "dragStart" | "dragOver" | "drop" | "dragEnd",
 	element: Element,
 	props: { clientY?: number },
 ) {
@@ -5146,28 +5146,22 @@ describe("Sidebar", () => {
 		]);
 	});
 
-	it.each(["light", "dark"] as const)("uses a visible project drop indicator in the %s theme", (theme) => {
-		document.documentElement.classList.toggle("dark", theme === "dark");
-		try {
-			renderSidebar({
-				workspaces: [
-					{ ...workspace, id: "alpha", name: "Alpha" },
-					{ ...workspace, id: "bravo", name: "Bravo" },
-				],
-			});
+	it("shows the shared drop line over a project drop target until the drag ends", () => {
+		renderSidebar({
+			workspaces: [
+				{ ...workspace, id: "alpha", name: "Alpha" },
+				{ ...workspace, id: "bravo", name: "Bravo" },
+			],
+		});
 
-			const bravoRow = document.querySelector('[data-project-drag-row][data-project-id="bravo"]')!;
-			const alphaTarget = document.querySelector('li[data-project-drop-target][data-project-id="alpha"]')!;
-			fireDrag("dragStart", bravoRow, {});
-			fireDrag("dragOver", alphaTarget, { clientY: 0 });
+		const bravoRow = document.querySelector('[data-project-drag-row][data-project-id="bravo"]')!;
+		const alphaTarget = document.querySelector('li[data-project-drop-target][data-project-id="alpha"]')!;
+		fireDrag("dragStart", bravoRow, {});
+		fireDrag("dragOver", alphaTarget, { clientY: 0 });
+		expect(document.querySelector(".drop-line")).not.toBeNull();
 
-			const indicator = document.querySelector("[data-project-drop-line]");
-			expect(indicator).not.toBeNull();
-			expect(indicator).toHaveClass("bg-foreground");
-			expect(indicator).not.toHaveClass("bg-white");
-		} finally {
-			document.documentElement.classList.remove("dark");
-		}
+		fireDrag("dragEnd", bravoRow, {});
+		expect(document.querySelector(".drop-line")).toBeNull();
 	});
 });
 

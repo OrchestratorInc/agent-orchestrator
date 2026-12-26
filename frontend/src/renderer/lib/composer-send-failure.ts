@@ -69,6 +69,7 @@ export const SEND_REJECTION_CODES = [
 	"BOT_MENTIONS_USER_ONLY",
 	"BOT_MENTION_ATTACHMENTS",
 	"BOT_MENTION_UNSUPPORTED",
+	"BOT_MESSAGE_TOO_LONG",
 ] as const;
 type SendRejectionCode = (typeof SEND_REJECTION_CODES)[number];
 

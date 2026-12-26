@@ -1,10 +1,17 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "../ui/tooltip";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { chatFixture } from "../../lib/chat-fixture";
 import { renderChat } from "../../test/render-chat";
+
+function render(ui: ReactElement) {
+	const result = rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
+	return { ...result, rerender: (next: ReactElement) => result.rerender(<TooltipProvider>{next}</TooltipProvider>) };
+}
 
 const { dragEnds, dragStarts } = vi.hoisted(() => ({
 	dragEnds: new Map<string, (event: { active: { id: string }; over: { id: string } | null }) => void>(),

@@ -579,6 +579,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateSessionAttachmentLeasesRequest":     "UpdateSessionAttachmentLeasesRequest",
 	"ControllersUpdateSessionAttachmentLeasesResponse":    "UpdateSessionAttachmentLeasesResponse",
 	"ControllersAttachmentInput":                          "AttachmentInput",
+	"ControllersMessageSenderHost":                        "MessageSenderHost",
 	"ControllersListWorkspaceFilesResponse":               "ListWorkspaceFilesResponse",
 	"ControllersWorkspaceManifestResponse":                "WorkspaceManifestResponse",
 	"ControllersWorkspaceHistoryResponse":                 "WorkspaceHistoryResponse",
@@ -1478,7 +1479,7 @@ func followUpOperations() []operation {
 		resps:      append([]respUnit{{http.StatusOK, controllers.FollowUpResponse{}}, {http.StatusConflict, envelope.APIError{}}}, errs...),
 	}, {
 		method: http.MethodGet, path: "/api/v1/projects/{id}/follow-ups", id: "listProjectFollowUps", tag: "projects",
-		summary:    "List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days (V2)",
+		summary:    "List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days, without the orchestrator's own (V2)",
 		pathParams: []any{controllers.ProjectIDParam{}},
 		resps:      append([]respUnit{{http.StatusOK, controllers.ListFollowUpsResponse{}}}, errs...),
 	}, {
@@ -1887,12 +1888,12 @@ func storageOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/storage", id: "getStorage", tag: "storage",
-			summary: "List what simulators, emulators and session packages take on this computer's disk",
+			summary: "List what simulators, emulators, session packages and saved app builds take on this computer's disk",
 			resps:   []respUnit{{http.StatusOK, controllers.StorageResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/storage/delete", id: "deleteStorageItem", tag: "storage",
-			summary: "Delete one simulator, emulator, or session's installed packages and app builds",
+			summary: "Delete one simulator, emulator, saved app build, or session's installed packages and app builds",
 			reqBody: controllers.StorageDeleteRequest{},
 			resps: []respUnit{
 				{http.StatusNoContent, nil},

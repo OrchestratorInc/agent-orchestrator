@@ -59,6 +59,7 @@ import { cn } from "../../lib/utils";
 import { useLatestCallback } from "../../hooks/useStable";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { isHostLocalWebLink } from "../../lib/loopback";
 import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-highlight";
 import { fenceOf, textOf } from "../../lib/markdown-fence";
@@ -272,6 +273,29 @@ export function ChatSubagentLinks({ open, children }: { open: (sessionId: string
 		}),
 		[parent, open],
 	);
+	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
+}
+/** Opens the links to one session through `open`: a sender on another host, which this chat's links can't reach. */
+export function ChatSessionLinkOpener({ projectId, sessionId, open, children }: { projectId: string; sessionId: string; open: () => void; children: ReactNode }) {
+	const parent = useContext(OpenChatLink);
+	const value = useMemo(
+		() => ({
+			...parent,
+			openSession: (url: string, options?: SessionOpenOptions) => {
+				const target = parseSessionLink(url);
+				if (target?.projectId === projectId && target.sessionId === sessionId) open();
+				else if (options) parent.openSession?.(url, options);
+				else parent.openSession?.(url);
+			},
+		}),
+		[parent, projectId, sessionId, open],
+	);
+	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
+}
+/** Session links inside preview their session from another host's list. */
+export function ChatLinkHost({ hostId, children }: { hostId: string; children: ReactNode }) {
+	const parent = useContext(OpenChatLink);
+	const value = useMemo(() => ({ ...parent, sessionLinkHostId: hostId, sessionLinkSourceKind: undefined }), [parent, hostId]);
 	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
 }
 const EMPTY_WORKSPACE_PATHS: string[] = [];
@@ -510,21 +534,25 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 				extra={
 					// Always shown, like every box's copy.
 					<div className="flex items-center gap-0.5">
-						<Button
-							type="button"
-							variant="quiet"
-							size="icon-xs"
-							onClick={() => {
-								preferredWrap = !wrap;
-								setWrap(!wrap);
-							}}
-							aria-pressed={wrap}
-							aria-label="Wrap long lines"
-							title="Wrap long lines"
-							className="[&_svg]:size-icon-sm"
-						>
-							<WrapText aria-hidden="true" />
-						</Button>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									type="button"
+									variant="quiet"
+									size="icon-xs"
+									onClick={() => {
+										preferredWrap = !wrap;
+										setWrap(!wrap);
+									}}
+									aria-pressed={wrap}
+									aria-label="Wrap long lines"
+									className="[&_svg]:size-icon-sm"
+								>
+									<WrapText aria-hidden="true" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent side="bottom">Wrap long lines</TooltipContent>
+						</Tooltip>
 						<CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-icon-sm" />
 					</div>
 				}

@@ -581,6 +581,7 @@ type ChatUserMessage struct {
 	// the renderer can show a stable label and safe AO session link.
 	SenderProjectID   string
 	SenderDisplayName string
+	SenderHost        domain.SenderHost
 	// Content carries native images and resources for providers that negotiated
 	// them. Drivers must reject an unsupported block rather than silently discard
 	// context the user believed they sent.
@@ -635,6 +636,7 @@ type MessageDeliveryOptions struct {
 	// SenderSessionID is cooperative local identity, resolved from stored metadata.
 	SenderSessionID string
 	SenderName      string
+	SenderHost      domain.SenderHost
 	AuthoredByUser  bool
 	// WakeIfExited lets the message start a chat agent that is not running
 	// (it exited, or was idle when the app quit): it queues and the agent is
