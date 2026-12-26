@@ -2271,11 +2271,13 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		const turn = turns.get(item.turnId);
 		return Boolean(turn && (turn.usageLimit || turn.state === "failed") && turn.errorMessage && sameSentence(item.text, turn.errorMessage));
 	};
-	// Attempts that each ended in the same refusal say it once, for the latest.
-	const repeatedFailures = new Set<ConversationItem>([...restatedFailures.values()].flatMap((restated) => (
+	// Attempts that each ended in the same failure, or each at a usage limit, say it once, for the latest.
+	const sameFailure = (a: string, b: string) => sameSentence(a, b) || Boolean(usageLimitSentence(a) && usageLimitSentence(b));
+	const repeatedFailures = new Set<ConversationItem>([...restatedFailures.values()].flatMap((restated) => {
 		// An older event names no attempt, so a later attempt may have added to a reply noted here.
-		restated.filter(({ message, failure }) => sameSentence(message.text, failure)).slice(0, -1).map(({ message }) => message)
-	)));
+		const still = restated.filter(({ message, failure }) => sameSentence(message.text, failure));
+		return still.filter((entry, index) => still.slice(index + 1).some((later) => sameFailure(entry.failure, later.failure))).map(({ message }) => message);
+	}));
 	return {
 		conversationId: `cloud:${session.id}`, sessionId: session.id, harness: session.provider, mode: "chat",
 		controller: { state: hasRunningTurn ? "busy" : "ready" }, turns: orderedTurns, items: shownItems.filter((item) => !repeatedFailures.has(item) && !echoesLimit(item)),

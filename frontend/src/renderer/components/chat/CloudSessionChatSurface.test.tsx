@@ -1957,6 +1957,10 @@ describe("CloudSessionChatSurface", () => {
 		expect(replies(resumed)).toEqual(["I read the parser first.", limit, "Reading the diff now."]);
 		// Only the attempt that runs is still being written.
 		expect(resumed.items.flatMap((item) => item.kind === "message" && item.role === "assistant" ? [item.streaming] : [])).toEqual([false, false, true]);
+		// A different failure an earlier attempt ended in is not that refusal, and stays.
+		const lost: CloudCpClientEvent = { sessionId: session.id, sequence: 4, type: "chat.turn_aborted", payload: { turnId: "turn-1", attempt: 1, error: "Sandbox lost." }, createdAt: at(1, 5) };
+		const mixed = toSnapshot(session, [events[0]!, start(2, 1), delta(3, 1, "acp-text-1", "Sandbox lost."), lost, start(5, 2), delta(6, 2, "acp-text-1", limit), refused(7, 2), start(8, 3), delta(9, 3, "acp-text-1", "Back.")]);
+		expect(replies(mixed)).toEqual(["Sandbox lost.", limit, "Back."]);
 	});
 
 	// A control plane that holds a turn at its agent's usage limit offers it for
