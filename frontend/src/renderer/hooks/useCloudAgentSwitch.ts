@@ -114,10 +114,11 @@ export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 				let reason: string | undefined;
 				try {
 					const { transition: current } = await client.getInterfaceTransition(orgId, session.id);
-					failures = 0;
-					if (interfaceTransitionIsActive(current as Parameters<typeof interfaceTransitionIsActive>[0])) continue;
+					const active = interfaceTransitionIsActive(current as Parameters<typeof interfaceTransitionIsActive>[0]);
 					// The control plane leaves a finished switch out: the agent says how it ended.
-					if (!current && (await client.getSession(orgId, session.id)).session.harness === harness) return;
+					if (!active && !current && (await client.getSession(orgId, session.id)).session.harness === harness) return;
+					failures = 0;
+					if (active) continue;
 					reason = current?.errorDetail || appI18n.t("agentSwitch.switchFailed");
 				} catch (error) {
 					if (++failures >= SWITCH_POLL_FAILURES) throw error;

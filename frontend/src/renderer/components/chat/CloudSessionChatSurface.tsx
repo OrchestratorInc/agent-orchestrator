@@ -2575,10 +2575,12 @@ export function CloudSessionChatSurface({
 			if (!leftOut) setFastLeftOut(undefined);
 		},
 	});
-	const settingsSaved = useRef<Promise<unknown>>(undefined);
+	// The model last picked by hand here, for a held turn whose own model is not known.
+	const handPickedModel = useRef<{ key: string; model: string }>(undefined);
 	const updateSettings = (next: CloudTurnSettings) => {
 		if (settingsLocked) return;
 		manualSelectionRef.current.version++;
+		if (next.model && next.model !== settings.model) handPickedModel.current = { key: settingsKey, model: next.model };
 		settingsRef.current = { key: settingsKey, settings: next };
 		setSelected({ key: settingsKey, settings: next });
 		try {
@@ -2586,10 +2588,7 @@ export function CloudSessionChatSurface({
 		} catch {
 			// The choice still applies for this mounted session when storage is unavailable.
 		}
-		if (live?.canConfigure) {
-			settingsSaved.current = shareSettings.mutateAsync(next);
-			settingsSaved.current.catch(() => undefined);
-		}
+		if (live?.canConfigure) shareSettings.mutate(next);
 	};
 	// The model catalog comes from the session's worker, so it is asked for only
 	// while a worker is connected. Until then (a sandbox still starting, an
@@ -3482,14 +3481,14 @@ export function CloudSessionChatSurface({
 	// With another agent picked, the session switches to it first. Nothing is sent with the
 	// switch: the held turn itself runs there, so one that fails leaves it held, to resume later.
 	const resumeHeldLimit = useMutation({
-		mutationFn: async ({ turnId, pick }: { turnId: string; pick?: PendingAgentSwitch; on?: string }) => {
+		mutationFn: async ({ turnId, pick, settings }: { turnId: string; pick?: PendingAgentSwitch; settings?: CloudTurnSettings; on?: string }) => {
 			if (!cloud) throw new AoError("CLOUD_SESSION_UNAVAILABLE", "Cloud session context is unavailable.");
 			if (pick) {
 				await startPickedSwitch(pick);
 				await cloudSwitch.finished(pick.harness);
-			} else {
-				// The control plane runs the turn on the model it has for the session.
-				await settingsSaved.current;
+			} else if (settings) {
+				// The control plane runs the turn on the model it has for the session, which an earlier save may not have reached.
+				await shareSettings.mutateAsync(settings);
 			}
 			return client.resumeSessionAgentUsageLimit(cloud.orgId, session.id, turnId);
 		},
@@ -3504,14 +3503,15 @@ export function CloudSessionChatSurface({
 	});
 	const heldLimit = session.cloud?.agentUsageLimit;
 	const heldModel = useMemo(() => heldLimit ? turnModel(log.events, heldLimit.turnId) : undefined, [heldLimit, log.events]);
-	const pickedModel = live?.canConfigure && heldModel && shownSettings.model && !sameCloudModel(listedModels, heldModel, shownSettings.model)
-		? shownSettings.model : undefined;
+	const movedModel = shownSettings.model && (heldModel ? !sameCloudModel(listedModels, heldModel, shownSettings.model)
+		: handPickedModel.current?.key === settingsKey && handPickedModel.current.model === shownSettings.model);
+	const pickedModel = live?.canConfigure && movedModel ? shownSettings.model : undefined;
 	const resumeOn = resumeHeldLimit.isPending ? resumeHeldLimit.variables.on
 		: pendingSwitch ? agentLabel(pendingSwitch.harness)
 			: pickedModel ? cloudCatalogModel(listedModels, pickedModel)?.displayName ?? pickedModel : undefined;
 	const resumeHeld = (turnId: string) => {
 		setSwitchError(undefined);
-		return resumeHeldLimit.mutateAsync({ turnId, pick: pendingSwitch, on: resumeOn });
+		return resumeHeldLimit.mutateAsync({ turnId, pick: pendingSwitch, settings: pickedModel ? settingsRef.current.settings : undefined, on: resumeOn });
 	};
 	const heldLimitControl: ChatRetryControl | undefined = heldLimit && !readOnly && session.isTerminated !== true ? {
 		retry: resumeHeld,

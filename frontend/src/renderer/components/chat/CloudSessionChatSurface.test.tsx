@@ -494,6 +494,55 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
 			expect(cloudMocks.resumeSessionAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org-1", session.id, "turn-1");
 		});
+
+		it("saves the picked model again when its first save failed, and says why when it still does", async () => {
+			cloudLive.current = {
+				type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "user-1",
+				chatSettings: { model: "claude-fable-5-2" }, canConfigure: true,
+			};
+			cloudMocks.setSessionChatSettings.mockReset().mockRejectedValue(new Error("Settings were not saved."));
+			await renderHeld();
+			await waitFor(() => expect(chat().models.length).toBeGreaterThan(1));
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, model: "claude-opus-5-6" }));
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("Opus 5.6"));
+			await act(async () => { await chat().retryControl.resumeOnPick("turn-1").catch(() => undefined); });
+			await waitFor(() => expect(chat().retryControl.error).toBe("Settings were not saved."));
+			expect(cloudMocks.resumeSessionAgentUsageLimit).not.toHaveBeenCalled();
+			cloudMocks.setSessionChatSettings.mockReset().mockResolvedValue({});
+			await act(async () => { await chat().retryControl.resumeOnPick("turn-1"); });
+			expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org-1", session.id, expect.objectContaining({ model: "claude-opus-5-6" }));
+			expect(cloudMocks.resumeSessionAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org-1", session.id, "turn-1");
+		});
+
+		it("offers Resume on a picked model when the held turn's own model is not known", async () => {
+			cloudLive.current = {
+				type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "user-1",
+				chatSettings: {}, canConfigure: true,
+			};
+			const { events } = await cloudMocks.listChatEvents();
+			cloudMocks.listChatEvents.mockResolvedValue({ events: [{ ...events[0], payload: { turnId: "turn-1", text: "Plan the trip" } }, ...events.slice(1)], hasMore: false, nextAfter: 3 });
+			await renderHeld();
+			await waitFor(() => expect(chat().models.length).toBeGreaterThan(1));
+			expect(chat().retryControl.resumeOn).toBeUndefined();
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, model: "claude-opus-5-6" }));
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("Opus 5.6"));
+		});
+
+		it("gives up on the switch when the session cannot be read", async () => {
+			await renderHeld();
+			act(() => chat().agentSwitch.onPendingChange({ harness: "codex" }));
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("Codex"));
+			cloudMocks.getSession.mockRejectedValue(new Error("The session could not be read."));
+			vi.useFakeTimers();
+			onTestFinished(() => { vi.useRealTimers(); });
+			let failure: unknown;
+			await act(async () => {
+				void chat().retryControl.resumeOnPick("turn-1").catch((error: unknown) => { failure = error; });
+				await vi.advanceTimersByTimeAsync(15_000);
+			});
+			expect(failure).toEqual(new Error("The session could not be read."));
+			expect(cloudMocks.resumeSessionAgentUsageLimit).not.toHaveBeenCalled();
+		});
 	});
 
 	it("lists the folder a bare @ has open, its folders included, so the menu can open them", async () => {
