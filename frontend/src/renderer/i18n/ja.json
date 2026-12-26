@@ -7893,5 +7893,6 @@
 	"settings.slack.linkOtherComputer": "先に {{computer}} の 設定 › {{page}} で「{{setting}}」をオンにしてください。",
 	"settings.slack.unlinkedComputer": "リンクされていないコンピューター",
 	"settings.slack.computerOff": "コンピューターの電源が切れている間のメッセージは、最長 1 日保留されます。",
-	"settings.slack.computerAway": "このコンピューターは現在接続されていません。電源が入っているときにもう一度お試しください。"
+	"settings.slack.computerAway": "このコンピューターは現在接続されていません。電源が入っているときにもう一度お試しください。",
+	"settings.slack.cantAnswer": "コンピューターが再びリンクされるまで返信できません。"
 }

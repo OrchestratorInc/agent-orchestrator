@@ -7893,5 +7893,6 @@
 	"settings.slack.linkOtherComputer": "먼저 {{computer}}의 설정 › {{page}}에서 '{{setting}}'을(를) 켜세요.",
 	"settings.slack.unlinkedComputer": "연결되지 않은 컴퓨터",
 	"settings.slack.computerOff": "컴퓨터가 꺼져 있는 동안 보낸 메시지는 최대 하루 동안 대기합니다.",
-	"settings.slack.computerAway": "이 컴퓨터는 지금 연결되어 있지 않습니다. 컴퓨터가 켜져 있을 때 다시 시도하세요."
+	"settings.slack.computerAway": "이 컴퓨터는 지금 연결되어 있지 않습니다. 컴퓨터가 켜져 있을 때 다시 시도하세요.",
+	"settings.slack.cantAnswer": "컴퓨터가 다시 연결될 때까지 답변할 수 없습니다."
 }

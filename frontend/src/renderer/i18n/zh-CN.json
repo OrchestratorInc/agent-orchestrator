@@ -7875,5 +7875,6 @@
 	"settings.slack.linkOtherComputer": "请先在 {{computer}} 的 设置 › {{page}} 中打开“{{setting}}”。",
 	"settings.slack.unlinkedComputer": "未关联的电脑",
 	"settings.slack.computerOff": "电脑关机期间发送的消息最多等待一天。",
-	"settings.slack.computerAway": "这台电脑目前未连接。请在它开机后重试。"
+	"settings.slack.computerAway": "这台电脑目前未连接。请在它开机后重试。",
+	"settings.slack.cantAnswer": "在重新关联其电脑之前，它无法回复。"
 }

@@ -7873,5 +7873,6 @@
 	"settings.slack.linkOtherComputer": "Önce {{computer}} üzerinde Ayarlar › {{page}} bölümünde \"{{setting}}\" seçeneğini açın.",
 	"settings.slack.unlinkedComputer": "Bağlanmamış bilgisayar",
 	"settings.slack.computerOff": "Bilgisayar kapalıyken gönderilen mesajlar bir güne kadar bekler.",
-	"settings.slack.computerAway": "Bu bilgisayar şu anda bağlı değil. Açık olduğunda tekrar deneyin."
+	"settings.slack.computerAway": "Bu bilgisayar şu anda bağlı değil. Açık olduğunda tekrar deneyin.",
+	"settings.slack.cantAnswer": "Bilgisayarı yeniden bağlanana kadar yanıt veremez."
 }

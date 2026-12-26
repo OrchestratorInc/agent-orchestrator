@@ -161,6 +161,7 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 	const note = (): ReactNode => {
 		if (bot?.state === "creating" || (!bot && add.isPending)) return <span role="status">{t("settings.slack.creating")}</span>;
 		if (bot?.state === "deleting") return <span role="status">{t("settings.slack.deleting")}</span>;
+		if (bot && computer && !computer.linked) return <span className="text-warning">{t("settings.slack.cantAnswer")}</span>;
 		if (bot) return t(rules.channels ? "settings.slack.active" : "settings.slack.activeDirect", { team });
 		if (add.error) return <span className="text-error" role="alert">{errorOf(add.error)}</span>;
 		if (linkFirst) return linkFirst;

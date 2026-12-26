@@ -8173,5 +8173,6 @@
 	"settings.slack.linkOtherComputer": "En {{computer}}, activa primero «{{setting}}» en Configuración › {{page}}.",
 	"settings.slack.unlinkedComputer": "Equipo sin vincular",
 	"settings.slack.computerOff": "Los mensajes enviados con el equipo apagado esperan hasta un día.",
-	"settings.slack.computerAway": "Este equipo no está conectado ahora. Inténtalo de nuevo cuando esté encendido."
+	"settings.slack.computerAway": "Este equipo no está conectado ahora. Inténtalo de nuevo cuando esté encendido.",
+	"settings.slack.cantAnswer": "No podrá responder hasta que se vuelva a vincular su equipo."
 }

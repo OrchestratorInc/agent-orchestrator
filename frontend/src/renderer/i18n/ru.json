@@ -8445,5 +8445,6 @@
 	"settings.slack.linkOtherComputer": "Сначала на {{computer}} включите «{{setting}}» в разделе «Настройки» › «{{page}}».",
 	"settings.slack.unlinkedComputer": "Непривязанный компьютер",
 	"settings.slack.computerOff": "Сообщения, отправленные, пока компьютер выключен, ждут до суток.",
-	"settings.slack.computerAway": "Этот компьютер сейчас не подключён. Повторите попытку, когда он будет включён."
+	"settings.slack.computerAway": "Этот компьютер сейчас не подключён. Повторите попытку, когда он будет включён.",
+	"settings.slack.cantAnswer": "Он не сможет отвечать, пока его компьютер снова не привязан."
 }

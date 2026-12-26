@@ -7893,5 +7893,6 @@
 	"settings.slack.linkOtherComputer": "Aktiviere zuerst auf {{computer}} „{{setting}}“ unter Einstellungen › {{page}}.",
 	"settings.slack.unlinkedComputer": "Nicht verknüpfter Computer",
 	"settings.slack.computerOff": "Nachrichten an einen ausgeschalteten Computer warten bis zu einen Tag.",
-	"settings.slack.computerAway": "Dieser Computer ist gerade nicht verbunden. Versuche es erneut, wenn er eingeschaltet ist."
+	"settings.slack.computerAway": "Dieser Computer ist gerade nicht verbunden. Versuche es erneut, wenn er eingeschaltet ist.",
+	"settings.slack.cantAnswer": "Er kann erst antworten, wenn sein Computer wieder verknüpft ist."
 }

@@ -8173,5 +8173,6 @@
 	"settings.slack.linkOtherComputer": "Sur {{computer}}, activez d'abord « {{setting}} » dans Paramètres › {{page}}.",
 	"settings.slack.unlinkedComputer": "Ordinateur non associé",
 	"settings.slack.computerOff": "Les messages envoyés à un ordinateur éteint attendent jusqu'à un jour.",
-	"settings.slack.computerAway": "Cet ordinateur n'est pas connecté pour le moment. Réessayez quand il sera allumé."
+	"settings.slack.computerAway": "Cet ordinateur n'est pas connecté pour le moment. Réessayez quand il sera allumé.",
+	"settings.slack.cantAnswer": "Il ne peut pas répondre tant que son ordinateur n'est pas de nouveau associé."
 }

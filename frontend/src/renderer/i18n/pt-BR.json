@@ -8173,5 +8173,6 @@
 	"settings.slack.linkOtherComputer": "Em {{computer}}, primeiro ative \"{{setting}}\" em Configurações › {{page}}.",
 	"settings.slack.unlinkedComputer": "Computador não vinculado",
 	"settings.slack.computerOff": "Mensagens enviadas com o computador desligado esperam até um dia.",
-	"settings.slack.computerAway": "Este computador não está conectado agora. Tente novamente quando ele estiver ligado."
+	"settings.slack.computerAway": "Este computador não está conectado agora. Tente novamente quando ele estiver ligado.",
+	"settings.slack.cantAnswer": "Ele só poderá responder quando o computador for vinculado novamente."
 }
