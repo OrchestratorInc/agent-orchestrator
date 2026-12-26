@@ -10988,6 +10988,34 @@ describe("ChatWorkspace elicitation draft lifecycle", () => {
 		});
 	});
 
+	it("clears a draft saved after mount when the pending request resolves elsewhere", async () => {
+		const sessionId = "elicitation-saved-after-mount";
+		const running = structuredClone(chatFixture);
+		running.sessionId = sessionId;
+		running.turns = [{ ...running.turns[0]!, id: "turn-1", state: "running" }];
+		running.items = [...running.items, userInputActivity("pending")];
+
+		const view = render(<ChatWorkspace snapshot={running} settingsReady onResolveInput={vi.fn()} />);
+		expect(readChatElicitationDraft(sessionId, "input-1")).toBeUndefined();
+
+		writeChatElicitationDraft(sessionId, {
+			requestId: "input-1",
+			values: { question_0: "acp" },
+			activeQuestion: 0,
+		});
+		expect(readChatElicitationDraft(sessionId, "input-1")).toBeDefined();
+
+		const resolved = structuredClone(running);
+		resolved.items = resolved.items.map((item) =>
+			item.kind === "activity" && item.requestId === "input-1" ? userInputActivity("resolved") : item,
+		);
+		view.rerender(<ChatWorkspace snapshot={resolved} settingsReady onResolveInput={vi.fn()} />);
+
+		await waitFor(() => {
+			expect(readChatElicitationDraft(sessionId, "input-1")).toBeUndefined();
+		});
+	});
+
 	it("preserves a live elicitation draft while a saved snapshot is shown, then clears once live settled history arrives", async () => {
 		const sessionId = "elicitation-preserve-saved-copy";
 		writeChatElicitationDraft(sessionId, {

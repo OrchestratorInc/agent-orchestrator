@@ -1007,11 +1007,18 @@ describe("ElicitationDock", () => {
 				"Could not save draft locally. Your answers stay here until storage recovers.",
 			);
 			first.unmount();
+			setItemSpy.mockRestore();
 
 			// Returning after switching sessions must restore the newer in-memory step and answer, not the older stored draft.
 			const onResolve = vi.fn().mockResolvedValue(undefined);
 			render(<ElicitationDock activity={req} harness="claude-code" draftScope={scope} onResolve={onResolve} />);
 			expect(screen.getByLabelText("Other language")).toHaveValue("Rust");
+			await waitFor(() => {
+				expect(readChatElicitationDraft(scope, "req-failed-later-save")).toMatchObject({
+					values: { question_0: "Bridge", question_1_custom: "Rust" },
+					activeQuestion: 1,
+				});
+			});
 			await user.click(screen.getByRole("button", { name: "Continue" }));
 			expect(onResolve).toHaveBeenCalledWith("req-failed-later-save", "accept", {
 				question_0: "Bridge",
