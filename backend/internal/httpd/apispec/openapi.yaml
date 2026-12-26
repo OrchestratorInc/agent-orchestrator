@@ -11438,11 +11438,13 @@ paths:
     get:
       operationId: listSessionFolders
       parameters:
-      - description: Project id. Omit for the folders of every project.
+      - description: Project id, or __standalone__ for standalone sessions. Omit for
+          the folders of every project and of standalone sessions.
         in: query
         name: project
         schema:
-          description: Project id. Omit for the folders of every project.
+          description: Project id, or __standalone__ for standalone sessions. Omit
+            for the folders of every project and of standalone sessions.
           type: string
       responses:
         "200":
@@ -38632,6 +38634,7 @@ components:
         name:
           type: string
         projectId:
+          description: Project id, or __standalone__ for a folder of standalone sessions.
           type: string
         sessionIds:
           description: Sessions in the folder, archived ones included.

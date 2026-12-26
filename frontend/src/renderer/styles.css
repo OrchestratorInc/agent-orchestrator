@@ -2839,7 +2839,7 @@ textarea,
 }
 
 /* The last row's spine piece stops where its elbow starts. */
-.sidebar-tree[data-tree-folders][data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::before {
+.sidebar-tree[data-tree-folders]:is([data-orchestrator-workers], [data-standalone-folders]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::before {
 	display: block;
 	top: calc(-1 * var(--tree-gap));
 	left: calc(var(--tree-x) - var(--tree-stroke) / 2);
@@ -2848,11 +2848,11 @@ textarea,
 	background: var(--tree-line);
 }
 
-.sidebar-tree[data-tree-folders][data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::after {
+.sidebar-tree[data-tree-folders]:is([data-orchestrator-workers], [data-standalone-folders]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::after {
 	top: calc(var(--tree-arm-y) - var(--tree-elbow));
 }
 
-.sidebar-tree[data-tree-folders][data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item[data-sidebar-folder]:last-child::after {
+.sidebar-tree[data-tree-folders]:is([data-orchestrator-workers], [data-standalone-folders]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item[data-sidebar-folder]:last-child::after {
 	--tree-arm-y: calc(var(--spacing) * 4);
 }
 
@@ -3856,12 +3856,12 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	}
 
 	/* Compact workers sit 2px apart, matching the flat list's 1px reach. */
-	[data-slot="sidebar"] .sidebar-tree[data-orchestrator-workers] .sidebar-tree-item {
+	[data-slot="sidebar"] .sidebar-tree:is([data-orchestrator-workers], [data-standalone-folders]) .sidebar-tree-item {
 		--nav-row-reach: 1px;
 	}
 
-	[data-slot="sidebar"] .sidebar-tree[data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:is(:first-child, :last-child) [data-session-row]::before,
-	[data-slot="sidebar"] .sidebar-tree[data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:is(:first-child, :last-child) [data-session-open]::after {
+	[data-slot="sidebar"] .sidebar-tree:is([data-orchestrator-workers], [data-standalone-folders]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:is(:first-child, :last-child) [data-session-row]::before,
+	[data-slot="sidebar"] .sidebar-tree:is([data-orchestrator-workers], [data-standalone-folders]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:is(:first-child, :last-child) [data-session-open]::after {
 		top: calc(-1 * var(--nav-row-reach));
 		bottom: calc(-1 * var(--nav-row-reach));
 	}

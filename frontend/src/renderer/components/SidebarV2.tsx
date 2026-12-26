@@ -879,8 +879,11 @@ export const SidebarV2 = memo(function SidebarV2({
 	const setSessionsOpen = useSidebarViewStore((state) => state.setSessionsOpen);
 	const toggleWorkers = useLatestCallback((key: string) => setWorkersExpanded(key, !expandedBots.get(key)));
 	const projectFolders = useListedFolders(listedBots);
-	const openFolderOf = useLatestCallback((owner: string, key: string) => {
-		const folder = projectFolders[owner]?.find((candidate) => candidate.sessionKeys.includes(key));
+	const standaloneFolders = useProjectFolders(STANDALONE_FOLDER_SCOPE);
+	const [standaloneRootOver, setStandaloneRootOver] = useState(false);
+	const openFolderOf = useLatestCallback((owner: string | null, key: string) => {
+		const folders = owner === null ? standaloneFolders : projectFolders[owner];
+		const folder = folders?.find((candidate) => candidate.sessionKeys.includes(key));
 		if (folder?.collapsed) useSidebarViewStore.getState().setFolderCollapsed(folder.id, false);
 	});
 	const lastSelection = useRef(activeListKey);
@@ -897,6 +900,7 @@ export const SidebarV2 = memo(function SidebarV2({
 					return;
 				}
 				setSessionsOpen(true);
+				openFolderOf(null, activeListKey);
 			}
 		}
 		lastSelection.current = activeListKey;
@@ -917,15 +921,18 @@ export const SidebarV2 = memo(function SidebarV2({
 			for (const { folder, entries } of folders) add(entries, !folder.collapsed);
 			add(rest);
 		}
-		const sessions = listEntries.map((entry) => entry.key);
+		const standalone = arrangeProjectSessions(listEntries, standaloneFolders ?? []);
+		const keys = (entries: readonly SidebarListEntry[]) => entries.map((entry) => entry.key);
+		const shownSessions = [...keys(standalone.pinned), ...standalone.folders.flatMap(({ folder, entries }) => (folder.collapsed ? [] : keys(entries))), ...keys(standalone.rest)];
+		const sessions = [...keys(standalone.pinned), ...standalone.folders.flatMap(({ entries }) => keys(entries)), ...keys(standalone.rest)];
 		const { setSessionOrder, clearSessionOrder } = useSidebarOrderStore.getState();
-		setSessionOrder(FLAT_SESSION_ORDER_KEY, sessionsOpen ? visible.concat(sessions) : visible);
+		setSessionOrder(FLAT_SESSION_ORDER_KEY, sessionsOpen ? visible.concat(shownSessions) : visible);
 		setSessionOrder(FLAT_ATTENTION_ORDER_KEY, all.concat(sessions));
 		return () => {
 			clearSessionOrder(FLAT_SESSION_ORDER_KEY);
 			clearSessionOrder(FLAT_ATTENTION_ORDER_KEY);
 		};
-	}, [expandedBots, listedBots, listEntries, projectFolders, sessionsOpen, workersByProject]);
+	}, [expandedBots, listedBots, listEntries, projectFolders, sessionsOpen, standaloneFolders, workersByProject]);
 	const openListEntry = useLatestCallback((entry: SidebarListEntry) => {
 		recordManualWorkerOpen(entry.key);
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
@@ -1226,7 +1233,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 							) : null}
 						>
-							{!isIconRail ? <SessionsSectionHeader onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
+							{!isIconRail ? <SessionsSectionHeader dropOver={standaloneRootOver} onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
 							{workspaceError ? (
 								<div className="sidebar-expanded-chrome px-2.5 py-3 group-data-[collapsible=icon]:hidden">
 									<p className="text-sm text-foreground">{t("shell.couldNotLoadOrchestrators")}</p>
@@ -1244,6 +1251,7 @@ export const SidebarV2 = memo(function SidebarV2({
 											activeKey={activeListKey}
 											onKilled={handleListEntryKilled}
 											onOpenEntry={openListEntry}
+											onRootOver={setStandaloneRootOver}
 											entries={listEntries}
 										/>
 									</SidebarSectionScroller>
@@ -1944,10 +1952,11 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 /** A section's header: its name at the rows' text inset, with its buttons at the row's right end. */
 const SECTION_HEADER_BUTTON_CLASS = `size-6! text-muted-foreground hover:text-foreground ${ROW_ACTION_BUTTON_CLASS}`;
 
-function SidebarSectionHeader({ label, disclosure, children, ...props }: { label: string; disclosure?: { open: boolean; toggle: () => void }; children?: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
+function SidebarSectionHeader({ label, disclosure, dropOver = false, children, ...props }: { label: string; disclosure?: { open: boolean; toggle: () => void }; dropOver?: boolean; children?: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
 	return (
 		<div className={cn("flex h-9 shrink-0 items-center gap-0.5 pr-1 text-sm font-medium text-foreground", disclosure ? cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "isolate") : "pl-1.5")} {...props}>
-			{disclosure ? <NavRowHighlight /> : null}
+			{disclosure ? <NavRowHighlight active={dropOver} /> : null}
+			{dropOver ? <DropOutline /> : null}
 			{disclosure ? (
 				<Pressable
 					aria-expanded={disclosure.open}
@@ -1968,10 +1977,12 @@ function SidebarSectionHeader({ label, disclosure, children, ...props }: { label
 function SessionsSectionHeader({
 	projects,
 	remoteProjects,
+	dropOver,
 	onMarkAllRead,
 }: {
 	projects: readonly WorkspaceSummary[];
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
+	dropOver: boolean;
 	onMarkAllRead: () => void;
 }) {
 	const { t } = useTranslation();
@@ -1997,6 +2008,7 @@ function SessionsSectionHeader({
 			data-sessions-header=""
 			label={t("shell.standaloneSessions")}
 			disclosure={{ open: sessionsOpen, toggle: () => setSessionsOpen(!sessionsOpen) }}
+			dropOver={dropOver}
 		>
 			{/* A new chat in the project last worked in (Projectless when there is
 			    none); the chat page's picker changes it before the first message. */}
@@ -2702,6 +2714,12 @@ function SessionsViewMenu({
 	const { t } = useTranslation();
 	const density = useSidebarViewStore((state) => state.density);
 	const setDensity = useSidebarViewStore((state) => state.setDensity);
+	const takesFolders = useProjectFolders(STANDALONE_FOLDER_SCOPE) !== undefined;
+	const newFolder = () => {
+		const { setSessionsOpen, setFolderDraft } = useSidebarViewStore.getState();
+		setSessionsOpen(true);
+		setFolderDraft({ scopeKey: STANDALONE_FOLDER_SCOPE.key, sessionKeys: [] });
+	};
 	return (
 		<DropdownMenu>
 			<Tooltip>
@@ -2721,11 +2739,12 @@ function SessionsViewMenu({
 				</TooltipTrigger>
 				<TooltipContent>{t("shell.sessionsOptions")}</TooltipContent>
 			</Tooltip>
-			<DropdownMenuContent align="start" side="right" className="min-w-56" data-sessions-view-menu="">
+			<DropdownMenuContent align="start" side="right" className="min-w-56" data-sessions-view-menu="" onCloseAutoFocus={keepFocusWhileNamingFolder}>
 				{/* Each view choice is a label over a segmented track, and choosing keeps
 				    the menu open, so the list can be tried both ways without reopening it. */}
 				<SidebarDensityRow density={density} setDensity={setDensity} />
 				<DropdownMenuSeparator />
+				{takesFolders ? <DropdownMenuItem onSelect={newFolder}>{t("shell.newFolder")}</DropdownMenuItem> : null}
 				<DropdownMenuItem onSelect={onMarkAllRead}>{t("shell.markAllRead")}</DropdownMenuItem>
 				{archiveHosts.length > 0 ? (
 					<DropdownMenuSub>
@@ -2876,19 +2895,73 @@ function ProjectOrchestratorOpener({ workspace }: { workspace: WorkspaceSummary 
 
 const FLAT_LIST_CLASS = "mx-0 ml-0 translate-x-0 gap-0.5 border-l-0 px-0 py-0.5";
 
+const STANDALONE_FOLDER_SCOPE: FolderScope = { key: sessionUiKey(STANDALONE_WORKSPACE_ID), projectId: STANDALONE_WORKSPACE_ID };
+
+/** Only this computer's own standalone sessions go in its folders: not another computer's, a Cloud agent or a project's worker. */
+function isStandaloneFolderEntry(entry: SidebarListEntry) {
+	return !entry.hostId && !entry.cloud && entry.routeProjectId === STANDALONE_WORKSPACE_ID;
+}
+
 function SessionListView({
 	entries,
 	activeKey,
 	onOpenEntry,
 	onKilled,
+	onRootOver,
 }: {
 	entries: readonly SidebarListEntry[];
 	activeKey?: string;
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onKilled: (session: WorkspaceSession) => void;
+	onRootOver: (over: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const startingTitle = useUiStore((state) => state.startingStandaloneTitle);
+	const { detailed } = useContext(SessionRowDisplayContext);
+	const listRef = useRef<HTMLDivElement>(null);
+	const folders = useProjectFolders(STANDALONE_FOLDER_SCOPE) ?? NO_FOLDERS;
+	const namingFolder = useSidebarViewStore((state) => state.folderDraft?.scopeKey === STANDALONE_FOLDER_SCOPE.key);
+	const hasFolderRows = folders.length > 0 || namingFolder;
+	const arranged = useMemo(() => arrangeProjectSessions(entries, folders), [entries, folders]);
+	const renderRow = (entry: SidebarListEntry, tree = false) => {
+		if (!isStandaloneFolderEntry(entry)) {
+			return <ListSessionRow active={entry.key === activeKey} entry={entry} key={entry.key} onKilled={onKilled} onOpenEntry={onOpenEntry} />;
+		}
+		const Row = folders.length > 0 ? DraggableSessionRow : ListSessionRow;
+		return (
+			<FolderScopeContext.Provider key={entry.key} value={STANDALONE_FOLDER_SCOPE}>
+				<Row active={entry.key === activeKey} entry={entry} onKilled={onKilled} onOpenEntry={onOpenEntry} tree={tree} />
+			</FolderScopeContext.Provider>
+		);
+	};
+	const list = (dragging: boolean, dropId: string | null) => (
+		<div
+			className={cn(hasFolderRows && "sidebar-tree")}
+			data-standalone-folders={hasFolderRows ? "" : undefined}
+			data-tree-folders={hasFolderRows ? (detailed ? "detailed" : "compact") : undefined}
+			ref={listRef}
+		>
+			<SidebarMenuSub className={cn(FLAT_LIST_CLASS, dragging && "pointer-events-none")} data-testid="session-list-flat">
+				{arranged.pinned.map((entry) => renderRow(entry))}
+				{arranged.folders.map(({ folder, entries: filed }) => (
+					<ProjectFolder
+						activeKey={activeKey}
+						detailed={detailed}
+						dropOver={dropId === folder.id}
+						entries={filed}
+						flat
+						folder={folder}
+						key={folder.id}
+						scope={STANDALONE_FOLDER_SCOPE}
+					>
+						{folder.collapsed ? null : filed.map((entry) => renderRow(entry, true))}
+					</ProjectFolder>
+				))}
+				<FolderDraftRow flat folders={folders} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE} />
+				{arranged.rest.map((entry) => renderRow(entry))}
+			</SidebarMenuSub>
+		</div>
+	);
 	return (
 		<div className="flex flex-col pb-1" data-sidebar-session-list="">
 			{startingTitle ? (
@@ -2897,15 +2970,11 @@ function SessionListView({
 					<span className="truncate">{startingTitle}</span>
 				</div>
 			) : null}
-			{entries.length === 0 && !startingTitle ? (
+			{entries.length === 0 && !startingTitle && !hasFolderRows ? (
 				<p className="px-2.5 py-1.5 text-sm text-passive" data-sidebar-sessions-empty="">{t("shell.noSessions")}</p>
-			) : (
-				<SidebarMenuSub className={FLAT_LIST_CLASS} data-testid="session-list-flat">
-					{entries.map((entry) => (
-						<ListSessionRow active={entry.key === activeKey} entry={entry} key={entry.key} onKilled={onKilled} onOpenEntry={onOpenEntry} />
-					))}
-				</SidebarMenuSub>
-			)}
+			) : folders.length > 0 ? (
+				<ProjectFolderDrag folders={folders} onRootOver={onRootOver} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE}>{list}</ProjectFolderDrag>
+			) : list(false, null)}
 		</div>
 	);
 }

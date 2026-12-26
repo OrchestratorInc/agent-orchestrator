@@ -28,6 +28,9 @@ ao folder delete <folder>
 - `list` shows who made each folder: `user`, or the session that did.
 - The sidebar shows folders under a project's orchestrator. Without one they
   are kept, but not shown.
+- Standalone sessions have folders of their own, shown in the sidebar's
+  Standalone sessions list: `--project __standalone__`, the default in a
+  standalone session. Only standalone sessions go in them.
 - Folders are not available for Orchestrator Cloud projects.
 
 ## When to use it

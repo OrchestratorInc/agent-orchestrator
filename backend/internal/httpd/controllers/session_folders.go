@@ -43,13 +43,13 @@ type SessionFolderIDParam struct {
 
 // ListSessionFoldersQuery filters the folder list.
 type ListSessionFoldersQuery struct {
-	Project string `query:"project,omitempty" description:"Project id. Omit for the folders of every project."`
+	Project string `query:"project,omitempty" description:"Project id, or __standalone__ for standalone sessions. Omit for the folders of every project and of standalone sessions."`
 }
 
 // SessionFolderResponse is a folder of a project's sessions.
 type SessionFolderResponse struct {
 	ID        string `json:"id"`
-	ProjectID string `json:"projectId"`
+	ProjectID string `json:"projectId" description:"Project id, or __standalone__ for a folder of standalone sessions."`
 	Name      string `json:"name"`
 	// SessionIDs also holds archived sessions, so a restored one is back in its folder.
 	SessionIDs []string `json:"sessionIds" description:"Sessions in the folder, archived ones included."`

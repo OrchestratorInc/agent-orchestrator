@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 
@@ -9,13 +10,18 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
-// ListSessionFolders returns a project's folders, oldest first, or every active project's when projectID is empty.
+// ListSessionFolders returns a project's folders, oldest first, or every active project's and the standalone
+// sessions' when projectID is empty.
 func (s *Store) ListSessionFolders(ctx context.Context, projectID domain.ProjectID) ([]domain.SessionFolder, error) {
-	folders, err := s.qr.ListSessionFolders(ctx, string(projectID))
+	var every int64
+	if projectID == "" {
+		every = 1
+	}
+	folders, err := s.qr.ListSessionFolders(ctx, gen.ListSessionFoldersParams{EveryProject: every, ProjectID: folderProject(projectID)})
 	if err != nil {
 		return nil, errors.Errorf("list session folders: %w", err)
 	}
-	members, err := s.qr.ListSessionFolderMembers(ctx, string(projectID))
+	members, err := s.qr.ListSessionFolderMembers(ctx, gen.ListSessionFolderMembersParams{EveryProject: every, ProjectID: folderProject(projectID)})
 	if err != nil {
 		return nil, errors.Errorf("list session folder members: %w", err)
 	}
@@ -26,7 +32,7 @@ func (s *Store) ListSessionFolders(ctx context.Context, projectID domain.Project
 	out := make([]domain.SessionFolder, 0, len(folders))
 	for _, f := range folders {
 		out = append(out, domain.SessionFolder{
-			ID: f.ID, ProjectID: domain.ProjectID(f.ProjectID), Name: f.Name,
+			ID: f.ID, ProjectID: cmp.Or(domain.ProjectID(f.ProjectID), domain.StandaloneLinkProject), Name: f.Name,
 			CreatedBy: domain.SessionID(f.CreatedBy), CreatedAt: f.CreatedAt, SessionIDs: sessions[f.ID],
 		})
 	}
@@ -41,7 +47,7 @@ func (s *Store) CreateSessionFolder(ctx context.Context, folder domain.SessionFo
 	defer s.writeMu.Unlock()
 	err = s.inTx(ctx, "create session folder", func(q *gen.Queries) error {
 		n, err := q.InsertSessionFolder(ctx, gen.InsertSessionFolderParams{
-			ID: folder.ID, ProjectID: string(folder.ProjectID), Name: folder.Name,
+			ID: folder.ID, ProjectID: folderProject(folder.ProjectID), Name: folder.Name,
 			CreatedBy: string(folder.CreatedBy), CreatedAt: folder.CreatedAt,
 		})
 		if err != nil {
@@ -49,7 +55,7 @@ func (s *Store) CreateSessionFolder(ctx context.Context, folder domain.SessionFo
 		}
 		created, id = n > 0, folder.ID
 		if !created {
-			if id, err = q.GetSessionFolderIDByName(ctx, gen.GetSessionFolderIDByNameParams{ProjectID: string(folder.ProjectID), Name: folder.Name}); err != nil {
+			if id, err = q.GetSessionFolderIDByName(ctx, gen.GetSessionFolderIDByNameParams{ProjectID: folderProject(folder.ProjectID), Name: folder.Name}); err != nil {
 				return err
 			}
 		}
@@ -67,16 +73,16 @@ func (s *Store) RenameSessionFolder(ctx context.Context, projectID domain.Projec
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	err = s.inTx(ctx, "rename session folder", func(q *gen.Queries) error {
-		other, err := q.GetSessionFolderIDByName(ctx, gen.GetSessionFolderIDByNameParams{ProjectID: string(projectID), Name: name})
+		other, err := q.GetSessionFolderIDByName(ctx, gen.GetSessionFolderIDByNameParams{ProjectID: folderProject(projectID), Name: name})
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		if err == nil && other != id {
 			taken = true
-			found, err = q.IsSessionFolderInProject(ctx, gen.IsSessionFolderInProjectParams{ID: id, ProjectID: string(projectID)})
+			found, err = q.IsSessionFolderInProject(ctx, gen.IsSessionFolderInProjectParams{ID: id, ProjectID: folderProject(projectID)})
 			return err
 		}
-		n, err := q.RenameSessionFolder(ctx, gen.RenameSessionFolderParams{ID: id, ProjectID: string(projectID), Name: name})
+		n, err := q.RenameSessionFolder(ctx, gen.RenameSessionFolderParams{ID: id, ProjectID: folderProject(projectID), Name: name})
 		found = n > 0
 		return err
 	})
@@ -87,7 +93,7 @@ func (s *Store) RenameSessionFolder(ctx context.Context, projectID domain.Projec
 func (s *Store) DeleteSessionFolder(ctx context.Context, projectID domain.ProjectID, id string) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.DeleteSessionFolder(ctx, gen.DeleteSessionFolderParams{ID: id, ProjectID: string(projectID)})
+	n, err := s.qw.DeleteSessionFolder(ctx, gen.DeleteSessionFolderParams{ID: id, ProjectID: folderProject(projectID)})
 	if err != nil {
 		return false, errors.Errorf("delete session folder %s: %w", id, err)
 	}
@@ -103,7 +109,7 @@ func (s *Store) FileSessions(ctx context.Context, projectID domain.ProjectID, fo
 		found = true
 		if folderID != "" {
 			var err error
-			if found, err = q.IsSessionFolderInProject(ctx, gen.IsSessionFolderInProjectParams{ID: folderID, ProjectID: string(projectID)}); err != nil || !found {
+			if found, err = q.IsSessionFolderInProject(ctx, gen.IsSessionFolderInProjectParams{ID: folderID, ProjectID: folderProject(projectID)}); err != nil || !found {
 				return err
 			}
 		}
@@ -123,7 +129,7 @@ var errSessionNotFiled = errors.New("session cannot be filed")
 // transaction rolls back.
 func fileSessions(ctx context.Context, q *gen.Queries, projectID domain.ProjectID, folderID string, sessions []domain.SessionID) (domain.SessionID, error) {
 	for _, id := range sessions {
-		ok, err := q.IsListedInProject(ctx, gen.IsListedInProjectParams{SessionID: id, ProjectID: string(projectID)})
+		ok, err := q.IsListedInProject(ctx, gen.IsListedInProjectParams{SessionID: id, ProjectID: folderProject(projectID)})
 		if err != nil {
 			return "", err
 		}
@@ -140,4 +146,12 @@ func fileSessions(ctx context.Context, q *gen.Queries, projectID domain.ProjectI
 		}
 	}
 	return "", nil
+}
+
+// folderProject is the project_id the folder queries take: empty for standalone sessions.
+func folderProject(projectID domain.ProjectID) string {
+	if projectID == domain.StandaloneLinkProject {
+		return ""
+	}
+	return string(projectID)
 }

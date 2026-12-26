@@ -1035,7 +1035,7 @@ type SessionCommitAttribution struct {
 
 type SessionFolder struct {
 	ID        string
-	ProjectID string
+	ProjectID sql.NullString
 	Name      string
 	CreatedBy string
 	CreatedAt time.Time

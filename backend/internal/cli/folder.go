@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"strings"
 	"text/tabwriter"
 
@@ -47,6 +48,7 @@ func newFolderCommand(ctx *commandContext) *cobra.Command {
 		Short: "Group a project's sessions into folders in the sidebar",
 		Long: "A folder groups worker sessions in their project's list. It changes only the list: branches, worktrees and the\n" +
 			"sessions stay as they are. A session is in at most one folder, and folders do not nest.\n\n" +
+			"Standalone sessions have their own folders: pass --project __standalone__, the default in a standalone session.\n" +
 			"Name a folder by its name or id. An agent can change only the folders of its own project.",
 	}
 	cmd.AddCommand(newFolderListCommand(ctx), newFolderCreateCommand(ctx), newFolderRenameCommand(ctx),
@@ -55,7 +57,7 @@ func newFolderCommand(ctx *commandContext) *cobra.Command {
 }
 
 func addFolderFlags(ctx *commandContext, cmd *cobra.Command, project *string, asJSON *bool) {
-	addSessionProjectFlag(cmd.Flags(), project, "Project of the folder (default: this session's, or the one in the current directory)")
+	addSessionProjectFlag(cmd.Flags(), project, "Project of the folder, or __standalone__ for standalone sessions (default: this session's, or the one in the current directory)")
 	ctx.bindJSON(cmd, asJSON)
 }
 
@@ -222,10 +224,16 @@ func newFolderRemoveCommand(ctx *commandContext) *cobra.Command {
 	return cmd
 }
 
-// folderProject returns the project's folder route and id.
+const standaloneFolders = "__standalone__"
+
+// folderProject returns the project's folder route and id. A standalone session's default is the standalone list.
 func (c *commandContext) folderProject(ctx context.Context, explicit string) (base, id string, err error) {
 	if c.onCloud() {
 		return "", "", usageError{errors.New("folders are not available for Orchestrator Cloud projects")}
+	}
+	explicit = strings.TrimSpace(explicit)
+	if explicit == standaloneFolders || explicit == "" && callerSession() != "" && strings.TrimSpace(os.Getenv("AO_PROJECT_ID")) == "" {
+		return "projects/" + standaloneFolders + "/session-folders", standaloneFolders, nil
 	}
 	project, err := c.resolveTaskProject(ctx, explicit)
 	if err != nil {

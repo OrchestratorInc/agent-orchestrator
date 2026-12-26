@@ -730,7 +730,7 @@ the report. Re-running skips rows that already exist.
 | `ao subagent start "<brief>"`       | `POST /api/v1/sessions` with `kind: subagent` and the calling session, or `--session`, as parent; `--wait` then polls `GET /api/v1/sessions/{id}/subagent-result` |
 | `ao subagent ls [<session-id>]`     | `GET /api/v1/sessions?kind=subagent` |
 | `ao subagent wait [<id>...]`        | `GET /api/v1/sessions/{id}/subagent-result` until each has finished. Read by the session that started it, a result is not delivered to that session again. |
-| `ao folder list` | `GET /api/v1/session-folders?project=<id>` |
+| `ao folder list` | `GET /api/v1/session-folders?project=<id>`; `__standalone__` is the standalone sessions' folders, and the default in a standalone session |
 | `ao folder create <name> [session...]` | `POST /api/v1/projects/{id}/session-folders`; a folder that already has the name is used |
 | `ao folder add <folder> <session...>`, `ao folder remove <session...>` | `POST /api/v1/projects/{id}/session-folders/assign`; all the sessions move, or none |
 | `ao folder rename/delete <folder>` | `PATCH`/`DELETE /api/v1/projects/{id}/session-folders/{folderId}`; deleting keeps the sessions. An agent changes only its own project's folders (403, exit 1) |

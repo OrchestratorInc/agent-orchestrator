@@ -14,7 +14,7 @@ import (
 
 const deleteSessionFolder = `-- name: DeleteSessionFolder :execrows
 DELETE FROM session_folders
-WHERE id = ?1 AND project_id = ?2
+WHERE id = ?1 AND COALESCE(project_id, '') = CAST(?2 AS TEXT)
 `
 
 type DeleteSessionFolderParams struct {
@@ -32,7 +32,7 @@ func (q *Queries) DeleteSessionFolder(ctx context.Context, arg DeleteSessionFold
 
 const getSessionFolderIDByName = `-- name: GetSessionFolderIDByName :one
 SELECT id FROM session_folders
-WHERE project_id = ?1 AND name = ?2
+WHERE COALESCE(project_id, '') = CAST(?1 AS TEXT) AND name = ?2
 `
 
 type GetSessionFolderIDByNameParams struct {
@@ -49,8 +49,8 @@ func (q *Queries) GetSessionFolderIDByName(ctx context.Context, arg GetSessionFo
 
 const insertSessionFolder = `-- name: InsertSessionFolder :execrows
 INSERT INTO session_folders (id, project_id, name, created_by, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5)
-ON CONFLICT (project_id, name) DO NOTHING
+VALUES (?1, NULLIF(CAST(?2 AS TEXT), ''), ?3, ?4, ?5)
+ON CONFLICT DO NOTHING
 `
 
 type InsertSessionFolderParams struct {
@@ -80,7 +80,7 @@ SELECT EXISTS (
     SELECT 1 FROM sessions AS s
     LEFT JOIN sessions AS o ON o.id = s.parent_session_id AND o.kind = 'orchestrator'
     WHERE s.id = ?1 AND s.kind = 'worker'
-      AND COALESCE(o.project_id, s.project_id) = CAST(?2 AS TEXT)
+      AND COALESCE(o.project_id, s.project_id, '') = CAST(?2 AS TEXT)
 )
 `
 
@@ -90,7 +90,8 @@ type IsListedInProjectParams struct {
 }
 
 // A project lists its own workers, except those another project's orchestrator
-// started: that orchestrator's project lists them.
+// started: that orchestrator's project lists them. Standalone workers no
+// orchestrator started are listed under the empty project_id.
 func (q *Queries) IsListedInProject(ctx context.Context, arg IsListedInProjectParams) (bool, error) {
 	row := q.db.QueryRowContext(ctx, isListedInProject, arg.SessionID, arg.ProjectID)
 	var exists bool
@@ -100,7 +101,7 @@ func (q *Queries) IsListedInProject(ctx context.Context, arg IsListedInProjectPa
 
 const isSessionFolderInProject = `-- name: IsSessionFolderInProject :one
 SELECT EXISTS (
-    SELECT 1 FROM session_folders WHERE id = ?1 AND project_id = ?2
+    SELECT 1 FROM session_folders WHERE id = ?1 AND COALESCE(project_id, '') = CAST(?2 AS TEXT)
 )
 `
 
@@ -120,17 +121,22 @@ const listSessionFolderMembers = `-- name: ListSessionFolderMembers :many
 SELECT m.folder_id, m.session_id
 FROM session_folder_members AS m
 JOIN session_folders AS f ON f.id = m.folder_id
-WHERE CAST(?1 AS TEXT) = '' OR f.project_id = CAST(?1 AS TEXT)
+WHERE CAST(?1 AS INTEGER) = 1 OR COALESCE(f.project_id, '') = CAST(?2 AS TEXT)
 ORDER BY m.session_id
 `
+
+type ListSessionFolderMembersParams struct {
+	EveryProject int64
+	ProjectID    string
+}
 
 type ListSessionFolderMembersRow struct {
 	FolderID  string
 	SessionID string
 }
 
-func (q *Queries) ListSessionFolderMembers(ctx context.Context, projectID string) ([]ListSessionFolderMembersRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSessionFolderMembers, projectID)
+func (q *Queries) ListSessionFolderMembers(ctx context.Context, arg ListSessionFolderMembersParams) ([]ListSessionFolderMembersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionFolderMembers, arg.EveryProject, arg.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -153,22 +159,37 @@ func (q *Queries) ListSessionFolderMembers(ctx context.Context, projectID string
 }
 
 const listSessionFolders = `-- name: ListSessionFolders :many
-SELECT f.id, f.project_id, f.name, f.created_by, f.created_at
+SELECT f.id, CAST(COALESCE(f.project_id, '') AS TEXT) AS project_id, f.name, f.created_by, f.created_at
 FROM session_folders AS f
-JOIN projects AS p ON p.id = f.project_id AND p.archived_at IS NULL
-WHERE CAST(?1 AS TEXT) = '' OR f.project_id = CAST(?1 AS TEXT)
+LEFT JOIN projects AS p ON p.id = f.project_id
+WHERE (f.project_id IS NULL OR p.archived_at IS NULL)
+  AND (CAST(?1 AS INTEGER) = 1 OR COALESCE(f.project_id, '') = CAST(?2 AS TEXT))
 ORDER BY f.project_id, f.created_at, f.id
 `
 
-func (q *Queries) ListSessionFolders(ctx context.Context, projectID string) ([]SessionFolder, error) {
-	rows, err := q.db.QueryContext(ctx, listSessionFolders, projectID)
+type ListSessionFoldersParams struct {
+	EveryProject int64
+	ProjectID    string
+}
+
+type ListSessionFoldersRow struct {
+	ID        string
+	ProjectID string
+	Name      string
+	CreatedBy string
+	CreatedAt time.Time
+}
+
+// An empty project_id stands for standalone sessions in every query here.
+func (q *Queries) ListSessionFolders(ctx context.Context, arg ListSessionFoldersParams) ([]ListSessionFoldersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionFolders, arg.EveryProject, arg.ProjectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []SessionFolder{}
+	items := []ListSessionFoldersRow{}
 	for rows.Next() {
-		var i SessionFolder
+		var i ListSessionFoldersRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ProjectID,
@@ -207,7 +228,7 @@ func (q *Queries) PutSessionInFolder(ctx context.Context, arg PutSessionInFolder
 
 const renameSessionFolder = `-- name: RenameSessionFolder :execrows
 UPDATE session_folders SET name = ?1
-WHERE id = ?2 AND project_id = ?3
+WHERE id = ?2 AND COALESCE(project_id, '') = CAST(?3 AS TEXT)
 `
 
 type RenameSessionFolderParams struct {

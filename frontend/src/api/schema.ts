@@ -13471,6 +13471,7 @@ export interface components {
             createdBySessionId?: string;
             id: string;
             name: string;
+            /** @description Project id, or __standalone__ for a folder of standalone sessions. */
             projectId: string;
             /** @description Sessions in the folder, archived ones included. */
             sessionIds: string[];
@@ -30227,7 +30228,7 @@ export interface operations {
     listSessionFolders: {
         parameters: {
             query?: {
-                /** @description Project id. Omit for the folders of every project. */
+                /** @description Project id, or __standalone__ for standalone sessions. Omit for the folders of every project and of standalone sessions. */
                 project?: string;
             };
             header?: never;

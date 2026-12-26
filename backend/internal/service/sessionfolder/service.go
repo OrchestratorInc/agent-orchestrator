@@ -1,7 +1,9 @@
-// Package sessionfolder groups a project's sessions into folders for its list.
+// Package sessionfolder groups a project's sessions into folders for its list. Standalone sessions take the
+// project id domain.StandaloneLinkProject.
 package sessionfolder
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -143,13 +145,16 @@ func (s *Service) authorize(ctx context.Context, projectID domain.ProjectID) (do
 	if err != nil {
 		return "", err
 	}
-	if !ok || session.ProjectID != projectID {
+	if !ok || cmp.Or(session.ProjectID, domain.StandaloneLinkProject) != projectID {
 		return "", apierr.Forbidden("SESSION_FOLDER_OTHER_PROJECT", "An agent can change only the folders of its own project.")
 	}
 	return id, nil
 }
 
 func (s *Service) requireProject(ctx context.Context, id domain.ProjectID) error {
+	if id == domain.StandaloneLinkProject {
+		return nil
+	}
 	project, ok, err := s.store.GetProject(ctx, string(id))
 	if err != nil {
 		return err

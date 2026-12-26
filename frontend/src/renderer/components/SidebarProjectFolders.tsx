@@ -83,7 +83,7 @@ export function SessionRowMenuItems({ session, ...options }: { session: Workspac
 /** What a collapsed folder's row says about the sessions it hides. */
 export type FolderSignal = { indicator: SessionRowIndicator | null; label: string; urgent: boolean; session: WorkspaceSession };
 
-export function SidebarFolderRow({ scope, folder, count, containsActive, dropOver, detailed, signal, children }: {
+export function SidebarFolderRow({ scope, folder, count, containsActive, dropOver, detailed, signal, flat = false, children }: {
 	scope: FolderScope;
 	folder: ListedFolder;
 	count: number;
@@ -91,13 +91,14 @@ export function SidebarFolderRow({ scope, folder, count, containsActive, dropOve
 	dropOver: boolean;
 	detailed: boolean;
 	signal: FolderSignal | null;
+	flat?: boolean;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const { setNodeRef } = useDroppable({ id: folder.id });
 	return (
 		<li
-			className={cn("sidebar-tree-item", detailed && "my-0.5")}
+			className={cn(!flat && "sidebar-tree-item", detailed && "my-0.5")}
 			data-drop-over={dropOver ? "" : undefined}
 			data-sidebar-folder={folder.id}
 			data-slot="sidebar-menu-sub-item"
@@ -152,7 +153,7 @@ function FolderNameField({ initialName, onCancel, onSave }: {
 }
 
 /** The row that names a new folder, which is made once it has a name. */
-export function FolderDraftRow({ scope, folders, projectRef }: { scope: FolderScope; folders: readonly ListedFolder[]; projectRef: RefObject<HTMLElement | null> }) {
+export function FolderDraftRow({ scope, folders, projectRef, flat = false }: { scope: FolderScope; folders: readonly ListedFolder[]; projectRef: RefObject<HTMLElement | null>; flat?: boolean }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const draft = useSidebarViewStore((state) => (state.folderDraft?.scopeKey === scope.key ? state.folderDraft : null));
@@ -165,7 +166,7 @@ export function FolderDraftRow({ scope, folders, projectRef }: { scope: FolderSc
 		if (useSidebarViewStore.getState().folderDraft === draft) setFolderDraft(null);
 	};
 	return (
-		<li className="sidebar-tree-item" data-sidebar-folder="draft" data-slot="sidebar-menu-sub-item">
+		<li className={cn(!flat && "sidebar-tree-item")} data-sidebar-folder="draft" data-slot="sidebar-menu-sub-item">
 			<FolderNameField
 				initialName={name}
 				onCancel={() => {

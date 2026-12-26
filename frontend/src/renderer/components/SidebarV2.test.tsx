@@ -624,6 +624,24 @@ describe("Sessions and orchestrators", () => {
 		expect(postMock).toHaveBeenCalledOnce();
 	});
 
+	it("files standalone sessions in this computer's standalone folders", async () => {
+		const user = userEvent.setup();
+		const solo = (id: string): WorkspaceSession => ({ ...adhoc.sessions[0], id, title: id });
+		const workspaces = [{ ...adhoc, sessions: [solo("solo-a"), solo("solo-b")] }];
+		postMock.mockResolvedValue({});
+		renderSidebar({ workspaces, seed: (client) => client.setQueryData(["session-folders", "local"], { [STANDALONE_WORKSPACE_ID]: [{ id: "notes", name: "Notes", sessionKeys: ["solo-a"] }] }) });
+		const order = (includeCollapsed = false) => buildSidebarSessionOrder({ workspaces, includeCollapsed, sessionOrders: useSidebarOrderStore.getState().sessionOrders }).map((entry) => entry.sessionId);
+		expect(order()).toEqual(["solo-a", "solo-b"]);
+
+		await user.click(screen.getByRole("button", { name: "Notes" }));
+		expect(screen.queryByRole("button", { name: "Open solo-a" })).toBeNull();
+		expect(order()).toEqual(["solo-b"]);
+		expect(order(true)).toEqual(["solo-a", "solo-b"]);
+
+		act(() => dragEnds.get(`sidebar-folders:${STANDALONE_WORKSPACE_ID}`)?.({ active: { id: "solo-b" }, over: { id: "notes" } }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { params: { path: { id: STANDALONE_WORKSPACE_ID } }, body: { folderId: "notes", sessionIds: ["solo-b"] } });
+	});
+
 	it("keeps a new empty thread below pins and above streaming workers in the flat list", () => {
 		const pin = { ...session, id: "pin", title: "pin", isPinned: true };
 		const busy = { ...session, id: "busy", title: "busy", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-05T00:00:00Z" };

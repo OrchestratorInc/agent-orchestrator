@@ -155,6 +155,22 @@ func TestSessionFolders(t *testing.T) {
 	d.mustAO(a, shop, "folder", "remove", a)
 	expect("several moved, one taken out", shop, map[string][]string{"Checkout redesign": {}, "Bug fixes": {b, c}})
 
+	const standalone = "__standalone__"
+	solo, solo2 := worker(""), worker("")
+	d.mustAO("", "", "folder", "create", "Research", solo, "--project", standalone)
+	d.mustAO("", "", "folder", "create", "RESEARCH", "--project", standalone)
+	d.mustAO(solo2, "", "folder", "add", "Research", solo2)
+	expect("standalone sessions have folders of their own", standalone, map[string][]string{"Research": {solo, solo2}})
+	if out, err := d.ao(a, shop, "folder", "create", "Mine now", "--project", standalone); err == nil || !strings.Contains(out, "own project") {
+		t.Fatalf("a project's agent changed the standalone folders: %v\n%s", err, out)
+	}
+	if out, err := d.ao("", "", "folder", "add", "Research", c, "--project", standalone); err == nil || !strings.Contains(out, "nothing was filed") {
+		t.Fatalf("filed a project's worker with the standalone sessions: %v\n%s", err, out)
+	}
+	if out, err := d.ao("", shop, "folder", "add", "Bug fixes", solo); err == nil || !strings.Contains(out, "nothing was filed") {
+		t.Fatalf("filed a standalone session in a project: %v\n%s", err, out)
+	}
+
 	d.mustCall("POST", "/sessions/"+b+"/kill", http.StatusOK, nil, nil)
 	expect("an archived session keeps its place", shop, map[string][]string{"Checkout redesign": {}, "Bug fixes": {b, c}})
 	d.mustCall("DELETE", "/sessions/"+b, http.StatusOK, nil, nil)
@@ -163,6 +179,7 @@ func TestSessionFolders(t *testing.T) {
 	d.stop()
 	d = startDaemon(t, dataDir)
 	expect("restart", shop, map[string][]string{"Checkout redesign": {}, "Bug fixes": {c}})
+	expect("restart", standalone, map[string][]string{"Research": {solo, solo2}})
 	d.mustAO(a, shop, "folder", "delete", "Bug fixes")
 	expect("delete", shop, map[string][]string{"Checkout redesign": {}})
 	d.mustCall("GET", "/sessions/"+c, http.StatusOK, nil, nil)
