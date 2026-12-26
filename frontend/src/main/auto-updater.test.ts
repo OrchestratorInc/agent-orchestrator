@@ -353,7 +353,8 @@ async function importAutoUpdater(
     return nativeEmitterOn(event, handler);
   };
   const startMacUpdateProgress = vi.fn(async () => ({ assertAlive: vi.fn(), fail: vi.fn(async () => undefined) }));
-  vi.doMock("./mac-update-progress", () => ({ startMacUpdateProgress }));
+  const hasInFlightMacUpdateRestart = vi.fn(async () => false);
+  vi.doMock("./mac-update-progress", () => ({ startMacUpdateProgress, hasInFlightMacUpdateRestart }));
   autoUpdater.on.mockImplementation(
     (event: string, handler: UpdaterEventHandler) => {
       updaterEvents.set(event, (...args: any[]) => {
@@ -447,6 +448,7 @@ async function importAutoUpdater(
     powerMonitor,
     nativeAutoUpdater,
     startMacUpdateProgress,
+    hasInFlightMacUpdateRestart,
     sent,
     rendererSend,
     statusMessages,
@@ -4300,6 +4302,33 @@ describe("quitAndInstallUpdate", () => {
       expect(module.getUpdateStatus().state).toBe("downloaded");
       expect(module.getUpdateStatus().staged?.version).toBe("2.2.0");
     } finally { restore(); }
+  });
+
+  it("defers the startup automatic check on macOS while ShipIt has an in-flight restart install", async () => {
+    vi.useFakeTimers();
+    const restore = stubProcess("darwin", "/Applications/Agent Orchestrator.app/Contents/MacOS/Agent Orchestrator");
+    try {
+      const { module, autoUpdater, hasInFlightMacUpdateRestart } = await importAutoUpdater(
+        { enabled: true, channel: "latest", nightlyAck: false, feature: null },
+        { nativeReadyManually: true },
+      );
+      hasInFlightMacUpdateRestart.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValue(false);
+
+      await module.startAutoUpdates(stateDir);
+      expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+
+      // Reconciling the periodic schedule via a settings change must not cancel the 15s deferred check.
+      await module.setUpdateSettings(stateDir, { enabled: true, channel: "latest", nightlyAck: false, feature: null });
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      restore();
+    }
   });
 
   it.each(["darwin", "win32"] as const)("refuses install when a queued channel change invalidates the staged build on %s", async (platform) => {

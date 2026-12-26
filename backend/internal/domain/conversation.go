@@ -614,6 +614,10 @@ type ConversationTurn struct {
 	HandledByReviewID string `json:"handledByReviewId,omitempty"`
 	// ProviderTurnID correlates back to the provider's own turn. Opaque.
 	ProviderTurnID string `json:"providerTurnId,omitempty"`
+	// Model and ReasoningEffort record what the turn was dispatched with so
+	// pending changes during active execution stay distinct from what is running.
+	Model           string `json:"model,omitempty"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	// ProviderInputText identifies a combined native prompt during history replay.
 	// The public transcript continues to use the individual message rows.
 	ProviderInputText string `json:"-"`
@@ -892,6 +896,30 @@ type ConversationMessage struct {
 	UpdatedAt         time.Time `json:"updatedAt"`
 }
 
+// AssistantDeltaResult holds the committed message metadata from appending an assistant delta.
+type AssistantDeltaResult struct {
+	MessageID string
+	TurnID    string
+	Sequence  int64
+	Revision  int64
+	Streaming bool
+	CreatedAt time.Time
+}
+
+// ChatDeltaEvent is a committed assistant text delta pushed to opt-in live subscribers.
+type ChatDeltaEvent struct {
+	SessionID      SessionID `json:"sessionId"`
+	ConversationID string    `json:"conversationId"`
+	BranchID       string    `json:"branchId,omitempty"`
+	TurnID         string    `json:"turnId,omitempty"`
+	MessageID      string    `json:"messageId"`
+	Sequence       int64     `json:"sequence"`
+	Revision       int64     `json:"revision"`
+	Delta          string    `json:"delta"`
+	Streaming      bool      `json:"streaming"`
+	CreatedAt      time.Time `json:"createdAt"`
+}
+
 // ConversationActivity is one non-message timeline entry: a command, a diff, a
 // plan, an approval request, a usage report, an error.
 type ConversationActivity struct {
@@ -950,6 +978,18 @@ var ErrNoConversation = errors.New("session has no conversation")
 // ErrNoQueuedTurn reports that nothing is waiting to be sent. Draining an empty
 // queue is the normal case, not an error.
 var ErrNoQueuedTurn = errors.New("no queued turn")
+
+// ErrQueuedTurnNotAvailable means the selected turn cannot be reserved: it is
+// absent from this conversation, no longer queued, or another promotion already
+// owns it. The caller must not contact the provider after this outcome.
+var ErrQueuedTurnNotAvailable = errors.New("queued turn is not available for promotion")
+
+// ErrInvalidQueuedTurnOrder means the requested queue order does not match the
+// current undispatched queue exactly.
+var ErrInvalidQueuedTurnOrder = errors.New("invalid queued turn order")
+
+// ErrQueuedEditDeliveryConflict refuses reuse of a key for a different mutation.
+var ErrQueuedEditDeliveryConflict = errors.New("queued edit delivery key reused")
 
 // ErrSessionNotProvisioning rejects a pre-controller turn after startup ended.
 var ErrSessionNotProvisioning = errors.New("session is not provisioning")

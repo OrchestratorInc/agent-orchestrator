@@ -19,7 +19,7 @@ func TestEveryToolCallIsReportedWithoutItsArguments(t *testing.T) {
 		"GET /api/v1/sessions/missing": fixed(404, `{"message":"session not found","code":"SESSION_NOT_FOUND"}`),
 	})
 	t.Setenv(config.EnvCanvas, "")
-	s := newServer(NewDaemonClient(), "test")
+	s := newServer(NewDaemonClient(), SessionConfigFromEnv(), "test")
 	var mu sync.Mutex
 	var reported []string
 	s.toolCalled = func(name string, failed bool) {

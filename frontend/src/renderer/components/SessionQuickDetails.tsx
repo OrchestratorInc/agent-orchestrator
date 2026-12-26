@@ -1,3 +1,5 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
+import { opensInMainView, type SessionOpenOptions } from "../lib/session-panel";
 import { useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
@@ -26,6 +28,7 @@ import {
 	Package,
 	Settings2,
 } from "@/components/app-icons";
+import { useOrchestratorV2Cached } from "../hooks/useOrchestratorMode";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
@@ -38,11 +41,9 @@ import { aoBridge } from "../lib/bridge";
 import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
-import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
-import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -71,6 +72,8 @@ import { SubagentIcon } from "./icons";
 import { AgentAvatar } from "./AgentAvatar";
 import { MenuEntries, MenuKitContext, dropdownMenuKit, type MenuEntry } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
+import { QuickSessionControls } from "./SessionInspector";
+import { QuickAccountRow } from "./SessionQuickAccount";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
 import { Button } from "./ui/button";
@@ -125,7 +128,7 @@ export type SessionQuickDetailsProps = {
 	 */
 	botSessions?: WorkspaceSession[];
 	/** Opens one of the bot's sessions from its row. */
-	onOpenSession?: (sessionId: string) => void;
+	onOpenSession?: (sessionId: string, options?: SessionOpenOptions) => void;
 	/** A bot's routines, one line each: its name, then when it runs. A row opens Summary, which says the rest. */
 	botRoutines?: readonly { id: string; name: string; scheduleText: string; paused?: boolean }[];
 };
@@ -225,8 +228,11 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	botRoutines,
 }: SessionQuickDetailsProps) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const copyToClipboard = useCopyToClipboard();
 	const hostId = hostIdProp ?? session.hostId;
+	// V2 has no Summary tab: the card holds what it had, and has no View all. A bot's card keeps its own.
+	const summaryGone = useOrchestratorV2Cached() && !heading && !botSessions;
 	const uiSessionId = sessionUiKey(session.id, hostId);
 	// Capped like the board's cards; each list expands in place.
 	const [prsExpanded, setPrsExpanded] = useState(false);
@@ -444,7 +450,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
 							<Button
-								aria-label={t("quickDetails.actions")}
+								aria-label={t(workerLabels ? "worker.actions" : "quickDetails.actions")}
 								className="shrink-0 text-muted-foreground transition-none before:inset-0 before:transition-none! hover:text-foreground"
 								data-testid="quick-details-actions-trigger"
 								size="icon-xs"
@@ -528,6 +534,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{/* Where it runs, and the move to the other place */}
 			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
 
+			{summaryGone ? <QuickAccountRow hostId={hostId} session={session} /> : null}
+
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
 				<>
@@ -595,7 +603,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{botSessions ? null : artifactsSection}
 
 			{/* Quick Inspector links */}
-			{botSessions && botSessions.length === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
+			{(botSessions || summaryGone) && (botSessions?.length ?? 0) === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
 			<div className="flex flex-col gap-0.5">
 				{botSessions?.length ? (
 					<>
@@ -614,13 +622,13 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									: <span aria-hidden="true" className="size-icon-sm shrink-0" />}
 								key={botSession.id}
 								label={botSession.title || botSession.id}
-								onClick={() => onOpenSession?.(botSession.id)}
+								onClick={(event) => (opensInMainView(event) ? onOpenSession?.(botSession.id, { mainView: true }) : onOpenSession?.(botSession.id))}
 								testId="quick-details-bot-session"
 							/>
 						))}
 						{botSessions.length > BOT_SESSION_LIMIT ? (
 							// A row like the sessions above it: the chevron sits in their icon column.
-							<button
+							<Pressable
 								aria-expanded={sessionsExpanded}
 								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 								data-testid="quick-details-session-overflow-toggle"
@@ -629,7 +637,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							>
 								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", sessionsExpanded && "rotate-180")} />
 								<span className="truncate">{sessionsExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
-							</button>
+							</Pressable>
 						) : null}
 						{subagentsAvailable || showReviews ? <div className="mx-2 my-1 border-t border-border" /> : null}
 					</>
@@ -652,7 +660,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					/>
 				) : null}
 				{/* A bot's card opens Summary from its Sessions row. */}
-				{botSessions ? null : <QuickRow
+				{botSessions || summaryGone ? null : <QuickRow
 					icon={<List aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
 					label={t("quickDetails.viewAll")}
 					muted
@@ -660,6 +668,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					testId="quick-details-link-summary"
 				/>}
 			</div>
+			{summaryGone ? <QuickSessionControls frame={QuickControlsDisclosure} hostId={hostId} session={session} /> : null}
 			{botRoutines?.length ? (
 				<>
 					<div className="mx-2 my-1.5 border-t border-border" />
@@ -684,7 +693,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							/>
 						))}
 						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
-							<button
+							<Pressable
 								aria-expanded={routinesExpanded}
 								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 								data-testid="quick-details-routine-overflow-toggle"
@@ -693,7 +702,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							>
 								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", routinesExpanded && "rotate-180")} />
 								<span className="truncate">{routinesExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
-							</button>
+							</Pressable>
 						) : null}
 					</div>
 				</>
@@ -705,9 +714,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 
 /**
  * Where the session runs, This computer or Cloud, as a menu of the two places
- * with the current one checked. With the modular sidebar on, this is the
- * move's only home (the top bar drops its Continue in cloud and Continue on
- * this computer buttons). Picking the other place opens the move dialog, which
+ * with the current one checked. Picking the other place opens the move dialog, which
  * says what moves and, signed out of Orchestrator Cloud, offers the sign-in
  * there: the menu itself never opens the browser. Shown only while that move
  * is offered. On a project where nobody has tried Cloud yet on this device, a
@@ -720,10 +727,8 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 	const toHere = useContinueHere(session);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
 	const cloudTried = useCloudTried(session.workspaceId);
-	// Only with the modular sidebar on: off, the top bar's Continue buttons are the move's one home.
-	const modularSidebar = useModularSidebarEnabled();
 	const available = session.cloud ? toHere.available : toCloud.available;
-	if (!available || !modularSidebar) return null;
+	if (!available) return null;
 	const place = session.cloud ? "cloud" : "local";
 	const Icon = session.cloud ? Cloud : Laptop;
 	const invite = !session.cloud && !cloudTried;
@@ -818,6 +823,29 @@ function QuickArtifactPreviewTile({
 				{artifact.name}
 			</span>
 		</Pressable>
+	);
+}
+
+/** The session's controls at the foot of the card, closed until asked for; opens at once. */
+function QuickControlsDisclosure({ title, children }: { title: string; children: ReactNode }) {
+	const [open, setOpen] = useState(false);
+	const Chevron = open ? ChevronDown : ChevronRight;
+	return (
+		<>
+			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
+			<Pressable
+				aria-expanded={open}
+				className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+				data-quick-details-row=""
+				data-testid="quick-details-session-controls-toggle"
+				onClick={() => setOpen((current) => !current)}
+				type="button"
+			>
+				<Chevron aria-hidden="true" className="size-icon-sm shrink-0" />
+				<span className="truncate">{title}</span>
+			</Pressable>
+			{open ? <div className="px-2 pb-1" data-testid="quick-details-session-controls">{children}</div> : null}
+		</>
 	);
 }
 
@@ -1345,6 +1373,7 @@ export function SessionQuickDetailsFloatingPanel({
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const cardRef = useRef<HTMLElement>(null);
 	const { animate, motionMode, transition } = useQuickDetailsMotion(sessionKey, isOpen, inspectorOpen);
 
@@ -1426,8 +1455,6 @@ export function SessionQuickDetailsFloatingPanel({
 	useLayoutEffect(() => () => {
 		onVisibleChange?.(false);
 	}, [onVisibleChange]);
-	const quickDetailsSliding = motionMode === "animated" && transition === "slide";
-	useAncestorFlag(cardRef, ".session-split", "data-quick-details-sliding", quickDetailsSliding);
 
 	return (
 		<>
@@ -1442,7 +1469,7 @@ export function SessionQuickDetailsFloatingPanel({
 			) : null}
 			<aside
 				aria-hidden={hidden}
-				aria-label={t("quickDetails.aria")}
+				aria-label={t(workerLabels ? "worker.details" : "quickDetails.aria")}
 				className={cn(
 					"board-scrollbar absolute z-[calc(var(--z-chrome)-1)] overflow-x-hidden overflow-y-auto border border-border bg-(--quick-details-fill) text-card-foreground shadow-md [--quick-details-fill:color-mix(in_oklch,var(--background)_45%,var(--card))]",
 					hidden && "invisible",
@@ -1483,13 +1510,16 @@ export function SessionQuickDetailsTrigger({
 	onToggle: () => void;
 }) {
 	const { t } = useTranslation();
+	const label = useOrchestratorV2Cached()
+		? t("quickDetails.label")
+		: t(isOpen ? "quickDetails.close" : "quickDetails.open");
 
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<Button
 					aria-expanded={isOpen}
-					aria-label={isOpen ? t("quickDetails.close") : t("quickDetails.open")}
+					aria-label={label}
 					aria-pressed={isOpen}
 					data-testid="quick-details-trigger"
 					onClick={onToggle}
@@ -1501,9 +1531,7 @@ export function SessionQuickDetailsTrigger({
 					<Settings2 aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</TooltipTrigger>
-			<TooltipContent side="bottom">
-				{isOpen ? t("quickDetails.close") : t("quickDetails.open")}
-			</TooltipContent>
+			<TooltipContent side="bottom">{label}</TooltipContent>
 		</Tooltip>
 	);
 }

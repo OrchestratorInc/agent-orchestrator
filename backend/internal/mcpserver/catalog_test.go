@@ -325,6 +325,8 @@ func TestActToolNeedsFullAccess(t *testing.T) {
 		// Codex runs its default with no approvals or sandbox and shows it as Full access.
 		{"Codex default mode is full access", `{"harness":"codex","settings":{"approvalMode":"default"}}`, true},
 		{"Codex approve-for-me is refused", `{"harness":"codex","settings":{"approvalMode":"auto"}}`, false},
+		{"Agy auto-approve is full access", `{"harness":"agy","settings":{"approvalMode":"auto"}}`, true},
+		{"Agy default mode is refused", `{"harness":"agy","settings":{"approvalMode":"default"}}`, false},
 		{"Claude default mode is refused", `{"harness":"claude-code","settings":{"approvalMode":"default"}}`, false},
 		{"unset mode is refused", `{"settings":{}}`, false},
 		{"full access runs", bypassConversation, true},
@@ -477,7 +479,7 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 		"GET /api/v1/sessions/ao-1":              fixed(200, `{"session":{"id":"ao-1","projectId":"proj"}}`),
 		"POST /api/v1/sessions":                  fixed(200, `{"session":{"id":"ao-9","url":"https://orchestrator.inc/open/session/proj/ao-9?host=h_1","status":"working","provisionState":"provisioning","prs":[]}}`),
 	})
-	text, isError := callTool(t, "session_spawn", map[string]any{"prompt": "fix the flaky test", "displayName": "Flaky test", "requestId": "req-1"})
+	text, isError := callTool(t, "session_spawn", map[string]any{"prompt": "fix the flaky test", "displayName": "Flaky test", "requestId": "req-1", "browserTemporary": true})
 	if isError {
 		t.Fatalf("session_spawn failed: %s", text)
 	}
@@ -486,8 +488,8 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"prompt": "fix the flaky test", "projectId": "proj", "parentSessionId": "ao-1", "async": true,
-		"displayName": "Flaky test", "displayNameExplicit": true, "clientRequestId": "req-1",
+		"prompt": "fix the flaky test", "projectId": "proj", "parentSessionId": "ao-1", "senderSessionId": "ao-1", "async": true,
+		"displayName": "Flaky test", "displayNameExplicit": true, "clientRequestId": "req-1", "browserTemporary": true,
 	}
 	for key, value := range want {
 		if body[key] != value {

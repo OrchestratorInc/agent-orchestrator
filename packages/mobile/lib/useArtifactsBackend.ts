@@ -6,7 +6,7 @@ import { useCloud } from "./cloud/CloudProvider";
 import { useCloudSessionOrg } from "./cloud/sessionOrg";
 import { isCloudHost } from "./cloud/mapping";
 import { holdArtifactsBackend, useHeldBackend } from "./heldBackend";
-import { useApp } from "./store";
+import { useAppSelector } from "./store";
 
 /**
  * The artifacts backend for one session on the host this screen is scoped to:
@@ -14,7 +14,9 @@ import { useApp } from "./store";
  * reached; `unavailable` says why, for Cloud, when waiting will not help.
  */
 export function useArtifactsBackend(sessionId: string): { backend: ArtifactsBackend | null; cloud: boolean; unavailable?: string } {
-	const { config, currentHostId, machine } = useApp();
+	const config = useAppSelector((state) => state.config);
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const machine = useAppSelector((state) => state.machine);
 	const { client, org, me, status, sessions, error: cloudError } = useCloud();
 	const cloud = isCloudHost(currentHostId);
 	// The session's own organization: one shared from another lives there, and

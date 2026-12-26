@@ -17,6 +17,7 @@ import (
 // ComputerUse is the controller-facing contract for the Cua Driver integration.
 type ComputerUse interface {
 	Status(ctx context.Context) (computeruse.Status, error)
+	SummaryStatus(ctx context.Context) computeruse.Status
 	StartDaemon(ctx context.Context) (computeruse.Status, error)
 	GrantPermissions(ctx context.Context) (computeruse.Status, error)
 	Doctor(ctx context.Context) (string, error)
@@ -76,6 +77,10 @@ func (c *ComputerUseController) Register(r chi.Router) {
 func (c *ComputerUseController) status(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/computer-use/status")
+		return
+	}
+	if r.URL.Query().Get("summary") == "true" {
+		writeComputerUse(w, r, http.StatusOK)(c.Svc.SummaryStatus(r.Context()), nil)
 		return
 	}
 	writeComputerUse(w, r, http.StatusOK)(c.Svc.Status(r.Context()))
