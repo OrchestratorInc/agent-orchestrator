@@ -1,4 +1,4 @@
-import { createContext, useCallback, useEffect, useRef, type PointerEvent } from "react";
+import { createContext, useCallback, useEffect, useRef, type PointerEvent, type RefObject } from "react";
 
 /**
  * Focus hand-off between a menu that is closing and the surface its selected
@@ -170,11 +170,23 @@ function handleFocusRelease(event: FocusEvent) {
 }
 
 /** Runs the caller's own handler first, then the hand-off guard, then reports the teardown. */
-export function composeMenuCloseAutoFocus(handler?: (event: Event) => void) {
+export function composeMenuCloseAutoFocus(
+	handler?: (event: Event) => void,
+	outsideClick?: RefObject<Promise<void> | undefined>,
+) {
 	return (event: Event) => {
 		handler?.(event);
 		keepFocusOnOpenedSurface(event);
 		const menu = event.currentTarget ?? event.target;
+		const click = outsideClick?.current;
+		if (outsideClick) outsideClick.current = undefined;
+		if (click && !event.defaultPrevented && document.activeElement === document.body) {
+			void click.then(() => {
+				if (capturedForMenu === menu && document.activeElement === document.body) {
+					menuFocusReturnTarget()?.focus({ preventScroll: true });
+				}
+			});
+		}
 		if (menu instanceof HTMLElement) publishMenuTeardownComplete(menu);
 	};
 }
@@ -208,10 +220,17 @@ export function swallowClickAfter(event: CustomEvent<{ originalEvent: globalThis
 		click.stopPropagation();
 	};
 	// The click, if any, is dispatched right after pointerup; stop listening once it has had its turn.
-	const release = () => setTimeout(() => listening.abort());
-	document.addEventListener("click", swallow, { capture: true, signal: listening.signal });
-	document.addEventListener("pointerup", release, { capture: true, once: true, signal: listening.signal });
-	document.addEventListener("pointercancel", release, { capture: true, once: true, signal: listening.signal });
+	return new Promise<void>((resolve) => {
+		const release = () => setTimeout(() => {
+			listening.abort();
+			resolve();
+		});
+		document.addEventListener("click", swallow, { capture: true, signal: listening.signal });
+		document.addEventListener("pointerup", release, { capture: true, once: true, signal: listening.signal });
+		document.addEventListener("pointercancel", release, { capture: true, once: true, signal: listening.signal });
+		// Radix reports a touch outside on click, after pointerup.
+		if (event.detail.originalEvent.pointerType === "touch") release();
+	});
 }
 
 /**
