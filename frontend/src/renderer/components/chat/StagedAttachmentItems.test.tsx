@@ -74,7 +74,7 @@ describe("StagedAttachmentItems with a just-sent local copy", () => {
 		});
 		const fetch = vi.fn(async () => new Response("KEY=made-up"));
 		vi.stubGlobal("fetch", fetch);
-		const names = [".env", ".env.local", "prod.env", "credentials.json", "secrets.yaml"];
+		const names = [".env", ".env.local", ".env.old copy.html", "prod.env", "credentials.prod.json", "secrets.yaml", "credentials.pdf"];
 		const paths = names.map((name, index) => {
 			const path = `.ao/attachments/attachment-secret${index}.txt`;
 			rememberAttachmentName(path, name);

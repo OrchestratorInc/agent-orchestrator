@@ -21,10 +21,9 @@ export class DocumentUnreadableError extends AoError {
 const unreadable = (reason: string) => new DocumentUnreadableError(reason);
 
 const SLICE_MS = 12;
-type Pace = () => Promise<void>;
 
 /** Gives the window a turn whenever a slice of work is used up, and throws once the reader has closed. */
-function paced(signal?: AbortSignal): Pace {
+function paced(signal?: AbortSignal): () => Promise<void> {
 	let end = performance.now() + SLICE_MS;
 	return async () => {
 		signal?.throwIfAborted();
@@ -116,13 +115,18 @@ function parseXml(xml: string): Document | undefined {
 
 const byName = (document: Document, name: string) => Array.from(document.getElementsByTagNameNS("*", name));
 
-async function openArchive(bytes: Uint8Array): Promise<(path: string) => Promise<string | undefined>> {
-	await checkOfficeZip(bytes, ZIP_LIMITS);
+async function openArchive(bytes: Uint8Array, signal?: AbortSignal): Promise<(path: string) => Promise<string | undefined>> {
+	await checkOfficeZip(bytes, ZIP_LIMITS, signal);
+	signal?.throwIfAborted();
 	const { default: JSZip } = await loadChunk(() => import("jszip"));
 	const zip = await JSZip.loadAsync(bytes);
+	let room = ZIP_LIMITS.xml;
 	return async (path) => {
+		signal?.throwIfAborted();
 		const raw = await (Object.hasOwn(zip.files, path) ? zip.files[path] : undefined)?.async("uint8array");
 		if (!raw) return undefined;
+		room -= raw.byteLength;
+		if (room < 0) throw new OfficeTooLargeError();
 		const utf16 = raw[0] === 0xff && raw[1] === 0xfe ? "utf-16le" : raw[0] === 0xfe && raw[1] === 0xff ? "utf-16be" : undefined;
 		return new TextDecoder(utf16 ?? "utf-8").decode(raw);
 	};
@@ -179,13 +183,13 @@ function writeOdt(node: Node, sink: TextSink) {
 
 const childrenNamed = (element: Element, name: string) => Array.from(element.children).filter((child) => child.localName === name);
 
-async function readOdt(bytes: Uint8Array, sink: TextSink, pace: Pace) {
-	const read = await openArchive(bytes);
+async function readOdt(bytes: Uint8Array, sink: TextSink, signal?: AbortSignal) {
+	const read = await openArchive(bytes, signal);
 	if (/<(?:[\w.-]+:)?encryption-data\b/.test((await read("META-INF/manifest.xml")) ?? "")) throw unreadable("Password protected");
 	const content = parseXml((await read("content.xml")) ?? "");
 	const body = content && byName(content, "body")[0];
 	if (!body) throw unreadable("No document text");
-	await pace();
+	signal?.throwIfAborted();
 	writeOdt(body, sink);
 }
 
@@ -233,8 +237,8 @@ function resolvePath(from: string, href: string): string | undefined {
 
 const HTML_STEPS = 256;
 
-async function readEpub(bytes: Uint8Array, sink: TextSink, pace: Pace) {
-	const read = await openArchive(bytes);
+async function readEpub(bytes: Uint8Array, sink: TextSink, signal?: AbortSignal) {
+	const read = await openArchive(bytes, signal);
 	const container = parseXml((await read("META-INF/container.xml")) ?? "");
 	const packagePath = container && byName(container, "rootfile")[0]?.getAttribute("full-path");
 	const book = packagePath ? parseXml((await read(packagePath)) ?? "") : undefined;
@@ -244,6 +248,7 @@ async function readEpub(bytes: Uint8Array, sink: TextSink, pace: Pace) {
 	if (encryption !== undefined && !encryptionDocument) throw unreadable("Protected");
 	const encrypted = new Set((encryptionDocument ? byName(encryptionDocument, "CipherReference") : []).map((entry) => resolvePath("", entry.getAttribute("URI") ?? "")));
 	const items = new Map(byName(book, "item").map((item) => [item.getAttribute("id"), item.getAttribute("href")]));
+	const pace = paced(signal);
 	const seen = new Set<string>();
 	let chapters = 0;
 	for (const entry of byName(book, "itemref")) {
@@ -287,7 +292,7 @@ function codePageDecoder(page: number): TextDecoder {
 
 type RtfGroup = { skip: boolean; hidden: boolean; deleted: boolean; fonts: boolean; unicodeSkip: number; font: number };
 
-async function readRtf(bytes: Uint8Array, sink: TextSink, pace: Pace) {
+async function readRtf(bytes: Uint8Array, sink: TextSink, signal?: AbortSignal) {
 	const at = (index: number) => bytes[index] ?? 0;
 	const start = at(0) === 0xef && at(1) === 0xbb && at(2) === 0xbf ? 3 : 0;
 	if (String.fromCharCode(...bytes.subarray(start, start + 5)) !== "{\\rtf") throw unreadable("Not an RTF file");
@@ -327,6 +332,7 @@ async function readRtf(bytes: Uint8Array, sink: TextSink, pace: Pace) {
 		if (!silent()) sink.add(value);
 	};
 	let index = start;
+	const pace = paced(signal);
 	let paceAt = start;
 	while (index < bytes.length && !sink.more) {
 		if (index >= paceAt) {
@@ -436,9 +442,8 @@ export async function fetchDocumentText(url: string, kind: TextDocumentKind, lim
 /** The words of a document, without its formatting, up to `limit` bytes of UTF-8. */
 export async function readDocumentText(bytes: Uint8Array, kind: TextDocumentKind, limit: number, signal?: AbortSignal): Promise<DocumentText> {
 	const sink = new TextSink(limit);
-	const pace = paced(signal);
-	if (kind === "odt") await readOdt(bytes, sink, pace);
-	else if (kind === "epub") await readEpub(bytes, sink, pace);
-	else await readRtf(bytes, sink, pace);
+	if (kind === "odt") await readOdt(bytes, sink, signal);
+	else if (kind === "epub") await readEpub(bytes, sink, signal);
+	else await readRtf(bytes, sink, signal);
 	return sink.result();
 }

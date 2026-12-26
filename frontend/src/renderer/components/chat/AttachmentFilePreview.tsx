@@ -20,7 +20,7 @@ import {
 	ATTACHMENT_TILE_SOLID_FILL_CLASS,
 	attachmentTypeLabel,
 	formatAttachmentSize,
-	showsTextOnTile,
+	showsContentsOnTile,
 	type AttachmentPreviewKind,
 	type TextDocumentKind,
 } from "./messageAttachments";
@@ -263,6 +263,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 	onError?: () => void;
 }) {
 	const src = useChatImageSrc(url);
+	const showsContents = kind === "video" || showsContentsOnTile(name);
 	const sentinel = useRef<HTMLSpanElement>(null);
 	const galleryId = useId();
 	const [near, setNear] = useState(false);
@@ -291,7 +292,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 	}, []);
 
 	useEffect(() => {
-		if (!near || kind !== "text" || !showsTextOnTile(name) || !src) return;
+		if (!near || kind !== "text" || !showsContents || !src) return;
 		const controller = new AbortController();
 		// A file just sent is read from its in-memory copy, which takes no query or range.
 		const local = src.startsWith("blob:");
@@ -308,7 +309,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 				if (!controller.signal.aborted) fail(src);
 			});
 		return () => controller.abort();
-	}, [near, kind, name, src, fail]);
+	}, [near, kind, showsContents, src, fail]);
 
 	const onError = () => {
 		if (src) fail(src);
@@ -321,7 +322,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 			: null,
 		sentinel,
 	);
-	const preview = !near || failed || !src
+	const preview = !near || failed || !src || !showsContents
 		? null
 		: kind === "video"
 			? <video crossOrigin={mediaCrossOrigin(src)} muted onError={onError} playsInline preload="metadata" src={src} tabIndex={-1} className="size-full object-cover" />
@@ -334,7 +335,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 	return (
 		<>
 			<span ref={sentinel} aria-hidden="true" className="pointer-events-none absolute inset-0" />
-			{src && (preview || (kind !== "video" && kind !== "pdf")) ? (
+			{src && (preview || !showsContents || (kind !== "video" && kind !== "pdf")) ? (
 				<>
 					<Pressable
 						onClick={() => {

@@ -154,10 +154,10 @@ export function attachmentPreviewKind(path: string): AttachmentPreviewKind | und
 	return officeKind(path) ?? textDocumentKind(path) ?? (TEXT_PREVIEW_PATH.test(path) || SOURCE_PREVIEW_PATH.test(path) ? "text" : undefined);
 }
 
-const SECRET_FILE = /\.env$|(?:^|\/)(?:\.env\.[\w.-]+|(?:credentials|secrets?)\.\w+)$/i;
+const SECRET_FILE = /\.env$|(?:^|\/)(?:\.env|credentials|secrets?)\.[^/]+$/i;
 
-/** Whether a tile may show how a text file begins. A file that usually holds secrets is read only when it is opened. */
-export function showsTextOnTile(path: string): boolean {
+/** Whether a tile may show how a document begins. A file that usually holds secrets is read only when it is opened. */
+export function showsContentsOnTile(path: string): boolean {
 	return !SECRET_FILE.test(path);
 }
 

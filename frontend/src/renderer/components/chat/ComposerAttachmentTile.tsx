@@ -11,7 +11,7 @@ import { useMediaGalleryItem } from "../MediaViewer";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { AttachmentReader, readTextPrefix, TEXT_PREVIEW_BYTES } from "./AttachmentFilePreview";
-import { attachmentPreviewKind, attachmentTypeLabel, formatAttachmentSize, showsTextOnTile } from "./messageAttachments";
+import { attachmentPreviewKind, attachmentTypeLabel, formatAttachmentSize, showsContentsOnTile } from "./messageAttachments";
 
 const PdfPreview = lazy(() => import("../PdfPreview").then((module) => ({ default: module.PdfPreview })));
 
@@ -138,8 +138,8 @@ export function ComposerAttachmentTile({
 	if (previewKind === "video" && (src || previewsLocally)) return <VideoTile src={src} name={name} details={details}>{remove}</VideoTile>;
 	return (
 		<FileCard name={name} bytes={bytes} onOpen={openAttachedFile({ name, file, url: mediaUrl }, onOpenFile)}>
-			{previewKind === "pdf" && src ? <PdfThumbnail key={src} src={src} name={name} /> : null}
-			{previewKind === "text" && showsTextOnTile(name) ? <TextThumbnail file={file} url={mediaUrl} /> : null}
+			{previewKind === "pdf" && src && showsContentsOnTile(name) ? <PdfThumbnail key={src} src={src} name={name} /> : null}
+			{previewKind === "text" && showsContentsOnTile(name) ? <TextThumbnail file={file} url={mediaUrl} /> : null}
 			{remove}
 		</FileCard>
 	);
