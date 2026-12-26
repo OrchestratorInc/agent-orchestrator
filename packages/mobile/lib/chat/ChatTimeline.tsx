@@ -232,7 +232,7 @@ function useStableGroups(groups: ConversationGroup[]): ConversationGroup[] {
 	const next = new Map<string, ConversationGroup>();
 	const stable = groups.map((group) => {
 		const old = previous.current.get(group.key);
-		const kept = old && old.turn === group.turn && old.sourceTurn === group.sourceTurn && old.plan === group.plan && old.turnId === group.turnId && old.anchor === group.anchor &&
+		const kept = old && old.turn === group.turn && old.sourceTurn === group.sourceTurn && old.plan === group.plan && old.turnId === group.turnId && old.anchor === group.anchor && old.replyStart === group.replyStart &&
 			old.items.length === group.items.length && old.items.every((item, index) => item === group.items[index])
 			? old
 			: group;
@@ -1666,7 +1666,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		const told = bubbles && !joinBelow ? orchestratorMessageOf(last) : undefined;
 		return <View style={roomStyle}>{renderRows(items)}{told ? <ToldActions message={told} at={last.createdAt} /> : null}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
 	}
-	const partition = partitionTurnItems(items, group.turn);
+	const partition = partitionTurnItems(items, group.turn, group.replyStart);
 	if (bubbles) {
 		const said = items.filter((item) => saidInOrchestratorChat(item) && !startedWorkerOf(item));
 		const workers = items.flatMap((item) => startedWorkerOf(item) ?? []);
@@ -1698,7 +1698,8 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		const roomStyle = roomStyleFor(true);
 		return <View style={roomStyle}>{renderRows(items)}{summary}{roomEnd(roomStyle)}</View>;
 	}
-	const reply = partition.final.find((item): item is ConversationMessage => item.kind === "message");
+	const last = partition.final[partition.final.length - 1];
+	const reply = last?.kind === "message" ? last : undefined;
 	const actions = endsTurn ? <TurnActions turn={group.turn} reply={reply} onRollback={canRollBack ? onRollback : undefined} onFork={onFork} /> : null;
 	// Running: the prompt, a live Working row, then the work as it streams in.
 	// Settled: the same row becomes "Worked for", folding the work away and

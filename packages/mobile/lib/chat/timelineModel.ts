@@ -12,6 +12,7 @@ import type {
 import { samePullRequest, type PullRequestRef } from "../../../shared/chat/pull-request-automation";
 import { pullRequestFeedbackOf } from "./automationMessages";
 import { isOrchestratorPlumbing } from "../../../shared/chat/activity-step";
+import { splitReplyStarts } from "../../../shared/chat/split-replies";
 import { summarizeRun } from "../../../shared/chat/activity-summary";
 import { summarizeAOActions } from "./aoActions";
 
@@ -19,6 +20,7 @@ export type ConversationGroup = {
 	key: string;
 	turnId?: string;
 	anchor: number;
+	replyStart?: number;
 	items: ConversationItem[];
 	turn?: ConversationTurn;
 	/** The turn's plan when this turn should show it; see attachCurrentPlans. */
@@ -203,6 +205,7 @@ export function groupConversationByTurn(
 ): ConversationGroup[] {
 	const turns = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const carried = carriedTurns(snapshot);
+	const replyStarts = splitReplyStarts(snapshot.items);
 	const byTurn = new Map<string, ConversationGroup>();
 	const groups: ConversationGroup[] = [];
 	// A turn keeps the place of its first item, one that is not drawn too (a wake's hidden prompt).
@@ -226,7 +229,7 @@ export function groupConversationByTurn(
 			// durable turn identity cannot, so use it as the React/FlatList key and
 			// preserve expanded rows and scroll measurements across pagination.
 			const turn = turns.get(turnId);
-			const group = { key: `turn-${turnId}`, turnId, anchor: existing?.anchor ?? turn?.anchorSequence ?? firstSequence.get(turnId) ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
+			const group = { key: `turn-${turnId}`, turnId, replyStart: replyStarts.get(turnId), anchor: existing?.anchor ?? turn?.anchorSequence ?? firstSequence.get(turnId) ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
 			if (existing) cutAt.set(existing, item.createdAt);
 			byTurn.set(turnId, group);
 			groups.push(group);
@@ -372,6 +375,7 @@ function splitAtSteers(group: ConversationGroup, cutAt?: string): ConversationGr
 		const part: ConversationGroup = {
 			key: opens(from) ? group.key : `${group.key}:steer:${steerKey(items[0])}`,
 			turnId: group.turnId,
+			replyStart: group.replyStart,
 			anchor: index === 0 ? group.anchor : items[0].sequence,
 			items,
 			turn: segmentTurn(turn, last, startedAt(from), last ? undefined : to === group.items.length ? cutAt : startedAt(to)),
@@ -519,20 +523,21 @@ function settledActivityStatus(state: ConversationTurn["state"]): ConversationAc
  * settles the work folds behind "Worked for", leaving the final reply and any
  * notices visible. Queued turns (and turns with no daemon record) stay flat.
  */
-export function partitionTurnItems(items: ConversationItem[], turn: ConversationTurn | undefined): TurnItemPartition | undefined {
+export function partitionTurnItems(items: ConversationItem[], turn: ConversationTurn | undefined, replyStart?: number): TurnItemPartition | undefined {
 	if (!turn || turn.state === "queued") return undefined;
 	const settled = turn.state !== "running";
 	const firstWork = items.findIndex((item) => !isHumanItem(item));
 	const leading = firstWork < 0 ? items.length : firstWork;
 	const prompt = items.slice(0, leading);
-	let rest = items.slice(leading);
+	const rest = items.slice(leading);
 	if (!settled) return { settled, prompt, work: rest, notices: [], final: [] };
 	let final: ConversationItem[] = [];
 	for (let index = rest.length - 1; index >= 0; index -= 1) {
 		const item = rest[index];
 		if (item.kind === "message" && item.role === "assistant" && item.text.trim() !== "") {
-			final = [item];
-			rest = rest.filter((_, i) => i !== index);
+			let start = index;
+			while (replyStart !== undefined && start > 0 && rest[start - 1].sequence >= replyStart) start--;
+			final = rest.splice(start, index - start + 1);
 			break;
 		}
 	}

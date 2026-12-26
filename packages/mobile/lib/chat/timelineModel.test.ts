@@ -330,6 +330,22 @@ describe("partitionTurnItems", () => {
 		expect(ids(part.final)).toEqual(["done"]);
 	});
 
+	it("keeps the start of a reply across hidden reasoning but not across a tool", () => {
+		const value = snapshot();
+		value.turns = [turn("completed")];
+		value.items = [
+			message("note", 1, "assistant", "Checking"),
+			activity("tool", 2),
+			message("start", 3, "assistant", "There are 30 items per page."),
+			activity("thought", 4, { activityKind: "reasoning" }),
+			message("end", 5, "assistant", "Tests passed."),
+		];
+		const [group] = groupConversationByTurn(value);
+		const part = partitionTurnItems(group.items, group.turn, group.replyStart)!;
+		expect(ids(part.work)).toEqual(["note", "tool"]);
+		expect(ids(part.final)).toEqual(["start", "end"]);
+	});
+
 	it("keeps a running turn's work inline with no final reply", () => {
 		const items = [message("u", 1, "user", "go"), activity("ls", 2), message("note", 3, "assistant", "Looking")];
 		const part = partitionTurnItems(items, turn("running"))!;
