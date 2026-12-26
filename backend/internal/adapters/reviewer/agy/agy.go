@@ -95,7 +95,12 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 	envVars := env.TUIEnvironment()
 	envVars["AO_DATA_DIR"] = env.DataDir
-	if err := seedOnboardingComplete(env.ConfigRoot); err != nil {
+	accountHome := strings.TrimSpace(inv.AccountEnv[agentagy.GeminiHomeEnv])
+	geminiDir := filepath.Join(env.ConfigRoot, ".gemini")
+	if accountHome != "" {
+		geminiDir = accountHome
+	}
+	if err := seedOnboardingComplete(geminiDir); err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("agy reviewer: seed first-run state: %w", err)
 	}
 	if err := seedTrustedWorkspace(env.ConfigRoot, inv.WorkspacePath); err != nil {
@@ -107,7 +112,6 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 	// Probe with the pane's environment: project env under the reviewer roots,
 	// as the launcher merges it, so project-level gateway settings count.
-	accountHome := strings.TrimSpace(inv.AccountEnv[agentagy.GeminiHomeEnv])
 	probeEnv := agentlaunch.MergeEnv(agentlaunch.MergeEnv(inv.ProjectEnv, envVars), inv.AccountEnv)
 	if err := r.verifySignedIn(ctx, binary, env.ConfigRoot, accountHome, probeEnv); err != nil {
 		return ports.ReviewCommandSpec{}, err
@@ -245,8 +249,8 @@ var onboardingFlags = []string{"consumerOnboardingComplete", "enterpriseOnboardi
 // isolated reviewer home. Without it the reviewer TUI opens on the setup
 // wizard (theme picker), which nobody can answer, so no verdict is returned
 // (#8862). Existing keys written by Agy are preserved.
-func seedOnboardingComplete(configRoot string) error {
-	dir := filepath.Join(configRoot, ".gemini", agentagy.CLIStorageDir, "cache")
+func seedOnboardingComplete(geminiDir string) error {
+	dir := filepath.Join(geminiDir, agentagy.CLIStorageDir, "cache")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

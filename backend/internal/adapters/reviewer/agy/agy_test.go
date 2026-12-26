@@ -69,6 +69,10 @@ func TestReviewCommandProbesAndLaunchesTheSavedAgyAccount(t *testing.T) {
 	if err != nil || !probed || !slices.Contains(cmd.Argv, flag) {
 		t.Fatalf("probe=%t, argv=%v, err=%v", probed, cmd.Argv, err)
 	}
+	path := filepath.Join(home, "antigravity-cli", "cache", "onboarding.json")
+	if data, err := os.ReadFile(path); err != nil || !strings.Contains(strings.ReplaceAll(string(data), " ", ""), `"onboardingComplete":true`) {
+		t.Fatalf("saved account onboarding: %s, %v", data, err)
+	}
 }
 
 func TestReviewCommandSignInProbe(t *testing.T) {
@@ -469,7 +473,7 @@ func TestSeedOnboardingCompletePreservesExistingState(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"consumerOnboardingComplete":false,"enterpriseOnboardingComplete":false,"onboardingComplete":false,"other":"kept"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := seedOnboardingComplete(root); err != nil {
+	if err := seedOnboardingComplete(filepath.Join(root, ".gemini")); err != nil {
 		t.Fatalf("seedOnboardingComplete: %v", err)
 	}
 	state := assertOnboardingComplete(t, path)
@@ -481,7 +485,7 @@ func TestSeedOnboardingCompletePreservesExistingState(t *testing.T) {
 	if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := seedOnboardingComplete(root); err != nil {
+	if err := seedOnboardingComplete(filepath.Join(root, ".gemini")); err != nil {
 		t.Fatalf("seedOnboardingComplete(corrupt): %v", err)
 	}
 	assertOnboardingComplete(t, path)
@@ -490,7 +494,7 @@ func TestSeedOnboardingCompletePreservesExistingState(t *testing.T) {
 	if err := os.Chmod(path, 0o200); err != nil {
 		t.Fatal(err)
 	}
-	if err := seedOnboardingComplete(root); err != nil {
+	if err := seedOnboardingComplete(filepath.Join(root, ".gemini")); err != nil {
 		t.Fatalf("seedOnboardingComplete(unreadable): %v", err)
 	}
 	info, err := os.Stat(path)

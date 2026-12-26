@@ -1914,6 +1914,10 @@ func (s *Service) boundAccount(ctx context.Context, id domain.SessionID, p domai
 // SessionAccount is the account a session uses for the provider now: its
 // binding, or the provider's default when it has none or its account is gone.
 func (s *Service) SessionAccount(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider) (domain.AgentAccount, bool, error) {
+	return s.sessionAccount(ctx, id, p, false)
+}
+
+func (s *Service) sessionAccount(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider, strict bool) (domain.AgentAccount, bool, error) {
 	accountID, bound, err := s.store.GetSessionAgentAccount(ctx, id, p)
 	if err != nil {
 		return domain.AgentAccount{}, false, err
@@ -1921,7 +1925,7 @@ func (s *Service) SessionAccount(ctx context.Context, id domain.SessionID, p dom
 	if bound {
 		if account, err := s.find(ctx, accountID); err == nil {
 			return account, true, nil
-		} else if !errors.Is(err, ports.ErrAgentAccountUnknown) {
+		} else if strict && !errors.Is(err, ports.ErrAgentAccountUnknown) {
 			return domain.AgentAccount{}, false, err
 		}
 	}
@@ -1955,7 +1959,7 @@ func (s *Service) ReviewerLaunchEnv(ctx context.Context, id domain.SessionID, ha
 	if !ok || provider == nil {
 		return nil, nil
 	}
-	account, _, err := s.SessionAccount(ctx, id, p)
+	account, _, err := s.sessionAccount(ctx, id, p, true)
 	if err != nil || account.Device() {
 		return nil, err
 	}
