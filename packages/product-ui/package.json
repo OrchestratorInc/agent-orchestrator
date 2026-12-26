@@ -24,7 +24,7 @@
 	},
 	"dependencies": {
 		"clsx": "^2.1.1",
-		"tailwind-merge": "^3.6.0"
+		"tailwind-merge": "^3.7.3"
 	},
 	"peerDependencies": {
 		"motion": "^12.43.0",
@@ -33,17 +33,17 @@
 	},
 	"devDependencies": {
 		"@testing-library/jest-dom": "^6.9.1",
-		"@testing-library/react": "^16.3.2",
+		"@testing-library/react": "^16.3.3",
 		"@types/node": "^22.0.0",
-		"@types/react": "^19.2.17",
-		"@types/react-dom": "^19.2.3",
+		"@types/react": "^19.3.4",
+		"@types/react-dom": "^19.3.0",
 		"@typescript/native-preview": "7.0.0-dev.20260707.2",
 		"jsdom": "^29.1.1",
 		"motion": "^12.43.0",
-		"react": "^19.2.7",
-		"react-dom": "^19.2.7",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1",
 		"typescript": "^5.6.0",
-		"vite": "^8.0.16",
+		"vite": "^8.4.4",
 		"vitest": "^4.1.8"
 	},
 	"license": "MIT",
