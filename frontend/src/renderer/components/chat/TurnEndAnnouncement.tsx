@@ -55,6 +55,8 @@ export function TurnEndAnnouncement({ quiet, turns, viewportRef }: {
 	useEffect(() => {
 		const texts = new Set<string>();
 		for (const turn of turns) {
+			// A switch to another agent can still fail, and the stop shows again.
+			if (turn.switchReplacesOutcome && turn.outcome && turn.outcome.state !== "completed") continue;
 			// A sent message keeps its key when the daemon gives its turn an id; a steered turn keeps its id.
 			const ids = turn.turnId ? [turn.key, turn.turnId] : [turn.key];
 			if (turn.live) ids.forEach((id) => running.current.add(id));
@@ -66,7 +68,7 @@ export function TurnEndAnnouncement({ quiet, turns, viewportRef }: {
 				const shown = reply && (row ? row.querySelector(`[data-chat-focus-id="${CSS.escape(reply.id)}"]`) : !quiet);
 				const stopped = row?.querySelector<HTMLElement>("[data-turn-outcome]") ?? row?.querySelector<HTMLElement>("[data-compaction-failed], [data-login-status]");
 				const text = turn.outcome.state !== "completed"
-					? stopped ? outcomeText(stopped) : quiet || turn.switchReplacesOutcome ? undefined : turnOutcomeLabel(turn.outcome)
+					? stopped ? outcomeText(stopped) : quiet ? undefined : turnOutcomeLabel(turn.outcome)
 					: shown && reply.kind === "message" ? spokenText(reply.text) : undefined;
 				if (text?.trim()) texts.add(text.trim());
 			}
