@@ -158,6 +158,7 @@ import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { liftSidebarBot, liftSidebarSession } from "../lib/reference-drag";
+import { focusShownSessionPane } from "../lib/session-pane-target";
 import { SortableDropLine, type SortableDropOrder } from "./SortableDropLine";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -3509,6 +3510,7 @@ const SessionRow = memo(function SessionRow({
 									suppressTouchOpenRef.current = false;
 									return;
 								}
+								if (focusShownSessionPane(session)) return;
 								if (!active) markNavRowPending((pendingRowRef.current = event.currentTarget.closest<HTMLElement>("[data-session-row]")));
 								onOpen();
 							}}
