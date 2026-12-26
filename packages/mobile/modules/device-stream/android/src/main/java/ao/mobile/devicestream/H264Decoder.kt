@@ -29,12 +29,22 @@ class H264Decoder(
   private var height = 0
   private var waitingForKey = true
   private var ptsUs = 0L
+  private var rotation = 0
 
   fun setSurface(next: Surface?) {
     synchronized(lock) {
       if (surface === next) return
       release()
       surface = next
+    }
+  }
+
+  /** Degrees clockwise the decoder turns its output; a change starts the codec over at the next key frame. */
+  fun setRotation(degrees: Int) {
+    synchronized(lock) {
+      if (rotation == degrees) return
+      rotation = degrees
+      release()
     }
   }
 
@@ -158,6 +168,7 @@ class H264Decoder(
     format.setByteBuffer("csd-0", ByteBuffer.wrap(withStartCode(data, sps)))
     format.setByteBuffer("csd-1", ByteBuffer.wrap(withStartCode(data, pps)))
     format.setInteger(MediaFormat.KEY_PRIORITY, 0) // real time
+    if (rotation != 0) format.setInteger(MediaFormat.KEY_ROTATION, (rotation + 360) % 360)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
     val c = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
     try {

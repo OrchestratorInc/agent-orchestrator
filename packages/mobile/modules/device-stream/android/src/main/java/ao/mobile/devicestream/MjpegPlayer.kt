@@ -30,6 +30,8 @@ class MjpegPlayer(
   /** Held while drawing; [releaseSurface] takes it so no draw outlives the surface. */
   private val drawLock = Any()
   private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+  /** Degrees clockwise each frame is drawn turned (see DeviceStreamView.turn). */
+  @Volatile var turn = 0
   private var latest: ByteArray? = null
   private var call: Call? = null
   private var reader: Thread? = null
@@ -211,7 +213,20 @@ class MjpegPlayer(
     try {
       val canvas = surface.lockHardwareCanvas() ?: return Drawn.DROPPED
       try {
-        canvas.drawBitmap(bitmap, null, Rect(0, 0, canvas.width, canvas.height), paint)
+        val w = canvas.width
+        val h = canvas.height
+        val degrees = turn
+        if (degrees == 0) {
+          canvas.drawBitmap(bitmap, null, Rect(0, 0, w, h), paint)
+        } else {
+          val sideways = degrees % 180 != 0
+          val dw = if (sideways) h else w
+          val dh = if (sideways) w else h
+          canvas.save()
+          canvas.rotate(degrees.toFloat(), w / 2f, h / 2f)
+          canvas.drawBitmap(bitmap, null, Rect((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), paint)
+          canvas.restore()
+        }
       } finally {
         surface.unlockCanvasAndPost(canvas)
       }

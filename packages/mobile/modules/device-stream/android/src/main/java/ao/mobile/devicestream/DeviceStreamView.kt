@@ -159,6 +159,20 @@ class DeviceStreamView(context: Context, appContext: AppContext) : ExpoView(cont
       field = value
       scheduleConnect()
     }
+  /**
+   * Degrees clockwise to turn the picture (a simulator drawing landscape on a
+   * portrait display); the SurfaceView ignores view transforms. Reconnects, so
+   * the next picture arrives turned.
+   */
+  var turn: Int = 0
+    set(value) {
+      if (field != value) {
+        field = value
+        mjpeg.turn = value
+        decoder.setRotation(value)
+        scheduleConnect()
+      }
+    }
 
   init {
     surfaceView.holder.addCallback(this)
