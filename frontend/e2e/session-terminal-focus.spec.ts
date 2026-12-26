@@ -65,3 +65,17 @@ test("renderer: switching TUI sessions moves the caret to the session on screen 
 	expect(inputs[handleB]?.join("")).toBe("bbb");
 	expect(inputs[handleA]?.join("")).toBe("aaa");
 });
+
+test("renderer: Enter on a board card gives the terminal the caret, and going back returns to the card @P0 @TRM", async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await installFakeAgent(page, { workers: [sessionA, sessionB] });
+	await installFakeTerminalMux(page, { [handleA]: "A ready", [handleB]: "B ready" });
+	await page.goto("/#/projects/fake-proj");
+	const card = page.locator(`[data-testid="board-session-card"][data-session-id="${sessionB.id}"] > button`);
+	await card.focus();
+	await page.keyboard.press("Enter");
+	await expect.poll(() => caretIsInTheVisibleTerminal(page)).toBe(true);
+
+	await page.goBack();
+	await expect(card).toBeFocused();
+});

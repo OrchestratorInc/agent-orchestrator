@@ -151,7 +151,7 @@ import { BuildInfoTooltip } from "./BuildInfoTooltip";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { menuFocusReturnTarget } from "./ui/menu-focus";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger, openOnKeyboardFocusOnly } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
 import { ProjectIcon } from "./ProjectIcon";
@@ -1579,7 +1579,7 @@ export const Sidebar = memo(function Sidebar({
 						</Tooltip>
 						{railBell}
 						<Tooltip>
-							<TooltipTrigger asChild>
+							<TooltipTrigger asChild onFocus={openOnKeyboardFocusOnly}>
 								<Pressable
 									data-telemetry-id="sidebar.settings"
 									aria-label={t("shell.settings")}
@@ -3321,7 +3321,7 @@ const SessionRow = memo(function SessionRow({
 					indent?.rename ?? (tree ? "pl-0.5" : "pl-1.5"),
 					active && "text-foreground",
 				)}
-				data-session-row=""
+				data-session-row={sessionUiKey(session.id, session.hostId)}
 			>
 				<NavRowHighlight active={active} />
 				<SessionStatusDot indicator={indicator} session={session} />
@@ -3364,7 +3364,7 @@ const SessionRow = memo(function SessionRow({
 				"hover:text-foreground",
 				active && "text-foreground",
 			)}
-			data-session-row=""
+			data-session-row={sessionUiKey(session.id, session.hostId)}
 			data-dragging={isDragging ? "true" : undefined}
 			data-preview-open={preview.open ? "" : undefined}
 			ref={preview.rowRef}
@@ -3847,7 +3847,7 @@ function FooterAccountRow({
 			{notifications}
 			{configured ? (
 				<Tooltip>
-					<TooltipTrigger asChild>
+					<TooltipTrigger asChild onFocus={openOnKeyboardFocusOnly}>
 						<Button
 							data-telemetry-id="sidebar.settings"
 							aria-label={t("shell.settings")}
@@ -4171,7 +4171,7 @@ function SectionDisclosure({
 				<Pressable
 					aria-expanded={open}
 					aria-label={label}
-					className="relative z-[1] flex min-w-0 flex-1 self-stretch items-center gap-2 pl-2.5 pr-2 text-left"
+					className="relative z-[1] flex min-w-0 flex-1 self-stretch items-center gap-2 rounded-lg pl-2.5 pr-2 text-left"
 					onClick={onToggle}
 					type="button"
 				>
