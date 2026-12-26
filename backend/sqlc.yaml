@@ -289,6 +289,10 @@ sql:
               type: "SessionProvisionState"
           - column: "sessions.is_task_preparation"
             go_type: "bool"
+          - column: "sessions.move_effort_override"
+            go_type:
+              type: "bool"
+              pointer: true
           - column: "sessions.session_mode"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"

@@ -1587,6 +1587,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		HibernatedAt:           nullTimeToTimePtr(row.HibernatedAt),
 		MovedTo:                sessionMoveFromJSON(row.MovedTo),
 		MoveConversationPlaced: row.MoveConversationPlaced != 0,
+		MoveEffortOverride:     row.MoveEffortOverride,
 		MoveStarted:            row.MoveStarted,
 		StaleBinary:            staleBinaryFromRow(row),
 		IsPinned:               row.IsPinned,
@@ -1711,6 +1712,7 @@ func listAllSessionsRowToRecord(row gen.ListAllSessionsRow) domain.SessionRecord
 func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams {
 	activity := normalActivity(rec.Activity, rec.CreatedAt)
 	return gen.InsertSessionParams{
+		MoveEffortOverride:               rec.MoveEffortOverride,
 		ImportSource:                     marshalImportSource(rec.Metadata.ImportSource),
 		ID:                               rec.ID,
 		ProjectID:                        optionalProjectID(rec.ProjectID),
@@ -1837,6 +1839,8 @@ func recordToUpdate(rec domain.SessionRecord) gen.UpdateSessionParams {
 		ControllerGeneration:             rec.Metadata.ControllerGeneration,
 		Model:                            rec.Metadata.Model,
 		Effort:                           rec.Metadata.Effort,
+		Harness_2:                        rec.Harness,
+		Effort_2:                         rec.Metadata.Effort,
 		UpdatedAt:                        rec.UpdatedAt,
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 	}

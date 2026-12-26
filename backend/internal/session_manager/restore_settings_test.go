@@ -45,6 +45,13 @@ type restoreSettingsFixture struct {
 // and terminates it, keeping its native conversation for the restore.
 func newTerminatedSession(t *testing.T, mode domain.SessionMode) restoreSettingsFixture {
 	t.Helper()
+	return spawnTerminatedWorker(t, ports.SpawnConfig{
+		RequestedMode: mode, AgentConfig: ports.AgentConfig{Model: "fable", Effort: "high"},
+	}, domain.AgentConfig{Model: "sonnet"})
+}
+
+func spawnTerminatedWorker(t *testing.T, cfg ports.SpawnConfig, role domain.AgentConfig) restoreSettingsFixture {
+	t.Helper()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store, err := sqlitetest.Open(dataDir)
@@ -56,7 +63,7 @@ func newTerminatedSession(t *testing.T, mode domain.SessionMode) restoreSettings
 		ID: "rs", Path: t.TempDir(), RegisteredAt: time.Now().UTC(),
 		Config: domain.ProjectConfig{
 			AgentConfig: domain.AgentConfig{Model: "sonnet"},
-			Worker:      domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Model: "sonnet"}},
+			Worker:      domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: role},
 		},
 	}
 	if err := store.UpsertProject(ctx, project); err != nil {
@@ -78,10 +85,8 @@ func newTerminatedSession(t *testing.T, mode domain.SessionMode) restoreSettings
 		{ID: "sonnet", Efforts: []string{"low", "high"}},
 		{ID: "future", RequiresVersion: "99.0.0", UnavailableReason: "needs a newer Claude Code"},
 	}}})
-	rec, _, _, err := manager.Spawn(ctx, ports.SpawnConfig{
-		ProjectID: "rs", Kind: domain.KindWorker, Prompt: "continue the task", RequestedMode: mode,
-		AgentConfig: ports.AgentConfig{Model: "fable", Effort: "high"},
-	})
+	cfg.ProjectID, cfg.Kind, cfg.Prompt = "rs", domain.KindWorker, "continue the task"
+	rec, _, _, err := manager.Spawn(ctx, cfg)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -110,6 +115,37 @@ func (f restoreSettingsFixture) launched(t *testing.T, mode domain.SessionMode) 
 		return "", "", false
 	}
 	return f.agent.lastConfig.Model, f.agent.lastConfig.Effort, true
+}
+
+func TestRestoreMovedEffort(t *testing.T) {
+	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		for _, tc := range []struct {
+			name         string
+			override     bool
+			effort, want string
+		}{
+			{"inherit", false, "", "high"},
+			{"reset", true, "", ""},
+			{"level", true, "low", "low"},
+		} {
+			t.Run(string(mode)+"/"+tc.name, func(t *testing.T) {
+				f := spawnTerminatedWorker(t, ports.SpawnConfig{
+					RequestedMode: mode, Harness: domain.HarnessClaudeCode, MovedHere: true,
+					AgentConfig: ports.AgentConfig{Model: "opus", Effort: tc.effort}, EffortOverride: tc.override,
+				}, domain.AgentConfig{Model: "opus", Effort: "high"})
+				if _, err := f.manager.RestoreWithMode(t.Context(), f.rec.ID); err != nil {
+					t.Fatal(err)
+				}
+				if model, effort, ok := f.launched(t, mode); !ok || model != "opus" || effort != tc.want {
+					t.Fatalf("restore launched=%t model=%q effort=%q, want opus and %q", ok, model, effort, tc.want)
+				}
+				stored, found, err := f.store.GetSession(t.Context(), f.rec.ID)
+				if err != nil || !found || stored.MoveEffortOverride == nil || *stored.MoveEffortOverride != tc.override || stored.Metadata.Effort != tc.want {
+					t.Fatalf("expected effort %q with override %t after restore, found=%v err=%v", tc.want, tc.override, found, err)
+				}
+			})
+		}
+	}
 }
 
 func TestRestoreWithSettingsRelaunchesOnNewModel(t *testing.T) {

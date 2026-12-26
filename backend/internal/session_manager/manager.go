@@ -8526,7 +8526,7 @@ func resolveTerminateOnPRMerge(cfg ports.SpawnConfig, projectConfig domain.Proje
 }
 
 func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, defaultPolicy *bool, now time.Time) domain.SessionRecord {
-	return domain.SessionRecord{
+	rec := domain.SessionRecord{
 		ProjectID:           cfg.ProjectID,
 		IssueID:             cfg.IssueID,
 		AutomationRunID:     cfg.AutomationRunID,
@@ -8558,6 +8558,10 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		AutoInjectReview:   boolOrTrue(projectConfig.AutoInjectReview),
 		AutoInjectCI:       boolOrTrue(projectConfig.AutoInjectCI),
 	}
+	if cfg.MovedHere {
+		rec.MoveEffortOverride = new(cfg.EffortOverride)
+	}
+	return rec
 }
 
 // boolOrTrue reads an optional on-by-default setting: unset means on.

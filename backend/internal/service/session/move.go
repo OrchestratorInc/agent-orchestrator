@@ -203,8 +203,12 @@ func (s *Service) exportMove(ctx context.Context, id domain.SessionID, in MoveEx
 }
 
 func moveManifest(rec domain.SessionRecord, label string, prs []string) MoveManifest {
+	explicit := rec.Metadata.Effort != ""
+	if rec.MoveEffortOverride != nil {
+		explicit = *rec.MoveEffortOverride
+	}
 	var effort *string
-	if rec.Metadata.Effort != "" {
+	if explicit {
 		effort = new(rec.Metadata.Effort)
 	}
 	return MoveManifest{

@@ -492,7 +492,7 @@ func pushedBranch(t *testing.T) (string, string) {
 
 func TestMoveEffortRoundTrip(t *testing.T) {
 	repo, tip := pushedBranch(t)
-	project := domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "opus", Effort: "high"}}
+	project := domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Model: "opus", Effort: "high"}}}
 	for _, tc := range []struct {
 		name         string
 		exported     string
@@ -531,6 +531,12 @@ func TestMoveEffortRoundTrip(t *testing.T) {
 			got := sessionmanager.EffectiveSpawnAgentConfig(fc.spawnedCfg, project)
 			if fc.spawnedCfg.EffortOverride != tc.wantOverride || got.Effort != tc.wantEffort || got.Model != "opus" {
 				t.Fatalf("model %q, effort %q (override %v), want opus, %q (override %v)", got.Model, got.Effort, fc.spawnedCfg.EffortOverride, tc.wantEffort, tc.wantOverride)
+			}
+			rec.Metadata.Effort = got.Effort
+			rec.MoveEffortOverride = new(fc.spawnedCfg.EffortOverride)
+			back := moveManifest(rec, "local", nil)
+			if (back.Effort != nil) != tc.wantOverride || (back.Effort != nil && *back.Effort != tc.wantEffort) {
+				t.Fatalf("return export lost effort selection for %s", tc.name)
 			}
 		})
 	}

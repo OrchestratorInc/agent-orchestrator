@@ -193,6 +193,7 @@ const CLOUD_EFFORTS = new Set(["default", "none", "minimal", "low", "medium", "h
 
 /** The Cloud reasoning effort for a local one, or undefined to leave Cloud's default. */
 export function cloudReasoningEffort(local: string | undefined): string | undefined {
+	if (local === "") return "default";
 	const effort = local?.trim().toLowerCase();
 	if (!effort) return undefined;
 	if (effort === "off") return "none";

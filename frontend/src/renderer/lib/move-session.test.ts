@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CloudCpError, type CloudCpMoveExportResponse } from "./cloud-cp";
+import { CloudCpError, createCloudCpClient, type CloudCpMoveExportResponse } from "./cloud-cp";
 import { cloudReasoningEffort, MOVE_CANCELLED, MOVE_EXPORT_BUDGET_MS, MOVE_EXPORT_TIMED_OUT, MOVE_IN_PROGRESS, MoveError, moveLeftSessionAsItWas, moveSession, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveCloudRequest, type MoveDeps, type MoveHereDeps, type MoveNewProject } from "./move-session";
 
 type Reply = { data?: unknown; error?: unknown; response?: { status: number } };
@@ -1402,18 +1402,30 @@ describe("moveSession before pushing", () => {
 		}
 	});
 
-	it("sends Cloud only a reasoning effort it accepts", async () => {
-		for (const [local, sent] of [["xhigh", "xhigh"], ["off", "none"], ["HIGH", "high"], ["turbo", undefined], ["", undefined]] as const) {
+	it.each(["chat", "tui"] as const)("sends the %s effort selection in the Cloud create request", async (mode) => {
+		for (const [local, sent] of [[undefined, undefined], ["", "default"], ["high", "high"]] as const) {
 			const source = fakeDaemon({
 				"/api/v1/sessions/{sessionId}/exit-agent": ok(),
-				"/api/v1/sessions/{sessionId}/move/export": ok({ ...exported, manifest: { ...exported.manifest, effort: local } }),
+				"/api/v1/sessions/{sessionId}/move/export": ok({ ...exported, manifest: { ...exported.manifest, mode, effort: local } }),
 				"/api/v1/sessions/{sessionId}/move/complete": ok(),
 			}, []);
-			const cp = cloud();
-			await moveSession({ sessionId: "app-1", moveId: "m-1", target }, { source, cloud: cp });
-			expect(cp.createSession.mock.calls[0][1].reasoningEffort).toBe(sent);
+			const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ session: { id: "cloud-9" } }));
+			const cp = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "fixture", fetchImpl });
+			await moveSession({ sessionId: "app-1", moveId: "m-1", target: { ...target, chat: true } }, { source, cloud: cp });
+			const [url, init] = fetchImpl.mock.calls[0];
+			expect(url).toBe("https://cloud.example.test/api/cloud/v1/orgs/org-1/sessions");
+			expect(init?.method).toBe("POST");
+			const body = JSON.parse(init?.body as string);
+			expect(body).toMatchObject({ interfaceMode: mode, harness: "claude-code", model: "opus" });
+			if (sent === undefined) expect(body).not.toHaveProperty("reasoningEffort");
+			else expect(body.reasoningEffort).toBe(sent);
 		}
-		expect(cloudReasoningEffort(undefined)).toBeUndefined();
+	});
+
+	it("translates supported local efforts and leaves unknown levels out", () => {
+		for (const [local, sent] of [["xhigh", "xhigh"], ["off", "none"], ["HIGH", "high"], ["turbo", undefined]] as const) {
+			expect(cloudReasoningEffort(local)).toBe(sent);
+		}
 	});
 });
 
