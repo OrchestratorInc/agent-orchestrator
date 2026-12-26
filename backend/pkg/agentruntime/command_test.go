@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -60,11 +62,9 @@ func TestBuildLaunchCommands(t *testing.T) {
 				"/usr/bin/codex",
 				"-c", "check_for_update_on_startup=false",
 				"-c", "notice.hide_rate_limit_model_nudge=true",
-				"--dangerously-bypass-hook-trust",
 				"--ask-for-approval", "on-request",
 				"-c", `approvals_reviewer="auto_review"`,
 				"-c", "hooks.SessionStart=[]",
-				"-c", "projects={'/workspace'={trust_level=\"trusted\"}}",
 				"--model", "gpt-5",
 				"-c", "developer_instructions='act as worker'",
 				"--", "fix auth",
@@ -174,16 +174,16 @@ func TestBuildRestoreCommands(t *testing.T) {
 		{
 			name: "codex metadata identity",
 			cfg: RestoreConfig{
-				Harness:    HarnessCodex,
-				Binary:     "codex",
-				Metadata:   map[string]string{MetadataKeyAgentSessionID: "thread-1"},
-				Permission: PermissionAcceptEdits,
+				Harness:       HarnessCodex,
+				WorkspacePath: "/workspace",
+				Binary:        "codex",
+				Metadata:      map[string]string{MetadataKeyAgentSessionID: "thread-1"},
+				Permission:    PermissionAcceptEdits,
 			},
 			want: []string{
 				"codex", "resume",
 				"-c", "check_for_update_on_startup=false",
 				"-c", "notice.hide_rate_limit_model_nudge=true",
-				"--dangerously-bypass-hook-trust",
 				"--ask-for-approval", "on-request",
 				"thread-1",
 			},
@@ -261,7 +261,6 @@ func TestBuildRestoreCommandAppliesModel(t *testing.T) {
 				"codex", "resume",
 				"-c", "check_for_update_on_startup=false",
 				"-c", "notice.hide_rate_limit_model_nudge=true",
-				"--dangerously-bypass-hook-trust",
 				"--ask-for-approval", "on-request",
 				"-c", `approvals_reviewer="auto_review"`,
 				"--model", "gpt-5",
@@ -383,5 +382,55 @@ func TestClaudeEffortFlag(t *testing.T) {
 				t.Fatalf("--effort must be omitted entirely, got %q in %v", found, cmd)
 			}
 		})
+	}
+}
+
+// Codex 0.179.0 hooks/list metadata for inert AO_FIXTURE declarations.
+func TestCodexSessionHookIdentities(t *testing.T) {
+	source := `/<session-flags>/config.toml`
+	if runtime.GOOS == "windows" {
+		source = `C:\\<session-flags>\\config.toml`
+	}
+	for _, tt := range []struct{ event, label, matcher, hash string }{
+		{"PreToolUse", "pre_tool_use", "", "sha256:08f648e5c924a4e1b34fd763567a8ffa0b92b1e3ddcefe55162e104c32fbc0a6"},
+		{"PermissionRequest", "permission_request", "", "sha256:f11673839c6332dee828bf1b16ea7aa049ccc553cdb41641f84482817a12b03b"},
+		{"PostToolUse", "post_tool_use", "^(spawn_agent|collaborationspawn_agent)$", "sha256:abff97384b1cd4a8ba67fcb9747c9db45236abb54e7adf6116bef7199a4dfdf3"},
+		{"SessionStart", "session_start", "", "sha256:d4820c794e88ceb796efde1eb43ac039890ed72b20f431398537e99cd29ad9bc"},
+		{"UserPromptSubmit", "user_prompt_submit", "", "sha256:469c7a47cb7b5b0ed50f5a74b2d16cfc6eacb6ee94873fcba677f37a8de14688"},
+		{"SubagentStart", "subagent_start", "", "sha256:cdbe6deac37d5980e6b7917305fc80afa3fb71539a61c983297955b8f42bda35"},
+		{"SubagentStop", "subagent_stop", "", "sha256:b46703ffae46e3269e29c8a8577d92a0c62bc1686a83d8d8903f122a86ad651b"},
+		{"Stop", "stop", "", "sha256:c8b4f536835e75834a7c6918e2724a921e9412023f07b6b59412ac83ade8e37d"},
+		{"Interrupt", "interrupt", "", "sha256:9ba953a2c4b38ff1d644b82b9e9056fc1e4b1cf417e578283795e025bddbc96a"},
+	} {
+		args, err := CodexSessionHookArgs([]CodexSessionHook{{Event: tt.event, Matcher: tt.matcher, Command: "AO_FIXTURE"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `hooks.state={"` + source + ":" + tt.label + `:0:0"={trusted_hash="` + tt.hash + `"}}`
+		if len(args) != 4 || args[3] != want {
+			t.Errorf("%s state mismatch: %q", tt.event, args)
+		}
+	}
+}
+
+func TestCodexSessionHookRejectsAmbiguousDefinitions(t *testing.T) {
+	hook := CodexSessionHook{Event: "Stop", Command: "AO_FIXTURE"}
+	for _, hooks := range [][]CodexSessionHook{{hook, hook}, {hook, {Event: "Unknown", Command: "AO_FIXTURE"}}} {
+		if args, err := CodexSessionHookArgs(hooks); err == nil || len(args) > 0 {
+			t.Fatal("expected invalid hook set to produce no approvals")
+		}
+	}
+	changed := hook
+	changed.Command += " & changed"
+	a, err := CodexSessionHookArgs([]CodexSessionHook{hook})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := CodexSessionHookArgs([]CodexSessionHook{changed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a[3] == b[3] || strings.Contains(b[3], "enabled") {
+		t.Fatal("changed callback must receive a distinct hash without overriding enablement")
 	}
 }

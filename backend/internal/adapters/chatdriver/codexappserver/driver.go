@@ -424,8 +424,8 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.disableNetwork = cfg.DisableNetwork
 	conv.launchMode = cfg.Permissions
+	// Inherit the process workspace. Codex can treat an explicit thread/start cwd as project consent.
 	params := map[string]any{
-		"cwd":               cfg.WorkspacePath,
 		"approvalPolicy":    policy,
 		"approvalsReviewer": reviewer,
 		"sandbox":           sandbox,
@@ -446,26 +446,42 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		params["developerInstructions"] = cfg.SystemPrompt
 	}
 
+	openCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	if err := conv.startFreshThread(openCtx, params); err != nil {
+		return nil, conv.rejectFreshThread(err)
+	}
+	return conv, nil
+}
+
+func (c *conversation) rejectFreshThread(cause error) error {
+	if err := c.Terminate(); err != nil {
+		return errors.Errorf("%w: %w; stop Codex host: %w", ports.ErrChatRecoveryInconclusive, cause, err)
+	}
+	return cause
+}
+
+func (c *conversation) startFreshThread(ctx context.Context, params map[string]any) error {
 	var resp struct {
 		Thread struct {
 			ID string `json:"id"`
 		} `json:"thread"`
+		Cwd             string `json:"cwd"`
 		Model           string `json:"model"`
 		ReasoningEffort string `json:"reasoningEffort"`
 	}
-	openCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
-	defer cancel()
-	if err := conv.conn.request(openCtx, "thread/start", params, &resp); err != nil {
-		_ = conv.Terminate()
-		return nil, errors.Errorf("thread/start: %w", err)
+	if err := c.conn.request(ctx, "thread/start", params, &resp); err != nil {
+		return errors.Errorf("thread/start: %w", err)
 	}
 	if resp.Thread.ID == "" {
-		_ = conv.Terminate()
-		return nil, errors.New("thread/start returned no thread id")
+		return errors.New("thread/start returned no thread id")
 	}
-
-	conv.start(resp.Thread.ID, resp.Model, resp.ReasoningEffort)
-	return conv, nil
+	// A surviving host can predate workspace-specific pools. Compare paths without resolving aliases.
+	if c.workspace != "" && resp.Cwd != c.workspace {
+		return errors.Errorf("thread/start returned workspace %q, expected %q", resp.Cwd, c.workspace)
+	}
+	c.start(resp.Thread.ID, resp.Model, resp.ReasoningEffort)
+	return nil
 }
 
 // addSkillRoots gives a new app-server the session's bridged skills. The roots
@@ -493,6 +509,26 @@ func (d *Driver) Reconnect(ctx context.Context, cfg ports.ChatResumeConfig) (por
 	return d.Resume(ctx, cfg)
 }
 
+// An initialized host may still hold a refused replacement instead of the saved thread.
+func (c *conversation) confirmLoadedThread(ctx context.Context, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	var params codexproto.ThreadLoadedListParams
+	for {
+		var page codexproto.ThreadLoadedListResponse
+		if err := c.conn.request(ctx, codexproto.MethodThreadLoadedList, params, &page); err != nil {
+			return err
+		}
+		if slices.Contains(page.Data, id) {
+			return nil
+		}
+		if page.NextCursor == nil || *page.NextCursor == "" || (params.Cursor != nil && *params.Cursor == *page.NextCursor) {
+			return errors.New("Codex host did not report the saved thread as loaded")
+		}
+		params.Cursor = page.NextCursor
+	}
+}
+
 // Resume reattaches to a stored Codex thread after a daemon or app-server
 // restart. A thread that is still running is rejoined rather than restarted.
 func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
@@ -512,6 +548,12 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	)
 	if err != nil {
 		return nil, err
+	}
+	if reconnected {
+		if err := conv.confirmLoadedThread(ctx, cfg.ProviderConversationID); err != nil {
+			_ = conv.Close()
+			return nil, errors.Errorf("%w: %w", ports.ErrChatRecoveryInconclusive, err)
+		}
 	}
 	desiredAOMCPURL := aoHTTPMCPURL(cfg.MCPServers)
 	staleAOMCP := reconnected && conv.proc.aoMCPURL != "" && conv.proc.aoMCPURL != desiredAOMCPURL
@@ -617,21 +659,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// The caller proved the thread never had a turn (a switch target that
 		// had not answered), so Codex never saved it: a new thread loses nothing.
 		delete(params, "threadId")
-		var started struct {
-			Thread struct {
-				ID string `json:"id"`
-			} `json:"thread"`
-			Model           string `json:"model"`
-			ReasoningEffort string `json:"reasoningEffort"`
+		delete(params, "cwd")
+		if err := conv.startFreshThread(resumeCtx, params); err != nil {
+			return nil, conv.rejectFreshThread(errors.Errorf("%w: start in place of a missing thread: %w", ports.ErrChatResumeFailed, err))
 		}
-		if err = conv.conn.request(resumeCtx, "thread/start", params, &started); err == nil && started.Thread.ID == "" {
-			err = errors.New("thread/start returned no thread id")
-		}
-		if err != nil {
-			_ = conv.Terminate()
-			return nil, errors.Errorf("%w: start in place of a missing thread: %w", ports.ErrChatResumeFailed, err)
-		}
-		conv.start(started.Thread.ID, started.Model, started.ReasoningEffort)
 		return conv, nil
 	}
 	if err != nil {
@@ -895,7 +926,7 @@ func (d *Driver) connectSession(
 			// As for ACP hosts: the host's own shutdown can take about 6 s.
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			return persistenthost.Shutdown(shutdownCtx, dataDir, string(sessionID))
+			return transport.Shutdown(shutdownCtx, dataDir, string(sessionID))
 		},
 	}
 	conv := newConversation(proc, d.log, providerScopeID)

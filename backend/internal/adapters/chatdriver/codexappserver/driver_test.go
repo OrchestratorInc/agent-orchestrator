@@ -144,13 +144,14 @@ func newTestDriver(t *testing.T) (*Driver, *scriptedServer) {
 		toClient:   serverWrites,
 		fromClient: serverReads,
 		responses: map[string]string{
-			"initialize":     `{"userAgent":"ao/0.164.0","codexHome":"/tmp/.codex"}`,
-			"model/list":     `{"data":[{"id":"gpt-test","displayName":"GPT Test","isDefault":true}]}`,
-			"thread/start":   `{"thread":{"id":"thread-1"},"model":"gpt-test","cwd":"/tmp/ws"}`,
-			"turn/start":     `{"turn":{"id":"turn-1","status":"inProgress","items":[]}}`,
-			"turn/interrupt": `{}`,
-			"thread/resume":  `{"thread":{"id":"thread-1"}}`,
-			"config/read":    `{"config":{}}`,
+			"initialize":         `{"userAgent":"ao/0.164.0","codexHome":"/tmp/.codex"}`,
+			"model/list":         `{"data":[{"id":"gpt-test","displayName":"GPT Test","isDefault":true}]}`,
+			"thread/start":       `{"thread":{"id":"thread-1"},"model":"gpt-test","cwd":"/tmp/ws"}`,
+			"turn/start":         `{"turn":{"id":"turn-1","status":"inProgress","items":[]}}`,
+			"turn/interrupt":     `{}`,
+			"thread/resume":      `{"thread":{"id":"thread-1"}}`,
+			"thread/loaded/list": `{"data":["thread-1"]}`,
+			"config/read":        `{"config":{}}`,
 		},
 		responseSequences: map[string][]string{},
 		failures:          map[string]string{},
@@ -267,7 +268,6 @@ func TestStartCompletesHandshakeAndOpensThread(t *testing.T) {
 
 	start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
 	var params struct {
-		Cwd                   string         `json:"cwd"`
 		ApprovalPolicy        string         `json:"approvalPolicy"`
 		Sandbox               string         `json:"sandbox"`
 		DeveloperInstructions string         `json:"developerInstructions"`
@@ -277,9 +277,6 @@ func TestStartCompletesHandshakeAndOpensThread(t *testing.T) {
 	}
 	if err := json.Unmarshal(start.Params, &params); err != nil {
 		t.Fatalf("thread/start params: %v", err)
-	}
-	if params.Cwd != "/tmp/ws" {
-		t.Errorf("cwd = %q", params.Cwd)
 	}
 	if params.DeveloperInstructions != "standing rules" {
 		t.Errorf("developerInstructions = %q", params.DeveloperInstructions)
@@ -294,6 +291,9 @@ func TestStartCompletesHandshakeAndOpensThread(t *testing.T) {
 	if err := json.Unmarshal(start.Params, &rawParams); err != nil {
 		t.Fatalf("thread/start raw params: %v", err)
 	}
+	if _, ok := rawParams["cwd"]; ok {
+		t.Error("fresh thread must inherit the process workspace")
+	}
 	if _, ok := rawParams["reasoningEffort"]; ok {
 		t.Fatal("thread/start sent unsupported top-level reasoningEffort")
 	}
@@ -306,6 +306,7 @@ func TestStartCompletesHandshakeAndOpensThread(t *testing.T) {
 func TestReconnectAdoptsInitializedHostWithoutNativeResume(t *testing.T) {
 	d, srv := newTestDriver(t)
 	srv.replyError("initialize", -32600, "Already initialized")
+	srv.respondSequence("thread/loaded/list", `{"data":["other"],"nextCursor":"more"}`, `{"data":["thread-survived"]}`)
 	prepareCalls := 0
 	proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
 	if err != nil {
@@ -350,7 +351,7 @@ func TestReconnectAdoptsInitializedHostWithoutNativeResume(t *testing.T) {
 	if _, err := lister.ListModels(context.Background()); err != nil {
 		t.Fatalf("ListModels: %v", err)
 	}
-	request := srv.awaitFrame(func(f frame) bool { return f.Method == "model/list" })
+	request := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/loaded/list" })
 	// 42 went to the initialize the app-server refused.
 	if request.ID == nil || string(*request.ID) != "43" {
 		t.Fatalf("first request id after reconnect = %v, want 43", request.ID)
@@ -387,6 +388,120 @@ func TestReconnectInitializesAHostThatNeverWas(t *testing.T) {
 	}
 	if conv.(*conversation).ReconnectedLive() {
 		t.Fatal("an app-server initialized just now was reported as a live reconnect")
+	}
+}
+
+func TestReconnectedPoolChecksFreshThreadWorkspace(t *testing.T) {
+	for _, test := range []struct {
+		name                   string
+		fallback, match, alias bool
+	}{
+		{name: "wrong workspace"},
+		{name: "fallback in wrong workspace", fallback: true},
+		{name: "workspace alias", alias: true},
+		{name: "fallback with workspace alias", fallback: true, alias: true},
+		{name: "same workspace", match: true},
+		{name: "fallback in same workspace", fallback: true, match: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			workspace, reported := t.TempDir(), t.TempDir()
+			if test.match {
+				reported = workspace
+			} else if test.alias {
+				reported = filepath.Join(reported, "alias")
+				if err := os.Symlink(workspace, reported); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			}
+			proc, err := d.spawn(t.Context(), "codex", reported, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.persistent = true
+			terminated := false
+			d.onConversation = func(c *conversation) {
+				c.proc.terminate = func() error {
+					terminated = true
+					return c.proc.stop()
+				}
+			}
+			d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+				return &persistenthost.Transport{Stdin: proc.stdin, Stdout: proc.stdout, SharedCodex: true, Reconnected: true}, nil
+			}
+			cwd, err := json.Marshal(reported)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv.reply("thread/start", `{"thread":{"id":"new"},"cwd":`+string(cwd)+`}`)
+			var conv ports.ChatConversation
+			if test.fallback {
+				srv.replyError("thread/resume", -32603, "thread not found")
+				conv, err = d.Resume(t.Context(), ports.ChatResumeConfig{SessionID: "retry", DataDir: t.TempDir(), WorkspacePath: workspace, ProviderConversationID: "missing", FreshIfMissing: true})
+			} else {
+				conv, err = d.Start(t.Context(), ports.ChatStartConfig{SessionID: "retry", DataDir: t.TempDir(), WorkspacePath: workspace})
+			}
+			if conv != nil {
+				defer func() { _ = conv.Close() }()
+			}
+			if test.match {
+				if err != nil || conv == nil {
+					t.Fatalf("expected a fresh thread: %v", err)
+				}
+			} else if conv != nil || err == nil || !strings.Contains(err.Error(), "workspace") {
+				t.Fatalf("expected workspace mismatch, got %v", err)
+			}
+			if terminated != !test.match {
+				t.Fatalf("host termination = %v, want %v", terminated, !test.match)
+			}
+		})
+	}
+}
+
+func TestResumeAfterRefusedFallbackDoesNotAdoptMissingThread(t *testing.T) {
+	cfg := ports.ChatResumeConfig{
+		SessionID: "retry", ProviderConversationID: "missing", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+		FreshIfMissing: true,
+	}
+	d, first := newTestDriver(t)
+	first.replyError("thread/resume", -32603, "thread not found")
+	first.reply("thread/start", `{"thread":{"id":"refused-replacement"},"cwd":"wrong"}`)
+	retryDriver, retry := newTestDriver(t)
+	retry.replyError("initialize", -32600, "Already initialized")
+	retry.reply("thread/loaded/list", `{"data":["refused-replacement"]}`)
+	d.persistent = true
+	d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+		proc, err := d.spawn(t.Context(), "codex", cfg.WorkspacePath, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &persistenthost.Transport{Stdin: proc.stdin, Stdout: proc.stdout, SharedCodex: true, Reconnected: true}, nil
+	}
+	stopErr := errors.New("shutdown unavailable")
+	d.onConversation = func(c *conversation) {
+		c.proc.terminate = func() error {
+			_ = c.proc.stop()
+			return stopErr
+		}
+	}
+	if conv, err := d.Resume(t.Context(), cfg); conv != nil || !errors.Is(err, stopErr) || !errors.Is(err, ports.ErrChatRecoveryInconclusive) {
+		t.Fatalf("expected shutdown failure, got %v", err)
+	}
+
+	d.spawn = retryDriver.spawn
+	d.onConversation = func(c *conversation) {
+		c.proc.terminate = func() error {
+			t.Error("retry must only detach")
+			return c.proc.stop()
+		}
+	}
+	cfg.FreshIfMissing = false
+	conv, err := d.Resume(t.Context(), cfg)
+	if conv != nil || !errors.Is(err, ports.ErrChatRecoveryInconclusive) {
+		t.Fatalf("got conversation %v, error %v, want inconclusive recovery", conv != nil, err)
+	}
+	if !retry.sentMethod("thread/loaded/list") || retry.sentMethod("thread/resume") || retry.sentMethod("thread/start") {
+		t.Fatal("retry must verify the loaded thread without replacing it")
 	}
 }
 
