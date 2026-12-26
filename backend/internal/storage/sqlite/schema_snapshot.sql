@@ -205,7 +205,7 @@ CREATE TABLE conversation_messages (
     provider_item_id  TEXT NOT NULL DEFAULT '',
     client_message_id TEXT NOT NULL DEFAULT '',
     created_at        TIMESTAMP NOT NULL,
-    updated_at        TIMESTAMP NOT NULL, delivery_content_json TEXT NOT NULL DEFAULT '', branch_id TEXT NOT NULL DEFAULT '', client_payload_hash TEXT, sender_session_id TEXT NOT NULL DEFAULT '', sender_project_id TEXT NOT NULL DEFAULT '', sender_display_name TEXT NOT NULL DEFAULT '', continuation INTEGER NOT NULL DEFAULT 0 CHECK (continuation IN (0, 1)), authored_by_user INTEGER NOT NULL DEFAULT 0 CHECK (authored_by_user IN (0, 1)),
+    updated_at        TIMESTAMP NOT NULL, delivery_content_json TEXT NOT NULL DEFAULT '', branch_id TEXT NOT NULL DEFAULT '', client_payload_hash TEXT, sender_session_id TEXT NOT NULL DEFAULT '', sender_project_id TEXT NOT NULL DEFAULT '', sender_display_name TEXT NOT NULL DEFAULT '', continuation INTEGER NOT NULL DEFAULT 0 CHECK (continuation IN (0, 1)), authored_by_user INTEGER NOT NULL DEFAULT 0 CHECK (authored_by_user IN (0, 1)), sender_host_id TEXT NOT NULL DEFAULT '', sender_host_session_id TEXT NOT NULL DEFAULT '', sender_host_project_id TEXT NOT NULL DEFAULT '',
     UNIQUE (conversation_id, sequence)
 );
 CREATE TABLE conversation_provider_events (
@@ -267,7 +267,7 @@ CREATE TABLE session_interface_transition_messages (
     message         TEXT NOT NULL,
     created_at      TIMESTAMP NOT NULL,
     delivered_at    TIMESTAMP
-, client_message_id TEXT NOT NULL DEFAULT '', sender_session_id TEXT NOT NULL DEFAULT '', authored_by_user BOOLEAN NOT NULL DEFAULT 0, sender_name TEXT NOT NULL DEFAULT '');
+, client_message_id TEXT NOT NULL DEFAULT '', sender_session_id TEXT NOT NULL DEFAULT '', authored_by_user BOOLEAN NOT NULL DEFAULT 0, sender_name TEXT NOT NULL DEFAULT '', sender_host_id TEXT NOT NULL DEFAULT '', sender_host_session_id TEXT NOT NULL DEFAULT '', sender_host_project_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE "review" (
     id                 TEXT PRIMARY KEY,
     session_id         TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
@@ -1055,7 +1055,7 @@ CREATE TABLE "orchestrator_follow_ups" (
     attempts INTEGER NOT NULL DEFAULT 0,
     max_attempts INTEGER NOT NULL DEFAULT 1 CHECK (max_attempts BETWEEN 1 AND 10),
     pr_seen TEXT NOT NULL DEFAULT '',
-    outcome TEXT NOT NULL DEFAULT '', created_turn_id TEXT NOT NULL DEFAULT '', fired_turn_id TEXT NOT NULL DEFAULT '',
+    outcome TEXT NOT NULL DEFAULT '', created_turn_id TEXT NOT NULL DEFAULT '', fired_turn_id TEXT NOT NULL DEFAULT '', requested_by TEXT NOT NULL DEFAULT '' CHECK (requested_by IN ('', 'user', 'orchestrator')),
     CHECK (kind <> 'timer' OR due_at IS NOT NULL),
     CHECK (kind <> 'event_watch' OR target_kind IN ('user', 'pr') OR (match_state <> '' AND target_session_id <> '')),
     CHECK (target_kind <> 'user' OR (match_state = '' AND target_session_id = '' AND (kind = 'timer' OR match_event <> ''))),
@@ -1107,6 +1107,20 @@ CREATE TABLE "session_artifact_versions" (
     harness       TEXT      NOT NULL DEFAULT '',
     restored_from INTEGER   NOT NULL DEFAULT 0,
     PRIMARY KEY (artifact_id, version)
+);
+CREATE TABLE session_folders (
+    id         TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects (id) ON DELETE CASCADE,
+    name       TEXT NOT NULL COLLATE NOCASE CHECK (name <> ''),
+    -- The agent session that made the folder; empty when the user did. Not a
+    -- reference: the folder outlives the session.
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMP NOT NULL,
+    UNIQUE (project_id, name)
+);
+CREATE TABLE session_folder_members (
+    session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+    folder_id  TEXT NOT NULL REFERENCES session_folders (id) ON DELETE CASCADE
 );
 INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (1, 0, 1, CURRENT_TIMESTAMP);
 INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (2, 1, 1, CURRENT_TIMESTAMP);
@@ -1470,7 +1484,10 @@ INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALU
 INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (360, 20261224171214639, 1, CURRENT_TIMESTAMP);
 INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (361, 20261224200401603, 1, CURRENT_TIMESTAMP);
 INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (362, 20261225053208824, 1, CURRENT_TIMESTAMP);
-INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (363, 20261225210433599, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (363, 20261225195901742, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (364, 20261225210433599, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (365, 20261226075709114, 1, CURRENT_TIMESTAMP);
+INSERT INTO "goose_db_version" ("id", "version_id", "is_applied", "tstamp") VALUES (366, 20261226145254391, 1, CURRENT_TIMESTAMP);
 INSERT INTO "app_settings" ("id", "default_session_mode", "updated_at", "cloud_offering", "harness_defaults", "version_refresh", "computer_use", "session_retention_days", "account_handoff", "limit_history", "commit_attribution", "skill_sharing", "canvas", "claude_in_chrome", "archive_on_merge", "orchestrator_mode", "notifications_revamp", "orchestrator_needs_you_notifications", "orchestrator_routine_notifications", "standalone_default") VALUES (1, 'chat', CURRENT_TIMESTAMP, 0, '{}', 1, 0, 0, 0, 0, 0, 0, 0, '', 1, 'v1', 0, 1, 0, '{}');
 INSERT INTO "agent_switch_failure_policy" ("singleton", "enabled", "consent_generation", "destination_fingerprint", "updated_at") VALUES (1, 0, '', '', CURRENT_TIMESTAMP);
 INSERT INTO "awake_state" ("id", "document") VALUES (1, '{}');
@@ -1478,7 +1495,7 @@ INSERT INTO "telemetry_lifetime_sessions" ("singleton", "count") VALUES (1, 0);
 INSERT INTO "timestamp_repair_control" ("id", "paused") VALUES (1, 0);
 INSERT INTO "telemetry_lifetime_work_sessions" ("singleton", "count") VALUES (1, 0);
 DELETE FROM sqlite_sequence;
-INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (1, 'goose_db_version', 363);
+INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (1, 'goose_db_version', 366);
 INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (2, 'change_log', 0);
 INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (3, 'model_usage_events', 0);
 INSERT INTO "sqlite_sequence" ("rowid", "name", "seq") VALUES (6, 'usage_bindings', 0);
@@ -1797,6 +1814,8 @@ CREATE INDEX idx_conversation_turns_hidden
 CREATE INDEX idx_orchestrator_open_wakes_session ON orchestrator_open_wakes(session_id);
 CREATE INDEX idx_session_artifact_versions_sha
     ON session_artifact_versions(sha256);
+CREATE INDEX idx_session_folder_members_folder ON session_folder_members (folder_id);
+CREATE UNIQUE INDEX idx_session_folders_standalone_name ON session_folders (name) WHERE project_id IS NULL;
 CREATE VIEW usage_codex_source_discovery AS
 SELECT source_id, binding_id, native_session_id,
     CASE WHEN child_ids_json IS NOT NULL AND NOT EXISTS (
@@ -2810,4 +2829,40 @@ BEGIN
         ),
         CURRENT_TIMESTAMP
     FROM sessions s WHERE s.id = NEW.session_id;
+END;
+CREATE TRIGGER session_folders_cdc_insert AFTER INSERT ON session_folders
+BEGIN
+    INSERT INTO change_log (project_id, session_id, event_type, payload, created_at)
+    VALUES (NEW.project_id, NULL, 'session_updated', '{"sessionFolders":true}', CURRENT_TIMESTAMP);
+END;
+CREATE TRIGGER session_folders_cdc_update AFTER UPDATE ON session_folders
+WHEN OLD.name <> NEW.name COLLATE BINARY
+BEGIN
+    INSERT INTO change_log (project_id, session_id, event_type, payload, created_at)
+    VALUES (NEW.project_id, NULL, 'session_updated', '{"sessionFolders":true}', CURRENT_TIMESTAMP);
+END;
+CREATE TRIGGER session_folders_cdc_delete AFTER DELETE ON session_folders
+BEGIN
+    INSERT INTO change_log (project_id, session_id, event_type, payload, created_at)
+    SELECT OLD.project_id, NULL, 'session_updated', '{"sessionFolders":true}', CURRENT_TIMESTAMP
+    WHERE OLD.project_id IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = OLD.project_id);
+END;
+CREATE TRIGGER session_folder_members_cdc_insert AFTER INSERT ON session_folder_members
+BEGIN
+    INSERT INTO change_log (project_id, session_id, event_type, payload, created_at)
+    SELECT f.project_id, NULL, 'session_updated', '{"sessionFolders":true}', CURRENT_TIMESTAMP
+    FROM session_folders AS f WHERE f.id = NEW.folder_id;
+END;
+CREATE TRIGGER session_folder_members_cdc_update AFTER UPDATE ON session_folder_members
+WHEN OLD.folder_id <> NEW.folder_id
+BEGIN
+    INSERT INTO change_log (project_id, session_id, event_type, payload, created_at)
+    SELECT f.project_id, NULL, 'session_updated', '{"sessionFolders":true}', CURRENT_TIMESTAMP
+    FROM session_folders AS f WHERE f.id = NEW.folder_id;
+END;
+CREATE TRIGGER session_folder_members_cdc_delete AFTER DELETE ON session_folder_members
+BEGIN
+    INSERT INTO change_log (project_id, session_id, event_type, payload, created_at)
+    SELECT f.project_id, NULL, 'session_updated', '{"sessionFolders":true}', CURRENT_TIMESTAMP
+    FROM session_folders AS f WHERE f.id = OLD.folder_id;
 END;
