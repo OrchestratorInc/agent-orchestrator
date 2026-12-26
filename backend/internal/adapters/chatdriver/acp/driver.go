@@ -837,6 +837,23 @@ func (d *Driver) resumeFresh(
 	return conv, nil
 }
 
+// initializeFailure builds the error for an ACP initialize that failed. The
+// provider's own stderr is the only record of why it closed the link, so the
+// newest lines go into the error text. The text then reaches the daemon log and
+// the API error. The tail is short and scrubbed (see persistenthost.AdapterLogTail).
+// The host folder and its adapter.log stay on disk for a person to read.
+func (d *Driver) initializeFailure(cfg LaunchConfig, err error) error {
+	tail := ""
+	if cfg.DataDir != "" && cfg.SessionID != "" {
+		tail = persistenthost.AdapterLogTail(cfg.DataDir, string(cfg.SessionID))
+	}
+	if tail == "" {
+		return fmt.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, err)
+	}
+	d.log.Warn("chat: ACP initialize failed", "sessionID", cfg.SessionID, "harness", d.cfg.Harness, "adapterStderr", tail)
+	return fmt.Errorf("%w: ACP initialize: %w (provider stderr: %s)", ports.ErrChatDriverIncompatible, err, tail)
+}
+
 func (d *Driver) connect(
 	ctx context.Context,
 	cfg LaunchConfig,
@@ -1025,7 +1042,7 @@ func (d *Driver) initialize(
 		if isACPAuthRequired(err) {
 			return nil, acpsdk.InitializeResponse{}, nil, normalizeACPError("ACP initialize", err)
 		}
-		return nil, acpsdk.InitializeResponse{}, nil, fmt.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, err)
+		return nil, acpsdk.InitializeResponse{}, nil, d.initializeFailure(cfg, err)
 	}
 	if d.cfg.ValidateInitialize != nil {
 		if err := d.cfg.ValidateInitialize(init); err != nil {

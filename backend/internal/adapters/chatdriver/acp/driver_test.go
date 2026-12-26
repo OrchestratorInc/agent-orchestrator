@@ -80,6 +80,14 @@ func TestPersistentACPProviderHelper(t *testing.T) {
 		recordPersistentACPCall(request.Method)
 		switch request.Method {
 		case "initialize":
+			if os.Getenv("AO_TEST_PERSISTENT_ACP_EXIT_IN_INITIALIZE") == "1" {
+				for i := 0; i < 30; i++ {
+					_, _ = fmt.Fprintf(os.Stderr, "startup noise %02d %s\n", i, strings.Repeat("n", 120))
+				}
+				_, _ = fmt.Fprintln(os.Stderr, "MUSE_ACCESS_TOKEN=supersecrettokenvalue123")
+				_, _ = fmt.Fprintln(os.Stderr, "muse: cannot read the credential file")
+				os.Exit(3)
+			}
 			if os.Getenv("AO_TEST_PERSISTENT_ACP_NO_RESUME") == "1" {
 				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}`+"\n", request.ID)
 				continue
@@ -6308,5 +6316,44 @@ func TestModelAliasAdmissionUsesTheBindingHarness(t *testing.T) {
 				t.Fatalf("Hermes selected %q, want auto:model", agent.model)
 			}
 		})
+	}
+}
+
+func TestInitializeFailureReportsTheProviderStderrAndKeepsTheHostLog(t *testing.T) {
+	dataDir := t.TempDir()
+	driver := New(Config{
+		Harness:      domain.HarnessPi,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Launch: func(context.Context, LaunchConfig) (Launch, error) {
+			return Launch{
+				Command: os.Args[0], Args: []string{"-test.run=TestPersistentACPProviderHelper"},
+				Env: map[string]string{
+					"AO_TEST_PERSISTENT_ACP_PROVIDER":           "1",
+					"AO_TEST_PERSISTENT_ACP_EXIT_IN_INITIALIZE": "1",
+				},
+			}, nil
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	_, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		SessionID: "initialize-exit", DataDir: dataDir, WorkspacePath: t.TempDir(), ProviderScopeID: "scope",
+	})
+	if !errors.Is(err, ports.ErrChatDriverIncompatible) {
+		t.Fatalf("Start error = %v, want ErrChatDriverIncompatible", err)
+	}
+	text := err.Error()
+	if !strings.Contains(text, "muse: cannot read the credential file") {
+		t.Fatalf("error has no provider stderr: %q", text)
+	}
+	if strings.Contains(text, "supersecrettokenvalue123") {
+		t.Fatalf("error leaks a secret: %q", text)
+	}
+	if strings.Contains(text, "startup noise 00") || len(text) > 2048 {
+		t.Fatalf("error is not bounded: %d bytes: %q", len(text), text)
+	}
+	// A false pass is a bounded error with the log gone. The full log must stay.
+	logBytes, readErr := os.ReadFile(filepath.Join(dataDir, "chat-hosts", "initialize-exit", "adapter.log"))
+	if readErr != nil || !strings.Contains(string(logBytes), "startup noise 00") {
+		t.Fatalf("host adapter.log was not kept: %v", readErr)
 	}
 }
