@@ -141,7 +141,7 @@ func (r *Reviewer) freshSessionID(ctx context.Context, inv ports.ReviewInvocatio
 		return derived, nil
 	}
 	session := ports.SessionRef{ID: inv.ReviewerID, WorkspacePath: inv.WorkspacePath}
-	taken, err := probe.NativeConversationExists(ctx, session, derived, nil)
+	taken, err := probe.NativeConversationExists(ctx, session, derived, inv.AccountEnv)
 	if err != nil {
 		return "", err
 	}
@@ -169,6 +169,7 @@ func (r *Reviewer) PreLaunch(ctx context.Context, inv ports.ReviewInvocation) er
 		return nil
 	}
 	return pl.PreLaunch(ctx, ports.LaunchConfig{
+		Env:           inv.AccountEnv,
 		Config:        inv.Config,
 		SessionID:     workeragent.SessionUUID(inv.ReviewerID),
 		WorkspacePath: inv.WorkspacePath,

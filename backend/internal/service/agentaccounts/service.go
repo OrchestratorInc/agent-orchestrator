@@ -1921,6 +1921,8 @@ func (s *Service) SessionAccount(ctx context.Context, id domain.SessionID, p dom
 	if bound {
 		if account, err := s.find(ctx, accountID); err == nil {
 			return account, true, nil
+		} else if !errors.Is(err, ports.ErrAgentAccountUnknown) {
+			return domain.AgentAccount{}, false, err
 		}
 	}
 	def, err := s.defaultID(ctx, p)
