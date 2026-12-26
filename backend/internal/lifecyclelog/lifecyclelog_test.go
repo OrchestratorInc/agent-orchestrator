@@ -56,6 +56,35 @@ func TestScrubRemovesSecretsAndPromptLikeText(t *testing.T) {
 	}
 }
 
+func TestScrubCredentialsKeepsQuotedText(t *testing.T) {
+	cases := map[string]struct{ in, mustNotContain, mustContain string }{
+		"url":                    {"dial https://api.example.com/v1?key=abc failed", "api.example.com", "[url]"},
+		"bearer":                 {"header Bearer sk-live-123456 rejected", "sk-live-123456", "[credential]"},
+		"assignment":             {"config token=ghp_abcdefghijklmnop invalid", "ghp_abcdefghijklmnop", "token=[redacted]"},
+		"json key":               {`{"api_key":"two secret words"}`, "secret words", `"api_key":[redacted]`},
+		"escaped quote":          {`{"password":"abc\"secret-part"} done`, "secret-part", `{"password":[redacted]} done`},
+		"trailing backslash":     {`password: "C:\dir\"`, `dir`, "password: [redacted]"},
+		"single-quoted escape":   {`api_key: 'a\'tail-part' ok`, "tail-part", "api_key: [redacted] ok"},
+		"unterminated":           {`token="abc def`, "abc def", "token=[redacted]"},
+		"escaped url tail":       {`{"password":"prefix https://example.test/\"tail-secret"}`, "tail-secret", `{"password":[redacted]}`},
+		"escaped bearer tail":    {`{"password":"Bearer abc\"tail-secret"}`, "tail-secret", `{"password":[redacted]}`},
+		"unquoted authorization": {"Authorization: Bearer abc", "abc", "Authorization: [redacted]"},
+		"opaque":                 {"id 0123456789abcdef0123456789abcdef01 unknown", "0123456789abcdef0123456789abcdef01", "[opaque]"},
+		"quoted text": {
+			`{"code":-32000,"message":"Authentication required: provider returned 401 for this workspace"}`,
+			"[text]", `"message":"Authentication required: provider returned 401 for this workspace"`,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := ScrubCredentials(tc.in)
+			if strings.Contains(got, tc.mustNotContain) || !strings.Contains(got, tc.mustContain) {
+				t.Fatalf("ScrubCredentials(%q) = %q", tc.in, got)
+			}
+		})
+	}
+}
+
 func TestRecordWritesScalarFieldsOnly(t *testing.T) {
 	dir := t.TempDir()
 	l := Open(dir, "1.2.3")
