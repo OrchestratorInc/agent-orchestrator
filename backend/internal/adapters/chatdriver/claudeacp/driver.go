@@ -101,6 +101,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 	return NewWithLiveSessions(plugin, log, onAuthRejected, nil)
 }
 
+// NewWithLiveSessions configures the Claude driver to check durable pool ownership.
 func NewWithLiveSessions(plugin claudePlugin, log *slog.Logger, onAuthRejected func(), liveSessions persistenthost.LiveSessions) ports.ChatDriver {
 	aliases := newClaudeAliasCatalog()
 	return &checkpointDriver{plugin: plugin, ChatDriver: acpdriver.New(acpdriver.Config{

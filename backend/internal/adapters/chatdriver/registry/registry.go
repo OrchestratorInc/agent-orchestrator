@@ -136,6 +136,7 @@ func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
 	return BuildWithLiveSessions(log, onClaudeAuthRejected, nil)
 }
 
+// BuildWithLiveSessions configures shared-host recovery to check durable pool ownership.
 func BuildWithLiveSessions(log *slog.Logger, onClaudeAuthRejected func(), liveSessions persistenthost.LiveSessions) *Registry {
 	r := New()
 	r.plugins = make(map[domain.AgentHarness]ports.AgentBinaryResolutionInvalidator)

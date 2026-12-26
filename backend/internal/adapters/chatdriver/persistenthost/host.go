@@ -141,6 +141,7 @@ type Descriptor struct {
 	StartedAt            time.Time `json:"startedAt"`
 }
 
+// LiveSessions loads the durable session IDs that can own a shared host.
 type LiveSessions func(context.Context) (map[string]struct{}, error)
 
 // Config identifies one provider process and its AO session ownership.
