@@ -3944,6 +3944,29 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/replacement", id: "getSessionReplacement", tag: "sessions",
+			summary:    "Report whether a session can be replaced in its worktree, with the handoff note",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SessionReplacementResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/replace", id: "replaceSession", tag: "sessions",
+			summary:    "Start a new session in the worktree and branch of a session that cannot resume",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.ReplaceSessionRequest{},
+			resps: []respUnit{
+				{http.StatusCreated, controllers.ReplaceSessionResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/pr/claim", id: "claimSessionPR", tag: "sessions",
 			summary:    "Claim an existing pull request for a session",
 			pathParams: []any{controllers.SessionIDParam{}},

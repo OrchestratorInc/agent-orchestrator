@@ -107,6 +107,16 @@ type SpawnConfig struct {
 	TaskPreparation domain.TaskPreparationToken
 	// Fork makes this spawn a copy of another session. Nil for ordinary spawns.
 	Fork *SpawnFork
+	// AdoptWorkspace makes this spawn use the worktree and branch of another
+	// session instead of making new ones. Nil for ordinary spawns.
+	AdoptWorkspace *SpawnAdoptWorkspace
+}
+
+// SpawnAdoptWorkspace names the session whose worktree and branch a new
+// session takes over. The source keeps its record; the worktree is shared and
+// is never removed while any live session uses it.
+type SpawnAdoptWorkspace struct {
+	SourceSessionID domain.SessionID
 }
 
 // SpawnFork describes a fork of an existing session. The source's worktree and

@@ -1271,6 +1271,7 @@ func Run(buildVersion string) (retErr error) {
 	// Terminal hooks pass the hook process gate: a Claude process other than
 	// the session's own must not replace its activity or transcript.
 	hookActivity := hookprocess.New(lcStack.LCM, store, runtimeAdapter, nil, log)
+	sessionReplaceSvc := wireSessionReplace(store, sessionSvc, chatSvc, teamSvc, agentAccountSvc, log)
 	teamContext, stopTeams := context.WithCancel(ctx)
 	teamDone := teamSvc.Start(teamContext)
 	defer func() { stopTeams(); <-teamDone }()
@@ -1278,6 +1279,7 @@ func Run(buildVersion string) (retErr error) {
 		Team:               teamSvc,
 		TeamCredentials:    teamCredentials,
 		SessionForks:       sessionForkSvc,
+		SessionReplace:     sessionReplaceSvc,
 		Awake:              awakeSvc,
 		Projects:           projectSvc,
 		ArtifactVersions:   lcStack.ArtifactVersions,

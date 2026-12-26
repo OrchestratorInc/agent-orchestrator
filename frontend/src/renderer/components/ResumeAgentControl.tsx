@@ -12,6 +12,8 @@ import {
 	type ResumeAgentRequestOptions,
 	useCanResumeAgent,
 } from "../hooks/useCanResumeAgent";
+import { resumeCanReplace } from "../hooks/useSessionReplacement";
+import { ReplaceSessionButton } from "./ReplaceSessionDialog";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
 import { cn } from "../lib/utils";
 import { sessionAgentExited, type WorkspaceSession } from "../types/workspace";
@@ -83,6 +85,8 @@ export function ResumeAgentControl({
 	// The principal chooses to stop an old chat process that accepts no
 	// connections; the turn that was in progress can be lost.
 	const offerStopHost = Boolean(error) && !session.cloud && resumeCanStopHost(resume.error);
+	// No stop choice helps: the principal can start a new session in the same worktree.
+	const offerReplace = Boolean(error) && !session.cloud && resumeCanReplace(resume.error);
 	const control = (
 		<>
 			<Button
@@ -100,6 +104,11 @@ export function ResumeAgentControl({
 				<p className="mt-2 text-xs leading-normal text-error" role="status">
 					{error}
 				</p>
+			) : null}
+			{offerReplace ? (
+				<div className="mt-2 flex flex-col items-start gap-1.5">
+					<ReplaceSessionButton session={session} hostId={hostId} />
+				</div>
 			) : null}
 			{offerStopHost ? (
 				<div className="mt-2 flex flex-col items-start gap-1.5">

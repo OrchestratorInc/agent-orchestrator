@@ -532,6 +532,8 @@ export interface ChatWorkspaceProps {
 	resumeCanStopHost?: boolean;
 	/** Stops that old chat process, then resumes. Offered only with resumeCanStopHost. */
 	onStopHostAndResume?: () => void | Promise<unknown>;
+	/** Starts a new session in this worktree. Offered when no resume or stop choice can help. */
+	replaceAction?: ReactNode;
 	onOpenShell?: () => void;
 	openingShell?: boolean;
 	shellError?: string;
@@ -889,6 +891,7 @@ function ChatWorkspaceContent({
 	resumeOpenElsewhere,
 	resumeCanStopHost,
 	onStopHostAndResume,
+	replaceAction,
 	onOpenShell,
 	openingShell,
 	shellError,
@@ -2248,6 +2251,7 @@ function ChatWorkspaceContent({
 							resumeOpenElsewhere={resumeOpenElsewhere}
 							resumeCanStopHost={resumeCanStopHost}
 							onStopHostAndResume={newWorkDisabled ? undefined : onStopHostAndResume}
+							replaceAction={newWorkDisabled ? undefined : replaceAction}
 							harness={snapshot.harness}
 							onOpenShell={onOpenShell}
 							openingShell={openingShell}
@@ -3057,6 +3061,7 @@ function ControllerBanner({
 	resumeOpenElsewhere,
 	resumeCanStopHost = false,
 	onStopHostAndResume,
+	replaceAction,
 	harness,
 	onOpenShell,
 	openingShell,
@@ -3082,6 +3087,7 @@ function ControllerBanner({
 	/** resumeError says the old chat process runs but accepts no connections. */
 	resumeCanStopHost?: boolean;
 	onStopHostAndResume?: () => void | Promise<unknown>;
+	replaceAction?: ReactNode;
 	harness?: string;
 	onOpenShell?: () => void;
 	openingShell?: boolean;
@@ -3219,6 +3225,7 @@ function ControllerBanner({
 									{t("chat.controller.stopHostAndResume")}
 								</Button>
 							) : null}
+							{replaceAction && resumeError && !terminated && !openElsewhere ? replaceAction : null}
 							{onResume ? (
 								<Button
 									type="button"

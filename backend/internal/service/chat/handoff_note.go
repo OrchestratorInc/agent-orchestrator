@@ -277,3 +277,9 @@ func handoffChangedFiles(ctx context.Context, workspace, base string) []string {
 	}
 	return files
 }
+
+// ChangedFiles lists the files a session changed in its worktree, from git.
+// A worktree that git cannot read lists none.
+func (s *Service) ChangedFiles(ctx context.Context, record domain.SessionRecord) []string {
+	return handoffChangedFiles(ctx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
+}
