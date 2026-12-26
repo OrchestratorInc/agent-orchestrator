@@ -644,6 +644,10 @@ export interface AOActionDetail {
 	prNumber?: number;
 	prTitle?: string;
 	error?: string;
+	automationId?: string;
+	trigger?: "schedule" | "call";
+	rrule?: string;
+	paused?: boolean;
 }
 
 /**

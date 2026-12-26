@@ -25,6 +25,7 @@ const ACTION_LABELS = {
 	"session.agent_switched": "chat.action.session.agent_switched",
 	"pull_request.claimed": "chat.action.pull_request.claimed",
 	"pull_request.created": "chat.action.pull_request.created",
+	"automation.created": "chat.action.automation.created",
 } as const;
 
 type AOActionName = keyof typeof ACTION_LABELS;
@@ -37,6 +38,7 @@ const COUNT_KEYS = {
 	"session.agent_switched": "chat.action.count.session.agent_switched",
 	"pull_request.claimed": "chat.action.count.pull_request.claimed",
 	"pull_request.created": "chat.action.count.pull_request.created",
+	"automation.created": "chat.action.count.automation.created",
 } as const;
 
 export function isAOActionName(value: string): value is AOActionName {
@@ -46,6 +48,10 @@ export function isAOActionName(value: string): value is AOActionName {
 export function aoActionName(activity: ConversationActivity): string {
 	const action = activity.detail?.action;
 	return typeof action === "string" ? action : "";
+}
+
+export function isAutomationCreated(item: ConversationItem | undefined): boolean {
+	return item?.kind === "activity" && item.activityKind === "ao_action" && aoActionName(item) === "automation.created" && item.status === "completed";
 }
 
 export function summarizeAOActions(activities: ConversationActivity[]): string {

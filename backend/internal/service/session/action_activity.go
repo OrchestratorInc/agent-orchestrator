@@ -31,6 +31,7 @@ const (
 	// actionPullRequestCreated is part of the wire vocabulary. No daemon
 	// boundary creates a pull request today, so nothing emits it.
 	actionPullRequestCreated = "pull_request.created"
+	actionAutomationCreated  = "automation.created"
 )
 
 const actionTextCap = 160
@@ -59,6 +60,10 @@ type actionDetail struct {
 	PRNumber        int    `json:"prNumber,omitempty"`
 	PRTitle         string `json:"prTitle,omitempty"`
 	Error           string `json:"error,omitempty"`
+	AutomationID    string `json:"automationId,omitempty"`
+	Trigger         string `json:"trigger,omitempty"`
+	RRule           string `json:"rrule,omitempty"`
+	Paused          bool   `json:"paused,omitempty"`
 }
 
 func (s *Service) recordAction(ctx context.Context, audience domain.SessionID, detail actionDetail, status domain.ActivityStatus) {
@@ -142,6 +147,8 @@ func actionSummary(action string) string {
 		return "Claimed a pull request"
 	case actionPullRequestCreated:
 		return "Created a pull request"
+	case actionAutomationCreated:
+		return "Created an automation"
 	default:
 		return "Orchestrator action"
 	}
@@ -320,6 +327,24 @@ func (s *Service) recordClaimed(ctx context.Context, id domain.SessionID, pr dom
 		PRTitle:         pr.Title,
 		Error:           actionErrorText(err),
 	}, status)
+}
+
+// RecordAutomationCreated shows an automation in the chat of the session whose agent created it.
+func (s *Service) RecordAutomationCreated(ctx context.Context, automation domain.Automation) {
+	audience := domain.SessionID(caller.From(ctx))
+	if audience == "" || automation.ID == "" {
+		return
+	}
+	s.recordAction(ctx, audience, actionDetail{
+		Action:       actionAutomationCreated,
+		OperationID:  string(automation.ID),
+		AutomationID: string(automation.ID),
+		DisplayName:  automation.DisplayName,
+		Harness:      string(automation.Harness),
+		Trigger:      automation.Trigger,
+		RRule:        automation.RRuleText,
+		Paused:       !automation.Enabled,
+	}, domain.ActivityStatusCompleted)
 }
 
 type spawnParentReader interface {
