@@ -4,6 +4,8 @@ import type { ProjectOrchestratorAction } from "../hooks/useProjectOrchestratorA
 import { ProjectBoardActions } from "./ProjectBoardActions";
 import { TooltipProvider } from "./ui/tooltip";
 
+vi.mock("../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v1" }));
+
 const actions: ProjectOrchestratorAction = {
 	projectId: undefined,
 	hostId: undefined,
