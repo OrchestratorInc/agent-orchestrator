@@ -89,6 +89,10 @@ const deferredLocalizationFiles = new Set([
 	"components/TeamThreads.tsx",
 	"components/TeamView.tsx",
 	"components/usage/SidebarUsageSummary.tsx",
+	// #40 and #45 were written before this gate was enforced and merged with it in
+	// the integration PR. Localize them next, then remove these two lines.
+	"components/PilotDependencyMenu.tsx",
+	"components/PilotRelease.tsx",
 ]);
 
 function rendererFiles(directory: string): string[] {
