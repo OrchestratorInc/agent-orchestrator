@@ -880,6 +880,9 @@ type ReviewRun struct {
 	CancelRequestedAt       sql.NullTime
 	EndedAt                 sql.NullTime
 	RequesterSessionID      domain.SessionID
+	Findings                string
+	PublishState            string
+	PublishError            string
 }
 
 type Session struct {

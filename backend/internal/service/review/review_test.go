@@ -17,6 +17,7 @@ import (
 
 type fakeStore struct {
 	run                     domain.ReviewRun
+	beforeClaim             func()
 	ok                      bool
 	review                  domain.Review
 	reviewOK                bool
@@ -71,7 +72,10 @@ func (f *fakeStore) UpdateReviewActivity(_ context.Context, id string, state dom
 	return true, nil
 }
 
-func (f *fakeStore) GetReviewRun(_ context.Context, id string) (domain.ReviewRun, bool, error) {
+func (f *fakeStore) GetReviewRun(ctx context.Context, id string) (domain.ReviewRun, bool, error) {
+	if ctx.Err() != nil {
+		return domain.ReviewRun{}, false, ctx.Err()
+	}
 	for _, run := range f.batchRuns {
 		if run.ID == id {
 			return run, true, nil
@@ -117,6 +121,12 @@ func (f *fakeStore) TransitionReviewRun(_ context.Context, id string, from []dom
 		if patch.GithubReviewID != nil {
 			run.GithubReviewID = *patch.GithubReviewID
 		}
+		if patch.Findings != nil {
+			run.Findings = patch.Findings
+		}
+		if patch.PublishState != "" {
+			run.PublishState = patch.PublishState
+		}
 		if patch.AutoInjectReview != nil {
 			run.AutoInjectReview = *patch.AutoInjectReview
 		}
@@ -151,6 +161,60 @@ func (f *fakeStore) TransitionReviewRun(_ context.Context, id string, from []dom
 func (f *fakeStore) ListReviewRunsByBatch(context.Context, domain.SessionID, string) ([]domain.ReviewRun, error) {
 	out := append([]domain.ReviewRun(nil), f.batchRuns...)
 	return out, nil
+}
+
+// updateRun applies change to the stored run with id when guard allows it.
+func (f *fakeStore) updateRun(id string, guard func(domain.ReviewRun) bool, change func(*domain.ReviewRun)) bool {
+	for i := range f.batchRuns {
+		if f.batchRuns[i].ID == id {
+			if !guard(f.batchRuns[i]) {
+				return false
+			}
+			change(&f.batchRuns[i])
+			if f.run.ID == id {
+				f.run = f.batchRuns[i]
+			}
+			return true
+		}
+	}
+	if f.run.ID != id || !guard(f.run) {
+		return false
+	}
+	change(&f.run)
+	return true
+}
+
+func (f *fakeStore) ResubmitReviewRunAfterFailedPublish(_ context.Context, id, body string, findings []domain.ReviewFinding) (bool, error) {
+	if f.beforeClaim != nil {
+		f.beforeClaim()
+	}
+	return f.updateRun(id, func(r domain.ReviewRun) bool {
+		return r.Status == domain.ReviewRunCompleted && r.PublishState == domain.ReviewPublishFailed
+	}, func(r *domain.ReviewRun) {
+		r.Body, r.Findings, r.PublishState, r.PublishError = body, findings, domain.ReviewPublishPending, ""
+	}), nil
+}
+
+func (f *fakeStore) ClaimReviewRunPublication(_ context.Context, id string) (bool, error) {
+	if f.beforeClaim != nil {
+		f.beforeClaim()
+	}
+	return f.updateRun(id, func(r domain.ReviewRun) bool {
+		return r.Status == domain.ReviewRunCompleted && r.PublishState == domain.ReviewPublishPending
+	}, func(r *domain.ReviewRun) { r.PublishState, r.PublishError = domain.ReviewPublishPublishing, "" }), nil
+}
+
+func (f *fakeStore) FinishReviewRunPublication(ctx context.Context, id string, state domain.ReviewPublishState, publishError, githubReviewID string) error {
+	if _, bounded := ctx.Deadline(); bounded {
+		return errors.New("the outcome must outlive the post's deadline")
+	}
+	f.updateRun(id, func(r domain.ReviewRun) bool { return r.PublishState == domain.ReviewPublishPublishing }, func(r *domain.ReviewRun) {
+		r.PublishState, r.PublishError = state, publishError
+		if githubReviewID != "" {
+			r.GithubReviewID = githubReviewID
+		}
+	})
+	return nil
 }
 
 func (f *fakeStore) ListPRsBySession(context.Context, domain.SessionID) ([]domain.PullRequest, error) {
@@ -1420,4 +1484,166 @@ func TestTriggerRequestedNamedPRSkipsTheBranchLookup(t *testing.T) {
 	if strings.Join(order, ",") != "refresh "+url+",trigger "+url || refresher.finds != 0 {
 		t.Fatalf("order = %v finds = %d, want the named PR attached and reviewed without a branch lookup", order, refresher.finds)
 	}
+}
+
+type fakeReviewPublisher struct {
+	requests []ports.SCMReviewPostRequest
+	errs     []error
+}
+
+func (f *fakeReviewPublisher) PublishReview(_ context.Context, request ports.SCMReviewPostRequest) (ports.SCMReviewPostResult, error) {
+	f.requests = append(f.requests, request)
+	if n := len(f.requests); n <= len(f.errs) && f.errs[n-1] != nil {
+		return ports.SCMReviewPostResult{}, f.errs[n-1]
+	}
+	return ports.SCMReviewPostResult{ID: "555"}, nil
+}
+
+// A reviewer without GitHub write access submits only to AO, and AO posts the
+// review. It posts each run once: a refused post can be corrected and posted
+// again, an unclear answer never is.
+func TestSubmitPublishesTheReviewItself(t *testing.T) {
+	const prURL = "https://github.com/o/r/pull/1"
+	finding := domain.ReviewFinding{Path: "calc.py", Line: 10, Body: "[P2] median is off by one"}
+	setup := func(errs ...error) (*fakeStore, *fakeReviewPublisher, *Service) {
+		st := &fakeStore{
+			ok:  true,
+			run: domain.ReviewRun{ID: "run-1", SessionID: "mer-1", Harness: domain.ReviewerCodex, PRURL: prURL, TargetSHA: "sha1", Status: domain.ReviewRunRunning},
+			prs: []domain.PullRequest{{URL: prURL, Provider: "github", Repo: "o/r", Number: 1, HeadSHA: "sha1"}},
+		}
+		pub := &fakeReviewPublisher{errs: errs}
+		return st, pub, New(nil, st, WithReviewPublisher(pub))
+	}
+	submit := func(t *testing.T, svc *Service, findings ...domain.ReviewFinding) domain.ReviewRun {
+		t.Helper()
+		runs, err := svc.SubmitMany(context.Background(), "mer-1", []SubmittedReview{{RunID: "run-1", Verdict: domain.VerdictChangesRequested, Body: "Fix median.", Findings: findings}})
+		if err != nil {
+			t.Fatalf("SubmitMany: %v", err)
+		}
+		return runs[0]
+	}
+
+	t.Run("posts once, marked as AO's", func(t *testing.T) {
+		st, pub, svc := setup()
+		run := submit(t, svc, finding)
+		if len(pub.requests) != 1 {
+			t.Fatalf("posts = %d, want 1", len(pub.requests))
+		}
+		req := pub.requests[0]
+		if req.PR.Repo.Owner != "o" || req.PR.Repo.Name != "r" || req.PR.Number != 1 || req.CommitID != "sha1" {
+			t.Fatalf("post target = %+v commit %q, want o/r#1 at sha1", req.PR, req.CommitID)
+		}
+		if !strings.Contains(req.Body, domain.ReviewRunMarker("run-1")) || len(req.Findings) != 1 || req.Findings[0] != finding {
+			t.Fatalf("post = %+v, want the marked body and the finding", req)
+		}
+		if run.PublishState != domain.ReviewPublishPublished || run.GithubReviewID != "555" || st.run.GithubReviewID != "555" {
+			t.Fatalf("run = %+v, stored %+v, want published as 555", run, st.run)
+		}
+		submit(t, svc, finding)
+		if len(pub.requests) != 1 {
+			t.Fatalf("a repeated submit posted again: %d posts", len(pub.requests))
+		}
+	})
+
+	t.Run("a refused post is corrected and posted", func(t *testing.T) {
+		st, pub, svc := setup(fmt.Errorf("%w: line 99 is not in the diff", ports.ErrSCMRejected))
+		run := submit(t, svc, domain.ReviewFinding{Path: "calc.py", Line: 99, Body: "x"})
+		if run.PublishState != domain.ReviewPublishFailed || !strings.Contains(run.PublishError, "line 99") {
+			t.Fatalf("run = %+v, want failed with GitHub's reason", run)
+		}
+		run = submit(t, svc, finding)
+		if len(pub.requests) != 2 || pub.requests[1].Findings[0] != finding || run.PublishState != domain.ReviewPublishPublished || st.run.GithubReviewID != "555" {
+			t.Fatalf("after correction: posts %d, run %+v", len(pub.requests), run)
+		}
+	})
+
+	t.Run("a delayed submit posts the corrected review", func(t *testing.T) {
+		st, pub, svc := setup()
+		st.beforeClaim = func() { st.run.Findings = []domain.ReviewFinding{finding} }
+		run := submit(t, svc, domain.ReviewFinding{Path: "calc.py", Line: 99, Body: "x"})
+		if len(pub.requests) != 1 || pub.requests[0].Findings[0] != finding || run.Findings[0] != finding {
+			t.Fatalf("posts %+v, run %+v, want the stored finding posted", pub.requests, run)
+		}
+	})
+
+	t.Run("a submit that lost the claim reports the post in progress", func(t *testing.T) {
+		st, pub, svc := setup()
+		st.beforeClaim = func() { st.run.PublishState = domain.ReviewPublishPublishing }
+		if run := submit(t, svc, finding); len(pub.requests) != 0 || run.PublishState != domain.ReviewPublishPublishing {
+			t.Fatalf("posts %d, run %+v, want publishing", len(pub.requests), run)
+		}
+	})
+
+	t.Run("a correction that lost to another one reports the posted review", func(t *testing.T) {
+		st, pub, svc := setup(fmt.Errorf("%w: line 99 is not in the diff", ports.ErrSCMRejected))
+		submit(t, svc, finding)
+		st.beforeClaim = func() { st.run.PublishState, st.run.GithubReviewID = domain.ReviewPublishPublished, "777" }
+		if run := submit(t, svc, finding); len(pub.requests) != 1 || run.PublishState != domain.ReviewPublishPublished || run.GithubReviewID != "777" {
+			t.Fatalf("posts %d, run %+v, want the other submit's review", len(pub.requests), run)
+		}
+	})
+
+	t.Run("an expired request still returns the outcome", func(t *testing.T) {
+		_, pub, svc := setup()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if run, err := svc.Submit(ctx, "mer-1", "run-1", domain.VerdictApproved, "LGTM", ""); err != nil || len(pub.requests) != 1 || run.GithubReviewID != "555" {
+			t.Fatalf("err %v, posts %d, run %+v, want it posted", err, len(pub.requests), run)
+		}
+	})
+
+	t.Run("a blank body cannot request changes", func(t *testing.T) {
+		_, pub, svc := setup()
+		if _, err := svc.Submit(context.Background(), "mer-1", "run-1", domain.VerdictChangesRequested, " \n", ""); !errors.Is(err, ErrInvalid) || len(pub.requests) != 0 {
+			t.Fatalf("err = %v, posts %d, want ErrInvalid and no post", err, len(pub.requests))
+		}
+	})
+
+	t.Run("an unclear answer is not posted again", func(t *testing.T) {
+		_, pub, svc := setup(fmt.Errorf("%w: connection reset", ports.ErrSCMOutcomeUnknown))
+		if run := submit(t, svc, finding); run.PublishState != domain.ReviewPublishUncertain {
+			t.Fatalf("run = %+v, want uncertain", run)
+		}
+		submit(t, svc, finding)
+		if len(pub.requests) != 1 {
+			t.Fatalf("posts = %d, want 1", len(pub.requests))
+		}
+	})
+
+	t.Run("a reviewer that posts first is never posted for", func(t *testing.T) {
+		st, pub, svc := setup()
+		st.run.Harness = domain.ReviewerCursor
+		if run := submit(t, svc, finding); len(pub.requests) != 0 || run.PublishState != domain.ReviewPublishNone {
+			t.Fatalf("posts %d, run %+v, want the verdict recorded only", len(pub.requests), run)
+		}
+	})
+
+	t.Run("a provider without a review API keeps the verdict", func(t *testing.T) {
+		_, _, svc := setup(fmt.Errorf("%w: reviews for provider gitlab", ports.ErrSCMUnsupported))
+		if run := submit(t, svc, finding); run.Status != domain.ReviewRunCompleted || run.PublishState != domain.ReviewPublishNone || run.PublishError != "" {
+			t.Fatalf("run = %+v, want completed with no publication", run)
+		}
+	})
+
+	t.Run("a bad batch item does not hold back the one before it", func(t *testing.T) {
+		st, pub, svc := setup()
+		_, err := svc.SubmitMany(context.Background(), "mer-1", []SubmittedReview{
+			{RunID: "run-1", Verdict: domain.VerdictApproved, Body: "LGTM"},
+			{RunID: "run-1", Verdict: "bogus"},
+		})
+		if err == nil || len(pub.requests) != 1 || st.run.PublishState != domain.ReviewPublishPublished {
+			t.Fatalf("err %v, posts %d, run %+v, want the first review posted", err, len(pub.requests), st.run)
+		}
+	})
+
+	t.Run("a review the reviewer posted itself is not posted again", func(t *testing.T) {
+		_, pub, svc := setup()
+		run, err := svc.Submit(context.Background(), "mer-1", "run-1", domain.VerdictApproved, "LGTM", "987")
+		if err != nil {
+			t.Fatalf("Submit: %v", err)
+		}
+		if len(pub.requests) != 0 || run.PublishState != domain.ReviewPublishPublished || run.GithubReviewID != "987" {
+			t.Fatalf("posts %d, run %+v, want the reviewer's review kept", len(pub.requests), run)
+		}
+	})
 }

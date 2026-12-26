@@ -71,7 +71,11 @@ ao review ls mer-3
 
 ### ao review submit
 
-Record a reviewer's result for a worker's PR.
+Record a reviewer's result for a worker's PR. For Claude Code and Codex reviewers,
+Orchestrator then posts the review and its inline comments to the PR, so the
+reviewer needs no GitHub write access. The command fails if GitHub refuses the
+review; fix the inline comments and run it again. Other reviewers post the review
+themselves first and pass its id with `--review-id`.
 
 **Syntax:**
 ```
@@ -84,15 +88,18 @@ ao review submit [worker-session-id] [flags]
 |---|---|---|
 | `--body string` | Review body: a path to a Markdown file, or `-` to read from stdin | - |
 | `--body-json string` | Review body as one JSON string (a path, or `-` for stdin), so a shell-restricted reviewer can write any character as a JSON escape. Cannot be combined with `--body` | - |
-| `--review-id string` | Id of the GitHub PR review just posted (the `.id` from the `gh api` POST that created the review) | - |
-| `--reviews string` | JSON review results array or object: a path, or `-` to read from stdin | - |
+| `--comment-body stringArray` | Text of one inline comment; give `--comment-path`, `--comment-line` and `--comment-body` once per comment | - |
+| `--comment-line stringArray` | Line in the PR's version of the file for the matching `--comment-path`, or `LEFT:<n>` for a deleted line | - |
+| `--comment-path stringArray` | File of one inline comment | - |
+| `--review-id string` | Id of a GitHub PR review the reviewer already posted itself; Orchestrator then does not post one | - |
+| `--reviews string` | JSON review results array or object: a path, or `-` to read from stdin. Each review may carry `comments` (`path`, `line`, `side`, `body`) | - |
 | `--run string` | Review run id | Required |
 | `--session string` | Worker session id (or pass it as the positional argument) | - |
 | `--verdict string` | Review verdict: `approved` or `changes_requested` | Required |
 
 If the local daemon is restarting when a result is submitted, Orchestrator retains the
 parsed result in memory and retries the same idempotent request for up to 30
-seconds. Validation errors return immediately. If the daemon remains unavailable,
+seconds. The command waits for the GitHub post. If it says the post may or may not have gone through, do not submit again. Validation errors return immediately. If the daemon remains unavailable,
 the command reports failure and can be repeated safely; daemon idempotency
 handles the case where an earlier connection dropped after committing the result.
 
@@ -106,6 +113,12 @@ ao review submit mer-3 --run review-run-1 --verdict approved
 ```bash
 # Submit a changes-requested review with a body from stdin
 echo "Please fix the null check on line 42." | ao review submit --session mer-3 --run review-run-1 --verdict changes_requested --body -
+```
+
+```bash
+# Submit a changes-requested review with one inline comment
+echo "Requesting changes." | ao review submit --session mer-3 --run review-run-1 --verdict changes_requested --body - \
+  --comment-path src/calc.py --comment-line 10 --comment-body '[P2] median() returns the upper middle for even-length input.'
 ```
 
 ---
