@@ -138,6 +138,7 @@ import { isLinuxPlatform, isMacPlatform } from "../../lib/platform";
 import { handleTerminalTabListKeyDown } from "../../lib/terminal-tabs";
 import { agentLabel } from "../../lib/agent-options";
 import { labelForHost } from "../../lib/host-clients";
+import { sessionHostId } from "../../lib/hosts";
 import type { ApprovalMode } from "../../types/conversation";
 import type { ConversationLocalEcho, UpdateAttachmentLeases } from "../../hooks/useConversation";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
@@ -261,7 +262,6 @@ import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequest
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { accountFailure, daemonTurnIds, isHumanSteer, replacedBotNotices, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
-import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
@@ -2955,9 +2955,10 @@ function ChatWorkspaceContent({
 		return () => window.clearTimeout(timer);
 	}, [conversationEmpty]);
 
+	const filesHostId = sessionHostId(session, activeRemoteHostId);
 	const markdownFileSource = useMemo(
-		() => markdownFilePreviewSource(snapshot.sessionId, activeRemoteHostId, session?.cloud?.orgId),
-		[snapshot.sessionId, activeRemoteHostId, session?.cloud?.orgId],
+		() => ({ sessionId: snapshot.sessionId, hostId: filesHostId }),
+		[snapshot.sessionId, filesHostId],
 	);
 	// What the chips in the composer and in sent messages show on hover.
 	const chipSessionSourceKind = sessionLinkSourceKind ?? (session?.cloud ? "cloud" : undefined);

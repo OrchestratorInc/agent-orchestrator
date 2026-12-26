@@ -25,9 +25,11 @@ import { usePierreFileHighlightReady } from "../hooks/usePierreFileHighlight";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { subscribeArtifactFileChanges } from "../lib/artifact-file-events";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
-import { sessionUiKey } from "../lib/hosts";
+import { apiErrorCode } from "../lib/api-client";
+import { cloudHostOrg, sessionUiKey } from "../lib/hosts";
 import { cn } from "../lib/utils";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
+import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { fileMediaKind, type FileMediaKind } from "../lib/file-media";
 import { officeKind } from "../lib/office-files";
 import { rememberedFileDisplayMode, useUiStore, type FileDisplayMode } from "../stores/ui-store";
@@ -65,6 +67,7 @@ import { isMermaidPath, isSvgPath } from "../lib/image-files";
 import { filePathBasename, splitFilePathSegments } from "../../shared/local-file";
 
 export type FileViewMode = FileDisplayMode;
+export type SaveFileEdit = () => Promise<true | CloudErrorCopy>;
 export type FileOpenOptions = { annotationRange?: FileAnnotationRange; source?: FilesSource; previousPath?: string; center?: boolean; commitSha?: string; editing?: boolean; line?: number; mode?: FileViewMode; scope?: WorkspaceDiffScope };
 
 const DEFAULT_FILES_SOURCE: FilesSource = { kind: "workspace" };
@@ -100,6 +103,8 @@ export function FileContentPane({
 	initialRequestKey = 0,
 	commitSha,
 	onDirtyChange,
+	onEdit,
+	onSaveReady,
 	onInitialLineConsumed,
 	onContentReady,
 	path,
@@ -127,6 +132,8 @@ export function FileContentPane({
 	initialRequestKey?: number;
 	commitSha?: string;
 	onDirtyChange?: (dirty: boolean) => void;
+	onEdit?: () => void;
+	onSaveReady?: (save: SaveFileEdit | null) => void;
 	onInitialLineConsumed?: (requestKey: number) => void;
 	onContentReady?: () => void;
 	path: string | null;
@@ -204,6 +211,8 @@ export function FileContentPane({
 	const [draftFingerprint, setDraftFingerprint] = useState("");
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState("");
+	const [conflict, setConflict] = useState<{ draftFingerprint: string; newer: string }>();
+	const overwriteFingerprint = editing && conflict?.draftFingerprint === draftFingerprint ? conflict.newer : undefined;
 	// Warm syntax highlighting without withholding readable file contents.
 	const sourceHighlightReady = usePierreFileHighlightReady(path);
 	useEffect(() => {
@@ -281,6 +290,7 @@ export function FileContentPane({
 		setEditing(initialEditing && source.kind !== "snapshot" && source.kind !== "local");
 		setDraft("");
 		setDraftFingerprint("");
+		setConflict(undefined);
 		setSaveError("");
 	}, [commitSha, hostId, initialEditing, initialMode, initialRequestKey, path, rememberDisplayMode, scope, sessionId, source, uiSessionId,displayModePath]);
 	const selectMode = (next: FileViewMode) => {
@@ -297,10 +307,10 @@ export function FileContentPane({
 		onDirtyChange?.(hasUnsavedChanges);
 	}, [hasUnsavedChanges, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
-	const saveEditing = useCallback(async () => {
+	const saveEditing = useCallback(async (): Promise<true | CloudErrorCopy> => {
 		const detail = query.data;
 		const expectedFileFingerprint = draftFingerprint || detail?.fileFingerprint;
-		if (source.kind === "snapshot" || source.kind === "local" || !path || !expectedFileFingerprint || saving) return;
+		if (source.kind === "snapshot" || source.kind === "local" || !path || !expectedFileFingerprint) return { summary: t("files.saveUnavailable"), retryable: false };
 		setSaving(true);
 		setSaveError("");
 		try {
@@ -326,7 +336,7 @@ export function FileContentPane({
 				setDraft("");
 				setDraftFingerprint("");
 				setMode(initialMode);
-				return;
+				return true;
 			}
 			if (source.kind === "memory") {
 				const saved = await updateSessionMemoryFile({
@@ -341,7 +351,7 @@ export function FileContentPane({
 				setEditing(false);
 				setDraft("");
 				setDraftFingerprint("");
-				return;
+				return true;
 			}
 			const saved = await updateSessionWorkspaceFile({
 				content: draft,
@@ -366,20 +376,40 @@ export function FileContentPane({
 			setEditing(false);
 			setDraft("");
 			setDraftFingerprint("");
+			return true;
 		} catch (error) {
 			const errObj = error as { code?: string; status?: number } | null;
-			const isConflict = errObj?.code === "WORKSPACE_FILE_STALE" || errObj?.code === "ARTIFACT_FILE_STALE" || errObj?.status === 409;
+			const cloudConflict = cloudHostOrg(hostId) !== undefined && error instanceof Error && apiErrorCode(error.cause) === "WORKSPACE_FILE_STALE";
+			const isConflict = cloudConflict || errObj?.code === "WORKSPACE_FILE_STALE" || errObj?.code === "ARTIFACT_FILE_STALE" || errObj?.status === 409;
 			if (isConflict) {
 				const refreshed = await query.refetch({ cancelRefetch: false }).catch(() => undefined);
-				if (refreshed?.data?.fileFingerprint) {
-					setDraftFingerprint(refreshed.data.fileFingerprint);
+				const newer = refreshed?.isError ? undefined : refreshed?.data?.fileFingerprint;
+				if (newer && newer !== expectedFileFingerprint && cloudConflict) {
+					setConflict({ draftFingerprint: expectedFileFingerprint, newer });
+					const summary = t("files.overwriteChanged");
+					setSaveError(summary);
+					return { summary, retryable: false };
 				}
+				if (newer) setDraftFingerprint(newer);
 			}
-			setSaveError(error instanceof Error ? error.message : t("files.saveError"));
+			const summary = error instanceof Error ? error.message : t("files.saveError");
+			setSaveError(summary);
+			return { summary, retryable: true };
 		} finally {
 			setSaving(false);
 		}
-	}, [commitSha, draft, draftFingerprint, initialMode, path, query, queryClient, saving, scope, sessionId, source, hostId, t]);
+	}, [commitSha, draft, draftFingerprint, initialMode, path, query, queryClient, scope, sessionId, source, hostId, t]);
+	const inFlightSave = useRef<Promise<true | CloudErrorCopy> | null>(null);
+	const save = useCallback(() => {
+		if (!hasUnsavedChanges) return Promise.resolve(true as const);
+		if (overwriteFingerprint) return Promise.resolve({ summary: t("files.overwriteChanged"), retryable: false });
+		inFlightSave.current ??= saveEditing().finally(() => { inFlightSave.current = null; });
+		return inFlightSave.current;
+	}, [hasUnsavedChanges, overwriteFingerprint, saveEditing, t]);
+	useEffect(() => {
+		onSaveReady?.(save);
+		return () => onSaveReady?.(null);
+	}, [onSaveReady, save]);
 	useEffect(() => {
 		if (!active || !editing) return;
 		const onSaveShortcut = (event: KeyboardEvent) => {
@@ -390,11 +420,21 @@ export function FileContentPane({
 				|| event.shiftKey
 			) return;
 			event.preventDefault();
-			if (!saving && hasUnsavedChanges) void saveEditing();
+			void save();
 		};
 		window.addEventListener("keydown", onSaveShortcut, true);
 		return () => window.removeEventListener("keydown", onSaveShortcut, true);
-	}, [active, editing, hasUnsavedChanges, saveEditing, saving]);
+	}, [active, editing, save]);
+	const allowOverwrite = overwriteFingerprint ? () => {
+		setDraftFingerprint(overwriteFingerprint);
+		setSaveError("");
+	} : undefined;
+	const saveErrorNode = saveError ? (
+		<div className="flex items-center gap-2 border-t border-error/40 bg-error/10 px-3 py-2 text-xs text-error" role="alert">
+			<p className="min-w-0 flex-1">{saveError}</p>
+			{allowOverwrite ? <Button onClick={allowOverwrite} size="sm" variant="destructive-ghost">{t("files.allowOverwrite")}</Button> : null}
+		</div>
+	) : null;
 	const refetch = refreshSource;
 	const retryAction = <span data-file-annotation-retry={annotationRange?.requestKey}><RetryButton onClick={() => void refetch()} /></span>;
 
@@ -430,7 +470,8 @@ export function FileContentPane({
 	if (query.isPending) {
 		return <PanelMessage>{t("files.loadingDiff")}</PanelMessage>;
 	}
-	if (query.error) {
+	const cloudSessionAsleep = ["SESSION_PAUSED", "WORKER_UNAVAILABLE"].includes(apiErrorCode(query.error?.cause) ?? "");
+	if (query.error && !(cloudSessionAsleep && query.data)) {
 		return (
 			<PanelMessage action={retryAction}>
 				{query.error.message || t("files.error.loadFile")}
@@ -447,7 +488,9 @@ export function FileContentPane({
 
 	const detail = query.data;
 	// A historical/staged view must never show the current worktree's media.
-	const mediaKind = (source.kind === "snapshot" && fileMediaKind(path)==="image") || source.kind === "artifact" || (source.kind === "local" && !detail.deleted && detail.binary) || (source.kind === "workspace" && !commitSha && !detail.deleted && detail.binary && (scope === "combined" || scope === "uncommitted" || scope === "unstaged" || scope === "untracked"))
+	// Cloud serves images only, not PDFs or video.
+	const servedMedia = !cloudHostOrg(hostId) || fileMediaKind(path) === "image";
+	const mediaKind = (source.kind === "snapshot" && fileMediaKind(path)==="image") || source.kind === "artifact" || (source.kind === "local" && !detail.deleted && detail.binary) || (source.kind === "workspace" && servedMedia && !commitSha && !detail.deleted && detail.binary && (scope === "combined" || scope === "uncommitted" || scope === "unstaged" || scope === "untracked"))
 		? fileMediaKind(path) : undefined;
 	const mediaOnly = Boolean(mediaKind && !detail.imageMediaType);
 	const markdownAvailable = canRenderMarkdown(path, detail);
@@ -474,7 +517,7 @@ export function FileContentPane({
 			) : null}
 			<CompleteFileView active={active} annotationRange={annotationRange} annotationReady={annotationReady}
 				annotation={newerLiveText ? { ...annotation, begin: () => {} } : annotation}
-				detail={displayDetail}
+				detail={editing && draftFingerprint ? { ...displayDetail, content: draft } : displayDetail}
 				editing={editing && effectiveMode === "file"}
 				revealLine={initialLine ? { line: initialLine, requestKey: initialRequestKey } : undefined}
 				onEditChange={setDraft}
@@ -498,12 +541,17 @@ export function FileContentPane({
 		: canRenderMermaid(path, detail) ? <div className="p-3"><MermaidBlock code={detail.content} /></div>
 		: <SvgFileView content={detail.content} notes={source.kind === "artifact" && source.savedVersion === undefined} path={path} />;
 	const beginEditing = () => {
+		if (onEdit) {
+			onEdit();
+			return;
+		}
 		setMode("file");
 		if (source.kind !== "memory") {
 			cancelFileAnnotations(annotation, (target) => target.surface !== "review" && target.path === detail.path);
 		}
 		setDraft(detail.content);
 		setDraftFingerprint(detail.fileFingerprint ?? "");
+		setConflict(undefined);
 		setSaveError("");
 		setEditing(true);
 	};
@@ -578,7 +626,7 @@ export function FileContentPane({
 			{editing ? (
 				<div className="flex shrink-0 items-center gap-1">
 					<Button aria-label={t("files.cancelEditing")} disabled={saving} onClick={cancelEditing} size="xs" type="button" variant="ghost"><X aria-hidden="true" className="size-icon-sm" />{t("files.cancelEditing")}</Button>
-					<Button loading={saving} loadingLabel={t("settings.agentAccounts.saving")} aria-label={t("files.saveFile")} disabled={!hasUnsavedChanges} onClick={() => void saveEditing()} size="xs" type="button" variant="primary"><Save aria-hidden="true" className="size-icon-sm" />{t("files.saveFile")}</Button>
+					<Button loading={saving} loadingLabel={t("settings.agentAccounts.saving")} aria-label={t("files.saveFile")} disabled={!hasUnsavedChanges || Boolean(overwriteFingerprint)} onClick={() => void save()} size="xs" type="button" variant="primary"><Save aria-hidden="true" className="size-icon-sm" />{t("files.saveFile")}</Button>
 				</div>
 			) : (
 				<div className="flex shrink-0 items-center gap-0.5">
@@ -635,7 +683,7 @@ export function FileContentPane({
 	const headerActions = menuActions ? (editing ? (
 		<div className="flex shrink-0 items-center gap-1">
 			<Button aria-label={t("files.cancelEditing")} disabled={saving} onClick={cancelEditing} size="xs" type="button" variant="ghost"><X aria-hidden="true" className="size-icon-sm" />{t("files.cancelEditing")}</Button>
-			<Button loading={saving} loadingLabel={t("settings.agentAccounts.saving")} aria-label={t("files.saveFile")} disabled={!hasUnsavedChanges} onClick={() => void saveEditing()} size="xs" type="button" variant="primary"><Save aria-hidden="true" className="size-icon-sm" />{t("files.saveFile")}</Button>
+			<Button loading={saving} loadingLabel={t("settings.agentAccounts.saving")} aria-label={t("files.saveFile")} disabled={!hasUnsavedChanges || Boolean(overwriteFingerprint)} onClick={() => void save()} size="xs" type="button" variant="primary"><Save aria-hidden="true" className="size-icon-sm" />{t("files.saveFile")}</Button>
 		</div>
 	) : null) : toolbarActions;
 	const compactTabs = toolbarHost !== undefined ? (toolbarHost && headerActions ? createPortal(headerActions, toolbarHost) : null) : (
@@ -718,7 +766,7 @@ export function FileContentPane({
 					fileView
 				)}
 				</EditProvider>
-				{saveError ? <p className="border-t border-error/40 bg-error/10 px-3 py-2 text-xs text-error" role="alert">{saveError}</p> : null}
+				{saveErrorNode}
 				{sendBar}
 			</div>
 		);
@@ -729,7 +777,7 @@ export function FileContentPane({
 			<EditProvider createEditor={createReviewEditor}>
 			<div className="contents" data-artifact-find-content="" data-file-line-count={lineCount} data-artifact-find-unavailable={detail.contentTruncated ? "partial" : (detail.binary && !mediaKind || mediaKind && mediaKind !== "pdf" || effectiveMode === "rendered" && canRenderSvg(path, detail)) ? "unavailable" : undefined}>{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}</div>
 			</EditProvider>
-			{saveError ? <p className="border-t border-error/40 bg-error/10 px-3 py-2 text-xs text-error" role="alert">{saveError}</p> : null}
+			{saveErrorNode}
 			{sendBar}
 		</div>
 	);

@@ -3,7 +3,8 @@ import type { paths } from "../../api/schema";
 import { aoBridge } from "./bridge";
 import { apiClient, reportingFetch } from "./api-client";
 import { markApiError, withApiErrorOwnership } from "./reported-errors";
-import { LOCAL_HOST, type HostId } from "./hosts";
+import { cloudDaemonBaseUrl, cloudDaemonClient } from "./cloud-cp/daemon-client";
+import { cloudHostOrg, LOCAL_HOST, type HostId } from "./hosts";
 
 type ConnectedHost = { hostId: HostId; label: string; url: string; base: string };
 const hosts = new Map<HostId, ConnectedHost>();
@@ -26,7 +27,8 @@ export function subscribeConnectedHosts(listener: () => void): () => void {
 }
 
 export function baseUrlForHost(hostId: HostId): string | undefined {
-	return hosts.get(hostId)?.base;
+	const orgId = cloudHostOrg(hostId);
+	return orgId ? cloudDaemonBaseUrl(orgId) : hosts.get(hostId)?.base;
 }
 
 export function connectedHost(hostId: HostId): Readonly<ConnectedHost> | undefined {
@@ -44,6 +46,9 @@ export function labelForHost(hostId: HostId): string | undefined {
 
 export function clientForHost(hostId: HostId) {
 	if (hostId === LOCAL_HOST) throw new Error("local is not a remote host");
+	const orgId = cloudHostOrg(hostId);
+	const cloud = orgId ? cloudDaemonClient(orgId) : undefined;
+	if (cloud) return cloud;
 	const host = hosts.get(hostId);
 	if (!host) {
 		const error = new Error(`Host ${hostId} is not connected`);

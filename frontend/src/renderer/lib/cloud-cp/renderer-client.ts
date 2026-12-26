@@ -32,24 +32,27 @@ function bridgeRequest(): CloudCpBridgeRequest | undefined {
 export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit, account?: string): Promise<Response> => {
 	const request = bridgeRequest();
 	if (request === undefined) return window.fetch(input, init);
-	const url = new URL(input instanceof Request ? input.url : String(input));
+	const source = input instanceof Request ? input : undefined;
+	const signal = init?.signal ?? source?.signal;
+	const url = new URL(source ? source.url : String(input));
 	const prefixIndex = url.pathname.indexOf(API_PREFIX);
 	const mount = prefixIndex > 0 ? url.pathname.slice(0, prefixIndex) : "";
+	const body = typeof init?.body === "string" ? init.body : source?.body ? await source.text() : undefined;
 	// An aborted caller sends nothing, as with fetch.
-	if (init?.signal?.aborted) throw init.signal.reason;
+	if (signal?.aborted) throw signal.reason;
 	const pending = request({
 		baseUrl: url.origin + mount,
 		path: url.pathname.slice(mount.length) + url.search,
-		method: init?.method ?? "GET",
-		headers: Object.fromEntries(new Headers(init?.headers).entries()),
-		body: typeof init?.body === "string" ? init.body : undefined,
+		method: init?.method ?? source?.method ?? "GET",
+		headers: Object.fromEntries(new Headers(init?.headers ?? source?.headers).entries()),
+		body,
 		...(account === undefined ? {} : { account }),
 	});
 	// The main process finishes the request regardless; the caller stops
 	// waiting when its signal fires, as with fetch.
-	const result = init?.signal ? await raceAbort(pending, init.signal) : await pending;
-	const body = NULL_BODY_STATUSES.has(result.status) || result.body === "" ? null : result.body;
-	return new Response(body, { status: result.status, headers: result.headers });
+	const result = signal ? await raceAbort(pending, signal) : await pending;
+	const answer = NULL_BODY_STATUSES.has(result.status) || result.body === "" ? null : result.body;
+	return new Response(answer, { status: result.status, headers: result.headers });
 };
 
 export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {

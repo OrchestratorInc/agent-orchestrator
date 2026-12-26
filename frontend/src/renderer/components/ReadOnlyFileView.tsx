@@ -11,6 +11,7 @@ import { File } from "@pierre/diffs/react";
 import { getApiBaseUrl } from "../lib/api-client";
 import { useAskInChat } from "../lib/chat-context-bus";
 import { useHostConnection } from "../hooks/useHostConnection";
+import { useHostMediaSrc } from "../hooks/useHostMediaSrc";
 import { sessionUiKey } from "../lib/hosts";
 import type { WorkspaceDiffScope, WorkspaceFileDetail } from "../hooks/useSessionWorkspaceFiles";
 import { useUiStore } from "../stores/ui-store";
@@ -48,7 +49,6 @@ export function ReadOnlyFileView({
 	annotation,
 	annotationRange,
  annotationReady = true,
-	chatReferences = true,
 	detail: incomingDetail,
 	editing = false,
 	onContentReady,
@@ -66,8 +66,6 @@ export function ReadOnlyFileView({
 	annotation: FileAnnotationModel;
 	annotationRange?: FileAnnotationRange;
  annotationReady?: boolean;
-	/** Highlighted code can be added to the chat; off where the path would not name the file in the session. */
-	chatReferences?: boolean;
 	detail: WorkspaceFileDetail;
 	editing?: boolean;
 	onContentReady?: () => void;
@@ -132,7 +130,7 @@ export function ReadOnlyFileView({
 	const captureSource = fileReferenceSource(source, commitSha);
 	// An unpublished artifact's selected lines open a note on them, for the session's chat box.
 	const notesOnLines = Boolean(annotation.add) && source.kind === "artifact" && !editing;
-	const codeSelection = useCodeSelection(containerRef, (selection) => notesOnLines ? beginRangeAnnotation(selection.range.start, selection.range.end, selectedCodeText(selection)) : captureSource ? askInChat?.({ ...codeReference(detail.path, selection, false), side: side === "before" ? "old" : "file", endSide: side === "before" ? "old" : "file", ...captureSource, scope: source.kind === "snapshot" ? "committed" : scope, previousPath: detail.previousPath, fileFingerprint: detail.fileFingerprint, workspaceVersion: detail.workspaceVersion }) ?? false : false, notesOnLines || (chatReferences && askInChat !== undefined && captureSource !== undefined && !editing));
+	const codeSelection = useCodeSelection(containerRef, (selection) => notesOnLines ? beginRangeAnnotation(selection.range.start, selection.range.end, selectedCodeText(selection)) : captureSource ? askInChat?.({ ...codeReference(detail.path, selection, false), side: side === "before" ? "old" : "file", endSide: side === "before" ? "old" : "file", ...captureSource, scope: source.kind === "snapshot" ? "committed" : scope, previousPath: detail.previousPath, fileFingerprint: detail.fileFingerprint, workspaceVersion: detail.workspaceVersion }) ?? false : false, notesOnLines || (askInChat !== undefined && captureSource !== undefined && !editing && !detail.path.startsWith("../")));
 	// Notes on lines open their box once the lines are selected, as notes on text do: no Ask in chat step.
 	const { ask: askAboutSelection, source: selectionSource } = codeSelection;
 	useEffect(() => {
@@ -173,6 +171,7 @@ export function ReadOnlyFileView({
 		revealRequestedLine();
 		annotationReveal.reveal();
 	});
+	const image = useHostMediaSrc(hostId, detail.binary && detail.imageMediaType ? imageUrl ?? workspaceRawImageUrl(sessionId, detail.path, side, hostId, remoteBaseUrl) : undefined);
 	const activeTargets = useMemo(
 		() => annotation.targets.filter((target) => target.surface !== "review" && target.path === detail.path && target.side === "file" && target.line != null),
 		[annotation.targets, detail.path],
@@ -190,10 +189,10 @@ export function ReadOnlyFileView({
 			return (
 				<div className="grid place-items-center p-3">
 					<img
-						crossOrigin={mediaCrossOrigin(imageUrl ?? workspaceRawImageUrl(sessionId, detail.path, side, hostId, remoteBaseUrl))}
+						crossOrigin={mediaCrossOrigin(image.src)}
 						alt={detail.path}
 						className="max-h-[70vh] max-w-full object-contain"
-						src={imageUrl ?? workspaceRawImageUrl(sessionId, detail.path, side, hostId, remoteBaseUrl)}
+						src={image.src}
 					/>
 				</div>
 			);

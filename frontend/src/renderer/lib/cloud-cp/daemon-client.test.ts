@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sessionWorkspaceFilesQueryOptions } from "../../hooks/useSessionWorkspaceFiles";
+import { settingsQueryKey } from "../../hooks/useSettings";
+import { useUiStore } from "../../stores/ui-store";
+import { baseUrlForHost, clientForSessionHost } from "../host-clients";
+import { cloudHostId, sessionHostId, sessionUiKey } from "../hosts";
+import { cloudWorkerStartingWait, resetCloudWorkerStartingForTests } from "../cloud-worker-starting";
+import { freeCloudRefused, resetFreeCloudForTest } from "../cloud-free";
+import { queryClient } from "../query-client";
+import { appI18n } from "../../i18n";
+
+const request = vi.fn();
+const HOST = cloudHostId("org_1");
+const TREE = "/api/v1/sessions/{sessionId}/workspace/tree" as const;
+const tree = () => clientForSessionHost(HOST).GET(TREE, { params: { path: { sessionId: "ses_1" }, query: { path: "src" } } });
+const answer = (status: number, body: unknown, headers: Record<string, string> = {}) => ({ status, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+beforeEach(async () => {
+	await appI18n.changeLanguage("en");
+	(window as unknown as { aoBridge: unknown }).aoBridge = { cloudCp: { request } };
+	request.mockReset();
+	queryClient.clear();
+	queryClient.setQueryData(settingsQueryKey, { cloudControlPlaneUrl: "https://cp.test" });
+	resetCloudWorkerStartingForTests();
+	resetFreeCloudForTest();
+	useUiStore.setState({ settingsModal: null, globalToasts: [] });
+});
+
+afterEach(() => { vi.useRealTimers(); });
+
+describe("a Cloud organization as a session host", () => {
+	it("names a Cloud session's host and keeps a local or remote one", () => {
+		expect(sessionHostId({ cloud: { orgId: "org_1" } }, undefined)).toBe(HOST);
+		expect(sessionHostId({}, "h_box")).toBe("h_box");
+		expect(sessionHostId({}, undefined)).toBeUndefined();
+	});
+
+	it("keeps the saved panel state of Cloud sessions under their own id", () => {
+		expect(sessionUiKey("ses_1", HOST)).toBe("ses_1");
+		expect(sessionUiKey("ses_1", "h_box")).toBe("remote:h_box:ses_1");
+	});
+
+	it("sends a daemon read through the signed-in Cloud request", async () => {
+		request.mockResolvedValue(answer(200, { sessionId: "ses_1", path: "src", entries: [], truncated: false }));
+		const { data } = await tree();
+		expect(data?.path).toBe("src");
+		expect(request).toHaveBeenCalledWith(expect.objectContaining({
+			baseUrl: "https://cp.test",
+			method: "GET",
+			path: "/api/cloud/v1/orgs/org_1/daemon/api/v1/sessions/ses_1/workspace/tree?path=src",
+		}));
+		expect(baseUrlForHost(HOST)).toBe("https://cp.test/api/cloud/v1/orgs/org_1/daemon");
+	});
+
+	it("keeps the method and body of a write", async () => {
+		request.mockResolvedValue(answer(200, {}));
+		await clientForSessionHost(HOST).PUT("/api/v1/sessions/{sessionId}/workspace/file", {
+			params: { path: { sessionId: "ses_1" } },
+			body: { path: "a.txt", content: "new", expectedFileFingerprint: "f1" },
+		});
+		const sent = request.mock.calls[0]![0] as { method: string; body: string };
+		expect(sent.method).toBe("PUT");
+		expect(JSON.parse(sent.body)).toEqual({ path: "a.txt", content: "new", expectedFileFingerprint: "f1" });
+	});
+
+	it("returns a paused session's refusal as the daemon's error, without waiting for a start", async () => {
+		request.mockResolvedValue(answer(409, { error: "conflict", code: "SESSION_PAUSED", message: "This session is paused." }));
+		const { error, response } = await tree();
+		expect(response.status).toBe(409);
+		expect(error).toMatchObject({ code: "SESSION_PAUSED", message: "This session is paused." });
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+	});
+
+	it("asks again for a pull request view still being prepared, a few times only", async () => {
+		const preparing = answer(429, { error: "rate_limited", code: "WORKSPACE_VIEW_PREPARING", message: "Preparing." }, { "retry-after": "0" });
+		request.mockResolvedValueOnce(preparing).mockResolvedValueOnce(answer(200, { path: "src", entries: [] }));
+		expect((await tree()).data?.path).toBe("src");
+		expect(request).toHaveBeenCalledTimes(2);
+
+		request.mockReset().mockResolvedValue(preparing);
+		expect((await tree()).response.status).toBe(429);
+		expect(request).toHaveBeenCalledTimes(4);
+	});
+
+	it("keeps a read waiting while the worker starts, then asks again", async () => {
+		vi.useFakeTimers();
+		request.mockResolvedValueOnce(answer(503, { error: "unavailable", code: "WORKER_STARTING", message: "Starting." }, { "retry-after": "5" }));
+		request.mockResolvedValue(answer(200, { sessionId: "ses_1", path: "src", entries: [], truncated: false }));
+		const first = tree();
+		await vi.advanceTimersByTimeAsync(1_000);
+		const second = tree();
+		await vi.advanceTimersByTimeAsync(3_000);
+		expect(request).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect((await first).data?.path).toBe("src");
+		expect((await second).data?.path).toBe("src");
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+	});
+
+	it("does not hold back a save, and sends nothing for a read dropped while waiting", async () => {
+		vi.useFakeTimers();
+		request.mockResolvedValue(answer(503, { error: "unavailable", code: "WORKER_STARTING", message: "Starting." }, { "retry-after": "5" }));
+		const save = await clientForSessionHost(HOST).PUT("/api/v1/sessions/{sessionId}/workspace/file", {
+			params: { path: { sessionId: "ses_1" } },
+			body: { path: "a.txt", content: "new", expectedFileFingerprint: "f1" },
+		});
+		expect(save.error).toMatchObject({ code: "WORKER_STARTING" });
+		const controller = new AbortController();
+		const read = clientForSessionHost(HOST).GET(TREE, { params: { path: { sessionId: "ses_1" } }, signal: controller.signal });
+		const dropped = expect(read).rejects.toThrow();
+		controller.abort();
+		await vi.advanceTimersByTimeAsync(10_000);
+		await dropped;
+		expect(request).toHaveBeenCalledTimes(1);
+	});
+
+	it("reports a worker that keeps timing out", async () => {
+		vi.useFakeTimers();
+		request.mockResolvedValue(answer(504, { error: "timeout", code: "WORKER_TIMEOUT", message: "Timed out." }));
+		const read = tree();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect((await read).error).toMatchObject({ code: "WORKER_TIMEOUT" });
+		expect(request).toHaveBeenCalledTimes(4);
+	});
+
+	it("reports a plan refusal as the Cloud client does", async () => {
+		request.mockResolvedValue(answer(402, { error: "payment_required", code: "PLAN_REQUIRED", message: "A plan is needed." }));
+		await tree();
+		expect(useUiStore.getState().globalToasts).toHaveLength(1);
+	});
+
+	it("ties a used free hour to the session the write named", async () => {
+		request.mockResolvedValue(answer(402, { error: "payment_required", code: "FREE_CLOUD_USED", message: "Used." }));
+		await tree();
+		expect(freeCloudRefused("org_1", "ses_1")).toBe(true);
+	});
+
+	it.each([
+		["a control plane without the route", 404, "404 page not found\n", "Not supported by this Orchestrator Cloud server yet."],
+		["an empty answer", 502, "", "Cloud control plane request failed with status 502."],
+	])("never reads %s as an empty workspace", async (_name, status, body, message) => {
+		request.mockResolvedValue({ status, headers: { "content-type": "text/plain", "content-length": String(body.length) }, body });
+		await expect(sessionWorkspaceFilesQueryOptions("ses_1", undefined, HOST).queryFn!({ signal: new AbortController().signal } as never)).rejects.toThrow(message);
+	});
+
+	it("is not connected until the control plane is known", () => {
+		queryClient.setQueryData(settingsQueryKey, { cloudControlPlaneUrl: "" });
+		expect(baseUrlForHost(HOST)).toBeUndefined();
+		expect(() => clientForSessionHost(HOST)).toThrow(/not connected/);
+	});
+});

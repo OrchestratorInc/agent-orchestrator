@@ -438,13 +438,14 @@ export function WorkspaceReviewPane({
 	// session has a Chat composer; each file's header carries its item id.
 	const askInChat = useAskInChat(sessionId, hostId);
 	const captureSource = fileReferenceSource(target.source, target.sha);
+	// Pierre portals the custom header into this host's light DOM; the selected
+	// code is in its shadow root. Search this host to keep the file lookup local.
+	const fileOf = (host: HTMLElement) => summaryById.get(host.querySelector("[data-review-item-id]")?.getAttribute("data-review-item-id") ?? "");
 	const codeSelection = useCodeSelection(reviewRef, (selection) => {
-		// Pierre portals the custom header into this host's light DOM; the selected
-		// code is in its shadow root. Search this host to keep the file lookup local.
-		const file = summaryById.get(selection.host.querySelector("[data-review-item-id]")?.getAttribute("data-review-item-id") ?? "");
+		const file = fileOf(selection.host);
 		const revision = file ? revisionByPath.get(file.path) : undefined;
 		return file && captureSource ? askInChat?.({ ...codeReference(file.path, selection, true), ...captureSource, scope, previousPath: file.previousPath, fileFingerprint: revision ? revision.fileFingerprint : file.fileFingerprint, workspaceVersion: revision ? revision.workspaceVersion : workspaceVersion }) ?? false : false;
-	}, askInChat !== undefined && captureSource !== undefined);
+	}, askInChat !== undefined && captureSource !== undefined, (host) => !fileOf(host)?.path.startsWith("../"));
 
 	const loadDiffFiles = useCallback(
 		async (metadata: FileDiffMetadata, signal?: AbortSignal) => {

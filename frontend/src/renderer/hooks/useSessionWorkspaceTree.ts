@@ -1,3 +1,4 @@
+import { apiErrorCode } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -50,7 +51,7 @@ export function sessionWorkspaceTreeQueryOptions(
 				: sessionWorkspaceTreeQueryKey(sessionId, dir, hostId),
 		queryFn: ({ signal }: { signal?: AbortSignal }) => fetchSessionWorkspaceTree(sessionId, dir, errorMessage, hostId, source, filter, signal),
 		staleTime: source?.kind === "snapshot" ? Infinity : 5_000,
-  ...(source?.kind === "snapshot" ? {retry:retryWorkspaceRead}:{}),
+		...(source?.kind === "snapshot" ? { retry: (count: number, error: Error) => apiErrorCode(error.cause) !== "WORKSPACE_VIEW_UNSUPPORTED" && retryWorkspaceRead(count, error) } : {}),
 	};
 }
 
@@ -82,10 +83,11 @@ export function buildWorkspaceFileTree(files: Array<Pick<WorkspaceFileSummary, "
 		const existing = dirs.get(path);
 		if (existing) return existing;
 		const segments = path.split("/");
-		const name = segments[segments.length - 1];
+		const sibling = segments.length === 2 && segments[0] === "..";
+		const name = sibling ? path : segments[segments.length - 1];
 		const node: TreeNode = { name, path, type: "dir", hasChanges: true, children: [] };
 		dirs.set(path, node);
-		const parentPath = segments.slice(0, -1).join("/");
+		const parentPath = sibling ? "" : segments.slice(0, -1).join("/");
 		if (parentPath) ensureDir(parentPath).children!.push(node);
 		else root.push(node);
 		return node;

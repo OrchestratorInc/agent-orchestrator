@@ -95,7 +95,6 @@ import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeom
 import { SessionFiles } from "./SessionFiles";
 import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
 import { FilesTopbarHostContext } from "./files-topbar-host";
-import { CloudFileContentPane } from "./CloudWorkspaceDiff";
 import { CloudSessionStartupError } from "./CloudSessionStartupError";
 import { FreeCloudUsedDock, useFreeCloudUsedSession } from "./FreeCloud";
 import { planHoldsOpenWake } from "../lib/cloud-plan-pause";
@@ -195,7 +194,7 @@ import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
-import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
+import { HOST_UNREACHABLE_CODES, sessionHostId, sessionUiKey } from "../lib/hosts";
 import { localFileDetailFromInspect, resolveSessionWorkspacePath, sessionLocalFileQueryKey, sessionWorkspaceFilesQueryOptions, type FilesSource, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { isAbsoluteFileReference, matchWorkspaceFilePath, normalizeWorkspaceFileReference } from "../lib/workspace-file-path";
 import { isKnownTextFilePath, isUnpreviewableBinaryPath } from "../../shared/local-file";
@@ -838,6 +837,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const remoteSessionProject = useRemoteSessionProject(sessionId, hostId);
 	const sessionWorkspace = hostId ? undefined : workspaces.find((workspace) => workspace.id === session?.workspaceId);
 	const sessionWorkspaceKind = hostId ? remoteSessionProject?.kind : sessionWorkspace?.kind;
+	const filesHostId = sessionHostId(session, hostId);
 	const filesKind = session ? filesProjectKind(session, sessionWorkspaceKind) : undefined;
 	const interfaceContext = hostId ?? (session ? session.cloud ?? null : cloudOrgId && projectId ? { orgId: cloudOrgId } : undefined);
 	const interfaceUi = useSessionInterfaceSwitch(sessionId, session, interfaceContext);
@@ -2095,12 +2095,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		) : null,
 		[addShellTerminal, hostId, isOrchestrator, newTerminalError, openSessionInCenter, openShellTab, session],
 	);
-	const sendCloudFileAnnotation = useCallback(async (message: string) => {
-		const orgId = session?.cloud?.orgId;
-		if (!orgId) throw new Error(t("files.feedbackError"));
-		await cloudCpClient.sendSessionMessage(orgId, sessionId, { text: message });
-	}, [cloudCpClient, session?.cloud?.orgId, sessionId, t]);
-	const fileAnnotation = useFileAnnotation(sessionId, { hostId, sendMessage: session?.cloud ? sendCloudFileAnnotation : undefined });
+	const fileAnnotation = useFileAnnotation(sessionId, { hostId: filesHostId });
 	const centerFileTabs = useMemo(
 		() =>
 			fileTabs.openPaths.map((path) => ({
@@ -3036,7 +3031,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}, [browserOnly, sessionId, uiSessionId, setFilesChangedOnly, setInspectorOpenForSession, transitionInspectorView]);
 
 	const fetchWorkspaceFiles = useCallback(async () => {
-		const options = sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId);
+		const options = sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), filesHostId);
 		for (let attempt = 1; ; attempt++) {
 			try {
 				return await queryClient.fetchQuery(options);
@@ -3044,7 +3039,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				if (!isCancelledError(error) || attempt === 3) throw error;
 			}
 		}
-	}, [hostId, queryClient, sessionId, t]);
+	}, [filesHostId, queryClient, sessionId, t]);
 
 	const handleOpenArtifact = useCallback(
 		(target: { feedback?: boolean; path: string }) => {
@@ -3251,7 +3246,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			if (activeSessionKeyRef.current !== originKey) return;
 			if (resolved?.kind === "workspace") {
 				const cachedFiles = queryClient.getQueryData<WorkspaceFilesResponse>(
-					sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId).queryKey,
+					sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), filesHostId).queryKey,
 				)?.files;
 				const manifestEntry = cachedFiles?.find((entry) => entry.path === resolved.path);
 				if (await maybeOpenWorkspaceBinaryInDefaultApp(resolved.path, manifestEntry?.binary, options, originKey)) return;
@@ -3298,8 +3293,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		// changes, or its commits when the worktree is clean.
 		resetFilesSelection(uiSessionId);
 		prepareFilesInspector();
-		void queryClient.prefetchQuery(sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId));
-	}, [hostId, prepareFilesInspector, queryClient, resetFilesSelection, sessionId, t, uiSessionId]);
+		void queryClient.prefetchQuery(sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), filesHostId));
+	}, [filesHostId, prepareFilesInspector, queryClient, resetFilesSelection, sessionId, t, uiSessionId]);
 
 	const handleOpenReviewFile = useCallback(
 		(target: { line?: number; path: string; source?: FilesSource }) => {
@@ -4213,49 +4208,28 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 												inert={!visible ? true : undefined}
 												style={inPane ? paneStyle(paneKey) : FULL_PANE_STYLE}
 											>
-												{session?.cloud ? (
-													<CloudFileContentPane
-														active={visible && !filesPoppedOut}
-														annotation={fileAnnotation}
-														commitSha={request?.commitSha}
-														fileKey={fileKey}
-														initialEditing={Boolean(request?.editing && !consumedCenterEditingRequestsRef.current.has(token))}
-														initialLine={request?.line != null && !consumedCenterLineRequestsRef.current.has(token) ? request.line : undefined}
-														initialMode={request?.mode ?? "file"}
-														initialRequestKey={request?.key ?? 0}
-														onDirtyChange={setCenterFileDirty}
-														onSaveReady={registerFileSave}
-														path={request?.path ?? fileKey}
-														source={request?.source}
-														annotationRange={request?.annotationRange}
-														// Uncommitted is local-only; a cloud review's nearest scope is combined.
-														scope={request?.scope === "uncommitted" ? "combined" : request?.scope}
-														session={session}
-														split={filesSplit}
-													/>
-												) : (
-													<SessionFileWorkspace
-														active={visible && !filesPoppedOut}
-														focusRequest={paneFocusRequests[paneKey] ?? 0}
-														fileKey={fileKey}
-														hostId={hostId}
-														source={request?.source} annotationRange={request?.annotationRange}
-														previousPath={request?.previousPath}
-														annotation={fileAnnotation}
-														commitSha={request?.commitSha}
-														initialEditing={Boolean(request?.editing && !consumedCenterEditingRequestsRef.current.has(token))}
-														initialLine={request?.line != null && !consumedCenterLineRequestsRef.current.has(token) ? request.line : undefined}
-														initialMode={request?.mode ?? "file"}
-														initialRequestKey={request?.key ?? 0}
-														onDirtyChange={setCenterFileDirty}
-														onInitialEditingConsumed={markCenterFileEditingConsumed}
-														onInitialLineConsumed={markCenterFileLineConsumed}
-														path={request?.path ?? fileKey}
-														sessionId={sessionId}
-														split={filesSplit}
-														scope={request?.scope}
-													/>
-												)}
+												<SessionFileWorkspace
+													active={visible && !filesPoppedOut}
+													focusRequest={paneFocusRequests[paneKey] ?? 0}
+													fileKey={fileKey}
+													hostId={filesHostId}
+													source={request?.source} annotationRange={request?.annotationRange}
+													previousPath={request?.previousPath}
+													annotation={fileAnnotation}
+													commitSha={request?.commitSha}
+													initialEditing={Boolean(request?.editing && !consumedCenterEditingRequestsRef.current.has(token))}
+													initialLine={request?.line != null && !consumedCenterLineRequestsRef.current.has(token) ? request.line : undefined}
+													initialMode={request?.mode ?? "file"}
+													initialRequestKey={request?.key ?? 0}
+													onDirtyChange={setCenterFileDirty}
+													onSaveReady={registerFileSave}
+													onInitialEditingConsumed={markCenterFileEditingConsumed}
+													onInitialLineConsumed={markCenterFileLineConsumed}
+													path={request?.path ?? fileKey}
+													sessionId={sessionId}
+													split={filesSplit}
+													scope={request?.scope}
+												/>
 											</div>
 										);
 									})}
@@ -4393,7 +4367,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							filesView={
 								inspectorView === "files" && session ? (
 									<SessionFiles
-										annotation={fileAnnotation}
 										hostId={hostId}
 										onOpenFile={openCenterFile}
 										onSplitChange={setFilesSplit}
@@ -4541,7 +4514,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						<SessionFilesPopOut onClose={() => handleToggleFilesPopOut(false)}>{(topbarHost) =>
 							<FilesTopbarHostContext.Provider value={topbarHost}>
 								<SessionFiles
-									annotation={fileAnnotation}
 									hostId={hostId}
 									isMaximized
 									onOpenFile={openCenterFile}
