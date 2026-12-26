@@ -40,6 +40,7 @@ import {
 	normalizeSelection,
 	selectionForBranch,
 	selectionFromParams,
+	selectionParams,
 	type FilesSelection,
 	type SelectionParams,
 } from "../../../lib/files/selection";
@@ -93,7 +94,7 @@ function SessionFilesContent() {
 		reloadBranches();
 		await Promise.all([refreshManifest(), list.refresh()]);
 	}, [list.refresh, refreshManifest, reloadBranches]);
-	const changesRetry = useRefreshActions(refresh, { scope: id });
+	const changesRetry = useRefreshActions(refresh, { scope: JSON.stringify([id, selectionParams(selection)]) });
 	const key = reviewKey(currentHostId, id);
 	const review = useReviewSender(backend, key, id);
 	const toast = useToast();

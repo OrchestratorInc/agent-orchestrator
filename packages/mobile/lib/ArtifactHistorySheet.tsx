@@ -54,7 +54,11 @@ export function ArtifactHistorySheet({ sessionId, path, name, published, onSelec
 		return () => controller.abort();
 	}, [attempt, backend, path, sessionId]);
 
-	const retry = useCallback(() => { setError(undefined); setVersions(undefined); setAttempt((n) => n + 1); }, []);
+	const retry = useCallback(() => {
+		if (!backend) return;
+		setVersions(undefined);
+		setAttempt((n) => n + 1);
+	}, [backend]);
 	const current = versions?.[0]?.version;
 	const subtitle = versions?.length ? `${name} · ${versions.length} ${versions.length === 1 ? "version" : "versions"}` : name;
 
@@ -86,7 +90,7 @@ export function ArtifactHistorySheet({ sessionId, path, name, published, onSelec
 				) : error ? (
 					<View style={styles.state}>
 						<Text style={styles.stateText}>{retryDetail("Version history", error, "Try again") ?? "Couldn't load version history"}</Text>
-						<Button title="Try again" icon="refresh-cw" variant="ghost" onPress={retry} />
+						<Button title="Try again" icon="refresh-cw" variant="ghost" disabled={!backend} onPress={retry} />
 					</View>
 				) : (
 					<View style={styles.state}><Text style={styles.stateText}>No earlier versions yet.</Text></View>
