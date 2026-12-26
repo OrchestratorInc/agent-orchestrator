@@ -11,9 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 )
 
 func TestCommandArgs(t *testing.T) {
@@ -1243,4 +1245,130 @@ func TestGitWorktreeExitStatusOneHelper(t *testing.T) {
 		return
 	}
 	os.Exit(1)
+}
+
+func TestRunCommandKillsGitHelpersOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	dir, done := startRunCommandHelper(ctx, t, "wait")
+	pid := waitForHelperChild(t, dir, done)
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("cancelled command succeeded")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("runCommand waited for a helper that outlived the cancelled command")
+	}
+	requireHelperExit(t, pid)
+}
+
+func TestRunCommandStopsLeftoverHelpersWhenGitFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot find a process tree after its parent exits")
+	}
+	dir, done := startRunCommandHelper(t.Context(), t, "fail")
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("failed command succeeded")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("runCommand waited for a helper that outlived the failed command")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "ready"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireHelperExit(t, pid)
+}
+
+func TestRunCommandSucceedsWhenAHelperOutlivesGit(t *testing.T) {
+	_, done := startRunCommandHelper(t.Context(), t, "leave")
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runCommand error = %v, want success", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("runCommand waited for a helper that outlived the finished command")
+	}
+}
+
+func startRunCommandHelper(ctx context.Context, t *testing.T, role string) (string, <-chan error) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("AO_RUN_COMMAND_TEST_ROLE", role)
+	t.Setenv("AO_RUN_COMMAND_TEST_DIR", dir)
+	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "release"), nil, 0o600) })
+	done := make(chan error, 1)
+	go func() {
+		_, err := runCommand(ctx, os.Args[0], "-test.run=^TestRunCommandHelper$")
+		done <- err
+	}()
+	return dir, done
+}
+
+func waitForHelperChild(t *testing.T, dir string, done <-chan error) int {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if data, err := os.ReadFile(filepath.Join(dir, "ready")); err == nil {
+			if pid, err := strconv.Atoi(string(data)); err == nil && pid > 0 {
+				return pid
+			}
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("command stopped before its helper started: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("helper did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func requireHelperExit(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); processalive.Alive(pid); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("helper %d is still running", pid)
+		}
+	}
+}
+
+func TestRunCommandHelper(t *testing.T) {
+	role, dir := os.Getenv("AO_RUN_COMMAND_TEST_ROLE"), os.Getenv("AO_RUN_COMMAND_TEST_DIR")
+	switch role {
+	case "wait", "leave", "fail":
+		child := exec.Command(os.Args[0], "-test.run=^TestRunCommandHelper$")
+		child.Env = append(os.Environ(), "AO_RUN_COMMAND_TEST_ROLE=child")
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if role == "wait" {
+			_ = child.Wait()
+		}
+		if role == "fail" {
+			waitForHelperChild(t, dir, nil)
+			os.Exit(1)
+		}
+	case "child":
+		if err := os.WriteFile(filepath.Join(dir, "ready"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(dir, "release")); err == nil {
+				return
+			}
+		}
+	}
 }
