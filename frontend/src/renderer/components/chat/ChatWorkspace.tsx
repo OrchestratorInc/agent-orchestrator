@@ -260,7 +260,7 @@ import {
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
-import { splitReplyStarts } from "../../../../../packages/shared/chat/split-replies";
+import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
 import { accountFailure, daemonTurnIds, isHumanSteer, replacedBotNotices, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
@@ -5758,7 +5758,7 @@ export function Timeline({
 	const stableStartMessageEdit = useLatestCallback(startMessageEdit);
 	const stableSubmitMessageEdit = useLatestCallback(submitMessageEdit);
 
-	const replyStarts = useMemo(() => splitReplyStarts(snapshot.items), [snapshot.items]);
+	const replyStartFor = useMemo(() => indexSplitReplies(snapshot.items), [snapshot.items]);
 	const readable = useMemo(() => readableItems(snapshot), [snapshot]);
 	const items = useStableList(readable, itemKey, sameContent);
 	const editedMessageVisible = Boolean(
@@ -7752,7 +7752,7 @@ export function Timeline({
 								<ForkableTurnContext.Provider value={forkableGroup(turn) ? (turn.turnId as string) : null}>
 								<TurnGroup
 									group={turn}
-									replyStart={turn.turnId ? replyStarts.get(turn.turnId) : undefined}
+									replyStart={replyStartFor(turn.items)}
 									reserveWorkingRow={!durableTurn && !rowStartup && turn === groups.at(-1) && Boolean(turn.turnId?.startsWith("local:"))}
 									harness={snapshot.harness}
 									login={turn.turnId && turn.outcome?.state === "failed" && turn.outcome.failureCode === "auth_required"

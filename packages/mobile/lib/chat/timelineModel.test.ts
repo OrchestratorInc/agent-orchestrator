@@ -330,7 +330,7 @@ describe("partitionTurnItems", () => {
 		expect(ids(part.final)).toEqual(["done"]);
 	});
 
-	it("keeps the start of a reply across hidden reasoning but not across a tool", () => {
+	it("keeps both split replies visible on either side of a steer while folding pre-tool narration", () => {
 		const value = snapshot();
 		value.turns = [turn("completed")];
 		value.items = [
@@ -339,11 +339,15 @@ describe("partitionTurnItems", () => {
 			message("start", 3, "assistant", "There are 30 items per page."),
 			activity("thought", 4, { activityKind: "reasoning" }),
 			message("end", 5, "assistant", "Tests passed."),
+			activity("steer", 6, { activityKind: "system", detail: { event: "steer", text: "And the next page?" } }),
+			message("second-start", 7, "assistant", "Send the cursor."),
+			activity("second-thought", 8, { activityKind: "reasoning" }),
+			message("second-end", 9, "assistant", "Stop when the cursor is empty."),
 		];
-		const [group] = groupConversationByTurn(value);
-		const part = partitionTurnItems(group.items, group.turn, group.replyStart)!;
-		expect(ids(part.work)).toEqual(["note", "tool"]);
-		expect(ids(part.final)).toEqual(["start", "end"]);
+		value.latestSequence = 9;
+		const parts = groupConversationByTurn(value).map((group) => partitionTurnItems(group.items, group.turn, group.replyStart)!);
+		expect(parts.map((part) => ids(part.final))).toEqual([["start", "end"], ["second-start", "second-end"]]);
+		expect(parts.map((part) => ids(part.work))).toEqual([["note", "tool"], []]);
 	});
 
 	it("keeps a running turn's work inline with no final reply", () => {

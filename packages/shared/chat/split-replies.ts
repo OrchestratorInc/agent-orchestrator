@@ -1,9 +1,13 @@
-type Item = { turnId?: string; sequence: number } & (
+type Item = { id: string; turnId?: string; sequence: number } & (
 	| { kind: "message"; role: string; text: string }
 	| { kind: "activity"; activityKind: string; detail?: { parentProviderItemId?: string; providerToolName?: string; toolKind?: string; input?: unknown } }
 );
 
-export function splitReplyStarts(items: readonly Item[]): Map<string, number> {
+function isReply(item: Item): boolean {
+	return item.kind === "message" && item.role === "assistant" && item.text.trim() !== "";
+}
+
+export function indexSplitReplies(items: readonly Item[]) {
 	const starts = new Map<string, number>();
 	let previousReply: Item | undefined;
 	let reasoning = false;
@@ -13,11 +17,9 @@ export function splitReplyStarts(items: readonly Item[]): Map<string, number> {
 			reasoning = true;
 			continue;
 		}
-		if (item.kind === "message" && item.role === "assistant" && item.turnId && item.text.trim()) {
+		if (item.turnId && isReply(item)) {
 			if (reasoning && previousReply?.turnId === item.turnId) {
-				starts.set(item.turnId, starts.get(item.turnId) ?? previousReply.sequence);
-			} else {
-				starts.delete(item.turnId);
+				starts.set(item.id, starts.get(previousReply.id) ?? previousReply.sequence);
 			}
 			previousReply = item;
 		} else {
@@ -25,5 +27,11 @@ export function splitReplyStarts(items: readonly Item[]): Map<string, number> {
 		}
 		reasoning = false;
 	}
-	return starts;
+	return function replyStartFor(group: readonly Item[]): number | undefined {
+		if (!starts.size) return;
+		for (let index = group.length - 1; index >= 0; index--) {
+			const item = group[index]!;
+			if (isReply(item)) return starts.get(item.id);
+		}
+	};
 }

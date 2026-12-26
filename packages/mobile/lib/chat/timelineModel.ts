@@ -12,7 +12,7 @@ import type {
 import { samePullRequest, type PullRequestRef } from "../../../shared/chat/pull-request-automation";
 import { pullRequestFeedbackOf } from "./automationMessages";
 import { isOrchestratorPlumbing } from "../../../shared/chat/activity-step";
-import { splitReplyStarts } from "../../../shared/chat/split-replies";
+import { indexSplitReplies } from "../../../shared/chat/split-replies";
 import { summarizeRun } from "../../../shared/chat/activity-summary";
 import { summarizeAOActions } from "./aoActions";
 
@@ -205,7 +205,6 @@ export function groupConversationByTurn(
 ): ConversationGroup[] {
 	const turns = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const carried = carriedTurns(snapshot);
-	const replyStarts = splitReplyStarts(snapshot.items);
 	const byTurn = new Map<string, ConversationGroup>();
 	const groups: ConversationGroup[] = [];
 	// A turn keeps the place of its first item, one that is not drawn too (a wake's hidden prompt).
@@ -229,7 +228,7 @@ export function groupConversationByTurn(
 			// durable turn identity cannot, so use it as the React/FlatList key and
 			// preserve expanded rows and scroll measurements across pagination.
 			const turn = turns.get(turnId);
-			const group = { key: `turn-${turnId}`, turnId, replyStart: replyStarts.get(turnId), anchor: existing?.anchor ?? turn?.anchorSequence ?? firstSequence.get(turnId) ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
+			const group = { key: `turn-${turnId}`, turnId, anchor: existing?.anchor ?? turn?.anchorSequence ?? firstSequence.get(turnId) ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
 			if (existing) cutAt.set(existing, item.createdAt);
 			byTurn.set(turnId, group);
 			groups.push(group);
@@ -241,7 +240,10 @@ export function groupConversationByTurn(
 	groups.sort((left, right) => left.anchor - right.anchor);
 	// The plan draws under the turn's last rows, below any seam.
 	attachCurrentPlans(cutAt.size ? groups.filter((group) => !cutAt.has(group)) : groups);
-	return mergeQueuedPullRequestFeedback(groups.flatMap((group) => splitAtSteers(group, cutAt.get(group))));
+	const parts = groups.flatMap((group) => splitAtSteers(group, cutAt.get(group)));
+	const replyStartFor = indexSplitReplies(snapshot.items);
+	for (const part of parts) part.replyStart = replyStartFor(part.items);
+	return mergeQueuedPullRequestFeedback(parts);
 }
 
 const NO_SEAMS: ReadonlySet<string> = new Set();
@@ -375,7 +377,6 @@ function splitAtSteers(group: ConversationGroup, cutAt?: string): ConversationGr
 		const part: ConversationGroup = {
 			key: opens(from) ? group.key : `${group.key}:steer:${steerKey(items[0])}`,
 			turnId: group.turnId,
-			replyStart: group.replyStart,
 			anchor: index === 0 ? group.anchor : items[0].sequence,
 			items,
 			turn: segmentTurn(turn, last, startedAt(from), last ? undefined : to === group.items.length ? cutAt : startedAt(to)),
