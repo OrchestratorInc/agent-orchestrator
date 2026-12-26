@@ -2995,6 +2995,33 @@ func TestTransitionDeliveryWaitsForFirstTUISignal(t *testing.T) {
 	}
 }
 
+func TestTransitionMessageIsNotRepeatedWhenItsDeliveryIsUnconfirmed(t *testing.T) {
+	ctx := context.Background()
+	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeTUI)
+	manager.agents = singleAgent{agent: signalingAgent{}}
+	manager.sendConfirm = sendConfirmConfig{pollInterval: time.Millisecond, attemptDeadline: 5 * time.Millisecond, maxAttempts: 1}
+	useFastInterfaceTransitionTimings(manager)
+	now := time.Now()
+	transition := domain.SessionInterfaceTransition{
+		ID: "transition-1", SessionID: "session-1",
+		SourceMode: domain.SessionModeChat, TargetMode: domain.SessionModeTUI,
+		Policy: domain.SessionInterfaceTransitionDrain,
+		Phase:  domain.SessionInterfaceTransitionCompleted, CreatedAt: now, UpdatedAt: now, CompletedAt: now,
+	}
+	store.transitions[transition.ID] = transition
+	for _, message := range []string{"/compact", "/clear"} {
+		if err := store.EnqueueSessionInterfaceTransitionMessage(ctx, transition.ID, message, message, now, ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for attempt, want := range []string{"[/compact]", "[/compact /clear]", "[/compact /clear]"} {
+		_ = manager.deliverAllTransitionMessages(ctx)
+		if got := fmt.Sprint(store.messenger.msgs); got != want {
+			t.Fatalf("terminal writes after attempt %d = %s, want %s", attempt+1, got, want)
+		}
+	}
+}
+
 func TestInterfaceTransitionRequiresExplicitAdapterCapability(t *testing.T) {
 	manager, store, runtime, chat, _ := newTransitionManager(t, domain.SessionModeTUI)
 	manager.agents = singleAgent{agent: fakeAgent{}}

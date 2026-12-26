@@ -1792,11 +1792,16 @@ func (m *Manager) deliverTransitionMessages(
 	// error that leaves the message pending in this durable outbox for the next
 	// delivery attempt, so nothing is lost or concatenated.
 	for _, message := range messages {
-		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, SenderName: message.SenderName, SenderHost: message.SenderHost, InteractionAt: message.CreatedAt}); err != nil {
-			return errors.Errorf("deliver transition %s message %d: %w", transition.ID, message.ID, err)
+		sendErr := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, SenderName: message.SenderName, SenderHost: message.SenderHost, InteractionAt: message.CreatedAt})
+		// An unconfirmed message is already in the terminal: never type it again,
+		// but let the rest wait for the next attempt instead of adding to it.
+		if sendErr == nil || errors.Is(sendErr, ErrDeliveryUnconfirmed) {
+			if err := store.MarkSessionInterfaceTransitionMessageDelivered(ctx, message.ID, m.clock()); err != nil {
+				return errors.Errorf("acknowledge transition %s message %d: %w", transition.ID, message.ID, err)
+			}
 		}
-		if err := store.MarkSessionInterfaceTransitionMessageDelivered(ctx, message.ID, m.clock()); err != nil {
-			return errors.Errorf("acknowledge transition %s message %d: %w", transition.ID, message.ID, err)
+		if sendErr != nil {
+			return errors.Errorf("deliver transition %s message %d: %w", transition.ID, message.ID, sendErr)
 		}
 	}
 	return nil
