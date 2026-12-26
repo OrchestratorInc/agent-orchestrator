@@ -97,7 +97,11 @@ type claudeLaunchAuthenticator interface {
 // New constructs the Claude Code ACP driver over the existing Claude agent
 // plugin. The plugin remains the canonical discovery/auth implementation for
 // both Chat and TUI modes.
-func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func(), liveSessions persistenthost.LiveSessions) ports.ChatDriver {
+func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.ChatDriver {
+	return NewWithLiveSessions(plugin, log, onAuthRejected, nil)
+}
+
+func NewWithLiveSessions(plugin claudePlugin, log *slog.Logger, onAuthRejected func(), liveSessions persistenthost.LiveSessions) ports.ChatDriver {
 	aliases := newClaudeAliasCatalog()
 	return &checkpointDriver{plugin: plugin, ChatDriver: acpdriver.New(acpdriver.Config{
 		LiveHostSessions: liveSessions,

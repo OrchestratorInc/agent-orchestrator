@@ -87,7 +87,7 @@ func TestClaudeDriverNativeQuotaWireAndRecovery(t *testing.T) {
 			// Avoid model discovery or any call to the installed Claude executable.
 			t.Setenv("CLAUDE_MODEL_CONFIG", `{"availableModels":["fixture-model"]}`)
 			var authRejected atomic.Int32
-			driver := New(quotaFixtureClaudePlugin{binary: executable}, nil, func() { authRejected.Add(1) }, nil)
+			driver := New(quotaFixtureClaudePlugin{binary: executable}, nil, func() { authRejected.Add(1) })
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			dataDir := t.TempDir()

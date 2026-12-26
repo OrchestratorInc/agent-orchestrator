@@ -150,7 +150,7 @@ func BuildWithLiveSessions(log *slog.Logger, onClaudeAuthRejected func(), liveSe
 	codexDriver.LiveHostSessions = liveSessions
 	add(codexDriver, codexPlugin)
 	claudePlugin := claudecode.New()
-	add(claudeacp.New(claudePlugin, log, onClaudeAuthRejected, liveSessions), claudePlugin)
+	add(claudeacp.NewWithLiveSessions(claudePlugin, log, onClaudeAuthRejected, liveSessions), claudePlugin)
 	auggiePlugin := auggie.New()
 	add(auggieacp.New(auggiePlugin, log), auggiePlugin)
 	clinePlugin := cline.New()

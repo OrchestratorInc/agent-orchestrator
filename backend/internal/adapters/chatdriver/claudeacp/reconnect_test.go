@@ -16,7 +16,7 @@ func (reconnectPlugin) ResolveBinary(context.Context) (string, error) { return "
 // wrapper that hides it makes every live Claude chat look stopped after a
 // daemon restart.
 func TestDriverExposesReconnect(t *testing.T) {
-	d := New(reconnectPlugin{}, nil, nil, nil)
+	d := New(reconnectPlugin{}, nil, nil)
 	if _, ok := d.(ports.ChatDriverReconnector); !ok {
 		t.Fatalf("%T does not implement ports.ChatDriverReconnector", d)
 	}
@@ -49,7 +49,7 @@ func TestDriverForwardsIsolatedForkIdentityAndPolicy(t *testing.T) {
 }
 
 func TestReconnectWithoutHostReportsNotRunning(t *testing.T) {
-	d := New(reconnectPlugin{}, nil, nil, nil).(ports.ChatDriverReconnector)
+	d := New(reconnectPlugin{}, nil, nil).(ports.ChatDriverReconnector)
 	_, err := d.Reconnect(context.Background(), ports.ChatResumeConfig{
 		SessionID: "stopped", ProviderConversationID: "native", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
 	})
