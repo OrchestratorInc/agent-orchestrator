@@ -18,6 +18,8 @@ type Form struct {
 	Params codexproto.ToolRequestUserInputParams
 	Input  ports.ChatInputRequest
 	custom map[string]string
+	// repeats reports two options with one label, which an answer cannot tell apart.
+	repeats bool
 }
 
 // FormAnswer is the answer to one question.
@@ -32,6 +34,16 @@ type FormReply struct {
 
 // ParseForm reads the params of a request_user_input call.
 func ParseForm(raw json.RawMessage) (Form, error) {
+	form, err := ParseAnyForm(raw)
+	if err == nil && form.repeats {
+		return Form{}, errors.New("request_user_input requires unique nonempty option labels")
+	}
+	return form, err
+}
+
+// ParseAnyForm is ParseForm for a host that also asks a question whose options
+// repeat a label.
+func ParseAnyForm(raw json.RawMessage) (Form, error) {
 	var params codexproto.ToolRequestUserInputParams
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	if err := decoder.Decode(&params); err != nil {
@@ -66,9 +78,10 @@ func ParseForm(raw json.RawMessage) (Form, error) {
 			options := make([]any, 0, len(question.Options))
 			labels := make(map[string]bool, len(question.Options))
 			for _, option := range question.Options {
-				if strings.TrimSpace(option.Label) == "" || labels[option.Label] {
+				if strings.TrimSpace(option.Label) == "" {
 					return Form{}, errors.New("request_user_input requires unique nonempty option labels")
 				}
+				form.repeats = form.repeats || labels[option.Label]
 				labels[option.Label] = true
 				options = append(options, map[string]any{"const": option.Label, "title": option.Label, "description": option.Description})
 			}

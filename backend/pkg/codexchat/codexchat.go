@@ -64,7 +64,7 @@ func (r *Reader) Launch(threadID string) string { return r.router.Launch(threadI
 type Form = codexreader.Form
 
 // ParseForm reads the params of a request_user_input call.
-func ParseForm(params json.RawMessage) (Form, error) { return codexreader.ParseForm(params) }
+func ParseForm(params json.RawMessage) (Form, error) { return codexreader.ParseAnyForm(params) }
 
 // ParseAsyncForm reads the question in an agent message that does not wait.
 func ParseAsyncForm(method string, params json.RawMessage) (Form, bool) {
