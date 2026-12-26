@@ -1689,7 +1689,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 
 	// Terminal hooks pass the hook process gate: a Claude process other than
 	// the session's own must not replace its activity or transcript.
-	hookActivity := hookprocess.New(lcStack.LCM, store, runtimeAdapter, nil, log)
+	hookActivity := hookprocess.New(lcStack.LCM, store, runtimeAdapter, nil, log,
+		hookprocess.WithContinuationFollower(func(path string) (string, bool, error) {
+			handoff, ok, err := claudecodeagent.FollowContinuationChain(path)
+			return handoff.TargetSessionID, ok, err
+		}),
+	)
 	var usageHooks controllers.UsageHookRecorder = usageCollector
 	if usageHookQueue != nil {
 		usageHooks = usageHookQueue
