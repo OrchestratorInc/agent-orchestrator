@@ -493,6 +493,47 @@ describe("AgentModelCombobox", () => {
 		await waitFor(() => expect(screen.getByRole("menuitem", { name: "Refresh models" })).not.toHaveAttribute("aria-disabled"));
 	});
 
+	it("keeps refresh visible beside a listed catalog when asked to", async () => {
+		const onRefresh = vi.fn();
+		renderCombobox([{ id: "listed", label: "Listed model" }], { allowCustom: false, onRefresh, alwaysShowRefresh: true });
+
+		await userEvent.click(screen.getByRole("button", { name: "Worker model" }));
+		expect(screen.getByRole("menuitem", { name: "Listed model" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("menuitem", { name: "Refresh models" }));
+		expect(onRefresh).toHaveBeenCalledOnce();
+	});
+
+	it("activates refresh with Space while the search is shown", async () => {
+		const onRefresh = vi.fn();
+		renderCombobox(Array.from({ length: 10 }, (_, index) => ({ id: `model-${index}`, label: `Model ${index}` })), {
+			onRefresh,
+			alwaysShowRefresh: true,
+		});
+
+		await userEvent.click(screen.getByRole("button", { name: "Worker model" }));
+		const search = screen.getByRole("searchbox", { name: "Search worker model" });
+		screen.getByRole("menuitem", { name: "Refresh models" }).focus();
+		await userEvent.keyboard(" ");
+		expect(onRefresh).toHaveBeenCalledOnce();
+		expect(search).toHaveValue("");
+	});
+
+	it("clears a failed refresh once the list is read again, even unchanged", async () => {
+		const onRefresh = vi.fn(() => Promise.reject(new Error("unavailable")));
+		const models = [{ id: "listed", label: "Listed model" }];
+		const { rerender } = renderCombobox(models, { allowCustom: false, onRefresh, alwaysShowRefresh: true, refreshedAt: 1 });
+
+		await userEvent.click(screen.getByRole("button", { name: "Worker model" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Refresh models" }));
+		expect(await screen.findByRole("menuitem", { name: /Retry refresh/ })).toBeInTheDocument();
+		rerender(
+			<AgentModelCombobox aria-label="Worker model" value="" models={models} allowCustom={false} onChange={vi.fn()}
+				onRefresh={onRefresh} alwaysShowRefresh refreshedAt={2} />,
+		);
+		await waitFor(() => expect(screen.queryByRole("menuitem", { name: /Retry refresh/ })).not.toBeInTheDocument());
+		expect(screen.getByRole("menuitem", { name: "Listed model" })).toBeInTheDocument();
+	});
+
 	it("shows refresh when the catalog is empty", async () => {
 		const onRefresh = vi.fn();
 		renderCombobox([], { allowCustom: false, onRefresh });

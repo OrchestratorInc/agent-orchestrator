@@ -1529,6 +1529,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// computer only when the answer still points here.
 			if (!cloudCatalogAgent || !cloudOrg?.id) return;
 			const result = await cloudModelCatalogQuery.refetch();
+			if (result.data && result.isError) throw result.error;
 			if (result.data || !listsLocalModelsForCloud(cloudModelCatalogGap(result.error), selectedAgent, modelScope)) return;
 		}
 		const refreshed = await refreshAgentModels(selectedAgent, modelScope, hostId);
@@ -2226,6 +2227,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 		renderModelControl: (control: TaskComposerModelControl) => <TaskModelPicker {...control}
 			hostId={hostId}
 			onRefresh={isCloudProject && !cloudCatalogAgent ? undefined : refreshSelectedModels}
+			alwaysShowRefresh={cloudCatalogAgent}
+			// Any connection's write moves the list's own dataUpdatedAt, so an endpoint uses its listedAt.
+			refreshedAt={!cloudCatalogAgent || localCatalogInUse ? undefined
+				: endpointConnection ? (endpointConnection.listedAt ? Date.parse(endpointConnection.listedAt) : undefined)
+				: cloudModelCatalogQuery.dataUpdatedAt}
 			allowNativeSelection={isCloudProject}
 			footer={cloudModelSource}
 			modelHint={orchestratorModelHint}
