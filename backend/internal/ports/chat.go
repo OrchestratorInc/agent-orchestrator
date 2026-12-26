@@ -1609,7 +1609,7 @@ type ChatTurnSettingsValidator interface {
 // ChatApprovalModeSetter is optionally implemented by a live conversation so an
 // approval-mode change saved mid-turn takes effect before the next permission request.
 type ChatApprovalModeSetter interface {
-	SetApprovalMode(mode PermissionMode, revision uint64)
+	SetApprovalMode(ctx context.Context, mode PermissionMode, revision uint64) error
 }
 
 // ChatProviderTerminator is optionally implemented when explicit session

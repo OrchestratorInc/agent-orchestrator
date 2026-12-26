@@ -55,6 +55,16 @@ export function isModeOption(option: ConfigOption): boolean {
 	return option.category === "mode" || option.id === "mode";
 }
 
+export function switchApprovalMode<M extends string>(source: string | undefined, target: string, mode: M, restored?: M): M | "accept-edits" | "bypass-permissions" {
+	const portable = restored ?? (source === "codex" && source !== target && mode === "default" ? "bypass-permissions" : mode);
+	const manual = portable === "default" && (restored !== undefined || (source !== undefined && source !== target));
+	return target === "codex" && manual ? "accept-edits" : portable;
+}
+
+export function isChatSwitchEvent(event: unknown): boolean {
+	return event === "provider_switch" || event === "context_reset";
+}
+
 export function isFastOption(option: ConfigOption): boolean {
 	return /(?:^|[\s_-])fast(?:[\s_-]|$)/i.test(`${option.id} ${option.name}`);
 }

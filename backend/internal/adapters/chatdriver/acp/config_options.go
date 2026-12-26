@@ -115,6 +115,8 @@ func (c *conversation) SetConfigOption(
 		return c.ListConfigOptions(ctx)
 	}
 	if id == "mode" && legacyMode {
+		c.modeMu.Lock()
+		defer c.modeMu.Unlock()
 		if value.Boolean != nil || !choiceOffered(option.Choices, value.Select) {
 			return nil, errors.Errorf("%w: ACP session config option %q does not offer value %q", ports.ErrChatConfigOptionInvalid, id, value.Select)
 		}
@@ -123,6 +125,9 @@ func (c *conversation) SetConfigOption(
 		}); err != nil {
 			return nil, errors.Errorf("set ACP legacy session mode %q: %w", value.Select, err)
 		}
+		c.mu.Lock()
+		c.appliedMode = value.Select
+		c.mu.Unlock()
 		c.applyAcceptedConfigOption(id, value)
 		return c.ListConfigOptions(ctx)
 	}

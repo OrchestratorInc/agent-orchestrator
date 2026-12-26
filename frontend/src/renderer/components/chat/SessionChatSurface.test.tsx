@@ -652,6 +652,24 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(providerSwitchMock).not.toHaveBeenCalled();
 	});
 
+	it("carries the permission mode from the latest context reset into the switch picker", async () => {
+		conversationState.snapshot = {
+			...snapshotFor(session.id), harness: "kimi", latestSequence: 2, settings: { approvalMode: "default" },
+			items: [{
+				kind: "activity", id: "previous-switch", sequence: 1, revision: 0, activityKind: "system", status: "completed",
+				createdAt: "2026-11-27T00:00:00Z", summary: "Switched provider",
+				detail: { event: "provider_switch", targetHarness: "kimi", permissionMode: "default", chatPermissionMode: "auto" },
+			}, {
+				kind: "activity", id: "fresh-context", sequence: 2, revision: 0, activityKind: "system", status: "completed",
+				createdAt: "2026-11-27T00:00:01Z", summary: "Started fresh context",
+				detail: { event: "context_reset", targetHarness: "kimi", permissionMode: "default", chatPermissionMode: "bypass-permissions" },
+			}],
+		};
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={{ ...session, provider: "kimi" }} /></Wrapper>);
+		await act(async () => { sideMocks.agentSwitch?.onPendingChange({ harness: "agy" }); });
+		expect(sideMocks.agentSwitch?.chatPermissionMode).toBe("bypass-permissions");
+	});
+
 	it("drops a picked agent when another tab of the session comes to the front", async () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
 		const client = new QueryClient();

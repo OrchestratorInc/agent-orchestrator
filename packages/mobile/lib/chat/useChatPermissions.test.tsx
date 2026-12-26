@@ -113,8 +113,21 @@ describe("chat permissions", () => {
 			["auto", "Approve for me", true],
 			["bypass-permissions", "Bypass permissions", false],
 		]);
+		expect(pendingSwitchChoices(pick, "default", "claude-code").mode).toBe("accept-edits");
 		// One picked for the switch wins.
 		expect(pendingSwitchChoices({ ...pick, approvalMode: "default" }, "auto").mode).toBe("default");
+	});
+
+	// Codex's default is full access, so the preview of another agent must not
+	// show it as that agent's ask-before-everything baseline.
+	it("previews Codex's full access as bypass for another agent", () => {
+		const pick = { harness: "claude-code", label: "Claude Code", onPick: () => {} };
+		expect(pendingSwitchChoices(pick, "default", "codex").mode).toBe("bypass-permissions");
+		expect(pendingSwitchChoices({ ...pick, harness: "codex" }, "default", "codex").mode).toBe("default");
+		// agy does not offer bypass, but the previewed mode still needs its row.
+		const agy = pendingSwitchChoices({ ...pick, harness: "agy", label: "Agy" }, "default", "codex");
+		expect(agy.mode).toBe("bypass-permissions");
+		expect(agy.choices.find((choice) => choice.value === "bypass-permissions")?.selected).toBe(true);
 	});
 
 	it("offers the mode the chat had before this agent came in, while the agent keeps the one it started in", () => {
@@ -123,6 +136,13 @@ describe("chat permissions", () => {
 		expect(switchBackMode({ harness: "pi", items }, "bypass-permissions")).toBe("default");
 		expect(switchBackMode({ harness: "pi", items }, "auto")).toBeUndefined();
 		expect(switchBackMode({ harness: "codex", items }, "bypass-permissions")).toBeUndefined();
+
+		const reset = { ...marker({ event: "context_reset", targetHarness: "kimi", permissionMode: "default", chatPermissionMode: "bypass-permissions" }), id: "reset", sequence: 2 };
+		render({
+			snapshot: snapshot({ harness: "kimi", items: [...items, reset], settings: { approvalMode: "default" } }),
+			pendingSwitch: { harness: "agy", label: "Antigravity", onPick: vi.fn() },
+		});
+		expect(permissions.choices.find((choice) => choice.selected)?.value).toBe("bypass-permissions");
 	});
 
 	it("starts an agent that cannot run the chat's mode in its first, and says so", () => {

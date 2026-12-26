@@ -768,15 +768,15 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 	if source.harness == request.TargetHarness && !request.ResetContext {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalAlreadyActive, Detail: "target provider is already active", Cause: domain.ErrProviderAlreadyActive}
 	}
-	if request.ResetContext {
-		settingsCtx, cancel := context.WithTimeout(ctx, nativeEditHandoffLimit)
-		err := source.settingsGate.lock(settingsCtx)
-		cancel()
-		if err != nil {
-			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: "the agent's settings are still changing"}
-		}
-		defer source.settingsGate.unlock()
+	// A switch reads the chat's settings to choose the target's mode, so an
+	// admitted save must not land between that read and the target's start.
+	settingsCtx, cancel := context.WithTimeout(ctx, nativeEditHandoffLimit)
+	err = source.settingsGate.lock(settingsCtx)
+	cancel()
+	if err != nil {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: "the agent's settings are still changing"}
 	}
+	defer source.settingsGate.unlock()
 	if request.ResetContext && source.harness == request.TargetHarness {
 		settings := source.Settings()
 		preserveResetSettings(&request, settings)
@@ -1002,19 +1002,27 @@ func (s *Service) switchPermissionsFrom(
 	mode ports.PermissionMode,
 	request domain.ProviderSwitchRequest,
 ) (start, chat ports.PermissionMode) {
-	if marker, ok := s.latestSwitchMarker(ctx, conversationID); ok &&
-		marker.TargetHarness == sourceHarness && marker.ChatPermissionMode != "" && marker.PermissionMode == mode {
-		mode = marker.ChatPermissionMode
-	}
+	chat = mode
+	marker, found := s.latestSwitchMarker(ctx, conversationID)
+	restored := found && marker.TargetHarness == sourceHarness && marker.ChatPermissionMode != "" && marker.PermissionMode == mode
 	if request.PermissionMode != "" {
-		mode = ports.NormalizePermissionMode(request.PermissionMode)
+		chat = ports.NormalizePermissionMode(request.PermissionMode)
+	} else if restored {
+		chat = marker.ChatPermissionMode
+	} else if request.TargetHarness != sourceHarness {
+		chat = domain.PortablePermissionMode(sourceHarness, mode)
+	}
+	start = chat
+	if request.TargetHarness == domain.HarnessCodex && request.PermissionMode == "" &&
+		chat == ports.PermissionModeDefault && (restored || sourceHarness != domain.HarnessCodex) {
+		start = ports.PermissionModeAcceptEdits
 	}
 	modes, err := s.PermissionModes(ctx, request.TargetHarness)
-	if err != nil || len(modes) == 0 || slices.Contains(modes, mode) {
+	if err != nil || len(modes) == 0 || slices.Contains(modes, start) {
 		// An agent that cannot run at all is refused by the preflight after this.
-		return mode, mode
+		return start, chat
 	}
-	return modes[0], mode
+	return modes[0], chat
 }
 
 // latestSwitchMarker is the conversation's newest switch marker: the one that

@@ -1,3 +1,4 @@
+import { isChatSwitchEvent } from "../../../../../packages/shared/chat/config-options";
 import { CloudSuggestionChatCard } from "../cloud-suggestions/CloudSuggestionCard";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { markAgentSwitched } from "../../lib/agent-switch-coachmark";
@@ -417,7 +418,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		[snapshot?.turns],
 	);
 	const providerSwitchMarker = useMemo(
-		() => snapshot?.items.findLast((item) => item.kind === "activity" && item.detail?.event === "provider_switch"),
+		() => snapshot?.items.findLast((item) => item.kind === "activity" && isChatSwitchEvent(item.detail?.event)),
 		[snapshot?.items],
 	);
 	const acknowledgedSwitch = sentSwitch?.state;

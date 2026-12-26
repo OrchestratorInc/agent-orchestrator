@@ -2354,18 +2354,23 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 		return errors.Errorf("record conversation settings: %w", err)
 	}
 	c.mu.Lock()
-	previousApproval := c.settings.ApprovalMode
+	approvalChanged := settings.ApprovalMode != "" && settings.ApprovalMode != c.settings.ApprovalMode
 	c.settings = settings
-	if settings.ApprovalMode != "" && settings.ApprovalMode != previousApproval {
+	if approvalChanged {
 		if c.approvalRev == 0 {
 			c.approvalRev = 1
 		}
 		c.approvalRev++
+	}
+	revision := c.approvalRev
+	c.mu.Unlock()
+	if approvalChanged {
 		if setter, ok := c.conv.(ports.ChatApprovalModeSetter); ok {
-			setter.SetApprovalMode(settings.ApprovalMode, c.approvalRev)
+			if err := setter.SetApprovalMode(ctx, settings.ApprovalMode, revision); err != nil {
+				c.log.Warn("apply live permission mode", "error", err)
+			}
 		}
 	}
-	c.mu.Unlock()
 	return nil
 }
 
@@ -3396,7 +3401,13 @@ func (c *Controller) BeginIdleProviderSwitchHandoff(ctx context.Context, forQueu
 var errQueuedSwitchMoved = errors.New("the queue changed before the switch for a queued message")
 
 func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMayStay bool, forQueuedTurn string) error {
-	c.sendMu.Lock()
+	if queueHoldMayStay && forQueuedTurn == "" {
+		if !lockWithin(ctx, &c.sendMu, 100*time.Millisecond) {
+			return ErrTurnRunning
+		}
+	} else {
+		c.sendMu.Lock()
+	}
 	defer c.sendMu.Unlock()
 
 	c.mu.Lock()

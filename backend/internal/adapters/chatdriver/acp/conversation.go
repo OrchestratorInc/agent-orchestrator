@@ -239,8 +239,10 @@ type conversation struct {
 	// agent does not offer, so applyTurnSettings left the agent's own model in
 	// place. It is the session's model, not a switch, on later sends.
 	unofferedModel  string
+	modeMu          sync.Mutex
 	appliedMode     string
 	permissionMode  ports.PermissionMode
+	liveApproval    ports.PermissionMode
 	liveApprovalRev uint64
 	autoModeRefusal string
 	permissionFor   PermissionPolicy
@@ -1041,20 +1043,15 @@ func (c *conversation) ValidateTurnSettings(settings ports.ChatTurnSettings) err
 	return validateSettings(initialPermission, settings)
 }
 
-func (c *conversation) SetApprovalMode(mode ports.PermissionMode, revision uint64) {
+func (c *conversation) SetApprovalMode(ctx context.Context, mode ports.PermissionMode, revision uint64) error {
 	if mode == "" {
-		return
+		return nil
 	}
-	c.mu.Lock()
-	if revision == 0 || revision >= c.liveApprovalRev {
-		c.permissionMode = ports.NormalizePermissionMode(mode)
-		if revision > c.liveApprovalRev {
-			c.liveApprovalRev = revision
-		} else {
-			c.liveApprovalRev++
-		}
+	settings := ports.ChatTurnSettings{Approval: ports.NormalizePermissionMode(mode), ApprovalRevision: revision}
+	if err := c.ValidateTurnSettings(settings); err != nil {
+		return err
 	}
-	c.mu.Unlock()
+	return c.applyPermissionMode(ctx, settings, false, false)
 }
 
 // applyRestoredSettings drops a saved effort the model no longer offers, so the conversation can still resume.
@@ -1078,11 +1075,8 @@ func (c *conversation) applyRestoredSettings(ctx context.Context, settings ports
 func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
 	c.mu.Lock()
 	sessionID := c.sessionID
-	modeFor := c.modeFor
 	optionsFor := c.optionsFor
 	initialPermission := c.initialPermission
-	currentPermission := c.permissionMode
-	approvalRev := c.liveApprovalRev
 	validateSettings := c.validateSettings
 	// Prefer the modern selector when an agent (such as Grok) also advertises
 	// legacy models, matching SetConfigOption and preserving rebuilt catalogs.
@@ -1215,12 +1209,45 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 			}
 		}
 	}
-	effectiveApproval := settings.Approval
-	if effectiveApproval == "" {
-		effectiveApproval = currentPermission
+	if err := c.applyPermissionMode(ctx, settings, catalogStale, modelChanged); err != nil {
+		return err
 	}
+	for _, option := range options {
+		if option.ID != "model" {
+			if err := applyOption(option); err != nil {
+				return err
+			}
+		}
+	}
+	c.mu.Lock()
+	if reapply {
+		c.reapplySettings = false
+	}
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *conversation) applyPermissionMode(ctx context.Context, settings ports.ChatTurnSettings, catalogStale, modelChanged bool) error {
+	c.modeMu.Lock()
+	defer c.modeMu.Unlock()
+	c.mu.Lock()
+	sessionID, modeFor := c.sessionID, c.modeFor
+	currentPermission := c.permissionMode
+	approval := settings.Approval
+	if settings.ApprovalRevision < c.liveApprovalRev || approval == "" {
+		approval = c.liveApproval
+	} else if settings.ApprovalRevision != 0 {
+		c.liveApproval, c.liveApprovalRev = approval, settings.ApprovalRevision
+	}
+	if approval == "" {
+		approval = currentPermission
+	}
+	prevRefusal := c.autoModeRefusal
+	appliedMode := c.appliedMode
+	c.mu.Unlock()
+	effectiveApproval := approval
 	refusal := ""
-	if modeFor != nil {
+	if sessionID != "" && modeFor != nil {
 		if mode := modeFor(effectiveApproval); mode != "" {
 			// Some ACP agents rebuild their permission modes after a model switch.
 			// Claude, for example, removes Auto for Haiku and clamps itself back to
@@ -1234,10 +1261,6 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 					}
 				}
 			}
-			c.mu.Lock()
-			appliedMode := c.appliedMode
-			prevRefusal := c.autoModeRefusal
-			c.mu.Unlock()
 			currentMode := c.configOptionCurrent("mode")
 			if catalogStale || modelChanged || prevRefusal != "" || appliedMode != mode || (currentMode != "" && currentMode != mode) {
 				setMode := func(mode string) error {
@@ -1269,22 +1292,10 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 			}
 		}
 	}
-	for _, option := range options {
-		if option.ID != "model" {
-			if err := applyOption(option); err != nil {
-				return err
-			}
-		}
-	}
 	c.mu.Lock()
-	staleApproval := (settings.ApprovalRevision != 0 && settings.ApprovalRevision < c.liveApprovalRev) ||
-		(settings.ApprovalRevision == 0 && c.liveApprovalRev != approvalRev)
-	if !staleApproval && (settings.Approval != "" || effectiveApproval != currentPermission || refusal != "") {
+	if settings.Approval != "" || effectiveApproval != currentPermission || refusal != "" {
 		c.permissionMode = ports.NormalizePermissionMode(effectiveApproval)
 		c.autoModeRefusal = refusal
-	}
-	if reapply {
-		c.reapplySettings = false
 	}
 	c.mu.Unlock()
 	return nil

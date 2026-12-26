@@ -2278,6 +2278,32 @@ describe("permissions for the agent picked for the next message", () => {
 		expect(screen.getByRole("menuitemradio", { name: /Bypass permissions/ })).not.toHaveAttribute("aria-disabled");
 	});
 
+	it("previews Codex's full access as bypass for another agent", () => {
+		render(
+			<TurnSettingsBar
+				harness="codex"
+				models={[]}
+				settings={{ approvalMode: "default" }}
+				onChange={vi.fn()}
+				agentSwitch={{ projectId: "p", pending: { harness: "claude-code" }, onPendingChange: vi.fn() }}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Approval policy for Claude Code" })).toHaveTextContent("Bypass permissions");
+	});
+
+	it("previews Codex with approval prompts when the source uses manual approval", () => {
+		render(
+			<TurnSettingsBar
+				harness="claude-code"
+				models={[]}
+				settings={{ approvalMode: "default" }}
+				onChange={vi.fn()}
+				agentSwitch={{ projectId: "p", pending: { harness: "codex" }, onPendingChange: vi.fn() }}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Approval policy for Codex" })).toHaveTextContent("Ask for approval");
+	});
+
 	it("leaves the control as it is when the pending agent runs in the chat's mode", () => {
 		render(
 			<TurnSettingsBar

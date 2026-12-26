@@ -6620,6 +6620,38 @@ func TestInterruptWaitsForAcknowledgementAfterRacingDispatch(t *testing.T) {
 	}
 }
 
+func TestIdleProviderSwitchRefusesADispatchInProgress(t *testing.T) {
+	conv := newBlockingDispatchConversation()
+	h := newHarnessWithConversation(t, conv)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sendDone := make(chan error, 1)
+	go func() {
+		_, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "dispatch-race"})
+		sendDone <- err
+	}()
+	select {
+	case <-conv.sendStarted:
+	case <-time.After(4 * time.Second):
+		t.Fatal("Send did not enter provider dispatch")
+	}
+
+	switchDone := make(chan error, 1)
+	go func() { switchDone <- h.ctrl.BeginIdleProviderSwitchHandoff(ctx, "") }()
+	select {
+	case err := <-switchDone:
+		if !errors.Is(err, chatsvc.ErrTurnRunning) {
+			t.Fatalf("idle switch during dispatch = %v, want ErrTurnRunning", err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("idle switch waited for a stalled provider send")
+	}
+	close(conv.releaseSend)
+	if err := <-sendDone; err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+}
+
 // A provider that refuses because the turn is genuinely gone must not strand the
 // user: the durable row still says running — that is what the UI renders — so
 // Interrupt reconciles it as interrupted instead of answering "nothing to stop"
