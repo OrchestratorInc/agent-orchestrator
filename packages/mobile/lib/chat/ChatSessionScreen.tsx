@@ -250,11 +250,14 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// would land in the one now shown.
 	const shownSessionId = useRef(session.id);
 	shownSessionId.current = session.id;
+	// The machine check can change the route: read with the refresh current by then.
+	const latestRefresh = useRef(conversation.refresh);
+	latestRefresh.current = conversation.refresh;
 	const { retry: retryMachine, retrying: retryingMachine } = useRefreshActions(async () => {
 		const tappedIn = session.id;
 		if (currentHostId) await getAppState().refreshHost(currentHostId);
 		if (shownSessionId.current !== tappedIn) return;
-		await conversation.refresh();
+		await latestRefresh.current();
 	});
 	const refreshConversation = conversation.refresh;
 	useEffect(() => {
@@ -1330,7 +1333,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		return <Failure><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." /></Failure>;
 	}
 	if (!conversation.snapshot && unreachable) {
-		return <Failure><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} /></Failure>;
+		return <Failure><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />} /></Failure>;
 	}
 	// The first read went unanswered before the board's check found the machine
 	// down (a silent machine times out first): it is being reached again, not a

@@ -61,15 +61,16 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorPanel, string> = {
 
 /** The kinds of panel the inspector can show. */
 export type InspectorPanel = "summary" | "reviews" | "browser" | "desktop" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "computerUse" | "pr" | "pullRequests" | "session";
-/** A tab's id: a panel, one pull request's own tab (`pr:<url>`), one browser tab (`browser:<tabId>`), one side chat (`sideChat:<id>`), or one worker session's chat (`session:<id>`). */
-export type InspectorView = Exclude<InspectorPanel, "session"> | `pr:${string}` | `browser:${string}` | `sideChat:${string}` | `session:${string}`;
+/** A tab's id: a panel, one pull request's own tab (`pr:<url>`), one browser tab (`browser:<tabId>`), one side chat (`sideChat:<id>`), one worker session's chat (`session:<id>`), or one subagent's (`subagent:<id>`). */
+export type InspectorView = Exclude<InspectorPanel, "session"> | `pr:${string}` | `browser:${string}` | `sideChat:${string}` | `session:${string}` | `subagent:${string}`;
 
-/** The panel a tab shows: `pr:<url>` is a "pr" panel, `browser:<tabId>` a "browser" panel, `sideChat:<id>` a "sideChat" panel and `session:<id>` a "session" panel. */
+/** The panel a tab shows: `pr:<url>` is a "pr" panel, `browser:<tabId>` a "browser" panel, `sideChat:<id>` a "sideChat" panel, `session:<id>` a "session" panel and `subagent:<id>` a "subagents" panel. */
 export function inspectorViewKind(view: InspectorView): InspectorPanel {
 	if (view.startsWith("pr:")) return "pr";
 	if (view.startsWith("sideChat:")) return "sideChat";
 	if (view.startsWith("browser:")) return "browser";
 	if (view.startsWith("session:")) return "session";
+	if (view.startsWith("subagent:")) return "subagents";
 	return view as InspectorPanel;
 }
 
@@ -566,7 +567,7 @@ export function SessionInspectorShellView({
 				{activeView === "desktop" ? desktopView : null}
 				{activeView === "device" ? deviceView : null}
 				{activeKind === "sideChat" ? sideChatView : null}
-				{activeView === "subagents" ? subagentsView : null}
+				{activeKind === "subagents" ? subagentsView : null}
 				{activeView === "files" ? filesView : null}
 				{activeView === "artifacts" ? artifactsView : null}
 				{activeView === "canvas" ? canvasView : null}
