@@ -48,8 +48,11 @@ func (s *scan) refuse(node syntax.Node) {
 		args := s.values(n.Args)
 		at := s.runs(args, true)
 		program := programName(args[at])
-		programs = append([]string{program}, s.finds(program, args[at+1:])...)
-		if !args[at].known { // "$@" runs what it was given, and any word of that may be the program
+		// Whether a name is this shell's function or the program can be unsure, so
+		// a Refusal with Programs counts both.
+		behind := s.runs(args, false)
+		programs = append([]string{program, programName(args[behind])}, s.finds(programName(args[behind]), args[behind+1:])...)
+		if unsure(args, behind) { // "$@" runs what it was given, and any word of that may be the program
 			for _, text := range s.passed {
 				programs = append(programs, filepath.Base(text))
 			}
@@ -135,6 +138,17 @@ func (s *scan) runs(args []value, functions bool) int {
 		at = len(args) - len(inner)
 		functions = functions && slices.Contains(shellPrefixes, name)
 	}
+}
+
+// unsure reports args whose program, which looks to be at at, may be in a word
+// that can't be read: that word itself, one a wrapper before it was given, or
+// one find runs.
+func unsure(args []value, at int) bool {
+	name := programName(args[at])
+	if _, wraps := wrappers[name]; !wraps && name != "find" {
+		args = args[:at+1]
+	}
+	return slices.ContainsFunc(args, func(a value) bool { return !a.known })
 }
 
 // finds are the programs find runs on what it finds.
