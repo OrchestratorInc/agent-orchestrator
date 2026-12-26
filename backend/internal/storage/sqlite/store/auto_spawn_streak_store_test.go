@@ -26,7 +26,6 @@ func TestAutoSpawnStreaksRoundTripDeleteAndPrune(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Saving the same configuration again replaces it.
 	counting.Failures = 1
 	if err := s.SaveAutoSpawnStreak(ctx, counting); err != nil {
 		t.Fatal(err)
@@ -45,7 +44,6 @@ func TestAutoSpawnStreaksRoundTripDeleteAndPrune(t *testing.T) {
 		}
 	}
 
-	// Prune keeps both while they are fresh, then drops each when stale.
 	if err := s.PruneAutoSpawnStreaks(ctx, now.Add(-time.Second), now.Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +63,6 @@ func TestAutoSpawnStreaksRoundTripDeleteAndPrune(t *testing.T) {
 		t.Fatalf("after delete = %+v", got)
 	}
 
-	// The pause rule: only pauses that began before pausedBefore go.
 	if err := s.SaveAutoSpawnStreak(ctx, paused); err != nil {
 		t.Fatal(err)
 	}

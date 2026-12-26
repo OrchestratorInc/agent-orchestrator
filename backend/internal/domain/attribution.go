@@ -66,10 +66,7 @@ type AutoSpawnPause struct {
 	PausedAt  time.Time    `json:"pausedAt"`
 }
 
-// AutoSpawnStreak is one launch configuration's run of identical failed
-// automatic starts, stored so a pause survives a daemon restart. AutomationID
-// is empty for tracker intake; Settings fingerprints the project's agent
-// settings when the streak began; PausedAt is zero until the streak pauses.
+// AutoSpawnStreak is a stored run of identical failed automatic starts for one launch configuration.
 type AutoSpawnStreak struct {
 	ProjectID    ProjectID
 	AutomationID AutomationID

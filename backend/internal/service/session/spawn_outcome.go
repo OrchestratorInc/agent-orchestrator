@@ -135,7 +135,7 @@ func (s *Service) observeProvision(ctx context.Context, rec domain.SessionRecord
 		delete(s.asyncSpawns.open, rec.ID)
 		s.asyncSpawns.mu.Unlock()
 		if attempt != nil {
-			s.settleAsyncSpawn(rec, attempt, state == domain.SessionProvisionReady, cause)
+			s.settleAsyncSpawn(ctx, rec, attempt, state == domain.SessionProvisionReady, cause)
 		}
 	}
 }
@@ -196,9 +196,9 @@ func (s *Service) abandonAsyncSpawn(acc *spawnAcceptance) bool {
 	return false
 }
 
-func (s *Service) settleAsyncSpawn(rec domain.SessionRecord, attempt *asyncSpawnAttempt, ready bool, cause error) {
+func (s *Service) settleAsyncSpawn(ctx context.Context, rec domain.SessionRecord, attempt *asyncSpawnAttempt, ready bool, cause error) {
 	if attempt.acceptance != nil {
-		s.settleAutoSpawn(attempt.acceptance.autoSpawn, ready, cause)
+		s.settleAutoSpawn(ctx, attempt.acceptance.autoSpawn, ready, cause)
 	}
 	elapsed := s.monoNow().Sub(attempt.start).Milliseconds()
 	// The first_for_install claim is taken only by a start that became usable.

@@ -39,8 +39,7 @@ func (s *Store) ListAutoSpawnStreaks(ctx context.Context) ([]domain.AutoSpawnStr
 	return out, nil
 }
 
-// SaveAutoSpawnStreak records a launch configuration's streak, replacing the
-// one stored for the same configuration.
+// SaveAutoSpawnStreak upserts a launch configuration's streak.
 func (s *Store) SaveAutoSpawnStreak(ctx context.Context, streak domain.AutoSpawnStreak) error {
 	if err := s.writeMu.LockContext(ctx); err != nil {
 		return err
@@ -69,8 +68,7 @@ func (s *Store) SaveAutoSpawnStreak(ctx context.Context, streak domain.AutoSpawn
 	return nil
 }
 
-// DeleteAutoSpawnStreak forgets the streak stored for streak's launch
-// configuration; only its identifying fields are read.
+// DeleteAutoSpawnStreak deletes the streak stored for streak's launch configuration.
 func (s *Store) DeleteAutoSpawnStreak(ctx context.Context, streak domain.AutoSpawnStreak) error {
 	if err := s.writeMu.LockContext(ctx); err != nil {
 		return err
@@ -89,8 +87,7 @@ func (s *Store) DeleteAutoSpawnStreak(ctx context.Context, streak domain.AutoSpa
 	return nil
 }
 
-// PruneAutoSpawnStreaks deletes streaks that have not paused and last failed
-// before failedBefore, and pauses that began before pausedBefore.
+// PruneAutoSpawnStreaks deletes unpaused streaks idle since failedBefore and pauses from before pausedBefore.
 func (s *Store) PruneAutoSpawnStreaks(ctx context.Context, failedBefore, pausedBefore time.Time) error {
 	if err := s.writeMu.LockContext(ctx); err != nil {
 		return err

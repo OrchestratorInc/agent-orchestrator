@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,8 +16,6 @@ import (
 	sqlitestore "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
-// restartLab is one SQLite store that outlives the session services built
-// over it, as the database outlives a daemon restart.
 type restartLab struct {
 	store    *sqlitestore.Store
 	now      time.Time
@@ -34,12 +33,10 @@ func newRestartLab(t *testing.T) *restartLab {
 	return lab
 }
 
-// daemon builds a fresh session service, with a fresh breaker, over the store.
 func (lab *restartLab) daemon() *Service {
 	return NewWithDeps(Deps{Manager: lab.fc, Store: lab.store, Clock: func() time.Time { return lab.now }})
 }
 
-// start runs one automatic start a scheduler tick after the last.
 func (lab *restartLab) start(t *testing.T, svc *Service) error {
 	t.Helper()
 	lab.now = lab.now.Add(15 * time.Second)
@@ -67,7 +64,6 @@ func TestAutoSpawnPauseSurvivesDaemonRestart(t *testing.T) {
 	}
 	pausedAt := lab.now.Add(-15 * time.Second)
 
-	// Restart: a new service and breaker over the same database.
 	svc = lab.daemon()
 	pauses := svc.AutoSpawnPauses(t.Context(), lab.project(t))
 	if len(pauses) != 1 || pauses[0].ErrorCode != "WORKSPACE_CREATE_FAILED" || pauses[0].Failures != autoSpawnFailureLimit || !pauses[0].PausedAt.Equal(pausedAt) {
@@ -82,7 +78,6 @@ func TestAutoSpawnPauseSurvivesDaemonRestart(t *testing.T) {
 		t.Fatalf("attempts = %d after restart, want %d: a restart must not grant new tries", lab.attempts, autoSpawnFailureLimit)
 	}
 
-	// The original cooldown, not a new one from the restart, admits one probe.
 	lab.now = pausedAt.Add(autoSpawnCooldown - 15*time.Second)
 	if err := lab.start(t, svc); spawnCode(err) != "WORKSPACE_CREATE_FAILED" || lab.attempts != autoSpawnFailureLimit+1 {
 		t.Fatalf("probe at the cooldown = %v after %d attempts, want one real attempt", err, lab.attempts)
@@ -91,16 +86,12 @@ func TestAutoSpawnPauseSurvivesDaemonRestart(t *testing.T) {
 		t.Fatalf("after the failed probe = %v after %d attempts, want paused again", err, lab.attempts)
 	}
 
-	// The repause is stored too.
 	svc = lab.daemon()
 	if err := lab.start(t, svc); spawnCode(err) != "AUTO_SPAWN_PAUSED" || lab.attempts != autoSpawnFailureLimit+1 {
 		t.Fatalf("after a second restart = %v after %d attempts, want paused", err, lab.attempts)
 	}
 }
 
-// The desktop keys a pause's acknowledgement on the served pausedAt, so a
-// restart must serve exactly the value it served before, even when the clock
-// has finer precision than the store.
 func TestAutoSpawnPauseIsServedIdenticallyAfterRestart(t *testing.T) {
 	lab := newRestartLab(t)
 	lab.now = lab.now.Add(123456789 * time.Nanosecond)
@@ -134,12 +125,11 @@ func TestAutoSpawnRestartMidProbeWaitsAFullCooldown(t *testing.T) {
 	}
 	lab.now = lab.now.Add(autoSpawnCooldown)
 	key := autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker}
-	if _, pause := svc.autoSpawns.begin(key, autoSpawnSettings(lab.project(t)), true, lab.now); pause != nil {
+	if _, pause := svc.autoSpawns.begin(t.Context(), key, autoSpawnSettings(lab.project(t)), true, lab.now); pause != nil {
 		t.Fatalf("probe refused: %+v", pause)
 	}
 	probeAt := lab.now
 
-	// The daemon stops while the probe is starting; its outcome is lost.
 	svc = lab.daemon()
 	if err := lab.start(t, svc); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
 		t.Fatalf("after restart mid-probe = %v, want paused", err)
@@ -228,7 +218,6 @@ func TestAutoSpawnStaleStreaksArePrunedOnStart(t *testing.T) {
 	if rows, err := lab.store.ListAutoSpawnStreaks(t.Context()); err != nil || len(rows) != 0 {
 		t.Fatalf("streak idle for a day = %+v, %v; want pruned", rows, err)
 	}
-	// A pruned streak starts over.
 	for i := 0; i < autoSpawnFailureLimit-1; i++ {
 		if err := lab.start(t, svc); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
 			t.Fatal("a pruned streak still counted")
@@ -236,8 +225,6 @@ func TestAutoSpawnStaleStreaksArePrunedOnStart(t *testing.T) {
 	}
 }
 
-// The lab from the issue: a schedule whose worktree cannot be created, then
-// a daemon restart. The restarted scheduler must make no new real attempt.
 func TestScheduledRunMakesNoAttemptsAfterRestartWhilePaused(t *testing.T) {
 	ctx := context.Background()
 	lab := newRestartLab(t)
@@ -267,8 +254,6 @@ func TestScheduledRunMakesNoAttemptsAfterRestartWhilePaused(t *testing.T) {
 	}
 }
 
-// flakyStreakStore fails its first streak read, as a store busy at daemon
-// start would.
 type flakyStreakStore struct {
 	*sqlitestore.Store
 	failed bool
@@ -288,14 +273,11 @@ func TestAutoSpawnSuccessBeforeLoadIsNotUndoneByStoredPause(t *testing.T) {
 	for i := 0; i < autoSpawnFailureLimit; i++ {
 		_ = lab.start(t, svc)
 	}
-	// Restart with a store whose first read fails; the start that follows
-	// runs on the in-memory breaker and succeeds.
 	svc = NewWithDeps(Deps{Manager: lab.fc, Store: &flakyStreakStore{Store: lab.store}, Clock: func() time.Time { return lab.now }})
 	lab.fc.spawnErr = nil
 	if err := lab.start(t, svc); err != nil {
 		t.Fatalf("start while the store is unreadable = %v", err)
 	}
-	// The next read succeeds; the stored pause must not come back.
 	if pauses := svc.AutoSpawnPauses(t.Context(), lab.project(t)); len(pauses) != 0 {
 		t.Fatalf("pauses after a success = %+v, want none", pauses)
 	}
@@ -308,8 +290,6 @@ func TestAutoSpawnSuccessBeforeLoadIsNotUndoneByStoredPause(t *testing.T) {
 	}
 }
 
-// A start cancelled by daemon shutdown must still clear its stored streak,
-// though the shutdown already cancelled the daemon's background context.
 func TestAutoSpawnShutdownCancelledProbeClearsStoredStreak(t *testing.T) {
 	lab := newRestartLab(t)
 	svc := lab.daemon()
@@ -319,7 +299,7 @@ func TestAutoSpawnShutdownCancelledProbeClearsStoredStreak(t *testing.T) {
 	lab.now = lab.now.Add(autoSpawnCooldown)
 	stopped, stop := context.WithCancel(context.Background())
 	svc = NewWithDeps(Deps{Manager: lab.fc, Store: lab.store, Clock: func() time.Time { return lab.now }, BackgroundContext: stopped})
-	svc.AutoSpawnPauses(t.Context(), lab.project(t)) // read the store before shutdown
+	svc.AutoSpawnPauses(t.Context(), lab.project(t))
 	stop()
 	lab.fc.spawnErr = fmt.Errorf("spawn: %w", context.Canceled)
 	if err := lab.start(t, svc); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
@@ -330,8 +310,6 @@ func TestAutoSpawnShutdownCancelledProbeClearsStoredStreak(t *testing.T) {
 	}
 }
 
-// Agent-originated starts use the same launch configuration as intake but a
-// separate, in-memory streak. Their failures must not replace an intake row.
 func TestAgentSpawnPauseDoesNotReplaceStoredIntakeStreak(t *testing.T) {
 	lab := newRestartLab(t)
 	svc := lab.daemon()
@@ -365,8 +343,6 @@ func TestAgentSpawnPauseDoesNotReplaceStoredIntakeStreak(t *testing.T) {
 	}
 }
 
-// outageStore fails the streak calls that are switched on, as a store that
-// is briefly unwritable would, and recovers when they are switched off.
 type outageStore struct {
 	*sqlitestore.Store
 	failList, failSave, failDelete bool
@@ -415,50 +391,43 @@ func (lab *restartLab) storedStreaks(t *testing.T) []domain.AutoSpawnStreak {
 	return rows
 }
 
-// A start admitted while the first store read failed is still pending when a
-// later read succeeds. Its success must still delete the stored pause.
 func TestAutoSpawnPendingStartAcrossLoadClearsStoredPause(t *testing.T) {
 	lab := newRestartLab(t)
 	lab.pause(t)
 	svc := lab.daemonOver(&outageStore{Store: lab.store, failList: true})
 	attempt := openBreakerAttempt(t, svc, intakeStart)
-	svc.AutoSpawnPauses(t.Context(), lab.project(t)) // this read succeeds
-	svc.settleAutoSpawn(attempt, true, nil)
+	svc.AutoSpawnPauses(t.Context(), lab.project(t))
+	svc.settleAutoSpawn(t.Context(), attempt, true, nil)
 	if rows := lab.storedStreaks(t); len(rows) != 0 {
 		t.Fatalf("stored streaks after the pending start succeeded = %+v, want none", rows)
 	}
 }
 
-// A probe whose save failed must be saved once the store recovers, so a
-// restart during it waits a full cooldown instead of probing at once.
 func TestAutoSpawnFailedProbeSaveIsRetried(t *testing.T) {
 	lab := newRestartLab(t)
 	lab.pause(t)
 	lab.now = lab.now.Add(autoSpawnCooldown)
 	store := &outageStore{Store: lab.store}
 	svc := lab.daemonOver(store)
-	svc.AutoSpawnPauses(t.Context(), lab.project(t)) // read the store first
+	svc.AutoSpawnPauses(t.Context(), lab.project(t))
 	store.failSave = true
-	_ = openBreakerAttempt(t, svc, intakeStart) // the probe; its save fails
+	_ = openBreakerAttempt(t, svc, intakeStart)
 	store.failSave = false
 	lab.now = lab.now.Add(time.Minute)
 	if pauses := svc.AutoSpawnPauses(t.Context(), lab.project(t)); len(pauses) != 1 {
 		t.Fatalf("pauses during the probe = %+v, want one", pauses)
 	}
-	// The daemon restarts while the probe is still starting.
 	if err := lab.start(t, lab.daemon()); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
 		t.Fatalf("start after a restart mid-probe = %v, want AUTO_SPAWN_PAUSED", err)
 	}
 }
 
-// A clear whose delete failed must be deleted once the store recovers, so a
-// restart does not bring the pause back.
 func TestAutoSpawnFailedDeleteIsRetried(t *testing.T) {
 	lab := newRestartLab(t)
 	lab.pause(t)
 	store := &outageStore{Store: lab.store}
 	svc := lab.daemonOver(store)
-	svc.AutoSpawnPauses(t.Context(), lab.project(t)) // read the store first
+	svc.AutoSpawnPauses(t.Context(), lab.project(t))
 	store.failDelete = true
 	lab.fc.spawnErr = nil
 	if _, _, _, err := svc.Spawn(t.Context(), manualStart); err != nil {
@@ -469,5 +438,52 @@ func TestAutoSpawnFailedDeleteIsRetried(t *testing.T) {
 	svc.AutoSpawnPauses(t.Context(), lab.project(t))
 	if rows := lab.storedStreaks(t); len(rows) != 0 {
 		t.Fatalf("stored streaks after the store recovered = %+v, want none", rows)
+	}
+}
+
+func TestAutoSpawnManualSuccessBeforeLoadClearsStoredPause(t *testing.T) {
+	lab := newRestartLab(t)
+	lab.pause(t)
+	svc := lab.daemonOver(&outageStore{Store: lab.store, failList: true})
+	lab.fc.spawnErr = nil
+	if _, _, _, err := svc.Spawn(t.Context(), manualStart); err != nil {
+		t.Fatalf("manual start = %v", err)
+	}
+	if pauses := svc.AutoSpawnPauses(t.Context(), lab.project(t)); len(pauses) != 0 {
+		t.Fatalf("pauses after a manual success = %+v, want none", pauses)
+	}
+	if rows := lab.storedStreaks(t); len(rows) != 0 {
+		t.Fatalf("stored streaks after a manual success = %+v, want none", rows)
+	}
+}
+
+type hungStore struct {
+	*sqlitestore.Store
+	deletes atomic.Int32
+}
+
+func (s *hungStore) DeleteAutoSpawnStreak(ctx context.Context, _ domain.AutoSpawnStreak) error {
+	s.deletes.Add(1)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestAutoSpawnRetryPassSharesOneDeadline(t *testing.T) {
+	lab := newRestartLab(t)
+	store := &hungStore{Store: lab.store}
+	svc := NewWithDeps(Deps{Manager: lab.fc, Store: store, Clock: func() time.Time { return lab.now }})
+	svc.AutoSpawnPauses(t.Context(), lab.project(t))
+	b := &svc.autoSpawns
+	b.undeleted = map[autoSpawnKey]bool{}
+	for _, automation := range []domain.AutomationID{"a", "b", "c"} {
+		b.undeleted[autoSpawnKey{project: "mer", automation: automation, kind: domain.KindWorker}] = true
+	}
+	started := time.Now()
+	svc.AutoSpawnPauses(t.Context(), lab.project(t))
+	if took := time.Since(started); took > autoSpawnStoreTimeout+2*time.Second {
+		t.Fatalf("one pass took %s with %d hung deletes, want one shared %s deadline", took, store.deletes.Load(), autoSpawnStoreTimeout)
+	}
+	if n := len(b.undeleted); n != 3 {
+		t.Fatalf("pending deletes = %d, want all 3 kept for later", n)
 	}
 }
