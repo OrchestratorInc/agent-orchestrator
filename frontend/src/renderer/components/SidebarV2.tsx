@@ -47,6 +47,7 @@ import { hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen } from "../hooks/useCanResumeAgent";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { canLeaveSharedProject, useLeaveShareSupported } from "../lib/leave-share";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
@@ -623,7 +624,7 @@ type SessionRowMutations = {
 	pinSession: (session: WorkspaceSession) => void;
 	unpinSession: (session: WorkspaceSession) => void;
 	terminateSession: (session: WorkspaceSession & { deleteArtifacts?: boolean }, onKilled?: (session: WorkspaceSession) => void) => void;
-	killingSessionId: string | null;
+	killingSessionKey: string | null;
 };
 
 const SessionRowMutationsContext = createContext<SessionRowMutations | null>(null);
@@ -800,7 +801,8 @@ export const SidebarV2 = memo(function SidebarV2({
 	);
 	const orchestratorPlaces = useMemo(() => groupOrchestratorsByPlace(sortedBots, remoteHosts), [sortedBots, remoteHosts]);
 	const listedBots = useMemo(() => orchestratorPlaces.flatMap((place) => place.projects), [orchestratorPlaces]);
-	const projectAvatars = useProjectAvatars(projectWorkspaces);
+	const avatarWorkspaces = useMemo(() => [...projectWorkspaces, ...remoteWorkspaces], [projectWorkspaces, remoteWorkspaces]);
+	const projectAvatars = useProjectAvatars(avatarWorkspaces);
 	const { mutate: pinSessionMutate } = usePinSession();
 	const { mutate: unpinSessionMutate } = useUnpinSession();
 	const pendingOnKilledRef = useRef<((session: WorkspaceSession) => void) | undefined>(undefined);
@@ -809,7 +811,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			pendingOnKilledRef.current?.(killed);
 		},
 	});
-	const killingSessionId = isTerminating ? (terminatingSession?.id ?? null) : null;
+	const killingSessionKey = isTerminating && terminatingSession ? sessionUiKey(terminatingSession.id, terminatingSession.hostId) : null;
 	const sessionRowMutations = useMemo<SessionRowMutations>(
 		() => ({
 			pinSession: pinSessionMutate,
@@ -818,9 +820,9 @@ export const SidebarV2 = memo(function SidebarV2({
 				pendingOnKilledRef.current = onKilled;
 				terminateSessionMutate(target);
 			},
-			killingSessionId,
+			killingSessionKey,
 		}),
-		[killingSessionId, pinSessionMutate, terminateSessionMutate, unpinSessionMutate],
+		[killingSessionKey, pinSessionMutate, terminateSessionMutate, unpinSessionMutate],
 	);
 
 	const { listEntries, nestedOwners, workersByProject } = useMemo(() => {
@@ -944,7 +946,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			map.set(sessionUiKey(workspace.id, workspace.hostId), {
 				name: workspace.name,
 				seed: workspace.path || workspace.id,
-				avatarUrl: workspace.hostId ? undefined : projectAvatars.get(projectAvatarKey(workspace)),
+				avatarUrl: projectAvatars.get(projectAvatarKey(workspace)),
 				botColor: isProjectBotWorkspace(workspace) ? workspace.identity?.color : undefined,
 			});
 		}
@@ -2090,7 +2092,13 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	useEffect(() => () => clearTimeout(chatReadTimerRef.current), []);
 	const readChat = () => {
 		clearTimeout(chatReadTimerRef.current);
-		if (!orchestrator || project.hostId || botViewActive) return;
+		if (!orchestrator || botViewActive) return;
+		if (project.hostId) {
+			if (orchestrator.mode !== "chat") return;
+			if (queryClient.getQueryState(conversationQueryKey(orchestrator.id, project.hostId))?.data !== undefined) refreshRemoteConversationOnce(queryClient, orchestrator.id, project.hostId);
+			else void queryClient.prefetchInfiniteQuery(conversationQueryOptions(orchestrator.id, project.hostId));
+			return;
+		}
 		if (queryClient.getQueryState(conversationQueryKey(orchestrator.id))?.isInvalidated) refreshLocalConversationOnce(queryClient, orchestrator.id);
 		else void readChatAhead(queryClient, orchestrator.id, orchestrator);
 	};
@@ -2144,6 +2152,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const sticky = expanded && Boolean(workers?.length);
 	const showRowActions = !dragging && !contextMenuOpen;
 	const preview = useSessionPreviewHover(Boolean(menuOpen || contextMenuOpen || dragging));
+	const leaveSupported = useLeaveShareSupported();
 	const { buildMenuEntries, removeDialog } = useProjectRowMenu({
 		workspace: project,
 		v2Bot: true,
@@ -2155,6 +2164,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		openSettings: () => onOpenSettings(project.id, project.cloudOrgId, project.hostId),
 		isPinned: pinned,
 		togglePinned: () => onPinnedChange(rowKey, !pinned),
+		leaveOrgId: canLeaveSharedProject(project.shared) && leaveSupported ? project.cloudOrgId : undefined,
 		onRemove: () => onRemoveProject(project),
 	});
 	const restingMarkClass = cn(
@@ -2658,6 +2668,7 @@ function ProjectsNavMenu({
 				{remoteProjects.map(({ workspace, hostLabel, connected }) => (
 					<ProjectsNavMenuItem
 						key={sessionUiKey(workspace.id, workspace.hostId)}
+						avatarUrl={avatars.get(projectAvatarKey(workspace))}
 						connected={connected}
 						hostLabel={hostLabel}
 						onOpen={() => workspace.hostId && onOpenRemoteProject(workspace.hostId, workspace.id)}
@@ -3043,10 +3054,8 @@ const SessionRow = memo(function SessionRow({
 	}, [active]);
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const marqueeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-	// A remote chat prefetches its page too; only a local agent can be woken from here.
 	const canPreload = !session.cloud && !active && !listIsDragging && !reorder?.isDragging;
-	const canPrefetchChat = session.mode === "chat" && canPreload;
-	const canPrefetch = canPrefetchChat && !session.hostId;
+	const canPrefetch = session.mode === "chat" && canPreload;
 	useEffect(() => () => clearTimeout(hoverTimerRef.current), [canPrefetch]);
 	const resumeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	useEffect(() => () => clearTimeout(resumeTimerRef.current), [canPrefetch]);
@@ -3065,7 +3074,7 @@ const SessionRow = memo(function SessionRow({
 	const prefetchConversation = () => {
 		if (!canPreload || (!session.hostId && !hasTrustedApiBaseUrl())) return;
 		prefetchSessionCard(queryClient, session);
-		if (!canPrefetchChat) return;
+		if (!canPrefetch) return;
 		const cached = queryClient.getQueryState(conversationQueryKey(session.id, session.hostId));
 		if (cached?.data !== undefined) {
 			if (session.hostId) refreshRemoteConversationOnce(queryClient, session.id, session.hostId);
@@ -3083,12 +3092,12 @@ const SessionRow = memo(function SessionRow({
 	// A stopped agent takes seconds to come back. Start it while the pointer rests
 	// on the row so the chat is ready when it opens; opening joins this request.
 	const warmUpAgent = () => {
-		if (!canPrefetch || session.needsResume || !hasTrustedApiBaseUrl() || !canResumeAgent(session)) return;
-		void resumeAgentOnOpen(session.id)
+		if (!canPrefetch || session.needsResume || (!session.hostId && !hasTrustedApiBaseUrl()) || !canResumeAgent(session)) return;
+		void resumeAgentOnOpen(session.id, session.hostId)
 			.catch(() => {})
 			.finally(() => {
 				void refreshWorkspaces();
-				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id) });
+				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, session.hostId) });
 			});
 	};
 	// A session shared from another organization is the sharer's to name.
@@ -3435,7 +3444,7 @@ const SessionActions = memo(function SessionActions({
 	const workerLabels = useWorkerLabels();
 	const mutations = useContext(SessionRowMutationsContext);
 	const { detailed } = useContext(SessionRowDisplayContext);
-	const isKilling = mutations?.killingSessionId === session.id;
+	const isKilling = mutations?.killingSessionKey === sessionUiKey(session.id, session.hostId);
 
 	// The row used to archive on the bare click while the session page asked
 	// first; both surfaces now open the same confirm before anything moves.

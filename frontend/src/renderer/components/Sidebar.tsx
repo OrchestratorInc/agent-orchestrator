@@ -531,6 +531,22 @@ function readExpandedProjectIds(): ReadonlySet<string> {
 	}
 }
 
+const collapsedRemoteProjectsStorageKey = "ao.sidebar.collapsed-remote-projects";
+
+function readCollapsedRemoteProjects(): ReadonlySet<string> {
+	if (typeof window === "undefined" || !window.localStorage) return new Set();
+	try {
+		const value: unknown = JSON.parse(window.localStorage.getItem(collapsedRemoteProjectsStorageKey) ?? "null");
+		return new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
+	} catch {
+		return new Set();
+	}
+}
+
+function writeCollapsedRemoteProjects(keys: ReadonlySet<string>) {
+	window.localStorage?.setItem(collapsedRemoteProjectsStorageKey, JSON.stringify([...keys]));
+}
+
 const sectionsStorageKey = "ao.sidebar.sections";
 type SidebarSection = "projects" | "scratchpad";
 
@@ -721,7 +737,7 @@ type SessionRowMutations = {
 	pinSession: (session: WorkspaceSession) => void;
 	unpinSession: (session: WorkspaceSession) => void;
 	terminateSession: (session: WorkspaceSession & { deleteArtifacts?: boolean }, onKilled?: (session: WorkspaceSession) => void) => void;
-	killingSessionId: string | null;
+	killingSessionKey: string | null;
 };
 
 const SessionRowMutationsContext = createContext<SessionRowMutations | null>(null);
@@ -806,7 +822,7 @@ export const Sidebar = memo(function Sidebar({
 	// Disclosure state is persisted as the IDs of projects that were expanded.
 	// An empty/missing store intentionally means all projects start collapsed.
 	const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => readExpandedProjectIds());
-	const [collapsedRemoteProjects, setCollapsedRemoteProjects] = useState<ReadonlySet<string>>(() => new Set());
+	const [collapsedRemoteProjects, setCollapsedRemoteProjects] = useState<ReadonlySet<string>>(readCollapsedRemoteProjects);
 	// Remote rows get handlers with a permanent identity, so a row redraws only
 	// when its own project, host label or slice of the route changes. Built
 	// inline, they made every remote row and its sessions redraw on each sidebar
@@ -818,13 +834,16 @@ export const Sidebar = memo(function Sidebar({
 	const toggleRemoteProject = useCallback((projectKey: string) => setCollapsedRemoteProjects((previous) => {
 		const next = new Set(previous);
 		next.has(projectKey) ? next.delete(projectKey) : next.add(projectKey);
+		writeCollapsedRemoteProjects(next);
 		return next;
 	}), []);
+	const remoteAvatars = useProjectAvatars(remoteWorkspaces);
 	const renderRemoteProject = useCallback((host: RemoteHost, workspace: WorkspaceSummary) => (
 		<RemoteProjectItem
 			key={sessionUiKey(workspace.id, host.hostId)}
 			hostId={host.hostId}
 			hostLabel={host.label}
+			avatarUrl={remoteAvatars.get(projectAvatarKey(workspace))}
 			workspace={workspace}
 			selection={selection}
 			expanded={!collapsedRemoteProjects.has(sessionUiKey(workspace.id, host.hostId))}
@@ -835,7 +854,7 @@ export const Sidebar = memo(function Sidebar({
 			onRemoveProject={removeRemoteProject}
 			onToggle={toggleRemoteProject}
 		/>
-	), [collapsedRemoteProjects, configureRemoteProject, openRemoteOrchestrator, openRemoteProject, remoteNavigate, removeRemoteProject, selection, toggleRemoteProject]);
+	), [collapsedRemoteProjects, configureRemoteProject, openRemoteOrchestrator, openRemoteProject, remoteAvatars, remoteNavigate, removeRemoteProject, selection, toggleRemoteProject]);
 	const [dismissedInitialActiveProjectIds, setDismissedInitialActiveProjectIds] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	);
@@ -923,6 +942,7 @@ export const Sidebar = memo(function Sidebar({
 				if (!prev.has(remoteKey)) return prev;
 				const next = new Set(prev);
 				next.delete(remoteKey);
+				writeCollapsedRemoteProjects(next);
 				return next;
 			});
 		}
@@ -1255,7 +1275,7 @@ export const Sidebar = memo(function Sidebar({
 			pendingOnKilledRef.current?.(killed);
 		},
 	});
-	const killingSessionId = isTerminating ? (terminatingSession?.id ?? null) : null;
+	const killingSessionKey = isTerminating && terminatingSession ? sessionUiKey(terminatingSession.id, terminatingSession.hostId) : null;
 	const sessionRowMutations = useMemo<SessionRowMutations>(
 		() => ({
 			pinSession: pinSessionMutate,
@@ -1264,9 +1284,9 @@ export const Sidebar = memo(function Sidebar({
 				pendingOnKilledRef.current = onKilled;
 				terminateSessionMutate(target);
 			},
-			killingSessionId,
+			killingSessionKey,
 		}),
-		[killingSessionId, pinSessionMutate, terminateSessionMutate, unpinSessionMutate],
+		[killingSessionKey, pinSessionMutate, terminateSessionMutate, unpinSessionMutate],
 	);
 
 	return (
@@ -2689,6 +2709,7 @@ const noProjectDrag = () => undefined;
 type RemoteProjectItemProps = {
 	hostId: string;
 	hostLabel: string;
+	avatarUrl?: string;
 	workspace: WorkspaceSummary;
 	selection: Selection;
 	expanded: boolean;
@@ -2704,6 +2725,7 @@ type RemoteProjectItemProps = {
 const RemoteProjectItem = memo(function RemoteProjectItem({
 	hostId,
 	hostLabel,
+	avatarUrl,
 	workspace,
 	selection,
 	expanded,
@@ -2733,6 +2755,7 @@ const RemoteProjectItem = memo(function RemoteProjectItem({
 	return <ProjectItem
 		workspace={workspace}
 		hostLabel={hostLabel}
+		avatarUrl={avatarUrl}
 		expanded={expanded}
 		selection={scopedSelection}
 		consumeDragClick={noDragClick}
@@ -3327,10 +3350,8 @@ const SessionRow = memo(function SessionRow({
 	}, [active]);
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const marqueeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-	// A remote chat prefetches its page too; only a local agent can be woken from here.
 	const canPreload = !session.cloud && !active && !isDragging;
-	const canPrefetchChat = session.mode === "chat" && canPreload;
-	const canPrefetch = canPrefetchChat && !session.hostId;
+	const canPrefetch = session.mode === "chat" && canPreload;
 	useEffect(() => () => clearTimeout(hoverTimerRef.current), [canPrefetch]);
 	const resumeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	useEffect(() => () => clearTimeout(resumeTimerRef.current), [canPrefetch]);
@@ -3350,7 +3371,7 @@ const SessionRow = memo(function SessionRow({
 	const prefetchConversation = () => {
 		if (!canPreload || isListDraggingRef?.current || (!session.hostId && !hasTrustedApiBaseUrl())) return;
 		prefetchSessionCard(queryClient, session);
-		if (!canPrefetchChat) return;
+		if (!canPrefetch) return;
 		const cached = queryClient.getQueryState(conversationQueryKey(session.id, session.hostId));
 		if (cached?.data !== undefined) {
 			if (session.hostId) refreshRemoteConversationOnce(queryClient, session.id, session.hostId);
@@ -3369,12 +3390,12 @@ const SessionRow = memo(function SessionRow({
 	// A stopped agent takes seconds to come back. Start it while the pointer rests
 	// on the row so the chat is ready when it opens; opening joins this request.
 	const warmUpAgent = () => {
-		if (!canPrefetch || isListDraggingRef?.current || session.needsResume || !hasTrustedApiBaseUrl() || !canResumeAgent(session)) return;
-		void resumeAgentOnOpen(session.id)
+		if (!canPrefetch || isListDraggingRef?.current || session.needsResume || (!session.hostId && !hasTrustedApiBaseUrl()) || !canResumeAgent(session)) return;
+		void resumeAgentOnOpen(session.id, session.hostId)
 			.catch(() => {})
 			.finally(() => {
 				void refreshWorkspaces();
-				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id) });
+				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, session.hostId) });
 			});
 	};
 	// A session shared from another organization is the sharer's to name.
@@ -3685,7 +3706,7 @@ const SessionActions = memo(function SessionActions({
 }) {
 	const { t } = useTranslation();
 	const mutations = useContext(SessionRowMutationsContext);
-	const isKilling = mutations?.killingSessionId === session.id;
+	const isKilling = mutations?.killingSessionKey === sessionUiKey(session.id, session.hostId);
 
 	// The row used to archive on the bare click while the session page asked
 	// first; both surfaces now open the same confirm before anything moves.
