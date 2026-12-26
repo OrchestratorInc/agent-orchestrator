@@ -258,7 +258,9 @@ export function pickModelVariant(
 	const byThinking = pool.filter((variant) => want.thinking === undefined || variant.thinking === want.thinking);
 	const narrowed = byThinking.length > 0 ? byThinking : pool;
 	const bySpeed = narrowed.filter((variant) => variant.fast === Boolean(want.fast));
-	const ownDefault = want.effort === undefined ? bySpeed.find((variant) => variant.sourceDefault) : undefined;
+	// An effort the family lacks starts it at its default, not at whichever variant is listed first.
+	const ownDefault = want.effort === undefined || byEffort.length === 0
+		? bySpeed.find((variant) => variant.sourceDefault) ?? bySpeed.find((variant) => variant === family.defaultVariant) : undefined;
 	return ownDefault ?? bySpeed[0] ?? narrowed[0] ?? family.defaultVariant;
 }
 

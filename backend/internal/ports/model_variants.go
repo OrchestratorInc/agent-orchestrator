@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/pkg/modelvariants"
@@ -90,6 +91,24 @@ func CollapseChatModelEffortVariants(models []ChatModel) []ChatModel {
 		out = append(out, model)
 	}
 	return out
+}
+
+// ChatModelEffort splits a per-effort id into its folded model and effort; an offered explicit effort wins.
+func ChatModelEffort(models []ChatModel, model, effort string) (string, string) {
+	base, named, split := modelvariants.Split(model)
+	if !split || slices.ContainsFunc(models, func(item ChatModel) bool { return item.ID == model }) {
+		return model, effort
+	}
+	for _, item := range models {
+		if item.ID != base || !slices.Contains(item.Efforts, named) {
+			continue
+		}
+		if effort == "" {
+			effort = named
+		}
+		return base, effort
+	}
+	return model, effort
 }
 
 // ModelEffortVariant returns the listed id and effort that run model at effort; an offered explicit effort wins.

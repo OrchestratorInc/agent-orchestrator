@@ -5961,6 +5961,9 @@ describe("Chat launch starting settings", () => {
 		expect(task.turnSettings).toMatchObject({ model: "gemini-9-pro", reasoningEffort: "low" });
 		act(() => task.chooseTurnSettings({ ...task.turnSettings, model: "gemini-4-neon", reasoningEffort: "medium" }));
 		expect(task.turnSettings).toMatchObject({ model: "gemini-4-neon", reasoningEffort: "medium" });
+		// An effort the new model lacks starts it at its own default.
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, model: "gemini-9-pro" }));
+		expect(task.turnSettings).toMatchObject({ model: "gemini-9-pro", reasoningEffort: "high" });
 		// The agent lists the bare id beside medium: it starts there, and an effort still applies.
 		act(() => task.chooseTurnSettings({ ...task.turnSettings, model: "gemini-pine", reasoningEffort: undefined }));
 		expect(task.turnSettings).toMatchObject({ model: "gemini-pine", reasoningEffort: undefined });

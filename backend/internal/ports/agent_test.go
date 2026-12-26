@@ -107,4 +107,18 @@ func TestCollapseChatModelEffortVariants(t *testing.T) {
 		!reflect.DeepEqual(models[1].Efforts, []string{"low", "high"}) {
 		t.Fatalf("models = %+v", models)
 	}
+	folded := ports.CollapseChatModelEffortVariants([]ports.ChatModel{
+		{ID: "gpt-5.5-medium", DisplayName: "GPT-5.5", Default: true},
+		{ID: "gpt-5.5-extra-high", DisplayName: "GPT-5.5 Extra High"},
+	})
+	for _, tc := range [][4]string{
+		{"gpt-5.5-extra-high", "", "gpt-5.5", "xhigh"},
+		{"gpt-5.5-xhigh", "xhigh", "gpt-5.5", "xhigh"},
+		{"gpt-5.5", "medium", "gpt-5.5", "medium"},
+		{"gpt-5.5-low", "", "gpt-5.5-low", ""},
+	} {
+		if model, effort := ports.ChatModelEffort(folded, tc[0], tc[1]); model != tc[2] || effort != tc[3] {
+			t.Errorf("ChatModelEffort(%q, %q) = %q, %q; want %q, %q", tc[0], tc[1], model, effort, tc[2], tc[3])
+		}
+	}
 }
