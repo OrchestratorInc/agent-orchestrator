@@ -3434,6 +3434,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}, [hostId, queryClient, sessionId, t]);
 
 	const { fullscreenArtifact, openFullscreenArtifact } = useFullscreenArtifact(session, hostId);
+	const fullscreenArtifactOpen = fullscreenArtifact !== null;
 	const handleOpenArtifact = useCallback(
 		(target: { feedback?: boolean; fullscreen?: boolean; path: string }) => {
 			if (target.fullscreen) {
@@ -3491,7 +3492,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		for (const file of registered) baseline.keys.add(keyOf(file));
 		if (added.length === 0 || terminated) return;
 		const inspector = useUiStore.getState().inspectorSessions[uiSessionId];
-		const busy = filesPoppedOut || (browserPoppedOut && hasBrowserContent)
+		const busy = fullscreenArtifactOpen || filesPoppedOut || (browserPoppedOut && hasBrowserContent)
 			|| Boolean(inspector?.isOpen && (inspector.view === "files" || (isBrowserInspectorView(inspector.view) && hasBrowserContent)));
 		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
 		if (busy) {
@@ -3508,7 +3509,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			return;
 		}
 		handleOpenArtifact({ path: newest.path });
-	}, [artifactFiles, browserPoppedOut, filesPoppedOut, handleOpenArtifact, hasBrowserContent, artifactListUnsettled, hasInspector, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
+	}, [artifactFiles, browserPoppedOut, filesPoppedOut, fullscreenArtifactOpen, handleOpenArtifact, hasBrowserContent, artifactListUnsettled, hasInspector, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
 
 	// The toast's Open writes this session's inspector state through its own
 	// closure, so it must not outlive the session it was raised for.
