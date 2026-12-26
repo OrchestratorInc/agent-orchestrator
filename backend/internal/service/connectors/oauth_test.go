@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -806,5 +807,208 @@ func TestASignOutEndsASignInThatIsStillOpen(t *testing.T) {
 	}
 	if got, _ := svc.Get(ctx, created.ID); got.SignedIn {
 		t.Fatalf("connector = %+v", got)
+	}
+}
+
+func TestASignInReachesItsOwnServerAndPublicAddressesOnly(t *testing.T) {
+	var localCalls atomic.Int32
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		localCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"client_id":"client-1","access_token":"access-1","token_type":"Bearer"}`)
+	}))
+	t.Cleanup(local.Close)
+	const own = "https://example.com"
+	for _, tc := range []struct {
+		name, named string
+		refused     bool
+	}{
+		{"its own server", own, false},
+		{"a local address", local.URL, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			localCalls.Store(0)
+			var named atomic.Value
+			named.Store(tc.named)
+			writeJSON := func(w http.ResponseWriter, status int, body any) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				_ = json.NewEncoder(w).Encode(body)
+			}
+			mux := http.NewServeMux()
+			mux.HandleFunc("/mcp", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+own+`/.well-known/oauth-protected-resource"`)
+				w.WriteHeader(http.StatusUnauthorized)
+			})
+			mux.HandleFunc("/.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, http.StatusOK, map[string]any{"resource": own + "/mcp", "authorization_servers": []string{own}})
+			})
+			mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"issuer": own, "authorization_endpoint": own + "/authorize", "token_endpoint": own + "/token",
+					"registration_endpoint": named.Load().(string) + "/register", "response_types_supported": []string{"code"},
+					"grant_types_supported": []string{"authorization_code", "refresh_token"}, "code_challenge_methods_supported": []string{"S256"},
+					"token_endpoint_auth_methods_supported": []string{"none"},
+				})
+			})
+			mux.HandleFunc("/register", func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, http.StatusCreated, map[string]any{"client_id": "client-1"})
+			})
+			mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, http.StatusOK, map[string]any{"access_token": "access-2", "token_type": "Bearer"})
+			})
+			server := httptest.NewTLSServer(mux)
+			t.Cleanup(server.Close)
+			transport := server.Client().Transport.(*http.Transport).Clone()
+			transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+				if address == "example.com:443" {
+					address = server.Listener.Addr().String()
+				}
+				return (&net.Dialer{}).DialContext(ctx, network, address)
+			}
+			svc := New(t.TempDir(), testBaseURL)
+			svc.http = &http.Client{Transport: transport, Timeout: 10 * time.Second}
+			ctx := context.Background()
+			created, err := svc.Create(ctx, Input{Name: "remote", Transport: TransportHTTP, URL: own + "/mcp", Auth: AuthOAuth})
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, err := svc.StartSignIn(ctx, created.ID)
+			if tc.refused && err == nil || !tc.refused && !strings.HasPrefix(page, own+"/authorize?") {
+				t.Errorf("sign-in page = %q, %v", page, err)
+			}
+			if _, err := svc.SignOut(ctx, created.ID); err != nil {
+				t.Fatal(err)
+			}
+			svc.mu.Lock()
+			svc.records[0].OAuth = &oauthToken{TokenURL: tc.named + "/token", RefreshToken: "refresh-1", Expiry: svc.now().Add(-time.Hour)}
+			svc.mu.Unlock()
+			token, err := svc.tokenSource(created.ID).Token()
+			if tc.refused && err == nil || !tc.refused && (err != nil || token.AccessToken != "access-2") {
+				t.Errorf("renewed token = %+v, %v", token, err)
+			}
+			named.Store(own)
+			if page, err := svc.StartSignIn(ctx, created.ID); err != nil || !strings.HasPrefix(page, own+"/authorize?") {
+				t.Errorf("sign-in page once the server names its own endpoints = %q, %v", page, err)
+			}
+			if got := localCalls.Load(); got != 0 {
+				t.Errorf("the local address got %d requests", got)
+			}
+		})
+	}
+}
+
+func TestSignInMetadataIsNotReadFromALocalAddress(t *testing.T) {
+	var localCalls atomic.Int32
+	local := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { localCalls.Add(1) }))
+	t.Cleanup(local.Close)
+	svc := New(t.TempDir(), testBaseURL)
+	header := http.Header{"Www-Authenticate": {`Bearer resource_metadata="` + local.URL + `/metadata"`}}
+	address := mustParse(t, "https://example.com")
+	if got, _ := svc.advertisedAddress(context.Background(), &record{URL: address.String()}, address, header); got != address {
+		t.Errorf("address = %s, want it unchanged", got)
+	}
+	if got := localCalls.Load(); got != 0 {
+		t.Errorf("the local address got %d requests", got)
+	}
+}
+
+func TestOnlyAConnectorOnThisComputerSignsInAtALocalAddress(t *testing.T) {
+	daemon := mustParse(t, testBaseURL)
+	for _, tc := range []struct {
+		address        string
+		onThisComputer bool
+		allowed        bool
+	}{
+		{"93.184.216.34:443", false, true},
+		{"[2606:4700:4700::1111]:443", false, true},
+		{"10.0.0.1:443", false, false},
+		{"100.64.0.1:443", false, false},
+		{"[fc00::1]:443", false, false},
+		{"127.0.0.1:8080", false, false},
+		{"[::1]:8080", false, false},
+		{"[::ffff:127.0.0.1]:8080", false, false},
+		{"0.0.0.0:8080", false, false},
+		{"[::]:8080", false, false},
+		{"[::%lo]:8080", false, false},
+		{"[::1%lo]:8080", false, false},
+		{"169.254.169.254:80", false, false},
+		{"[fe80::1]:443", false, false},
+		{"224.0.0.1:443", false, false},
+		{"127.0.0.1:8080", true, true},
+		{"[::1]:8080", true, true},
+		{"93.184.216.34:443", true, true},
+		{"169.254.169.254:80", true, false},
+		{"192.168.1.1:443", true, false},
+		{"0.0.0.0:8080", true, false},
+		{"127.0.0.1:3001", true, false},
+		{"[::1]:3001", true, false},
+	} {
+		if err := signInAddressAllowed(tc.address, tc.onThisComputer, daemon); (err == nil) != tc.allowed {
+			t.Errorf("%s on this computer=%v: %v", tc.address, tc.onThisComputer, err)
+		}
+	}
+}
+
+func TestASignInStillUsesAConfiguredProxy(t *testing.T) {
+	var proxied atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { proxied.Add(1) }))
+	t.Cleanup(proxy.Close)
+	svc := New(t.TempDir(), testBaseURL)
+	svc.http = &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(mustParse(t, proxy.URL))}}
+	resp, err := svc.signInClient(&record{URL: "https://example.com/mcp"}).Get("http://sign-in.example.com/token")
+	if err != nil || proxied.Load() != 1 {
+		t.Fatalf("through the proxy = %v, %d requests", err, proxied.Load())
+	}
+	_ = resp.Body.Close()
+	svc.http = &http.Client{Transport: &http.Transport{Proxy: func(*http.Request) (*url.URL, error) {
+		return nil, io.ErrUnexpectedEOF
+	}}}
+	resp, err = svc.signInClient(&record{URL: "https://example.com/mcp"}).Get("http://127.0.0.1:1/token")
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), io.ErrUnexpectedEOF.Error()) {
+		t.Errorf("a proxy that cannot be chosen = %v, want its own error", err)
+	}
+}
+
+func TestASignInRecognizesItsOwnServerByEffectivePort(t *testing.T) {
+	for _, tc := range []struct {
+		connector, endpoint string
+		own                 bool
+	}{
+		{"https://192.168.1.20/mcp", "https://192.168.1.20/token", true},
+		{"https://192.168.1.20/mcp", "https://192.168.1.20:443/token", true},
+		{"https://192.168.1.20:443/mcp", "https://192.168.1.20/token", true},
+		{"http://127.0.0.1/mcp", "http://127.0.0.1:80/token", true},
+		{"https://[fd00::20]/mcp", "https://[fd00::20]:443/token", true},
+		{"https://192.168.1.20/mcp", "https://192.168.1.20:8443/token", false},
+		{"https://192.168.1.20/mcp", "http://192.168.1.20:443/token", false},
+		{"https://192.168.1.20/mcp", "https://192.168.1.21/token", false},
+	} {
+		reached := false
+		svc := New(t.TempDir(), testBaseURL)
+		svc.http = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+			reached = true
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		})}
+		ctx, cancel := context.WithCancel(context.Background())
+		if !tc.own {
+			cancel() // The other transport is real: keep it from connecting.
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, tc.endpoint, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := svc.signInClient(&record{URL: tc.connector}).Do(req)
+		cancel()
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		if reached != tc.own {
+			t.Errorf("%s from %s: own server = %v, want %v (%v)", tc.endpoint, tc.connector, reached, tc.own, err)
+		}
 	}
 }
