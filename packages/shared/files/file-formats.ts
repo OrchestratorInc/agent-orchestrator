@@ -6,7 +6,7 @@ export type FileMediaKind = "image" | "video" | "audio" | "pdf";
 
 /** Raster formats the app previews as images, matching the daemon's workspace blob route. */
 export function isRasterImagePath(path: string): boolean {
-	return /\.(apng|avif|bmp|gif|ico|jpe?g|png|webp)$/i.test(path);
+	return /\.(apng|avif|bmp|gif|ico|jpe?g|jfif|png|webp)$/i.test(path);
 }
 
 /** A Mermaid diagram source file, which renders as its diagram. */
