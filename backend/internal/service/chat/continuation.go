@@ -68,12 +68,45 @@ func prepareContinuation(ctx context.Context, store Store, reader SnapshotReader
 		}
 		targetTurnID = msg.ContinueTurnID
 	}
-	reminder := continuationContext(rows, targetTurnID, "", "")
+	startID, request := "", carriedRequest(rows, targetTurnID)
+	if request != "" {
+		startID = targetTurnID
+	}
+	reminder := continuationContext(rows, targetTurnID, startID, request)
 	if reminder == "" {
 		return msg, ErrContinuationUnavailable
 	}
 	msg.Content = append(msg.Content, ports.ChatContent{Type: "text", Text: reminder, Internal: true})
 	return msg, nil
+}
+
+// carriedRequest is the request a stopped continuation itself carried on, when the user has sent newer messages since,
+// which are already answered.
+func carriedRequest(rows ConversationRows, turnID string) string {
+	latest := ""
+	for _, message := range rows.Messages {
+		if message.Role != domain.MessageRoleUser {
+			continue
+		}
+		if message.TurnID != turnID {
+			if !message.Continuation {
+				latest = message.Text
+			}
+			continue
+		}
+		if !message.Continuation {
+			return ""
+		}
+		request := continuedRequest(message.DeliveryContentJSON)
+		if text, again := strings.CutSuffix(message.Text, resumed); request == "" && again {
+			request = text
+		}
+		if request == latest {
+			return ""
+		}
+		return request
+	}
+	return ""
 }
 
 // ContinuableTurnID selects the latest dispatched, non-withdrawn turn. The
