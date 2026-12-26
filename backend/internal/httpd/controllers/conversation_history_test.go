@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // The wire contract for the history operations.
@@ -407,6 +408,13 @@ func TestRetryTurnRouteRefusalsAreTyped(t *testing.T) {
 		{"unsupported content", chatsvc.ErrRetryUnsupported, http.StatusConflict, "CHAT_RETRY_UNSUPPORTED"},
 		{"busy", chatsvc.ErrTurnRunning, http.StatusConflict, "CHAT_RETRY_BUSY"},
 		{"missing turn", domain.ErrNoConversationTurn, http.StatusNotFound, "CHAT_RETRY_TURN_NOT_FOUND"},
+		{"resume during transition", &chatsvc.RetryResumeError{Cause: sessionmanager.ErrInterfaceTransitionInProgress}, http.StatusConflict, "INTERFACE_TRANSITION_IN_PROGRESS"},
+		{"resume during transfer", &chatsvc.RetryResumeError{Cause: sessionmanager.ErrTransferPending}, http.StatusConflict, "TRANSFER_PENDING"},
+		{"resume after move", &chatsvc.RetryResumeError{Cause: sessionmanager.ErrSessionMovedToHost}, http.StatusConflict, "SESSION_MOVED"},
+		{"resume with incomplete handle", &chatsvc.RetryResumeError{Cause: sessionmanager.ErrIncompleteHandle}, http.StatusConflict, "SESSION_INCOMPLETE_HANDLE"},
+		{"resume ownership inconclusive", &chatsvc.RetryResumeError{Cause: fmt.Errorf("%w: %w", ports.ErrChatRecoveryInconclusive, context.DeadlineExceeded)}, http.StatusConflict, "CHAT_RECOVERY_INCONCLUSIVE"},
+		{"resume launch failed", &chatsvc.RetryResumeError{Cause: &sessionmanager.RelaunchError{Step: "launch", Err: fmt.Errorf("start failed")}}, http.StatusConflict, "AGENT_RESUME_FAILED"},
+		{"resume requires sign-in", &chatsvc.RetryResumeError{Cause: ports.ErrChatAuthRequired}, http.StatusConflict, "CHAT_AUTH_REQUIRED"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

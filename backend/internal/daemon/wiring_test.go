@@ -30,6 +30,35 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
+func TestChatLifecycleCallbackStopsOnDaemonShutdown(t *testing.T) {
+	daemonCtx, stopDaemon := context.WithCancel(t.Context())
+	defer stopDaemon()
+	requestCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	resume := chatLifecycleCallback(daemonCtx, func(ctx context.Context, _ domain.SessionID) error {
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	go func() { done <- resume(requestCtx, "session") }()
+	select {
+	case <-started:
+	case <-requestCtx.Done():
+		t.Fatal("resume did not start")
+	}
+	stopDaemon()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("resume on shutdown = %v, want context.Canceled", err)
+		}
+	case <-requestCtx.Done():
+		t.Fatal("daemon shutdown did not stop the resume")
+	}
+}
+
 type wiringReadinessProvider struct {
 	snapshot domain.AgentReadinessSnapshot
 	err      error
