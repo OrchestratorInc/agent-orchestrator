@@ -5292,6 +5292,7 @@ export function Timeline({
 	const turn = activeTurn(snapshot, { controllerStopped });
 	// The daemon refuses a retry while any turn is open, settled on screen or not.
 	const durableTurn = activeTurn(snapshot);
+	const restingAtEnd = useRef(true);
 	const [scrollbar, setScrollbar] = useState({
 		percent: 0,
 		/** Nothing below the viewport: there is no "latest" left to jump to. */
@@ -6582,6 +6583,7 @@ export function Timeline({
 			scrollTop: Math.min(maxScroll, Math.max(0, contentY - inset)),
 		}));
 		const atEnd = maxScroll - node.scrollTop <= 2;
+		restingAtEnd.current = atEnd;
 		const next = {
 			percent: Math.round(fraction * 100),
 			atEnd,
@@ -6757,16 +6759,25 @@ export function Timeline({
 	}, [virtualized, virtualizer, syncPromptSpacer, followOrSnapToEnd, markWritten, updateScrollbar]);
 
 	// The composer's floating boxes resized: a reader at the end snaps now, unless new rows in this commit bring their own follow.
+	// So does one at the end without the follow (a fold there released it), or the boxes grow over the last rows.
 	useLayoutEffect(() => {
 		if (!composerReserveRef) return;
 		composerReserveRef.current = () => {
 			const node = scroller.current;
-			if (!node || !pinnedRef.current || !initialLayoutDone.current || viewportResize.current || laidOutKey.current !== layoutKey.current || notRendered(node)) return;
+			if (!node || !initialLayoutDone.current || viewportResize.current || laidOutKey.current !== layoutKey.current || notRendered(node)) return;
+			if (!pinnedRef.current) {
+				if (!restingAtEnd.current) return;
+				node.scrollTop = node.scrollHeight;
+				markWritten(node.scrollTop);
+				lastScrollTop.current = node.scrollTop;
+				updateScrollbar();
+				return;
+			}
 			viewportResize.current = {};
 			restoreViewportResize();
 		};
 		return () => { composerReserveRef.current = null; };
-	}, [composerReserveRef, restoreViewportResize]);
+	}, [composerReserveRef, restoreViewportResize, markWritten, updateScrollbar]);
 
 	// Streamed text grows the content without a new sequence. While following, let
 	// the reply fill the prompt spacer first (the view holds still), then follow the
@@ -8748,7 +8759,14 @@ const TurnGroup = memo(function TurnGroup({
 			    itself off and a file list that grows both change while the reader
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
-			{group.plan && !bubbleReplies ? <TurnPlan plan={group.plan} live={group.live && !quiet} stateKey={group.turnId} /> : null}
+			{group.plan && !bubbleReplies ? (
+				<TurnPlan
+					plan={group.plan}
+					live={group.live && !quiet}
+					stopped={Boolean(group.outcome && group.outcome.state !== "completed" && group.outcome.state !== "recovered")}
+					stateKey={group.turnId}
+				/>
+			) : null}
 			</TurnResults>
 			{group.live ? <TurnLiveStatus blocked={group.blocked} /> : null}
 			{/* No assistant prose to hang the undo on — still offer it so a tool-only
