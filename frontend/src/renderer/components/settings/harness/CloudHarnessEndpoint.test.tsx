@@ -112,6 +112,19 @@ describe("Cloud custom base URL in the Account tab", () => {
 		await waitFor(() => expect(cloud.deleteCustomModelConnection).toHaveBeenCalledWith("org-1", "c-1"));
 	});
 
+	it("drops a removed endpoint when the list read after the delete fails", async () => {
+		cloud.listCustomModelConnections.mockResolvedValueOnce({ connections: [connection()], harnessDefaults: [{ agent: "claude-code", connectionId: "c-1" }] });
+		cloud.listCustomModelConnections.mockRejectedValue(new Error("network down"));
+		cloud.deleteCustomModelConnection.mockResolvedValue(undefined);
+		renderWith(<EndpointHarness agentId="claude-code" />);
+		expect(await screen.findByText("Every Claude Code session uses this endpoint.")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+		await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(cloud.deleteCustomModelConnection).toHaveBeenCalledWith("org-1", "c-1"));
+		await waitFor(() => expect(cloud.listCustomModelConnections).toHaveBeenCalledTimes(2));
+		expect(screen.queryByText("Every Claude Code session uses this endpoint.")).not.toBeInTheDocument();
+	});
+
 	it("leads the account card with the saved endpoint, and Edit opens it", async () => {
 		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection()], harnessDefaults: [] });
 		renderWith(<EndpointHarness agentId="claude-code" />);
