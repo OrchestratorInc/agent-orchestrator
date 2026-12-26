@@ -843,6 +843,11 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 
 	useEffect(() => {
 		if (steerNextRequest === undefined || steerNextRequest <= handledSteerNextRequest) return;
+		// Nothing of the user's waits: a shortcut still owed is not for the message they write next.
+		if (messages.length === 0) {
+			setHandledSteerNextRequest(steerNextRequest);
+			return;
+		}
 		if (steerNextInFlight.current) return;
 		if (!canSteerNext || !onPromoteQueuedTurn) {
 			setHandledSteerNextRequest(steerNextRequest);
@@ -861,14 +866,16 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 			return;
 		}
 		steerNextInFlight.current = true;
+		const handling = handledSteerNextRequest + 1;
 		void runAction(next.turnId, () => onPromoteQueuedTurn(next.turnId)).finally(() => {
 			steerNextInFlight.current = false;
-			setHandledSteerNextRequest((request) => request + 1);
+			setHandledSteerNextRequest((request) => Math.max(request, handling));
 		});
 	}, [
 		canSteerNext,
 		displayMessages,
 		handledSteerNextRequest,
+		messages.length,
 		nextQueuedTurnId,
 		onPromoteQueuedTurn,
 		pendingMessages.length,
