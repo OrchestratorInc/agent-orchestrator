@@ -71,7 +71,7 @@ import { summarizeAOActions } from "./aoActions";
 import { liveStepText } from "../../../shared/chat/activity-summary";
 import { newLiveStepMemory, pickLiveStep, waitsOnReader, type LiveStep, type LiveStepMemory } from "./liveStep";
 import { ShimmerText } from "./ShimmerText";
-import { BoxCode, ChatBox, STEP_ICON, STEP_ROW_HEIGHT, STEP_ROW_SLOP, StepBodyLine, StepChip, stepTargetFiles, TreeRail } from "./stepVisuals";
+import { BoxCode, ChatBox, STEP_ICON, STEP_ROW_HEIGHT, STEP_ROW_HOLD, STEP_ROW_SLOP, StepBodyLine, StepChip, stepTargetFiles, TreeRail } from "./stepVisuals";
 import { errorActivityDuplicatesTurn, providerErrorCopy, turnErrorCopy } from "./providerError";
 import { ElicitationAction, ElicitationActionRow } from "./elicitation-native-controls";
 import { primaryDecisionId } from "./approvalDecisions";
@@ -2057,7 +2057,7 @@ function GenericActivityRow({ activity, repeats = [] }: { activity: Conversation
 				accessibilityState={expandable ? { expanded: open } : undefined}
 				disabled={!expandable}
 				onPress={toggleOpen}
-				hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple}
+				hitSlop={STEP_ROW_SLOP} pressRetentionOffset={STEP_ROW_HOLD} android_ripple={feedback.android_ripple}
 				style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}
 			>
 				<StepLine activity={activity} step={step} failed={failed} />
@@ -2088,7 +2088,7 @@ function McpToolRow({ activity }: { activity: ConversationActivity }) {
 	// A tool with no target of its own shows where it has got to instead.
 	const progress = !step?.target && detail.progress ? lastLine(detail.progress) : undefined;
 	return <View style={styles.activityWrap}>
-		<Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={toggleOpen} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}>
+		<Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={toggleOpen} hitSlop={STEP_ROW_SLOP} pressRetentionOffset={STEP_ROW_HOLD} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}>
 			<StepLine activity={activity} step={step} failed={failed} />
 			{progress ? <Text numberOfLines={1} style={styles.activityProgress}>{progress}</Text> : null}
 			<StepState activity={activity} failed={failed} />
@@ -2115,7 +2115,7 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 	const denied = String(detail.status ?? "").toLowerCase().includes("den");
 	const paths = reviewPaths(detail.files);
 	const body = Boolean(detail.rationale || detail.command || detail.cwd || detail.host || detail.decisionSource || paths.length);
-	return <View style={styles.activityWrap}><Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={toggleOpen} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}><Feather name={denied ? "shield-off" : "shield"} size={iconSize.xs} color={denied ? t.red : t.green} /><Text style={[styles.reviewDecision, denied && { color: t.red }]}>{denied ? "Auto-declined" : "Auto-approved"}</Text><Text numberOfLines={1} style={styles.activitySummary}>{activity.summary}</Text>{detail.riskLevel ? <Text style={[styles.risk, ["high", "critical"].includes(detail.riskLevel.toLowerCase()) && { color: t.red }]}>{sentenceCase(detail.riskLevel)}</Text> : null}{body ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}</Pressable>{open && body ? <StepBodyLine><Text style={styles.detailCopy}>{denied ? "The provider declined this on your behalf. You were not asked." : "The provider allowed this on your behalf. You were not asked."}</Text>{detail.rationale ? <Text style={styles.reviewRationale}>{detail.rationale}</Text> : null}{detail.command ? <LabelValue label="cmd" value={detail.command} /> : null}{detail.cwd ? <LabelValue label="cwd" value={detail.cwd} /> : null}{detail.host ? <LabelValue label="host" value={detail.host} /> : null}{paths.length ? <LabelValue label="files" value={paths.join(", ")} /> : null}{detail.decisionSource ? <LabelValue label="by" value={detail.decisionSource} /> : null}</StepBodyLine> : null}</View>;
+	return <View style={styles.activityWrap}><Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={toggleOpen} hitSlop={STEP_ROW_SLOP} pressRetentionOffset={STEP_ROW_HOLD} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}><Feather name={denied ? "shield-off" : "shield"} size={iconSize.xs} color={denied ? t.red : t.green} /><Text style={[styles.reviewDecision, denied && { color: t.red }]}>{denied ? "Auto-declined" : "Auto-approved"}</Text><Text numberOfLines={1} style={styles.activitySummary}>{activity.summary}</Text>{detail.riskLevel ? <Text style={[styles.risk, ["high", "critical"].includes(detail.riskLevel.toLowerCase()) && { color: t.red }]}>{sentenceCase(detail.riskLevel)}</Text> : null}{body ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}</Pressable>{open && body ? <StepBodyLine><Text style={styles.detailCopy}>{denied ? "The provider declined this on your behalf. You were not asked." : "The provider allowed this on your behalf. You were not asked."}</Text>{detail.rationale ? <Text style={styles.reviewRationale}>{detail.rationale}</Text> : null}{detail.command ? <LabelValue label="cmd" value={detail.command} /> : null}{detail.cwd ? <LabelValue label="cwd" value={detail.cwd} /> : null}{detail.host ? <LabelValue label="host" value={detail.host} /> : null}{paths.length ? <LabelValue label="files" value={paths.join(", ")} /> : null}{detail.decisionSource ? <LabelValue label="by" value={detail.decisionSource} /> : null}</StepBodyLine> : null}</View>;
 }
 
 /**
@@ -2135,7 +2135,7 @@ function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
 	// A single file without a patch still opens, onto its row: the full path, and a rename's old one.
 	const expandable = files.length > 0 || Boolean(fallbackPatch);
 	return <View style={styles.activityWrap}>
-		<Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={toggleOpen} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}>
+		<Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={toggleOpen} hitSlop={STEP_ROW_SLOP} pressRetentionOffset={STEP_ROW_HOLD} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}>
 			<StepLine activity={activity} step={step} failed={failed} />
 			{files.length > 0 && !stepInProgress(activity) ? <DiffStat additions={files.reduce((sum, file) => sum + file.additions, 0)} deletions={files.reduce((sum, file) => sum + file.deletions, 0)} /> : null}
 			<StepState activity={activity} failed={failed} />
@@ -2218,7 +2218,7 @@ const ActivityRun = memo(function ActivityRun({ activities }: { activities: Conv
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
 			onPress={toggleOpen}
-			hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple}
+			hitSlop={STEP_ROW_SLOP} pressRetentionOffset={STEP_ROW_HOLD} android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.runSummary, pressed && feedback.pressed]}
 		>
 			<Feather name={runGlyph(runMark(activities))} size={STEP_ICON} color={t.textFaint} />
@@ -2286,7 +2286,7 @@ function ActivitySubgroup({ activities, nodes }: { activities: ConversationActiv
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
 			onPress={toggleOpen}
-			hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple}
+			hitSlop={STEP_ROW_SLOP} pressRetentionOffset={STEP_ROW_HOLD} android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.runSummary, pressed && feedback.pressed]}
 		>
 			<Text numberOfLines={1} style={styles.runText}>{summarizeSubgroup(activities, { summarizeActions: summarizeAOActions })}</Text>
@@ -2398,6 +2398,7 @@ function TurnStatusRow({ turn, foldable, open, onToggle }: { turn: ConversationT
 		accessibilityState={foldable ? { expanded: open } : undefined}
 		disabled={!foldable}
 		onPress={onToggle}
+		pressRetentionOffset={STEP_ROW_HOLD}
 		android_ripple={feedback.android_ripple}
 		style={({ pressed }) => [styles.statusRow, pressed && feedback.pressed]}
 	>
@@ -2505,7 +2506,7 @@ function LiveStatusRow({ turn, step, stepStartedAt, blocked, writing }: {
 				if (!open) readerOpens();
 				setOpenStep(open ? undefined : step?.id);
 			}}
-			hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple}
+			hitSlop={STEP_ROW_SLOP} pressRetentionOffset={STEP_ROW_HOLD} android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.liveRow, pressed && feedback.pressed]}
 		>
 			{/* The desktop's lattice; it holds still under Reduce Motion, where the ticking time still reads as in progress. */}
