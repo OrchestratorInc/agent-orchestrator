@@ -118,7 +118,8 @@ export function SidebarFolderRow({ scope, folder, count, containsActive, dropOve
 
 function FolderNameField({ initialName, onCancel, onSave }: {
 	initialName: string;
-	onCancel: () => void;
+	/** `byKeyboard` when Enter or Escape ended the edit, so focus should go back to the list; a blur keeps it where it went. */
+	onCancel: (byKeyboard: boolean) => void;
 	/** `byKeyboard` when Enter ended the edit, so focus should stay on the folder. */
 	onSave: (name: string, byKeyboard: boolean) => void;
 }) {
@@ -136,7 +137,7 @@ function FolderNameField({ initialName, onCancel, onSave }: {
 				maxLength={MAX_FOLDER_NAME_LENGTH}
 				onBlur={(event) => {
 					const name = event.currentTarget.value.trim();
-					if (!name || endedBy.current === "Escape") onCancel();
+					if (!name || endedBy.current === "Escape") onCancel(endedBy.current !== null);
 					else onSave(name, endedBy.current === "Enter");
 				}}
 				onFocus={(event) => event.currentTarget.select()}
@@ -170,9 +171,9 @@ export function FolderDraftRow({ scope, folders, projectRef, flat = false }: { s
 		<li className={cn(!flat && "sidebar-tree-item")} data-sidebar-folder="draft" data-slot="sidebar-menu-sub-item">
 			<FolderNameField
 				initialName={name}
-				onCancel={() => {
+				onCancel={(byKeyboard) => {
 					close();
-					focusHome(projectRef.current, home);
+					if (byKeyboard) focusHome(projectRef.current, home);
 				}}
 				onSave={(saved, byKeyboard) => {
 					void createFolder(queryClient, scope, saved, draft.sessionKeys).then((id) => {
@@ -219,8 +220,8 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 		return (
 			<FolderNameField
 				initialName={folder.name}
-				onCancel={() => {
-					refocusRef.current = true;
+				onCancel={(byKeyboard) => {
+					refocusRef.current = byKeyboard;
 					setEditingFolderId(null);
 				}}
 				onSave={(name, byKeyboard) => {
