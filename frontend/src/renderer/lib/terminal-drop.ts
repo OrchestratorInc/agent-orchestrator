@@ -10,13 +10,10 @@ export function posixShellQuote(value: string): string {
 	return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-/**
- * The text typed for the dropped files' paths, with a trailing space. A
- * sandbox path names the file as the person called it, so any character can
- * reach the shell: it is always quoted. A local path is one the main process
- * named from [\w.-] under the app's own folder, and the local shell may not be
- * POSIX (Windows), so it keeps the quotes it has always had, around whitespace.
- */
-export function droppedPathsText(paths: readonly string[], sandbox: boolean): string {
-	return `${paths.map((path) => (sandbox ? posixShellQuote(path) : /\s/.test(path) ? `'${path}'` : path)).join(" ")} `;
+export function droppedPathsText(paths: readonly string[], { sandbox, windows }: { sandbox: boolean; windows: boolean }): string {
+	const formatted = paths.map((path) => {
+		if (sandbox || (!windows && /[^\w./-]/.test(path))) return posixShellQuote(path);
+		return /\s/.test(path) ? `'${path}'` : path;
+	});
+	return `${formatted.join(" ")} `;
 }
