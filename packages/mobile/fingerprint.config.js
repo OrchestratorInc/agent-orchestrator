@@ -26,8 +26,8 @@
 // app.config.js loads the telemetry check only on production EAS builds, and SDK 58
 // hashes every file the config loads, so EAS and the publishing machine disagreed.
 //
-// The react-native-worklets patch changes only JS, so builds with and without it can
-// share a runtime. It is left out only while that holds: a patch that touches native
+// The patches in `jsOnlyPatches` change only JS, so builds with and without them can
+// share a runtime. Each is left out only while that holds: a patch that touches native
 // code is hashed again and moves the runtime. Never throw here: Expo swallows a config
 // error and drops every rule in this file.
 //
@@ -49,7 +49,10 @@
 const fs = require("fs");
 const path = require("path");
 
-const jsOnlyPatch = "patches/react-native-worklets+0.13.0.patch";
+const jsOnlyPatches = [
+	"patches/react-native-worklets+0.13.0.patch",
+	"patches/@react-native+virtualized-lists+0.88.2+002+android-drag.patch",
+];
 
 function changesOnlyJs(file) {
 	try {
@@ -80,7 +83,7 @@ module.exports = {
 		"eas.json",
 		".gitignore",
 		"scripts/check-production-telemetry.cjs",
-		...(changesOnlyJs(jsOnlyPatch) ? [jsOnlyPatch] : []),
+		...jsOnlyPatches.filter(changesOnlyJs),
 	],
 	sourceSkips: ["PackageJsonScriptsAll"],
 	fileHookTransform: (source, chunk) =>

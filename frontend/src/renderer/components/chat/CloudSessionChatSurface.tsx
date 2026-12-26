@@ -3752,7 +3752,7 @@ export function CloudSessionChatSurface({
 	const agentSwitchAllowed = cloudSwitch.available && !readOnly;
 	// The account the session runs on sits in the picker's bottom row, as a local chat's does.
 	const accountSwitch = useCloudSessionAccountSwitch(session);
-	const account = readOnly || newWorkDisabled ? undefined : accountSwitch.choice;
+	const account = readOnly || newWorkDisabled || accountSwitch.loading ? undefined : accountSwitch.choice;
 	const agentSwitch = useMemo<AgentSwitchProps>(() => ({
 		projectId: session.workspaceId,
 		cloudOrgId: cloud?.orgId,

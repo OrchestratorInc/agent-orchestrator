@@ -9,7 +9,6 @@ import { applyOrder } from "../../lib/sidebar-order";
 import { botFaceKey, botFaceOf, useBotFaceStore } from "../../stores/bot-face-store";
 import { orchestratorActivityTime, type useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
-import { isSessionRowWorking } from "../../lib/session-presentation";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, isOrchestratorSession, isProjectBotWorkspace, isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
 
@@ -147,7 +146,7 @@ function OrchestratorFaces({ renderOrchestrator, workspaces, remoteWorkspaces = 
 				const hostLabel = hosts.find((host) => host.hostId === workspace.hostId)?.label;
 				const shared = session ? botFaceOf(faces, botFaceKey(workspace.hostId, session.id)) : undefined;
 				return renderOrchestrator({
-					working: shared ? shared === "working" : !!session && isSessionRowWorking(session),
+					working: shared === "working",
 					orchestrator: { id: key, name: [workspace.identity?.name ?? workspace.name, hostLabel].filter(Boolean).join(" · "), color: workspace.identity?.color ?? "" },
 					active: key === showing,
 					open: () => void navigate(projectBotTarget(workspace)),
