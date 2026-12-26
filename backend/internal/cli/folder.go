@@ -233,7 +233,7 @@ func (c *commandContext) folderProject(ctx context.Context, explicit string) (ba
 		return "", "", usageError{errors.New("folders are not available for Orchestrator Cloud projects")}
 	}
 	explicit = strings.TrimSpace(explicit)
-	if explicit == standaloneFolders || explicit == "" && callerSession() != "" && strings.TrimSpace(os.Getenv("AO_PROJECT_ID")) == "" {
+	if explicit == standaloneFolders || explicit == "" && c.inStandaloneSession(ctx) {
 		return "projects/" + standaloneFolders + "/session-folders", standaloneFolders, nil
 	}
 	project, err := c.resolveTaskProject(ctx, explicit)
@@ -241,6 +241,22 @@ func (c *commandContext) folderProject(ctx context.Context, explicit string) (ba
 		return "", "", err
 	}
 	return "projects/" + url.PathEscape(project.ID) + "/session-folders", project.ID, nil
+}
+
+// inStandaloneSession reports whether this runs in a standalone session, its agent or a terminal tab the user opened in it.
+func (c *commandContext) inStandaloneSession(ctx context.Context) bool {
+	if strings.TrimSpace(os.Getenv("AO_PROJECT_ID")) != "" {
+		return false
+	}
+	if callerSession() != "" {
+		return true
+	}
+	id := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	if id == "" {
+		return false
+	}
+	var res sessionResponse
+	return c.getJSON(ctx, "sessions/"+url.PathEscape(id), &res) == nil && res.Session.ProjectID == ""
 }
 
 func (c *commandContext) sessionFolders(ctx context.Context, project string) (base string, folders []sessionFolderDTO, err error) {

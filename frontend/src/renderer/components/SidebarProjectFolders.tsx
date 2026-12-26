@@ -155,6 +155,7 @@ function FolderNameField({ initialName, onCancel, onSave }: {
 /** The row that names a new folder, which is made once it has a name. */
 export function FolderDraftRow({ scope, folders, projectRef, flat = false }: { scope: FolderScope; folders: readonly ListedFolder[]; projectRef: RefObject<HTMLElement | null>; flat?: boolean }) {
 	const { t } = useTranslation();
+	const home = useContext(FolderHomeContext);
 	const queryClient = useQueryClient();
 	const draft = useSidebarViewStore((state) => (state.folderDraft?.scopeKey === scope.key ? state.folderDraft : null));
 	const setFolderDraft = useSidebarViewStore((state) => state.setFolderDraft);
@@ -171,7 +172,7 @@ export function FolderDraftRow({ scope, folders, projectRef, flat = false }: { s
 				initialName={name}
 				onCancel={() => {
 					close();
-					focusProject(projectRef.current);
+					focusHome(projectRef.current, home);
 				}}
 				onSave={(saved, byKeyboard) => {
 					void createFolder(queryClient, scope, saved, draft.sessionKeys).then((id) => {
@@ -184,8 +185,11 @@ export function FolderDraftRow({ scope, folders, projectRef, flat = false }: { s
 	);
 }
 
-function focusProject(group: Element | null | undefined) {
-	requestAnimationFrame(() => group?.querySelector<HTMLElement>("[data-orchestrator-open]")?.focus());
+/** The header a list without an orchestrator row returns focus to, and drops on to take a session out of its folder. */
+export const FolderHomeContext = createContext<RefObject<HTMLElement | null> | null>(null);
+
+function focusHome(group: Element | null | undefined, home: RefObject<HTMLElement | null> | null) {
+	requestAnimationFrame(() => (home ? home.current?.querySelector<HTMLElement>("button") : group?.querySelector<HTMLElement>("[data-orchestrator-open]"))?.focus());
 }
 
 function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
@@ -198,6 +202,7 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
+	const home = useContext(FolderHomeContext);
 	const editing = useSidebarViewStore((state) => state.editingFolderId === folder.id);
 	const setEditingFolderId = useSidebarViewStore((state) => state.setEditingFolderId);
 	const setFolderCollapsed = useSidebarViewStore((state) => state.setFolderCollapsed);
@@ -240,7 +245,7 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 				const project = buttonRef.current?.closest("[data-orchestrator-group]");
 				void deleteFolder(queryClient, scope, folder.id);
 				setFolderCollapsed(folder.id, false);
-				focusProject(project);
+				focusHome(project, home);
 			},
 		},
 	];
@@ -317,6 +322,7 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 
 /** The drop target for "no folder": everywhere in the project that is not a folder. */
 export const PROJECT_ROOT_DROP_ID = "project-root";
+export const FOLDER_HOME_DROP_ID = "project-root-home";
 const DRAG_SENSOR_OPTIONS = { activationConstraint: { distance: 8 } };
 // The row's menu is the keyboard and screen-reader path, and dnd-kit would read out raw session ids.
 const SILENT_DRAG = { announcements: { onDragStart: () => undefined, onDragOver: () => undefined, onDragEnd: () => undefined, onDragCancel: () => undefined } };
@@ -324,12 +330,12 @@ const DRAG_AUTO_SCROLL = { canScroll: (element: Element) => element.matches("[da
 
 const folderUnderPointer: CollisionDetection = (args) => {
 	const hits = pointerWithin(args);
-	const folder = hits.find((hit) => hit.id !== PROJECT_ROOT_DROP_ID);
+	const folder = hits.find((hit) => hit.id !== PROJECT_ROOT_DROP_ID && hit.id !== FOLDER_HOME_DROP_ID);
 	return folder ? [folder] : hits;
 };
 
-function ProjectRootDrop({ projectRef }: { projectRef: RefObject<HTMLElement | null> }) {
-	const { setNodeRef } = useDroppable({ id: PROJECT_ROOT_DROP_ID });
+function ProjectRootDrop({ id, projectRef }: { id: string; projectRef: RefObject<HTMLElement | null> }) {
+	const { setNodeRef } = useDroppable({ id });
 	useEffect(() => {
 		setNodeRef(projectRef.current);
 		return () => setNodeRef(null);
@@ -349,9 +355,11 @@ export function ProjectFolderDrag({ scope, folders, projectRef, onRootOver, chil
 	const sensors = useSensors(useSensor(PointerSensor, DRAG_SENSOR_OPTIONS));
 	const [dragging, setDragging] = useState(false);
 	const [dropId, setDropId] = useState<string | null>(null);
+	const homeRef = useContext(FolderHomeContext);
 	const target = (sessionKey: string, overId: string | undefined) => {
+		const drop = overId === FOLDER_HOME_DROP_ID ? PROJECT_ROOT_DROP_ID : overId;
 		const home = folders.find((folder) => folder.sessionKeys.includes(sessionKey))?.id ?? PROJECT_ROOT_DROP_ID;
-		return overId === undefined || overId === home ? null : overId;
+		return drop === undefined || drop === home ? null : drop;
 	};
 	const showTarget = (id: string | null) => {
 		setDropId(id);
@@ -381,7 +389,8 @@ export function ProjectFolderDrag({ scope, folders, projectRef, onRootOver, chil
 			}}
 			sensors={sensors}
 		>
-			<ProjectRootDrop projectRef={projectRef} />
+			<ProjectRootDrop id={PROJECT_ROOT_DROP_ID} projectRef={projectRef} />
+			{homeRef ? <ProjectRootDrop id={FOLDER_HOME_DROP_ID} projectRef={homeRef} /> : null}
 			{children(dragging, dropId)}
 		</DndContext>
 	);

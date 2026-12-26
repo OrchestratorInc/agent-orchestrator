@@ -142,7 +142,7 @@ import { AccountAvatar, accountName, CloudAccountMenuHeader, useCloudAccountUser
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
-import { DropOutline, FolderDraftRow, FolderScopeContext, keepFocusWhileNamingFolder, ProjectFolderDrag, SessionRowMenuItems, SidebarFolderRow, type FolderSignal } from "./SidebarProjectFolders";
+import { DropOutline, FolderDraftRow, FolderHomeContext, FolderScopeContext, keepFocusWhileNamingFolder, ProjectFolderDrag, SessionRowMenuItems, SidebarFolderRow, type FolderSignal } from "./SidebarProjectFolders";
 import { SidebarSectionsSplit } from "./SidebarSectionsSplit";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { observeWorkingRow, SessionActivityGlyph } from "./SessionMarkerGlyph";
@@ -881,6 +881,7 @@ export const SidebarV2 = memo(function SidebarV2({
 	const projectFolders = useListedFolders(listedBots);
 	const standaloneFolders = useProjectFolders(STANDALONE_FOLDER_SCOPE);
 	const [standaloneRootOver, setStandaloneRootOver] = useState(false);
+	const sessionsHeaderRef = useRef<HTMLDivElement>(null);
 	const openFolderOf = useLatestCallback((owner: string | null, key: string) => {
 		const folders = owner === null ? standaloneFolders : foldersOf(projectFolders, owner);
 		const folder = folders?.find((candidate) => candidate.sessionKeys.includes(key));
@@ -1240,7 +1241,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 							) : null}
 						>
-							{!isIconRail ? <SessionsSectionHeader dropOver={standaloneRootOver} onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
+							{!isIconRail ? <SessionsSectionHeader dropOver={standaloneRootOver} headerRef={sessionsHeaderRef} onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
 							{workspaceError ? (
 								<div className="sidebar-expanded-chrome px-2.5 py-3 group-data-[collapsible=icon]:hidden">
 									<p className="text-sm text-foreground">{t("shell.couldNotLoadOrchestrators")}</p>
@@ -1256,6 +1257,7 @@ export const SidebarV2 = memo(function SidebarV2({
 									>
 										<SessionListView
 											activeKey={activeListKey}
+											headerRef={sessionsHeaderRef}
 											onKilled={handleListEntryKilled}
 											onOpenEntry={openListEntry}
 											onRootOver={setStandaloneRootOver}
@@ -1959,9 +1961,9 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 /** A section's header: its name at the rows' text inset, with its buttons at the row's right end. */
 const SECTION_HEADER_BUTTON_CLASS = `size-6! text-muted-foreground hover:text-foreground ${ROW_ACTION_BUTTON_CLASS}`;
 
-function SidebarSectionHeader({ label, disclosure, dropOver = false, children, ...props }: { label: string; disclosure?: { open: boolean; toggle: () => void }; dropOver?: boolean; children?: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
+function SidebarSectionHeader({ label, disclosure, dropOver = false, children, ref, ...props }: { label: string; disclosure?: { open: boolean; toggle: () => void }; dropOver?: boolean; children?: ReactNode; ref?: RefObject<HTMLDivElement | null> } & React.HTMLAttributes<HTMLDivElement>) {
 	return (
-		<div className={cn("flex h-9 shrink-0 items-center gap-0.5 pr-1 text-sm font-medium text-foreground", disclosure ? cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "isolate") : "pl-1.5")} {...props}>
+		<div className={cn("flex h-9 shrink-0 items-center gap-0.5 pr-1 text-sm font-medium text-foreground", disclosure ? cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "isolate") : "pl-1.5")} ref={ref} {...props}>
 			{disclosure ? <NavRowHighlight active={dropOver} /> : null}
 			{dropOver ? <DropOutline /> : null}
 			{disclosure ? (
@@ -1985,11 +1987,13 @@ function SessionsSectionHeader({
 	projects,
 	remoteProjects,
 	dropOver,
+	headerRef,
 	onMarkAllRead,
 }: {
 	projects: readonly WorkspaceSummary[];
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
 	dropOver: boolean;
+	headerRef: RefObject<HTMLDivElement | null>;
 	onMarkAllRead: () => void;
 }) {
 	const { t } = useTranslation();
@@ -2013,6 +2017,7 @@ function SessionsSectionHeader({
 	return (
 		<SidebarSectionHeader
 			data-sessions-header=""
+			ref={headerRef}
 			label={t("shell.standaloneSessions")}
 			disclosure={{ open: sessionsOpen, toggle: () => setSessionsOpen(!sessionsOpen) }}
 			dropOver={dropOver}
@@ -2915,12 +2920,14 @@ function SessionListView({
 	onOpenEntry,
 	onKilled,
 	onRootOver,
+	headerRef,
 }: {
 	entries: readonly SidebarListEntry[];
 	activeKey?: string;
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onKilled: (session: WorkspaceSession) => void;
 	onRootOver: (over: boolean) => void;
+	headerRef: RefObject<HTMLDivElement | null>;
 }) {
 	const { t } = useTranslation();
 	const startingTitle = useUiStore((state) => state.startingStandaloneTitle);
@@ -2970,19 +2977,21 @@ function SessionListView({
 		</div>
 	);
 	return (
-		<div className="flex flex-col pb-1" data-sidebar-session-list="">
-			{startingTitle ? (
-				<div className={SECTION_ROW_CLASS} role="status">
-					<SessionActivityGlyph state="working" />
-					<span className="truncate">{startingTitle}</span>
-				</div>
-			) : null}
-			{entries.length === 0 && !startingTitle && !hasFolderRows ? (
-				<p className="px-2.5 py-1.5 text-sm text-passive" data-sidebar-sessions-empty="">{t("shell.noSessions")}</p>
-			) : folders.length > 0 ? (
-				<ProjectFolderDrag folders={folders} onRootOver={onRootOver} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE}>{list}</ProjectFolderDrag>
-			) : list(false, null)}
-		</div>
+		<FolderHomeContext.Provider value={headerRef}>
+			<div className="flex flex-col pb-1" data-sidebar-session-list="">
+				{startingTitle ? (
+					<div className={SECTION_ROW_CLASS} role="status">
+						<SessionActivityGlyph state="working" />
+						<span className="truncate">{startingTitle}</span>
+					</div>
+				) : null}
+				{entries.length === 0 && !startingTitle && !hasFolderRows ? (
+					<p className="px-2.5 py-1.5 text-sm text-passive" data-sidebar-sessions-empty="">{t("shell.noSessions")}</p>
+				) : folders.length > 0 ? (
+					<ProjectFolderDrag folders={folders} onRootOver={onRootOver} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE}>{list}</ProjectFolderDrag>
+				) : list(false, null)}
+			</div>
+		</FolderHomeContext.Provider>
 	);
 }
 
