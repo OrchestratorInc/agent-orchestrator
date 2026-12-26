@@ -26,7 +26,6 @@ import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier
 import { CloudModelCatalogWarmer } from "../components/CloudModelCatalogWarmer";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
-import { ProjectClickOrchestratorNotice } from "../components/ProjectClickOrchestratorNotice";
 import { ArchiveOnMergeNotice } from "../components/ArchiveOnMergeNotice";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
@@ -52,7 +51,7 @@ import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSugge
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
-import { projectBotTarget, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
+import { orchestratorSidebarLayout, projectBotTarget, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { SidebarV2 } from "../components/SidebarV2";
 import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
@@ -1469,7 +1468,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (sidebarV2) {
 			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
 			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
-			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...useSidebarViewStore.getState(), cloudUserId: cloudMeUserId })[index];
+			const view = useSidebarViewStore.getState();
+			const { pinned, places } = orchestratorSidebarLayout(sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...view, cloudUserId: cloudMeUserId }), view.pinnedOrchestratorIds, remoteHosts);
+			const bot = [...pinned, ...places.flatMap((place) => place.projects)][index];
 			if (bot) void navigate(projectBotTarget(bot));
 			return;
 		}
@@ -1919,7 +1920,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				</>) : null}
 				<FirstRunOnboarding shellReady={shellReady} />
 				{shellReady ? (<>
-				<ProjectClickOrchestratorNotice />
 				<ArchiveOnMergeNotice />
 				<FirstTaskFunnel />
 				<ArchiveModalHost />
