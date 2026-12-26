@@ -18,10 +18,13 @@ import (
 // existing agent plugin. Login, models, settings, and updates remain owned by
 // the user's Droid installation.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
-	return nativeacp.New(plugin, nativeacp.Config{
-		Harness:   domain.HarnessDroid,
-		Configure: configure,
-	}, log)
+	cfg := nativeacp.Config{Harness: domain.HarnessDroid, Configure: configure}
+	if dirs, ok := plugin.(ports.AgentNativeSessionConfigProvider); ok {
+		cfg.AnnouncedSubagents = announcedSubagents(func(env map[string]string) (string, error) {
+			return dirs.NativeSessionConfigDir(context.Background(), env)
+		})
+	}
+	return nativeacp.New(plugin, cfg, log)
 }
 
 func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
