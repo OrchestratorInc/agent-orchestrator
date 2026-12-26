@@ -181,7 +181,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		}
 	}
 	NoteSpawnLaunch(ctx, domain.SessionModeChat, true)
-	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, project.Config.PostCreate))
+	bg, cancel := context.WithTimeout(m.subagentStartContext, postCreateBudget(asyncChatSpawnBudget, project.Config.PostCreate))
 	bg = carrySpawnTrace(ctx, bg)
 	done, _ := m.registerAsyncChatStart(id, cancel)
 	handedOff = true

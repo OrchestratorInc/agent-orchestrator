@@ -1389,6 +1389,54 @@ func TestQueuedTurnPromotionReservationPreservesTheOtherQueueOrder(t *testing.T)
 	}
 }
 
+func TestRequeueFirstPromptOnlyBeforeTheAgentWorksOnIt(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		work func(*sqlite.Store, string) error
+		want bool
+	}{
+		{"no work", func(*sqlite.Store, string) error { return nil }, true},
+		{"assistant text", func(s *sqlite.Store, conversation string) error {
+			return s.AppendAssistantDelta(t.Context(), conversation, "reply", "provider-1", "ok", "reply-item", histClock)
+		}, false},
+		{"tool work", func(s *sqlite.Store, conversation string) error {
+			return s.UpsertActivity(t.Context(), conversation, "provider-1", domain.ConversationActivity{
+				ID: "tool", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusRunning, ProviderItemID: "tool-item",
+			}, histClock)
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, session, conversation := conversationFixture(t)
+			ctx := t.Context()
+			if _, err := s.AppendUserMessage(ctx, conversation, session, "gen-1",
+				domain.ConversationMessage{ID: "message", Text: "do it", Origin: domain.MessageOriginHuman}, "turn", histClock); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.BindTurnToProvider(ctx, "turn", "provider-1", histClock); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.work(s, conversation); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SettleTurnByID(ctx, "turn", domain.TurnStateInterrupted, "", histClock); err != nil {
+				t.Fatal(err)
+			}
+			prompts, err := s.UnfinishedPrompts(ctx, histClock)
+			if err != nil || len(prompts) != 1 || !prompts[0].First || prompts[0].TurnID != "turn" {
+				t.Fatalf("unfinished prompts = %+v, %v", prompts, err)
+			}
+			requeued, err := s.RequeueFirstPrompt(ctx, prompts[0])
+			if err != nil || requeued != tc.want {
+				t.Fatalf("requeued = %v, %v, want %v", requeued, err, tc.want)
+			}
+			next, err := s.NextQueuedTurn(ctx, conversation)
+			if tc.want && (err != nil || next.TurnID != "turn") || !tc.want && err == nil {
+				t.Fatalf("queue head = %q, %v", next.TurnID, err)
+			}
+		})
+	}
+}
+
 func TestReorderQueuedTurns(t *testing.T) {
 	s, session, conversation := conversationFixture(t)
 	ctx := context.Background()

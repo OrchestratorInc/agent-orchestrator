@@ -422,6 +422,7 @@ type Controller struct {
 	// that the detached host continues to run.
 	preserveProviderOnStop bool
 	explicitClose          bool
+	handover               chan struct{}
 	terminating            bool
 	quitStop               bool
 	failedWorkOnStop       bool
@@ -1989,6 +1990,11 @@ func (c *Controller) sendLocked(
 	waitsForSwitch := queueWhenBusy && msg.QueuedProviderSwitch != "" && c.reviewID == ""
 	needsRefresh := queueWhenBusy && c.needsEndpointRefresh()
 	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead || waitsForSwitch || msg.Parked || pauseDrain || needsRefresh)
+	if !shouldQueue {
+		endHandover, open := c.beginHandover()
+		defer endHandover()
+		shouldQueue = queueWhenBusy && !open
+	}
 	markedSending := false
 	if !shouldQueue {
 		c.setSendingTurn(turnID)
@@ -2505,6 +2511,19 @@ func (c *Controller) resolveDispatchedSettings(ctx context.Context, settings por
 	return model, effort
 }
 
+// beginHandover reports whether the agent can still get a message. Close waits
+// for the returned func. Callers must hold sendMu.
+func (c *Controller) beginHandover() (end func(), open bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.explicitClose && !c.terminating {
+		return func() {}, false
+	}
+	done := make(chan struct{})
+	c.handover = done
+	return func() { close(done) }, true
+}
+
 // dispatch hands a recorded turn to the provider. Callers must hold sendMu.
 // clientIDs are the client message ids the turn carries, reported through
 // reportDispatched once the provider accepts it, even if a later store write
@@ -2967,6 +2986,11 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 		}
 		c.removeQueueStop(stop)
 		allowDispatch = true
+	}
+	endHandover, open := c.beginHandover()
+	defer endHandover()
+	if !open {
+		return nil
 	}
 	if handoff != controllerHandoffNone && handoff != controllerHandoffInterfaceDrain {
 		return nil
@@ -4264,6 +4288,8 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 // performed, which outlives the request that asked for it.
 const rollbackRecordTimeout = 30 * time.Second
 
+const closeHandoverLimit = 5 * time.Second
+
 // Close detaches this daemon's controller. Persistent provider hosts keep the
 // native connection and any in-flight turn alive; non-persistent drivers retain
 // their historical process-close behavior. The persistent host replays detached
@@ -4271,7 +4297,15 @@ const rollbackRecordTimeout = 30 * time.Second
 func (c *Controller) Close(ctx context.Context) error {
 	c.mu.Lock()
 	c.explicitClose = true
+	handover := c.handover
 	c.mu.Unlock()
+	if handover != nil {
+		select {
+		case <-handover:
+		case <-ctx.Done():
+		case <-time.After(closeHandoverLimit):
+		}
+	}
 	c.once.Do(func() {
 		if c.bgCancel != nil {
 			c.bgCancel()
@@ -4309,6 +4343,7 @@ func (c *Controller) Terminate(ctx context.Context) error {
 		if c.bgCancel != nil {
 			c.bgCancel()
 		}
+		c.holdUnreadMessages(ctx)
 		if terminator, ok := c.conv.(ports.ChatProviderTerminator); ok {
 			c.closeErr = terminator.Terminate()
 		} else {
@@ -4323,6 +4358,23 @@ func (c *Controller) Terminate(ctx context.Context) error {
 			return errors.Join(c.closeErr, ctx.Err())
 		}
 		return ctx.Err()
+	}
+}
+
+// holdUnreadMessages runs before the agent stops, since its cancelled tool calls then make a message look read.
+func (c *Controller) holdUnreadMessages(ctx context.Context) {
+	c.mu.Lock()
+	running, handoff := c.pendingTurnID, c.suppressStoppedActivity
+	c.mu.Unlock()
+	if running == "" || handoff {
+		return
+	}
+	turn, found, err := c.store.TurnStart(ctx, c.conversation.ID, running)
+	if err == nil && found {
+		err = c.store.HoldUntakenSteers(ctx, c.conversation.ID, turn.TurnID, c.now())
+	}
+	if err != nil {
+		c.log.Error("chat: hold the user's unread messages", "session", c.sessionID, "error", err)
 	}
 }
 

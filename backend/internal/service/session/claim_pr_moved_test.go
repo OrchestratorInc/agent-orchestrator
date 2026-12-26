@@ -156,3 +156,42 @@ func TestClaimCreatedPRsAttachesEachWithoutTakingOver(t *testing.T) {
 		t.Fatalf("session branch = %q, err=%v, want it unchanged", rec.Metadata.Branch, err)
 	}
 }
+
+type slowSCM struct {
+	createdAtSCM
+	asked, answer chan struct{}
+}
+
+func (f *slowSCM) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef) ([]ports.SCMObservation, error) {
+	close(f.asked)
+	select {
+	case <-f.answer:
+		return f.createdAtSCM.FetchPullRequests(ctx, refs)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestStopLetsARunningClaimFinish(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: "/ws"}}
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", RepoOriginURL: "https://github.com/acme/repo"}
+	scm := &slowSCM{asked: make(chan struct{}), answer: make(chan struct{})}
+	claimer := &fakePRClaimer{}
+	daemonCtx, stop := context.WithCancel(context.Background())
+	svc := NewWithDeps(Deps{Store: st, PRClaimer: claimer, SCM: scm, BackgroundContext: daemonCtx})
+	svc.ClaimCreatedPRs("mer-1", []string{"https://github.com/acme/repo/pull/7"})
+	<-scm.asked
+	stop()
+	waited := make(chan error, 1)
+	go func() { waited <- svc.WaitCreatedPRClaims(context.Background()) }()
+	select {
+	case err := <-waited:
+		t.Fatalf("the stop did not wait for the running claim: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(scm.answer)
+	if err := <-waited; err != nil || claimer.gotPR.URL != "https://github.com/acme/repo/pull/7" {
+		t.Fatalf("claimed %q, %v; want the pull request attached", claimer.gotPR.URL, err)
+	}
+}

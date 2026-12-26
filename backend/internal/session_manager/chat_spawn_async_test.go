@@ -884,34 +884,43 @@ func TestSpawnAsyncChat_PublishesTheWorktreeBeforeTheController(t *testing.T) {
 	}
 }
 
-func TestSpawnAsyncChat_DaemonShutdownCancelsAndWaitsForWorker(t *testing.T) {
-	launcher := &recordingLauncher{}
-	m, st, _ := newChatManager(t, launcher)
-	m.browserCapabilities = browsersvc.NewAuthority()
-	daemonCtx, cancelDaemon := context.WithCancel(context.Background())
-	m.backgroundContext = daemonCtx
-	deferred := deferredBackground(m)
-	ws := m.workspace.(*fakeWorkspace)
-
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
-	if err != nil {
-		t.Fatalf("spawn: %v", err)
-	}
-	cancelDaemon()
-	go (*deferred)[0]()
-	waitCtx, cancelWait := context.WithTimeout(context.Background(), time.Second)
-	defer cancelWait()
-	if err := m.WaitBackgroundWorkers(waitCtx); err != nil {
-		t.Fatalf("wait background workers: %v", err)
-	}
-	if len(launcher.started) != 0 {
-		t.Fatal("controller started after daemon shutdown")
-	}
-	if ws.destroyed != 1 {
-		t.Fatalf("destroyed workspaces = %d, want 1", ws.destroyed)
-	}
-	if got := st.sessions[rec.ID].ProvisionState; got != domain.SessionProvisionFailed {
-		t.Fatalf("provision state = %q after cancellation, want failed", got)
+func TestSpawnAsyncChat_DaemonShutdownLetsTheStartFinish(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		limit time.Duration
+		want  domain.SessionProvisionState
+	}{
+		{"in time", time.Second, domain.SessionProvisionReady},
+		{"past the limit", 0, domain.SessionProvisionFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			launcher := &recordingLauncher{}
+			m, st, _ := newChatManager(t, launcher)
+			m.browserCapabilities = browsersvc.NewAuthority()
+			daemonCtx, cancelDaemon := context.WithCancel(context.Background())
+			m.backgroundContext = daemonCtx
+			deferred := deferredBackground(m)
+			rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+			if err != nil {
+				t.Fatalf("spawn: %v", err)
+			}
+			cancelDaemon()
+			start := (*deferred)[0]
+			waitCtx, cancelWait := context.WithTimeout(context.Background(), tc.limit)
+			defer cancelWait()
+			go func() {
+				if tc.limit == 0 {
+					<-m.startContext.Done()
+				}
+				start()
+			}()
+			if err := m.WaitBackgroundWorkers(waitCtx); (err == nil) != (tc.limit > 0) {
+				t.Fatalf("wait background workers: %v", err)
+			}
+			if got := st.sessions[rec.ID].ProvisionState; got != tc.want {
+				t.Fatalf("provision state = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -1639,6 +1639,25 @@ func TestSwitchAndSendWhileTheAgentWorksSwitchesWhenTheMessagesTurnComes(t *test
 	}
 }
 
+func TestStopClosesTheAgentThatASwitchStarts(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	var closed atomic.Bool
+	driver.fresh.onClose = func() { closed.Store(true) }
+	stopped := make(chan struct{})
+	driver.beforeStart = func(ports.ChatStartConfig) {
+		go func() { h.svc.StopAll(ctx); close(stopped) }()
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "switch"}); err != nil {
+		t.Fatal(err)
+	}
+	<-stopped
+	if !closed.Load() {
+		t.Fatal("the stop left the new agent open")
+	}
+}
+
 func TestInterruptReleasesQueuedAgentSwitch(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()

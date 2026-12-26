@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -213,7 +214,38 @@ func (s *Service) ClaimCreatedPRs(id domain.SessionID, urls []string) {
 		s.runBackground(work)
 		return
 	}
-	go work()
+	if !s.createdPRClaimWork.TryRLock() {
+		if s.logger != nil {
+			s.logger.Warn("could not claim the pull requests the session created: the daemon is stopping", "session", id, "prs", urls)
+		}
+		return
+	}
+	go func() {
+		defer s.createdPRClaimWork.RUnlock()
+		work()
+	}()
+}
+
+// WaitCreatedPRClaims waits for the running claims, since no later run tries
+// them again, and refuses new ones.
+func (s *Service) WaitCreatedPRClaims(ctx context.Context) error {
+	return lockUntil(ctx, &s.createdPRClaimWork)
+}
+
+// lockUntil waits for everything that holds work, and refuses more: TryRLock
+// fails from here on.
+func lockUntil(ctx context.Context, work *sync.RWMutex) error {
+	done := make(chan struct{})
+	go func() {
+		work.Lock()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // couldHaveOpened applies the rule the SCM observer attributes PRs under to a
@@ -245,7 +277,7 @@ func (s *Service) claimCreatedPR(id domain.SessionID, prURL string) {
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(parent, createdPRClaimTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), createdPRClaimTimeout)
 	defer cancel()
 	// Already on the session: the SCM observer found it by branch, or the
 	// agent claimed it itself. Claiming again would only rewrite its facts.

@@ -310,13 +310,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	//
 	// A desktop takeover spawns this daemon as soon as the old one's /healthz
 	// goes dark, which happens when its shutdown starts. With T = ShutdownTimeout
-	// and I = installerShutdownTimeout, capped shutdown takes at most 7T+I+18s:
+	// and I = installerShutdownTimeout, capped shutdown takes at most 7T+I+19s:
 	//   - the HTTP drain and six stages capped at T each: failure dispatcher,
 	//     background workers, agent-switch workers, Codex account-switch workers,
 	//     chat StopAll, LAN listener; the harness installer gets I;
 	//   - fixed caps: 5s agent-switch fault enqueue, 3s `tailscale serve off`,
-	//     5s closed-lid lease release plus 3s caffeinate exit (keep-awake), and
-	//     a 2s Sentry flush.
+	//     5s closed-lid lease release plus 3s caffeinate exit (keep-awake), 1s
+	//     for pull request claims, and a 2s Sentry flush.
 	// Wait 8T+I+18s (382s by default), one stage of margin. Run's uncapped waits
 	// (startup reconcile, preview servers, chat side stops, usage, pricing,
 	// lifecycle stack) are not covered: a predecessor stuck in one past the
@@ -1938,6 +1938,17 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}()
 	}
 
+	// Moves get the time in which the server drains its requests too.
+	hostMovesDone := make(chan struct{})
+	go func() {
+		defer close(hostMovesDone)
+		<-srv.ShutdownRequested()
+		moveStopCtx, moveStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer moveStopCancel()
+		if err := sessionSvc.StopHostMoves(moveStopCtx, srv.StopAgentsRequested()); err != nil {
+			log.Error("session move shutdown", "err", err)
+		}
+	}()
 	var startupReconcileDone <-chan struct{}
 	var usageLimitResumeDone <-chan struct{}
 	runErr := srv.RunWithReady(ctx, func() {
@@ -2168,6 +2179,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// runs before the cancel: a non-signal exit path would hang otherwise.
 	// stop only cancels workers; deferred stopSignals keeps a second automatic
 	// SIGTERM from terminating the process while installer restoration runs.
+	srv.RequestShutdown() // The server can also end on its own.
+	<-hostMovesDone
+	stopStarted := time.Now()
 	stop()
 	if usageLimitResumeDone != nil {
 		<-usageLimitResumeDone
@@ -2192,7 +2206,14 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}
 		prStopCancel()
 	}
-	backgroundStopCtx, backgroundStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	remaining := func(limit time.Duration) time.Duration { return max(limit-time.Since(stopStarted), time.Second) }
+	startsLimit := cfg.ShutdownTimeout
+	if srv.StopAgentsRequested() {
+		sessMgr.CancelStarts()
+		// Stopping agents that hang takes most of the 30 s a reopened app waits.
+		startsLimit = min(startsLimit, 2*time.Second)
+	}
+	backgroundStopCtx, backgroundStopCancel := context.WithTimeout(context.Background(), remaining(startsLimit))
 	if err := sessMgr.WaitBackgroundWorkers(backgroundStopCtx); err != nil {
 		log.Error("session background worker shutdown", "err", err)
 	}
@@ -2253,6 +2274,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	defer lanCancel()
 	if err := lan.Stop(lanStopCtx); err != nil {
 		log.Error("mobile LAN listener shutdown", "err", err)
+	}
+	// Claims keep running during the steps above, so that time counts.
+	claimStopCtx, claimStopCancel := context.WithTimeout(context.Background(), remaining(cfg.ShutdownTimeout))
+	defer claimStopCancel()
+	if err := sessionSvc.WaitCreatedPRClaims(claimStopCtx); err != nil {
+		log.Error("created pull request claim shutdown", "err", err)
 	}
 	if err := cdcPipe.Stop(); err != nil {
 		log.Error("cdc pipeline shutdown", "err", err)

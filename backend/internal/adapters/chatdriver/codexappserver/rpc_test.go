@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -197,6 +198,38 @@ func TestNotificationReplayBurstRetainsTerminalFrame(t *testing.T) {
 	}
 	if !foundTerminal {
 		t.Fatal("turn/completed was dropped when replay exceeded the notification buffer")
+	}
+}
+
+func TestDetachReadsWhatTheHostAlreadySent(t *testing.T) {
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	client, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newConn(client, client, slog.New(slog.DiscardHandler), rejectAllServerRequests)
+	if err := detachFromHost(client); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, host); err != nil {
+		t.Fatalf("the host did not see the detach: %v", err)
+	}
+	if _, err := io.WriteString(host, `{"method":"turn/completed","params":{}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := <-c.notifs(); !ok || n.Method != "turn/completed" {
+		t.Fatalf("notification = %+v, %v; want the end of the turn", n, ok)
 	}
 }
 

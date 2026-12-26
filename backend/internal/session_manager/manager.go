@@ -516,6 +516,7 @@ type Manager struct {
 	dataDir                     string
 	runFilePath                 string
 	clock                       func() time.Time
+	stoppingSince               atomic.Int64 // when backgroundContext ended, Unix ns
 	launchedAt                  atomic.Int64 // when this run began (NoteInterruptedWork), Unix ns
 	reconcileWorkers            int
 	defaultBranchRefreshTimeout time.Duration
@@ -604,7 +605,12 @@ type Manager struct {
 	turnStops   map[domain.SessionID]tuiTurn
 	// backgroundContext owns asynchronous agent-switch execution independently
 	// of the admitting request. The daemon cancels it before waiting for workers.
-	backgroundContext        context.Context
+	backgroundContext context.Context
+	// startContext outlives backgroundContext: a stop waits for running starts.
+	startContext             context.Context
+	cancelStarts             context.CancelFunc
+	subagentStartContext     context.Context
+	cancelSubagentStarts     context.CancelFunc
 	agentSwitchWorkers       sync.WaitGroup
 	agentSwitchWorkerMu      sync.Mutex
 	agentSwitchWorkersClosed bool
@@ -1431,6 +1437,9 @@ func New(d Deps) *Manager {
 	if m.backgroundContext == nil {
 		m.backgroundContext = context.Background()
 	}
+	context.AfterFunc(m.backgroundContext, func() { m.stoppingSince.Store(m.clock().UnixNano()) })
+	m.startContext, m.cancelStarts = context.WithCancel(context.WithoutCancel(m.backgroundContext))
+	m.subagentStartContext, m.cancelSubagentStarts = context.WithCancel(context.WithoutCancel(m.backgroundContext))
 	if m.lookPath == nil {
 		m.lookPath = exec.LookPath
 	}
@@ -2203,6 +2212,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, err
 		}
+		ctx = context.WithoutCancel(ctx) // the agent has the prompt
 		if cfg.AutomationRunID != nil {
 			if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
 				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
@@ -6269,6 +6279,7 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 		m.logger.Error("reconcile: transition-message delivery deferred for retry", "error", err)
 	}
 	m.wakeTransitionMessageDispatcher()
+	m.startCutOffChats(ctx, recs)
 	return nil
 }
 

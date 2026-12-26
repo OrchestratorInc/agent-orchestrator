@@ -4551,6 +4551,54 @@ func (s *Store) TurnByID(ctx context.Context, turnID string) (domain.Conversatio
 	return turnToDomain(row), nil
 }
 
+// UnfinishedPrompts lists the prompts that agents work on, are being given, or
+// were stopped on since the given time.
+func (s *Store) UnfinishedPrompts(ctx context.Context, stoppedSince time.Time) ([]domain.UnfinishedPrompt, error) {
+	rows, err := s.qr.ListUnfinishedPrompts(ctx, timeToNullTime(stoppedSince))
+	if err != nil {
+		return nil, errors.Errorf("list unfinished prompts: %w", err)
+	}
+	prompts := make([]domain.UnfinishedPrompt, 0, len(rows))
+	for _, row := range rows {
+		sentAt := row.RequestedAt
+		if row.PromotionStartedAt.Valid {
+			sentAt = row.PromotionStartedAt.Time
+		}
+		prompts = append(prompts, domain.UnfinishedPrompt{SessionID: row.HandledBySessionID, TurnID: row.ID, SentAt: sentAt, First: row.IsFirst})
+	}
+	return prompts, nil
+}
+
+// RequeueFirstPrompt puts a chat back to before its agent started, with the
+// prompt in the queue. It reports false when the turn is over.
+func (s *Store) RequeueFirstPrompt(ctx context.Context, prompt domain.UnfinishedPrompt) (requeued bool, err error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	err = s.inTx(ctx, "requeue first prompt of "+string(prompt.SessionID), func(q *gen.Queries) error {
+		rows, err := q.RequeueConversationTurn(ctx, prompt.TurnID)
+		if err != nil || rows == 0 {
+			return err
+		}
+		requeued = true
+		return forgetUnusedProvider(ctx, q, prompt.SessionID)
+	})
+	return requeued, err
+}
+
+// ForgetUnusedProvider drops a provider conversation that never got a prompt,
+// so the next start makes a new one.
+func (s *Store) ForgetUnusedProvider(ctx context.Context, id domain.SessionID) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "forget unused provider conversation of "+string(id), func(q *gen.Queries) error {
+		return forgetUnusedProvider(ctx, q, id)
+	})
+}
+
+func forgetUnusedProvider(ctx context.Context, q *gen.Queries, id domain.SessionID) error {
+	return errors.Join(q.ForgetUnusedProviderBranch(ctx, id), q.ForgetUnusedProviderConversation(ctx, id))
+}
+
 // SetTurnAutoResume keeps user consent on the failed source, separate from the
 // new attempt. The retry transaction consumes it before provider dispatch.
 func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID string, resetsAt *time.Time, enabled bool, resumeError string) error {

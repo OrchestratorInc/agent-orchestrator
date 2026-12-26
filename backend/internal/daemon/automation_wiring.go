@@ -51,6 +51,14 @@ type automationSessions struct {
 	manager sessionLifecycle
 }
 
+func (s automationSessions) Spawn(ctx context.Context, cfg ports.SpawnConfig) (session domain.Session, promptBytes, systemPromptBytes int, err error) {
+	err = s.manager.RunStart(ctx, func(ctx context.Context) error {
+		session, promptBytes, systemPromptBytes, err = s.Service.Spawn(ctx, cfg)
+		return err
+	})
+	return session, promptBytes, systemPromptBytes, err
+}
+
 func (s automationSessions) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error {
 	return s.manager.SendAutomationPrompt(ctx, id, message, clientMessageID, automationName, ownerID)
 }

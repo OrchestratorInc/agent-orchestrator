@@ -109,11 +109,16 @@ type projectMoveSource interface {
 	List(ctx context.Context, filter ListFilter) ([]domain.Session, error)
 }
 
-func runProjectMove(ctx context.Context, s projectMoveSource, intakes ProjectIntake, logger *slog.Logger, hostMoves *sync.Map, projectID domain.ProjectID, in ProjectMoveRequest, run *projectMoveRun) {
+func runProjectMove(ctx context.Context, s projectMoveSource, intakes ProjectIntake, logger *slog.Logger, hostMoves *hostMoveRuns, projectID domain.ProjectID, in ProjectMoveRequest, run *projectMoveRun) {
 	fail := func(code, message string) {
 		run.set(func(st *ProjectMoveStatus) { st.State, st.Code, st.Error, st.Current = "failed", code, message, "" })
 		logger.Warn("project move stopped", "project", projectID, "destination", in.Destination.Label, "code", code, "error", message)
 	}
+	if !hostMoves.work.TryRLock() {
+		fail(errMoveStopped.Code, errMoveStopped.Message)
+		return
+	}
+	defer hostMoves.work.RUnlock()
 	intake, err := intakes.TrackerIntake(ctx, projectID)
 	resuming := !intake.Enabled && intake.MoveHostID != ""
 	if err == nil && resuming && (intake.MoveHostID != in.Destination.HostID || intake.MoveProjectID != in.ProjectID) {
@@ -162,7 +167,7 @@ func runProjectMove(ctx context.Context, s projectMoveSource, intakes ProjectInt
 			move := &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{State: "moving", Step: "prepare"}}
 			hostMoves.Store(sess.ID, move)
 			caller := sess.ID == in.CallerSessionID
-			runHostMove(ctx, s, logger, sess.ID, HostMoveRequest{
+			runHostMove(ctx, s, logger, hostMoves, sess.ID, HostMoveRequest{
 				Destination: in.Destination, ProjectID: in.ProjectID, TransferID: newTransferID(),
 				StopTurn: !caller, AfterTurn: caller,
 			}, move)
