@@ -967,6 +967,10 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 		}
 		pr, checks, reviews, threads, comments = domainFromObservation(subj.session.ID, subj.session, prepared, local, pendingOpts, now)
 	}
+	if err := suppressNoInjectAOReviews(writeCtx, o.store, o.scopedIdentityResolver, subj.repo, pr, now, reviews, comments); err != nil {
+		o.logger.Warn("scm observer: load no-inject AO reviews failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
+		return dispatchFailed
+	}
 	if err := o.store.WriteSCMObservation(writeCtx, pr, checks, reviews, threads, comments, reviewMode); err != nil {
 		o.logger.Error("scm observer: DB write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
 		sentryobs.CaptureBackground(writeCtx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})

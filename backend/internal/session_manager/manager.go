@@ -6672,6 +6672,9 @@ func (m *Manager) mergedPRHeads(ctx context.Context, id domain.SessionID) (map[s
 	}
 	heads := map[string]string{}
 	for _, pr := range prs {
+		if pr.ReviewOnly {
+			continue
+		}
 		if !pr.Merged && !pr.Closed {
 			return nil, nil
 		}

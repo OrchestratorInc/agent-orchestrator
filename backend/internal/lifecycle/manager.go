@@ -1438,7 +1438,7 @@ func (m *Manager) inUseSinceMerge(ctx context.Context, rec domain.SessionRecord)
 		return false, err
 	}
 	for _, pr := range prs {
-		if !pr.Merged {
+		if !pr.Merged || pr.ReviewOnly {
 			continue
 		}
 		if pr.StateChangedAt.IsZero() || (!used.After(pr.StateChangedAt) && !rec.Metadata.EngagedAt.Equal(pr.StateChangedAt)) {

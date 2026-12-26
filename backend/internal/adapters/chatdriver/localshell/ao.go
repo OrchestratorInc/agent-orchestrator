@@ -38,7 +38,7 @@ var aoCommands = map[string][]string{
 	"project":      nil,
 	"render":       nil,
 	"report":       nil,
-	"review":       {"cancel", "execute", "list", "ls", "restart", "stop", "submit", "trigger"},
+	"review":       {"auto-inject", "cancel", "execute", "list", "ls", "restart", "stop", "submit", "trigger"},
 	"routine":      nil,
 	"search":       nil,
 	"send":         nil,
