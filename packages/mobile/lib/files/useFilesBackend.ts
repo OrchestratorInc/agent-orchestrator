@@ -5,6 +5,7 @@ import { useCloudSessionOrg } from "../cloud/sessionOrg";
 import { isCloudHost } from "../cloud/mapping";
 import { holdFilesBackend, useHeldBackend } from "../heldBackend";
 import { useAppSelector } from "../store";
+import { subscribeConversationEvents } from "../chat/conversationEvents";
 import { daemonFilesBackend, type FilesBackend } from "./backend";
 import { cloudFilesBackend } from "./cloudBackend";
 
@@ -26,7 +27,7 @@ export function useFilesBackend(): { backend: FilesBackend | null; cloud: boolea
 	const { sessionId } = useLocalSearchParams<{ sessionId?: string }>();
 	const orgId = useCloudSessionOrg(typeof sessionId === "string" ? sessionId : undefined).orgId;
 	// Apart, so a machine's backend never changes with the Cloud account's state.
-	const live = useMemo(() => !cloud && config ? daemonFilesBackend(config) : null, [cloud, config]);
+	const live = useMemo(() => !cloud && config ? daemonFilesBackend(config, undefined, (id, onChange) => subscribeConversationEvents(config, id, onChange)) : null, [cloud, config]);
 	// Held for the machine, not its connection: an app switch drops the connection,
 	// and a backend that went with it reset every Files screen (see heldBackend).
 	const daemon = useHeldBackend(live, cloud ? "" : machine, holdFilesBackend);

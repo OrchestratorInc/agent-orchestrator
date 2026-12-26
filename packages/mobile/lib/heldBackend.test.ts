@@ -138,6 +138,18 @@ describe("a held Files backend", () => {
 		expect(branch.view).toEqual({ branch: "main" });
 		expect(branch.key).toBe('machine-a|{"branch":"main"}');
 	});
+
+	it("keeps the session watch, on the branch view too", () => {
+		const slot = createLiveSlot<FilesBackend>();
+		const watch = vi.fn(() => () => {});
+		const live = filesFor("lan", []);
+		live.watch = watch;
+		slot.set(live);
+		const held = holdFilesBackend(slot, slot.get()!, "machine-a");
+		held.watch?.("s", () => {});
+		held.git!.at({ branch: "main" }).watch?.("s", () => {});
+		expect(watch).toHaveBeenCalledTimes(2);
+	});
 });
 
 describe("a held artifacts backend", () => {
