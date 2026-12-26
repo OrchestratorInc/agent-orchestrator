@@ -91,6 +91,7 @@ const HEALTH_ERRORS = {
 let renames = 0;
 const latestRename = new Map<string, number>();
 const unsettledRenames = new Map<string, { id: number; label: string }[]>();
+const renamesSettledListeners = new Set<() => void>();
 /** Saved renames by host id, with the name the machine had before: the next list without that name ends the shown one. */
 const savedRenames = new Map<string, string>();
 
@@ -110,7 +111,10 @@ export async function renameRemoteHost(host: Pick<RemoteHost, "hostId" | "label"
 	const settle = () => {
 		const rest = (unsettledRenames.get(host.hostId) ?? []).filter((entry) => entry.id !== id);
 		if (rest.length) unsettledRenames.set(host.hostId, rest);
-		else unsettledRenames.delete(host.hostId);
+		else {
+			unsettledRenames.delete(host.hostId);
+			for (const listener of renamesSettledListeners) listener();
+		}
 		return rest.at(-1);
 	};
 	try {
@@ -355,6 +359,12 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		});
 		return next.some((host, index) => host !== hosts[index]) ? next : hosts;
 	}, [hosts, shownLabels]);
+	const [renamesSettled, setRenamesSettled] = useState(0);
+	useEffect(() => {
+		const bump = () => setRenamesSettled((count) => count + 1);
+		renamesSettledListeners.add(bump);
+		return () => { renamesSettledListeners.delete(bump); };
+	}, []);
 	// A rename's name stays shown until the saved list carries it, or a newer name once it is saved.
 	useEffect(() => {
 		for (const host of hosts) {
@@ -364,7 +374,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			savedRenames.delete(host.hostId);
 			adoptHostLabel(host.hostId, host.label);
 		}
-	}, [hosts, shownLabels]);
+	}, [hosts, renamesSettled, shownLabels]);
 	const visible = enabled ? named : NO_HOSTS;
 	// Searching across machines reads which saved machines exist and which are
 	// down from this snapshot, without starting connections of its own.
