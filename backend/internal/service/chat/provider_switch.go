@@ -884,7 +884,7 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 	}()
 	if opts.expectedTurnID != "" {
 		// A message or a stop may have added to the chat until the turn ended.
-		if conversation, err = s.store.ConversationForSession(ctx, id); err != nil {
+		if conversation, err = s.store.ConversationForSession(context.WithoutCancel(ctx), id); err != nil {
 			return err
 		}
 	}

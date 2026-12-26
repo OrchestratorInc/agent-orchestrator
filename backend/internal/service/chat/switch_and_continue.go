@@ -338,6 +338,8 @@ func (s *Service) switchAgentAndContinue(
 		}
 		return SwitchAndContinueResult{}, err
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+	defer cancel()
 	if target == nil {
 		var err error
 		target, err = s.Controller(id)
@@ -372,6 +374,8 @@ func (s *Service) switchAgentAndContinue(
 	stoppedTurnID := req.ExpectedTurnID
 	stopped, err := s.store.TurnByID(ctx, stoppedTurnID)
 	if err != nil {
+		target.endSwitchContinuePause()
+		target.inBackground(target.drain)
 		return SwitchAndContinueResult{}, err
 	}
 	if stopped.State != domain.TurnStateInterrupted || !continuationRelevantTurn(stopped) {
