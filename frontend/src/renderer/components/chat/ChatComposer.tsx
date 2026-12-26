@@ -579,6 +579,7 @@ export const ChatComposer = memo(function ChatComposer({
 	handoffSessionId,
 	assetBaseUrl,
 	remoteHost = false,
+	cloud = false,
 	assetSessionId,
 	acceptedClientMessageIds,
 	emptyPlaceholder,
@@ -825,6 +826,8 @@ export const ChatComposer = memo(function ChatComposer({
 	assetBaseUrl?: string;
 	/** The session belongs to a remote host, even if its proxy is disconnected. */
 	remoteHost?: boolean;
+	/** The session runs in Cloud, so this computer's daemon has never heard of it. */
+	cloud?: boolean;
 	/** Daemon wire session ID when draft storage uses a host-scoped identity. */
 	assetSessionId?: string;
 	/** Client ids already present in daemon-authoritative conversation history. */
@@ -857,7 +860,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// Comments pinned on the design canvas wait here as tiles until a message
 	// takes them to the agent. Only a local session's own composer offers them.
 	const canvasSessionId = assetSessionId ?? draftSessionId;
-	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, !remoteHost && !queuedDraftScope && !editingQueuedTurnId);
+	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, !remoteHost && !cloud && !queuedDraftScope && !editingQueuedTurnId);
 	const heldCanvasIds = useHeldCanvasComments(canvasSessionId);
 	const pendingCanvasComments = useMemo(() => {
 		const unsent = (canvasQuery.data?.comments ?? []).filter((comment) => !comment.sent && !heldCanvasIds.has(comment.id));
@@ -1554,7 +1557,7 @@ export const ChatComposer = memo(function ChatComposer({
 	);
 	const developerModeOn = useUiStore((state) => state.developerMode);
 	// Canvas is this computer's Dev Mode setting: a session on another host never offers it.
-	const canvasEnabled = developerModeOn && !remoteHost && featureSettings.startsWith("true:");
+	const canvasEnabled = developerModeOn && !remoteHost && !cloud && featureSettings.startsWith("true:");
 	const computerUseOn = featureSettings.endsWith(":true");
 	const features = useMemo(
 		() => composerFeatures(t, { canvas: canvasEnabled, computerUse: computerUseOn }),
@@ -1842,8 +1845,8 @@ export const ChatComposer = memo(function ChatComposer({
 			onDraftEmptyChange(!hasDraft);
 		});
 	}, [hasDraft, onDraftEmptyChange]);
-	// A remote session's queue lives on its own host's daemon, not this one.
-	useComposerDraftSignal(remoteHost ? undefined : draftSessionId, hasDraft);
+	// A remote or Cloud session's queue lives on its own host, not this computer's daemon.
+	useComposerDraftSignal(remoteHost || cloud ? undefined : draftSessionId, hasDraft);
 	const savingQueuedEdit = Boolean(editingQueuedTurnId);
 	// What the chip holds can be sent on its own, but is not a draft: Stop, Continue and steering stay as they are.
 	const contextOnly = contextSendable && !savingQueuedEdit;

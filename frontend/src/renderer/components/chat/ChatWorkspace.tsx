@@ -3586,6 +3586,7 @@ function ChatWorkspaceContent({
 										assetBaseUrl={assetBaseUrl}
 										assetSessionId={assetSessionId ?? snapshot.sessionId}
 										remoteHost={Boolean(activeRemoteHostId)}
+										cloud={Boolean(session?.cloud)}
 										acceptedClientMessageIds={acceptedClientMessageIds}
 										parkUnsentSends={parkUnsentSends}
 										steerOutcomes={steerOutcomes}

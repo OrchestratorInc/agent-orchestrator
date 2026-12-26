@@ -11,14 +11,16 @@ import { conversationQueryKey } from "../hooks/useConversation";
 import { editorHandoffErrorMessage, useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
-import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useCloudCp } from "../hooks/useCloudCp";
 import { aoBridge } from "../lib/bridge";
+import { withMoveStateText } from "../lib/cloud-move-state";
 import { moveKey, useMoveStore } from "../lib/move-runner";
 import { canMoveToCloud } from "../lib/cloud-suggestions/hooks";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { useUiStore } from "../stores/ui-store";
-import { isOrchestratorSession, primaryPR, sessionIsActive, STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../types/workspace";
+import { isOrchestratorSession, primaryPR, sessionAgentExited, sessionIsActive, STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../types/workspace";
 import { MenuEntries, type MenuEntry } from "./menu-model";
 import { OpenTargetIcon } from "./OpenTargetIcon";
 import { useForkSessionFromMenu, useSessionForkOptions, useSessionForkSupported } from "./SessionForkControls";
@@ -69,9 +71,10 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const { targets: moveTargets } = useMoveTargets(canMoveToHost ? session : undefined, { cachedOnly: true });
 	const move = useMoveSession(canMoveToHost ? session : undefined);
 	const movePhase = useMoveStore((state) => (session ? state.moves[moveKey(session.hostId, session.id)]?.phase : undefined));
-	// A local worker whose agent exited and that is not switching interfaces;
-	// orchestrators and remote sessions resume elsewhere, so they skip the check.
-	const canResume = useCanResumeAgent(!session || session.hostId || isOrchestratorSession(session) ? undefined : session);
+	const canResumeDaemon = useCanResumeAgent(!session || isOrchestratorSession(session) ? undefined : session, session?.hostId);
+	const canResumeCloud = Boolean(session?.cloud && !isOrchestratorSession(session) && sessionAgentExited(session));
+	const canResume = canResumeDaemon || canResumeCloud;
+	const { client: cloudClient } = useCloudCp(canResumeCloud);
 	// Remote and Cloud sessions have no local workspace for Electron to hand off.
 	const hasLocalWorkspace = Boolean(session && !session.hostId && !session.cloud);
 	const workspaceEntries = useSessionWorkspaceEntries(hasLocalWorkspace ? session : undefined);
@@ -97,13 +100,21 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	// the sharer's to name and lists outside this sidebar's pins.
 	const canRenameAndPin = !session.cloud?.shared;
 	const resume = () => {
-		void resumeAgentOnOpen(session.id)
+		const cloud = session.cloud;
+		const request = cloud
+			? cloudClient.restartSessionAgent(cloud.orgId, session.id).then((restarted) => {
+				if (!restarted.requested) throw new Error(t("inspector.resumeAgentAlreadyRunning"));
+			}, (error: unknown) => {
+				throw withMoveStateText(error);
+			})
+			: resumeAgentOnOpen(session.id, session.hostId);
+		void request
 			.catch((error: unknown) => {
 				showGlobalToast(t("inspector.resumeAgent"), error instanceof Error ? error.message : undefined, "error");
 			})
 			.finally(() => {
-				void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) });
-				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id) });
+				void queryClient.invalidateQueries({ queryKey: cloud ? cloudSessionsQueryKey : workspaceQueryKeyForHost(session.hostId) });
+				if (!cloud) void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, session.hostId) });
 			});
 	};
 	const openPullRequest = (url: string, title: string) => {
