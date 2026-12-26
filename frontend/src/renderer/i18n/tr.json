@@ -3927,6 +3927,7 @@
 	"files.commentNotInView": "Bu görünümde yok",
 	"files.changedFiles": "Değişen dosyalar",
 	"files.threadOn": "{{location}} için inceleme yorumu",
+	"files.showFoldedLines": "Daha fazla değişmeyen satır göster",
 	"files.threadShow": "{{name}} kullanıcısının {{location}} yorumunu göster",
 	"files.threadPrevious": "Önceki yorum",
 	"files.threadNext": "Sonraki yorum",

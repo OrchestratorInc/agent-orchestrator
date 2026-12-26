@@ -27,7 +27,7 @@ import { WORKSPACE_REVIEW_BATCH_SIZE, WORKSPACE_REVIEW_PAGE_SIZE, WORKSPACE_REVI
 import { statusLabel, statusTone } from "../../lib/workspace-file-status";
 import { useUiStore } from "../../stores/ui-store";
 import { type FileOpenOptions } from "../FileContentPane";
-import { EmptyMessage, PanelMessage, RetryButton, FileAnnotationComposer, FileAnnotationSendBar, LineFeedbackButtonControl, cancelFileAnnotations, fileAnnotationKey, type FileAnnotationModel } from "../WorkspaceDiffView";
+import { EmptyMessage, PanelMessage, RetryButton, FileAnnotationComposer, FileAnnotationSendBar, LineFeedbackButtonControl, cancelFileAnnotations, fileAnnotationKey, focusReviewFile, type FileAnnotationModel } from "../WorkspaceDiffView";
 import { VscodeGoToFileIcon } from "../icons/VscodeGoToFileIcon";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { Button } from "../ui/button";
@@ -40,6 +40,7 @@ import { useAskInChat } from "../../lib/chat-context-bus";
 import { sessionUiKey } from "../../lib/hosts";
 import { CALM_SEPARATOR_HEIGHT_PX, AO_PIERRE_FILE_CARD_CSS, AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER, pierreCalmCSS } from "./pierreTheme";
 import { DiffThreadCard } from "./DiffThreadCard";
+import { prepareFoldedLineButtons } from "./foldedLineButtons";
 import { ReviewSummaryBar } from "./ReviewSummaryBar";
 import { useDiffThreads } from "./useDiffThreads";
 import { ImageDiffView, isWorkspaceImagePath } from "../ImageDiffView";
@@ -1033,7 +1034,7 @@ export function WorkspaceReviewPane({
 							lineHoverHighlight: "line",
 							loadDiffFiles,
 							maxLineDiffLength: 400,
-							onPostRender: gutterHover.restoreAfterRender,
+							onPostRender: (host) => { gutterHover.restoreAfterRender(); prepareFoldedLineButtons(host, t("files.showFoldedLines")); },
 							overflow: !viewOptions.wrap ? "scroll" : "wrap",
 							preferredHighlighter: PIERRE_HIGHLIGHTER,
 							stickyHeaders: true,
@@ -1048,7 +1049,7 @@ export function WorkspaceReviewPane({
 							const side = "side" in line ? line.side : undefined;
 							const target = annotation.targets.find((open) => open.surface !== "focused" && open.path === path && open.side !== "file" && open.line === line.lineNumber && (open.side === "old" ? "deletions" : "additions") === side);
 							const lineThreads = path ? (threadsByPath.get(path) ?? []).filter((entry) => entry.thread.line === line.lineNumber && threadSide(entry.thread) === side) : [];
-							if (lineThreads.length === 0) return target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null;
+							if (lineThreads.length === 0) return target ? <FileAnnotationComposer annotation={annotation} returnFocus={() => focusReviewFile(item.id)} target={target} /> : null;
 							return (
 								<>
 									{session ? lineThreads.map((entry) => {
@@ -1068,7 +1069,7 @@ export function WorkspaceReviewPane({
 											/>
 										);
 									}) : null}
-									{target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null}
+									{target ? <FileAnnotationComposer annotation={annotation} returnFocus={() => focusReviewFile(item.id)} target={target} /> : null}
 								</>
 							);
 						}}
@@ -1191,12 +1192,13 @@ export function WorkspaceReviewPane({
 										aria-label={t("files.addFeedback")}
 										className="w-[min(32rem,var(--radix-popover-trigger-width))] rounded-2xl border-0 bg-transparent p-0"
 										hideWhenDetached
+										onCloseAutoFocus={() => { if (document.activeElement === document.body) focusReviewFile(item.id); }}
 										onInteractOutside={(event) => event.preventDefault()}
 										onOpenAutoFocus={(event) => event.preventDefault()}
 										side="bottom"
 										sideOffset={0}
 									>
-										{fileAnnotationTarget ? <FileAnnotationComposer annotation={annotation} target={fileAnnotationTarget} /> : null}
+										{fileAnnotationTarget ? <FileAnnotationComposer annotation={annotation} returnFocus={() => focusReviewFile(item.id)} target={fileAnnotationTarget} /> : null}
 									</PopoverContent>
 								</Popover>
 							);

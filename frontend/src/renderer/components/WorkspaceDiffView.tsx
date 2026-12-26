@@ -712,10 +712,24 @@ export function LineFeedbackButtonControl({
 // adds a line, as the hint says), Esc cancels.
 const COMPOSER_MAX_HEIGHT_PX = 160;
 
-export function FileAnnotationComposer({ annotation, autoFocus, target }: { annotation: FileAnnotationModel; autoFocus?: boolean; target: ActiveFileAnnotationTarget }) {
+/** Focuses a file's own row in the review on screen. */
+export function focusReviewFile(id: string): void {
+	const rows = [...document.querySelectorAll<HTMLElement>(`[data-review-item-id="${CSS.escape(id)}"] button`)];
+	rows.find((row) => row.getClientRects().length > 0)?.focus({ preventScroll: true });
+}
+
+type FeedbackBoxProps = {
+	annotation: FileAnnotationModel;
+	autoFocus?: boolean;
+	/** Takes the focus the box held when it closes. */
+	returnFocus?: () => void;
+	target: ActiveFileAnnotationTarget;
+};
+
+export function FileAnnotationComposer({ annotation, autoFocus, returnFocus, target }: FeedbackBoxProps) {
 	// An unpublished artifact's note goes to the chat box: chat's Add to chat box.
 	if (annotation.add) return <ArtifactNoteComposer add={annotation.add} annotation={annotation} target={target} />;
-	return <FileFeedbackComposer annotation={annotation} autoFocus={autoFocus} target={target} />;
+	return <FileFeedbackComposer annotation={annotation} autoFocus={autoFocus} returnFocus={returnFocus} target={target} />;
 }
 
 /** Keeps its text as the box's draft if it goes away unadded: a virtualized row can unmount it. */
@@ -749,8 +763,9 @@ function ArtifactNoteComposer({ add, annotation, target }: { add: NonNullable<Fi
 	);
 }
 
-function FileFeedbackComposer({ annotation, autoFocus, target }: { annotation: FileAnnotationModel; autoFocus?: boolean; target: ActiveFileAnnotationTarget }) {
+function FileFeedbackComposer({ annotation, autoFocus, returnFocus, target }: FeedbackBoxProps) {
 	const { t } = useTranslation();
+	const formRef = useRef<HTMLFormElement>(null);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	// Typing stays local to the box, so the diffs that read the shared model
 	// don't re-render per keystroke; the model hears the text on send, when the
@@ -806,8 +821,26 @@ function FileFeedbackComposer({ annotation, autoFocus, target }: { annotation: F
 	const status = annotation.statusFor(target);
 	const sending = status === "sending";
 	const sent = status === "sent";
+	const holdsFocus = () => Boolean(formRef.current?.contains(document.activeElement));
+	const cancel = () => {
+		if (holdsFocus()) returnFocus?.();
+		annotation.cancel(target);
+	};
+	// Sending disables the box's controls, so the box itself keeps the focus until it closes or fails.
+	const keepFocus = () => {
+		if (holdsFocus()) formRef.current?.focus({ preventScroll: true });
+	};
+	useEffect(() => {
+		if (status === "error" && document.activeElement === formRef.current) textareaRef.current?.focus({ preventScroll: true });
+	}, [status]);
+	const closeSentRef = useRef(() => {});
+	closeSentRef.current = () => {
+		if (sent && holdsFocus()) returnFocus?.();
+	};
+	useLayoutEffect(() => () => closeSentRef.current(), []);
 	const submit = () => {
 		if (!text.trim() || sending || sent) return;
+		keepFocus();
 		void annotation.submit(target, text);
 	};
 	// The button sends this box; the shortcut sends every written comment, so
@@ -816,13 +849,16 @@ function FileFeedbackComposer({ annotation, autoFocus, target }: { annotation: F
 	const submitAll = () => {
 		if (sending || sent) return;
 		annotation.setDraft(target, text);
+		keepFocus();
 		void annotation.submit();
 	};
 
 	return (
 		<div className="p-2 font-sans">
 			<form
-				className="rounded-2xl border border-border bg-background px-2.5 py-2"
+				className="rounded-2xl border border-border bg-background px-2.5 py-2 outline-none"
+				ref={formRef}
+				tabIndex={-1}
 				onSubmit={(event) => {
 					event.preventDefault();
 					submit();
@@ -857,7 +893,7 @@ function FileFeedbackComposer({ annotation, autoFocus, target }: { annotation: F
 					onKeyDown={(event) => {
 						if (event.key === "Escape") {
 							event.preventDefault();
-							annotation.cancel(target);
+							cancel();
 						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
 							event.preventDefault();
 							submitAll();
@@ -881,11 +917,12 @@ function FileFeedbackComposer({ annotation, autoFocus, target }: { annotation: F
 				) : null}
 				<div className="mt-1 flex items-center justify-end gap-1">
 					{/* Truncates rather than squeezing the buttons in a narrow split column. */}
+					<span className="sr-only" role="status">{sent ? t("files.feedbackSent") : ""}</span>
 					<span className="mr-auto min-w-0 truncate text-caption text-passive">{writtenCount > 1 ? t("files.feedbackShortcutAll") : t("files.feedbackShortcut")}</span>
 					<Button
 						className="px-2"
 						disabled={sending}
-						onClick={() => annotation.cancel(target)}
+						onClick={cancel}
 						size="sm"
 						type="button"
 						variant="quiet"

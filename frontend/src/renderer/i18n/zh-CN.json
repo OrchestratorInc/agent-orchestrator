@@ -3398,6 +3398,7 @@
 	"files.commentNotInView": "不在此视图中",
 	"files.changedFiles": "已更改的文件",
 	"files.threadOn": "{{location}} 的审查评论",
+	"files.showFoldedLines": "显示更多未更改的行",
 	"files.threadShow": "显示 {{name}} 在 {{location}} 的评论",
 	"files.threadPrevious": "上一条评论",
 	"files.threadNext": "下一条评论",

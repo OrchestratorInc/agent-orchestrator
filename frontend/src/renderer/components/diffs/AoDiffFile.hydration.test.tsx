@@ -12,13 +12,13 @@ vi.mock("../../hooks/useSessionWorkspaceFiles", async (original) => ({
 	...await original<typeof import("../../hooks/useSessionWorkspaceFiles")>(), fetchWorkspaceFileRevision: revision,
 }));
 vi.mock("@pierre/diffs/react", () => ({
-	FileDiff: ({ selectedLines, options }: { selectedLines: unknown; options: { onPostRender: () => void } }) => {
+	FileDiff: ({ selectedLines, options }: { selectedLines: unknown; options: { onPostRender: (host: HTMLElement) => void } }) => {
 		const ref = useRef<HTMLElement>(null);
 		useLayoutEffect(() => {
 			const host = ref.current!;
 			const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
 			root.innerHTML = '<div data-line="2" data-line-type="change-addition">new();</div>';
-			options.onPostRender();
+			options.onPostRender(document.createElement("div"));
 		});
 		return createElement("diffs-container", { ref, "data-selected": JSON.stringify(selectedLines) });
 	},
