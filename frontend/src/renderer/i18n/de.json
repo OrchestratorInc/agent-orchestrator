@@ -2820,6 +2820,8 @@
 	"artifacts.back": "Zurück zu den Artefakten",
 	"artifacts.previous": "Vorheriges Artefakt",
 	"artifacts.next": "Nächstes Artefakt",
+	"artifacts.sourceTooLarge": "Der Quelltext dieser Seite ist zu groß zum Anzeigen ({{size}}).",
+	"artifacts.sourceTooLargeUnsized": "Der Quelltext dieser Seite ist zu groß zum Anzeigen.",
 	"artifacts.showIn": "In {{name}} anzeigen",
 	"artifacts.zoom": "Zoom",
 	"artifacts.zoomIn": "Vergrößern",

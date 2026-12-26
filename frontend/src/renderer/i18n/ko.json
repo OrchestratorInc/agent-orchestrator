@@ -2820,6 +2820,8 @@
 	"artifacts.back": "아티팩트로 돌아가기",
 	"artifacts.previous": "이전 아티팩트",
 	"artifacts.next": "다음 아티팩트",
+	"artifacts.sourceTooLarge": "이 페이지의 소스가 너무 커서 표시할 수 없습니다({{size}}).",
+	"artifacts.sourceTooLargeUnsized": "이 페이지의 소스가 너무 커서 표시할 수 없습니다.",
 	"artifacts.showIn": "{{name}}에서 보기",
 	"artifacts.zoom": "확대/축소",
 	"artifacts.zoomIn": "확대",
