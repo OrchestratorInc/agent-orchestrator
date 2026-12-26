@@ -3707,7 +3707,9 @@ func (c *Controller) finishInputSend(
 		err = c.recordInputResponse(context.WithoutCancel(ctx), requestID, response)
 	}
 	if err == nil {
-		err = c.store.WithdrawUnsentInputAnswers(context.WithoutCancel(ctx), c.conversation.ID, c.now())
+		if withdrawErr := c.store.WithdrawUnsentInputAnswers(context.WithoutCancel(ctx), c.conversation.ID, c.now()); withdrawErr != nil {
+			c.log.Error("withdraw unsent answer failed", "session", c.sessionID, "request", requestID, "error", withdrawErr)
+		}
 	}
 	msg.FinishSend(err)
 	return err

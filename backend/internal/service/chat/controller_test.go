@@ -8210,6 +8210,32 @@ func TestQueuedInputAnswerLeavingUnsentNoLongerReadsAnswered(t *testing.T) {
 	}
 }
 
+type failingWithdrawStore struct {
+	*sqlite.Store
+}
+
+func (failingWithdrawStore) WithdrawUnsentInputAnswers(context.Context, string, time.Time) error {
+	return errors.New("withdraw failed")
+}
+
+func TestQueuedInputAnswerStaysSentWhenWithdrawalFails(t *testing.T) {
+	h := newHarnessWithConversationAndStore(t, nil, func(st *sqlite.Store) chatsvc.Store { return failingWithdrawStore{st} })
+	ctx := context.Background()
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderItemID: "q1", RequestID: "q1",
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Start review?"},
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 })
+	outcome := errors.New("not finished")
+	h.conv.mu.Lock()
+	h.conv.inputErr = &ports.ChatInputAnswerMessage{Text: "Start review", FinishSend: func(err error) { outcome = err }}
+	h.conv.mu.Unlock()
+	response := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Start review"}}
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err != nil || outcome != nil {
+		t.Fatalf("resolve = %v, finish = %v; a failed withdrawal must not fail a recorded answer", err, outcome)
+	}
+}
+
 func TestUnconfirmedAnswerKeepsReceiptOnRetry(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
