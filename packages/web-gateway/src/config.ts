@@ -29,6 +29,20 @@ const ENVIRONMENTS = {
 
 const WORKOS_API_URL = "https://api.workos.com";
 
+/** The loopback address WorkOS already sends the desktop's development builds back to, so a local gateway needs no setup. */
+export const LOCAL_APP = "http://127.0.0.1:3000";
+const LOCAL_CALLBACK_PATH = "/callback";
+export const CALLBACK_PATHS = new Set(["/auth/callback", LOCAL_CALLBACK_PATH]);
+
+/** Whether this address is a local gateway signing in to a real account, which works only at LOCAL_APP. */
+export function signsInLocally(config: GatewayConfig, url: URL): boolean {
+	return config.environment !== "custom" && isLoopbackHostname(url.hostname);
+}
+
+export function callbackUrl(config: GatewayConfig, url: URL): string {
+	return signsInLocally(config, url) ? `${LOCAL_APP}${LOCAL_CALLBACK_PATH}` : `${url.origin}/auth/callback`;
+}
+
 export function isLoopbackHostname(hostname: string): boolean {
 	return hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "127.0.0.1" || hostname === "[::1]";
 }

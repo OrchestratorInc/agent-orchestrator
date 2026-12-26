@@ -10,7 +10,7 @@ import { isWebApp } from "./web-app";
 export const RETRY_FEEDBACK_MS = 700;
 
 /** Why an offline host could not be reached, in words the UI can show. */
-export function offlineReason(host: RemoteHost | undefined, t: TFunction): string {
+export function offlineReason(host: Pick<RemoteHost, "failureReason" | "unreachable" | "missedCheck" | "error"> | undefined, t: TFunction): string {
 	if (isWebApp && host?.failureReason === "unauthorized") return t("webApp.machineRefused");
 	if (host?.failureReason === "unauthorized") return t("remote.hostUnauthorized");
 	if (host?.failureReason === "incompatible") return t("remote.hostIncompatible");

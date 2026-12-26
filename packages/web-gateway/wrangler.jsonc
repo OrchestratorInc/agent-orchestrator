@@ -15,7 +15,12 @@
   "durable_objects": { "bindings": [{ "name": "SESSIONS", "class_name": "Session" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Session"] }],
   "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+  "dev": { "ip": "127.0.0.1", "port": 3000 },
   "env": {
+    "local": {
+      "vars": { "AO_CLOUD_ENV": "production" },
+      "durable_objects": { "bindings": [{ "name": "SESSIONS", "class_name": "Session" }] }
+    },
     "staging": {
       "workers_dev": true,
       "vars": { "AO_CLOUD_ENV": "staging" },

@@ -2048,10 +2048,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							ref={slotRef}
 						/>
 					</div>
-					{isWebApp ? <WebBrowserNotice url={navState.url} /> : showStaticPreview ? <StaticPreview url={navState.url} /> : null}
+					{isWebApp ? <WebBrowserNotice url={pageOnHost ? "" : navState.url} /> : showStaticPreview ? <StaticPreview url={navState.url} /> : null}
 					<BrowserImportStart
 						blank={navState.url === "" && !isBlankTabLoading}
-						fallback={
+						fallback={isWebApp ? null :
 							<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-xs text-muted-foreground">
 								{navState.error ? null : <RutoIllustration className="mb-3" scene="browser" size="panel" />}
 								<p>{t("browser.emptyUrl")}</p>

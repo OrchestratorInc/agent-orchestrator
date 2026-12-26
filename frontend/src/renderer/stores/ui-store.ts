@@ -5,7 +5,7 @@ import type { ToastArt } from "../components/ui/toast-art";
 import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
-import { isWebApp } from "../lib/web-app";
+import { isPhoneWebPage, isWebApp } from "../lib/web-app";
 import { applyPointerCursor, pointerCursorStorageKey, readStoredPointerCursor } from "../lib/pointer-cursor";
 import { sessionUiKey } from "../lib/hosts";
 import { markCloudTried } from "../lib/cloud-tried";
@@ -683,13 +683,12 @@ function getLocalStorage() {
 	return window.localStorage;
 }
 
-function initialSidebarOpen() {
+export function initialSidebarOpen() {
 	return getLocalStorage()?.getItem(sidebarStorageKey) !== "false";
 }
 
 function initialQuickDetailsOpen() {
-	// On a phone-sized web page the card would cover the chat.
-	if (isWebApp && window.innerWidth < 768) return false;
+	if (isPhoneWebPage()) return false;
 	return getLocalStorage()?.getItem(quickDetailsStorageKey) !== "false";
 }
 
@@ -1308,7 +1307,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	toggleSidebar: () =>
 		set((state) => {
 			const isSidebarOpen = !state.isSidebarOpen;
-			getLocalStorage()?.setItem(sidebarStorageKey, String(isSidebarOpen));
+			if (!isPhoneWebPage()) getLocalStorage()?.setItem(sidebarStorageKey, String(isSidebarOpen));
 			return { isSidebarOpen };
 		}),
 	setInspectorOpen: (sessionId, isOpen) =>

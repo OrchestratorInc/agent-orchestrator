@@ -36,7 +36,11 @@ access token and the machines' credentials.
   sees it, and the app then takes it out of the address bar.
 - Request logs stay off (`invocation_logs` in `wrangler.jsonc`), because share
   and preview addresses open what they name.
-- Signing out ends the session at the edge and in every open tab.
+- The page cannot ask a machine for its credentials, and what a machine lets a
+  browser cache is checked with the gateway again before each use.
+- Signing out ends the session at the edge and reloads every open tab, which
+  closes its terminals and streams. A socket is checked when it opens, so one a
+  tab kept open some other way lasts until that tab or the machine ends it.
 - TLS ends at Cloudflare's edge: the Worker can see the traffic it relays, as a
   Cloudflare tunnel already can.
 
@@ -63,25 +67,40 @@ terminal to Chat, as Orchestrator V2 does on the desktop. Appearance and
 shortcuts are kept in the browser, because the account has nowhere to store them
 yet.
 
-## Develop
+## Run it on your computer
+
+It signs in to your real account and shows your real projects, with nothing to
+set up in WorkOS or Cloudflare. From this folder:
 
 ```bash
-npm ci
+npm ci && npm --prefix ../product-ui ci && npm --prefix ../../frontend ci
 ```
+
+```bash
+npm run dev
+```
+
+Then open http://127.0.0.1:3000. Use exactly that address: WorkOS returns a local
+sign-in only there, the address the desktop's development builds use too. If the
+port is taken, stop what uses it; another port cannot sign in. This is production,
+so what you do there is real. The sign-in is kept in `.wrangler/`, which git
+ignores, until you sign out.
+
+To change the page without rebuilding it, leave that running, sign in there once,
+and start `npm run dev:hosted` in `frontend/`. It serves the app from source on
+its own `127.0.0.1` port and shares the sign-in.
+
+Before a pull request:
 
 ```bash
 npm run typecheck && npm test
 ```
 
-`npm run dev` builds the app and serves it against staging. For a faster loop,
-leave it running and start `npm run dev:hosted` in `frontend/`, which serves the
-app from source and sends the gateway's routes to `http://localhost:4700`
-(`AO_WEB_GATEWAY` changes that).
-
 `AO_CLOUD_ENV=custom` points the gateway at another control plane, with
 `AO_CLOUD_CONTROL_PLANE_URL`, `AO_WORKOS_CLIENT_ID` and, for a stand-in,
 `AO_WORKOS_API_URL`. `AO_WEB_ALLOW_INSECURE_HOSTS=1` also lets it dial machines
-on loopback; it is ignored on staging and production.
+on loopback; it is ignored on staging and production. A stand-in shows whatever
+it was written to answer, so never present it as the working app.
 
 ## Deploy
 

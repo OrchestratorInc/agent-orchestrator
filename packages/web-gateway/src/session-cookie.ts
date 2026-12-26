@@ -1,6 +1,7 @@
 import { readCookie } from "./http";
-import { SESSION_IDLE_MS } from "./vault";
 
+// The longest a browser keeps a cookie. The vault ends an idle session, so no later answer has to set or clear this one.
+const SESSION_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
 const SIGN_IN_MAX_AGE_SECONDS = 10 * 60;
 const TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
 
@@ -25,7 +26,7 @@ export function readSessionId(request: Request): string | null {
 }
 
 export function sessionCookie(request: Request, id: string): string {
-	return cookie(request, "ao_session", id, SESSION_IDLE_MS / 1000);
+	return cookie(request, "ao_session", id, SESSION_MAX_AGE_SECONDS);
 }
 
 export function clearSessionCookie(request: Request): string {
@@ -39,11 +40,13 @@ export function signInCookie(request: Request, pending: PendingSignIn): string {
 
 export function readSignIn(request: Request, state: string | null): PendingSignIn | null {
 	if (!state || !TOKEN.test(state)) return null;
-	const [verifier = "", encoded = ""] = (readCookie(request, name(request, `ao_sign_in_${state}`)) ?? "").split(".");
+	const value = readCookie(request, name(request, `ao_sign_in_${state}`)) ?? "";
+	const separator = value.indexOf(".");
+	const verifier = value.slice(0, Math.max(separator, 0));
 	if (!TOKEN.test(verifier)) return null;
 	let returnTo = "/";
 	try {
-		returnTo = decodeURIComponent(encoded);
+		returnTo = decodeURIComponent(value.slice(separator + 1));
 	} catch {
 		returnTo = "/";
 	}

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createGateway } from "../src/app";
-import { readConfig } from "../src/config";
+import { readConfig, type GatewayEnv } from "../src/config";
 import { SESSION_IDLE_MS, SessionVault, type VaultStorage } from "../src/vault";
 
 const APP = "https://app.example.com";
@@ -28,7 +28,7 @@ function memoryStorage(): VaultStorage & { data: Map<string, unknown> } {
 type Seen = { url: string; method: string; headers: Headers };
 type Route = (seen: Seen, body: string) => Response | undefined;
 
-function setup(route: Route = () => undefined) {
+function setup(route: Route = () => undefined, { app = APP, env = {} }: { app?: string; env?: GatewayEnv } = {}) {
 	let now = START;
 	let refreshes = 0;
 	const seen: Seen[] = [];
@@ -39,7 +39,7 @@ function setup(route: Route = () => undefined) {
 		const body = typeof init?.body === "string" ? init.body : init?.body ? await new Response(init.body).text() : "";
 		const answer = route(request, body);
 		if (answer) return answer;
-		if (request.url === "https://workos.example.com/user_management/authenticate") {
+		if (new URL(request.url).pathname === "/user_management/authenticate") {
 			refreshes++;
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			return Response.json({
@@ -58,6 +58,7 @@ function setup(route: Route = () => undefined) {
 		AO_CLOUD_CONTROL_PLANE_URL: CLOUD,
 		AO_WORKOS_API_URL: "https://workos.example.com",
 		AO_WORKOS_CLIENT_ID: "client",
+		...env,
 	});
 	const vaults = new Map<string, SessionVault>();
 	const gateway = createGateway({
@@ -71,7 +72,7 @@ function setup(route: Route = () => undefined) {
 		},
 	});
 	const call = (path: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
-		gateway(new Request(`${APP}${path}`, init));
+		gateway(new Request(`${app}${path}`, init));
 	const signIn = async (returnTo = "/") => {
 		const started = await call(`/auth/login?return_to=${encodeURIComponent(returnTo)}`);
 		const state = new URL(started.headers.get("location")!).searchParams.get("state")!;
@@ -107,6 +108,22 @@ describe("sign-in", () => {
 		expect(finished.headers.get("location")).not.toMatch(/^\/[/\\]/);
 	});
 
+	it("signs a local gateway in to the real account at the address the desktop's development builds use", async () => {
+		const local = setup(undefined, { app: "http://127.0.0.1:3000", env: { AO_CLOUD_ENV: "production" } });
+		const started = await local.call("/auth/login?return_to=/open/session/p/main.ts");
+		const target = new URL(started.headers.get("location")!);
+		expect(target.origin).toBe("https://api.workos.com");
+		expect(target.searchParams.get("redirect_uri")).toBe("http://127.0.0.1:3000/callback");
+		const pending = started.headers.getSetCookie()[0]!.split(";")[0]!;
+		const finished = await local.call(`/callback?code=code&state=${target.searchParams.get("state")}`, { headers: { cookie: pending } });
+		expect(finished.headers.get("location")).toBe("/open/session/p/main.ts");
+		expect(finished.headers.getSetCookie()[1]).toMatch(/^ao_session=/);
+		const elsewhere = setup(undefined, { app: "http://127.0.0.1:18400", env: { AO_CLOUD_ENV: "production" } });
+		expect((await elsewhere.call("/auth/login")).status).toBe(400);
+		const deployed = setup(undefined, { env: { AO_CLOUD_ENV: "production" } });
+		expect(new URL((await deployed.call("/auth/login")).headers.get("location")!).searchParams.get("redirect_uri")).toBe(`${APP}/auth/callback`);
+	});
+
 	it("refuses a callback this browser did not start", async () => {
 		const { call, seen } = setup();
 		const answer = await call("/auth/callback?code=stolen&state=0123456789abcdef0123");
@@ -130,10 +147,14 @@ describe("sign-in", () => {
 		advance(10 * 60_000);
 		workos = new Response("busy", { status: 503 });
 		expect((await call("/api/cloud/v1/me", { headers: own(cookie) })).status).toBe(502);
+		workos = undefined;
+		expect((await call("/api/cloud/v1/me", { headers: own(cookie) })).status).toBe(200);
+		advance(10 * 60_000);
 		workos = Response.json({ error: "invalid_grant" }, { status: 400 });
 		const refused = await call("/api/cloud/v1/me", { headers: own(cookie) });
 		expect(refused.status).toBe(401);
-		expect(refused.headers.getSetCookie()[0]).toContain("Max-Age=0");
+		// A late answer to an old session must not clear the cookie a newer sign-in set.
+		expect(refused.headers.getSetCookie()).toEqual([]);
 	});
 
 	it("ends the session on sign-out and after its idle life", async () => {
@@ -253,6 +274,18 @@ describe("machine requests", () => {
 		expect(machine[1]!.headers.has("cookie")).toBe(false);
 	});
 
+	it("never hand the page a credential, or a copy the browser could read signed out", async () => {
+		const { call, signIn, seen } = setup(({ url }) => (url.endsWith("/media/1") ? new Response("x", { headers: { "cache-control": "private, max-age=31536000, immutable" } }) : undefined));
+		const { cookie } = await signIn();
+		seen.length = 0;
+		for (const path of ["remote-host/account-token", "%72emote-host/account-token", "/remote-host//account-token/", "remote-host/devices", "mobile/status"]) {
+			expect((await call(`/host/box/api/v1/${path}`, { method: "POST", headers: own(cookie) })).status, path).toBe(403);
+		}
+		expect(seen).toHaveLength(0);
+		expect((await call("/host/box/api/v1/remote-host/update/check", { method: "POST", headers: own(cookie) })).status).toBe(200);
+		expect((await call("/host/box/api/v1/media/1", { headers: own(cookie) })).headers.get("cache-control")).toBe("private, no-cache");
+	});
+
 	it("send no credential to an address another machine took over", async () => {
 		const { call, signIn, seen } = setup(({ url }) => (url === `${BOX}/api/v1/identity` ? Response.json({ hostId: "other", apiVersion: 1 }) : undefined));
 		const { cookie } = await signIn();
@@ -304,7 +337,9 @@ describe("machine requests", () => {
 describe("the account's machine list", () => {
 	it("can be renamed here, but a machine joins it only from that machine", async () => {
 		const saved = vi.fn();
+		let cloudIsDown = false;
 		const { call, signIn } = setup(({ url, method }, body) => {
+			if (cloudIsDown && url.endsWith("/me/hosts")) return new Response(null, { status: 503 });
 			if (url !== `${CLOUD}/api/cloud/v1/me/hosts/box` || method !== "PUT") return undefined;
 			saved(JSON.parse(body));
 			return new Response(null, { status: 204 });
@@ -317,6 +352,11 @@ describe("the account's machine list", () => {
 		expect(saved).not.toHaveBeenCalled();
 		expect((await send("/machines/box", "PATCH", { label: " Studio " })).status).toBe(200);
 		expect(saved).toHaveBeenCalledWith({ label: "Studio", url: BOX, token: HOST_TOKEN });
+		expect((await send("/machines/box", "PATCH", { label: "x".repeat(70_000) })).status).toBe(400);
+		expect((await send("/machines/box/connect", "POST", {})).status).toBe(200);
+		cloudIsDown = true;
+		expect((await send("/machines/box", "PATCH", { label: "From an old copy" })).status).toBe(502);
+		expect(saved).toHaveBeenCalledTimes(1);
 	});
 });
 

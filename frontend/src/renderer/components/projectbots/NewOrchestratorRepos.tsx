@@ -359,6 +359,12 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		setCloneParent(lastCloneParent(next).parent);
 	};
 
+	const pickPlace = (inCloud: boolean) => {
+		update({ cloud: inCloud });
+		const first = hosts.find((item) => item.status === "connected") ?? hosts[0];
+		if (isWebApp && !inCloud && !hostId && first) pickMachine(first.hostId);
+	};
+
 	const sources = useCloudRepoSources({
 		cloudOrgId,
 		enabled: cloud && cloudOrchestrators,
@@ -698,7 +704,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				</>
 			)}
 		>
-			{(cloudEnabled || cloudLoading) && (!isWebApp || hosts.length > 0) ? <PlaceCards cloud={cloud} machines={hosts.length > 0} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={(value) => update({ cloud: value, ...(isWebApp && !value && !hostId ? { hostId: hosts.find((item) => item.status === "connected")?.hostId ?? hosts[0]?.hostId } : {}) })} /> : null}
+			{(cloudEnabled || cloudLoading) && (!isWebApp || hosts.length > 0 || !cloud) ? <PlaceCards cloud={cloud} machines={hosts.length > 0} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={pickPlace} /> : null}
 			{!cloud && (hosts.length > 0 || hostId) ? (
 				<div className="mt-3 flex items-center justify-between gap-3">
 					<Label htmlFor="new-orchestrator-machine">{t("createProject.machine")}</Label>

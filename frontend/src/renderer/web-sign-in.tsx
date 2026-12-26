@@ -8,7 +8,9 @@ import { APP_LOCALES } from "../shared/ui-locale";
 export async function renderWebSignIn(props: Parameters<typeof WebSignIn>[0]): Promise<void> {
 	const wanted = navigator.languages.flatMap((tag) => APP_LOCALES.filter((locale) => locale === tag || locale === tag.split("-")[0]));
 	const locale = coerceLocale(wanted[0]);
-	await loadLocaleCatalog(locale).then(() => appI18n.changeLanguage(locale)).catch(() => undefined);
+	await loadLocaleCatalog(locale).then(() => appI18n.changeLanguage(locale)).then(() => {
+		document.documentElement.lang = locale;
+	}).catch(() => undefined);
 	createRoot(document.getElementById("root") as HTMLElement).render(
 		<I18nextProvider i18n={appI18n}>
 			<WebSignIn {...props} />

@@ -130,9 +130,10 @@ export class SessionVault {
 	}
 
 	async renameMachine(hostId: string, label: string): Promise<boolean> {
-		const found = await this.machine(hostId);
-		if (found.status !== "ok") return false;
-		const { url, token } = found.machine;
+		const listed = await this.readDirectory(true);
+		const machine = listed.status === "ok" ? listed.machines.find((candidate) => candidate.hostId === hostId) : undefined;
+		if (!machine) return false;
+		const { url, token } = machine;
 		return this.writeMachine(hostId, { label: fitHostLabel(label), url, token });
 	}
 

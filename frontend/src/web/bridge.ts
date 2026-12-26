@@ -138,6 +138,9 @@ export function createWebBridge({ account, controlPlaneUrl }: GatewaySession, se
 			get: async () => readUiSettings(),
 			set: async (settings) => {
 				const next = coerceUiSettings({ ...readUiSettings(), ...settings });
+				if (next.notificationsEnabled && !readUiSettings().notificationsEnabled && "Notification" in window && Notification.permission === "default") {
+					void Notification.requestPermission();
+				}
 				localStorage.setItem(UI_SETTINGS, JSON.stringify(next));
 				return next;
 			},

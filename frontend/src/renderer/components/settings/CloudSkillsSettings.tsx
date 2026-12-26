@@ -82,6 +82,7 @@ export function CloudSkillsRows() {
 			>
 				<Switch aria-label={t("settings.cloudSkills.label")} checked={current.enabled} disabled={saving} onCheckedChange={(on) => void setEnabled(on)} />
 			</SettingsRow>}
+			{isWebApp && error ? <SettingsRow label={<span className="text-error" role="alert">{t("settings.cloudSkills.saveFailed")}</span>} /> : null}
 			{current.enabled && teamOrg ? (
 				<SettingsRow label={t("settings.cloudSkills.teamOrg", { org: teamOrg.displayName })} description={t("settings.cloudSkills.teamOrgDescription")}>
 					<Switch

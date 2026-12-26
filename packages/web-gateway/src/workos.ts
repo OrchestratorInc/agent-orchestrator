@@ -49,10 +49,10 @@ export function authorizeUrl(config: GatewayConfig, options: { redirectUri: stri
 	return url.toString();
 }
 
-export function logoutUrl(config: GatewayConfig, workosSessionId: string, returnTo: string): string {
+export function logoutUrl(config: GatewayConfig, workosSessionId: string, returnTo: string | null): string {
 	const url = new URL(`${config.workosApiUrl}/user_management/sessions/logout`);
 	url.searchParams.set("session_id", workosSessionId);
-	url.searchParams.set("return_to", returnTo);
+	if (returnTo) url.searchParams.set("return_to", returnTo);
 	return url.toString();
 }
 

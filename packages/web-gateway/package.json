@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build:web": "npm --prefix ../../frontend run build:web",
-    "dev": "npm run build:web && wrangler dev --env staging",
+    "dev": "npm run build:web && wrangler dev --env local",
     "deploy:staging": "npm run build:web && wrangler deploy --env staging",
     "deploy:production": "npm run build:web && wrangler deploy --env production",
     "typecheck": "tsc --noEmit",

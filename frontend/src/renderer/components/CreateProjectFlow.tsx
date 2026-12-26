@@ -2007,7 +2007,7 @@ function ImportSourcePicker({
 					<PlacementTiles
 						key={placementShowing.current.count}
 						tile={tile}
-						hasRemoteHosts={hasRemoteHosts}
+						hasRemoteHosts={isWebApp ? remoteHosts.some((host) => host.status === "connected") : hasRemoteHosts}
 						onLocal={() => {
 							if (isWebApp) onSelectHost?.(remoteHosts.find((host) => host.status === "connected")?.hostId);
 							onLocalChosenChange(true);

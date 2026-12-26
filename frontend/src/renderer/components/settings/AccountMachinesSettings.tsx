@@ -45,7 +45,7 @@ export function AccountMachinesSettings({ titleHidden }: { titleHidden?: boolean
 
 	const statusOf = (host: SavedRemoteHost | undefined): string => {
 		if (!host || host.status === "connecting") return t("terminal.connecting");
-		return host.status === "connected" ? t("devices.connected") : offlineReason(host as RemoteHost, t);
+		return host.status === "connected" ? t("devices.connected") : offlineReason(host, t);
 	};
 
 	return (

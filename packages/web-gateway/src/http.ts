@@ -83,7 +83,9 @@ export function relayedResponse(upstream: Response, sandbox = "sandbox allow-scr
 	headers.set("x-content-type-options", "nosniff");
 	headers.set("referrer-policy", "no-referrer");
 	headers.set("cross-origin-resource-policy", "same-origin");
-	if (!headers.has("cache-control")) headers.set("cache-control", "no-store");
+	const keeps = headers.get("cache-control") ?? "no-store";
+	// A kept copy is asked about before each use, so signing out also ends what the browser cached.
+	headers.set("cache-control", /\bno-store\b/i.test(keeps) ? "no-store" : "private, no-cache");
 	if (/^text\/event-stream\b/i.test(headers.get("content-type") ?? "")) headers.set("cache-control", "no-store, no-transform");
 	for (const [name, value] of Object.entries(extra)) headers.set(name, value);
 	const bodiless = upstream.status === 204 || upstream.status === 205 || upstream.status === 304;

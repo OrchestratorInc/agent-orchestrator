@@ -10,6 +10,8 @@ export function useBrowserBackClosesSettings(close: (() => void) | undefined): v
 	const open = Boolean(close);
 	useEffect(() => {
 		if (!isWebApp || !open) return;
+		// The first page here has nothing before it to block: Back would leave the app.
+		if (!history.canGoBack()) history.push(history.location.href);
 		return history.block({
 			enableBeforeUnload: false,
 			blockerFn: ({ action }) => {

@@ -1,9 +1,10 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudOffering } from "../hooks/useCloudOffering";
-import { useCloudProjectsQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
-import { STANDALONE_AGENTS_FEATURE } from "../lib/cloud-offering";
+import { useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { cloudMeQueryKey, STANDALONE_AGENTS_FEATURE } from "../lib/cloud-offering";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_STANDALONE_WORKSPACE_ID, isScratchpadWorkspace, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
@@ -21,21 +22,37 @@ export function WebNewChatStart({ to }: { to: "/" | "/new" }) {
 	const router = useRouter();
 	const offering = useCloudOffering();
 	const cloudWorkspaces = useWorkspaceQuery().data ?? [];
-	const machineWorkspaces = useRemoteWorkspaces().data ?? [];
-	const connecting = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts).some((host) => host.status === "connecting");
-	const listing = useCloudProjectsQuery().isLoading;
+	const queryClient = useQueryClient();
+	const machines = useRemoteWorkspaces();
+	const machineWorkspaces = machines.data ?? [];
+	const savedMachines = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts);
+	const connecting = savedMachines.some((host) => host.status === "connecting");
+	const readingMachines = savedMachines.some(({ hostId, status }) => status === "connected" && !machines.loadedSessionHostIds.includes(hostId) && !machines.failedHostIds.includes(hostId));
+	const listingProjects = useCloudProjectsQuery().isLoading;
+	const listingSessions = useCloudSessionsQuery().isLoading;
+	const listing = listingProjects || listingSessions || readingMachines;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const latest = [...cloudWorkspaces, ...machineWorkspaces]
 		.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && !workspace.shared && !isScratchpadWorkspace(workspace))
 		.reduce<WorkspaceSummary | undefined>((best, workspace) => (best && lastActiveAt(best) >= lastActiveAt(workspace) ? best : workspace), undefined);
 	const cloudStandalone = offering.ready && Boolean(offering.org) && offering.features.includes(STANDALONE_AGENTS_FEATURE);
-	const project = offering.loaded ? (cloudStandalone ? CLOUD_STANDALONE_WORKSPACE_ID : latest?.id) : undefined;
+	const project = offering.loaded ? (cloudStandalone ? CLOUD_STANDALONE_WORKSPACE_ID : listing ? undefined : latest?.id) : undefined;
 	const host = cloudStandalone ? undefined : latest?.hostId;
 
 	useEffect(() => {
 		if (project && router.latestLocation.pathname === to) void navigate({ to, search: { project, host }, replace: true });
 	}, [host, navigate, project, router, to]);
 
+	if (offering.isError && !offering.loaded) {
+		return (
+			<div className="flex h-full items-center justify-center p-6">
+				<EmptyState
+					title={t("webApp.unavailable")}
+					actions={<Button onClick={() => void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey })} type="button" variant="primary">{t("notify.retry")}</Button>}
+				/>
+			</div>
+		);
+	}
 	if (project || !offering.loaded || listing || connecting) return null;
 	return (
 		<div className="flex h-full items-center justify-center p-6">

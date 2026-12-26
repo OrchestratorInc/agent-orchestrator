@@ -59,9 +59,10 @@ export default defineConfig({
 	define: { ...renderer.define, "import.meta.env.VITE_AO_WEB": JSON.stringify("1") },
 	server: {
 		...renderer.server,
+		host: "127.0.0.1",
 		proxy: Object.fromEntries(["/auth", "/machines", "/api/cloud", "/host", "/preview"].map((path) => [
 			path,
-			{ target: process.env.AO_WEB_GATEWAY ?? "http://localhost:4700", ws: true },
+			{ target: process.env.AO_WEB_GATEWAY ?? "http://127.0.0.1:3000", ws: true },
 		])),
 	},
 	build: {

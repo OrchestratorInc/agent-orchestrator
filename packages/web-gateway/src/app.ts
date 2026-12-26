@@ -1,4 +1,4 @@
-import type { GatewayConfig } from "./config";
+import { callbackUrl, CALLBACK_PATHS, LOCAL_APP, signsInLocally, type GatewayConfig } from "./config";
 import { escapesPrefix, failure, fromThisApp, isRecord, isWebSocketUpgrade, json, loadsCode, redirect, relayedRequestHeaders, relayedResponse } from "./http";
 import { machineHeaders, type MachineHealth } from "./machines";
 import { clearSessionCookie, clearSignInCookie, readSessionId, readSignIn, safeReturnPath, sessionCookie, signInCookie } from "./session-cookie";
@@ -22,6 +22,7 @@ const MACHINE_DIRECTORY = `${CLOUD_PREFIX}/me/hosts`;
 const MACHINE_LISTING = new RegExp(`^${MACHINE_DIRECTORY}/[^/]+$`);
 const ARTIFACT_SHARES = new RegExp(`^${CLOUD_PREFIX}/me/artifact-shares(?:/|$)|/sessions/[^/]+/artifacts/share$`);
 const MACHINE_ROUTES = /^\/(?:api\/v1\/.+|healthz|mux)$/;
+const MACHINE_CREDENTIAL_ROUTES = /^\/api\/v1\/(?:remote-host\/(?!update(?:\/check)?$)|mobile(?:\/|$))/i;
 const MAX_CONTROL_BODY = 64 * 1024;
 const MAX_PREVIEWS = 200;
 const APP_PAGES = /^\/(?:$|index\.html$|s\/[A-Za-z0-9]{1,64}\/?$|app\/share\/?$|open\/(?:session|project)\/.+$)/;
@@ -47,6 +48,11 @@ const MACHINE_FAILURES: Record<MachineFailure, [number, string, string]> = {
 	incompatible: [426, "HOST_API_INCOMPATIBLE", "Orchestrator versions are incompatible. Update Orchestrator on the remote machine."],
 } satisfies Record<Exclude<MachineHealth, "online"> | MachineFailure, [number, string, string]>;
 
+/** A path as the server behind it would read it. */
+function settled(pathname: string): string {
+	return decodeURIComponent(pathname).replace(/\/+/g, "/").replace(/\/$/, "");
+}
+
 export function createGateway(deps: GatewayDeps): (request: Request) => Promise<Response> {
 	const { config } = deps;
 
@@ -57,19 +63,19 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
 		return { id, name, vault: deps.vault(name) };
 	};
 
-	const signedOut = (request: Request) =>
-		failure(401, "no_token", "No Orchestrator Cloud session is available. Sign in and try again.", readSessionId(request) ? [clearSessionCookie(request)] : []);
+	const signedOut = () => failure(401, "no_token", "No Orchestrator Cloud session is available. Sign in and try again.");
 
-	const machineFailure = (request: Request, status: MachineFailure): Response =>
-		status === "signed-out" ? signedOut(request) : failure(...MACHINE_FAILURES[status]);
-
-	const callbackUrl = (request: Request) => new URL("/auth/callback", request.url).toString();
+	const machineFailure = (status: MachineFailure): Response => failure(...MACHINE_FAILURES[status]);
 
 	async function signIn(request: Request): Promise<Response> {
-		const params = new URL(request.url).searchParams;
+		const url = new URL(request.url);
+		if (signsInLocally(config, url) && url.origin !== LOCAL_APP) {
+			return failure(400, "wrong_address", `On this computer, sign-in works only at ${LOCAL_APP}. Start the gateway there with "npm run dev", and sign in there first.`);
+		}
+		const params = url.searchParams;
 		const pending = { state: randomToken(16), verifier: randomToken(32), returnTo: safeReturnPath(params.get("return_to")) };
 		const location = authorizeUrl(config, {
-			redirectUri: callbackUrl(request),
+			redirectUri: callbackUrl(config, url),
 			challenge: await sha256(pending.verifier),
 			state: pending.state,
 			prompt: params.get("prompt") === "login" ? "login" : undefined,
@@ -93,19 +99,19 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
 
 	async function signOut(request: Request): Promise<Response> {
 		const workosSession = await (await vaultFor(request))?.vault.close();
-		return json(200, { logoutUrl: workosSession ? logoutUrl(config, workosSession, new URL("/", request.url).toString()) : null }, [clearSessionCookie(request)]);
+		const url = new URL(request.url);
+		const next = workosSession ? logoutUrl(config, workosSession, signsInLocally(config, url) ? null : `${url.origin}/`) : null;
+		return json(200, { logoutUrl: next }, [clearSessionCookie(request)]);
 	}
 
 	async function currentSession(request: Request): Promise<Response> {
 		const session = await vaultFor(request);
 		const account = await session?.vault.account() ?? null;
-		const cookies = session ? [account ? sessionCookie(request, session.id) : clearSessionCookie(request)] : [];
-		return json(200, { account, controlPlaneUrl: config.controlPlaneUrl, environment: config.environment }, cookies);
+		return json(200, { account, controlPlaneUrl: config.controlPlaneUrl, environment: config.environment });
 	}
 
 	async function auth(request: Request, pathname: string): Promise<Response> {
 		if (pathname === "/auth/login" && request.method === "GET") return signIn(request);
-		if (pathname === "/auth/callback" && request.method === "GET") return finishSignIn(request);
 		if (!fromThisApp(request)) return failure(403, "forbidden", "Cross-origin request refused.");
 		if (pathname === "/auth/session" && request.method === "GET") return currentSession(request);
 		if (pathname === "/auth/logout" && request.method === "POST") return signOut(request);
@@ -117,7 +123,7 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
 		const upgrade = isWebSocketUpgrade(request);
 		const read = request.method === "GET" || request.method === "HEAD";
 		if (escapesPrefix(pathname)) return failure(404, "not_found", "Not found.");
-		const route = decodeURIComponent(pathname).replace(/\/+/g, "/").replace(/\/$/, "");
+		const route = settled(pathname);
 		if (WORKER_ROUTES.test(route)) return failure(404, "not_found", "Not found.");
 		if (!read && ARTIFACT_SHARES.test(route)) {
 			return failure(403, "desktop_required", "Artifact links are published and changed in the Orchestrator desktop app.");
@@ -130,7 +136,7 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
 		const expectedAccount = request.headers.get("x-ao-account");
 		if (!PUBLIC_READS.has(route) || !read) {
 			const credential = await session?.vault.credential() ?? { status: "signed-out" as const };
-			if (credential.status === "signed-out") return signedOut(request);
+			if (credential.status === "signed-out") return signedOut();
 			if (credential.status === "unavailable") return failure(502, "upstream_unavailable", "Orchestrator Cloud sign-in is unavailable. Try again.");
 			if (expectedAccount !== null && expectedAccount !== credential.userId) {
 				return failure(409, "account_changed", "You signed in to another Orchestrator Cloud account since this started, so it was not sent.");
@@ -140,16 +146,15 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
 		const upstream = await relay(request, `${config.controlPlaneUrl}${pathname}${url.search}`, headers);
 		if (!upstream) return failure(502, "upstream_unavailable", "Orchestrator Cloud is unavailable. Try again.");
 		if (upgrade) return upstream.status === 101 ? upstream : relayedResponse(upstream);
-		if (upstream.status === 401 && session) return refusedByCloud(request, upstream, session.vault);
+		if (upstream.status === 401 && session) return refusedByCloud(upstream, session.vault);
 		if (read && upstream.ok && route === MACHINE_DIRECTORY) return machineDirectory(upstream);
 		return relayedResponse(upstream);
 	}
 
-	async function refusedByCloud(request: Request, upstream: Response, vault: Vault): Promise<Response> {
+	async function refusedByCloud(upstream: Response, vault: Vault): Promise<Response> {
 		const body: unknown = await upstream.json().catch(() => null);
-		const deleted = isRecord(body) && body.code === "account_deleted";
-		if (deleted) await vault.close();
-		return json(401, isRecord(body) ? body : { error: "unauthorized", code: "unauthorized", message: "Orchestrator Cloud refused this session." }, deleted ? [clearSessionCookie(request)] : []);
+		if (isRecord(body) && body.code === "account_deleted") await vault.close();
+		return json(401, isRecord(body) ? body : { error: "unauthorized", code: "unauthorized", message: "Orchestrator Cloud refused this session." });
 	}
 
 	async function machineDirectory(upstream: Response): Promise<Response> {
@@ -178,18 +183,19 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
 	async function machine(request: Request, url: URL): Promise<Response> {
 		const [, hostId = "", route = ""] = /^\/host\/([^/]+)(\/.*)$/.exec(url.pathname) ?? [];
 		if (!MACHINE_ROUTES.test(route) || escapesPrefix(route)) return failure(404, "not_found", "Not found.");
+		if (MACHINE_CREDENTIAL_ROUTES.test(settled(route))) return failure(403, "forbidden", "A machine's credentials are managed on the machine itself.");
 		const session = await vaultFor(request);
-		if (!session) return signedOut(request);
+		if (!session) return signedOut();
 		return relayToMachine(request, session.vault, hostId, `${route}${url.search}`);
 	}
 
 	async function relayToMachine(request: Request, vault: Vault, hostId: string, route: string, respond: (upstream: Response) => Response = relayedResponse): Promise<Response> {
 		const target = await vault.machineTarget(hostId);
-		if (target.status !== "online") return machineFailure(request, target.status);
+		if (target.status !== "online") return machineFailure(target.status);
 		const headers = relayedRequestHeaders(request);
 		for (const [name, value] of Object.entries(machineHeaders(target))) headers.set(name, value);
 		const upstream = await relay(request, `${target.origin}${route}`, headers);
-		if (!upstream) return machineFailure(request, "offline");
+		if (!upstream) return machineFailure("offline");
 		if (upstream.status === 401 || upstream.status === 421) await vault.distrustMachine(hostId);
 		return respond(upstream);
 	}
@@ -209,10 +215,16 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
 	}
 
 	async function controlBody(request: Request): Promise<Record<string, unknown> | null> {
-		const text = await request.text();
-		if (text.length > MAX_CONTROL_BODY) return null;
+		const decoder = new TextDecoder();
+		let text = "";
+		let size = 0;
 		try {
-			const body: unknown = JSON.parse(text);
+			for await (const chunk of (request.body ?? []) as AsyncIterable<Uint8Array>) {
+				size += chunk.byteLength;
+				if (size > MAX_CONTROL_BODY) return null;
+				text += decoder.decode(chunk, { stream: true });
+			}
+			const body: unknown = JSON.parse(text + decoder.decode());
 			return isRecord(body) ? body : null;
 		} catch {
 			return null;
@@ -221,11 +233,11 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
 
 	async function machines(request: Request, pathname: string): Promise<Response> {
 		const session = await vaultFor(request);
-		if (!session) return signedOut(request);
+		if (!session) return signedOut();
 		const { vault } = session;
 		if (pathname === "/machines" && request.method === "GET") {
 			const list = await vault.listMachines();
-			return list.status === "ok" ? json(200, { hosts: list.hosts }) : machineFailure(request, list.status);
+			return list.status === "ok" ? json(200, { hosts: list.hosts }) : machineFailure(list.status);
 		}
 		const [, hostId = "", action = ""] = /^\/machines\/([^/]+)(?:\/(connect|preview))?$/.exec(pathname) ?? [];
 		if (hostId && action === "connect" && request.method === "POST") return json(200, await vault.connectMachine(hostId));
@@ -246,6 +258,7 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
 	async function page(request: Request, url: URL): Promise<Response> {
 		if (request.method !== "GET" && request.method !== "HEAD") return failure(405, "method_not_allowed", "Method not allowed.");
 		if (!APP_PAGES.test(url.pathname)) return deps.assets(request);
+		if (signsInLocally(config, url) && url.origin === LOCAL_APP.replace("127.0.0.1", "localhost")) return redirect(`${LOCAL_APP}${url.pathname}${url.search}`);
 		const upstream = await deps.assets(new Request(new URL("/index.html", url), { method: request.method, headers: request.headers }));
 		const headers = new Headers(upstream.headers);
 		for (const [name, value] of Object.entries(APP_PAGE_HEADERS)) {
@@ -257,6 +270,7 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
 	return async (request) => {
 		const url = new URL(request.url);
 		const { pathname } = url;
+		if (CALLBACK_PATHS.has(pathname) && request.method === "GET") return finishSignIn(request);
 		if (pathname.startsWith("/auth/")) return auth(request, pathname);
 		if (pathname.startsWith("/preview/")) return preview(request, url);
 		const relayed = pathname === CLOUD_PREFIX || pathname.startsWith(`${CLOUD_PREFIX}/`) || pathname.startsWith("/host/");
