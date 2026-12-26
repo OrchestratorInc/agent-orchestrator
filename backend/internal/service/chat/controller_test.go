@@ -8094,12 +8094,35 @@ func TestQueuedInputAnswerSettlesBeforeTheNextTurn(t *testing.T) {
 	}
 }
 
+type deleteAnswerBeforeRecordStore struct {
+	*sqlite.Store
+}
+
+func (s deleteAnswerBeforeRecordStore) ResolveApproval(ctx context.Context, conversationID, requestID, detailJSON string, now time.Time) error {
+	if strings.Contains(detailJSON, `"accept"`) {
+		snapshot, err := s.LoadConversationSnapshot(ctx, conversationID)
+		if err != nil {
+			return err
+		}
+		for _, message := range snapshot.Messages {
+			if message.ClientMessageID == ports.ChatInputAnswerPrefix+requestID {
+				if err := s.CancelQueuedTurnByID(ctx, conversationID, message.TurnID, now); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return s.Store.ResolveApproval(ctx, conversationID, requestID, detailJSON, now)
+}
+
 func TestQueuedInputAnswerLeavingUnsentNoLongerReadsAnswered(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		leave func(t *testing.T, h *harness, answerTurn string)
-		want  string
+		name               string
+		deleteBeforeRecord bool
+		leave              func(t *testing.T, h *harness, answerTurn string)
+		want               string
 	}{
+		{name: "deleted before the answer was recorded", deleteBeforeRecord: true},
 		{name: "deleted", want: "cancel", leave: func(t *testing.T, h *harness, answerTurn string) {
 			if err := h.svc.CancelQueuedTurn(context.Background(), testSession, answerTurn); err != nil {
 				t.Fatal(err)
@@ -8125,6 +8148,9 @@ func TestQueuedInputAnswerLeavingUnsentNoLongerReadsAnswered(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
+			if tc.deleteBeforeRecord {
+				h = newHarnessWithConversationAndStore(t, nil, func(st *sqlite.Store) chatsvc.Store { return deleteAnswerBeforeRecordStore{st} })
+			}
 			ctx := context.Background()
 			h.conv.emit(ports.ChatEvent{
 				Kind: ports.ChatEventInputRequested, ProviderItemID: "q1", RequestID: "q1",
@@ -8144,6 +8170,13 @@ func TestQueuedInputAnswerLeavingUnsentNoLongerReadsAnswered(t *testing.T) {
 			response := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Start review"}}
 			if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err != nil {
 				t.Fatal(err)
+			}
+			if tc.deleteBeforeRecord {
+				deleted, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+				if err != nil || !strings.Contains(string(deleted.Activities[0].Detail), `"action":"cancel"`) {
+					t.Fatalf("answer deleted before it was recorded reads %s, err = %v; want cancel", deleted.Activities[0].Detail, err)
+				}
+				return
 			}
 			sameText, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "Start review", ClientMessageID: "typed", Origin: domain.MessageOriginHuman})
 			if err != nil || sameText.State != domain.TurnStateQueued {
