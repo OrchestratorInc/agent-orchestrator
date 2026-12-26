@@ -8575,6 +8575,10 @@ export interface components {
             connector: components["schemas"]["ConnectorResponse"];
             proposal: components["schemas"]["ConnectorProposalResponse"];
         };
+        ArtifactFileRef: {
+            id: string;
+            path: string;
+        };
         ArtifactFileResponse: {
             /** @description Hex SHA-256 of the file's content. */
             fileFingerprint: string;
@@ -10098,6 +10102,8 @@ export interface components {
         };
         ControllersKillSessionRequest: {
             callerSessionId?: string;
+            /** @description Deletes only these artifact files, with their saved versions, once the session is archived, and keeps its other files. Each is a file of the session's artifactFiles, by its path and id, and a bundle goes only with every file in it named. If any named file is no longer at its path with that id, or a bundle holds a file not named, nothing is deleted and artifactsDeleted is false. Sent instead of deleteArtifacts when the session has artifactDeleteKeepsOtherFiles. */
+            deleteArtifactFiles?: components["schemas"]["ArtifactFileRef"][];
             deleteArtifacts?: boolean;
         };
         ControllersListKeptArtifactsResponse: {
@@ -10419,6 +10425,8 @@ export interface components {
         };
         ControllersSessionView: {
             activity: components["schemas"]["DomainActivity"];
+            /** @description Set when the kill route takes deleteArtifactFiles, so archiving deletes only the artifacts counted and keeps the other files in the session's artifact directory. Absent from a daemon that can only delete the whole directory. */
+            artifactDeleteKeepsOtherFiles?: boolean;
             artifactFiles?: components["schemas"]["SessionArtifact"][];
             autoInjectCI: boolean;
             autoInjectReview: boolean;

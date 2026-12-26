@@ -141,6 +141,7 @@ describe("useTerminateSession", () => {
 		it("looks the links up, archives, then unpublishes them once the files are deleted", async () => {
 			await archive({ ...published, deleteArtifacts: true });
 			expect(order).toEqual(["inspect", "kill", "unpublish"]);
+			expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId: "session-1" } }, body: { deleteArtifacts: true } });
 			expect(aoBridge.cloudShare.inspect).toHaveBeenCalledWith({ sessionId: "session-1", path: "a.md", projectId: "project-1", artifactId: "art-1", baseUrl: "https://cp.example.com" }, { linkOnly: true });
 			expect(aoBridge.cloudShare.unpublish).toHaveBeenCalledWith("https://cp.example.com", "share-1");
 		});
@@ -156,6 +157,34 @@ describe("useTerminateSession", () => {
 			vi.mocked(aoBridge.cloudShare.unpublish).mockRejectedValue(new Error("signed out"));
 			await archive({ ...published, deleteArtifacts: true });
 			expect(useUiStore.getState().globalToasts.map((toast) => toast.title)).toContain("1 public link still works");
+		});
+
+		it("names each counted file and forgets only those once a daemon that keeps the others deletes them", async () => {
+			const pruneSession = vi.spyOn(useArtifactCommentsStore.getState(), "pruneSession");
+			const pruneArtifact = vi.spyOn(useArtifactCommentsStore.getState(), "pruneArtifact");
+			onTestFinished(() => {
+				pruneSession.mockRestore();
+				pruneArtifact.mockRestore();
+			});
+			vi.mocked(aoBridge.cloudShare.inspect).mockImplementation(async (file) => ({ name: file.path, unsupported: false, fingerprint: "f", shareId: `share-${file.path}` }));
+			const archiveCounted = () => archive({
+				...published,
+				artifactDeleteKeepsOtherFiles: true,
+				artifactFiles: [
+					{ ...published.artifactFiles[0], registered: true },
+					{ id: "art-2", kind: "markdown", name: "notes.md", path: "notes.md", size: 1, updatedAt: "2026-09-01T00:00:00Z", shareUrl: "https://l/notes" },
+				],
+				deleteArtifacts: true,
+			});
+			postMock.mockResolvedValueOnce({ data: { ok: true, artifactsDeleted: false }, error: undefined });
+			await archiveCounted();
+			expect(aoBridge.cloudShare.unpublish).not.toHaveBeenCalled();
+			expect(pruneArtifact).not.toHaveBeenCalled();
+			await archiveCounted();
+			expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId: "session-1" } }, body: { deleteArtifactFiles: [{ path: "a.md", id: "art-1" }] } });
+			expect(aoBridge.cloudShare.unpublish).toHaveBeenCalledExactlyOnceWith("https://cp.example.com", "share-a.md");
+			expect(pruneSession).not.toHaveBeenCalled();
+			expect(pruneArtifact).toHaveBeenCalledExactlyOnceWith("session-1", "a.md", undefined, "art-1", false);
 		});
 	});
 

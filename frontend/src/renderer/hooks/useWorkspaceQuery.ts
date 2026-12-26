@@ -200,6 +200,7 @@ export function toWorkspaceSession(
 		outputType: session.outputType,
 		...(session.requestedOutput ? { requestedOutput: session.requestedOutput } : {}),
 		artifactFiles: session.artifactFiles?.map(toSessionArtifact),
+		...(session.artifactDeleteKeepsOtherFiles ? { artifactDeleteKeepsOtherFiles: true } : {}),
 	};
 }
 
@@ -335,6 +336,7 @@ export function toLocalWorkspaceSession(
 		outputType: session.outputType,
 		...(session.requestedOutput ? { requestedOutput: session.requestedOutput } : {}),
 		artifactFiles: session.artifactFiles?.map(toSessionArtifact),
+		...(session.artifactDeleteKeepsOtherFiles ? { artifactDeleteKeepsOtherFiles: true } : {}),
 	};
 }
 

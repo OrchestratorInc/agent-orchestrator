@@ -2,7 +2,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { useCallback, useSyncExternalStore } from "react";
 import { hashKey, type QueryClient, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { sessionArchiveDeletedFiles, sessionArtifacts, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { cloudSessionsQueryKey, remoteSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import {
 	applyTerminatedSession,
@@ -19,7 +19,8 @@ import type { CloudCpSession } from "../lib/cloud-cp";
 import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey, sessionUiKey } from "../lib/hosts";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
-import { prepareUnpublish, sessionDeleteTargets, warnLinksStillLive } from "../lib/unpublish-artifacts";
+import { artifactRenameContext, listArtifactPaths } from "../lib/artifact-note-paths";
+import { prepareArchiveUnpublish, warnLinksStillLive } from "../lib/unpublish-artifacts";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
 
@@ -47,20 +48,31 @@ type TerminateResult = {
 };
 
 /**
- * Archives the session. With deleteArtifacts, its published links are looked
- * up first and unpublished once the files are confirmed deleted: an archive
- * that keeps the files keeps their links too.
+ * Archives the session. With deleteArtifacts, the links of the files it
+ * deletes are looked up first and unpublished once the files are confirmed
+ * deleted: files the archive keeps keep their links too.
  */
 async function terminateSession(queryClient: QueryClient, session: TerminateSessionRequest): Promise<TerminateResult> {
 	const baseUrl = session.deleteArtifacts ? queryClient.getQueryData<Settings>(settingsQueryKey)?.cloudControlPlaneUrl ?? "" : "";
-	const links = session.deleteArtifacts
-		? await prepareUnpublish(baseUrl, await sessionDeleteTargets(baseUrl, session), { deleting: [{ hostId: session.hostId, sessionId: session.id }] })
-		: undefined;
+	const links = session.deleteArtifacts ? await prepareArchiveUnpublish(baseUrl, session) : undefined;
 	const artifactsDeleted = await archiveSession(queryClient, session);
 	evictArtifactFramesForSession(session.id, session.hostId);
-	// Deleted files take their comments along; a Cloud session's are kept without a host.
-	if (artifactsDeleted) useArtifactCommentsStore.getState().pruneSession(session.id, session.cloud ? undefined : session.hostId);
+	if (artifactsDeleted) pruneDeletedComments(session);
 	return { artifactsDeleted, linksLive: artifactsDeleted && links ? await links.unpublish() : 0 };
+}
+
+/** Deleted files take their comments along; a Cloud session's are kept without a host. */
+function pruneDeletedComments(session: WorkspaceSession) {
+	const comments = useArtifactCommentsStore.getState();
+	const hostId = session.cloud ? undefined : session.hostId;
+	if (!session.artifactDeleteKeepsOtherFiles) {
+		comments.pruneSession(session.id, hostId);
+		return;
+	}
+	const listed = listArtifactPaths(sessionArtifacts(session));
+	for (const file of sessionArchiveDeletedFiles(session)) {
+		comments.pruneArtifact(session.id, file.path, hostId, file.id, artifactRenameContext(file, listed).pathShared);
+	}
 }
 
 /** Resolves to whether the daemon or control plane confirmed it deleted the artifacts. */
@@ -80,13 +92,19 @@ async function archiveSession(queryClient: QueryClient, session: TerminateSessio
 
 	const { data, error, response } = await (session.hostId ? clientForHost(session.hostId) : apiClient).POST("/api/v1/sessions/{sessionId}/kill", {
 		params: { path: { sessionId: session.id } },
-		body: session.deleteArtifacts ? { deleteArtifacts: true } : undefined,
+		body: session.deleteArtifacts ? deleteArtifactsBody(session) : undefined,
 	});
 	if (error) {
 		const fallback = response ? `Failed to terminate session (${response.status})` : "Failed to terminate session";
 		throw apiErrorException(error, fallback);
 	}
 	return data?.artifactsDeleted === true;
+}
+
+/** Names each counted file by its path and ID, so the daemon deletes nothing when one changed since the dialog. */
+function deleteArtifactsBody(session: WorkspaceSession) {
+	if (!session.artifactDeleteKeepsOtherFiles) return { deleteArtifacts: true };
+	return { deleteArtifactFiles: sessionArchiveDeletedFiles(session).map(({ path, id }) => ({ path, id: id ?? "" })) };
 }
 
 // The merged board recomputes cloud cards from cloudSessionsQueryKey, NOT from

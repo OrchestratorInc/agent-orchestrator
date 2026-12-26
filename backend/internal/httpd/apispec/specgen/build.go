@@ -637,6 +637,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersEditorSummary":                            "EditorSummary",
 	"ControllersOpenSessionEditorRequest":                 "OpenSessionEditorRequest",
 	"ControllersOpenSessionEditorResponse":                "OpenSessionEditorResponse",
+	"ControllersArtifactFileRef":                          "ArtifactFileRef",
 	"ControllersKillSessionResponse":                      "KillSessionResponse",
 	"ControllersRollbackSessionResponse":                  "RollbackSessionResponse",
 	"ControllersDeleteSessionResponse":                    "DeleteSessionResponse",

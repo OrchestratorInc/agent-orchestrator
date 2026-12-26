@@ -1,9 +1,22 @@
 package artifactversions
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 func (h *harness) dataDir() string {
@@ -79,6 +92,532 @@ func TestDeleteSessionEmptiesLeftoverTrash(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(leftover)); !os.IsNotExist(err) {
 		t.Fatalf("leftover trash still present: %v", err)
+	}
+}
+
+func (h *harness) exists(rel string) bool {
+	h.t.Helper()
+	_, err := os.Lstat(filepath.Join(h.dir, filepath.FromSlash(rel)))
+	if err != nil && !os.IsNotExist(err) {
+		h.t.Fatal(err)
+	}
+	return err == nil
+}
+
+// counted maps each path to its artifact ID, as the archive dialog sends them.
+func (h *harness) counted(paths ...string) map[string]string {
+	h.t.Helper()
+	ids := make(map[string]string, len(paths))
+	for _, path := range paths {
+		ids[path] = h.row(path).ID
+	}
+	return ids
+}
+
+// files reads every file in the artifact directory, saved versions included.
+func (h *harness) files() map[string]string {
+	h.t.Helper()
+	return readFiles(h.t, h.dir)
+}
+
+// pendingFiles reads the files the deletes left set aside, by their path in
+// the folder they were moved from.
+func (h *harness) pendingFiles() map[string]string {
+	h.t.Helper()
+	pending := filepath.Join(h.dataDir(), pendingDir)
+	entries, err := os.ReadDir(pending)
+	if err != nil && !os.IsNotExist(err) {
+		h.t.Fatal(err)
+	}
+	files := make(map[string]string)
+	for _, entry := range entries {
+		for path, body := range readFiles(h.t, filepath.Join(pending, entry.Name())) {
+			if held, rest, ok := strings.Cut(path, "/"); ok && strings.HasPrefix(held, ".delete-") {
+				path = rest
+			}
+			files[path] = body
+		}
+	}
+	return files
+}
+
+func readFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := make(map[string]string)
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		files[filepath.ToSlash(rel)] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func TestDeleteFilesDeletesTheCountedFilesAndKeepsTheRest(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("report.html", "<h1>v1</h1>")
+	h.write("copy.html", "<h1>v1</h1>")
+	h.write("Brand.icon/icon.json", "{}")
+	h.write("Brand.icon/Assets/logo.png", "png")
+	h.write("Brand.icon/.DS_Store", "finder")
+	h.write("start.sh", "echo start")
+	h.write("notes/draft.md", "# draft")
+	h.write("node_modules/tool/index.js", "module.exports = 1")
+	if err := os.Symlink("../start.sh", filepath.Join(h.dir, "Brand.icon", "start")); err != nil && runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
+	h.tick()
+	h.tick()
+	h.write("report.html", "<h1>v2</h1>")
+	h.tick()
+	h.tick()
+	own := h.versions("report.html")[0].SHA256
+	shared := h.versions("copy.html")[0].SHA256
+	counted := h.counted("report.html", "Brand.icon/icon.json", "Brand.icon/Assets/logo.png")
+
+	if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, gone := range []string{"report.html", "Brand.icon"} {
+		if h.exists(gone) {
+			t.Errorf("%s is still there, want it deleted", gone)
+		}
+	}
+	for _, kept := range []string{"copy.html", "start.sh", "notes/draft.md", "node_modules/tool/index.js"} {
+		if !h.exists(kept) {
+			t.Errorf("%s was deleted, want it kept", kept)
+		}
+	}
+	for path := range counted {
+		if len(h.versions(path)) != 0 || h.row(path).ID != "" {
+			t.Fatalf("deleted %s kept its row or versions", path)
+		}
+	}
+	if _, ok := h.blob(own); ok {
+		t.Fatal("blob only report.html used is still stored")
+	}
+	if _, ok := h.blob(shared); !ok {
+		t.Fatal("blob copy.html still uses was removed")
+	}
+	if len(h.versions("copy.html")) != 1 || len(h.versions("start.sh")) != 1 || len(h.versions("notes/draft.md")) != 1 {
+		t.Fatal("a kept file lost its version history")
+	}
+	if pending, _ := os.ReadDir(filepath.Join(h.dataDir(), pendingDir)); len(pending) != 0 {
+		t.Fatalf("pending entries = %v, want the moved files removed", pending)
+	}
+	kept := h.files()
+	if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+		t.Fatal("a repeated delete of files already gone succeeded, want it refused")
+	}
+	if got := h.files(); !maps.Equal(got, kept) {
+		t.Fatalf("files after a repeated delete = %v, want %v", got, kept)
+	}
+	h.tick()
+	h.tick()
+	if vs := h.versions("report.html"); len(vs) != 0 {
+		t.Fatalf("versions after a later capture = %+v, want none", vs)
+	}
+}
+
+func TestDeleteFilesDeletesNothingWhenACountedFileChanged(t *testing.T) {
+	for name, change := range map[string]func(h *harness){
+		"removed": func(h *harness) {
+			if err := os.Remove(filepath.Join(h.dir, "notes.md")); err != nil {
+				h.t.Fatal(err)
+			}
+		},
+		"renamed": func(h *harness) { h.rename("notes.md", "notes-old.md") },
+		"swapped": func(h *harness) {
+			h.needsFileIdentity()
+			h.rename("notes.md", "tmp")
+			h.rename("other.md", "notes.md")
+			h.rename("tmp", "other.md")
+		},
+		"bundle gained a file": func(h *harness) { h.write("Brand.icon/extra.png", "png") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.write("report.html", "report")
+			h.write("notes.md", "notes")
+			h.write("other.md", "other")
+			h.write("Brand.icon/icon.json", "{}")
+			h.tick()
+			h.tick()
+			counted := h.counted("report.html", "notes.md", "Brand.icon/icon.json")
+			change(h)
+			before := h.files()
+
+			if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+				t.Fatal("DeleteFiles succeeded, want it to delete nothing")
+			}
+
+			if got := h.files(); !maps.Equal(got, before) {
+				t.Fatalf("files after a refused delete = %v, want %v", got, before)
+			}
+			for _, rel := range []string{"report.html", "Brand.icon/icon.json"} {
+				if h.row(rel).ID != counted[rel] || len(h.versions(rel)) != 1 {
+					t.Errorf("%s lost its artifact or its version, want both kept", rel)
+				}
+			}
+		})
+	}
+}
+
+func TestDeleteFilesDeletesNothingWhenABundleHoldsFilesPastTheListing(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	for i := range sessionartifacts.MaxFiles {
+		h.write(fmt.Sprintf("App.app/Contents/f%04d.txt", i), "x")
+	}
+	h.tick()
+	rows, err := h.store.ListSessionArtifacts(h.ctx, h.sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := make(map[string]string)
+	for _, row := range rows {
+		if strings.HasPrefix(row.Path, "App.app/") {
+			counted[row.Path] = row.ID
+		}
+	}
+	if len(counted) != sessionartifacts.MaxFiles {
+		t.Fatalf("setup: %d files counted, want %d", len(counted), sessionartifacts.MaxFiles)
+	}
+	h.write("App.app/Contents/zz-backup.sql", "backup")
+	before := h.files()
+
+	if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+		t.Fatal("DeleteFiles succeeded, want it to delete nothing")
+	}
+
+	if got := h.files(); !maps.Equal(got, before) {
+		t.Fatalf("%d files after a refused delete, want the %d there before", len(got), len(before))
+	}
+}
+
+func TestDeleteFilesDeletesNothingWhenAFileIsReplacedDuringTheDelete(t *testing.T) {
+	for name, tc := range map[string]struct {
+		replace func(h *harness) error
+		reads   string
+	}{
+		"by a new file": {
+			replace: func(h *harness) error { h.write("a.md", "written since"); return nil },
+			reads:   "written since",
+		},
+		"by a link to it": {
+			replace: func(h *harness) error {
+				return os.Symlink(filepath.Join(h.dir, "b.md"), filepath.Join(h.dir, "a.md"))
+			},
+			reads: "counted",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.needsFileIdentity()
+			h.write("a.md", "counted")
+			h.tick()
+			h.tick()
+			counted := h.counted("a.md")
+			reads := 0
+			var replaced error
+			h.cap.now = func() time.Time {
+				reads++
+				// The second read names the trash entry, after the files were checked.
+				if reads == 2 {
+					h.rename("a.md", "b.md")
+					replaced = tc.replace(h)
+				}
+				return time.Now()
+			}
+
+			err := h.cap.DeleteFiles(h.ctx, h.sess, counted)
+			if replaced != nil {
+				t.Skip("cannot replace the file here:", replaced)
+			}
+			if err == nil {
+				t.Fatal("DeleteFiles succeeded, want it to delete nothing")
+			}
+
+			if got := h.files(); got["a.md"] != tc.reads || got["b.md"] != "counted" {
+				t.Fatalf("files after a refused delete = %v, want both kept", got)
+			}
+			h.tick()
+			rows, err := h.store.ListSessionArtifacts(h.ctx, h.sess.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(rows, func(row domain.SessionArtifactRecord) bool {
+				return row.ID == counted["a.md"] && len(h.versions(row.Path)) == 1
+			}) {
+				t.Fatal("the counted artifact lost its ID or its version, want both kept")
+			}
+		})
+	}
+}
+
+func TestDeleteFilesNeverPutsAFileBackOverOneWrittenSince(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("a.html", "counted")
+	h.tick()
+	h.tick()
+	writeAgain := func() { h.write("a.html", "written since") }
+
+	if err := New(hookedArtifactDeletes{Store: h.store, before: writeAgain, err: errDatabaseLocked}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html")); err == nil {
+		t.Fatal("DeleteFiles succeeded, want the database error")
+	}
+
+	if got := h.files()["a.html"]; got != "written since" {
+		t.Fatalf("a.html = %q, want the file written since kept", got)
+	}
+	pending := filepath.Join(h.dataDir(), pendingDir)
+	entries, _ := os.ReadDir(pending)
+	if len(entries) != 1 {
+		t.Fatalf("pending entries = %v, want the counted file kept there", entries)
+	}
+	if got, err := os.ReadFile(filepath.Join(pending, entries[0].Name(), "a.html")); err != nil || string(got) != "counted" {
+		t.Fatalf("counted a.html set aside = %q, %v; want it kept", got, err)
+	}
+}
+
+func TestDeleteFilesPutsEverythingBackWhenAMoveFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory this user cannot change")
+	}
+	for name, locked := range map[string]string{
+		"from a folder that cannot change":             "locked",
+		"from a folder in a bundle that cannot change": "App.app/Contents",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.needsFileIdentity()
+			h.write("a.html", "a")
+			h.write(locked+"/b.html", "b")
+			h.tick()
+			h.tick()
+			counted := h.counted("a.html", locked+"/b.html")
+			dir := filepath.Join(h.dir, filepath.FromSlash(locked))
+			if err := os.Chmod(dir, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+			if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+				t.Fatal("DeleteFiles succeeded, want the failed move's error")
+			}
+
+			for rel, id := range counted {
+				if !h.exists(rel) || h.row(rel).ID != id || len(h.versions(rel)) != 1 {
+					t.Errorf("%s, its artifact or its version is gone after a failed delete", rel)
+				}
+			}
+		})
+	}
+}
+
+type hookedArtifactDeletes struct {
+	*sqlite.Store
+	before, beforeList func()
+	err                error
+}
+
+var errDatabaseLocked = errors.New("database is locked")
+
+func (s hookedArtifactDeletes) ListSessionArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error) {
+	if s.beforeList != nil {
+		s.beforeList()
+	}
+	return s.Store.ListSessionArtifacts(ctx, id)
+}
+
+func (s hookedArtifactDeletes) DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, paths []string) ([]string, error) {
+	if s.before != nil {
+		s.before()
+	}
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.Store.DeleteSessionArtifactsWithVersions(ctx, id, paths)
+}
+
+func TestDeleteFilesKeepsWhatAWriterChangesInAMovedBundle(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change        func(h *harness, bundle *os.Root) error
+		err           error
+		kept, pending map[string]string
+	}{
+		"new file": {
+			change: func(_ *harness, bundle *os.Root) error {
+				return bundle.WriteFile("Contents/new.sql", []byte("backup"), 0o600)
+			},
+			kept: map[string]string{"App.app/Contents/new.sql": "backup"},
+		},
+		"counted file renamed": {
+			change: func(_ *harness, bundle *os.Root) error {
+				if err := bundle.Rename("Contents/app.bin", "Contents/old.bin"); !errors.Is(err, fs.ErrNotExist) {
+					return errors.Join(errors.New("the counted file is still in the bundle while its artifact is deleted"), err)
+				}
+				return bundle.WriteFile("Contents/app.bin", []byte("written since"), 0o600)
+			},
+			kept: map[string]string{"App.app/Contents/app.bin": "written since"},
+		},
+		"new file where the bundle was made again": {
+			change: func(h *harness, bundle *os.Root) error {
+				h.write("App.app/Contents/app.bin", "made again")
+				return bundle.WriteFile("Contents/new.sql", []byte("backup"), 0o600)
+			},
+			kept:    map[string]string{"App.app/Contents/app.bin": "made again"},
+			pending: map[string]string{"App.app/Contents/new.sql": "backup"},
+		},
+		"file written at the counted path when the database fails": {
+			change: func(_ *harness, bundle *os.Root) error {
+				return bundle.WriteFile("Contents/app.bin", []byte("written since"), 0o600)
+			},
+			err:     errDatabaseLocked,
+			kept:    map[string]string{"App.app/Contents/app.bin": "written since"},
+			pending: map[string]string{"App.app/Contents/app.bin": "counted"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			const app = "App.app/Contents/app.bin"
+			h := newHarness(t)
+			h.needsFileIdentity()
+			h.write(app, "counted")
+			h.tick()
+			h.tick()
+			counted := h.counted(app)
+			bundle, err := os.OpenRoot(filepath.Join(h.dir, "App.app"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = bundle.Close() })
+			writer := func() {
+				if err := tc.change(h, bundle); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := New(hookedArtifactDeletes{Store: h.store, before: writer, err: tc.err}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, counted); !errors.Is(err, tc.err) {
+				t.Fatalf("DeleteFiles = %v, want %v", err, tc.err)
+			}
+			if err := h.cap.DeleteSession(h.ctx, "other-1"); err != nil {
+				t.Fatal(err)
+			}
+			if kept := h.row(app).ID == counted[app] && len(h.versions(app)) == 1; kept != (tc.err != nil) {
+				t.Errorf("counted artifact and its version kept = %v, want %v", kept, tc.err != nil)
+			}
+
+			kept := h.files()
+			maps.DeleteFunc(kept, func(path, _ string) bool { return !strings.HasPrefix(path, "App.app/") })
+			if !maps.Equal(kept, tc.kept) {
+				t.Errorf("App.app holds %v, want %v", kept, tc.kept)
+			}
+			if got := h.pendingFiles(); !maps.Equal(got, tc.pending) {
+				t.Errorf("set aside %v, want %v", got, tc.pending)
+			}
+		})
+	}
+}
+
+func TestDeleteFilesKeepsARegistrationMadeDuringTheDelete(t *testing.T) {
+	const app, added = "App.app/Contents/app.bin", "App.app/new.md"
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write(app, "counted")
+	h.tick()
+	h.tick()
+	counted := h.counted(app)
+	registered := false
+	register := func() {
+		if registered || h.exists("App.app") {
+			return
+		}
+		registered = true
+		h.write(added, "# notes")
+		registration, err := sessionartifacts.Registrable(h.dir, added)
+		if err == nil {
+			_, _, err = h.store.AddSessionArtifacts(h.ctx, h.sess.ID, []domain.SessionArtifactRegistration{registration}, time.Now())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := New(hookedArtifactDeletes{Store: h.store, before: register, beforeList: register}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, counted); err != nil {
+		t.Fatal(err)
+	}
+
+	if h.exists(app) || h.row(app).ID != "" {
+		t.Error("the counted file or its artifact is still there")
+	}
+	if !registered || !h.exists(added) || h.row(added).RegisteredAt == nil {
+		t.Errorf("registered during the delete = %v, %s kept = %v with row %+v; want the file and its registration kept", registered, added, h.exists(added), h.row(added))
+	}
+}
+
+func TestDeleteFilesPutsEverythingBackWhenTheDatabaseFails(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("a.html", "a")
+	h.write("b.html", "b")
+	h.tick()
+	h.tick()
+	h.register("a.html")
+	h.register("b.html")
+
+	if err := New(hookedArtifactDeletes{Store: h.store, err: errDatabaseLocked}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html", "b.html")); err == nil {
+		t.Fatal("DeleteFiles succeeded, want the database error")
+	}
+
+	for _, rel := range []string{"a.html", "b.html"} {
+		if !h.exists(rel) || len(h.versions(rel)) != 1 || h.row(rel).RegisteredAt == nil {
+			t.Errorf("%s, its version or its registration is gone after a failed delete", rel)
+		}
+	}
+	if pending, _ := os.ReadDir(filepath.Join(h.dataDir(), pendingDir)); len(pending) != 0 {
+		t.Fatalf("pending entries = %v, want none left", pending)
+	}
+}
+
+func TestDeleteFilesKeepsFilesItCannotPutBackFromLaterDeletes(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory this user cannot change")
+	}
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("a.html", "a")
+	h.tick()
+	h.tick()
+	h.register("a.html")
+	lock := func() { _ = os.Chmod(h.dir, 0o500) }
+	t.Cleanup(func() { _ = os.Chmod(h.dir, 0o700) })
+
+	if err := New(hookedArtifactDeletes{Store: h.store, before: lock, err: errDatabaseLocked}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, h.counted("a.html")); err == nil {
+		t.Fatal("DeleteFiles succeeded, want the database error")
+	}
+	if err := os.Chmod(h.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.cap.DeleteSession(h.ctx, "other-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(h.dataDir(), trashDir)); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := h.pendingFiles(); !maps.Equal(got, map[string]string{"a.html": "a"}) {
+		t.Fatalf("set aside after another session's delete and an older daemon's emptied trash = %v, want a.html kept", got)
 	}
 }
 

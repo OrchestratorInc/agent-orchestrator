@@ -260,6 +260,16 @@ func Skips(rel string) bool {
 // step with BUNDLE_SUFFIXES in packages/shared/artifacts/deliverables.ts.
 var bundleSuffixes = []string{".icon", ".app", ".bundle", ".xcassets"}
 
+// BundleOf is the bundle directory around the file at rel, or "".
+func BundleOf(rel string) string {
+	for i, r := range rel {
+		if r == '/' && IsBundleDir(rel[:i]) {
+			return rel[:i]
+		}
+	}
+	return ""
+}
+
 // IsBundleDir reports whether name is a bundle directory's name.
 func IsBundleDir(name string) bool {
 	return slices.Contains(bundleSuffixes, strings.ToLower(filepath.Ext(name)))

@@ -92,18 +92,30 @@ func (s *Store) AppendSessionArtifactVersion(ctx context.Context, v domain.Sessi
 // version rows in one transaction, for when the user deletes that file, and
 // returns the removed versions' hashes.
 func (s *Store) DeleteSessionArtifactWithVersions(ctx context.Context, id domain.SessionID, path string) ([]string, error) {
+	return s.DeleteSessionArtifactsWithVersions(ctx, id, []string{path})
+}
+
+// DeleteSessionArtifactsWithVersions removes the artifacts at paths and their
+// version rows in one transaction, and returns the removed versions' hashes.
+func (s *Store) DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, paths []string) ([]string, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var sums []string
-	err := s.inTx(ctx, "delete session artifact", func(q *gen.Queries) error {
-		var err error
-		if sums, err = q.DeleteSessionArtifactPathVersions(ctx, gen.DeleteSessionArtifactPathVersionsParams{SessionID: id, Path: path}); err != nil {
-			return err
+	err := s.inTx(ctx, "delete session artifacts", func(q *gen.Queries) error {
+		for _, path := range paths {
+			removed, err := q.DeleteSessionArtifactPathVersions(ctx, gen.DeleteSessionArtifactPathVersionsParams{SessionID: id, Path: path})
+			if err == nil {
+				err = q.DeleteSessionArtifact(ctx, gen.DeleteSessionArtifactParams{SessionID: id, Path: path})
+			}
+			if err != nil {
+				return errors.Errorf("%q: %w", path, err)
+			}
+			sums = append(sums, removed...)
 		}
-		return q.DeleteSessionArtifact(ctx, gen.DeleteSessionArtifactParams{SessionID: id, Path: path})
+		return nil
 	})
 	if err != nil {
-		return nil, errors.Errorf("delete artifact for %s %q: %w", id, path, err)
+		return nil, errors.Errorf("delete artifacts for %s: %w", id, err)
 	}
 	return sums, nil
 }

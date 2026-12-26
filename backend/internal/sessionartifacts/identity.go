@@ -228,6 +228,16 @@ func (o Observation) fullIdentity(path string) domain.FileIdentity {
 	return fullIdentity(full, info)
 }
 
+// Identity is the identity of the entry at path, a symlink itself rather than
+// what it names, or the zero FileIdentity when it cannot be read.
+func Identity(path string) domain.FileIdentity {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return domain.FileIdentity{}
+	}
+	return fullIdentity(path, info)
+}
+
 // addSource indexes row by its file, when that file is identified well enough
 // to be recognized at another path.
 func addSource(sources map[domain.FileIdentity][]domain.SessionArtifactRecord, row domain.SessionArtifactRecord) {
