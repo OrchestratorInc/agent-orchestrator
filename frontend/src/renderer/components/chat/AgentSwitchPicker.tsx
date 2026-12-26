@@ -153,6 +153,8 @@ export interface AgentSwitchProps {
 	/** Which agents settings "Manage agents" opens: a Cloud session's are the Cloud ones. */
 	harnessView?: "local" | "cloud";
 	account?: AccountChoice;
+	/** The live Cloud session's model list is being refreshed for its committed account. */
+	modelsRefreshing?: boolean;
 }
 
 export interface AccountChoice {
@@ -463,7 +465,9 @@ export function AgentModelPicker({
 	const problem = settable && !hasModels ? catalogProblem(shownCatalog) : undefined;
 	const waiting = loading && !pending && source.efforts.length === 0 && source.fast === undefined && source.thinking === undefined;
 	const loadingCatalog = (!pending && loadingModels) || shownCatalogQuery.isPending || isRefreshingCatalog(shownCatalog);
+	const refreshing = !pending && agentSwitch.modelsRefreshing;
 	const modelState = !settable ? "switch"
+		: refreshing ? "loading"
 		: hasModels ? "ready"
 		: problem || shownCatalogQuery.isError || shownCatalog?.refreshState === "error" ? "error"
 		: waiting ? "waiting"
@@ -755,7 +759,7 @@ export function AgentModelPicker({
 	const catalogStatus = modelState === "loading" ? (
 		<OptionMenuItem disabled className="gap-2 text-xs text-muted-foreground">
 			<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
-			<span role="status">{t("settings.models.loading")}</span>
+			<span role="status">{refreshing ? t("settings.models.refreshing") : t("settings.models.loading")}</span>
 		</OptionMenuItem>
 	) : modelsProblem ? (
 		<>
@@ -788,6 +792,7 @@ export function AgentModelPicker({
 				ref={management.triggerRef}
 				disabled={disabled && agentSwitch.disabled}
 				lockedReason={lockedReason}
+				aria-busy={agentSwitch.modelsRefreshing || undefined}
 				onPointerEnter={warmCatalogs}
 				onFocus={warmCatalogs}
 				aria-label={terminal

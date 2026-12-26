@@ -312,6 +312,10 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 		() => (accounts.data ?? []).filter((account) => account.agent === session.provider),
 		[accounts.data, session.provider],
 	);
+	const boundAccountId = current.data?.accountId;
+	const effectiveAccount = boundAccountId
+		? providerAccounts.find((account) => account.id === boundAccountId)
+		: providerAccounts.find((account) => account.isDefault);
 	const letters = useMemo(
 		() => accountLetters(providerAccounts.map((account) => ({ id: account.id, name: account.name || undefined, email: account.email || undefined, provider: account.agent }))),
 		[providerAccounts],

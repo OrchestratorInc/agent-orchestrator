@@ -1741,14 +1741,21 @@ export function CloudSessionChatSurface({
 	const workspaceReady = useCloudWorkspaceReady(session);
 	const liveRef = useRef({ connected: workerConnected, terminated: session.isTerminated === true });
 	liveRef.current = { connected: workerConnected, terminated: session.isTerminated === true };
+	const accountSwitch = useCloudSessionAccountSwitch(session);
+	const modelAccountScope = JSON.stringify([
+		cloud?.orgId ?? "", session.id, accountSwitch.catalogAccountId,
+		accountSwitch.accountRevision, accountSwitch.bindingRevision,
+	]);
+	const modelAccountScopeRef = useRef(modelAccountScope);
+	modelAccountScopeRef.current = modelAccountScope;
 	const modelsQuery = useQuery({
 		// A deleted session has no worker and cannot be resumed (only restored),
-		// so it is not asked. Keying on the worker generation reloads the
-		// catalog for each new worker, including the one a restore starts,
-		// instead of keeping an answer from a worker that is gone. An agent
-		// switch keeps the worker generation, so the agent keys it too.
-		queryKey: ["cloud-chat-models", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
-		enabled: Boolean(cloud && ready && workspaceReady && session.isTerminated !== true &&
+		// so it is not asked. Keying on the worker generation reloads the catalog
+		// for each new worker; account and credential revisions reload it when a
+		// live session changes credentials without changing workers.
+		queryKey: ["cloud-chat-models", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? "",
+			accountSwitch.catalogAccountId, accountSwitch.accountRevision, accountSwitch.bindingRevision],
+		enabled: Boolean(cloud && ready && workspaceReady && accountSwitch.accountBindingReady && session.isTerminated !== true &&
 			(session.provider === "codex" || session.provider === "claude-code" || session.provider === "agy")),
 		// The TUI may change its native model while Chat is unmounted.
 		staleTime: 0,
@@ -1773,18 +1780,20 @@ export function CloudSessionChatSurface({
 			? cloudWorkerStartingRetryDelay(cloud?.orgId ?? "", session.id, failures, error)
 			: modelsRetryDelay(failures, error),
 		queryFn: async ({ signal }) => {
+			const accountScopeAtFetch = modelAccountScope;
 			const selectionVersionAtFetch = catalogSyncRef.current.version;
 			const sequenceAtFetch = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", cloud!.orgId, session.id])?.at(-1)?.sequence;
 			const catalog = await cloudWorkerRequest(cloud!.orgId, session.id, () => client.listChatModels(cloud!.orgId, session.id, { signal }));
 			// The worker listed the account's own models, which the control plane
 			// keeps as the account's Cloud list: every New Task and settings picker
 			// for this agent reads it again now rather than on its next refresh.
-			if (catalog.accountListed && userId) {
+			if (catalog.accountListed && userId && modelAccountScopeRef.current === accountScopeAtFetch) {
 				void invalidateCloudModelCatalogs(queryClient, { baseUrl, userId, orgId: cloud!.orgId, agent: session.provider });
 			}
 			return { ...catalog, selectionVersionAtFetch, sequenceAtFetch };
 		},
 	});
+	const modelsRefreshing = accountSwitch.accountBindingReady && modelsQuery.isFetching;
 	const skillsEnabled = Boolean(cloud && ready && workspaceReady && session.isTerminated !== true);
 	const skillsQuery = useQuery({
 		queryKey: ["cloud-chat-skills", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
@@ -3073,7 +3082,8 @@ export function CloudSessionChatSurface({
 		harnessView: "cloud",
 		pendingPermissionModes: sessionApprovalModes,
 		account,
-	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId, sessionApprovalModes]);
+		modelsRefreshing,
+	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, modelsRefreshing, pendingSwitch, session.provider, session.workspaceId, sessionApprovalModes]);
 	const pickerModels = useMemo(() => [
 		...listedModels,
 		...(fallbackCatalog ? unavailableCloudModels(session.provider, fallbackCatalog) : [])
