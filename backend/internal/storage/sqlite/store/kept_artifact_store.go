@@ -10,31 +10,26 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
-// KeepSessionArtifacts records a session's artifacts as kept, with the
-// session's project and title, before the session is deleted. Recording them
-// again replaces the earlier record. The record is only listed once the
-// session row is gone, so a delete that then fails leaves nothing in view.
-func (s *Store) KeepSessionArtifacts(ctx context.Context, kept domain.KeptArtifactSession) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	err := s.inTx(ctx, "keep session artifacts", func(q *gen.Queries) error {
-		if err := q.UpsertKeptArtifactSession(ctx, gen.UpsertKeptArtifactSessionParams{
-			SessionID: string(kept.SessionID),
-			ProjectID: sql.NullString{String: string(kept.ProjectID), Valid: kept.ProjectID != ""},
-			Title:     kept.Title,
-			KeptAt:    kept.KeptAt,
-		}); err != nil {
-			return err
-		}
-		if err := q.ClearKeptArtifacts(ctx, string(kept.SessionID)); err != nil {
-			return err
-		}
-		return q.CopySessionArtifactsToKept(ctx, kept.SessionID)
-	})
+// keepArtifacts takes a session's artifacts out of it, just before the session
+// is deleted: each keeps its row and, when files says it was saved, its newest
+// version.
+func keepArtifacts(ctx context.Context, q *gen.Queries, kept domain.KeptArtifactSession, files domain.KeptArtifactFiles) error {
+	saved, err := json.Marshal(append([]string{}, files.Saved...))
 	if err != nil {
-		return errors.Errorf("keep artifacts of %s: %w", kept.SessionID, err)
+		return err
 	}
-	return nil
+	if err := q.UpsertKeptArtifactSession(ctx, gen.UpsertKeptArtifactSessionParams{
+		SessionID: string(kept.SessionID),
+		ProjectID: sql.NullString{String: string(kept.ProjectID), Valid: kept.ProjectID != ""},
+		Title:     kept.Title,
+		KeptAt:    kept.KeptAt,
+	}); err != nil {
+		return err
+	}
+	if err := q.ReleaseSessionArtifacts(ctx, &kept.SessionID); err != nil {
+		return err
+	}
+	return q.DeleteKeptArtifactVersionsExcept(ctx, gen.DeleteKeptArtifactVersionsExceptParams{SessionID: kept.SessionID, ArtifactIds: string(saved)})
 }
 
 // ListKeptArtifactSessions returns the deleted sessions whose artifacts are
@@ -68,44 +63,19 @@ func (s *Store) GetKeptArtifactSession(ctx context.Context, id domain.SessionID)
 	}, true, nil
 }
 
-// ListKeptArtifacts returns the artifact rows kept with a deleted session, by
-// path, in the form a session's own rows take.
-func (s *Store) ListKeptArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error) {
-	rows, err := s.qr.ListKeptArtifacts(ctx, string(id))
-	if err != nil {
-		return nil, errors.Errorf("list kept artifacts of %s: %w", id, err)
-	}
-	out := make([]domain.SessionArtifactRecord, 0, len(rows))
-	for _, row := range rows {
-		record := domain.SessionArtifactRecord{ID: row.ID, SessionID: id, Path: row.Path, CreatedAt: row.CreatedAt}
-		if row.RegisteredAt.Valid {
-			registeredAt := row.RegisteredAt.Time
-			record.RegisteredAt = &registeredAt
-		}
-		if json.Unmarshal([]byte(row.PreviousPaths), &record.PreviousPaths) != nil {
-			record.PreviousPaths = nil
-		}
-		out = append(out, record)
-	}
-	return out, nil
-}
-
-// RemoveKeptArtifact forgets the kept artifact at path after its file was deleted.
-func (s *Store) RemoveKeptArtifact(ctx context.Context, id domain.SessionID, path string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.DeleteKeptArtifact(ctx, gen.DeleteKeptArtifactParams{SessionID: string(id), Path: path}); err != nil {
-		return errors.Errorf("remove kept artifact of %s: %w", id, err)
-	}
-	return nil
-}
-
-// ForgetKeptArtifactSession drops a session's kept record and its rows.
+// ForgetKeptArtifactSession drops a deleted session's kept record, its artifact
+// rows and their versions.
 func (s *Store) ForgetKeptArtifactSession(ctx context.Context, id domain.SessionID) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.DeleteKeptArtifactSession(ctx, string(id)); err != nil {
-		return errors.Errorf("forget kept artifacts of %s: %w", id, err)
+	err := s.inTx(ctx, "forget kept artifacts", func(q *gen.Queries) error {
+		if err := q.DeleteKeptArtifacts(ctx, id); err != nil {
+			return err
+		}
+		return q.DeleteKeptArtifactSession(ctx, string(id))
+	})
+	if err != nil {
+		return errors.Errorf("%s: %w", id, err)
 	}
 	return nil
 }

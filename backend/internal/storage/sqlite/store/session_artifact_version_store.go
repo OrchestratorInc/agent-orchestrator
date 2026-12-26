@@ -44,7 +44,8 @@ func (s *Store) ListSessionArtifactVersions(ctx context.Context, id domain.Sessi
 // its path, creating the artifact if there is none and ignoring v.Version and
 // v.ArtifactID, and then removes that artifact's oldest versions so at most keep
 // remain (keep <= 0 keeps all). It returns the inserted version and the hashes
-// of the removed rows.
+// of the removed rows. It fails once the session is deleted, so an artifact kept
+// from it gets no more versions.
 func (s *Store) AppendSessionArtifactVersion(ctx context.Context, v domain.SessionArtifactVersion, keep int) (domain.SessionArtifactVersion, []string, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -54,7 +55,7 @@ func (s *Store) AppendSessionArtifactVersion(ctx context.Context, v domain.Sessi
 	)
 	err := s.inTx(ctx, "append artifact version", func(q *gen.Queries) error {
 		if err := q.InsertSessionArtifact(ctx, gen.InsertSessionArtifactParams{
-			ID: uuid.NewString(), SessionID: v.SessionID, Path: v.Path, CreatedAt: v.CreatedAt,
+			ID: uuid.NewString(), SessionID: &v.SessionID, Folder: v.SessionID, Path: v.Path, CreatedAt: v.CreatedAt,
 		}); err != nil {
 			return err
 		}

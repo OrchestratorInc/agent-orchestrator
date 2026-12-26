@@ -531,6 +531,10 @@ type terminatedSessionDeleter interface {
 	DeleteTerminatedSession(ctx context.Context, id domain.SessionID) (bool, error)
 }
 
+type artifactKeepingDeleter interface {
+	DeleteTerminatedSessionKeepingArtifacts(ctx context.Context, kept domain.KeptArtifactSession, files domain.KeptArtifactFiles) (bool, error)
+}
+
 // DeleteSession permanently removes a terminated session's record once its
 // workspace is released (or it never had one), along with its AO-owned files.
 // With cleanup, a worktree still on disk is first cleaned up the way
@@ -543,6 +547,25 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 	if !ok {
 		return errors.Errorf("delete %s: session deletion is not supported by this store", id)
 	}
+	return m.deleteSession(ctx, id, cleanup, nil, func() (bool, error) { return deleter.DeleteTerminatedSession(ctx, id) })
+}
+
+// DeleteSessionKeepingArtifacts is DeleteSession for a session whose artifacts
+// outlive it. save runs once the session's checks passed, before anything is
+// deleted, and its error stops the delete.
+func (m *Manager) DeleteSessionKeepingArtifacts(ctx context.Context, kept domain.KeptArtifactSession, cleanup bool, save func(context.Context) (domain.KeptArtifactFiles, error)) error {
+	deleter, ok := m.store.(artifactKeepingDeleter)
+	if !ok {
+		return errors.Errorf("delete %s: keeping artifacts is not supported by this store", kept.SessionID)
+	}
+	var files domain.KeptArtifactFiles
+	return m.deleteSession(ctx, kept.SessionID, cleanup, func() (err error) {
+		files, err = save(ctx)
+		return err
+	}, func() (bool, error) { return deleter.DeleteTerminatedSessionKeepingArtifacts(ctx, kept, files) })
+}
+
+func (m *Manager) deleteSession(ctx context.Context, id domain.SessionID, cleanup bool, save func() error, deleteRecord func() (bool, error)) error {
 	if cleanup {
 		if err := m.cleanupBeforeDelete(ctx, id); err != nil {
 			return errors.Errorf("delete %s: %w", id, err)
@@ -573,6 +596,11 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 	} else if len(rows) > 0 && !m.workspaceCleanupSettled(ctx, rec) {
 		return errors.Errorf("delete %s: %w", id, ErrWorkspaceNotReleased)
 	}
+	if save != nil {
+		if err := save(); err != nil {
+			return errors.Errorf("delete %s: %w", id, err)
+		}
+	}
 	if m.usageFlusher != nil {
 		m.usageFlusher.Flush(ctx)
 	}
@@ -597,7 +625,7 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 	if err := m.deleteSubagents(ctx, rec, cleanup); err != nil {
 		return errors.Errorf("delete %s: %w", id, err)
 	}
-	deleted, err := deleter.DeleteTerminatedSession(ctx, id)
+	deleted, err := deleteRecord()
 	if err != nil {
 		return errors.Errorf("delete %s: %w", id, err)
 	}

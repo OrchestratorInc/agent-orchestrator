@@ -521,15 +521,6 @@ type DeviceAgentAccountIdentity struct {
 	Color     sql.NullString
 }
 
-type KeptArtifact struct {
-	ID            string
-	SessionID     string
-	Path          string
-	RegisteredAt  sql.NullTime
-	PreviousPaths string
-	CreatedAt     time.Time
-}
-
 type KeptArtifactSession struct {
 	SessionID string
 	ProjectID sql.NullString
@@ -991,7 +982,8 @@ type SessionAgentAccount struct {
 
 type SessionArtifact struct {
 	ID             string
-	SessionID      domain.SessionID
+	SessionID      *domain.SessionID
+	Folder         domain.SessionID
 	Path           string
 	RegisteredAt   sql.NullTime
 	FileDev        int64

@@ -1182,6 +1182,18 @@ var sessionDeleteDrains = []string{
 //
 // Returns deleted=false when id does not name a terminated session.
 func (s *Store) DeleteTerminatedSession(ctx context.Context, id domain.SessionID) (bool, error) {
+	return s.deleteTerminatedSession(ctx, id, nil)
+}
+
+// DeleteTerminatedSessionKeepingArtifacts is DeleteTerminatedSession that keeps
+// the session's artifacts in the same transaction, so both happen or neither.
+func (s *Store) DeleteTerminatedSessionKeepingArtifacts(ctx context.Context, kept domain.KeptArtifactSession, files domain.KeptArtifactFiles) (bool, error) {
+	return s.deleteTerminatedSession(ctx, kept.SessionID, func(q *gen.Queries) error {
+		return keepArtifacts(ctx, q, kept, files)
+	})
+}
+
+func (s *Store) deleteTerminatedSession(ctx context.Context, id domain.SessionID, keep func(*gen.Queries) error) (bool, error) {
 	if _, _, ok, err := deletableTerminatedSession(ctx, s.readDB, id); err != nil || !ok {
 		return false, err
 	}
@@ -1232,6 +1244,11 @@ UPDATE conversation_turns SET retry_of_turn_id = NULL
 WHERE conversation_id IN (`+sessionCascadedConversations+`)
   AND retry_of_turn_id IS NOT NULL`, id); err != nil {
 		return false, errors.Errorf("delete session %s: unlink retries: %w", id, err)
+	}
+	if keep != nil {
+		if err := keep(s.txQueries(tx)); err != nil {
+			return false, errors.Errorf("delete session %s: keep artifacts: %w", id, err)
+		}
 	}
 	// Raw ExecContext for the same sqlc DELETE-parsing reason as DeleteSession.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM change_log WHERE session_id = ?`, id); err != nil {

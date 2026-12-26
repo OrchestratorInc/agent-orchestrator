@@ -16,14 +16,26 @@ import (
 // keptArtifactStore records the artifacts a person keeps when they delete
 // their session. It is optional so focused store fakes need not implement it.
 type keptArtifactStore interface {
-	KeepSessionArtifacts(ctx context.Context, kept domain.KeptArtifactSession) error
 	ListKeptArtifactSessions(ctx context.Context) ([]domain.KeptArtifactSession, error)
 	GetKeptArtifactSession(ctx context.Context, id domain.SessionID) (domain.KeptArtifactSession, bool, error)
-	ListKeptArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error)
-	RemoveKeptArtifact(ctx context.Context, id domain.SessionID, path string) error
+	ListSessionArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error)
 	ForgetKeptArtifactSession(ctx context.Context, id domain.SessionID) error
 	ListRemovedProjectSessionIDs(ctx context.Context) ([]domain.SessionID, error)
 }
+
+// keepingDeleteCommander and artifactKeeper are optional so focused fakes need
+// not implement them.
+type keepingDeleteCommander interface {
+	DeleteSessionKeepingArtifacts(ctx context.Context, kept domain.KeptArtifactSession, cleanup bool, save func(context.Context) (domain.KeptArtifactFiles, error)) error
+}
+
+type artifactKeeper interface {
+	SaveForKeeping(ctx context.Context, sess domain.SessionRecord) (domain.KeptArtifactFiles, error)
+	FinishKeeping(ctx context.Context, id domain.SessionID, gone []string) error
+}
+
+// keptCleanupBudget bounds the clean-up after a session was deleted.
+const keptCleanupBudget = time.Minute
 
 // KeptArtifacts is one set of artifacts no session or project lists: those of
 // a session deleted with its artifacts kept, or of a session in a removed
@@ -42,8 +54,9 @@ type KeptArtifacts struct {
 }
 
 // DeleteKeepingArtifacts deletes a terminated session the way Delete does but
-// keeps its artifact files, view only, until they are deleted one by one. A
-// session without artifact files is simply deleted.
+// keeps its artifact files, view only, until they are deleted one by one, each
+// with its ID and its final version. A session without artifact files is simply
+// deleted.
 func (s *Service) DeleteKeepingArtifacts(ctx context.Context, id domain.SessionID, cleanup bool) error {
 	dir := sessionartifacts.Dir(s.dataDir, id)
 	hasFiles, err := sessionartifacts.HasFiles(ctx, dir)
@@ -53,8 +66,8 @@ func (s *Service) DeleteKeepingArtifacts(ctx context.Context, id domain.SessionI
 	if !hasFiles {
 		return s.Delete(ctx, id, cleanup)
 	}
-	keeper, ok := s.store.(keptArtifactStore)
-	deleter, canDelete := s.manager.(sessionDeleteCommander)
+	keeper, ok := s.artifactDeleter.(artifactKeeper)
+	deleter, canDelete := s.manager.(keepingDeleteCommander)
 	if !ok || !canDelete {
 		return apierr.NotImplemented("SESSION_DELETE_UNSUPPORTED", "Keeping artifacts is not supported by this daemon")
 	}
@@ -71,18 +84,25 @@ func (s *Service) DeleteKeepingArtifacts(ctx context.Context, id domain.SessionI
 		return errors.Errorf("delete %s: artifact dir %q is outside the data dir", id, stored)
 	}
 	title := presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{id})[id])
-	if err := keeper.KeepSessionArtifacts(ctx, domain.KeptArtifactSession{
+	var files domain.KeptArtifactFiles
+	err = deleter.DeleteSessionKeepingArtifacts(ctx, domain.KeptArtifactSession{
 		SessionID: id, ProjectID: rec.ProjectID, Title: cmp.Or(title, recordTitle(rec)), KeptAt: s.now(),
-	}); err != nil {
-		return err
+	}, cleanup, func(ctx context.Context) (_ domain.KeptArtifactFiles, err error) {
+		files, err = keeper.SaveForKeeping(ctx, rec)
+		return files, err
+	})
+	if errors.Is(err, domain.ErrSessionArtifactsChanged) {
+		return apierr.Conflict("ARTIFACT_SCAN_FAILED", "Couldn't check the artifact folder; try again in a moment", nil)
 	}
-	if err := deleter.DeleteSession(ctx, id, cleanup); err != nil {
+	if err != nil {
 		return toAPIError(err)
 	}
 	s.cancelTitleRefinement(id)
-	// Version history is a session's, and its rows went with it.
-	if err := os.RemoveAll(filepath.Join(dir, sessionartifacts.VersionsDir)); err != nil && s.logger != nil {
-		s.logger.Warn("delete version history of kept artifacts", "session", id, "err", err)
+	// The session is gone, so nothing runs this again if the request ends first.
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keptCleanupBudget)
+	defer cancel()
+	if err := keeper.FinishKeeping(cleanupCtx, id, files.Gone); err != nil && s.logger != nil {
+		s.logger.Warn("clean up after keeping artifacts", "session", id, "err", err)
 	}
 	return nil
 }
@@ -156,7 +176,7 @@ func (s *Service) ListKeptArtifacts(ctx context.Context) ([]KeptArtifacts, error
 
 // keptFiles lists the files kept with a deleted session, with their links.
 func (s *Service) keptFiles(ctx context.Context, keeper keptArtifactStore, id domain.SessionID) ([]domain.SessionArtifactFile, error) {
-	rows, err := keeper.ListKeptArtifacts(ctx, id)
+	rows, err := keeper.ListSessionArtifacts(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +252,7 @@ func (s *Service) ForgetKeptArtifact(ctx context.Context, id domain.SessionID, p
 	if !ok {
 		return nil
 	}
-	if err := keeper.RemoveKeptArtifact(ctx, id, path); err != nil {
+	if err := s.store.RemoveSessionArtifact(ctx, id, path); err != nil {
 		return err
 	}
 	dir := sessionartifacts.Dir(s.dataDir, id)

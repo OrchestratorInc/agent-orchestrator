@@ -7,11 +7,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -91,8 +93,9 @@ func (b blobStore) createIncoming() (string, *os.File, error) {
 // content the staged copy is dropped instead.
 func (b blobStore) commit(s stagedBlob) error {
 	target := blobPath(s.sum)
-	if _, err := b.root.Stat(target); err == nil {
-		return b.root.Remove(s.tmp)
+	if info, err := b.root.Stat(target); err == nil && info.Size() == s.size {
+		b.discard(s)
+		return nil
 	}
 	if err := b.root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		_ = b.root.Remove(s.tmp)
@@ -107,6 +110,41 @@ func (b blobStore) commit(s stagedBlob) error {
 
 func (b blobStore) discard(s stagedBlob) {
 	_ = b.root.Remove(s.tmp)
+}
+
+// stillHolds reports whether the blob named by sum is whole and the file at
+// relPath, of the same size, has its content. It writes nothing. A file that
+// cannot be read counts as ifUnreadable.
+func (b blobStore) stillHolds(relPath, sum string, size int64, ifUnreadable bool) bool {
+	// b.root would open the blob on Windows, which is slow the first time.
+	if info, err := os.Lstat(filepath.Join(b.root.Name(), blobPath(sum))); errors.Is(err, fs.ErrNotExist) || err == nil && info.Size() != size {
+		return false
+	}
+	f, _, _, err := previewutil.OpenWorkspaceFile(b.root.Name(), relPath)
+	if err != nil {
+		return ifUnreadable
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, io.LimitReader(f, size+1)); err != nil {
+		return ifUnreadable
+	}
+	return hex.EncodeToString(h.Sum(nil)) == sum
+}
+
+// listed describes the file at relPath from its folder's listing, without
+// opening the file.
+func (b blobStore) listed(relPath string) (fs.FileInfo, error) {
+	entries, err := fs.ReadDir(b.root.FS(), path.Dir(relPath))
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if e.Name() == path.Base(relPath) {
+			return e.Info()
+		}
+	}
+	return nil, fs.ErrNotExist
 }
 
 // remove deletes the blob named by sum. A blob that is already gone is not an

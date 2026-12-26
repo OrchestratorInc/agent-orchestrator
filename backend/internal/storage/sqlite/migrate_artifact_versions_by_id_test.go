@@ -17,12 +17,17 @@ import (
 
 func artifactVersionsByIDMigration(t *testing.T) int64 {
 	t.Helper()
+	return migrationNamed(t, "_artifact_versions_by_artifact_id.sql")
+}
+
+func migrationNamed(t *testing.T, suffix string) int64 {
+	t.Helper()
 	for version, name := range shippedMigrations {
-		if strings.HasSuffix(name, "_artifact_versions_by_artifact_id.sql") {
+		if strings.HasSuffix(name, suffix) {
 			return version
 		}
 	}
-	t.Fatal("migration not found")
+	t.Fatalf("migration %s not found", suffix)
 	return 0
 }
 
@@ -311,6 +316,232 @@ func TestOpenMakesNoCopyWithoutArtifactVersions(t *testing.T) {
 				t.Fatalf("a copy was made: %v", err)
 			}
 		})
+	}
+}
+
+const (
+	artifactsWithoutSession = `SELECT id, folder, path, CAST(registered_at AS TEXT), previous_paths, CAST(created_at AS TEXT)
+		FROM session_artifacts WHERE session_id IS NULL ORDER BY 1`
+	keptArtifacts = `SELECT id, session_id, path, CAST(registered_at AS TEXT), previous_paths, CAST(created_at AS TEXT)
+		FROM kept_artifacts WHERE session_id NOT IN (SELECT id FROM sessions) ORDER BY 1`
+	keptArtifactSessions = `SELECT session_id, project_id, title, CAST(kept_at AS TEXT) FROM kept_artifact_sessions ORDER BY 1`
+)
+
+func seedKeptArtifacts(t *testing.T, db *sql.DB) {
+	t.Helper()
+	mustExec(t, db, `INSERT INTO kept_artifact_sessions (session_id, project_id, title, kept_at) VALUES
+		('web-0', 'web', 'Old report', '2026-12-06 10:00:00+00:00'), ('web-2', 'web', 'Delete failed', '2026-12-06 10:00:00+00:00')`)
+	mustExec(t, db, `INSERT INTO kept_artifacts (id, session_id, path, registered_at, previous_paths, created_at) VALUES
+		('id-kept', 'web-0', 'kept.md', '2026-12-01 10:00:00+00:00', '["old.md"]', '2026-12-01 09:00:00+00:00'),
+		('id-other', 'web-2', 'report.html', NULL, '[]', '2026-12-01 09:00:00+00:00')`)
+}
+
+func TestArtifactsMoveOutOfTheirSessionsAndBack(t *testing.T) {
+	version := migrationNamed(t, "_artifacts_without_session.sql")
+	db := openMigratedDatabaseCopy(t, artifactVersionsByIDMigration(t)-1)
+	seedArtifactVersionsByPath(t, db)
+	upTo(t, db, version-1)
+	seedKeptArtifacts(t, db)
+	versions, artifacts := queryLines(t, db, versionsByArtifact), queryLines(t, db, allArtifacts)
+	kept, folders := queryLines(t, db, keptArtifacts), queryLines(t, db, keptArtifactSessions)
+	if len(kept) != 1 {
+		t.Fatalf("seeded kept rows = %v", kept)
+	}
+
+	// Taking an index's name fails one of the last statements, after every row moved.
+	mustExec(t, db, `CREATE TABLE blocker (x TEXT)`)
+	mustExec(t, db, `CREATE INDEX idx_session_artifacts_session ON blocker (x)`)
+	gooseMu.Lock()
+	err := goose.UpTo(db, "migrations", version)
+	gooseMu.Unlock()
+	if err == nil {
+		t.Fatal("the update went through despite the taken index name")
+	}
+	same := func(when string) {
+		t.Helper()
+		if !slices.Equal(queryLines(t, db, versionsByArtifact), versions) || !slices.Equal(queryLines(t, db, allArtifacts), artifacts) ||
+			!slices.Equal(queryLines(t, db, keptArtifacts), kept) || !slices.Equal(queryLines(t, db, keptArtifactSessions), folders) {
+			t.Fatalf("%s: the artifacts differ from before the update", when)
+		}
+		requireSoundDatabase(t, db)
+	}
+	same("after a failed update")
+	mustExec(t, db, `DROP TABLE blocker`)
+
+	upTo(t, db, version)
+	if got := queryLines(t, db, versionsByArtifact); !slices.Equal(got, versions) {
+		t.Fatalf("versions = %v, want %v", got, versions)
+	}
+	if got := queryLines(t, db, artifactsWithoutSession); !slices.Equal(got, kept) {
+		t.Fatalf("artifacts without a session = %v, want %v", got, kept)
+	}
+	after := queryLines(t, db, allArtifacts)
+	for _, artifact := range artifacts {
+		if !slices.Contains(after, artifact) {
+			t.Fatalf("artifact %s changed: %v", artifact, after)
+		}
+	}
+	if len(after) != len(artifacts)+len(kept) {
+		t.Fatalf("artifacts = %v", after)
+	}
+	if got := queryLines(t, db, `SELECT id FROM session_artifacts WHERE session_id <> folder
+		OR (session_id IS NULL AND folder NOT IN (SELECT session_id FROM kept_artifact_sessions))`); len(got) != 0 {
+		t.Fatalf("artifacts in no known folder = %v", got)
+	}
+	requireSoundDatabase(t, db)
+
+	downTo(t, db, version-1)
+	same("after going back")
+}
+
+func TestOpenCopiesTheDatabaseBeforeArtifactsLeaveTheirSessions(t *testing.T) {
+	version := migrationNamed(t, "_artifacts_without_session.sql")
+	dataDir := t.TempDir()
+	db := openMigratedDatabaseCopyAt(t, dataDir, artifactVersionsByIDMigration(t)-1, pragmas)
+	seedArtifactVersionsByPath(t, db)
+	upTo(t, db, version-1)
+	versions := queryLines(t, db, versionsByArtifact)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	saved := openRawDatabase(t, filepath.Join(dataDir, "ao.db"))
+	if got := queryLines(t, saved, versionsByArtifact); !slices.Equal(got, versions) {
+		t.Fatalf("versions = %v, want %v", got, versions)
+	}
+	restored := t.TempDir()
+	body, err := os.ReadFile(databaseCopyPath(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restored, "ao.db"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := openRawDatabase(t, filepath.Join(restored, "ao.db"))
+	var applied int64
+	if err := old.QueryRow(`SELECT MAX(version_id) FROM goose_db_version`).Scan(&applied); err != nil || applied >= version {
+		t.Fatalf("the copy has migration %d applied, %v", applied, err)
+	}
+	if got := queryLines(t, old, versionsByArtifact); !slices.Equal(got, versions) {
+		t.Fatalf("versions in the copy = %v, want %v", got, versions)
+	}
+}
+
+// An update that keeps failing halfway keeps the copy made before it started: a
+// later one would hold a half-updated database no build can go back to.
+func TestOpenKeepsTheDatabaseCopyUntilTheUpdateFinishes(t *testing.T) {
+	first := artifactVersionsByIDMigration(t)
+	dataDir := t.TempDir()
+	path, target := filepath.Join(dataDir, "ao.db"), databaseCopyPath(dataDir)
+	db := openMigratedDatabaseCopyAt(t, dataDir, first-1, pragmas)
+	seedArtifactVersionsByPath(t, db)
+	versions := queryLines(t, db, versionsByPath)
+	// Each artifact migration fails while the table it builds exists.
+	mustExec(t, db, `CREATE TABLE session_artifact_versions_next (id TEXT)`)
+	mustExec(t, db, `CREATE TABLE session_artifacts_next (id TEXT)`)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("from an earlier update"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(path string, statements ...string) {
+		t.Helper()
+		db := openRawDatabase(t, path)
+		for _, statement := range statements {
+			mustExec(t, db, statement)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	failToOpen := func() {
+		t.Helper()
+		if store, err := Open(dataDir); err == nil {
+			_ = store.Close()
+			t.Fatal("the blocked update succeeded")
+		}
+	}
+	requireCopyBeforeUpdate := func(sessions int) {
+		t.Helper()
+		body, err := os.ReadFile(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened := filepath.Join(t.TempDir(), "ao.db")
+		if err := os.WriteFile(opened, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		db := openRawDatabase(t, opened)
+		var applied int64
+		var count int
+		if err := db.QueryRow(`SELECT (SELECT MAX(version_id) FROM goose_db_version), (SELECT COUNT(*) FROM sessions)`).Scan(&applied, &count); err != nil {
+			t.Fatal(err)
+		}
+		if applied >= first || count != sessions || !slices.Equal(queryLines(t, db, versionsByPath), versions) {
+			t.Fatalf("the copy has migration %d applied and %d sessions; want the database from before the update, with %d", applied, count, sessions)
+		}
+	}
+
+	addSession := func(n int) {
+		t.Helper()
+		exec(path, fmt.Sprintf(`INSERT INTO sessions (id, project_id, kind, num, created_at, updated_at, activity_last_at)
+			VALUES ('web-%[1]d', 'web', 'worker', %[1]d, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, n))
+	}
+
+	// Nothing is migrated yet, so the older build still works on the database.
+	failToOpen()
+	requireCopyBeforeUpdate(2)
+	addSession(3)
+	failToOpen()
+	requireCopyBeforeUpdate(3)
+
+	exec(path, `DROP TABLE session_artifact_versions_next`)
+	for range 3 {
+		failToOpen()
+		requireCopyBeforeUpdate(3)
+	}
+
+	// Someone goes back with the copy, works on, and updates again: that needs a
+	// new copy, with their new work in it.
+	body, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addSession(4)
+	for range 2 {
+		failToOpen()
+		requireCopyBeforeUpdate(4)
+	}
+
+	exec(path, `DROP TABLE session_artifacts_next`)
+	store, err := Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	requireCopyBeforeUpdate(4)
+	if left := queryLines(t, openRawDatabase(t, path), `SELECT name FROM sqlite_master WHERE name = 'unfinished_update'`); len(left) != 0 {
+		t.Fatal("the finished update is still recorded as unfinished")
 	}
 }
 

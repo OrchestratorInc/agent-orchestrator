@@ -13,9 +13,18 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const deleteKeptArtifacts = `-- name: DeleteKeptArtifacts :exec
+DELETE FROM session_artifacts WHERE folder = ?1 AND session_id IS NULL
+`
+
+func (q *Queries) DeleteKeptArtifacts(ctx context.Context, sessionID domain.SessionID) error {
+	_, err := q.db.ExecContext(ctx, deleteKeptArtifacts, sessionID)
+	return err
+}
+
 const deleteSessionArtifact = `-- name: DeleteSessionArtifact :exec
 DELETE FROM session_artifacts
-WHERE session_id = ?1 AND path = ?2
+WHERE folder = ?1 AND path = ?2
 `
 
 type DeleteSessionArtifactParams struct {
@@ -29,7 +38,7 @@ func (q *Queries) DeleteSessionArtifact(ctx context.Context, arg DeleteSessionAr
 }
 
 const deleteSessionArtifacts = `-- name: DeleteSessionArtifacts :exec
-DELETE FROM session_artifacts WHERE session_id = ?1
+DELETE FROM session_artifacts WHERE folder = ?1
 `
 
 func (q *Queries) DeleteSessionArtifacts(ctx context.Context, sessionID domain.SessionID) error {
@@ -64,7 +73,7 @@ func (q *Queries) ForgetSessionArtifact(ctx context.Context, arg ForgetSessionAr
 
 const getSessionArtifactID = `-- name: GetSessionArtifactID :one
 SELECT id FROM session_artifacts
-WHERE session_id = ?1 AND path = ?2
+WHERE folder = ?1 AND path = ?2 AND session_id IS NOT NULL
 `
 
 type GetSessionArtifactIDParams struct {
@@ -72,6 +81,7 @@ type GetSessionArtifactIDParams struct {
 	Path      string
 }
 
+// Finds nothing for an artifact kept after its session was deleted.
 func (q *Queries) GetSessionArtifactID(ctx context.Context, arg GetSessionArtifactIDParams) (string, error) {
 	row := q.db.QueryRowContext(ctx, getSessionArtifactID, arg.SessionID, arg.Path)
 	var id string
@@ -81,15 +91,16 @@ func (q *Queries) GetSessionArtifactID(ctx context.Context, arg GetSessionArtifa
 
 const insertSessionArtifact = `-- name: InsertSessionArtifact :exec
 INSERT INTO session_artifacts (
-    id, session_id, path, registered_at, file_dev, file_ino, file_birth, file_generation, file_mtime, previous_paths, created_at
+    id, session_id, folder, path, registered_at, file_dev, file_ino, file_birth, file_generation, file_mtime, previous_paths, created_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)
-ON CONFLICT (session_id, path) DO NOTHING
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)
+ON CONFLICT (folder, path) DO NOTHING
 `
 
 type InsertSessionArtifactParams struct {
 	ID             string
-	SessionID      domain.SessionID
+	SessionID      *domain.SessionID
+	Folder         domain.SessionID
 	Path           string
 	RegisteredAt   sql.NullTime
 	FileDev        int64
@@ -104,6 +115,7 @@ func (q *Queries) InsertSessionArtifact(ctx context.Context, arg InsertSessionAr
 	_, err := q.db.ExecContext(ctx, insertSessionArtifact,
 		arg.ID,
 		arg.SessionID,
+		arg.Folder,
 		arg.Path,
 		arg.RegisteredAt,
 		arg.FileDev,
@@ -118,7 +130,7 @@ func (q *Queries) InsertSessionArtifact(ctx context.Context, arg InsertSessionAr
 
 const listRegisteredSessionArtifactPaths = `-- name: ListRegisteredSessionArtifactPaths :many
 SELECT path FROM session_artifacts
-WHERE session_id = ?1 AND registered_at IS NOT NULL
+WHERE folder = ?1 AND registered_at IS NOT NULL
 ORDER BY registered_at, path
 `
 
@@ -146,13 +158,13 @@ func (q *Queries) ListRegisteredSessionArtifactPaths(ctx context.Context, sessio
 }
 
 const listSessionArtifacts = `-- name: ListSessionArtifacts :many
-SELECT a.id, a.session_id, a.path, a.registered_at, a.file_dev, a.file_ino, a.file_birth, a.file_generation, a.file_mtime, a.previous_paths, a.created_at,
+SELECT a.id, a.session_id, a.folder, a.path, a.registered_at, a.file_dev, a.file_ino, a.file_birth, a.file_generation, a.file_mtime, a.previous_paths, a.created_at,
     CAST(EXISTS (
         SELECT 1 FROM session_artifact_versions AS v
         WHERE v.artifact_id = a.id
     ) AS INTEGER) AS has_versions
 FROM session_artifacts AS a
-WHERE a.session_id = ?1
+WHERE a.folder = ?1
 ORDER BY a.path
 `
 
@@ -175,6 +187,7 @@ func (q *Queries) ListSessionArtifacts(ctx context.Context, sessionID domain.Ses
 		if err := rows.Scan(
 			&i.SessionArtifact.ID,
 			&i.SessionArtifact.SessionID,
+			&i.SessionArtifact.Folder,
 			&i.SessionArtifact.Path,
 			&i.SessionArtifact.RegisteredAt,
 			&i.SessionArtifact.FileDev,
@@ -200,14 +213,14 @@ func (q *Queries) ListSessionArtifacts(ctx context.Context, sessionID domain.Ses
 }
 
 const listSessionArtifactsForSessions = `-- name: ListSessionArtifactsForSessions :many
-SELECT a.id, a.session_id, a.path, a.registered_at, a.file_dev, a.file_ino, a.file_birth, a.file_generation, a.file_mtime, a.previous_paths, a.created_at,
+SELECT a.id, a.session_id, a.folder, a.path, a.registered_at, a.file_dev, a.file_ino, a.file_birth, a.file_generation, a.file_mtime, a.previous_paths, a.created_at,
     CAST(EXISTS (
         SELECT 1 FROM session_artifact_versions AS v
         WHERE v.artifact_id = a.id
     ) AS INTEGER) AS has_versions
 FROM session_artifacts AS a
-WHERE a.session_id IN (SELECT CAST(j.value AS TEXT) FROM json_each(?) AS j)
-ORDER BY a.session_id, a.path
+WHERE a.folder IN (SELECT CAST(j.value AS TEXT) FROM json_each(?) AS j)
+ORDER BY a.folder, a.path
 `
 
 type ListSessionArtifactsForSessionsRow struct {
@@ -227,6 +240,7 @@ func (q *Queries) ListSessionArtifactsForSessions(ctx context.Context, jsonEach 
 		if err := rows.Scan(
 			&i.SessionArtifact.ID,
 			&i.SessionArtifact.SessionID,
+			&i.SessionArtifact.Folder,
 			&i.SessionArtifact.Path,
 			&i.SessionArtifact.RegisteredAt,
 			&i.SessionArtifact.FileDev,
@@ -259,7 +273,7 @@ SET path = ?1, previous_paths = ?2,
 WHERE session_artifacts.id = ?8 AND session_artifacts.path = ?9
   AND NOT EXISTS (
       SELECT 1 FROM session_artifacts AS other
-      WHERE other.session_id = session_artifacts.session_id AND other.path = ?1
+      WHERE other.folder = session_artifacts.folder AND other.path = ?1
   )
 `
 
@@ -298,7 +312,7 @@ UPDATE session_artifacts
 SET registered_at = COALESCE(registered_at, ?1),
     file_dev = ?2, file_ino = ?3, file_birth = ?4,
     file_generation = ?5, file_mtime = ?6
-WHERE session_id = ?7 AND path = ?8
+WHERE folder = ?7 AND path = ?8
 `
 
 type RegisterSessionArtifactParams struct {
@@ -323,6 +337,16 @@ func (q *Queries) RegisterSessionArtifact(ctx context.Context, arg RegisterSessi
 		arg.SessionID,
 		arg.Path,
 	)
+	return err
+}
+
+const releaseSessionArtifacts = `-- name: ReleaseSessionArtifacts :exec
+UPDATE session_artifacts SET session_id = NULL WHERE session_id = ?1
+`
+
+// For a session about to be deleted with its artifacts kept.
+func (q *Queries) ReleaseSessionArtifacts(ctx context.Context, sessionID *domain.SessionID) error {
+	_, err := q.db.ExecContext(ctx, releaseSessionArtifacts, sessionID)
 	return err
 }
 

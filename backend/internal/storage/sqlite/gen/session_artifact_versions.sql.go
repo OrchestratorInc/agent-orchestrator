@@ -15,7 +15,7 @@ import (
 const countSessionArtifactVersionsBySHA = `-- name: CountSessionArtifactVersionsBySHA :one
 SELECT COUNT(*) FROM session_artifact_versions AS v
 JOIN session_artifacts AS a ON a.id = v.artifact_id
-WHERE a.session_id = ?1 AND v.sha256 = ?2
+WHERE a.folder = ?1 AND v.sha256 = ?2
 `
 
 type CountSessionArtifactVersionsBySHAParams struct {
@@ -30,11 +30,32 @@ func (q *Queries) CountSessionArtifactVersionsBySHA(ctx context.Context, arg Cou
 	return count, err
 }
 
+const deleteKeptArtifactVersionsExcept = `-- name: DeleteKeptArtifactVersionsExcept :exec
+DELETE FROM session_artifact_versions
+WHERE artifact_id IN (SELECT a.id FROM session_artifacts AS a WHERE a.folder = ?1)
+  AND (artifact_id NOT IN (SELECT CAST(j.value AS TEXT) FROM json_each(CAST(?2 AS TEXT)) AS j)
+    OR version < (
+        SELECT MAX(m.version) FROM session_artifact_versions AS m
+        WHERE m.artifact_id = session_artifact_versions.artifact_id
+    ))
+`
+
+type DeleteKeptArtifactVersionsExceptParams struct {
+	SessionID   domain.SessionID
+	ArtifactIds string
+}
+
+// Leaves only the newest version of each artifact in artifact_ids, a JSON array.
+func (q *Queries) DeleteKeptArtifactVersionsExcept(ctx context.Context, arg DeleteKeptArtifactVersionsExceptParams) error {
+	_, err := q.db.ExecContext(ctx, deleteKeptArtifactVersionsExcept, arg.SessionID, arg.ArtifactIds)
+	return err
+}
+
 const deleteSessionArtifactPathVersions = `-- name: DeleteSessionArtifactPathVersions :many
 DELETE FROM session_artifact_versions
 WHERE artifact_id = (
     SELECT a.id FROM session_artifacts AS a
-    WHERE a.session_id = ?1 AND a.path = ?2
+    WHERE a.folder = ?1 AND a.path = ?2
 )
 RETURNING sha256
 `
@@ -154,7 +175,7 @@ func (q *Queries) InsertSessionArtifactVersion(ctx context.Context, arg InsertSe
 const listLatestSessionArtifactVersions = `-- name: ListLatestSessionArtifactVersions :many
 SELECT v.artifact_id, v.version, v.sha256, v.size, v.content_type, v.mtime, v.created_at, v.source, v.harness, v.restored_from, a.path FROM session_artifact_versions AS v
 JOIN session_artifacts AS a ON a.id = v.artifact_id
-WHERE a.session_id = ?1
+WHERE a.folder = ?1
   AND v.version = (
       SELECT MAX(m.version) FROM session_artifact_versions AS m
       WHERE m.artifact_id = v.artifact_id
@@ -205,7 +226,7 @@ func (q *Queries) ListLatestSessionArtifactVersions(ctx context.Context, session
 const listSessionArtifactVersions = `-- name: ListSessionArtifactVersions :many
 SELECT v.artifact_id, v.version, v.sha256, v.size, v.content_type, v.mtime, v.created_at, v.source, v.harness, v.restored_from FROM session_artifact_versions AS v
 JOIN session_artifacts AS a ON a.id = v.artifact_id
-WHERE a.session_id = ?1 AND a.path = ?2
+WHERE a.folder = ?1 AND a.path = ?2
 ORDER BY v.version DESC
 `
 
