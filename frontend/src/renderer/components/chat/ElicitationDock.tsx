@@ -451,15 +451,22 @@ function FormRequest({
 	const opened = useRef({ values, step: activeQuestion });
 	useEffect(() => {
 		const untouched = values === opened.current.values && activeQuestion === opened.current.step;
-		if (untouched && !questionDraft(activity.id)) return;
+		if (untouched && !questionDraft(activity.id) && !initialDraft) return;
 		keepQuestionDraft(activity.id, untouched ? { ...questionDraft(activity.id), values, step: activeQuestion } : { values, step: activeQuestion });
-	}, [activity.id, values, activeQuestion]);
+	}, [activity.id, values, activeQuestion, initialDraft]);
 	const [collapsed, setCollapsed] = useState(false);
 	const [draftError, setDraftError] = useState<string>();
 	const isPending = activity.status === "pending";
 	const isPendingRef = useRef(isPending);
 	isPendingRef.current = isPending;
-	const hasEditedRef = useRef(false);
+	const hasEditedRef = useRef(
+		Boolean(
+			saved &&
+			(!initialDraft ||
+				saved.step !== initialDraft.activeQuestion ||
+				JSON.stringify(saved.values) !== JSON.stringify(initialDraft.values)),
+		),
+	);
 	const pendingDraftRef = useRef<{ values: Record<string, InputValue>; activeQuestion: number } | null>(null);
 
 	useEffect(() => {
