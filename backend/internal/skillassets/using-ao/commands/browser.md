@@ -54,16 +54,16 @@ Use **`ao browser batch`** or single commands instead when driving **Chrome mode
 ```js
 // 1. Open and read a page in Call 1 (openTab automatically closes a lone blank tab; snapshot includes <select> <option> labels & values):
 page = await openTab('https://app.example.com/dashboard');
-const s = await snapshot(page);
+const s = await snapshot(page, { interactive: true });
 console.log(s);
 
 // 2. Act on a ref the snapshot printed, then auto-diff:
 await page.ref('e12').click();
-const s2 = await snapshot(page);
+const s2 = await snapshot(page, { interactive: true });
 console.log(s2);
 
-// 3. Once you know the layout, print only the lines you need, not the page again:
-console.log(s2.tree.match(/.+/g).filter((l) => /total/i.test(l)).join('\n'));
+// 3. For plain text, take the full snapshot and print only the lines you need:
+console.log((await snapshot(page)).tree.match(/.+/g).filter((l) => /total/i.test(l)).join('\n'));
 
 // 4. Pass reset: true to browser_run to clear persistent QuickJS bindings (and any viewport override).
 ```
@@ -71,7 +71,7 @@ console.log(s2.tree.match(/.+/g).filter((l) => /total/i.test(l)).join('\n'));
 Follow this workflow discipline inside `browser_run`:
 
 1. **Reading escalation:** When the target URL is known and no task page is open
-   yet, open and read it in Call 1 (`page = await openTab(url); console.log(await snapshot(page));`)
+   yet, open and read it in Call 1 (`page = await openTab(url); console.log(await snapshot(page, { interactive: true }));`)
    instead of snapping `about:blank` first — never open a page and answer
    without reading it. Never guess the address of a page inside a site: follow a
    link or search for it. To act on a page, start with

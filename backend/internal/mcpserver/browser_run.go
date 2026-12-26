@@ -71,7 +71,7 @@ How to work: look, act on a ref, look again.
 - If the next step depends on the page an action leads to, end the call with a snapshot of it and act on its refs in the next call. Do not write clicks for a page you have not seen.
 - Put steps together only when you already know them all: dismiss a cookie banner, fill the form, submit, then snapshot.
 - Printed text is re-read in every later call, so print only what you need.
-- When the target URL is known and no task page is open yet, open and read it in the first call: page = await openTab(url); console.log(await snapshot(page));
+- When the target URL is known and no task page is open yet, open and read it in the first call: page = await openTab(url); console.log(await snapshot(page, { interactive: true }));
 - Once a flow works for one item, do the rest in one call. Write a helper once and reuse it.
 - Carry on from the page you have open. Do not go back to the start for each item.
 - Close tabs in the call that finishes with them.
