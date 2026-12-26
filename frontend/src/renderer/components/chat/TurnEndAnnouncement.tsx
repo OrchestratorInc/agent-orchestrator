@@ -5,19 +5,30 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import type { ConversationItem } from "../../types/conversation";
 import { turnOutcomeLabel, type TurnEnding } from "./ChatTimelineItems";
+import { pullRequestChipLabel } from "./PullRequestLink";
 
 const SPOKEN_MAX_CHARS = 1_000;
 const CLEAR_AFTER_MS = 5_000;
 
 const INLINE_PARENTS = new Set(["paragraph", "heading", "emphasis", "strong", "delete", "link", "linkReference", "tableCell"]);
 
+function htmlText(html: string): string {
+	const { body } = new DOMParser().parseFromString(html, "text/html");
+	for (const element of body.querySelectorAll("*")) element.append(" ");
+	return body.textContent ?? "";
+}
+
 function spokenNode(node: Root | RootContent): string {
 	if (node.type === "code" || node.type === "definition") return "";
-	if (node.type === "html" || node.type === "break") return " ";
+	if (node.type === "break") return " ";
+	if (node.type === "html") return htmlText(node.value);
 	if (node.type === "image" || node.type === "imageReference") return node.alt ?? "";
 	if ("value" in node) return node.value;
 	if (!("children" in node)) return "";
-	return node.children.map((child) => spokenNode(child as RootContent)).join(INLINE_PARENTS.has(node.type) ? "" : " ");
+	const text = node.children.map((child) => spokenNode(child as RootContent)).join(INLINE_PARENTS.has(node.type) ? "" : " ");
+	if (node.type !== "link" && node.type !== "linkReference") return text;
+	const pullRequest = pullRequestChipLabel(node.type === "link" ? node.url : text, text);
+	return pullRequest ? `${pullRequest.repo ?? ""}#${pullRequest.number}` : text;
 }
 
 export function spokenText(markdown: string): string {
@@ -30,7 +41,7 @@ function outcomeText(row: HTMLElement | null | undefined): string | undefined {
 	return actions ? row?.innerText.replace(actions, "") : row?.innerText;
 }
 
-type Turn = { key: string; turnId?: string; live?: boolean; earlierSegment?: true; outcome?: TurnEnding; items: ConversationItem[] };
+type Turn = { key: string; turnId?: string; live?: boolean; earlierSegment?: true; outcome?: TurnEnding; switchReplacesOutcome?: boolean; items: ConversationItem[] };
 
 /** The log itself is not a live region: streaming and scrolling redraw it all the time. */
 export function TurnEndAnnouncement({ quiet, turns, viewportRef }: {
@@ -43,14 +54,16 @@ export function TurnEndAnnouncement({ quiet, turns, viewportRef }: {
 	const [ended, setEnded] = useState<{ count: number; text: string }>();
 	useEffect(() => {
 		for (const turn of turns) {
-			const id = turn.turnId ?? turn.key;
-			if (turn.live) running.current.add(id);
-			else if (turn.outcome && !turn.earlierSegment && running.current.delete(id)) {
+			// A sent message keeps its key when the daemon gives its turn an id; a steered turn keeps its id.
+			const ids = turn.turnId && !turn.earlierSegment ? [turn.key, turn.turnId] : [turn.key];
+			if (turn.live) ids.forEach((id) => running.current.add(id));
+			else if (turn.outcome && ids.filter((id) => running.current.delete(id)).length > 0 && !turn.earlierSegment) {
 				const row = viewportRef.current?.querySelector(`[data-chat-turn="${CSS.escape(turn.key)}"]`);
 				const reply = turn.items.findLast((item) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "");
 				const shown = reply && (row ? row.querySelector(`[data-chat-focus-id="${CSS.escape(reply.id)}"]`) : !quiet);
+				const stopped = row?.querySelector<HTMLElement>("[data-turn-outcome]") ?? row?.querySelector<HTMLElement>("[data-compaction-failed]");
 				const text = turn.outcome.state !== "completed"
-					? row ? outcomeText(row.querySelector<HTMLElement>("[data-turn-outcome]")) : quiet ? undefined : turnOutcomeLabel(turn.outcome)
+					? stopped ? outcomeText(stopped) : quiet || turn.switchReplacesOutcome ? undefined : turnOutcomeLabel(turn.outcome)
 					: shown && reply.kind === "message" ? spokenText(reply.text) : undefined;
 				if (text?.trim()) setEnded((current) => ({ count: (current?.count ?? 0) + 1, text: text.trim() }));
 			}
