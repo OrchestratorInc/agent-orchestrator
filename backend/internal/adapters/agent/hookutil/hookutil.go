@@ -345,9 +345,14 @@ func excludeFromGit(dir string, names []string) error {
 }
 
 // aoOwnedPath reports whether a workspace path can only be AO's: it passes
-// through AO's using-ao skill or names an AO marker or AO-prefixed file.
+// through AO's using-ao skill, Kiro's AO agent profile, or an AO marker or
+// AO-prefixed file.
 func aoOwnedPath(rel string) bool {
-	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+	slash := filepath.ToSlash(rel)
+	if slash == ".kiro/agents/ao.json" || strings.HasSuffix(slash, "/.kiro/agents/ao.json") {
+		return true
+	}
+	for _, part := range strings.Split(slash, "/") {
 		lower := strings.ToLower(part)
 		if lower == "using-ao" || strings.Contains(lower, "ao-managed") ||
 			strings.HasPrefix(strings.TrimPrefix(lower, "."), "ao-") || strings.HasPrefix(strings.TrimPrefix(lower, "."), "ao_") {
@@ -361,7 +366,7 @@ func aoOwnedPath(rel string) bool {
 func gitRepository(dir string) (root, commonDir string, ok bool) {
 	for current := filepath.Clean(dir); ; current = filepath.Dir(current) {
 		gitPath := filepath.Join(current, ".git")
-		if info, err := os.Lstat(gitPath); err == nil {
+		if info, err := os.Stat(gitPath); err == nil {
 			gitDir := gitPath
 			if !info.IsDir() {
 				data, err := os.ReadFile(gitPath) //nolint:gosec // the workspace's own .git file
@@ -379,7 +384,11 @@ func gitRepository(dir string) (root, commonDir string, ok bool) {
 				if common := strings.TrimSpace(string(data)); common != "" {
 					commonDir = common
 					if !filepath.IsAbs(common) {
-						commonDir = filepath.Join(gitDir, common)
+						base := gitDir
+						if resolved, err := filepath.EvalSymlinks(gitDir); err == nil {
+							base = resolved
+						}
+						commonDir = filepath.Join(base, common)
 					}
 				}
 			}
