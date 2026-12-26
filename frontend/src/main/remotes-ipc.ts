@@ -48,11 +48,14 @@ export async function updateSavedRemote(
 	changes: RemoteChanges,
 	disconnect: Disconnect,
 	probe: (entry: RemoteEntry) => Promise<RemoteHealth> = probeRemote,
+	commit: (write: () => Promise<void>) => Promise<void> = (write) => write(),
 ): Promise<RemoteHealth> {
 	const health = await probe(applyRemoteChanges(await findRemote(path, url), changes));
 	if (health !== "online") return health;
-	await updateRemote(path, url, changes);
-	await disconnect(url);
+	await commit(async () => {
+		await updateRemote(path, url, changes);
+		await disconnect(url);
+	});
 	return health;
 }
 

@@ -40,6 +40,11 @@ afterEach(() => {
 	useUiStore.setState({ developerMode: false, remoteHosts: false });
 });
 
+/** Renders between ticks, as the app does, so each retry sees the state the last one left. */
+async function pass(ms: number) {
+	for (let left = ms; left > 0; left -= 500) await act(async () => { await vi.advanceTimersByTimeAsync(Math.min(left, 500)); });
+}
+
 it("does not connect to saved boxes until Remote hosts is enabled", async () => {
 	const { result } = renderHook(() => useRemoteHosts());
 	await waitFor(() => expect(result.current.hosts).toHaveLength(0));
@@ -184,7 +189,7 @@ it("keeps healthy hosts visible while rechecking a failed one", async () => {
 	expect(result.current.hosts.map((host) => [host.hostId, host.status])).toEqual([["box-a", "offline"], ["box-b", "connected"]]);
 });
 
-it("keeps a connected host through unanswered checks, and drops it only after 20 s of them", async () => {
+it("keeps a connected host through unanswered checks, and drops it only after 30 s of them", async () => {
 	vi.useFakeTimers();
 	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }]);
 	const connect = remotes.connect.getMockImplementation()!;
@@ -203,11 +208,12 @@ it("keeps a connected host through unanswered checks, and drops it only after 20
 	expect(result.current.hosts[0]).not.toHaveProperty("missedCheck");
 	expect(remotes.disconnect).not.toHaveBeenCalled();
 	answering = false;
-	await act(async () => { requestRemoteHostCheck("box-a"); await vi.advanceTimersByTimeAsync(19_000); });
-	expect(result.current.hosts[0]?.status).toBe("connected");
+	await act(async () => { requestRemoteHostCheck("box-a"); await vi.advanceTimersByTimeAsync(0); });
+	await pass(28_000);
+	expect(result.current.hosts[0]).toMatchObject({ status: "connected", missedCheck: true });
 	expect(connectedHosts()).toContain("box-a");
-	await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
-	expect(result.current.hosts[0]).toMatchObject({ status: "offline", unreachable: true });
+	await pass(5_500);
+	expect(result.current.hosts[0]).toMatchObject({ status: "offline", unreachable: true, cantReach: true, wasConnected: true });
 	expect(result.current.hosts[0]).not.toHaveProperty("missedCheck");
 	expect(remotes.disconnect).toHaveBeenCalledWith("http://box-a:3001");
 	expect(connectedHosts()).not.toContain("box-a");
@@ -453,4 +459,73 @@ it("keeps retrying an offline host when Retry cannot read the saved hosts", asyn
 	const attempts = remotes.connect.mock.calls.length;
 	await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
 	expect(remotes.connect.mock.calls.length).toBeGreaterThan(attempts);
+});
+
+const offline = async (url: string) => { throw new Error(`host ${url} is offline`); };
+
+async function connectedBoxA() {
+	vi.useFakeTimers();
+	vi.spyOn(Math, "random").mockReturnValue(1);
+	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }]);
+	useUiStore.setState({ remoteHosts: true });
+	const { result } = renderHook(() => useRemoteHosts());
+	await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+	expect(result.current.hosts[0]?.status).toBe("connected");
+	return result;
+}
+
+it("does not drop a connection on two failed checks a long sleep apart", async () => {
+	const result = await connectedBoxA();
+	remotes.connect.mockImplementation(offline);
+	await act(async () => { requestRemoteHostCheck("box-a"); await vi.advanceTimersByTimeAsync(0); });
+	vi.setSystemTime(Date.now() + 60 * 60_000);
+	await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+	expect(remotes.connect).toHaveBeenCalledTimes(3);
+	expect(result.current.hosts[0]).toMatchObject({ status: "connected", missedCheck: true });
+	expect(remotes.disconnect).not.toHaveBeenCalled();
+});
+
+it.each([["focus"], ["online"]])("checks a reconnecting host at once on %s", async (event) => {
+	const result = await connectedBoxA();
+	remotes.connect.mockImplementationOnce(offline);
+	await act(async () => { requestRemoteHostCheck("box-a"); await vi.advanceTimersByTimeAsync(0); });
+	expect(result.current.hosts[0]).toMatchObject({ missedCheck: true });
+	await act(async () => { window.dispatchEvent(new Event(event)); await vi.advanceTimersByTimeAsync(0); });
+	expect(result.current.hosts[0]).toEqual({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", status: "connected" });
+});
+
+it("says a host can't be reached after 30 s, keeps retrying, and recovers", async () => {
+	vi.useFakeTimers();
+	vi.spyOn(Math, "random").mockReturnValue(1);
+	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }]);
+	const connect = remotes.connect.getMockImplementation()!;
+	remotes.connect.mockImplementation(offline);
+	useUiStore.setState({ remoteHosts: true });
+	const { result } = renderHook(() => useRemoteHosts());
+	await pass(29_000);
+	expect(result.current.hosts[0]).toMatchObject({ status: "offline", unreachable: true });
+	expect(result.current.hosts[0]).not.toHaveProperty("cantReach");
+	await pass(1_500);
+	expect(result.current.hosts[0]).toMatchObject({ status: "offline", cantReach: true });
+	const attempts = remotes.connect.mock.calls.length;
+	await pass(31_000);
+	expect(remotes.connect.mock.calls.length).toBeGreaterThan(attempts);
+	remotes.connect.mockImplementation(connect);
+	await pass(31_000);
+	expect(result.current.hosts[0]).toEqual({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", status: "connected" });
+});
+
+it("does not blame the host while Orchestrator on this computer is not ready, and connects once it is", async () => {
+	vi.useFakeTimers();
+	vi.spyOn(Math, "random").mockReturnValue(1);
+	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }]);
+	remotes.connect.mockResolvedValueOnce({ failure: "Orchestrator on this computer is not ready, so the remote host was not checked." });
+	useUiStore.setState({ remoteHosts: true });
+	const { result } = renderHook(() => useRemoteHosts());
+	await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+	expect(result.current.hosts[0]).toMatchObject({ status: "offline", localNotReady: true });
+	expect(result.current.hosts[0]).not.toHaveProperty("unreachable");
+	expect(result.current.hosts[0]).not.toHaveProperty("error");
+	await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+	expect(result.current.hosts[0]?.status).toBe("connected");
 });

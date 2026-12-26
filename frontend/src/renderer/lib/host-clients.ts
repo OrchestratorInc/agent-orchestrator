@@ -90,6 +90,7 @@ export function clientForSessionHost(hostId?: HostId) {
 
 export async function connectHost(url: string, hostId?: HostId, shouldAdopt: () => boolean = () => true): Promise<ConnectedHost> {
 	const host = await aoBridge.remotes.connect(url, hostId);
+	if ("failure" in host) throw new Error(host.failure);
 	if (!shouldAdopt()) return host;
 	let replaced = false;
 	for (const [oldId, oldHost] of hosts) {

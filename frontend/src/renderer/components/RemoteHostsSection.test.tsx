@@ -91,9 +91,9 @@ it("shows Connecting… for a Retry that fails at once, then says why it failed"
 	await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_FEEDBACK_MS - 1); });
 	expect(row).toHaveTextContent("Connecting");
 	await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-	expect(screen.getByRole("button", { name: "Retry Orchestrator" })).toHaveTextContent(/Retry$/);
-	expect(screen.getByTestId("remote-host-failure")).toHaveTextContent("Couldn't reach Orchestrator. It isn't answering at its address.");
-	expect(screen.getByRole("button", { name: "Retry Orchestrator" })).toHaveAttribute("title", expect.stringContaining("isn't answering"));
+	expect(screen.getByRole("button", { name: "Retry Orchestrator" })).toHaveTextContent(/Connecting…$/);
+	expect(screen.getByTestId("remote-host-failure")).toHaveTextContent("Couldn't reach Orchestrator. It may be asleep or off the network.");
+	expect(screen.getByRole("button", { name: "Retry Orchestrator" })).toHaveAttribute("title", expect.stringContaining("may be asleep"));
 });
 
 it("ignores clicks while a Retry is still showing, and recovers when the retry itself throws", async () => {
@@ -110,7 +110,7 @@ it("ignores clicks while a Retry is still showing, and recovers when the retry i
 it.each([
 	["a connect error", { error: "Host does not belong to this account." }, "Host does not belong to this account."],
 	["a rejected password", { failureReason: "unauthorized" as const }, "The host rejected this device."],
-	["an unknown failure", {}, "Host is offline. Check its address and password."],
+	["an unknown failure", {}, "Can't reach this host. Check that it is on and that its address is right."],
 ])("says why the host is offline after %s", async (_name, change, reason) => {
 	vi.useFakeTimers();
 	renderHosts([{ hostId: "h_x", label: "Box", url: "https://box.example.test", status: "offline", ...change }]);
@@ -171,7 +171,7 @@ it("says why when a Retry outlasts its feedback and the host settles offline aft
 	await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_FEEDBACK_MS + 50); });
 	await act(async () => { finish(); });
 	rerenderHosts([dead]);
-	expect(screen.getByTestId("remote-host-failure")).toHaveTextContent("It isn't answering at its address.");
+	expect(screen.getByTestId("remote-host-failure")).toHaveTextContent("It may be asleep or off the network.");
 });
 
 it("still says why when a newer refresh took over the Retry and failed after its feedback ended", async () => {
@@ -182,7 +182,7 @@ it("still says why when a newer refresh took over the Retry and failed after its
 	await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_FEEDBACK_MS); });
 	expect(screen.queryByTestId("remote-host-failure")).toBeNull();
 	rerenderHosts([dead]);
-	expect(screen.getByTestId("remote-host-failure")).toHaveTextContent("It isn't answering at its address.");
+	expect(screen.getByTestId("remote-host-failure")).toHaveTextContent("It may be asleep or off the network.");
 });
 
 it("does not say a host that refused this device could not be reached", async () => {

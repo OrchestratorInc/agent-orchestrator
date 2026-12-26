@@ -29,7 +29,7 @@ it("shows Connecting… for a Retry that fails at once, then says why", async ()
 	expect(retry).toHaveBeenCalledOnce();
 	expect(screen.getByRole("button", { name: /Connecting/ })).toBeDisabled();
 	await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_FEEDBACK_MS); });
-	expect(screen.getByTestId("host-offline-reason")).toHaveTextContent("It isn't answering at its address.");
+	expect(screen.getByTestId("host-offline-reason")).toHaveTextContent("It may be asleep or off the network.");
 });
 
 it("recovers when the retry itself throws, and drops the reason once the host connects", async () => {
@@ -52,6 +52,23 @@ it("gives the same reason the sidebar does, for every failure", async () => {
 	expect(offlineReason(dead, t)).toBe("remote.notAnswering");
 	expect(offlineReason({ ...dead, unreachable: undefined, error: "disk full" }, t)).toBe("disk full");
 	expect(offlineReason(undefined, t)).toBe("remote.hostOffline");
+});
+
+it.each<[string, Partial<RemoteHost>, string, string | undefined]>([
+	["the first connection", { unreachable: true }, "Connecting to Old Mac…", undefined],
+	["a dropped connection still being retried", { unreachable: true, wasConnected: true }, "Reconnecting to Old Mac…", undefined],
+	["checks that kept failing", { unreachable: true, wasConnected: true, cantReach: true }, "Can't reach Old Mac", "It may be asleep or off the network. Orchestrator is still trying."],
+	["a rejected credential", { failureReason: "unauthorized" }, "Access rejected", "Pair again with a new pairing code from the host."],
+	["an incompatible version", { failureReason: "incompatible" }, "Update Orchestrator", "Orchestrator versions are incompatible."],
+	["a local daemon that is not ready", { localNotReady: true }, "Waiting for Orchestrator on this computer…", undefined],
+])("names %s", (_name, change, title, reason) => {
+	renderStatus({ ...dead, unreachable: undefined, ...change }, vi.fn());
+	const status = screen.getByTestId("host-offline");
+	expect(status).toHaveTextContent(title);
+	if (reason) expect(screen.getByTestId("host-offline-reason")).toHaveTextContent(reason);
+	else expect(screen.queryByTestId("host-offline-reason")).toBeNull();
+	if (change.failureReason !== "unauthorized") expect(status).not.toHaveTextContent(/password/i);
+	expect(screen.getByRole("button", { name: change.failureReason === "unauthorized" ? "Pair again" : "Retry Old Mac" })).toBeEnabled();
 });
 
 it("reads as reconnecting, not offline, while a connected host misses its checks", () => {
