@@ -10,6 +10,7 @@ import { forgetLastModels, rememberLastEffort, rememberLastModel } from "../../l
 import { useUiStore } from "../../stores/ui-store";
 import { agentReadiness, type AgentReadinessSnapshot } from "../../test/agent-readiness-fixtures";
 import { AgentModelPicker, autoCompactKind, hasPendingEffortDiff, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
+import { TurnSettingsBar } from "./TurnSettingsBar";
 
 const unavailableGet = vi.hoisted(() => vi.fn());
 const readiness = vi.hoisted(() => ({ agents: [] as unknown[] }));
@@ -259,6 +260,58 @@ describe("AgentModelPicker", () => {
 	const empty: Partial<PickerSource> = { models: [], modelId: undefined, modelLabel: "Claude Code" };
 	const pickerTrigger = () => screen.getByRole("button", { name: /Agent, model and reasoning effort/ });
 	const modelsLoading = () => screen.queryByRole("menuitem", { name: "Loading models…" });
+
+	it.each(["local", "cloud"])("recovers a failed %s list without offering a false default during retry", async (scope) => {
+		const user = userEvent.setup();
+		const retry = Promise.withResolvers<unknown>();
+		const cloud = scope === "cloud";
+		const load = vi.fn().mockRejectedValueOnce(new Error("Transport failed")).mockReturnValue(retry.promise);
+		if (cloud) cloudModels.mockImplementation(load);
+		else catalogOverrides.set("codex", load);
+		const onPendingChange = vi.fn();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<AgentModelPicker currentHarness="claude-code" current={{ models: [], modelLabel: "Claude Code", efforts: [] }}
+					agentSwitch={{ projectId: "p", cloudOrgId: cloud ? "org" : undefined, agents: [{ id: "codex", label: "Codex" }],
+						pending: { harness: "codex" }, onPendingChange }} />
+			</QueryClientProvider>,
+		);
+		fireEvent.keyDown(pickerTrigger(), { key: "Enter" });
+		expect(await screen.findByText("Could not load models.")).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("menuitem", { name: "Retry" }));
+		expect(modelsLoading()).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
+		await act(async () => retry.resolve(cloud
+			? { source: "worker", models: [{ id: "x", displayName: "Recovered", default: true }] }
+			: { models: [{ id: "x", label: "Recovered", isDefault: true }] }));
+		const row = await screen.findByRole("menuitemradio", { name: /Recovered/ });
+		expect(row).toHaveAttribute("aria-checked", "true");
+		expect(modelsLoading()).not.toBeInTheDocument();
+		expect(onPendingChange).not.toHaveBeenCalled();
+	});
+
+	it("drops the open search and retained restart rows when changing environments with the same model ID", async () => {
+		const user = userEvent.setup();
+		const client = new QueryClient();
+		const bar = (scope: string, loading = false) => (
+			<QueryClientProvider client={client}>
+				<TurnSettingsBar harness="codex" models={loading ? [] : [{ id: "shared", displayName: scope, default: true, efforts: [] }]}
+					settings={{ model: "shared" }} permissionsFixed modelsLoading={loading} onChange={vi.fn()}
+					agentSwitch={{ projectId: "", cloudOrgId: scope === "Cloud" ? "org" : undefined, agents: [], onPendingChange: vi.fn() }} />
+			</QueryClientProvider>
+		);
+		const { rerender } = render(bar("Local"));
+		for (const [from, to] of [["Local", "Cloud"], ["Cloud", "Local"]]) {
+			await user.click(pickerTrigger());
+			await user.type(screen.getByRole("searchbox"), from);
+			rerender(bar(to, true));
+			expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+			expect(pickerTrigger()).not.toHaveTextContent(from);
+			rerender(bar(to));
+			expect(pickerTrigger()).toHaveTextContent(to);
+		}
+	});
 
 	it("shows a disabled model-loading row for an empty refreshing catalog", async () => {
 		catalogOverrides.set("claude-code", () => ({ models: [], refreshState: "refreshing" }));

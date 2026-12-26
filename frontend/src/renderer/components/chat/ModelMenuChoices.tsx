@@ -6,14 +6,19 @@ import { cn } from "../../lib/utils";
 const INITIAL_VISIBLE_COUNT = 100;
 const MAX_SEARCH_RESULTS = 50;
 const BATCH_SIZE = 50;
-// A settings row under the list.
-const FOOTER_ROW = '[role^="menuitem"]:not([data-disabled])';
+const ENABLED_ROW = '[role^="menuitem"]:not([data-disabled]):not([aria-disabled="true"])';
+
+function listTarget(list: HTMLElement | null) {
+	return list?.querySelector<HTMLElement>(`${ENABLED_ROW}[aria-checked="true"][role="menuitemradio"]`)
+		?? list?.querySelector<HTMLElement>(ENABLED_ROW);
+}
+
 // The height held while open, capped by the room Radix leaves the menu less the menu surface's
 // padding and border, so it can never hold the menu taller than the window allows.
 const HELD_HEIGHT_CLASS = "min-h-[min(var(--model-menu-held,0px),calc(var(--radix-dropdown-menu-content-available-height,100vh)-var(--space-2)-2px))]";
 
 /** Mounted inside menu content so closing either menu also clears its query. */
-export function ModelMenuChoices<T extends { id: string; label: string }>({
+export function ModelMenuChoices<T extends { id: string; label: string; unavailableReason?: string }>({
 	models,
 	selectedId,
 	searchable,
@@ -70,29 +75,32 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 }) {
 	const { t } = useTranslation();
 	const [search, setSearch] = useState("");
-	const showSearch = searchable ?? models.length >= 10;
+	const [searchFocused, setSearchFocused] = useState(false);
+	const showSearch = searchable ?? (models.length >= 10 || searchFocused || search !== "");
 	const query = showSearch ? search.trim() : "";
 	const normalizedQuery = query.toLocaleLowerCase();
 	// A query or large catalog can contain hundreds of rows (e.g. OpenCode has 500+ models);
 	// rendering them all at once freezes the menu on open. Window initial render and append on scroll.
-	const lowered = useMemo(() => models.map((model) => model.label.toLocaleLowerCase()), [models]);
+	const searching = Boolean(normalizedQuery);
+	const lowered = useMemo(() => searching ? models.map((model) => model.label.toLocaleLowerCase()) : [], [models, searching]);
 	const allMatches = useMemo(() => {
-		if (!normalizedQuery) return browse ?? models;
-		const found = models.filter((_, index) => lowered[index].includes(normalizedQuery));
-		if (!leads) return found;
-		return [...found.filter((model) => leads(model, normalizedQuery)), ...found.filter((model) => !leads(model, normalizedQuery))];
-	}, [browse, models, lowered, normalizedQuery, leads]);
-
-	const initialLimit = useMemo(() => {
-		if (normalizedQuery) return MAX_SEARCH_RESULTS;
-		if (selectedId) {
-			const index = allMatches.findIndex((m) => m.id === selectedId);
-			if (index >= INITIAL_VISIBLE_COUNT) {
-				return Math.min(index + 10, allMatches.length);
-			}
+		if (!normalizedQuery) {
+			const list = browse ?? models;
+			if (!selectedId || list.length <= INITIAL_VISIBLE_COUNT) return list;
+			const index = list.findIndex((model) => model.id === selectedId);
+			if (index < INITIAL_VISIBLE_COUNT) return list;
+			return [list[index], ...list.slice(0, index), ...list.slice(index + 1)];
 		}
-		return INITIAL_VISIBLE_COUNT;
-	}, [normalizedQuery, selectedId, allMatches]);
+		const first: T[] = [];
+		const rest: T[] = [];
+		for (const [index, model] of models.entries()) {
+			if (!lowered[index].includes(normalizedQuery)) continue;
+			if (leads?.(model, normalizedQuery)) first.push(model);
+			else rest.push(model);
+		}
+		return first.concat(rest);
+	}, [browse, models, lowered, normalizedQuery, leads, selectedId]);
+	const initialLimit = searching ? MAX_SEARCH_RESULTS : INITIAL_VISIBLE_COUNT;
 
 	// Which list is shown: a query's matches, or the browsed rows.
 	const listKey = normalizedQuery ? `query:${normalizedQuery}` : `browse:${browseKey ?? ""}`;
@@ -111,11 +119,12 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 	const loadMore = useCallback(() => {
 		if (hasMore) setLoaded({ list: listKey, count: matches.length + BATCH_SIZE });
 	}, [hasMore, matches.length, listKey]);
-	const [searchFocused, setSearchFocused] = useState(false);
-	const searchActiveID = normalizedQuery && searchFocused ? (pickable ? matches.find(pickable) : matches[0])?.id : undefined;
+	const searchActiveID = searching && searchFocused
+		? matches.find((model) => !model.unavailableReason && (!pickable || pickable(model)))?.id
+		: undefined;
 	const optionIDPrefix = useId();
 	const optionID = useCallback(
-		(id: string) => `${optionIDPrefix}-option-${id.replace(/[^a-zA-Z0-9_-]/g, "-")}`,
+		(id: string) => `${optionIDPrefix}-option-${encodeURIComponent(id)}`,
 		[optionIDPrefix],
 	);
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -170,10 +179,8 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 	// the footer's first enabled row. A disabled row is never the landing spot. With nothing below
 	// at all (a terminal's rail before another agent is picked), the search takes focus instead.
 	const focusList = () => {
-		const scroller = scrollRef.current;
-		const target = scroller?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([data-disabled])')
-			?? scroller?.querySelector<HTMLElement>('[role^="menuitem"]:not([data-disabled])')
-			?? footerRef.current?.querySelector<HTMLElement>(FOOTER_ROW)
+		const target = listTarget(scrollRef.current)
+			?? footerRef.current?.querySelector<HTMLElement>(ENABLED_ROW)
 			?? searchRef.current;
 		target?.focus();
 	};
@@ -182,7 +189,7 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 		if (event.key === "Backspace") {
 			event.preventDefault();
 			searchRef.current.focus();
-			setSearch((current) => current.slice(0, -1));
+			setSearch((current) => Array.from(current).slice(0, -1).join(""));
 			return true;
 		}
 		if (event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -218,18 +225,16 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 	useLayoutEffect(() => {
 		const scroller = scrollRef.current;
 		const stepped = refocusListAfterStep.current;
-		const lostAfterUpdate = listFocusedRef.current
-			&& scroller !== null
-			&& !scroller.contains(document.activeElement)
-			&& document.activeElement === document.body;
+		const active = document.activeElement;
+		const lostAfterUpdate = listFocusedRef.current && (active === document.body
+			|| (scroller?.contains(active) && active?.matches('[data-disabled], [aria-disabled="true"]')));
 		if (!stepped && !lostAfterUpdate) return;
 		refocusListAfterStep.current = false;
-		const target = scroller?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([data-disabled])')
-			?? scroller?.querySelector<HTMLElement>('[role^="menuitem"]:not([data-disabled])');
+		const target = listTarget(scroller);
 		if (target) target.focus();
 		else {
 			listFocusedRef.current = false;
-			focusHeader();
+			if (!focusHeader()) searchRef.current?.focus();
 		}
 	}, [browseKey, matches]);
 	return (
@@ -250,14 +255,9 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 						event.stopPropagation();
 						if (event.key === "Enter") {
 							event.preventDefault();
-							if (!normalizedQuery) return;
-							const highlighted = searchActiveID
-								? document.getElementById(optionID(searchActiveID))
-								: null;
-							(
-								highlighted ??
-								scrollRef.current?.querySelector<HTMLElement>('[role="menuitemradio"]:not([data-disabled])')
-							)?.click();
+							if (searchActiveID === undefined) return;
+							const highlighted = document.getElementById(optionID(searchActiveID));
+							if (highlighted?.matches(ENABLED_ROW) && scrollRef.current?.contains(highlighted)) highlighted.click();
 							return;
 						}
 						if (
@@ -270,14 +270,15 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 							onBrowseStep(event.key === "ArrowRight" ? 1 : -1);
 							return;
 						}
-						if (event.key === "ArrowDown" && !normalizedQuery && focusHeader()) {
+						const forward = event.key === "ArrowDown" || (event.key === "Tab" && !event.shiftKey);
+						if (forward && !normalizedQuery && focusHeader()) {
 							event.preventDefault();
 							return;
 						}
-						if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+						if (forward || event.key === "ArrowUp") {
 							event.preventDefault();
-							const items = scrollRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([data-disabled])');
-							const target = event.key === "ArrowDown" ? items?.[0] : items?.[items.length - 1];
+							const items = scrollRef.current?.querySelectorAll<HTMLElement>(ENABLED_ROW);
+							const target = forward ? items?.[0] ?? footerRef.current?.querySelector<HTMLElement>(ENABLED_ROW) : items?.[items.length - 1];
 							target?.focus();
 						}
 					}}
@@ -290,8 +291,9 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 						<input
 							ref={searchRef}
 							type="search"
-							aria-label={t("settings.models.searchAria", { label: "models" })}
-							aria-activedescendant={searchActiveID ? optionID(searchActiveID) : undefined}
+							aria-label={t("settings.models.searchPlaceholder")}
+							aria-controls={optionIDPrefix}
+							aria-activedescendant={searchActiveID !== undefined ? optionID(searchActiveID) : undefined}
 							value={search}
 							onChange={(event) => setSearch(event.target.value)}
 							onFocus={() => {
@@ -306,7 +308,7 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 					</div>
 					{normalizedQuery ? (
 						<span className="sr-only" aria-live="polite">
-							{t("settings.models.matchingCount", { visible: matches.length, total: models.length })}
+							{t("settings.models.matchingCount", { visible: matches.length, total: allMatches.length })}
 						</span>
 					) : null}
 				</div>
@@ -347,6 +349,7 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 			>
 				<div
 					ref={scrollRef}
+					id={optionIDPrefix}
 					className="model-menu-scroll min-h-0 overflow-y-auto overscroll-contain px-(--space-1)"
 					onScroll={handleScroll}
 					onFocus={() => { listFocusedRef.current = true; }}
@@ -357,12 +360,11 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 					}}
 					onKeyDownCapture={(event) => {
 						// A submenu's keys bubble here through React, not the DOM; they are its own.
-						if (!event.currentTarget.contains(event.target as Node)) return;
+						if (!event.currentTarget.contains(event.target as Node) || event.nativeEvent.isComposing) return;
 						if (
 							!normalizedQuery
 							&& onBrowseStep
 							&& (event.key === "ArrowLeft" || event.key === "ArrowRight")
-							&& !event.nativeEvent.isComposing
 							&& !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
 						) {
 							event.preventDefault();
@@ -374,13 +376,12 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 						}
 						if (event.key === "ArrowDown" && hasMore) {
 							// Load the next batch only as focus nears the last rendered row.
-							const items = event.currentTarget.querySelectorAll('[role^="menuitem"]');
+							const items = event.currentTarget.querySelectorAll(ENABLED_ROW);
 							const index = Array.prototype.indexOf.call(items, event.target);
-							if (index >= items.length - 10) loadMore();
+							if (index >= 0 && index >= items.length - 10) loadMore();
 						}
 						if (!searchRef.current) return;
-						const firstItem = event.currentTarget.querySelector('[role^="menuitem"]');
-						if ((event.key === "ArrowUp" && event.target === firstItem) || (event.key === "Tab" && event.shiftKey)) {
+						if ((event.key === "ArrowUp" && event.target === event.currentTarget.querySelector(ENABLED_ROW)) || (event.key === "Tab" && event.shiftKey)) {
 							// Back to the header, else the search, before the menu's roving focus handles the key.
 							event.preventDefault();
 							event.stopPropagation();
@@ -405,13 +406,12 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 					className="shrink-0"
 					onKeyDownCapture={(event) => {
 						// A submenu's keys bubble here through React, not the DOM; they are its own.
-						if (!event.currentTarget.contains(event.target as Node)) return;
-						const enabled = FOOTER_ROW;
+						if (!event.currentTarget.contains(event.target as Node) || event.nativeEvent.isComposing) return;
 						// Up from the first row goes to the list's last row through the menu's own focus,
 						// unless the list has none; Shift+Tab leaves for the header, as it does from the list.
 						const upward = event.key === "ArrowUp"
-							&& event.target === event.currentTarget.querySelector(enabled)
-							&& !scrollRef.current?.querySelector(enabled);
+							&& event.target === event.currentTarget.querySelector(ENABLED_ROW)
+							&& !scrollRef.current?.querySelector(ENABLED_ROW);
 						if (!upward && !(event.key === "Tab" && event.shiftKey)) return;
 						event.preventDefault();
 						event.stopPropagation();
