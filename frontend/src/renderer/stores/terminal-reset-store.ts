@@ -27,15 +27,35 @@ type TerminalResetState = {
 	nonces: Record<string, number>;
 	reconnecting: Record<string, boolean>;
 	baselineEpoch: Record<string, number>;
+	/**
+	 * Per terminal handle, unlike the session-keyed records above: a write-stall
+	 * rebuild must replace the one terminal whose writes keep stalling. That is
+	 * the handle it attaches by — a shell carries no session, and a session's
+	 * other terminals are not implicated by one of them stalling.
+	 */
+	stallNonces: Record<string, number>;
+	lastStallRebuildAt: Record<string, number>;
 	bump: (sessionId: string, currentEpoch: number) => void;
 	advanceEpoch: (sessionId: string) => void;
 	markConnected: (sessionId: string) => void;
+	rebuildForWriteStall: (terminalHandle: string) => boolean;
 };
+
+// One no-progress deadline owns pane recovery: when it fires, the terminal's
+// write queue is wedged (a synchronous parser throw in xterm's WriteBuffer
+// stops the rescheduling loop) or the callback is lost, and only a fresh
+// terminal can draw again. The cooldown lives here, not in the attachment, so
+// it also bounds a repeating stall → rebuild → stall loop ACROSS remounts.
+// Remounting is expensive (mux re-dial, full replay): a rebuild refused by the
+// cooldown is retried by the attachment after the cooldown has passed.
+export const STALL_REBUILD_COOLDOWN_MS = 60_000;
 
 export const useTerminalResetStore = create<TerminalResetState>((set) => ({
 	nonces: {},
 	reconnecting: {},
 	baselineEpoch: {},
+	stallNonces: {},
+	lastStallRebuildAt: {},
 	bump: (sessionId, currentEpoch) =>
 		set((state) => ({
 			nonces: { ...state.nonces, [sessionId]: (state.nonces[sessionId] ?? 0) + 1 },
@@ -60,6 +80,21 @@ export const useTerminalResetStore = create<TerminalResetState>((set) => ({
 				? { reconnecting: { ...state.reconnecting, [sessionId]: false } }
 				: state,
 		),
+	// Rebuild a stalled terminal (same remount as a silent re-provision: fresh
+	// mux factory, fresh xterm, replay repaints the pane). Returns false —
+	// without touching anything — while the previous rebuild is still inside the
+	// cooldown; the attachment then schedules a retry for after the cooldown, so
+	// a refused rebuild delays recovery instead of cancelling it.
+	rebuildForWriteStall: (terminalHandle) => {
+		const now = Date.now();
+		const last = useTerminalResetStore.getState().lastStallRebuildAt[terminalHandle] ?? Number.NEGATIVE_INFINITY;
+		if (now - last < STALL_REBUILD_COOLDOWN_MS) return false;
+		set((state) => ({
+			stallNonces: { ...state.stallNonces, [terminalHandle]: (state.stallNonces[terminalHandle] ?? 0) + 1 },
+			lastStallRebuildAt: { ...state.lastStallRebuildAt, [terminalHandle]: now },
+		}));
+		return true;
+	},
 }));
 
 /**
@@ -70,4 +105,13 @@ export const useTerminalResetStore = create<TerminalResetState>((set) => ({
 export function terminalResetNonce(sessionId?: string): number {
 	if (!sessionId) return 0;
 	return useTerminalResetStore.getState().nonces[sessionId] ?? 0;
+}
+
+/**
+ * Reads a terminal handle's write-stall rebuild nonce without a React
+ * subscription, for the same hook-free callers as `terminalResetNonce`.
+ */
+export function terminalStallNonce(terminalHandle?: string): number {
+	if (!terminalHandle) return 0;
+	return useTerminalResetStore.getState().stallNonces[terminalHandle] ?? 0;
 }

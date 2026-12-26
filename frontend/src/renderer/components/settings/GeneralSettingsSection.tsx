@@ -17,7 +17,7 @@ import { Button } from "../ui/button";
 import { ArrowRight } from "@/components/app-icons";
 import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
-import { DataRetentionSection } from "./DataRetentionSection";
+import { ProfileSettingsSection } from "./ProfileSettingsSection";
 import { CloudSkillsPage } from "./CloudSkillsPage";
 import { CloudSkillsPageContext } from "./CloudSkillsSettings";
 import { DefaultCloudSandboxSection } from "./DefaultCloudSandboxRow";
@@ -31,7 +31,6 @@ import { IS_DEV } from "../../lib/is-dev";
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
-import { BotsExperienceRow } from "./BotsExperienceRow";
 import { OrchestratorModeRow } from "./OrchestratorModeRow";
 import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
@@ -490,6 +489,7 @@ export function GeneralSettingsSection({
 				</SettingsRow>
 				{isMacPlatform() && <WindowTranslucencyRow />}
 				<PointerCursorRow />
+				<LegacySidebarRow />
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
 					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
 				</SettingsRow>
@@ -585,7 +585,7 @@ export function GeneralSettingsSection({
 
 			<DefaultCloudSandboxSection />
 
-			<DataRetentionSection />
+			<ProfileSettingsSection />
 
 			<SettingsSection title={t("settings.privacy")} grouped>
 				<TelemetryEventsRow />
@@ -606,15 +606,11 @@ export function GeneralSettingsSection({
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
 				{developerMode && <CanvasRow />}
-				{developerMode && <PRViewRow />}
-				{developerMode && <ModularSidebarRow />}
-				{developerMode && <LeftSidebarV2Row />}
 				{developerMode && <NotificationsRevampRow />}
 				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
 				{developerMode && <OrchestratorModeRow />}
-				{developerMode && <BotsExperienceRow />}
 				{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
 				{IS_DEV && developerMode && <SimulateNewMachineRow />}
 				{IS_DEV && developerMode && <ReplayOnboardingRow />}
@@ -733,6 +729,27 @@ function CommitAttributionRow() {
 	);
 }
 
+function LegacySidebarRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const legacySidebar = useUiStore((state) => state.legacySidebar);
+	const setLegacySidebar = useUiStore((state) => state.setLegacySidebar);
+	if (settings?.orchestratorMode !== "v2") return null;
+	return (
+		<SettingsRow label={t("settings.legacySidebar")} description={t("settings.legacySidebarHint")}>
+			<Switch
+				aria-label={t("settings.legacySidebar")}
+				checked={legacySidebar}
+				onCheckedChange={(enabled) => {
+					if (!setLegacySidebar(enabled)) {
+						useUiStore.getState().showGlobalToast(t("settings.legacySidebarSaveFailed"), undefined, "error");
+					}
+				}}
+			/>
+		</SettingsRow>
+	);
+}
+
 function PointerCursorRow() {
 	const { t } = useTranslation();
 	const pointerCursor = useUiStore((state) => state.pointerCursor);
@@ -775,42 +792,6 @@ function SplitPanesRow() {
 	return (
 		<SettingsRow label={t("settings.splitPanes")} description={t("settings.splitPanesHint")}>
 			<Switch aria-label={t("settings.splitPanes")} checked={splitPanes} onCheckedChange={setSplitPanes} />
-		</SettingsRow>
-	);
-}
-
-/** Developer Mode-only switch for the PR view: a PR's own tab, comments, stacks and actions. Off by default. */
-function PRViewRow() {
-	const { t } = useTranslation();
-	const prView = useUiStore((state) => state.prView);
-	const setPRView = useUiStore((state) => state.setPRView);
-	return (
-		<SettingsRow label={t("settings.prView")} description={t("settings.prViewHint")}>
-			<Switch aria-label={t("settings.prView")} checked={prView} onCheckedChange={setPRView} />
-		</SettingsRow>
-	);
-}
-
-/** Developer Mode-only switch for the modular sidebar: Quick Details panel and modular inspector tabs. Off by default. */
-function ModularSidebarRow() {
-	const { t } = useTranslation();
-	const modularSidebar = useUiStore((state) => state.modularSidebar);
-	const setModularSidebar = useUiStore((state) => state.setModularSidebar);
-	return (
-		<SettingsRow label={t("settings.modularSidebar")} description={t("settings.modularSidebarHint")}>
-			<Switch aria-label={t("settings.modularSidebar")} checked={modularSidebar} onCheckedChange={setModularSidebar} />
-		</SettingsRow>
-	);
-}
-
-/** Developer Mode-only switch for the redesigned left sidebar (components/SidebarV2). Off by default. */
-function LeftSidebarV2Row() {
-	const { t } = useTranslation();
-	const leftSidebarV2 = useUiStore((state) => state.leftSidebarV2);
-	const setLeftSidebarV2 = useUiStore((state) => state.setLeftSidebarV2);
-	return (
-		<SettingsRow label={t("settings.leftSidebarV2")} description={t("settings.leftSidebarV2Hint")}>
-			<Switch aria-label={t("settings.leftSidebarV2")} checked={leftSidebarV2} onCheckedChange={setLeftSidebarV2} />
 		</SettingsRow>
 	);
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useMutation, useMutationState, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { CLOUD_PROJECT_KIND, type WorkspaceSession } from "../types/workspace";
+import { CLOUD_PROJECT_KIND, isProjectBotWorkspace, type WorkspaceSession } from "../types/workspace";
 import { cloudSessionsQueryKey, workspaceQueryKeyForHost, type WorkspaceScope } from "./useWorkspaceQuery";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import {
@@ -22,6 +22,8 @@ import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { useConnectedHosts } from "./useHostConnection";
 import { startsInPlace } from "../lib/cloud-offering";
 import type { CloudCpSession } from "../lib/cloud-cp";
+import { useOrchestratorMode } from "./useOrchestratorMode";
+import { projectBotTarget, showsInV2 } from "../components/projectbots/ProjectBotsSidebar";
 
 function isCachedFreestyleSession(queryClient: QueryClient, sessionId: string): boolean {
 	return queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey })
@@ -60,6 +62,8 @@ export function useProjectOrchestratorAction({
 	const isProjectRestarting = useUiStore((state) => projectKey ? state.restartingProjectIds.has(projectKey) : false);
 	const isProvisioning = useUiStore((state) => projectKey ? state.provisioningProjectIds.has(projectKey) : false);
 	const canResumeOrchestrator = useCanResumeAgent(orchestrator, hostId);
+	const orchestratorMode = useOrchestratorMode();
+	const opensBotView = Boolean(project && isProjectBotWorkspace(project) && showsInV2(project, orchestratorMode));
 	const startupError = useUiStore((state) => projectKey ? state.orchestratorStartupErrors[projectKey] : undefined);
 	const setStartupError = useUiStore((state) => state.setOrchestratorStartupError);
 	const previousProject = useRef({ projectId, hostId });
@@ -142,7 +146,10 @@ export function useProjectOrchestratorAction({
 			source: "orchestrator-open", operation: "open_orchestrator",
 			surface: sessionId ? "session_detail" : "project_board", project_id: projectId,
 		});
-		if (resumableOrchestrator) {
+		// The orchestrator's page resumes it itself (ensure-chat), so it opens at once.
+		if (opensBotView && orchestrator && !mode) {
+			void navigate(projectBotTarget({ id: projectId, hostId }));
+		} else if (resumableOrchestrator) {
 			mutation.mutate(mode);
 		} else if (orchestrator) {
 			void navigate(sessionNavigateTarget(projectId, orchestrator.id, hostId));

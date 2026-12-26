@@ -159,7 +159,7 @@ describe("step rows and their threads", () => {
 		);
 	});
 
-	it("hangs a run's steps on one thread and an opened step's box under its icon, with no line of its own", () => {
+	it("hangs a run's steps on one thread and keeps it while an opened step draws its own line inside it", () => {
 		const { container } = render(
 			<ActivityRun
 				activities={[
@@ -172,13 +172,14 @@ describe("step rows and their threads", () => {
 		expect(container.querySelectorAll("[data-activity-rail]")).toHaveLength(1);
 		fireEvent.click(container.querySelector('.activity-row-toggle[aria-expanded="false"]')!);
 		const rails = container.querySelectorAll("[data-activity-rail]");
-		expect(rails).toHaveLength(1);
+		expect(rails).toHaveLength(2);
 		expect(rails[0]).toHaveClass("activity-thread");
+		expect(rails[1]).toHaveClass("activity-step-line");
+		expect(rails[0]!.contains(rails[1]!)).toBe(true);
 		const line = container.querySelector("[data-command-line]");
 		expect(line).not.toBeNull();
-		expect(line?.closest(".activity-step-text")).toBeNull();
-		// Under a thread, the opened row draws no straight line of its own.
-		expect(container.querySelector("[data-step-open]")).toBeNull();
+		expect(line?.closest(".activity-step-line")).toBe(rails[1]);
+		expect(container.querySelectorAll("[data-step-open]")).toHaveLength(1);
 	});
 
 	it("keeps an opened step's $ command to one line, cut at its end, with a copy button", async () => {

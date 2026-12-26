@@ -29,7 +29,7 @@ type routineListResult struct {
 
 func newRoutineCommand(ctx *commandContext) *cobra.Command {
 	return newRoutineCommandFor(ctx, "ao routine", "project", "Wake a project's orchestrator on a schedule (Orchestrator V2)",
-		"A routine wakes the project's orchestrator on a 5-field cron schedule in this machine's local time zone,\n"+
+		"A routine wakes the project's orchestrator on a 5-field cron schedule in its --timezone (default: this machine's),\n"+
 			"at most once every 15 minutes. By default a run is skipped when nothing in the project changed since the last one.")
 }
 
@@ -42,8 +42,8 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 		Long:  long,
 	}
 
-	var addJSON, onlyIfChanged bool
-	var name, schedule, runAs, catchUp string
+	var addJSON, onlyIfChanged, deliversDigest bool
+	var name, schedule, timezone, runAs, catchUp string
 	add := &cobra.Command{
 		Use:     "add <" + noun + "> <instruction>",
 		Short:   "Add a routine",
@@ -51,14 +51,13 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 		Args:    usageArgs(cobra.MinimumNArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			project := strings.TrimSpace(args[0])
-			r := routineConfig{
-				Name: strings.TrimSpace(name), Schedule: strings.TrimSpace(schedule),
-				Instruction: strings.TrimSpace(strings.Join(args[1:], " ")),
-				RunAs:       strings.TrimSpace(runAs),
-				CatchUp:     strings.TrimSpace(catchUp),
+			if project == "" {
+				return usageError{errors.New("usage: project id is required")}
 			}
-			if err := domain.ValidateRoutineCatchUp(r.CatchUp); err != nil {
-				return usageError{err}
+			r := routineConfig{
+				Name: strings.TrimSpace(name), Schedule: strings.TrimSpace(schedule), Timezone: strings.TrimSpace(timezone),
+				Instruction: strings.TrimSpace(strings.Join(args[1:], " ")),
+				RunAs:       strings.TrimSpace(runAs), DeliversDigest: deliversDigest,
 			}
 			if r.RunAs != string(domain.RoutineRunAsWorker) && r.RunAs != string(domain.RoutineRunAsOrchestrator) {
 				return usageError{fmt.Errorf("usage: --run-as must be %s or %s", domain.RoutineRunAsWorker, domain.RoutineRunAsOrchestrator)}
@@ -69,16 +68,31 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 			if err := domain.ValidateRoutineSchedule(r.Schedule); err != nil {
 				return usageError{err}
 			}
+			if err := domain.ValidateRoutineTimezone(r.Timezone); err != nil {
+				return usageError{fmt.Errorf("--timezone: %w", err)}
+			}
 			id, err := newRoutineID()
 			if err != nil {
 				return err
 			}
 			now := time.Now().UTC().Truncate(time.Second)
 			r.ID, r.CreatedAt, r.OnlyIfChanged = id, &now, &onlyIfChanged
-			if err := ctx.editRoutines(cmd.Context(), project, func(routines []routineConfig) ([]routineConfig, error) {
-				return append(routines, r), nil
-			}); err != nil {
+			before := map[string]bool{}
+			res, err := ctx.editProjectConfig(cmd.Context(), project, func(cfg *projectConfig) error {
+				clear(before)
+				for _, old := range cfg.Routines {
+					before[old.ID] = true
+				}
+				cfg.Routines = append(cfg.Routines, r)
+				return nil
+			})
+			if err != nil {
 				return err
+			}
+			if res.Project.Config != nil {
+				if i := slices.IndexFunc(res.Project.Config.Routines, func(saved routineConfig) bool { return !before[saved.ID] }); i >= 0 {
+					r = res.Project.Config.Routines[i]
+				}
 			}
 			if addJSON {
 				return writeJSON(cmd.OutOrStdout(), routineListEntry{ProjectID: project, routineConfig: r})
@@ -88,10 +102,13 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 		},
 	}
 	add.Flags().StringVar(&name, "name", "", "Routine name, such as \"Morning brief\"")
-	add.Flags().StringVar(&schedule, "schedule", "", "5-field cron schedule in local time, such as \"0 9 * * *\"")
+	add.Flags().StringVar(&schedule, "schedule", "", "5-field cron schedule in --timezone, such as \"0 9 * * *\"")
+	add.Flags().StringVar(&timezone, "timezone", "", "IANA timezone the schedule is in, such as Asia/Kolkata (default: this machine's)")
 	add.Flags().StringVar(&runAs, "run-as", string(domain.RoutineRunAsWorker), "Who runs it: worker (a hidden worker in a fresh checkout reports the result) or orchestrator (the orchestrator does it in its own turn)")
-	add.Flags().StringVar(&catchUp, "catch-up", domain.RoutineCatchUpNext, "How late a run missed while Orchestrator was off may still happen, such as 2h for a reminder; next (the default) means until the next scheduled time")
+	// --catch-up is deprecated and ignored, but still accepted so older scripts and agents keep working.
+	add.Flags().StringVar(&catchUp, "catch-up", "", "Deprecated and ignored: a run missed while Orchestrator was off always runs once when it is back, marked late")
 	add.Flags().BoolVar(&onlyIfChanged, "only-if-changed", false, "Skip a run when nothing in the project changed since the last one (by default every run happens)")
+	add.Flags().BoolVar(&deliversDigest, "delivers-digest", false, "For a brief: first show the user their waiting background updates, then run")
 	ctx.bindJSON(add, &addJSON)
 
 	var listJSON bool
@@ -262,18 +279,18 @@ func writeRoutineTable(w io.Writer, noun string, entries []routineListEntry) err
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ID\t"+strings.ToUpper(noun)+"\tNAME\tSCHEDULE\tRUN AS\tCATCH UP\tONLY IF CHANGED\tINSTRUCTION")
+	_, _ = fmt.Fprintln(tw, "ID\t"+strings.ToUpper(noun)+"\tNAME\tSCHEDULE\tRUN AS\tONLY IF CHANGED\tINSTRUCTION")
 	for _, e := range entries {
 		onlyIfChanged := e.OnlyIfChanged != nil && *e.OnlyIfChanged
 		runAs := e.RunAs
 		if runAs == "" {
 			runAs = string(domain.RoutineRunAsWorker)
 		}
-		catchUp := e.CatchUp
-		if catchUp == "" {
-			catchUp = domain.RoutineCatchUpNext
+		when := domain.DescribeCron(e.Schedule)
+		if e.Timezone != "" {
+			when += " (" + e.Timezone + ")"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%t\t%s\n", e.ID, e.ProjectID, e.Name, domain.DescribeCron(e.Schedule), runAs, catchUp, onlyIfChanged, strings.ReplaceAll(e.Instruction, "\n", " "))
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%t\t%s\n", e.ID, e.ProjectID, e.Name, when, runAs, onlyIfChanged, strings.ReplaceAll(e.Instruction, "\n", " "))
 	}
 	return tw.Flush()
 }

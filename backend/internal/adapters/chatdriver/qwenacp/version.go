@@ -7,7 +7,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -34,8 +36,9 @@ func validateVersionOutput(output string) error {
 	}
 	minimum, _ := parseVersion(minimumQwenVersion)
 	if installed.less(minimum) {
-		return errors.Errorf("installed Qwen Code %s is older than Orchestrator's tested minimum %s",
-			installed, minimumQwenVersion)
+		return errors.WithStack(&ports.ChatAgentVersionError{
+			Harness: domain.HarnessQwen, Product: "Qwen Code", Installed: installed.String(), Minimum: minimumQwenVersion,
+		})
 	}
 	return nil
 }

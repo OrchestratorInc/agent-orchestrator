@@ -1,6 +1,6 @@
-import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { X } from "@/components/app-icons";
 import {
 	artifactCommentAnchorKey,
 	placeCommentsPopover,
@@ -9,12 +9,11 @@ import {
 	type CommentsSelectionRect,
 } from "../../../shared/artifact-comments";
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
+import { useArtifactZoomController } from "../../lib/artifact-zoom";
 import { useArtifactCommentsStore, type PendingArtifactComment } from "../../stores/artifact-comments-store";
-import { Button } from "../ui/button";
 import { ArtifactCommentsMedia } from "./ArtifactCommentsMedia";
-import { ShownLocalCommentCard, useDismissShown } from "./LocalArtifactComments";
-import { primaryModifierPrefix } from "../../lib/platform";
-import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comment-popover";
+import { ArtifactNoteBox } from "./ArtifactNoteBox";
+import { ShownLocalNote, useDismissShown } from "./LocalArtifactComments";
 
 /**
  * The artifact view's comment list, for its image or video: present, the
@@ -22,8 +21,14 @@ import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comment-popover";
  */
 export const LocalMediaCommentsContext = createContext<ArtifactCommentQueue | null>(null);
 
-// A bounded column: in a short stage the header stays and the form scrolls, so its buttons stay reachable.
-const CARD_CLASS = `absolute right-2 z-overlay flex w-[min(22rem,calc(100%-1rem))] flex-col overflow-hidden ${ARTIFACT_COMMENT_POPOVER_CLASS}`;
+/** Told while the media view is drawn: without it (SVG source, a failed load) its threads open at the bottom of the view. */
+export const LocalMediaDrawnContext = createContext<((drawn: boolean) => void) | null>(null);
+
+/** The artifact view around its zoomed content, where a zoomed drawing puts its comment box: full size and in view. */
+export const LocalMediaBoxLayerContext = createContext<HTMLElement | null>(null);
+
+// The box itself takes the stage's width less its margins, at most its own: never wider than a narrow pane.
+const BOX_CLASS = "absolute right-2 z-overlay flex select-text w-80 max-w-[calc(100%-1rem)] flex-col";
 
 /** An unsent comment drawn as an open thread of one, so the media draws its pin, box or seek-bar badge. */
 function asThread(comment: PendingArtifactComment): ArtifactCommentThread | null {
@@ -43,36 +48,51 @@ function asThread(comment: PendingArtifactComment): ArtifactCommentThread | null
 	};
 }
 
-/**
- * An image or video artifact that is not published, taking comments the way a
- * published one does, in comment mode (the header's Comments button): a
- * click is a point, a drag a box (on a video, at its current moment). The
- * comment box opens beside it with Add comment and Send to agent; added
- * comments show as numbered pins (on a video, badges on its seek bar), and a
- * pin opens its comment, in or out of comment mode. Esc leaves comment mode.
- */
-export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError, positionKey, queue, src, title }: {
+/** Comments on an unpublished image or video: a point or a box (on a video, at its moment). */
+export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigin, kind, onDraftOpenChange, onError, onStale, positionKey, queue, src, title }: {
 	active?: boolean;
+	/** Where the comment box goes when the view around this zooms it; its own stage otherwise. */
+	boxLayer?: HTMLElement | null;
 	crossOrigin?: "anonymous" | "use-credentials";
 	kind: "image" | "video";
+	onDraftOpenChange?: (open: boolean) => void;
 	onError?: () => void;
+	onStale?: () => void;
 	positionKey?: string;
 	queue: ArtifactCommentQueue;
 	src: string;
 	title: string;
 }) {
 	const { t } = useTranslation();
-	const { addAt, comments, key, sendAt, status } = queue;
+	const { addAt, canSend, comments, key, noFeedback } = queue;
+	const setDrawn = useContext(LocalMediaDrawnContext);
+	useLayoutEffect(() => {
+		setDrawn?.(true);
+		return () => setDrawn?.(false);
+	}, [setDrawn]);
 	const threads = useMemo(() => comments.flatMap((comment) => asThread(comment) ?? []), [comments]);
 	const [picked, setPicked] = useState<ArtifactCommentAnchor | null>(null);
+	// A box left open on a file that no longer takes new comments closes.
+	if (picked && noFeedback) setPicked(null);
+	const pickedRef = useRef(picked);
+	useLayoutEffect(() => {
+		pickedRef.current = picked;
+	}, [picked]);
+	useEffect(() => {
+		onDraftOpenChange?.(Boolean(picked));
+	}, [onDraftOpenChange, picked]);
+	useEffect(() => () => {
+		onDraftOpenChange?.(false);
+	}, [onDraftOpenChange]);
 	const [selection, setSelection] = useState<CommentsSelectionRect | null>(null);
-	const setShown = useArtifactCommentsStore((state) => state.setShown);
+	const toggleShown = useArtifactCommentsStore((state) => state.toggleShown);
 	const picking = useArtifactCommentsStore((state) => state.pickingFor === key);
 	// Esc leaves comment mode once no new comment's box is open (its box closes on Esc first).
 	useEffect(() => {
 		if (!picking || picked) return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || event.defaultPrevented) return;
+			event.preventDefault();
 			useArtifactCommentsStore.getState().setPicking(null);
 		};
 		document.addEventListener("keydown", onKeyDown);
@@ -83,38 +103,81 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 	const shownIndex = !picked && shownId ? comments.findIndex((comment) => comment.id === shownId && comment.place.kind === "media") : -1;
 	const shown = shownIndex >= 0 ? comments[shownIndex]! : null;
 	const shownAnchor = shown?.place.kind === "media" ? shown.place.anchor : null;
-	const [text, setText] = useState("");
-	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	const stageRef = useRef<HTMLDivElement>(null);
 	const cardRef = useRef<HTMLDivElement>(null);
 	const [placement, setPlacement] = useState<{ top: number; maxHeight: number } | null>(null);
-	useEffect(() => {
-		if (!picked) return;
-		const frame = window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
-		return () => window.cancelAnimationFrame(frame);
-	}, [picked]);
+	const zoomController = useArtifactZoomController();
 	useLayoutEffect(() => {
 		const stage = stageRef.current;
 		const card = cardRef.current;
 		if ((!picked && !shown) || !stage || !card) return setPlacement(null);
-		setPlacement(placeCommentsPopover(selection, stage.clientHeight, card.offsetHeight));
-	}, [picked, selection, shown, text]);
+		const area = boxLayer ?? stage;
+		const place = () => {
+			let local = selection;
+			if (boxLayer) {
+				// The stage scrolls and scales under the layer.
+				const top = boxLayer.getBoundingClientRect().top;
+				const mark = stage.querySelector("[data-selection-target]")?.getBoundingClientRect();
+				local = mark ? { top: mark.top - top, bottom: mark.bottom - top } : null;
+			}
+			const next = placeCommentsPopover(local, area.clientHeight, card.offsetHeight);
+			setPlacement((current) => (current?.top === next.top && current.maxHeight === next.maxHeight ? current : next));
+		};
+		place();
+		// The box grows as its comment wraps, and the area with the pane: placed again so it stays in.
+		const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+		resized?.observe(card);
+		resized?.observe(area);
+		if (!boxLayer) return () => resized?.disconnect();
+		let frame = 0;
+		// After the view has applied the zoom or scroll.
+		const later = () => {
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(place);
+		};
+		boxLayer.addEventListener("scroll", later, true);
+		const unsubscribe = zoomController?.subscribe(later);
+		return () => {
+			cancelAnimationFrame(frame);
+			resized?.disconnect();
+			boxLayer.removeEventListener("scroll", later, true);
+			unsubscribe?.();
+		};
+	}, [boxLayer, picked, selection, shown, zoomController]);
 	useDismissShown(cardRef, Boolean(shown));
-	const close = () => {
-		setPicked(null);
-		setText("");
-	};
-	const sending = status === "sending";
-	const add = () => {
-		if (!picked || !text.trim()) return;
-		addAt({ kind: "media", anchor: picked }, text);
-		close();
-	};
-	const sendNow = () => {
-		if (!picked || !text.trim() || sending) return;
-		void sendAt({ kind: "media", anchor: picked }, text);
-		close();
-	};
+	const close = () => setPicked(null);
+	const atAnchors = (anchorKeys: readonly string[]) => comments.filter((item) => item.place.kind === "media" && anchorKeys.includes(artifactCommentAnchorKey(item.place.anchor)));
+	const box = picked || shown ? (
+		<div
+			className={BOX_CLASS}
+			data-artifact-comment-ui=""
+			data-testid={picked ? "local-media-comment-card" : undefined}
+			ref={cardRef}
+			style={placement ? { top: placement.top, maxHeight: placement.maxHeight } : { top: 8 }}
+		>
+			{picked ? (
+				<ArtifactNoteBox
+					className="w-full"
+					key={artifactCommentAnchorKey(picked)}
+					label={t("chat.annotation.commentLabel")}
+					onAdd={(text) => {
+						addAt({ kind: "media", anchor: picked }, text);
+						close();
+					}}
+					onAddToChat={(text) => {
+						addAt({ kind: "media", anchor: picked }, text, "chat");
+						close();
+					}}
+					onClose={close}
+					onSendInChat={(text) => {
+						addAt({ kind: "media", anchor: picked }, text, "send");
+						close();
+					}}
+					sendDisabled={!canSend}
+				/>
+			) : shown ? <ShownLocalNote className="w-full" comment={shown} key={shown.id} queue={queue} /> : null}
+		</div>
+	) : null;
 	return (
 		<div className="relative size-full min-h-0 min-w-0" ref={stageRef}>
 			<ArtifactCommentsMedia
@@ -123,84 +186,37 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 				crossOrigin={crossOrigin}
 				kind={kind}
 				onError={onError}
-				// Only in comment mode does a click or drag open a new comment.
-				onPick={picking ? (anchor) => {
-					setPicked(anchor);
-					setText("");
+				// A fresh link remounts this view, which would drop an unsent comment: checked when the action fails.
+				onStale={onStale ? () => {
+					if (pickedRef.current) return false;
+					onStale();
+					return true;
 				} : undefined}
-				// A comment's own pin or badge opens its popover.
-				onSelect={(anchorKey) => {
-					const comment = comments.find((item) => item.place.kind === "media" && artifactCommentAnchorKey(item.place.anchor) === anchorKey);
-					if (comment) setShown({ key, id: comment.id });
+				// Only in comment mode does a click or drag open a new comment.
+				onPick={picking && !noFeedback ? setPicked : undefined}
+				// A pin standing for more threads opens each in turn, then closes.
+				onSelect={(anchorKey, anchorKeys = [anchorKey]) => {
+					const here = atAnchors(anchorKeys);
+					if (here.length === 0) return;
+					const at = here.findIndex((item) => item.id === shownId);
+					if (at < 0 || at + 1 >= here.length) toggleShown(key, here[at < 0 ? 0 : at]!.id);
+					else toggleShown(key, here[at + 1]!.id);
 				}}
 				onSelection={setSelection}
 				picked={picked}
 				positionKey={positionKey}
 				selected={picked ? artifactCommentAnchorKey(picked) : shownAnchor ? artifactCommentAnchorKey(shownAnchor) : null}
 				src={src}
+				pinText={(anchorKey) => {
+					// The thread's number among the open threads, as the file's thread list shows it, with a + when more share the point.
+					const here = atAnchors([anchorKey]);
+					return here.length > 0 ? `${comments.indexOf(here[0]!) + 1}${here.length > 1 ? "+" : ""}` : undefined;
+				}}
 				threads={threads}
 				title={title}
+				tone="note"
 			/>
-			{picked ? (
-				<div
-					className={CARD_CLASS}
-					data-artifact-comment-ui=""
-					data-testid="local-media-comment-card"
-					ref={cardRef}
-					style={placement ? { top: placement.top, maxHeight: placement.maxHeight } : { top: 8 }}
-				>
-					<div className="flex h-10 shrink-0 items-center gap-2 border-b border-border pl-3 pr-1.5">
-						<span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{t("artifactComments.local.cardTitle")}</span>
-						<Button aria-label={t("common.close")} onClick={close} size="icon-xs" type="button" variant="quiet">
-							<X aria-hidden="true" className="size-icon-sm" />
-						</Button>
-					</div>
-					<form
-						className="flex flex-col gap-2 p-2.5"
-						onSubmit={(event) => {
-							event.preventDefault();
-							sendNow();
-						}}
-					>
-						<div className="rounded-lg border border-ring bg-background px-2.5 py-2">
-							<textarea
-								aria-label={t("artifactComments.local.cardTitle")}
-								className="block min-h-10 w-full resize-none border-0 bg-transparent text-control leading-5 text-foreground outline-none placeholder:text-muted-foreground"
-								onChange={(event) => setText(event.target.value)}
-								onKeyDown={(event) => {
-									if (event.key === "Escape") {
-										event.preventDefault();
-										close();
-									} else if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
-										// Enter adds the comment to the file's others; Cmd/Ctrl+Enter sends it to the agent now.
-										event.preventDefault();
-										if (event.metaKey || event.ctrlKey) sendNow();
-										else add();
-									}
-								}}
-								placeholder={t("files.feedbackPlaceholder")}
-								ref={textareaRef}
-								rows={2}
-								value={text}
-							/>
-							<div className="mt-1 flex items-center justify-end gap-1">
-								<span className="mr-auto min-w-0 truncate text-caption text-passive">{t("artifactComments.local.shortcut", { mod: primaryModifierPrefix() })}</span>
-								<Button className="px-2" disabled={!text.trim() || sending} size="sm" type="submit" variant="quiet">{t("artifactComments.local.send")}</Button>
-								<Button className="px-2" disabled={!text.trim()} onClick={add} size="sm" type="button" variant="primary">{t("artifactComments.local.add")}</Button>
-							</div>
-						</div>
-					</form>
-				</div>
-			) : shown ? (
-				<div
-					className={CARD_CLASS}
-					data-artifact-comment-ui=""
-					ref={cardRef}
-					style={placement ? { top: placement.top, maxHeight: placement.maxHeight } : { top: 8 }}
-				>
-					<ShownLocalCommentCard comment={shown} number={shownIndex + 1} queue={queue} />
-				</div>
-			) : null}
+			{box && boxLayer ? createPortal(box, boxLayer) : box}
 		</div>
 	);
 }

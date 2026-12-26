@@ -2,6 +2,8 @@ Code changes: +<added> -<deleted>\
 Tests: +<added> -<deleted>\
 Others: +<added> -<deleted>
 
+**Impact:** What gets better, by how much, and what it costs.
+
 ## What
 
 Brief description of the change.
@@ -36,6 +38,6 @@ Call out intentional omissions (especially vs older TypeScript behavior) when re
 - [ ] Branched from `main` (or continuing an existing PR branch)
 - [ ] One focused change; links the related issue when applicable
 - [ ] Follows [AGENTS.md](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/AGENTS.md) conventions and PR hygiene
-- [ ] Before / After filled in; UI changes include screenshots or a recording
+- [ ] Impact and Before / After filled in; UI changes include screenshots or a recording
 - [ ] Verification proof recorded; any permanent tests added clear the `AGENTS.md` keep bar (or `Tests kept: none`)
 - [ ] Relevant CI checks pass for the area touched (`go`, frontend, etc.)

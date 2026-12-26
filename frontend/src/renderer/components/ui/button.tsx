@@ -76,6 +76,8 @@ const buttonVariants = cva(
 				default: "",
 				/** Fully rounded — prompt chips and composer pills only. */
 				pill: "rounded-full",
+				/** A comment's pin: round, its lower left corner pointing at what it is on. */
+				pin: "rounded-full rounded-bl-none",
 			},
 		},
 		defaultVariants: {

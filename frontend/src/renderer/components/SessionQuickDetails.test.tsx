@@ -184,17 +184,12 @@ beforeEach(() => {
 	postMock.mockResolvedValue({ data: { ok: true, prNumber: 42, method: "squash", state: "merged", stateChangedAt: "2026-12-10T10:00:00Z" }, error: undefined });
 	window.localStorage.removeItem("ao.quickDetails.open");
 	resetCloudTried();
-	useUiStore.setState({ developerMode: false, inspectorSessions: {}, isQuickDetailsOpen: true, modularSidebar: false, moveSessionTarget: null });
+	useUiStore.setState({ developerMode: false, inspectorSessions: {}, isQuickDetailsOpen: true, moveSessionTarget: null });
 	resetPRTabs();
 });
 
 describe("SessionQuickDetailsPanel", () => {
 	describe("where it runs", () => {
-		// The menu lives in Quick Details only while the modular sidebar is on.
-		beforeEach(() => {
-			useUiStore.setState({ developerMode: true, modularSidebar: true });
-		});
-
 		it("says a local session runs on this computer and opens the move from the menu, never a sign-in", () => {
 			moves.toCloud.available = true;
 			const session = makeSession();
@@ -270,19 +265,6 @@ describe("SessionQuickDetailsPanel", () => {
 			orchestrator.unmount();
 
 			renderWithProviders(<SessionQuickDetailsPanel hostId="remote-host-1" onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
-			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
-		});
-
-		it("shows no move menu while the modular sidebar is off, leaving the move to the top bar", () => {
-			moves.toCloud.available = true;
-			useUiStore.setState({ modularSidebar: false });
-			const local = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
-			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
-			local.unmount();
-
-			moves.toHere.available = true;
-			useUiStore.setState({ developerMode: false, modularSidebar: true });
-			renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession({ cloud: { orgId: "org-1" } })} subagentsAvailable />);
 			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
 		});
 	});
@@ -364,6 +346,7 @@ describe("SessionQuickDetailsPanel", () => {
 			dirty,
 		);
 		const diffStats = screen.getByTestId("quick-details-diff-stats");
+		expect(screen.getByTestId("quick-details-changes-row")).toHaveAccessibleName(/^Changes\s*1 file\s*4 lines added, 1 line deleted$/);
 		expect(within(diffStats).getByText("+4")).toBeInTheDocument();
 		expect(within(diffStats).getByText("-1")).toBeInTheDocument();
 	});
@@ -566,7 +549,7 @@ describe("SessionQuickDetailsPanel", () => {
 		// The Sessions row opens Summary, so the card has no View all.
 		expect(screen.queryByTestId("quick-details-link-summary")).not.toBeInTheDocument();
 		const row = screen.getByTestId("quick-details-link-sessions");
-		expect(row).toHaveTextContent("Sessions");
+		expect(row).toHaveTextContent("Workers");
 		expect(row).not.toHaveTextContent("2");
 		fireEvent.click(row);
 		expect(onOpenInspectorView).toHaveBeenLastCalledWith("summary");
@@ -574,6 +557,23 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(sessions.map((entry) => entry.textContent)).toEqual(["Review the page", "Scaffold the page"]);
 		fireEvent.click(sessions[1]!);
 		expect(onOpenSession).toHaveBeenLastCalledWith("w2");
+	});
+
+	it("holds no room for a connectors row the chat has not filled on a bot's card", () => {
+		let slot: HTMLDivElement | null = null;
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				botSessions={[{ id: "w1", title: "Fix login", provider: "claude-code" } as never]}
+				connectorsRef={(node) => { slot = node; }}
+				heading={{ icon: <span />, label: "Juno" }}
+				onOpenInspectorView={vi.fn()}
+				orchestrator
+				session={makeSession({ kind: "orchestrator", prs: [] })}
+				subagentsAvailable={false}
+			/>,
+		);
+		expect(slot).not.toBeNull();
+		expect(slot!.className).not.toContain("h-7");
 	});
 
 	it("folds a bot's extra artifacts under the same Show more row as its sessions", () => {
@@ -609,8 +609,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(toggle).toHaveTextContent("Show less");
 	});
 
-	it("pauses and resumes a bot's routine from the switch beside its row", () => {
-		const onRoutinePaused = vi.fn();
+	it("shows a paused routine as Paused, with no switch", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				botRoutines={[
@@ -619,23 +618,14 @@ describe("SessionQuickDetailsPanel", () => {
 				]}
 				heading={{ icon: <span />, label: "Juno" }}
 				onOpenInspectorView={vi.fn()}
-				onRoutinePaused={onRoutinePaused}
 				orchestrator
-				routinePausing={["r2"]}
 				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
 				subagentsAvailable={false}
 			/>,
 		);
 
-		const [on, off] = screen.getAllByRole("switch");
-		expect(on).toBeChecked();
-		expect(off).not.toBeChecked();
-		expect(off).toBeDisabled();
 		expect(screen.getAllByTestId("quick-details-bot-routine")[1]).toHaveTextContent("Paused");
-		fireEvent.click(on!);
-		expect(onRoutinePaused).toHaveBeenLastCalledWith("r1", true);
-		// The switch is not inside the row's button.
-		expect(on!.closest("[data-quick-details-row]")).toBeNull();
+		expect(screen.queryByRole("switch")).toBeNull();
 	});
 
 	it("lists three of a bot's sessions and three of its routines until Show more is pressed", () => {
@@ -714,7 +704,7 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("lists all PRs with status and opens each in the right sidebar's PR tab", () => {
-		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		useUiStore.setState({ developerMode: true });
 		const session = makeSession({
 			prs: [
 				{
@@ -829,6 +819,47 @@ describe("SessionQuickDetailsPanel", () => {
 			expect(row(number).querySelector('[data-checks-state="starting"]')).toBeNull();
 			expect(row(number)).toHaveTextContent("Open");
 		}
+	});
+
+	it("uses fresher summary facts and htmlUrl match instead of falling back to number and Open", () => {
+		const queryClient = makeQueryClient();
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			prs: [{
+				url: "https://github.com/new-org/repo/pull/160",
+				htmlUrl: "https://github.com/org/repo/pull/160",
+				number: 160,
+				title: "fix(pr): keep row status current",
+				state: "open",
+				ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [{ name: "build", status: "passed" }] },
+				mergeability: { state: "mergeable" },
+				review: { decision: "approved", hasUnresolvedHumanComments: false, reviews: [] },
+			}] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({
+					prs: [{
+						url: "https://github.com/org/repo/pull/160",
+						number: 160,
+						state: "open",
+						ci: "unknown",
+						review: "none",
+						mergeability: "unknown",
+						reviewComments: false,
+						updatedAt: "2026-11-23T08:15:00Z",
+					}],
+				})}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		const row = screen.getByTestId("quick-details-pr-row");
+		expect(row).toHaveTextContent("Keep row status current");
+		expect(row).toHaveTextContent("Ready to merge");
+		expect(row).not.toHaveTextContent("Open");
 	});
 
 	it("says how far a PR's checks have got once the session's PR summary lists them", () => {
@@ -1004,7 +1035,7 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("opens a PR in the browser on Cmd/Ctrl-click instead of the sidebar", () => {
-		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		useUiStore.setState({ developerMode: true });
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				onOpenInspectorView={vi.fn()}
@@ -1019,8 +1050,8 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
 	});
 
-	it("opens a Cloud session's PR on its provider, which has no sidebar PR view", () => {
-		useUiStore.setState({ developerMode: true, modularSidebar: true });
+	it("opens a Cloud session's PR in the sidebar's PR view, as a local one", () => {
+		useUiStore.setState({ developerMode: true });
 		const session = makeSession({
 			cloud: { orgId: "org-1" } as WorkspaceSession["cloud"],
 			prs: [{
@@ -1042,13 +1073,15 @@ describe("SessionQuickDetailsPanel", () => {
 				subagentsAvailable={false}
 			/>,
 		);
+		openExternalMock.mockClear();
 		fireEvent.click(screen.getByTestId("quick-details-pr-row"));
-		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/141");
-		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
+		expect(openExternalMock).not.toHaveBeenCalled();
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).toBe(true);
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toContain("pr:https://github.com/org/repo/pull/141");
 	});
 
 	it("right-clicking a ready PR's row offers open, Merge, copy and Close, words only", async () => {
-		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		useUiStore.setState({ developerMode: true });
 		const queryClient = makeQueryClient();
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary()], linkedPrs: [] });
 		renderWithProviders(
@@ -1128,19 +1161,35 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
-	it("keeps a refused Bypass and merge's reason in its dialog", async () => {
-		postMock.mockResolvedValue({ data: undefined, error: { error: { message: "PR is not mergeable" } } });
+	it.each(["Merge", "Bypass and merge"])("pins %s to the head at menu open across a PR refresh", async (action) => {
+		const bypass = action === "Bypass and merge";
+		const message = "PR head changed; refresh before merging";
+		postMock.mockResolvedValue({ error: { code: "PR_HEAD_CHANGED", message } });
 		const queryClient = makeQueryClient();
-		seedMergeAccess(queryClient, true);
-		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary({ ci: { state: "failing", autoInjectCI: false, failingChecks: [], checks: [] } as unknown as SessionPRSummary["ci"] })], linkedPrs: [] });
+		const key = sessionScmSummaryQueryKey("sess-1", undefined);
+		const pr = menuSummary();
+		if (bypass) {
+			seedMergeAccess(queryClient, true);
+			pr.ci.state = "failing";
+		}
+		queryClient.setQueryData(key, { prs: [pr], linkedPrs: [] });
 		renderWithProviders(
 			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable={false} />,
 			queryClient,
 		);
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
-		fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Bypass and merge" }));
-		fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Bypass and merge" }));
-		expect(await within(screen.getByRole("dialog")).findByText(/not mergeable|Could not merge PR #42/)).toBeInTheDocument();
+		const item = within(await screen.findByRole("menu")).getByRole("menuitem", { name: action });
+		if (bypass) fireEvent.click(item);
+		const dialog = bypass ? await screen.findByRole("dialog") : null;
+
+		const refreshed = { ...pr, headSha: "b".repeat(40), title: "Updated PR" };
+		queryClient.setQueryData(key, { prs: [refreshed], linkedPrs: [] });
+		await waitFor(() => expect(screen.getByTestId("quick-details-pr-row")).toHaveTextContent(refreshed.title));
+		fireEvent.click(dialog ? within(dialog).getByRole("button", { name: action }) : item);
+		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/prs/{id}/merge", expect.objectContaining({
+			body: expect.objectContaining({ expectedHeadSha: pr.headSha }),
+		})));
+		if (dialog) expect(await within(dialog).findByText(message)).toBeInTheDocument();
 	});
 
 	it("greys out a blocked GitHub PR's Merge with the reason when the account can't bypass its rules", async () => {
@@ -1254,7 +1303,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(await actionRows({ mergeQueue: { state: "queued", position: 2 } } as Partial<SessionPRSummary>)).toEqual(["Open", "Open on GitHub", "Copy link", "Copy branch name", "Close pull request"]);
 	});
 
-	it("a Cloud PR row's menu has no separate Open, since a click already opens the provider", async () => {
+	it("a Cloud PR row's menu opens its PR view as well as the provider", async () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				onOpenInspectorView={vi.fn()}
@@ -1266,7 +1315,7 @@ describe("SessionQuickDetailsPanel", () => {
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		const menu = await screen.findByRole("menu");
 		// Without the PR summary there is no branch to copy.
-		expect(menuRows(menu)).toEqual([["Open on GitHub", "G"], ["Copy link", "C"]]);
+		expect(menuRows(menu)).toEqual([["Open", "O"], ["Open on GitHub", "G"], ["Copy link", "C"]]);
 		fireEvent.click(within(menu).getByRole("menuitem", { name: "Copy link" }));
 		expect(writeTextMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/42");
 	});

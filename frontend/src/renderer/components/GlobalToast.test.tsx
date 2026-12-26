@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SidebarToastProvider, SidebarToastSlot } from "./SidebarToastSlot";
 import { GlobalToast } from "./GlobalToast";
 import { showMove, useMoveStore } from "../lib/move-runner";
 import { useUiStore } from "../stores/ui-store";
@@ -109,6 +110,52 @@ describe("GlobalToast", () => {
 		expect(document.querySelectorAll("[data-toast-stack]")).toHaveLength(1);
 		expect(deck()).toHaveAttribute("data-global-toast");
 		expect(deck()).toContainElement(screen.getByText("Copied"));
+	});
+
+	it("leaves bell notifications unread and keeps ordinary toasts in the expanded sidebar", () => {
+		const read = vi.fn();
+		render(
+			<SidebarToastProvider>
+				<SidebarToastSlot />
+				<GlobalToast />
+			</SidebarToastProvider>,
+		);
+		act(() => {
+			const { showGlobalToast } = useUiStore.getState();
+			showGlobalToast("Copied");
+			showGlobalToast("PR merged", undefined, { dedupeKey: "notification:pr", durationMs: 0, onDismiss: read });
+		});
+		expect(screen.queryByText("PR merged")).not.toBeInTheDocument();
+		expect(screen.getByText("Copied")).toBeInTheDocument();
+		expect(read).not.toHaveBeenCalled();
+	});
+
+	it("moves one deck between the sidebar and bottom left without restarting its timer", () => {
+		vi.useFakeTimers();
+		const shell = (state: "expanded" | "rail" | "hidden") => (
+			<SidebarToastProvider>
+				<GlobalToast />
+				<aside>{state !== "hidden" && <SidebarToastSlot rail={state === "rail"} />}</aside>
+			</SidebarToastProvider>
+		);
+		const { rerender } = render(shell("expanded"));
+		act(() => useUiStore.getState().showGlobalToast("Copied", undefined, { durationMs: 3000 }));
+		const sidebar = screen.getByRole("complementary");
+		expect(sidebar).toContainElement(deck());
+		expect(deck()).not.toHaveClass("fixed");
+		act(() => vi.advanceTimersByTime(1000));
+		rerender(shell("rail"));
+		expect(deck()).toHaveAttribute("data-sidebar-rail", "true");
+		expect(deck()).toHaveClass("fixed");
+		rerender(shell("hidden"));
+		expect(deck()).not.toHaveAttribute("data-sidebar-rail");
+		expect(sidebar).not.toContainElement(deck());
+		expect(deck()).toHaveClass("fixed", "left-3", "bottom-3");
+		rerender(shell("expanded"));
+		expect(sidebar).toContainElement(deck());
+		expect(screen.getAllByText("Copied")).toHaveLength(1);
+		act(() => vi.advanceTimersByTime(2000));
+		expect(deck()).toBeNull();
 	});
 
 	it("shows the newest toast in front with older ones as edges, and fans them out on a click", () => {

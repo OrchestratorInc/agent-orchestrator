@@ -18,7 +18,6 @@ export function GlobalToast() {
 	return useNotificationsRevampEnabled() ? <ToastDeck /> : <LegacyGlobalToast />;
 }
 
-/** Every app toast, in the one deck in the center panel's bottom-right corner. */
 function ToastDeck() {
 	const { t } = useTranslation();
 	const toasts = useUiStore((state) => state.globalToasts);

@@ -22,6 +22,8 @@ vi.mock("react-native", () => ({
 	useWindowDimensions: () => ({ width: 400, height: 800 }),
 }));
 vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
+vi.mock("./orchestrator/useWorkerOwners", () => ({ useOrchestratorSessions: () => () => undefined }));
+vi.mock("./chat/OrchestratorBubble", () => ({ OrchestratorBubble: "OrchestratorBubble" }));
 vi.mock("./ImageViewer", () => ({ ImageGallery: "ImageGallery" }));
 vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("@bsky.app/react-native-uitextview", () => ({ UITextView: "UITextView" }));
@@ -30,7 +32,10 @@ vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
 vi.mock("./AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("./api", () => ({ getSession: vi.fn() }));
-vi.mock("./store", () => ({ useApp: () => fixtures.app }));
+vi.mock("./store", () => ({
+	useApp: () => fixtures.app,
+	useAppSelector: <T,>(selector: (state: typeof fixtures.app) => T) => selector(fixtures.app),
+}));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn(), success: vi.fn() } }));
 vi.mock("./icons", () => ({ Feather: "Feather" }));
 vi.mock("./openGitHub", () => ({ openGitHub: vi.fn() }));

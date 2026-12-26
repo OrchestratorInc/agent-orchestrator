@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { AUTOMATIC_MODEL, type AgentSwitchTarget } from "../agentSwitch";
 import type { AgentSwitchMenu } from "../chat/useAgentSwitchMenu";
-import { useExperiment } from "../experiments/store";
 import type { SpawnAgentModels } from "../spawn-composer-controls.types";
-import { MENU_MODEL_LIMIT, menuModels } from "../spawnModel";
+import { MENU_MODEL_LIMIT, menuModels, wholeMenuModels } from "../spawnModel";
 import type { CloudClient } from "./client";
 import { agentModelCatalog } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
@@ -21,8 +20,7 @@ export function useCloudAgentSwitchMenu({ client, orgId, agents }: {
 	agents: readonly AgentSwitchTarget[] | undefined;
 }): AgentSwitchMenu | undefined {
 	const [models, setModels] = useState<Record<string, SpawnAgentModels>>({});
-	const [allModels, setAllModels] = useState<Record<string, SpawnAgentModels>>({});
-	const pickerOn = useExperiment("model-picker");
+	const [allModels, setAllModels] = useState<Record<string, () => SpawnAgentModels>>({});
 	const ids = useMemo(() => (agents ?? []).map((agent) => agent.id).join("|"), [agents]);
 	useEffect(() => {
 		if (!orgId || !ids) return;
@@ -34,10 +32,10 @@ export function useCloudAgentSwitchMenu({ client, orgId, agents }: {
 			).then((listed) => {
 				if (cancelled) return;
 				setModels((current) => ({ ...current, [id]: menuModels(listed, AUTOMATIC_MODEL, MENU_MODEL_LIMIT, id) }));
-				if (pickerOn) setAllModels((current) => ({ ...current, [id]: menuModels(listed, AUTOMATIC_MODEL, Number.POSITIVE_INFINITY, id) }));
+				setAllModels((current) => ({ ...current, [id]: () => wholeMenuModels(listed, AUTOMATIC_MODEL, id) }));
 			});
 		}
 		return () => { cancelled = true; };
-	}, [client, ids, orgId, pickerOn]);
+	}, [client, ids, orgId]);
 	return useMemo(() => (agents?.length ? { agents: [...agents], models, allModels } : undefined), [agents, models, allModels]);
 }
