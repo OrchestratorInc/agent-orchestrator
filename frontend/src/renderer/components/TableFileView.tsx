@@ -20,9 +20,9 @@ const SORT_ICON_EM = 1.8;
 const MAX_COLUMN_EM = 42;
 const WORD = /[^\s\u2e80-\uffff]+/g;
 /** Each row lays out as its own table: real cells keep the tabs between them in copied text. */
-const ROW_LAYOUT = "table w-full table-fixed border-separate border-spacing-0";
+const ROW_LAYOUT = "table w-full table-fixed";
 
-type ColumnWidths = { table: CSSProperties; cells: CSSProperties[]; lineChars: number[] };
+type ColumnWidths = { min: string; cells: string[]; lineChars: number[] };
 
 function textEm(text: string): number {
 	const wide = text.match(/[\u2e80-\uffff]/g)?.length ?? 0;
@@ -48,8 +48,8 @@ function columnWidths(header: readonly string[], rows: readonly string[][]): Col
 	const shares = columns.map((column) => ({ ...column, grow: (column.max - column.min) / (max - min || 1), spare: column.max / max }));
 	const room = Math.min(Math.max(0, USUAL_PANE_EM - min), max - min);
 	return {
-		table: { minWidth: `${min}em` },
-		cells: shares.map((column) => ({ width: `calc(${column.min}em + clamp(0em, 100cqw - ${min}em, ${max - min}em) * ${column.grow} + max(0em, 100cqw - ${max}em) * ${column.spare})` })),
+		min: `${min}em`,
+		cells: shares.map((column) => `calc(${column.min}em + clamp(0em, 100cqw - ${min}em, ${max - min}em) * ${column.grow} + max(0em, 100cqw - ${max}em) * ${column.spare})`),
 		lineChars: shares.map((column) => (column.min + room * column.grow - CELL_PADDING_EM) / CHAR_EM),
 	};
 }
@@ -82,14 +82,14 @@ function useScreenReader(): boolean {
 const TableBlock = memo(function TableBlock({ firstRow, numeric, rows, widths }: { firstRow: number; numeric: readonly boolean[]; rows: string[][]; widths: ColumnWidths | null }) {
 	return (
 		<TableBody
-			className={cn("[&_tr:last-child]:border-b last:[&_tr:last-child]:border-0", widths && "block [content-visibility:auto]")}
+			className={widths ? "block draw-near-screen" : undefined}
 			role="rowgroup"
-			style={widths ? { containIntrinsicBlockSize: `auto ${estimatedHeight(rows, widths.lineChars)}px` } : undefined}
+			style={widths ? { "--undrawn-height": `${estimatedHeight(rows, widths.lineChars)}px` } as CSSProperties : undefined}
 		>
 			{rows.map((row, index) => (
 				<TableRow aria-rowindex={firstRow + index} className={widths ? ROW_LAYOUT : undefined} key={index} role="row">
 					{row.map((cell, column) => (
-						<TableCell className={cn("align-top whitespace-pre-wrap break-words", !widths && "max-w-[32rem]", numeric[column] && "text-right tabular-nums")} key={column} role="cell" style={widths?.cells[column]}>
+						<TableCell className={cn("align-top whitespace-pre-wrap break-words", widths ? "w-(--column-width)" : "max-w-[32rem]", numeric[column] && "text-right tabular-nums")} key={column} role="cell" style={widths ? { "--column-width": widths.cells[column] } as CSSProperties : undefined}>
 							{cell}
 						</TableCell>
 					))}
@@ -161,14 +161,14 @@ export function TableFileView({ content, cut = false, path }: { content: string;
 			ref={containerRef}
 			tabIndex={-1}
 		>
-			<Table aria-rowcount={rows.length + 1} className={cn("text-xs", widths && "block")} ref={tableRef} role="table" style={widths?.table}>
+			<Table aria-rowcount={rows.length + 1} className={cn("text-xs", widths && "block min-w-(--table-min-width)")} ref={tableRef} role="table" style={widths ? { "--table-min-width": widths.min } as CSSProperties : undefined}>
 				<TableHeader className={widths ? "block" : undefined} role="rowgroup">
 					<TableRow aria-rowindex={1} className={cn(widths && ROW_LAYOUT, "hover:bg-transparent")} role="row">
 						{header.map((label, column) => {
 							const sorted = sort?.column === column ? sort.direction : undefined;
 							const SortIcon = sorted === "descending" ? ArrowDown : ArrowUp;
 							return (
-								<TableHead aria-sort={sorted ?? "none"} className={cn("px-0", numeric[column] && "text-right")} key={column} role="columnheader" style={widths?.cells[column]}>
+								<TableHead aria-sort={sorted ?? "none"} className={cn("px-0", widths && "w-(--column-width)", numeric[column] && "text-right")} key={column} role="columnheader" style={widths ? { "--column-width": widths.cells[column] } as CSSProperties : undefined}>
 									<Pressable
 										className={cn("inline-flex h-full w-full items-center gap-1 rounded-xs px-2 hover:text-foreground", numeric[column] && "flex-row-reverse text-right", !sorted && "text-muted-foreground")}
 										onClick={() => toggleSort(column)}
