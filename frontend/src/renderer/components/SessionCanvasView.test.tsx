@@ -187,7 +187,11 @@ describe("SessionCanvasView comment draft persistence", () => {
 		await userEvent.type(frameInput, "Will lose frame");
 		frameView.unmount();
 
-		renderCanvas("canvas-sess-frame-gone", { canvas: makeCanvas([makeFrame("frame-2")]) });
+		const withoutFrame = renderCanvas("canvas-sess-frame-gone", { canvas: makeCanvas([makeFrame("frame-2")]) });
+		expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+		withoutFrame.unmount();
+
+		renderCanvas("canvas-sess-frame-gone", { canvas: makeCanvas([makeFrame("frame-1")]) });
 		expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 	});
 });
