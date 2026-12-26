@@ -18,10 +18,6 @@ func keepArtifacts(ctx context.Context, q *gen.Queries, kept domain.KeptArtifact
 	if err != nil {
 		return err
 	}
-	gone, err := json.Marshal(append([]string{}, files.Gone...))
-	if err != nil {
-		return err
-	}
 	if err := q.UpsertKeptArtifactSession(ctx, gen.UpsertKeptArtifactSessionParams{
 		SessionID: string(kept.SessionID),
 		ProjectID: sql.NullString{String: string(kept.ProjectID), Valid: kept.ProjectID != ""},
@@ -31,9 +27,6 @@ func keepArtifacts(ctx context.Context, q *gen.Queries, kept domain.KeptArtifact
 		return err
 	}
 	if err := q.ReleaseSessionArtifacts(ctx, &kept.SessionID); err != nil {
-		return err
-	}
-	if err := q.DeleteKeptArtifactsByID(ctx, gen.DeleteKeptArtifactsByIDParams{SessionID: kept.SessionID, ArtifactIds: string(gone)}); err != nil {
 		return err
 	}
 	return q.DeleteKeptArtifactVersionsExcept(ctx, gen.DeleteKeptArtifactVersionsExceptParams{SessionID: kept.SessionID, ArtifactIds: string(saved)})

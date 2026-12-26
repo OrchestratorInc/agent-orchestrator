@@ -17,8 +17,9 @@ type KeptArtifactSession struct {
 
 // KeptArtifactFiles says, by artifact ID, what the disk held just before a
 // session is deleted with its artifacts kept. Saved are the artifacts whose
-// newest version is their file, and Gone the ones without a file. Any other
-// artifact is kept as its file, without versions.
+// newest version is their file. Any other artifact is kept without versions, and
+// Gone, the ones without a file, are dropped if their file is still missing
+// after the delete.
 type KeptArtifactFiles struct {
 	Saved []string
 	Gone  []string

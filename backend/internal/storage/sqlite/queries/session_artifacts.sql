@@ -84,9 +84,3 @@ UPDATE session_artifacts SET session_id = NULL WHERE session_id = sqlc.arg(sessi
 
 -- name: DeleteKeptArtifacts :exec
 DELETE FROM session_artifacts WHERE folder = sqlc.arg(session_id) AND session_id IS NULL;
-
--- name: DeleteKeptArtifactsByID :exec
--- artifact_ids is a JSON array.
-DELETE FROM session_artifacts
-WHERE folder = sqlc.arg(session_id) AND session_id IS NULL
-  AND id IN (SELECT CAST(j.value AS TEXT) FROM json_each(CAST(sqlc.arg(artifact_ids) AS TEXT)) AS j);

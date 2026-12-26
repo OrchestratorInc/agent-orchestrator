@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -33,10 +34,14 @@ func (c *Capturer) SaveForKeeping(ctx context.Context, sess domain.SessionRecord
 	if err != nil {
 		return domain.KeptArtifactFiles{}, err
 	}
-	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
+	root, err := os.OpenRoot(cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID)))
+	if err != nil {
+		return domain.KeptArtifactFiles{}, errors.Errorf("%w for %s: %w", ErrScanFailed, sess.ID, err)
+	}
+	defer func() { _ = root.Close() }()
 	var out domain.KeptArtifactFiles
 	for _, row := range rows {
-		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(row.Path))); errors.Is(err, fs.ErrNotExist) {
+		if _, err := root.Lstat(filepath.FromSlash(row.Path)); errors.Is(err, fs.ErrNotExist) {
 			out.Gone = append(out.Gone, row.ID)
 		} else if saved[row.Path] {
 			out.Saved = append(out.Saved, row.ID)
@@ -46,8 +51,9 @@ func (c *Capturer) SaveForKeeping(ctx context.Context, sess domain.SessionRecord
 }
 
 // saveFinal reports whether the newest version of the file at relPath is now
-// its content. Only the database can fail a save: a file that cannot be read,
-// stored or caught between changes is kept without a version.
+// its content. Only the database or the artifact folder can fail a save: a file
+// that cannot be read, stored or caught between changes is kept without a
+// version.
 func (c *Capturer) saveFinal(ctx context.Context, sess domain.SessionRecord, relPath string) (bool, error) {
 	var err error
 	for range maxFinalSaves {
@@ -55,20 +61,41 @@ func (c *Capturer) saveFinal(ctx context.Context, sess domain.SessionRecord, rel
 			break
 		}
 	}
-	if err == nil || errors.Is(err, errNotRecorded) || ctx.Err() != nil {
+	if err == nil || errors.Is(err, errNotRecorded) || errors.Is(err, ErrScanFailed) || ctx.Err() != nil {
 		return err == nil, err
 	}
 	c.logger.Warn("artifact versions: kept a file without its final version", "session", sess.ID, "path", relPath, "err", err)
 	return false, nil
 }
 
-// RemoveUnusedVersions deletes the stored content that no version of a deleted
-// session's kept artifacts refers to, and what its turns kept.
-func (c *Capturer) RemoveUnusedVersions(ctx context.Context, id domain.SessionID) error {
+// FinishKeeping cleans up after a session was deleted with its artifacts kept.
+// It drops the artifacts in gone whose file is still missing (one being written
+// again was only missing for a moment), and the stored content that no version
+// of the others refers to.
+func (c *Capturer) FinishKeeping(ctx context.Context, id domain.SessionID, gone []string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.observed, id)
 	delete(c.swept, id)
+	root, err := os.OpenRoot(sessionartifacts.Dir(c.dataDir, id))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	rows, err := c.store.ListSessionArtifacts(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if !slices.Contains(gone, row.ID) {
+			continue
+		}
+		if _, err := root.Lstat(filepath.FromSlash(row.Path)); errors.Is(err, fs.ErrNotExist) {
+			if _, err := c.store.DeleteSessionArtifactWithVersions(ctx, id, row.Path); err != nil {
+				return err
+			}
+		}
+	}
 	versions, err := c.store.ListLatestSessionArtifactVersions(ctx, id)
 	if err != nil {
 		return err
@@ -77,11 +104,6 @@ func (c *Capturer) RemoveUnusedVersions(ctx context.Context, id domain.SessionID
 	for _, v := range versions {
 		used[blobPath(v.SHA256)] = true
 	}
-	root, err := os.OpenRoot(sessionartifacts.Dir(c.dataDir, id))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
 	if len(used) == 0 {
 		return root.RemoveAll(sessionartifacts.VersionsDir)
 	}

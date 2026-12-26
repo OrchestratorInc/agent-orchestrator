@@ -22,23 +22,6 @@ func (q *Queries) DeleteKeptArtifacts(ctx context.Context, sessionID domain.Sess
 	return err
 }
 
-const deleteKeptArtifactsByID = `-- name: DeleteKeptArtifactsByID :exec
-DELETE FROM session_artifacts
-WHERE folder = ?1 AND session_id IS NULL
-  AND id IN (SELECT CAST(j.value AS TEXT) FROM json_each(CAST(?2 AS TEXT)) AS j)
-`
-
-type DeleteKeptArtifactsByIDParams struct {
-	SessionID   domain.SessionID
-	ArtifactIds string
-}
-
-// artifact_ids is a JSON array.
-func (q *Queries) DeleteKeptArtifactsByID(ctx context.Context, arg DeleteKeptArtifactsByIDParams) error {
-	_, err := q.db.ExecContext(ctx, deleteKeptArtifactsByID, arg.SessionID, arg.ArtifactIds)
-	return err
-}
-
 const deleteSessionArtifact = `-- name: DeleteSessionArtifact :exec
 DELETE FROM session_artifacts
 WHERE folder = ?1 AND path = ?2

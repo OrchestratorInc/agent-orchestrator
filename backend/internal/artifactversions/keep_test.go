@@ -21,6 +21,12 @@ func (h *harness) archive() {
 
 func (h *harness) deleteKeeping() {
 	h.t.Helper()
+	h.deleteKeepingWhile(func() {})
+}
+
+// deleteKeepingWhile runs change between the final save and the clean-up.
+func (h *harness) deleteKeepingWhile(change func()) {
+	h.t.Helper()
 	files, err := h.cap.SaveForKeeping(h.ctx, h.sess)
 	if err != nil {
 		h.t.Fatal(err)
@@ -28,7 +34,8 @@ func (h *harness) deleteKeeping() {
 	if deleted, err := h.store.DeleteTerminatedSessionKeepingArtifacts(h.ctx, domain.KeptArtifactSession{SessionID: h.sess.ID, KeptAt: h.mtime}, files); err != nil || !deleted {
 		h.t.Fatalf("delete = %v, %v", deleted, err)
 	}
-	if err := h.cap.RemoveUnusedVersions(h.ctx, h.sess.ID); err != nil {
+	change()
+	if err := h.cap.FinishKeeping(h.ctx, h.sess.ID, files.Gone); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -140,5 +147,50 @@ func TestOnlyADatabaseErrorStopsTheKeep(t *testing.T) {
 	}
 	if body, err := os.ReadFile(filepath.Join(h.dir, "report.html")); err != nil || string(body) != "two" {
 		t.Fatalf("kept report = %q, %v", body, err)
+	}
+}
+
+// A program can remove a file and write it again while the session is deleted.
+func TestKeepingArtifactsKeepsTheIdentityOfAFileMissingForAMoment(t *testing.T) {
+	h := newHarness(t)
+	h.write("report.html", "one")
+	h.write("other.md", "other")
+	report := h.register("report.html")
+	if err := os.Remove(filepath.Join(h.dir, "report.html")); err != nil {
+		t.Fatal(err)
+	}
+	h.archive()
+	h.deleteKeepingWhile(func() { h.write("report.html", "two") })
+	if got := h.row("report.html"); got.ID != report.ID || got.RegisteredAt == nil {
+		t.Fatalf("report.html = %+v, want artifact %s, still registered", got, report.ID)
+	}
+}
+
+// folderLosingStore moves the artifact folder away once it was scanned.
+type folderLosingStore struct {
+	versionStore
+	dir string
+}
+
+func (s folderLosingStore) ApplySessionArtifactChanges(ctx context.Context, id domain.SessionID, changes domain.SessionArtifactChanges) error {
+	if err := s.versionStore.ApplySessionArtifactChanges(ctx, id, changes); err != nil {
+		return err
+	}
+	return os.Rename(s.dir, s.dir+"-away")
+}
+
+// A folder that cannot be opened says nothing about its files, so it stops the
+// keep instead of costing every file its history.
+func TestAnArtifactFolderThatCannotBeOpenedStopsTheKeep(t *testing.T) {
+	h := newHarness(t)
+	h.write("report.html", "one")
+	if err := h.cap.SnapshotSession(h.ctx, h.sess); err != nil {
+		t.Fatal(err)
+	}
+	h.write("new.md", "not seen yet")
+	h.archive()
+	h.cap.store = folderLosingStore{h.store, h.dir}
+	if _, err := h.cap.SaveForKeeping(h.ctx, h.sess); !errors.Is(err, ErrScanFailed) {
+		t.Fatalf("err = %v, want the keep stopped", err)
 	}
 }

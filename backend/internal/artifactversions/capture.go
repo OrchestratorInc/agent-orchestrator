@@ -271,6 +271,9 @@ func (c *Capturer) capture(ctx context.Context, id domain.SessionID, dir string,
 	if info.Size() != obs.size || info.ModTime().UnixNano() != obs.mtime {
 		return "", false, ErrUnsettled
 	}
+	if info.Size() > MaxFileBytes {
+		return "", false, ErrTooLarge
+	}
 	staged, err := blobs.stage(file, MaxFileBytes)
 	if err != nil {
 		return "", false, err
@@ -414,7 +417,7 @@ func (c *Capturer) recordScanned(ctx context.Context, sess domain.SessionRecord,
 	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return "", err
+		return "", errors.Errorf("%w for %s: %w", ErrScanFailed, sess.ID, err)
 	}
 	defer func() { _ = root.Close() }()
 	rows, err := c.store.ListSessionArtifactVersions(ctx, sess.ID, relPath)

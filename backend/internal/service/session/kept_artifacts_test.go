@@ -22,6 +22,8 @@ import (
 type storeDeletingCommander struct {
 	*fakeCommander
 	store *sqlitestore.Store
+	// deleted runs once a keeping delete has committed.
+	deleted func()
 }
 
 func (c *storeDeletingCommander) DeleteSession(ctx context.Context, id domain.SessionID, _ bool) error {
@@ -43,6 +45,9 @@ func (c *storeDeletingCommander) DeleteSessionKeepingArtifacts(ctx context.Conte
 	deleted, err := c.store.DeleteTerminatedSessionKeepingArtifacts(ctx, kept, files)
 	if err == nil && !deleted {
 		return errors.New("session not deleted")
+	}
+	if c.deleted != nil {
+		c.deleted()
 	}
 	return err
 }
@@ -181,6 +186,21 @@ func TestDeleteKeepingArtifactsKeepsTheFilesUntilEachIsDeleted(t *testing.T) {
 	}
 	if _, _, err := f.svc.ArtifactSession(ctx, id); !isNotFound(err) {
 		t.Fatalf("ArtifactSession after the last delete err = %v, want not found", err)
+	}
+}
+
+// The clean-up still runs when the request ends right after the delete: nothing
+// would run it again.
+func TestDeleteKeepingArtifactsCleansUpAfterTheRequestEnds(t *testing.T) {
+	f := newKeptFixture(t)
+	id := f.archivedSession(t, "Report", "report.md")
+	ctx, cancel := context.WithCancel(context.Background())
+	f.svc.manager.(*storeDeletingCommander).deleted = cancel
+	if err := f.svc.DeleteKeepingArtifacts(ctx, id, false); err != nil {
+		t.Fatalf("DeleteKeepingArtifacts: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sessionartifacts.Dir(f.dataDir, id), sessionartifacts.VersionsDir, "blobs", "ab", "abc")); !os.IsNotExist(err) {
+		t.Fatalf("unused version content kept: %v", err)
 	}
 }
 

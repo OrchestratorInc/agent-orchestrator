@@ -198,6 +198,10 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 		_ = writeDB.Close()
 		return nil, err
 	}
+	if err := finishUpdate(context.Background(), writeDB); err != nil {
+		_ = writeDB.Close()
+		return nil, err
+	}
 	readDB, err := openTimestampReaders(opts.driver, dsn)
 	if err != nil {
 		_ = writeDB.Close()

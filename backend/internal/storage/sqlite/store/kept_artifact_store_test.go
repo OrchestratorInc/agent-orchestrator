@@ -61,14 +61,14 @@ func TestKeptArtifactsOutliveTheirSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, sum := range []string{"one", "two"} {
-			for _, path := range []string{"report.html", "unsaved.bin", "gone.md"} {
+			for _, path := range []string{"report.html", "unsaved.bin"} {
 				appendVersion(t, s, id, path, sum)
 			}
 		}
 	}
 	before := artifactRows(t, s, sess.ID)
 	kept := domain.KeptArtifactSession{SessionID: sess.ID, ProjectID: "kep", Title: "Quarterly report", KeptAt: now}
-	files := domain.KeptArtifactFiles{Saved: []string{before["report.html"].ID}, Gone: []string{before["gone.md"].ID}}
+	files := domain.KeptArtifactFiles{Saved: []string{before["report.html"].ID}}
 
 	live, err := s.CreateSession(ctx, sampleRecord("kep"))
 	if err != nil {
@@ -91,7 +91,7 @@ func TestKeptArtifactsOutliveTheirSession(t *testing.T) {
 	}
 	after := artifactRows(t, s, sess.ID)
 	if len(after) != 2 || after["report.html"].ID != before["report.html"].ID || after["report.html"].RegisteredAt == nil || after["unsaved.bin"].ID != before["unsaved.bin"].ID {
-		t.Fatalf("kept rows = %+v; want the two with a file, unchanged", after)
+		t.Fatalf("kept rows = %+v; want both, unchanged", after)
 	}
 	if got := versionSums(t, s, sess.ID, "report.html"); !slices.Equal(got, []string{"2:two"}) {
 		t.Fatalf("versions of the saved artifact = %v, want only its newest", got)
@@ -99,7 +99,7 @@ func TestKeptArtifactsOutliveTheirSession(t *testing.T) {
 	if got := versionSums(t, s, sess.ID, "unsaved.bin"); len(got) != 0 {
 		t.Fatalf("versions of the unsaved artifact = %v, want none", got)
 	}
-	for _, path := range []string{"report.html", "unsaved.bin", "gone.md"} {
+	for _, path := range []string{"report.html", "unsaved.bin"} {
 		if got := versionSums(t, s, other.ID, path); len(got) != 2 {
 			t.Fatalf("another session's versions of %s = %v", path, got)
 		}
@@ -129,7 +129,7 @@ func TestKeptArtifactsOutliveTheirSession(t *testing.T) {
 	if err := s.ForgetKeptArtifactSession(ctx, other.ID); err != nil {
 		t.Fatal(err)
 	}
-	if rows := artifactRows(t, s, other.ID); len(rows) != 3 {
+	if rows := artifactRows(t, s, other.ID); len(rows) != 2 {
 		t.Fatalf("forgetting a session that still exists took its artifacts: %v", rows)
 	}
 }

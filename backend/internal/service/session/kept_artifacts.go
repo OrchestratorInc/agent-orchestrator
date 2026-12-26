@@ -31,8 +31,11 @@ type keepingDeleteCommander interface {
 
 type artifactKeeper interface {
 	SaveForKeeping(ctx context.Context, sess domain.SessionRecord) (domain.KeptArtifactFiles, error)
-	RemoveUnusedVersions(ctx context.Context, id domain.SessionID) error
+	FinishKeeping(ctx context.Context, id domain.SessionID, gone []string) error
 }
+
+// keptCleanupBudget bounds the clean-up after a session was deleted.
+const keptCleanupBudget = time.Minute
 
 // KeptArtifacts is one set of artifacts no session or project lists: those of
 // a session deleted with its artifacts kept, or of a session in a removed
@@ -81,9 +84,13 @@ func (s *Service) DeleteKeepingArtifacts(ctx context.Context, id domain.SessionI
 		return errors.Errorf("delete %s: artifact dir %q is outside the data dir", id, stored)
 	}
 	title := presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{id})[id])
+	var files domain.KeptArtifactFiles
 	err = deleter.DeleteSessionKeepingArtifacts(ctx, domain.KeptArtifactSession{
 		SessionID: id, ProjectID: rec.ProjectID, Title: cmp.Or(title, recordTitle(rec)), KeptAt: s.now(),
-	}, cleanup, func(ctx context.Context) (domain.KeptArtifactFiles, error) { return keeper.SaveForKeeping(ctx, rec) })
+	}, cleanup, func(ctx context.Context) (_ domain.KeptArtifactFiles, err error) {
+		files, err = keeper.SaveForKeeping(ctx, rec)
+		return files, err
+	})
 	if errors.Is(err, domain.ErrSessionArtifactsChanged) {
 		return apierr.Conflict("ARTIFACT_SCAN_FAILED", "Couldn't check the artifact folder; try again in a moment", nil)
 	}
@@ -91,8 +98,11 @@ func (s *Service) DeleteKeepingArtifacts(ctx context.Context, id domain.SessionI
 		return toAPIError(err)
 	}
 	s.cancelTitleRefinement(id)
-	if err := keeper.RemoveUnusedVersions(ctx, id); err != nil && s.logger != nil {
-		s.logger.Warn("delete version history of kept artifacts", "session", id, "err", err)
+	// The session is gone, so nothing runs this again if the request ends first.
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keptCleanupBudget)
+	defer cancel()
+	if err := keeper.FinishKeeping(cleanupCtx, id, files.Gone); err != nil && s.logger != nil {
+		s.logger.Warn("clean up after keeping artifacts", "session", id, "err", err)
 	}
 	return nil
 }

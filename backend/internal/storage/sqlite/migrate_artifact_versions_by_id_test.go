@@ -433,6 +433,118 @@ func TestOpenCopiesTheDatabaseBeforeArtifactsLeaveTheirSessions(t *testing.T) {
 	}
 }
 
+// An update that keeps failing halfway keeps the copy made before it started: a
+// later one would hold a half-updated database no build can go back to.
+func TestOpenKeepsTheDatabaseCopyUntilTheUpdateFinishes(t *testing.T) {
+	first := artifactVersionsByIDMigration(t)
+	dataDir := t.TempDir()
+	path, target := filepath.Join(dataDir, "ao.db"), databaseCopyPath(dataDir)
+	db := openMigratedDatabaseCopyAt(t, dataDir, first-1, pragmas)
+	seedArtifactVersionsByPath(t, db)
+	versions := queryLines(t, db, versionsByPath)
+	// Each artifact migration fails while the table it builds exists.
+	mustExec(t, db, `CREATE TABLE session_artifact_versions_next (id TEXT)`)
+	mustExec(t, db, `CREATE TABLE session_artifacts_next (id TEXT)`)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("from an earlier update"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(path string, statements ...string) {
+		t.Helper()
+		db := openRawDatabase(t, path)
+		for _, statement := range statements {
+			mustExec(t, db, statement)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	failToOpen := func() {
+		t.Helper()
+		if store, err := Open(dataDir); err == nil {
+			_ = store.Close()
+			t.Fatal("the blocked update succeeded")
+		}
+	}
+	requireCopyBeforeUpdate := func(sessions int) {
+		t.Helper()
+		body, err := os.ReadFile(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened := filepath.Join(t.TempDir(), "ao.db")
+		if err := os.WriteFile(opened, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		db := openRawDatabase(t, opened)
+		var applied int64
+		var count int
+		if err := db.QueryRow(`SELECT (SELECT MAX(version_id) FROM goose_db_version), (SELECT COUNT(*) FROM sessions)`).Scan(&applied, &count); err != nil {
+			t.Fatal(err)
+		}
+		if applied >= first || count != sessions || !slices.Equal(queryLines(t, db, versionsByPath), versions) {
+			t.Fatalf("the copy has migration %d applied and %d sessions; want the database from before the update, with %d", applied, count, sessions)
+		}
+	}
+
+	addSession := func(n int) {
+		t.Helper()
+		exec(path, fmt.Sprintf(`INSERT INTO sessions (id, project_id, kind, num, created_at, updated_at, activity_last_at)
+			VALUES ('web-%[1]d', 'web', 'worker', %[1]d, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, n))
+	}
+
+	// Nothing is migrated yet, so the older build still works on the database.
+	failToOpen()
+	requireCopyBeforeUpdate(2)
+	addSession(3)
+	failToOpen()
+	requireCopyBeforeUpdate(3)
+
+	exec(path, `DROP TABLE session_artifact_versions_next`)
+	for range 3 {
+		failToOpen()
+		requireCopyBeforeUpdate(3)
+	}
+
+	// Someone goes back with the copy, works on, and updates again: that needs a
+	// new copy, with their new work in it.
+	body, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addSession(4)
+	for range 2 {
+		failToOpen()
+		requireCopyBeforeUpdate(4)
+	}
+
+	exec(path, `DROP TABLE session_artifacts_next`)
+	store, err := Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	requireCopyBeforeUpdate(4)
+	if left := queryLines(t, openRawDatabase(t, path), `SELECT name FROM sqlite_master WHERE name = 'unfinished_update'`); len(left) != 0 {
+		t.Fatal("the finished update is still recorded as unfinished")
+	}
+}
+
 // Versions older than artifact rows get their artifacts from an earlier
 // migration of the same update.
 func TestOpenMovesVersionsOlderThanArtifactRows(t *testing.T) {
