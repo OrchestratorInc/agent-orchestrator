@@ -2375,9 +2375,10 @@ func (w *Workspace) resolveWorktreeRefsWithBudget(ctx context.Context, repo, bra
 	return w.resolveWorktreeRefs(ctx, remoteCtx, repo, branch, baseBranch, true)
 }
 
-// resolveSeedRefs picks a fresh branch's seed. A supplied base is the comparison
-// base, so the seed still comes from the default when one is cached; the base is
-// the fallback when none is. Local-only mode never contacts the remote.
+// resolveSeedRefs picks a fresh branch's seed and comparison base. When a default
+// branch is cached, the cached default is used even if cfg.BaseRef is supplied; the
+// supplied base is used only when no default is cached. Local-only mode never
+// contacts the remote.
 func (w *Workspace) resolveSeedRefs(ctx context.Context, repo string, cfg ports.WorkspaceConfig) (worktreeRefs, error) {
 	switch {
 	case cfg.BaseRef != "":

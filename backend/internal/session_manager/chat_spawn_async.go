@@ -182,7 +182,8 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	plan := provisionPlan(in, reusePublishedWorkspace)
 	deferProgress := in.earlyAgent && in.preparation != nil && in.record.Metadata.WorkspacePath != "" &&
 		!slices.Contains(plan, domain.SessionProvisionStepSetup)
-	progress := m.startProvisionProgress(ctx, id, plan, deferProgress)
+	carriedWarning := len(in.record.SpawnWarnings) > 0 && !slices.Contains(plan, domain.SessionProvisionStepFetch)
+	progress := m.startProvisionProgress(ctx, id, plan, deferProgress, carriedWarning)
 	fail := func(cause error) {
 		if progress.deferred {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
@@ -413,10 +414,14 @@ type provisionProgress struct {
 // startProvisionProgress plans the stages this start will run and marks the
 // first one running. A failed start leaves its stage running; readers treat a
 // running stage on a failed session as the stage that failed.
-func (m *Manager) startProvisionProgress(ctx context.Context, id domain.SessionID, plan []domain.SessionProvisionStepID, deferred bool) *provisionProgress {
+func (m *Manager) startProvisionProgress(ctx context.Context, id domain.SessionID, plan []domain.SessionProvisionStepID, deferred, carriedWarning bool) *provisionProgress {
 	p := &provisionProgress{m: m, id: id, steps: make([]domain.SessionProvisionStep, len(plan)), deferred: deferred}
 	for i, step := range plan {
 		p.steps[i] = domain.SessionProvisionStep{ID: step, Status: domain.SessionProvisionStepPending}
+	}
+	if carriedWarning {
+		now := m.clock()
+		p.steps = append([]domain.SessionProvisionStep{{ID: domain.SessionProvisionStepFetch, Status: domain.SessionProvisionStepWarning, EndedAt: &now}}, p.steps...)
 	}
 	p.startNext()
 	if !p.deferred {
@@ -562,7 +567,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionProvisioning, ""); err != nil {
 			return RestoreResult{}, false, err
 		}
-		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent}, false)
+		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent}, false, false)
 		if err := m.chat.DrainChatQueue(ctx, rec.ID); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
@@ -589,7 +594,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if err != nil {
 			return RestoreResult{}, false, err
 		}
-		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent}, false)
+		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent}, false, false)
 		fail := func(cause error) (RestoreResult, bool, error) {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()

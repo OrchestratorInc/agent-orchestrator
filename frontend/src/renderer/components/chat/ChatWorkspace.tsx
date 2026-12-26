@@ -5327,7 +5327,7 @@ export function Timeline({
 		startup &&
 			(startup.failed ||
 				!(turn?.state === "running" && turn.id === openingTurnId &&
-					startup.steps.length > 0 && startup.steps.every((step) => step.status === "done"))),
+					startup.steps.length > 0 && startup.steps.every((step) => step.status === "done" || step.status === "warning"))),
 	);
 	const queued = useMemo(() => {
 		const ids = queuedTurnIds(snapshot);
