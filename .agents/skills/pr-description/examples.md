@@ -52,8 +52,8 @@ install that confirms the app finds OpenCode afterward. Tests kept: none.
 
 ## A UI change that reaches 15 files
 
-**Replies can now reach a running agent without waiting for the turn to
-finish.** Older hosts, Cloud chats and agents without this capability still
+**After this PR, you can send a reply to a running agent instead of
+waiting for its turn to finish.** Older hosts, Cloud chats and agents without this capability still
 queue replies.
 
 **I'd wait for a delivery check.** I'm confident the hint is correct, less

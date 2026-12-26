@@ -9,9 +9,10 @@ Picture a teammate scanning a long queue of PRs. They know the product,
 but they missed the conversation that led to this change. They haven't
 read the issue or opened the diff.
 
-**Their first decision is whether this deserves attention now.** In one
-line, tell them what will be different if they merge and why that matters.
-Use words they'd recognize from using or maintaining the product.
+**Their first decision is whether this deserves attention now.** Paint a
+before-and-after picture in terms they recognize. A natural way to start
+is “After this PR, …” followed by what people will experience differently
+and why it matters. Use your own phrasing if the contrast is just as clear.
 
 **Assume they stop after the first few lines.** Could they explain to
 another teammate what was wrong, what this PR does about it, who it
