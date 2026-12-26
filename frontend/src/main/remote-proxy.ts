@@ -57,6 +57,24 @@ export type ActiveProxy = {
 	close: () => Promise<void>;
 };
 
+function tunnelHost(host: string): string {
+	return host === "[::1]" ? "::1" : host.toLowerCase();
+}
+
+export async function previewTunnelEligible(source: string, headers: IncomingHttpHeaders, legacyReach: () => Promise<boolean>): Promise<boolean> {
+	const port = headers["x-ao-preview-tunnel-port"];
+	const host = headers["x-ao-preview-tunnel-host"];
+	if (port === undefined && host === undefined) return legacyReach();
+	const target = new URL(source);
+	return host === tunnelHost(target.hostname) && port !== "0" && port === (target.port || "80");
+}
+
+export function loopbackTunnelPath(port: number, host?: string): string {
+	const query = new URLSearchParams({ port: String(port) });
+	if (host) query.set("host", tunnelHost(host));
+	return `/api/v1/loopback-tunnel?${query}`;
+}
+
 const UNUSED_PORT = 1;
 
 // "agent" is the host's agent browser (the Chromium the session's agent drives),
@@ -566,7 +584,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		}
 		await verifyUpstream();
 		if (closing) throw new AoError("LOOPBACK_TUNNEL_CLOSED", "the host is disconnected");
-		const socket = new WebSocket(`${secure ? "wss" : "ws"}://${upstream.host}${prefix}/api/v1/loopback-tunnel?port=${loopbackPort}`, {
+		const socket = new WebSocket(`${secure ? "wss" : "ws"}://${upstream.host}${prefix}${loopbackTunnelPath(loopbackPort, host)}`, {
 			headers: { authorization: `Bearer ${entry.password}`, ...(entry.hostId ? { "x-ao-expected-host-id": entry.hostId } : {}) },
 			perMessageDeflate: false,
 			handshakeTimeout: timing.openMs * 3,
@@ -601,11 +619,11 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			return true;
 		}, (error: unknown) => error instanceof AoError && error.code === "LOOPBACK_PORT_REFUSED");
 
-	const unmanagedPreview = async (res: ProxyResponse, path: string): Promise<string | undefined> => {
+	const unmanagedPreview = async (res: ProxyResponse, path: string, headers: IncomingHttpHeaders): Promise<string | undefined> => {
 		if (!(res.socket as Partial<TLSSocket> | null | undefined)?.encrypted) return undefined;
 		const [, sessionId, tail] = /\/sessions\/([^/]+)\/preview\/app(\/.*)$/.exec(path) ?? [];
 		const source = sessionId && previewSessions.get(decodeURIComponent(sessionId))?.sourceHref;
-		return source && await loopbackReach() ? new URL(tail!, source).href : undefined;
+		return source && await previewTunnelEligible(source, headers, loopbackReach) ? new URL(tail!, source).href : undefined;
 	};
 
 	const relayResponse = (
@@ -628,7 +646,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		}
 		if (kind === "app" && status === 409 && upstreamHeaders["x-ao-preview-managed-required"] === "1") {
 			body.resume();
-			void unmanagedPreview(res, path).then((location) => {
+			void unmanagedPreview(res, path, upstreamHeaders).then((location) => {
 				if (location) {
 					res.writeHead(302, { location, "cache-control": "no-store" });
 					res.end();

@@ -237,6 +237,7 @@ type SessionsController struct {
 	Usage                    UsageHookRecorder
 	Attachments              *attachmentstore.Store
 	PreviewServer            ManagedPreviewServer
+	PreviewTunnels           *PreviewTunnels
 	Capabilities             SessionCapabilityValidator
 	ShellPreviewCapabilities ShellPreviewCapabilityValidator
 	// AgentBrowser is the host's agent browser and its credential
@@ -1021,6 +1022,13 @@ func (c *SessionsController) previewApp(w http.ResponseWriter, r *http.Request) 
 		!isPreviewLoopback(target.Hostname()) || target.User != nil || target.Port() == "" ||
 		strconv.Itoa(status.Port) != target.Port() || sess.IsTerminated {
 		w.Header().Set("X-AO-Preview-Managed-Required", "1")
+		if c.PreviewTunnels != nil {
+			endpoint := c.PreviewTunnels.selectedEndpoint(sess)
+			w.Header().Set("X-AO-Preview-Tunnel-Port", strconv.Itoa(endpoint.port))
+			if endpoint.host != "" {
+				w.Header().Set("X-AO-Preview-Tunnel-Host", endpoint.host)
+			}
+		}
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "PREVIEW_MANAGED_REQUIRED", "Run ao preview start in this session to open a remote live preview", nil)
 		return
 	}
@@ -2141,10 +2149,19 @@ func (c *SessionsController) setPreview(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	var run previewserver.Status
+	if c.PreviewServer != nil {
+		if status := c.PreviewServer.Status(sess.ID); status.TargetKind == previewserver.TargetApp && status.URL == previewURL {
+			run = status
+		}
+	}
 	updated, err := c.Svc.SetPreview(r.Context(), sessionID(r), previewURL)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
+	}
+	if _, file := previewutil.StoredEntryFromPreview(previewURL, updated.ID); !file {
+		c.PreviewTunnels.register(r.Context(), updated, previewURL, run)
 	}
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, updated)})
 }
@@ -2230,12 +2247,14 @@ func (c *SessionsController) startPreviewServer(w http.ResponseWriter, r *http.R
 		return
 	}
 	if status.TargetKind == previewserver.TargetApp {
-		if _, err := c.Svc.SetPreview(r.Context(), sessionID(r), status.URL); err != nil {
+		sess, err = c.Svc.SetPreview(r.Context(), sessionID(r), status.URL)
+		if err != nil {
 			_, _ = c.PreviewServer.Stop(context.Background(), sessionID(r))
 			envelope.WriteError(w, r, err)
 			return
 		}
 	}
+	c.PreviewTunnels.register(r.Context(), sess, status.URL, status)
 	envelope.WriteJSON(w, http.StatusOK, previewServerStatusResponse(status))
 }
 

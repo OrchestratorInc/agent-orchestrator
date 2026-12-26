@@ -29,13 +29,16 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
@@ -2611,6 +2614,174 @@ func TestSessionsAPI_PreviewRejectsSessionIDTooLongForHostname(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusUnprocessableEntity, "PREVIEW_SESSION_ID_UNSUPPORTED")
 }
 
+type reorderedPreviewService struct {
+	*fakeSessionService
+	afterWrite func()
+}
+
+func (s *reorderedPreviewService) SetPreview(ctx context.Context, id domain.SessionID, target string) (domain.Session, error) {
+	snapshot, err := s.fakeSessionService.SetPreview(ctx, id, target)
+	if next := s.afterWrite; next != nil {
+		s.afterWrite = nil
+		next()
+	}
+	return snapshot, err
+}
+
+func TestSessionPreviewTunnelSelectionOrder(t *testing.T) {
+	svc := &reorderedPreviewService{fakeSessionService: newFakeSessionService()}
+	tunnels := &controllers.PreviewTunnels{Sessions: svc}
+	controller := &controllers.SessionsController{Svc: svc, PreviewTunnels: tunnels}
+	router := chi.NewRouter()
+	controller.Register(router)
+	selectPort := func(port int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		body := fmt.Sprintf(`{"url":"http://localhost:%d/"}`, port)
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/ao-1/preview", strings.NewReader(body)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("preview update returned %d", w.Code)
+		}
+	}
+	svc.afterWrite = func() { selectPort(5174) }
+	selectPort(5173)
+	if !tunnels.Allows(t.Context(), "localhost", 5174) || tunnels.Allows(t.Context(), "localhost", 5173) {
+		t.Fatal("late completion displaced the newer preview selection")
+	}
+}
+
+func TestSessionPreviewTunnelRegistration(t *testing.T) {
+	svc := newFakeSessionService()
+	managed := &fakeManagedPreviewServer{status: previewserver.Status{
+		State: previewserver.StateReady, TargetKind: previewserver.TargetApp,
+		URL: "http://127.0.0.1:43123/", Port: 43123,
+	}}
+	tunnels := &controllers.PreviewTunnels{Sessions: svc, Managed: managed}
+	controller := &controllers.SessionsController{
+		Svc: svc, PreviewServer: managed, PreviewTunnels: tunnels, Capabilities: allowSessionCapability{},
+	}
+	router := chi.NewRouter()
+	controller.Register(router)
+	ctx := t.Context()
+	allows := func(host string, port int) bool { return tunnels.Allows(ctx, host, port) }
+	fallbackEndpoint := func() string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/ao-1/preview/app/", nil))
+		if w.Code != http.StatusConflict {
+			t.Fatalf("unexpected preview status %d", w.Code)
+		}
+		return net.JoinHostPort(w.Header().Get("X-AO-Preview-Tunnel-Host"), w.Header().Get("X-AO-Preview-Tunnel-Port"))
+	}
+	update := func(ctx context.Context, id, method, suffix, body string) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, method, "/sessions/"+id+"/preview"+suffix, strings.NewReader(body))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("preview update returned %d: %s", w.Code, w.Body)
+		}
+	}
+	second := svc.sessions["ao-1"]
+	second.ID = "ao-2"
+	svc.sessions[second.ID] = second
+	const local = `{"url":"http://localhost:5173/"}`
+	update(requestscope.WithLAN(ctx), "ao-1", http.MethodPost, "", local)
+	if allows("localhost", 5173) {
+		t.Fatal("remote selection registered a host port")
+	}
+	update(access.WithCaller(ctx, access.Caller{Kind: access.CallerToken}), "ao-1", http.MethodPost, "", local)
+	if allows("localhost", 5173) {
+		t.Fatal("agent token registered a host port")
+	}
+	update(access.WithCaller(ctx, access.Caller{Kind: access.CallerSession, ID: "ao-2"}), "ao-1", http.MethodPost, "", local)
+	if allows("localhost", 5173) {
+		t.Error("another session registered a host port")
+	}
+	update(ctx, "ao-1", http.MethodPost, "", `{"url":"https://localhost/"}`)
+	if !allows("localhost", 443) || allows("localhost", 80) {
+		t.Fatal("expected only the selected scheme's default port")
+	}
+	update(ctx, "ao-1", http.MethodPost, "", `{"url":"https://example.test:5173/"}`)
+	if allows("localhost", 5173) || allows("localhost", 443) {
+		t.Fatal("external preview left a host port registered")
+	}
+	update(access.WithCaller(ctx, access.Caller{Kind: access.CallerSession, ID: "ao-1"}), "ao-1", http.MethodPost, "", local)
+	if !allows("localhost", 5173) || allows("127.0.0.1", 5173) || allows("::1", 5173) {
+		t.Fatal("localhost must not register either explicit address")
+	}
+	update(ctx, "ao-2", http.MethodPost, "", `{"url":"http://127.0.0.1:4000/"}`)
+	if !allows("localhost", 5173) || !allows("127.0.0.1", 4000) || allows("127.0.0.1", 4001) {
+		t.Fatal("only the two independently registered previews should be allowed")
+	}
+	update(ctx, "ao-1", http.MethodPost, "", `{"url":"http://[::1]:4000/"}`)
+	if !allows("127.0.0.1", 4000) || !allows("::1", 4000) || allows("localhost", 4000) {
+		t.Fatal("shared port must allow only the two registered addresses")
+	}
+	delete(svc.sessions, second.ID)
+	if allows("127.0.0.1", 4000) || !allows("::1", 4000) {
+		t.Fatal("deleting one session should leave only the IPv6 registration")
+	}
+	update(ctx, "ao-1", http.MethodPost, "", `{"url":"https://[::1]:5174/"}`)
+	if allows("::1", 4000) || !allows("::1", 5174) || fallbackEndpoint() != "[::1]:5174" {
+		t.Fatal("registration did not follow replacement")
+	}
+	update(ctx, "ao-1", http.MethodDelete, "", "")
+	if allows("::1", 5174) || fallbackEndpoint() != ":0" {
+		t.Fatal("cleared preview still allowed")
+	}
+	update(ctx, "ao-1", http.MethodPost, "", `{"url":"http://localhost:4321/api/v1/sessions/ao-1/preview/files/index.html"}`)
+	update(ctx, "ao-1", http.MethodPost, "", `{}`)
+	if allows("localhost", 4321) {
+		t.Fatal("daemon file preview registered as a tunnel target")
+	}
+	update(ctx, "ao-1", http.MethodPost, "/server", `{"configuration":"web"}`)
+	if !allows("127.0.0.1", managed.status.Port) {
+		t.Fatal("ready managed preview refused")
+	}
+	update(ctx, "ao-1", http.MethodPost, "", `{}`)
+	if !allows("127.0.0.1", managed.status.Port) {
+		t.Fatal("bare rerun lost the managed preview")
+	}
+	managed.status.State = previewserver.StateStopped
+	if allows("127.0.0.1", managed.status.Port) {
+		t.Fatal("stopped preview still allowed")
+	}
+	managed.status.State = previewserver.StateReady
+	update(ctx, "ao-1", http.MethodPost, "", fmt.Sprintf(`{"url":%q}`, managed.status.URL))
+	if !allows("127.0.0.1", managed.status.Port) {
+		t.Fatal("explicit selection lost the ready managed preview")
+	}
+	managed.status.State = previewserver.StateFailed
+	if allows("127.0.0.1", managed.status.Port) {
+		t.Fatal("explicit selection outlived the failed managed preview")
+	}
+	update(ctx, "ao-1", http.MethodPost, "", local)
+	managed.status = previewserver.Status{
+		State: previewserver.StateReady, TargetKind: previewserver.TargetAPI,
+		URL: "http://localhost:4000/", Port: 4000,
+	}
+	update(ctx, "ao-1", http.MethodPost, "/server", `{"configuration":"api"}`)
+	if !allows("localhost", 5173) || !allows("localhost", 4000) || allows("localhost", 4001) {
+		t.Error("expected the app and its separately registered managed API only")
+	}
+	managed.status.StartedAt = time.Now()
+	if allows("localhost", 4000) {
+		t.Error("a different managed API run inherited an old registration")
+	}
+	update(ctx, "ao-1", http.MethodPost, "/server", `{"configuration":"api"}`)
+	managed.status.State = previewserver.StateStopped
+	if !allows("localhost", 5173) || allows("localhost", 4000) {
+		t.Fatal("stopping the managed API should leave only the app")
+	}
+	session := svc.sessions["ao-1"]
+	session.IsTerminated = true
+	svc.sessions["ao-1"] = session
+	if allows("localhost", 5173) {
+		t.Fatal("terminated session still allowed")
+	}
+}
+
 func TestSessionsAPI_SetPreviewExplicitURLPersists(t *testing.T) {
 	svc := newFakeSessionService()
 	srv := newSessionTestServer(t, svc)
@@ -2744,9 +2915,13 @@ func TestSessionsAPI_SetPreviewEmptyURLReusesExistingTargetWhenNoEntryExists(t *
 	s := svc.sessions["ao-1"]
 	s.Metadata = domain.SessionMetadata{WorkspacePath: t.TempDir(), PreviewURL: "http://localhost:4321/docs"}
 	svc.sessions["ao-1"] = s
-	srv := newSessionTestServer(t, svc)
-
-	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/preview", `{}`)
+	tunnels := &controllers.PreviewTunnels{Sessions: svc}
+	controller := &controllers.SessionsController{Svc: svc, PreviewTunnels: tunnels}
+	router := chi.NewRouter()
+	controller.Register(router)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/ao-1/preview", strings.NewReader(`{}`)))
+	body, status := w.Body.Bytes(), w.Code
 	if status != http.StatusOK {
 		t.Fatalf("set preview = %d, want 200; body=%s", status, body)
 	}
@@ -2758,6 +2933,9 @@ func TestSessionsAPI_SetPreviewEmptyURLReusesExistingTargetWhenNoEntryExists(t *
 	mustJSON(t, body, &resp)
 	if resp.Session.PreviewURL != "http://localhost:4321/docs" {
 		t.Fatalf("response previewUrl = %q, want reused existing target", resp.Session.PreviewURL)
+	}
+	if !tunnels.Allows(t.Context(), "localhost", 4321) {
+		t.Fatal("bare rerun did not register the reused preview")
 	}
 }
 
