@@ -2063,24 +2063,36 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		if (!autoFocus) return;
 
+		let pendingFocus: number | undefined;
+		const cancelPendingFocus = () => window.clearTimeout(pendingFocus);
+		const shouldPreserveFocus = () =>
+			isDialogOrMenuOpen() ||
+			artifactFindEngaged() ||
+			window.getSelection()?.isCollapsed === false ||
+			hasCodeSelection(document.body) ||
+			isTextEntryFocused() ||
+			document.activeElement?.closest("details");
 		const onWindowFocus = () => {
-			if (isDialogOrMenuOpen() || artifactFindEngaged() || window.getSelection()?.isCollapsed === false || hasCodeSelection(document.body)) return;
-			// A click that activates the window can land in another field (the Browser
-			// address bar, a terminal) before this fires; taking focus would send the
-			// user's typing into the composer instead.
-			if (isTextEntryFocused()) return;
-			// A keyboard user returning to an open error disclosure keeps their place in it.
-			if (document.activeElement?.closest("details")) return;
-			autoFocusEditor();
+			cancelPendingFocus();
+			if (shouldPreserveFocus()) return;
+			// Returning from an iframe can fire window focus before the new field becomes active.
+			const previousTarget = document.activeElement;
+			pendingFocus = window.setTimeout(() => {
+				if (document.activeElement === previousTarget && !shouldPreserveFocus()) autoFocusEditor();
+			}, 0);
 		};
 		const onVisibilityChange = () => {
 			if (document.visibilityState === "visible") onWindowFocus();
+			else cancelPendingFocus();
 		};
 
 		window.addEventListener("focus", onWindowFocus);
+		window.addEventListener("blur", cancelPendingFocus);
 		document.addEventListener("visibilitychange", onVisibilityChange);
 		return () => {
+			cancelPendingFocus();
 			window.removeEventListener("focus", onWindowFocus);
+			window.removeEventListener("blur", cancelPendingFocus);
 			document.removeEventListener("visibilitychange", onVisibilityChange);
 		};
 	}, [autoFocus, autoFocusEditor]);
