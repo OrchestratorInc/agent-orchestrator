@@ -8,9 +8,11 @@
  * formulas `pre > code.language-math.math-display`, so the renderers pick them
  * up in the same overrides that already claim code.
  *
- * Opt-in, because a single `$` is also currency and shell syntax: "$5 and $10"
- * parses as the formula "5 and ". ```math fences need no plugin and no opt-in;
- * they are ordinary fences with an unambiguous language.
+ * Single `$…$` follows Pandoc's rule (see `math-dollar-text.ts`), the same one
+ * `@pierre/words` uses while a reply streams, so prices such as "$5 and $10"
+ * stay text. It is still opt-in, as shell text like "$HOME/$USER" can read as a
+ * formula. ```math fences need no plugin and no opt-in; they are ordinary
+ * fences with an unambiguous language.
  */
 
 // Registers the `micromarkExtensions` / `fromMarkdownExtensions` fields on
@@ -19,13 +21,13 @@
 
 import type { Nodes } from "mdast";
 import { mathFromMarkdown } from "mdast-util-math";
-import { math } from "micromark-extension-llm-math";
 import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
+import { dollarMath } from "./math-dollar-text";
 
 export function remarkMath(this: Processor) {
 	const data = this.data();
-	(data.micromarkExtensions ??= []).push(math());
+	(data.micromarkExtensions ??= []).push(dollarMath());
 	(data.fromMarkdownExtensions ??= []).push(mathFromMarkdown());
 }
 
@@ -38,8 +40,13 @@ const mathParser = unified().use(remarkParse).use(remarkMath);
 
 type Edit = { start: number; end: number; text: string };
 
-function backslashFormulas(node: Nodes, source: string, edits: Edit[]): void {
+function textDollars(start: number, end: number, source: string): number[] {
+	return [...source.slice(start, end).matchAll(/\\[\s\S]|\$/g)].filter(([match]) => match === "$").map(({ index }) => start + index);
+}
+
+function backslashFormulas(node: Nodes, source: string, edits: Edit[], openDollars: number[] = []): void {
 	if (node.type === "math" || node.type === "inlineMath") {
+		const dollars = openDollars.splice(0);
 		const start = node.position!.start.offset!;
 		const end = node.position!.end.offset!;
 		const raw = source.slice(start, end);
@@ -49,13 +56,7 @@ function backslashFormulas(node: Nodes, source: string, edits: Edit[]): void {
 			edits.push({ start, end, text: `\`\`\`math\n${indent}${node.value.replaceAll("\n", `\n${indent}`)}${closed ? `\n${indent}\`\`\`` : ""}` });
 			return;
 		}
-		if (raw[0] !== "\\") {
-			const tex = node.value.trim();
-			if (node.type !== "inlineMath" || raw[1] === "$" || !tex) return;
-			const text = /\d/.test(source[end] ?? "") ? `$$${tex}$$` : `$${tex}$`;
-			if (text !== raw) edits.push({ start, end, text });
-			return;
-		}
+		if (raw[0] !== "\\") return;
 		const closed = raw.endsWith(raw[1] === "(" ? "\\)" : "\\]");
 		const fence = raw[1] === "[" || /\d/.test(source[end] ?? "") ? "$$" : "$";
 		const text = node.type !== "math"
@@ -63,8 +64,14 @@ function backslashFormulas(node: Nodes, source: string, edits: Edit[]): void {
 			: closed && !raw.includes("\n")
 				? `$$\n${indent}${raw.slice(2, -2).trim()}\n${indent}$$`
 				: `$$${raw.slice(2, closed ? -2 : undefined)}${closed ? "$$" : ""}`;
+		// Otherwise the formula's new `$` would close a price's: "$20 (\(x\))".
+		if (/\S/.test(source[start - 1] ?? "")) for (const at of dollars) edits.push({ start: at, end: at + 1, text: "\\$" });
 		edits.push({ start, end, text });
-	} else if ("children" in node) for (const child of node.children) backslashFormulas(child, source, edits);
+	} else if (node.type === "text") openDollars.push(...textDollars(node.position!.start.offset!, node.position!.end.offset!, source));
+	else if ("children" in node) {
+		const dollars = node.type === "paragraph" || node.type === "heading" ? [] : openDollars;
+		for (const child of node.children) backslashFormulas(child, source, edits, dollars);
+	}
 }
 
 export function createDollarDelimiters(): (text: string) => string {

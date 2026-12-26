@@ -79,6 +79,7 @@
 		"cross-zip": "^4.0.1",
 		"electron": "^44.13.3",
 		"jsdom": "^29.1.1",
+		"micromark-util-types": "^2.0.2",
 		"openapi-typescript": "^7.13.0",
 		"oxlint": "^1.97.0",
 		"oxlint-tsgolint": "7.1.2000",
