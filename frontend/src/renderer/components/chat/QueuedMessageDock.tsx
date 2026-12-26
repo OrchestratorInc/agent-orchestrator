@@ -201,9 +201,10 @@ function QueuedMessageRowContent({
 	const originalNames = readAttachmentNames();
 	const imageLabel = (index: number) => t("chat.image.numbered", { index });
 	const imageName = (path: string) => originalNames[path] ?? imageLabel(images.indexOf(path) + 1);
-	const fileNames = attachments
-		.filter((path) => !images.includes(path))
-		.map((path) => originalNames[path] ?? attachmentName(path));
+	const fileNames = [
+		...attachments.filter((path) => !images.includes(path)).map((path) => originalNames[path] ?? attachmentName(path)),
+		...(message.cloudAttachments ?? []).map((attachment) => attachment.fileName),
+	];
 	const typed = labelInlineImages(body, images, imageLabel);
 	// Without a way to read the files (a remote host offline), images read as their names.
 	const imageSource = images.length > 0 && attachmentSource && attachmentSource.apiBaseUrl !== null

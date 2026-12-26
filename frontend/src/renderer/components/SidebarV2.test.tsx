@@ -39,6 +39,7 @@ import { useSessionImportStore } from "../stores/session-import-store";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { resetPRTabs } from "../lib/pr-tabs";
 import { resetSessionPreviewWarmth } from "../hooks/useSessionPreviewHover";
+import { FOLDER_HOME_DROP_ID } from "./SidebarProjectFolders";
 
 type DragOverTestEvent = {
 	active: {
@@ -58,6 +59,7 @@ const {
 	dragOvers,
 	dragStarts,
 	downloadUpdateMock,
+	deleteMock,
 	getMock,
 	navigateMock,
 	mockLocation,
@@ -82,6 +84,7 @@ const {
 		dragEnds: new Map<string, (event: { active: { id: string }; over: { id: string } | null }) => void>(),
 		dragOvers: new Map<string, (event: DragOverTestEvent) => void>(),
 		dragStarts: new Map<string, (event: { active: { id: string } }) => void>(),
+		deleteMock: vi.fn(),
 		getMock: vi.fn(),
 		postMock: vi.fn(),
 		navigateMock: vi.fn(),
@@ -231,7 +234,7 @@ vi.mock("../hooks/useBotLastMessage", () => ({
 }));
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { GET: getMock, POST: postMock },
+	apiClient: { DELETE: deleteMock, GET: getMock, POST: postMock },
 	hasTrustedApiBaseUrl: () => trustedApi.current,
 	apiErrorCode: (error: unknown) =>
 		typeof error === "object" && error !== null && typeof (error as { code?: unknown }).code === "string"
@@ -410,7 +413,7 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Map<string, boolean>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [], pinnedOpen: true });
+	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Map<string, boolean>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [], pinnedOpen: true, sessionSort: "recent", sessionOrders: {} });
 	for (const key of Object.keys(botLastMessages)) delete botLastMessages[key];
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
@@ -587,6 +590,61 @@ describe("Sessions and orchestrators", () => {
 		act(() => useSidebarViewStore.setState({ orchestratorProjectIds: [] }));
 		expect(flatTitles()).toEqual(["Open baby"]);
 		expect(within(section).getByRole("button", { name: /Workers · Nova/ })).toBeInTheDocument();
+	});
+
+	it("files sessions in a project's folders without losing any from the keyboard order or on delete", async () => {
+		const user = userEvent.setup();
+		const at = (id: string, day: number, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ ...session, id, title: id, lastInteractionAt: `2026-06-0${day}T00:00:00Z`, ...extra });
+		const workspaces = [{ ...botProject("Nova"), sessions: [at("owner", 1, { kind: "orchestrator" }), at("fix", 5, { status: "needs_input" }), at("form", 4), at("pin", 3, { isPinned: true })] }, adhoc];
+		useSidebarViewStore.setState({
+			orchestratorProjectIds: null,
+			expandedBots: new Map([["proj-1", true]]),
+		});
+		postMock.mockResolvedValue({});
+		deleteMock.mockResolvedValue({});
+		renderSidebar({ workspaces, seed: (client) => client.setQueryData(["session-folders", "local"], { "proj-1": [{ id: "bugs", name: "Bugs", sessionKeys: ["archived-long-ago", "fix"] }] }) });
+		const order = (includeCollapsed = false) => buildSidebarSessionOrder({ workspaces, includeCollapsed, sessionOrders: useSidebarOrderStore.getState().sessionOrders }).map((entry) => entry.sessionId);
+		expect(order()).toEqual(["pin", "fix", "form", "adhoc-1"]);
+
+		await user.click(screen.getByRole("button", { name: "Bugs" }));
+		expect(screen.queryByRole("button", { name: "Open fix" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Bugs, 1, Needs input" })).toHaveAttribute("aria-expanded", "false");
+		expect(order()).toEqual(["pin", "form", "adhoc-1"]);
+		expect(order(true)).toEqual(["pin", "fix", "form", "adhoc-1"]);
+
+		act(() => dragEnds.get("sidebar-folders:proj-1")?.({ active: { id: "form" }, over: { id: "bugs" } }));
+		await waitFor(() => expect(order()).toEqual(["pin", "adhoc-1"]));
+		const folder = { params: { path: { id: "proj-1" } } };
+		expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { ...folder, body: { folderId: "bugs", sessionIds: ["form"] } });
+		act(() => dragEnds.get("sidebar-folders:proj-1")?.({ active: { id: "form" }, over: null }));
+		expect(order(true)).toEqual(["pin", "fix", "form", "adhoc-1"]);
+
+		await user.click(screen.getByRole("button", { name: "Actions for Bugs" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Delete folder" }));
+		await waitFor(() => expect(order()).toEqual(["pin", "fix", "form", "adhoc-1"]));
+		expect(deleteMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/{folderId}", { params: { path: { id: "proj-1", folderId: "bugs" } } });
+		expect(postMock).toHaveBeenCalledOnce();
+	});
+
+	it("files standalone sessions in this computer's standalone folders", async () => {
+		const user = userEvent.setup();
+		const solo = (id: string): WorkspaceSession => ({ ...adhoc.sessions[0], id, title: id });
+		const workspaces = [{ ...adhoc, sessions: [solo("solo-a"), solo("solo-b")] }];
+		postMock.mockResolvedValue({});
+		renderSidebar({ workspaces, seed: (client) => client.setQueryData(["session-folders", "local"], { [STANDALONE_WORKSPACE_ID]: [{ id: "notes", name: "Notes", sessionKeys: ["solo-a"] }] }) });
+		const order = (includeCollapsed = false) => buildSidebarSessionOrder({ workspaces, includeCollapsed, sessionOrders: useSidebarOrderStore.getState().sessionOrders }).map((entry) => entry.sessionId);
+		expect(order()).toEqual(["solo-a", "solo-b"]);
+
+		await user.click(screen.getByRole("button", { name: "Notes" }));
+		expect(screen.queryByRole("button", { name: "Open solo-a" })).toBeNull();
+		expect(order()).toEqual(["solo-b"]);
+		expect(order(true)).toEqual(["solo-a", "solo-b"]);
+
+		act(() => dragEnds.get(`sidebar-folders:${STANDALONE_WORKSPACE_ID}`)?.({ active: { id: "solo-b" }, over: { id: "notes" } }));
+		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { params: { path: { id: STANDALONE_WORKSPACE_ID } }, body: { folderId: "notes", sessionIds: ["solo-b"] } }));
+
+		act(() => dragEnds.get(`sidebar-folders:${STANDALONE_WORKSPACE_ID}`)?.({ active: { id: "solo-a" }, over: { id: FOLDER_HOME_DROP_ID } }));
+		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { params: { path: { id: STANDALONE_WORKSPACE_ID } }, body: { sessionIds: ["solo-a"] } }));
 	});
 
 	it("keeps a new empty thread below pins and above streaming workers in the flat list", () => {

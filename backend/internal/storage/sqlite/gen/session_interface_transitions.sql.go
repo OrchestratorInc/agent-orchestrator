@@ -116,19 +116,23 @@ func (q *Queries) AdvanceSessionInterfaceTransition(ctx context.Context, arg Adv
 
 const enqueueSessionInterfaceTransitionMessage = `-- name: EnqueueSessionInterfaceTransitionMessage :exec
 INSERT INTO session_interface_transition_messages (
-    transition_id, client_message_id, message, created_at, sender_session_id, authored_by_user, sender_name
+    transition_id, client_message_id, message, created_at, sender_session_id, authored_by_user, sender_name,
+    sender_host_id, sender_host_session_id, sender_host_project_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type EnqueueSessionInterfaceTransitionMessageParams struct {
-	TransitionID    string
-	ClientMessageID string
-	Message         string
-	CreatedAt       time.Time
-	SenderSessionID string
-	AuthoredByUser  bool
-	SenderName      string
+	TransitionID        string
+	ClientMessageID     string
+	Message             string
+	CreatedAt           time.Time
+	SenderSessionID     string
+	AuthoredByUser      bool
+	SenderName          string
+	SenderHostID        string
+	SenderHostSessionID string
+	SenderHostProjectID string
 }
 
 func (q *Queries) EnqueueSessionInterfaceTransitionMessage(ctx context.Context, arg EnqueueSessionInterfaceTransitionMessageParams) error {
@@ -140,6 +144,9 @@ func (q *Queries) EnqueueSessionInterfaceTransitionMessage(ctx context.Context, 
 		arg.SenderSessionID,
 		arg.AuthoredByUser,
 		arg.SenderName,
+		arg.SenderHostID,
+		arg.SenderHostSessionID,
+		arg.SenderHostProjectID,
 	)
 	return err
 }
@@ -550,22 +557,26 @@ func (q *Queries) ListDeliverableSessionInterfaceTransitions(ctx context.Context
 }
 
 const listPendingSessionInterfaceTransitionMessages = `-- name: ListPendingSessionInterfaceTransitionMessages :many
-SELECT id, transition_id, client_message_id, message, created_at, delivered_at, sender_session_id, authored_by_user, sender_name
+SELECT id, transition_id, client_message_id, message, created_at, delivered_at, sender_session_id, authored_by_user, sender_name,
+       sender_host_id, sender_host_session_id, sender_host_project_id
 FROM session_interface_transition_messages
 WHERE transition_id = ? AND delivered_at IS NULL
 ORDER BY id
 `
 
 type ListPendingSessionInterfaceTransitionMessagesRow struct {
-	ID              int64
-	TransitionID    string
-	ClientMessageID string
-	Message         string
-	CreatedAt       time.Time
-	DeliveredAt     sql.NullTime
-	SenderSessionID string
-	AuthoredByUser  bool
-	SenderName      string
+	ID                  int64
+	TransitionID        string
+	ClientMessageID     string
+	Message             string
+	CreatedAt           time.Time
+	DeliveredAt         sql.NullTime
+	SenderSessionID     string
+	AuthoredByUser      bool
+	SenderName          string
+	SenderHostID        string
+	SenderHostSessionID string
+	SenderHostProjectID string
 }
 
 func (q *Queries) ListPendingSessionInterfaceTransitionMessages(ctx context.Context, transitionID string) ([]ListPendingSessionInterfaceTransitionMessagesRow, error) {
@@ -587,6 +598,9 @@ func (q *Queries) ListPendingSessionInterfaceTransitionMessages(ctx context.Cont
 			&i.SenderSessionID,
 			&i.AuthoredByUser,
 			&i.SenderName,
+			&i.SenderHostID,
+			&i.SenderHostSessionID,
+			&i.SenderHostProjectID,
 		); err != nil {
 			return nil, err
 		}
