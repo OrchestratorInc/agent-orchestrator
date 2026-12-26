@@ -2037,6 +2037,20 @@ func TestModelDiscoveryErrorNamesACrashedCLIsError(t *testing.T) {
 	}
 }
 
+func TestModelDiscoveryErrorRecognizesARejectedCursorCredential(t *testing.T) {
+	for output, rejected := range map[string]bool{
+		"Authentication failed: your Cursor credentials or API key are invalid or expired.\n": true,
+		"\x1b[33m⚠ Warning: The provided API key is invalid.\x1b[0m\n":                        true,
+		"\x1b[33m⚠ This API key or token has expired. Create a new API key.\x1b[0m\n":         true,
+		"Failed to load models: [unavailable] connect ECONNREFUSED 127.0.0.1:1\n":             false,
+	} {
+		err := modelDiscoveryError(context.Background(), "cursor", errors.New("exit status 1"), []byte(output))
+		if got := errors.Is(err, ports.ErrAgentModelDiscoveryCredentialRejected); got != rejected {
+			t.Errorf("credential rejected = %t for %q, want %t", got, output, rejected)
+		}
+	}
+}
+
 // Fireworks model IDs are resource names. A model of the shared "fireworks"
 // account is labelled with its own name; another account's deployment keeps the
 // account, so it does not read as the shared one. The ID, which selects the
