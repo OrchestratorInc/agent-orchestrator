@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -245,6 +248,77 @@ func TestClaudeDiscoveryFailureUsesCachedModelsWithoutStaticFallback(t *testing.
 	got, err := emptyService.Models(context.Background(), "claude-code", "", true)
 	if err != nil || len(got.Models) != 0 || !got.AllowCustom || got.WarningCode != ports.ModelCatalogWarningAuthExpired {
 		t.Fatalf("uncached catalog = %#v, %v; want manual entry with the auth warning", got, err)
+	}
+}
+
+// Claude Code replaces its access token every few hours. With the production
+// fingerprint, the list saved under an earlier token must outlive that, and must
+// not be shown for another account.
+func TestExpiredClaudeLoginKeepsTheAccountsSavedModels(t *testing.T) {
+	for _, tc := range []struct {
+		name, account, token string
+		wantModels           int
+	}{
+		{"token expired", "account-1", "token-1", 1},
+		{"renewed token expired", "account-1", "token-2", 1},
+		{"another account", "account-2", "token-2", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			dir := filepath.Join(home, ".claude")
+			for name, value := range map[string]string{
+				"HOME": home, "USERPROFILE": home, "CLAUDE_CONFIG_DIR": dir, "CLAUDE_SECURESTORAGE_CONFIG_DIR": dir,
+				"CLAUDE_CODE_OAUTH_TOKEN": "", "ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_BASE_URL": "",
+				"CLAUDE_CODE_USE_BEDROCK": "", "CLAUDE_CODE_USE_VERTEX": "", "CLAUDE_CODE_USE_FOUNDRY": "", "ANTHROPIC_MODEL": "",
+			} {
+				t.Setenv(name, value)
+			}
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			signIn := func(account, token string, expiresAt time.Time) {
+				t.Helper()
+				for name, content := range map[string]string{
+					".claude.json":      fmt.Sprintf(`{"oauthAccount":{"accountUuid":%q}}`, account),
+					".credentials.json": fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"refreshToken":"refresh","expiresAt":%d}}`, token, expiresAt.UnixMilli()),
+				} {
+					if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			binary := filepath.Join(home, "claude")
+			writeExecutable(t, binary, "#!/bin/sh\necho '{\"loggedIn\":true,\"apiProvider\":\"firstParty\"}'\n")
+			var expired atomic.Bool
+			discoverer := modelcatalog.Discoverer{
+				ClaudeModels: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
+					if expired.Load() {
+						return nil, wrapAuthError(ports.ErrAgentModelDiscoveryCredentialExpired, "login token expired")
+					}
+					return []ports.AgentModelInfo{{ID: "claude-opus-5-5", Label: "Claude Opus 5.5"}}, nil
+				},
+				ClaudeFingerprint: func(ctx context.Context, request ports.AgentModelDiscoveryRequest) string {
+					return claudecode.ProviderCatalogFingerprint(ctx, request.Binary, request.WorkingDir, request.Env)
+				},
+			}
+			svc := newService([]agentregistry.HarnessAgent{{
+				Harness:  domain.HarnessClaudeCode,
+				Manifest: adapters.Manifest{ID: "claude-code", Name: "Claude Code"},
+				Agent:    executableAgent{path: binary},
+			}}, &fakeModelCache{}, discoverer)
+
+			signIn("account-1", "token-1", time.Now().Add(time.Hour))
+			fresh, err := svc.Models(context.Background(), "claude-code", "", true)
+			if err != nil || len(fresh.Models) != 1 {
+				t.Fatalf("initial discovery = %#v, %v", fresh, err)
+			}
+			expired.Store(true)
+			signIn(tc.account, tc.token, time.Now().Add(-time.Hour))
+			got, err := svc.Models(context.Background(), "claude-code", "", true)
+			if err != nil || len(got.Models) != tc.wantModels || got.WarningCode != ports.ModelCatalogWarningAuthExpired {
+				t.Fatalf("after expiry = %#v, %v; want %d models with the expired-login code", got, err, tc.wantModels)
+			}
+		})
 	}
 }
 

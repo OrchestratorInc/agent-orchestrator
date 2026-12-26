@@ -2,8 +2,11 @@ package claudecode
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -220,4 +223,94 @@ func TestModelDiscoveryClassifiesAMissingListing(t *testing.T) {
 		}
 	}
 	InvalidateAuthCache()
+}
+
+// The fingerprint decides whether a saved model list may still be shown: it must
+// survive a login's token expiring and renewing, and never another account.
+func TestProviderCatalogFingerprintFollowsTheAccountNotItsToken(t *testing.T) {
+	now := time.Now()
+	pinClaudeNow(t, now)
+	previous := claudeModelAuthReport
+	claudeModelAuthReport = func(context.Context, string, string, map[string]string) (claudeAuthReport, bool) {
+		loggedIn := true
+		return claudeAuthReport{LoggedIn: &loggedIn, APIProvider: "firstParty"}, true
+	}
+	t.Cleanup(func() { claudeModelAuthReport = previous })
+
+	fingerprint := func(t *testing.T, dir, storage, account, organization, token string, expiresAt time.Time) string {
+		t.Helper()
+		clearClaudeCredentialEnv(t)
+		t.Setenv("CLAUDE_CONFIG_DIR", dir)
+		t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", storage)
+		config := map[string]any{}
+		if account != "" {
+			config["oauthAccount"] = map[string]any{"accountUuid": account, "organizationUuid": organization}
+		}
+		for name, value := range map[string]any{
+			".claude.json": config,
+			".credentials.json": map[string]any{"claudeAiOauth": map[string]any{
+				"accessToken": token, "refreshToken": "refresh-" + token, "expiresAt": expiresAt.UnixMilli(),
+			}},
+		} {
+			data, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := ProviderCatalogFingerprint(context.Background(), "claude", "", map[string]string{"CLAUDE_CONFIG_DIR": dir})
+		if strings.Contains(got, token) || (account != "" && strings.Contains(got, account)) {
+			t.Fatalf("fingerprint %q exposes login data", got)
+		}
+		return got
+	}
+
+	current, expired := now.Add(time.Hour), now.Add(-time.Hour)
+	for _, tc := range []struct {
+		name                         string
+		baseAccount                  string
+		account, organization, token string
+		expiresAt                    time.Time
+		same                         bool
+	}{
+		{"token expired", "account-1", "account-1", "org-1", "token-1", expired, true},
+		{"token renewed", "account-1", "account-1", "org-1", "token-2", current, true},
+		{"renewed token expired", "account-1", "account-1", "org-1", "token-2", expired, true},
+		{"another account", "account-1", "account-2", "org-1", "token-2", current, false},
+		{"another account, expired", "account-1", "account-2", "org-1", "token-2", expired, false},
+		{"another organization", "account-1", "account-1", "org-2", "token-2", current, false},
+		{"unnamed login expired", "", "", "", "token-1", expired, true},
+		{"unnamed login replaced", "", "", "", "token-2", current, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			base := fingerprint(t, dir, dir, tc.baseAccount, "org-1", "token-1", current)
+			got := fingerprint(t, dir, dir, tc.account, tc.organization, tc.token, tc.expiresAt)
+			if (got == base) != tc.same {
+				t.Fatalf("fingerprint %q -> %q, want same = %v", base, got, tc.same)
+			}
+		})
+	}
+	t.Run("config briefly unreadable", func(t *testing.T) {
+		dir := t.TempDir()
+		base := fingerprint(t, dir, dir, "account-1", "org-1", "token-1", current)
+		if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"oauthAcc`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := ProviderCatalogFingerprint(context.Background(), "claude", "", map[string]string{"CLAUDE_CONFIG_DIR": dir}); got != base {
+			t.Fatalf("fingerprint %q -> %q while the config was unreadable, want it kept", base, got)
+		}
+		if got := fingerprint(t, dir, dir, "account-2", "org-1", "token-2", current); got == base {
+			t.Fatal("another account kept the fingerprint once the config was readable")
+		}
+	})
+	t.Run("another credential store", func(t *testing.T) {
+		dir := t.TempDir()
+		base := fingerprint(t, dir, dir, "account-1", "org-1", "token-1", current)
+		if got := fingerprint(t, dir, t.TempDir(), "account-1", "org-1", "token-2", current); got == base {
+			t.Fatal("a login from another credential store kept the fingerprint")
+		}
+	})
 }
