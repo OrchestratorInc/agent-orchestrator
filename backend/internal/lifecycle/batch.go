@@ -457,36 +457,70 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 		}
 	}
 
+	// A PR's review items go as one entry, grouped under their reviews; every
+	// other item is an entry of its own.
+	type entry struct {
+		pr   prBatch
+		text string
+	}
+	var entries []entry
+	grouped := map[string]bool{}
+	for _, d := range due {
+		if d.n.review == nil {
+			entries = append(entries, entry{d.pr, d.n.msg})
+			continue
+		}
+		if grouped[d.pr.url] {
+			continue
+		}
+		var items []*reviewItem
+		for _, o := range due {
+			if o.pr.url == d.pr.url && o.n.review != nil {
+				items = append(items, o.n.review)
+			}
+		}
+		if len(items) == 1 {
+			entries = append(entries, entry{d.pr, d.n.msg})
+			continue
+		}
+		grouped[d.pr.url] = true
+		entries = append(entries, entry{d.pr, formatReviewFeedback(d.pr.ident, d.pr.url, items, openReviewThreads(d.pr.nudges))})
+	}
+
 	groups := 0
 	var texts []string
 	var body strings.Builder
 	lastPR := ""
-	for _, d := range due {
-		if d.pr.url != lastPR {
+	for _, e := range entries {
+		if e.pr.url != lastPR {
 			groups++
-			lastPR = d.pr.url
+			lastPR = e.pr.url
 		}
-		texts = append(texts, d.n.msg)
+		texts = append(texts, e.text)
 	}
 	texts = append(texts, noticeTexts...)
 	lastPR = ""
-	for i, d := range due {
-		if groups > 1 && d.pr.url != lastPR {
-			body.WriteString("\n## " + d.pr.ident + "\n\n")
-			lastPR = d.pr.url
+	for i, e := range entries {
+		if groups > 1 && e.pr.url != lastPR {
+			body.WriteString("\n## " + e.pr.ident + "\n\n")
+			lastPR = e.pr.url
 		} else if i > 0 {
 			body.WriteString("\n\n---\n\n")
 		}
-		body.WriteString(d.n.msg)
+		body.WriteString(e.text)
 	}
 	for _, text := range noticeTexts {
 		body.WriteString("\n\n---\n\n" + text)
 	}
-	header := strconv.Itoa(len(texts)) + " updates"
-	if groups > 1 {
-		header += " on " + strconv.Itoa(groups) + " PRs:"
-	} else {
-		header += " on " + due[0].pr.ident + ":"
+	header := ""
+	if len(texts) > 1 {
+		header = strconv.Itoa(len(texts)) + " updates"
+		if groups > 1 {
+			header += " on " + strconv.Itoa(groups) + " PRs:"
+		} else {
+			header += " on " + due[0].pr.ident + ":"
+		}
+		header += "\n\n"
 	}
 	// Only a conflict in this paste makes it urgent: one delivered earlier and
 	// still showing on the PR is not news to the agent.
@@ -495,7 +529,7 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	if conflict {
 		prefix = conflictFirst
 	}
-	text := m.fitText(ctx, rec, prefix, header+"\n\n"+strings.TrimLeft(body.String(), "\n"), texts)
+	text := m.fitText(ctx, rec, prefix, header+strings.TrimLeft(body.String(), "\n"), texts)
 
 	nudge := m.guard.Nudge
 	if conflict {

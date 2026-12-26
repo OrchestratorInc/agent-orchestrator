@@ -27,7 +27,9 @@ The SCM observer records review state and unresolved comments. When changes are 
 Delivery follows the session interface:
 
 - Chat receives a durable provider turn in the conversation.
-- Terminal UI receives the message through the running agent session.
+- Terminal UI receives the message through the running agent session. When several review comments on one PR go out together, they arrive as one block grouped under the review they belong to, ending with the number of threads still open, so the worker fixes them all and pushes once.
+
+The summary of a review posted by Orchestrator's own reviewer is not sent to the worker: its inline comments are the required changes, and the summary holds optional suggestions.
 
 Feedback is signature-deduplicated. Orchestrator does not repeat an unchanged comment set on every poll. Each comment is sent to the worker at most three times.
 
