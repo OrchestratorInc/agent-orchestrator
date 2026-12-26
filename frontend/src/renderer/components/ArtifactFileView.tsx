@@ -127,6 +127,9 @@ export function ArtifactFileView({
 	useEffect(() => {
 		if (draftKeys) promoteArtifactDraft(draftKeys);
 	}, [draftKeys]);
+	// Another file at the same path is not the one being edited. A file only getting its identity still is.
+	const shown = useRef({ id: artifact?.id, replaced: 0 });
+	if (shown.current.id !== artifact?.id) shown.current = { id: artifact?.id, replaced: shown.current.replaced + (shown.current.id ? 1 : 0) };
 	const source = useMemo(
 		() => ({ kind: "artifact" as const, rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save }),
 		[rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save],
@@ -198,7 +201,7 @@ export function ArtifactFileView({
 						<LocalMediaBoxLayerContext.Provider value={mediaBoxLayer}>
 						<LocalMediaCommentsContext.Provider value={local ? queue : null}>
 						<LocalMediaDrawnContext.Provider value={setMediaDrawn}>
-						<FileContentPane active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} draftKeys={draftKeys} />
+						<FileContentPane key={shown.current.replaced} active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} draftKeys={draftKeys} />
 						</LocalMediaDrawnContext.Provider>
 						</LocalMediaCommentsContext.Provider>
 						</LocalMediaBoxLayerContext.Provider>

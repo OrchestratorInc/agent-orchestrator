@@ -37,24 +37,25 @@ export function discardArtifactDraft(keys: readonly string[]) {
 	useArtifactDraftsStore.setState(({ drafts }) => ({ drafts: withoutKeys(drafts, keys) }));
 }
 
-/** One save of an edit; `order` tells which of an edit's saves began last. */
-export type ArtifactDraftSave = { content: string; edit: string; order: number };
+/** One save of an edit to `file`; `order` tells which save began last. */
+export type ArtifactDraftSave = { content: string; edit: string; file: string; order: number };
 
 let savesBegun = 0;
 const lastSettled = new Map<string, number>();
 
-export function beginArtifactDraftSave(draft: ArtifactDraft, content: string): ArtifactDraftSave {
-	return { content, edit: draft.edit, order: ++savesBegun };
+export function beginArtifactDraftSave(draft: ArtifactDraft, content: string, file: string): ArtifactDraftSave {
+	return { content, edit: draft.edit, file, order: ++savesBegun };
 }
 
 /**
  * Ends an edit whose text was saved, or moves it onto the saved version when more was typed meanwhile.
- * A reply that comes after a later save's changes nothing: the file has moved on from what it wrote.
+ * A reply that comes after a later save's, of this edit or another one of the file, changes nothing: the file has moved on from what it wrote.
  * Found by the edit, not its keys: the draft may have moved to the artifact's identity since the save began.
  */
 export function settleArtifactDraftSave(save: ArtifactDraftSave, fingerprint: string): "ended" | "typed-on" | "superseded" {
-	if ((lastSettled.get(save.edit) ?? 0) > save.order) return "superseded";
-	lastSettled.set(save.edit, save.order);
+	const scopes = [save.edit, save.file];
+	if (scopes.some((scope) => (lastSettled.get(scope) ?? 0) > save.order)) return "superseded";
+	for (const scope of scopes) lastSettled.set(scope, save.order);
 	const { drafts } = useArtifactDraftsStore.getState();
 	const key = Object.keys(drafts).find((candidate) => drafts[candidate]!.edit === save.edit);
 	if (key === undefined) return "ended";

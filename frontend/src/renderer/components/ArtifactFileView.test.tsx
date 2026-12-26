@@ -1284,6 +1284,43 @@ describe("an unsaved edit", () => {
 		await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
 	});
 
+	it("shows the newer save after an abandoned edit's late reply", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const older = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
+		const save = vi.fn().mockReturnValueOnce(older.promise).mockImplementationOnce(async ({ content }: { content: string }) => {
+			disk.set(rawUrl("sess-1", "notes.md"), content);
+			return { fileFingerprint: fingerprint(content), size: content.length };
+		});
+		const first = renderWithQuery(view("sess-1", "notes.md", { save }), client);
+		await type("first");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		first.unmount();
+
+		renderWithQuery(view("sess-1", "notes.md", { save }), client);
+		await editor();
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		await type("second");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByText("second")).toBeInTheDocument();
+		await act(async () => older.resolve({ fileFingerprint: fingerprint("first"), size: 5 }));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(screen.getByText("second")).toBeInTheDocument();
+	});
+
+	it("keeps an edit with its file when another file takes the path, but not when the file only gets its identity", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const at = (id?: string) => <QueryClientProvider client={client}><TooltipProvider>{view("sess-1", "notes.md", { artifact: { id } })}</TooltipProvider></QueryClientProvider>;
+		const shown = render(at());
+		await type("mine");
+		shown.rerender(at("artifact-1"));
+		expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+
+		shown.rerender(at("artifact-2"));
+		expect(await screen.findByRole("button", { name: "Edit file" })).toBeInTheDocument();
+		shown.rerender(at("artifact-1"));
+		expect(await editor()).toHaveValue("mine");
+	});
+
 	it("does not move a new edit onto the version an earlier edit's save wrote", async () => {
 		const pending = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
 		const save = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ fileFingerprint: "fp:second", size: 5 });
