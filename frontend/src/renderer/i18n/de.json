@@ -1367,6 +1367,7 @@
 	"daemon.copied": "Kopiert",
 	"daemon.copyDetails": "Details kopieren",
 	"daemon.details.code": "Code: {{code}}",
+	"daemon.details.configuredCommand": "AO_DAEMON_COMMAND kann nur einen Daemon übernehmen, der im App-Verzeichnis (in der Entwicklung frontend/) gestartet wurde. Ein Verzeichniswechsel kann die Übernahme verhindern.",
 	"daemon.details.heading": "Details: {{details}}",
 	"daemon.details.message": "Nachricht: {{message}}",
 	"daemon.hideDetails": "Details ausblenden",

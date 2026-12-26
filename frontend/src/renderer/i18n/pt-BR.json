@@ -1396,6 +1396,7 @@
 	"daemon.copied": "Copiado",
 	"daemon.copyDetails": "Copiar detalhes",
 	"daemon.details.code": "Código: {{code}}",
+	"daemon.details.configuredCommand": "AO_DAEMON_COMMAND só pode reassumir o controle de um daemon iniciado no diretório do aplicativo (frontend/ em desenvolvimento). Mudar de diretório pode impedir a retomada.",
 	"daemon.details.heading": "Detalhes: {{details}}",
 	"daemon.details.message": "Mensagem: {{message}}",
 	"daemon.hideDetails": "Ocultar detalhes",

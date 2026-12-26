@@ -14,6 +14,15 @@ describe("DaemonFailureBanner", () => {
 		await appI18n.changeLanguage("en");
 	});
 
+	it("explains the startup directory for a configured command in translated details", async () => {
+		await appI18n.changeLanguage("en");
+		render(<DaemonFailureBanner status={{ state: "error", code: "identity_mismatch", details: "AO_DAEMON_COMMAND" }} />);
+		fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+		expect(screen.getByText(/AO_DAEMON_COMMAND can only reclaim/).textContent).toContain("frontend/");
+		await act(async () => { await appI18n.changeLanguage("de"); });
+		expect(screen.getByText(/AO_DAEMON_COMMAND kann/).textContent).toContain("frontend/");
+	});
+
 	it("shows the daemon failure message, code, and actionable hint", () => {
 		render(
 			<DaemonFailureBanner

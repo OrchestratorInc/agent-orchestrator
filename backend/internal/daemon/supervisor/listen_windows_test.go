@@ -11,7 +11,7 @@ func TestListenPerUser(t *testing.T) {
 	}
 	defer alice.Close()
 	// Shared with frontend/src/main/supervisor-link.test.ts.
-	if addr != `\\.\pipe\ao-supervise-9b009c252a579a9571927114c308f251b8a516ded7e6f98694e94b5ed44e5729` {
+	if addr != `\\.\pipe\ao-supervise-121978bfa304c421563296969a770ad7751cfc950e9aa636e51e7d52165f9657` {
 		t.Fatalf("unexpected supervisor address %q", addr)
 	}
 	bob, other, err := Listen(`C:\Users\Bob\.ao\running.json`)

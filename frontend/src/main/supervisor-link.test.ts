@@ -35,7 +35,8 @@ function nextConnection(server: net.Server): Promise<net.Socket> {
 
 it("names the Windows pipe by full run file, even for two default .ao folders", () => {
 	const alice = supervisorPipeFromRunFile(String.raw`C:\Users\Alice\.ao\running.json`);
-	expect(alice).toBe(String.raw`\\.\pipe\ao-supervise-9b009c252a579a9571927114c308f251b8a516ded7e6f98694e94b5ed44e5729`);
+	expect(alice).toBe(String.raw`\\.\pipe\ao-supervise-121978bfa304c421563296969a770ad7751cfc950e9aa636e51e7d52165f9657`);
+	expect(supervisorPipeFromRunFile(String.raw`C:\Users\Alice\.ao\RUNNING.JSON`)).toBe(alice);
 	expect(supervisorPipeFromRunFile(String.raw`C:\Users\Bob\.ao\running.json`)).not.toBe(alice);
 });
 

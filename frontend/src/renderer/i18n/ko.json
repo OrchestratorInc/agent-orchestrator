@@ -1367,6 +1367,7 @@
 	"daemon.copied": "복사됨",
 	"daemon.copyDetails": "세부 정보 복사",
 	"daemon.details.code": "코드: {{code}}",
+	"daemon.details.configuredCommand": "AO_DAEMON_COMMAND는 앱 디렉터리(개발 시 frontend/)에서 시작된 데몬만 인계할 수 있습니다. 명령이 디렉터리를 변경하면 인계가 불가능할 수 있습니다.",
 	"daemon.details.heading": "세부 정보: {{details}}",
 	"daemon.details.message": "메시지: {{message}}",
 	"daemon.hideDetails": "세부 정보 숨기기",

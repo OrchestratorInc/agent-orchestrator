@@ -1399,6 +1399,7 @@
 	"daemon.copied": "Copied",
 	"daemon.copyDetails": "Copy details",
 	"daemon.details.code": "Code: {{code}}",
+	"daemon.details.configuredCommand": "AO_DAEMON_COMMAND can only reclaim a daemon started in the app directory (frontend/ in development). A command that changes directories can prevent takeover.",
 	"daemon.details.heading": "Details: {{details}}",
 	"daemon.details.message": "Message: {{message}}",
 	"daemon.hideDetails": "Hide details",

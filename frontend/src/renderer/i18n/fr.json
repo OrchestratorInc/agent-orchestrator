@@ -1396,6 +1396,7 @@
 	"daemon.copied": "Copié",
 	"daemon.copyDetails": "Copier les détails",
 	"daemon.details.code": "Code : {{code}}",
+	"daemon.details.configuredCommand": "AO_DAEMON_COMMAND peut uniquement reprendre un démon lancé dans le répertoire de l’application (frontend/ en développement). Un changement de répertoire peut empêcher la reprise.",
 	"daemon.details.heading": "Détails : {{details}}",
 	"daemon.details.message": "Message : {{message}}",
 	"daemon.hideDetails": "Masquer les détails",

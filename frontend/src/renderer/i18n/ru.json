@@ -1414,6 +1414,7 @@
 	"daemon.copied": "Скопировано",
 	"daemon.copyDetails": "Копировать подробности",
 	"daemon.details.code": "Код: {{code}}",
+	"daemon.details.configuredCommand": "AO_DAEMON_COMMAND может восстановить управление только демоном, запущенным из каталога приложения (frontend/ при разработке). Смена каталога может помешать этому.",
 	"daemon.details.heading": "Подробности: {{details}}",
 	"daemon.details.message": "Сообщение: {{message}}",
 	"daemon.hideDetails": "Скрыть подробности",

@@ -1324,6 +1324,7 @@
 	"daemon.copied": "Kopyalandı",
 	"daemon.copyDetails": "Ayrıntıları kopyala",
 	"daemon.details.code": "Kod: {{code}}",
+	"daemon.details.configuredCommand": "AO_DAEMON_COMMAND yalnızca uygulama dizininde (geliştirme sırasında frontend/) başlatılan bir arka plan sürecini devralabilir. Komutun dizin değiştirmesi devralmayı engelleyebilir.",
 	"daemon.details.heading": "Ayrıntılar: {{details}}",
 	"daemon.details.message": "İleti: {{message}}",
 	"daemon.hideDetails": "Ayrıntıları gizle",

@@ -2411,9 +2411,7 @@ function daemonConflict(launch: DaemonLaunchSpec) {
 		state: "error",
 		code: "identity_mismatch",
 		message: "Another Orchestrator is already running on this computer.",
-		details: launch.source === "configured"
-			? "AO_DAEMON_COMMAND can only reclaim a daemon started in the app directory (frontend/ in development). A command that changes directories can prevent takeover."
-			: undefined,
+		details: launch.source === "configured" ? "AO_DAEMON_COMMAND" : undefined,
 	} as const;
 }
 
@@ -3222,9 +3220,16 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			if (fallbackTimer) clearTimeout(fallbackTimer);
 			fallbackTimer = setTimeout(stopDiscovery, PORT_DISCOVERY_TIMEOUT_MS);
 		}
-		if (first) lifecycleLog("daemon_ready", { daemonPid: pid ?? null, port, startupMs: Date.now() - spawnedAtMs });
-		setDaemonStatus({ state: "ready", port, pid });
-		if (first && !keep) establishSupervisorLink();
+		if (first) {
+			lifecycleLog("daemon_ready", { daemonPid: pid ?? null, port, startupMs: Date.now() - spawnedAtMs });
+			setDaemonStatus({ state: "ready", port, pid });
+			if (!keep) establishSupervisorLink();
+		} else {
+			// Completing the same attachment must not cancel in-flight side chats.
+			if (daemonStatus.state !== "ready" || daemonStatus.port !== port || daemonStatus.pid !== undefined) return;
+			daemonStatus = { ...daemonStatus, pid };
+			getShellWebContents()?.send("daemon:status", daemonStatus);
+		}
 		if (pid === undefined) return;
 		// The renderer opens event streams on a *.localhost name only while the
 		// daemon also serves [::1] at this port; its probe says whether it does.

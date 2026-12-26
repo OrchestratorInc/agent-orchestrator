@@ -1367,6 +1367,7 @@
 	"daemon.copied": "已复制",
 	"daemon.copyDetails": "复制详情",
 	"daemon.details.code": "代码：{{code}}",
+	"daemon.details.configuredCommand": "AO_DAEMON_COMMAND 只能接管从应用目录（开发时为 frontend/）启动的守护进程。命令中切换目录可能导致接管失败。",
 	"daemon.details.heading": "详情：{{details}}",
 	"daemon.details.message": "消息：{{message}}",
 	"daemon.hideDetails": "隐藏详情",

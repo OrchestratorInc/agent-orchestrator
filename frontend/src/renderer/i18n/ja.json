@@ -1367,6 +1367,7 @@
 	"daemon.copied": "コピーしました",
 	"daemon.copyDetails": "詳細をコピー",
 	"daemon.details.code": "コード: {{code}}",
+	"daemon.details.configuredCommand": "AO_DAEMON_COMMAND で引き継げるのは、アプリのディレクトリ（開発時は frontend/）で起動したデーモンのみです。コマンドでディレクトリを変更すると、引き継げない場合があります。",
 	"daemon.details.heading": "詳細: {{details}}",
 	"daemon.details.message": "メッセージ: {{message}}",
 	"daemon.hideDetails": "詳細を隠す",

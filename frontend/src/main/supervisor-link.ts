@@ -3,7 +3,9 @@ import net from "node:net";
 
 // Keep in sync with backend/internal/daemon/supervisor/listen_windows.go.
 export function supervisorPipeFromRunFile(runFilePath: string): string {
-	return `\\\\.\\pipe\\ao-supervise-${createHash("sha256").update(runFilePath).digest("hex")}`;
+	// Fold ASCII identically in Go and JS without locale-dependent casing.
+	const key = runFilePath.replace(/[A-Z]/g, (c) => c.toLowerCase());
+	return `\\\\.\\pipe\\ao-supervise-${createHash("sha256").update(key).digest("hex")}`;
 }
 
 // ponytail: no heartbeat. The open socket IS the liveness signal. When the

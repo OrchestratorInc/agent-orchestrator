@@ -18,7 +18,7 @@ import { browserDaemonOwnershipDecision, browserRuntimeRecoveryDecision, keepAli
 
 const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
 const functions = new Set([
-	"readDaemonRunFile", "dataDirRecordedPid", "daemonConflict", "daemonIdentityError", "inspectExistingDaemon",
+	"setDaemonStatus", "readDaemonRunFile", "dataDirRecordedPid", "daemonConflict", "daemonIdentityError", "inspectExistingDaemon",
 	"startDaemon", "startDaemonInner", "killDaemon", "readRunFileState", "cancelDaemonAutoRestart",
 	"scheduleDaemonAutoRestart", "daemonAutoRestartMarkerMatches", "stopDaemon", "reportDaemonRestartFailure", "startDaemonForRestart", "restartDaemon",
 	"refreshDaemonStatus", "handleBrowserRuntimeRejection", "flushDaemonUsage", "retireSideChatsOnQuit", "shouldPreserveAgentsOnQuit",
@@ -97,6 +97,10 @@ function setup(platform: "linux" | "win32" = "linux", launchSource = "dev") {
 	const quitTelemetry = { begin: vi.fn(), finish: vi.fn((_result: string) => quitEventHeld) };
 	const shutdownDaemonForDesktopQuit = vi.fn(async () => undefined);
 	const context = vm.createContext({
+		reportDaemonFailure: vi.fn(), clearSideStateBackstop: vi.fn(), onDaemonReady: vi.fn(),
+		telemetryIdentity: { flush: vi.fn(), invalidate: vi.fn() },
+		establishBrowserRuntimeLink: vi.fn(), establishBrowserStreamLink: vi.fn(),
+		sideLaunchRecovery: { setAttachment: vi.fn() }, sideCloseController: { setAttachment: vi.fn() },
 		lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
 		console, Date, AbortSignal, fetch, getShellWebContents: () => null, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
 		openSync, closeSync: vi.fn(),
@@ -132,7 +136,7 @@ function setup(platform: "linux" | "win32" = "linux", launchSource = "dev") {
 		isUpdateRestartRequested: () => updateRestart, preserveAgentsOnQuit: false, systemSessionEnding: false,
 		quitTelemetry,
 	});
-	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
+	vm.runInContext(controller, context);
 	const inspectRunFile = vm.runInContext("inspectExistingDaemon", context);
 	vm.runInContext("inspectExistingDaemon = inspect", context);
 	return {
@@ -156,6 +160,7 @@ function setup(platform: "linux" | "win32" = "linux", launchSource = "dev") {
 		holdQuitEvent(promise: Promise<void>) { quitEventHeld = promise; },
 		start: () => ipc.get("daemon:start")!(), stop: () => ipc.get("daemon:stop")!(), restart: () => ipc.get("daemon:restart")!(),
 		status: () => vm.runInContext("daemonStatus", context),
+		attachmentGeneration: () => vm.runInContext("daemonAttachmentGeneration", context),
 		refresh: () => ipc.get("daemon:getStatus")!(),
 		markQuitPastPointOfNoReturn: () => vm.runInContext("browserQuitRequested = true", context),
 		scopeLaunchFailed: () => vm.runInContext("daemonScopeLaunchFailed", context),
@@ -369,7 +374,7 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		}));
 		await h.start();
 		expect(h.status()).toMatchObject({ state: "error", code: "identity_mismatch" });
-		expect(h.status().details).toContain("frontend/");
+		expect(h.status().details).toBe("AO_DAEMON_COMMAND");
 		expect(h.replace).not.toHaveBeenCalled();
 		expect(h.spawn).not.toHaveBeenCalled();
 	});
@@ -379,6 +384,8 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		await h.start();
 		h.children[0].stderr.emit("data", Buffer.from('msg="daemon listening" addr=127.0.0.1:3001\n'));
 		expect(h.status()).toMatchObject({ state: "ready", port: 3001 });
+		const generation = h.attachmentGeneration();
+		expect(generation).toBeGreaterThan(0);
 		const marker = { pid: 73, port: 3001, startedAt: new Date().toISOString(), appRunId: "test-app" };
 		h.setMarker(JSON.stringify({ ...marker, port: 4000 }));
 		await vi.advanceTimersByTimeAsync(100);
@@ -387,6 +394,7 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		h.setMarker(JSON.stringify(marker));
 		await vi.advanceTimersByTimeAsync(100);
 		expect(h.status()).toMatchObject({ state: "ready", port: 3001, pid: 73, ipv6Loopback: true });
+		expect(h.attachmentGeneration()).toBe(generation);
 		expect(h.establishSupervisorLink).toHaveBeenCalledOnce();
 	});
 
