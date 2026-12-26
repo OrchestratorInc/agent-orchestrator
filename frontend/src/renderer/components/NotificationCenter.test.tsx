@@ -919,7 +919,6 @@ describe("NotificationCenter", () => {
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-dead" },
-			state: { inputNotification: { sessionId: "sess-dead", nonce: expect.any(String) } },
 		});
 	});
 

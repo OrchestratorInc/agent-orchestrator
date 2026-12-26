@@ -235,13 +235,18 @@ function notificationOpenedProperties(notification: NotificationDTO, target: "se
 function useNotificationTargetNavigation() {
 	const navigate = useNavigate();
 	const openSession = useCallback(
-		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST, channel: NotificationOpenChannel = "in_app") => {
+		(
+			notification: NotificationDTO,
+			hostId: HostId = LOCAL_HOST,
+			channel: NotificationOpenChannel = "in_app",
+			action: "open" | "restore" = "open",
+		) => {
 			const sessionId = notification.target.sessionId || notification.sessionId;
 			if (!sessionId) return;
 			recordManualWorkerOpen(sessionId);
 			void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "session", channel, hostId === LOCAL_HOST));
 			const target = sessionNavigateTarget(notification.projectId, sessionId, hostId);
-			if (notification.type === "needs_input") {
+			if (action === "open" && notification.type === "needs_input") {
 				const inputNotification = { sessionId: sessionUiKey(sessionId, hostId), nonce: crypto.randomUUID() };
 				void navigate({ ...target, state: { inputNotification } });
 			} else {
@@ -944,7 +949,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	const restoreAndOpen = useCallback((notification: NotificationDTO, hostId: HostId) => {
 		const sessionId = notification.target.sessionId || notification.sessionId;
 		if (!sessionId) return;
-		void restoreThenOpen(sessionId, hostId, sessionUiKey(sessionId, hostId), () => openSession(notification, hostId));
+		void restoreThenOpen(sessionId, hostId, sessionUiKey(sessionId, hostId), () => openSession(notification, hostId, "in_app", "restore"));
 	}, [openSession, restoreThenOpen]);
 
 	// Cloud sessions live in the same workspace tree as local ones, keyed by
