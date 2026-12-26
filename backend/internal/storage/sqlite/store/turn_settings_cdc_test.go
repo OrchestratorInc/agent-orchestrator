@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -82,5 +83,52 @@ func TestTurnSettingsAndConfigOptionsChangesReachTheChangeLog(t *testing.T) {
 	}
 	if got := flagged(); len(got) != 1 || got[0]["conversationId"] != reviewer.ID || got[0]["reviewId"] != review.ID {
 		t.Fatalf("a reviewer's settings change logged %v, want one turnSettings event for the review", got)
+	}
+}
+
+func TestTurnArtifactChangesReachTheChangeLog(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	seedProject(t, s, "sync")
+	rec := sampleRecord("sync")
+	session, err := s.CreateSession(ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := s.CreateConversation(ctx, "sync-conversation", domain.ConversationScopeSession, "sync", session.ID, rec.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AdoptProviderTurn(ctx, conversation.ID, session.ID, "generation-1", "turn-1", "provider-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	flagged := func() (count int) {
+		t.Helper()
+		events, err := s.EventsAfter(ctx, 0, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			var payload map[string]any
+			if err := json.Unmarshal([]byte(event.Payload), &payload); err != nil {
+				t.Fatal(err)
+			}
+			if payload["artifacts"] == true {
+				count++
+				if payload["conversationId"] != conversation.ID || payload["sessionId"] != string(session.ID) {
+					t.Fatalf("event names %v, want conversation %s of session %s", payload, conversation.ID, session.ID)
+				}
+			}
+		}
+		return count
+	}
+	artifacts := []domain.ConversationTurnArtifact{{Path: "report.html", Status: domain.TurnArtifactAdded}}
+	for _, want := range []int{1, 1} {
+		if found, err := s.SetTurnArtifacts(ctx, conversation.ID, "provider-1", artifacts); err != nil || !found {
+			t.Fatalf("SetTurnArtifacts: found=%v err=%v", found, err)
+		}
+		if got := flagged(); got != want {
+			t.Fatalf("artifact events = %d, want %d: one per change to the list", got, want)
+		}
 	}
 }

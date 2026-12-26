@@ -8710,7 +8710,7 @@ const TurnGroup = memo(function TurnGroup({
 		<div className="relative flex min-w-0 flex-col gap-2.5" data-bubble-stack={bubbleReplies ? "" : undefined}>
 			<TurnResults
 				diff={showResults ? group.diff : undefined}
-				reportedArtifacts={showResults ? group.artifacts : undefined}
+				reportedArtifacts={group.artifacts}
 				items={group.items}
 				onReview={onOpenFiles}
 				onOpenFile={onOpenFile}
@@ -9268,6 +9268,7 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		Boolean(a.splitBySteer) === Boolean(b.splitBySteer) &&
 		sameContent(a.outcome, b.outcome) &&
 		sameContent(a.diff, b.diff) &&
+		sameContent(a.artifacts, b.artifacts) &&
 		sameContent(a.plan, b.plan) &&
 		sameSubagents(a.subagents, b.subagents) &&
 		a.turnCompactions?.onLiveRow === b.turnCompactions?.onLiveRow &&

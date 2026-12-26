@@ -858,6 +858,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	lcStack.runtimeReaper.BindReviewers(reviewSvc.ReviewerObserver())
 	sessionSvc.SetOrchestratorMode(settingsSvc.OrchestratorMode)
 	sessionSvc.SetMoveNoter(chatSvc)
+	sessionSvc.SetArtifactsRegistered(chatSvc.ArtifactsRegistered)
 	if usage != nil {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
 	}

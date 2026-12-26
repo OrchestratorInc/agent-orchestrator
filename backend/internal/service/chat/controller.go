@@ -168,6 +168,8 @@ type Store interface {
 	AppendCommandOutput(ctx context.Context, conversationID, providerItemID, delta string, now time.Time) (bool, error)
 	SetTurnDiff(ctx context.Context, conversationID, providerTurnID string, diff domain.ConversationTurnDiff, now time.Time) (bool, error)
 	SetTurnArtifacts(ctx context.Context, conversationID, providerTurnID string, artifacts []domain.ConversationTurnArtifact) (bool, error)
+	SetRunningTurnArtifacts(ctx context.Context, conversationID, providerTurnID string, artifacts []domain.ConversationTurnArtifact) (bool, error)
+	ListSessionArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error)
 
 	// Streamed provider prose for an activity: reasoning summaries, terminal
 	// keystrokes, tool progress. Appended many times and then replaced by the
@@ -375,12 +377,14 @@ type Controller struct {
 	// artifactBaseline is the artifact directory as the turn in flight started,
 	// compared when it ends to record which artifacts it created or edited. Nil
 	// when no turn is being watched.
-	artifactBaseline    map[string]artifactStamp
-	freshEmptyArtifacts bool
-	snapshotReady       chan struct{}
-	snapshotDone        chan struct{}
-	snapshotCancel      context.CancelFunc
-	state               ports.ChatControllerState
+	artifactBaseline map[string]artifactStamp
+	// registeredArtifactsMu orders registrations. The turn's end holds the store's write lock and must never take it.
+	registeredArtifactsMu sync.Mutex
+	freshEmptyArtifacts   bool
+	snapshotReady         chan struct{}
+	snapshotDone          chan struct{}
+	snapshotCancel        context.CancelFunc
+	state                 ports.ChatControllerState
 	// settings are the provider choices applied to the next dispatch. Held here as
 	// well as on disk so a dispatch does not need a read, and updated together with
 	// the row so the two cannot drift.

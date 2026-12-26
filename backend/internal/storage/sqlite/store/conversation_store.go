@@ -4333,13 +4333,9 @@ func (s *Store) SetTurnArtifacts(
 	if providerTurnID == "" {
 		return false, nil
 	}
-	encoded := ""
-	if len(artifacts) > 0 {
-		raw, err := json.Marshal(domain.ConversationTurnArtifacts{Files: artifacts})
-		if err != nil {
-			return false, errors.Errorf("encode turn artifacts for %s: %w", providerTurnID, err)
-		}
-		encoded = string(raw)
+	encoded, err := encodeTurnArtifacts(artifacts)
+	if err != nil {
+		return false, errors.Errorf("encode turn artifacts for %s: %w", providerTurnID, err)
 	}
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
@@ -4352,6 +4348,41 @@ func (s *Store) SetTurnArtifacts(
 		return false, errors.Errorf("set turn artifacts for %s: %w", providerTurnID, err)
 	}
 	return rows > 0, nil
+}
+
+// SetRunningTurnArtifacts is SetTurnArtifacts for a turn that is still running;
+// a settled turn keeps its list and reports no match.
+func (s *Store) SetRunningTurnArtifacts(
+	ctx context.Context,
+	conversationID, providerTurnID string,
+	artifacts []domain.ConversationTurnArtifact,
+) (bool, error) {
+	if providerTurnID == "" {
+		return false, nil
+	}
+	encoded, err := encodeTurnArtifacts(artifacts)
+	if err != nil {
+		return false, errors.Errorf("encode turn artifacts for %s: %w", providerTurnID, err)
+	}
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	rows, err := q.UpdateRunningConversationTurnArtifacts(ctx, gen.UpdateRunningConversationTurnArtifactsParams{
+		ArtifactsJson:  encoded,
+		ConversationID: conversationID,
+		ProviderTurnID: providerTurnID,
+	})
+	if err != nil {
+		return false, errors.Errorf("set running turn artifacts for %s: %w", providerTurnID, err)
+	}
+	return rows > 0, nil
+}
+
+func encodeTurnArtifacts(artifacts []domain.ConversationTurnArtifact) (string, error) {
+	if len(artifacts) == 0 {
+		return "", nil
+	}
+	raw, err := json.Marshal(domain.ConversationTurnArtifacts{Files: artifacts})
+	return string(raw), err
 }
 
 // ResolveApproval marks an approval answered. It only matches a still-pending

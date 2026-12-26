@@ -357,7 +357,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								const decoded = JSON.parse(String((event as MessageEvent).data)) as {
 									type?: unknown;
 									sessionId?: unknown;
-									payload?: { conversationId?: unknown; reviewId?: unknown; reviewSurface?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; turnSettings?: unknown };
+									payload?: { conversationId?: unknown; reviewId?: unknown; reviewSurface?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; turnSettings?: unknown; artifacts?: unknown };
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
 								const sessionId = typeof decoded.sessionId === "string" && decoded.sessionId ? decoded.sessionId : undefined;
@@ -373,7 +373,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								} else if (sessionId && typeof payload?.conversationId === "string") {
 									refreshOpenRemoteChat(hostId, sessionId);
 									if (payload.turnSettings === true && readConversationConfigOptionsNow(queryClient, sessionId, hostId)) invalidate(conversationConfigOptionsQueryKey(sessionId, hostId));
-									conversationOnly = true;
+									conversationOnly = payload.artifacts !== true;
 								} else if (typeof payload?.shellTerminalHandleId === "string") {
 									invalidate(shellTerminalsQueryKeyForHost(hostId));
 									conversationOnly = true;
@@ -696,6 +696,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						) {
 							pendingConversationSessions.add(decoded.sessionId);
 							if ((payload as { turnSettings?: unknown }).turnSettings === true) pendingTurnSettingsSessions.add(decoded.sessionId);
+							if ((payload as { artifacts?: unknown }).artifacts === true) workspaceInvalidationPending = true;
 							conversationOnly = true;
 						}
 						if (

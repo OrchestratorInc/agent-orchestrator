@@ -1075,6 +1075,12 @@ UPDATE conversation_turns
 SET artifacts_json = ?
 WHERE conversation_id = ? AND provider_turn_id = ?;
 
+-- A list recorded mid-turn never replaces the final one of a settled turn.
+-- name: UpdateRunningConversationTurnArtifacts :execrows
+UPDATE conversation_turns
+SET artifacts_json = ?
+WHERE conversation_id = ? AND provider_turn_id = ? AND state = 'running';
+
 -- Overwrite the turn's plan. The provider re-sends the whole plan on every change,
 -- so the latest payload is the complete answer and there is nothing to merge.
 --

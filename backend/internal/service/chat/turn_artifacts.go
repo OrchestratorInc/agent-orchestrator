@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"os"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -136,10 +138,47 @@ func (c *Controller) recordTurnArtifacts(ctx context.Context, providerTurnID str
 	if !ok {
 		return nil
 	}
-	changes := turnArtifactChanges(before, after)
-	if len(changes) == 0 {
+	_, err := c.store.SetTurnArtifacts(ctx, c.conversation.ID, providerTurnID, turnArtifactChanges(before, after))
+	return err
+}
+
+// ArtifactsRegistered shows the registered files the running turn changed
+// while it still runs. Its end records the full list.
+func (s *Service) ArtifactsRegistered(ctx context.Context, id domain.SessionID) {
+	controller, err := s.Controller(id)
+	if err != nil {
+		return
+	}
+	if err := controller.recordRegisteredTurnArtifacts(ctx, id); err != nil {
+		controller.log.Warn("registered artifacts not shown on the running turn", "session", id, "error", err)
+	}
+}
+
+// recordRegisteredTurnArtifacts leaves unregistered files out, so registering
+// one the turn already wrote still changes the list and announces it.
+func (c *Controller) recordRegisteredTurnArtifacts(ctx context.Context, id domain.SessionID) error {
+	c.registeredArtifactsMu.Lock()
+	defer c.registeredArtifactsMu.Unlock()
+	c.mu.Lock()
+	before, providerTurnID := c.artifactBaseline, c.pendingTurnID
+	c.mu.Unlock()
+	if before == nil || providerTurnID == "" {
 		return nil
 	}
-	_, err := c.store.SetTurnArtifacts(ctx, c.conversation.ID, providerTurnID, changes)
+	// Read under the lock: registrations can report in the opposite order to their commits.
+	artifacts, err := c.store.ListSessionArtifacts(ctx, id)
+	if err != nil {
+		return err
+	}
+	after, ok := snapshotArtifacts(ctx, c.artifactDir)
+	if !ok {
+		return nil
+	}
+	changes := slices.DeleteFunc(turnArtifactChanges(before, after), func(change domain.ConversationTurnArtifact) bool {
+		return !slices.ContainsFunc(artifacts, func(artifact domain.SessionArtifactRecord) bool {
+			return artifact.RegisteredAt != nil && (change.Path == artifact.Path || strings.HasPrefix(change.Path, artifact.Path+"/"))
+		})
+	})
+	_, err = c.store.SetRunningTurnArtifacts(ctx, c.conversation.ID, providerTurnID, changes)
 	return err
 }

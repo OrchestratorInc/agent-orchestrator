@@ -1202,6 +1202,21 @@ describe("turn settings changed elsewhere", () => {
 	});
 });
 
+describe("a turn's artifacts changed", () => {
+	it("reads the session list as well as the chat, and only when flagged", async () => {
+		const client = fakeQueryClient();
+		const disconnect = createEventTransport(client).connect();
+		const reads = () => vi.mocked(client.invalidateQueries).mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey));
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1" } }));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(reads()).not.toContain(JSON.stringify(["workspaces"]));
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1", artifacts: true } }));
+		await vi.waitFor(() => expect(reads()).toContain(JSON.stringify(["workspaces"])));
+		expect(reads().filter((key) => key === JSON.stringify(["conversation", "chat-1"]))).toHaveLength(2);
+		disconnect();
+	});
+});
+
 describe("bounded live refresh", () => {
 	const emit = (sessionId = "chat-1") => cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId, payload: { conversationId: "conv-1" } }));
 	afterEach(() => vi.useRealTimers());

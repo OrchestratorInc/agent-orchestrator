@@ -14,10 +14,11 @@ export function turnsTouchArtifacts(turns: readonly ConversationTurn[] | undefin
 
 /**
  * What the end of a turn shows: the deliverables it made as tiles, and the
- * changed files the card lists. Tiles are a settled result, as on desktop, so
- * only a completed turn has them. A file leaves the changed files only for the
- * tile that stands for it: a running, failed, interrupted, cancelled or
- * recovered turn lists its whole diff, so nothing it changed goes unshown.
+ * changed files the card lists. Tiles are a settled result, so only a completed
+ * turn has them; desktop shows them on every turn. A file leaves the changed
+ * files only for the tile that stands for it: a running, failed, interrupted,
+ * cancelled or recovered turn lists its whole diff, so nothing it changed goes
+ * unshown.
  */
 export function turnResults(
 	turn: Pick<ConversationTurn, "state" | "diff" | "artifacts">,
