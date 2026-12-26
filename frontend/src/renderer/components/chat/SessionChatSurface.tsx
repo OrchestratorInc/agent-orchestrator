@@ -32,6 +32,7 @@ import { daemonTurnIds, isHumanSteer } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
+import { useHostConnection } from "../../hooks/useHostConnection";
 import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { relayToRemoteBots, remoteRelay, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
@@ -104,7 +105,7 @@ import { useComposerBots } from "./useComposerBots";
 import type { SubagentTabsHost } from "./SubagentPanel";
 import { withoutRemoteControlNotices } from "../../lib/remote-control-notice";
 import { isWindowsPlatform } from "../../lib/platform";
-import { isWindowsWorkspacePath } from "../../lib/workspace-file-path";
+import { isWindowsFileSystemPlatform, isWindowsWorkspacePath } from "../../lib/workspace-file-path";
 
 export interface ConversationWorkState {
 	controllerBusy: boolean;
@@ -332,11 +333,24 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// project just added never switches heading as the list arrives.
 	const { data: cachedProjects } = useQuery<WorkspaceSummary[]>({ queryKey: workspaceQueryKeyForHost(hostId), enabled: false });
 	const orchestratorProject = session.kind === "orchestrator" ? cachedProjects?.find((project) => project.id === session.workspaceId) : undefined;
-	// A Windows workspace compares paths without case. This machine's platform
-	// answers for a local session; a remote host's own checkout path answers for
-	// it, and stays exact until that list is known.
+	// A remote standalone session has no project path, so use its daemon platform.
 	const workspaceRootPath = cachedProjects?.find((project) => project.id === session.workspaceId)?.path;
-	const caseInsensitiveFilePaths = !session.cloud && (isWindowsWorkspacePath(workspaceRootPath) || (!hostId && isWindowsPlatform()));
+	const remoteHostConnection = useHostConnection(hostId);
+	const remotePlatform = useQuery({
+		queryKey: ["remote-host-platform", hostId],
+		enabled: Boolean(hostId && !session.cloud && remoteHostConnection.baseUrl),
+		staleTime: Infinity,
+		retry: false,
+		queryFn: async () => {
+			const response = await fetch(`${remoteHostConnection.baseUrl}/healthz`);
+			if (!response.ok) return undefined;
+			const body: unknown = await response.json();
+			return typeof body === "object" && body !== null && "platform" in body && typeof body.platform === "string" ? body.platform : undefined;
+		},
+	});
+	const caseInsensitiveFilePaths = !session.cloud && (hostId
+		? isWindowsFileSystemPlatform(remotePlatform.data)
+		: isWindowsWorkspacePath(workspaceRootPath) || isWindowsPlatform());
 	const orchestratorHeading = session.kind === "orchestrator" && !(orchestratorProject && workerSessions(orchestratorProject.sessions).length > 0)
 		? t("chat.welcome.orchestratorFirstHeading")
 		: undefined;

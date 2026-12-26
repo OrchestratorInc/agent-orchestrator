@@ -13,6 +13,7 @@ import {
 	createWorkspaceDirLookup,
 	namedPath,
 	isWindowsWorkspacePath,
+	isWindowsFileSystemPlatform,
 } from "./workspace-file-path";
 
 describe("workspace file lookup for a catalog", () => {
@@ -167,6 +168,11 @@ describe("workspace file lookup for a case-insensitive host", () => {
 		expect(isWindowsWorkspacePath("")).toBe(false);
 		expect(isWindowsWorkspacePath(undefined)).toBe(false);
 	});
+
+	it.each([["windows", true], ["win32", true], ["Windows", true], ["linux", false], ["darwin", false], [undefined, false]] as const)(
+		"detects Windows file system platform %s as %s",
+		(platform, expected) => expect(isWindowsFileSystemPlatform(platform)).toBe(expected),
+	);
 });
 
 describe("matchWorkspaceFilePath", () => {

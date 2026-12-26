@@ -108,6 +108,10 @@ export function isWindowsWorkspacePath(path: string | undefined): boolean {
 	return Boolean(path && /^(?:[A-Za-z]:[\\/]|\\\\|[/]{2})/.test(path));
 }
 
+export function isWindowsFileSystemPlatform(platform: string | undefined): boolean {
+	return platform?.toLowerCase() === "windows" || platform?.toLowerCase() === "win32";
+}
+
 export type WorkspaceFileMatchOptions = {
 	/** Resolve a unique match that differs from the reference only in case (a Windows workspace). */
 	caseInsensitive?: boolean;
