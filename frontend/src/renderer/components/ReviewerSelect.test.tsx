@@ -41,6 +41,16 @@ describe("ReviewerPicker", () => {
 		expect(onConfigChange).toHaveBeenCalledWith({ model: "gemini-4-neon-low" });
 	});
 
+	it("offers the efforts of an agy model the daemon folded", async () => {
+		const onConfigChange = renderPicker("agy", [
+			{ id: "gemini-4-neon", label: "Gemini 4 Neon", isDefault: true, efforts: ["low", "high"], defaultEffort: "high" },
+		]);
+		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
+		await userEvent.click(screen.getByRole("menuitem", { name: /^Effort/ }));
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+		expect(onConfigChange).toHaveBeenCalledWith({ model: "gemini-4-neon-low" });
+	});
+
 	it("keeps every Cursor variant in the flat model list", async () => {
 		const onConfigChange = renderPicker("cursor", [
 			{ id: "gpt-5-high", label: "GPT 5 High", isDefault: true },

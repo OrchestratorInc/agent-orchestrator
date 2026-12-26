@@ -1,5 +1,5 @@
 import { CLAUDE_DESCRIBED_MODEL, isDefaultPlaceholderLabel } from "./cloud-model-label";
-import { collapseModelVariants, listsModelVariants } from "./model-variants";
+import { collapseModelVariants, findModelVariant, listsModelVariants, splitVariantEffort } from "./model-variants";
 
 // Named as the mobile app names them: one copy, here.
 export { cloudModelLabel, isDefaultPlaceholderLabel } from "./cloud-model-label";
@@ -24,7 +24,7 @@ export function acceptsLocalModelID(agentId: string, catalog?: { customModelEntr
  * when the list names models another way (Claude's chat aliases).
  * `narrowed` is true only when some catalog model was hidden.
  */
-export function filterDisabledModels<T extends { id: string; unavailableReason?: string }>(
+export function filterDisabledModels<T extends { id: string; unavailableReason?: string; efforts?: string[] }>(
 	models: T[],
 	disabled: readonly string[] | undefined,
 	keep: ReadonlyArray<string | undefined> = [],
@@ -32,11 +32,27 @@ export function filterDisabledModels<T extends { id: string; unavailableReason?:
 ): { models: T[]; narrowed: boolean } {
 	if (!disabled?.length) return { models, narrowed: false };
 	const kept = new Set(keep.filter((id): id is string => !!id));
-	const hidden = new Set(disabled);
+	const hidden = new Set(withFoldedDisabledModels(models.map((model) => ({ id: modelID(model), efforts: model.efforts })), disabled));
 	const filtered = models.filter((model) => kept.has(model.id) || !hidden.has(modelID(model)));
 	// A picker needs a model, so a list that switches off every one that can be picked offers the whole catalog.
 	if (!filtered.some((model) => kept.has(model.id) || isModelSelectable(model)) || filtered.length === models.length) return { models, narrowed: false };
 	return { models: filtered, narrowed: true };
+}
+
+/**
+ * The switched-off ids plus each model the daemon folded (agy, Cursor) whose
+ * every effort was switched off by its own id before it was folded
+ * ("gemini-4-neon-low", "gemini-4-neon-high" switch off "gemini-4-neon").
+ */
+export function withFoldedDisabledModels(models: ReadonlyArray<{ id: string; efforts?: string[] }>, disabled: readonly string[]): string[] {
+	const offEfforts = new Map<string, Set<string>>();
+	for (const id of disabled) {
+		const { base, effort } = splitVariantEffort(id);
+		if (effort && base !== id) offEfforts.set(base, (offEfforts.get(base) ?? new Set<string>()).add(effort));
+	}
+	if (offEfforts.size === 0) return [...disabled];
+	const folded = models.filter((model) => model.efforts?.length && model.efforts.every((effort) => offEfforts.get(model.id)?.has(effort)));
+	return [...disabled, ...folded.map((model) => model.id)];
 }
 
 /**
@@ -225,11 +241,11 @@ export function foldClaudeAliasDefault<T extends { id: string; label: string; is
 }
 
 /** A recorded model id by its name in the agent's list, however that agent's chat spells the id. */
-export function recordedModelName(harness: string, model: string, models: Array<{ id: string; label: string }>): string {
+export function recordedModelName(harness: string, model: string, models: Array<{ id: string; label: string; efforts?: string[] }>): string {
 	const id = model.replace(/\[.*$/, "");
 	const label = models.find((entry) => entry.id === id)?.label
 		// Cursor's chat names a model once; its list has an entry per setting.
-		?? (listsModelVariants(harness) ? collapseModelVariants(models).find((family) => family.id === id)?.label : undefined)
+		?? (listsModelVariants(harness) ? findModelVariant(collapseModelVariants(models), id)?.family.label : undefined)
 		// Claude Code's "opus" is the newest model of that family.
 		?? (harness === "claude-code" ? splitClaudeModels(models).current.find((entry) => entry.id.includes(`-${id}-`))?.label : undefined);
 	return agentModelDisplayLabel(harness, label ?? id);

@@ -181,6 +181,7 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	const listed = (models ?? []).filter((item) => isConcreteModelID(item.id)).map((item) => ({
 		id: item.id,
 		label: item.id === "auto" ? t("settings.models.autoRouteLabel") : agentModelDisplayLabel(agentId, modes ? modelChoiceLabel(item) : item.label),
+		...(variants ? { efforts: item.efforts, defaultEffort: item.defaultEffort } : {}),
 	}));
 	const shownId = modes ? mode || defaultMode : selectedModel;
 	const current: PickerSource = {

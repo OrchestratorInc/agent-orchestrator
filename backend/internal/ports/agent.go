@@ -513,6 +513,9 @@ type AgentModelInfo struct {
 	// means the provider did not say.
 	Efforts       []string `json:"efforts,omitzero"`
 	DefaultEffort string   `json:"defaultEffort,omitempty"`
+	// EffortVariants maps each effort of a model folded from per-effort catalog
+	// entries to the entry's id, which is what the agent's CLI accepts.
+	EffortVariants map[string]string `json:"-"`
 	// SupportsFast reports that the model can run on the provider's faster tier.
 	SupportsFast bool `json:"supportsFast,omitempty"`
 	// LastUsedAt is the latest activity of a session in scope whose current model

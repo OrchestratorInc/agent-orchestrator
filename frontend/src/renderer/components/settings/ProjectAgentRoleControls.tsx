@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useOfferedModels } from "../../hooks/useOfferedModels";
 import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../../lib/agent-model-choices";
+import { listedCatalogModel } from "../../lib/model-variants";
 import { agentLabel } from "../../lib/agent-options";
 import { cloudModelVerdict, listsLocalModelsForCloud } from "../../lib/cloud-model-catalog";
 import { cloudCatalogAsAgentCatalog, useCloudModelCatalog } from "../../hooks/useCloudModelCatalog";
@@ -222,7 +223,7 @@ export function AgentModelField({
 		// a bare id with nothing to re-pick (#5679). The saved pin stays too until
 		// its replacement is saved, so a failed save can still return to it.
 		for (const pin of [savedModel, model]) {
-			if (!isConcreteModelID(pin) || models.some((item) => item.id === pin)) continue;
+			if (!isConcreteModelID(pin) || listedCatalogModel(agentId, models, pin)) continue;
 			const pinned = { id: pin, label: pin, note: pinnedNote ?? t("settings.models.pinnedNotListed", { agent: agentLabel(agentId) }) };
 			models.push(pinned);
 		}

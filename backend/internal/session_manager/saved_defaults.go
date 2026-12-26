@@ -85,10 +85,6 @@ func (m *Manager) savedDefaultModelAvailable(ctx context.Context, cfg ports.Spaw
 	if cfg.Harness == domain.HarnessClaudeCode && containsString(claudeFamilyAliases, strings.ToLower(strings.TrimSuffix(model, "[1m]"))) {
 		return true
 	}
-	for _, item := range catalog.Models {
-		if item.ID == model {
-			return item.UnavailableReason == ""
-		}
-	}
-	return false
+	item := ports.ListedModel(catalog, model)
+	return item != nil && item.UnavailableReason == ""
 }

@@ -57,7 +57,7 @@ import { reportCloudSessionCreateRequested } from "../lib/cloud-telemetry";
 import { COMPUTE_REFUSAL_CODES, computeRefusalFixedInSettings, computeRefusalText } from "../lib/compute";
 import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { cloudDefaultModel, cloudModelLabel, isConcreteModelID, isModelSelectable, modelChoiceLabel, splitClaudeModels, withoutLocalAvailability } from "../lib/agent-model-choices";
-import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant } from "../lib/model-variants";
+import { collapseModelVariants, findModelVariant, listedCatalogModel, listsModelVariants, pickModelVariant } from "../lib/model-variants";
 import { autoCompactKind, ToggleRow } from "./chat/AgentSwitchPicker";
 import { fallbackEffort } from "../lib/effort";
 import {
@@ -1054,7 +1054,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// models an account offers) stays selectable, with a note, rather than reading
 	// as a bare id with no row behind it. The agent still decides at launch (#5679).
 	const unlistedProjectModel = !isCloudProject && localCatalog && isConcreteModelID(projectModelForSelectedAgent) &&
-		!offeredModels.some((item) => item.id === projectModelForSelectedAgent)
+		!listedCatalogModel(selectedAgent, offeredModels, projectModelForSelectedAgent)
 		? projectModelForSelectedAgent
 		: "";
 	const pinnedNote = t("settings.models.pinnedNotListed", { agent: agentLabel(selectedAgent) });
@@ -1136,7 +1136,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		!catalogModels.some((item) => item.id === rememberedModel && !isModelSelectable(item)) &&
 		Boolean(
 			modelCatalog &&
-				(modelCatalog.allowCustom || catalogModels.some((item) => item.id === rememberedModel)),
+				(modelCatalog.allowCustom || listedCatalogModel(selectedAgent, catalogModels, rememberedModel)),
 		);
 	const projectModelIsValid = isConcreteModelID(projectModelForSelectedAgent) && !cloudModelUnavailable(projectModelForSelectedAgent);
 	// Settings → Agents: the standalone default or the agent's default model. It
@@ -1149,9 +1149,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// list it, selectable and still offered (not switched off). Custom entry is a
 	// pick made here, never an automatic default, so an unlisted saved model falls
 	// back to the agent's default as Settings says.
-	const settingsCatalogEntry = localCatalog?.models?.find((item) => item.id === settingsDefault.model);
+	const settingsCatalogEntry = listedCatalogModel(selectedAgent, localCatalog?.models ?? [], settingsDefault.model);
 	const settingsChoiceListed = isConcreteModelID(settingsDefault.model) && settingsCatalogEntry !== undefined &&
-		isModelSelectable(settingsCatalogEntry) && catalogModels.some((item) => item.id === settingsDefault.model);
+		isModelSelectable(settingsCatalogEntry) && catalogModels.some((item) => item.id === settingsCatalogEntry.id);
 	// A mode catalog (Amp) saves its mode as the default model.
 	const settingsModelIsValid = !projectNamesModel && !catalogUsesModes && settingsChoiceListed;
 	const settingsModeIsValid = !projectNamesModel && catalogUsesModes && settingsChoiceListed;
@@ -1898,28 +1898,39 @@ export function useTaskLaunch({ projectId, hostId }: {
 			? [{ id: unlistedProjectModel, displayName: unlistedProjectModel, default: false, hint: pinnedNote }]
 			: []),
 	], [effortBlockedForLaunch, effortCatalogModels, catalogUsesModes, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
+	// A model the daemon folded is listed once with its efforts: the bar shows it at the picked variant's effort.
+	const foldedChoice = cursorChoice?.variant.folded ? cursorChoice : undefined;
 	const turnSettings: TurnSettings = {
-		model: (selectedModel || selectedMode) || undefined,
-		reasoningEffort: showEffort && !listsModelVariants(selectedAgent) ? effectiveEffort || undefined : undefined,
+		model: foldedChoice?.variant.source ?? ((selectedModel || selectedMode) || undefined),
+		reasoningEffort: foldedChoice ? foldedChoice.variant.effort : showEffort && !listsModelVariants(selectedAgent) ? effectiveEffort || undefined : undefined,
 		// Display the inherited policy even when the daemon applies it at launch.
 		approvalMode: effectiveApproval,
 		...(requestedFast ? { fastMode: true } : {}),
 	};
 	const chooseTurnSettings = (next: TurnSettings) => {
-		if ((next.model ?? "") !== (turnSettings.model ?? "")) {
+		const modelChanged = (next.model ?? "") !== (turnSettings.model ?? "");
+		const effortChanged = (next.reasoningEffort ?? "") !== (turnSettings.reasoningEffort ?? "");
+		// A folded model's effort is in the variant id sent as its model, so a new
+		// model takes the update's effort with it.
+		const nextFolded = modelChanged && next.reasoningEffort && cursorFamilies && next.model
+			? findModelVariant(cursorFamilies, next.model) : undefined;
+		if (modelChanged) {
 			if (catalogUsesModes) {
 				setMode(next.model ?? "");
 				setModel("");
 				setEffort(effortTouched ? "" : undefined);
 			} else {
-				setModel(next.model ?? "");
+				setModel(nextFolded ? pickModelVariant(nextFolded.family, { ...nextFolded.variant, effort: next.reasoningEffort }).id : next.model ?? "");
 				setMode("");
 			}
 			setModelTouched(true);
 		}
-		if ((next.reasoningEffort ?? "") !== (turnSettings.reasoningEffort ?? "")) {
-			setEffort(next.reasoningEffort ?? "");
-			setEffortTouched(true);
+		if (effortChanged && !nextFolded) {
+			if (foldedChoice && !modelChanged) pickCursorVariant({ effort: next.reasoningEffort || foldedChoice.family.defaultVariant.effort });
+			else if (!foldedChoice) {
+				setEffort(next.reasoningEffort ?? "");
+				setEffortTouched(true);
+			}
 		}
 		if (next.approvalMode && next.approvalMode !== turnSettings.approvalMode) setApprovalMode(next.approvalMode);
 		if (Boolean(next.fastMode) !== Boolean(turnSettings.fastMode)) setFastMode(Boolean(next.fastMode));

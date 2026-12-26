@@ -161,6 +161,30 @@ func TestResolveAgentConfigDropsARefusedSettingsDefault(t *testing.T) {
 	}
 }
 
+func TestSavedPerEffortDefaultStartsOnTheFoldedModel(t *testing.T) {
+	ctx := context.Background()
+	folded := ports.CollapseModelEffortVariants(ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "gemini-4-neon-low", Label: "Gemini 4 Neon (Low)"},
+		{ID: "gemini-4-neon-high", Label: "Gemini 4 Neon (High)", IsDefault: true},
+	}})
+	m := savedDefaultsManager(savedDefaultsFake{harness: map[domain.AgentHarness]domain.HarnessDefault{
+		domain.HarnessAgy: {DefaultModel: "gemini-4-neon-low"},
+	}}, folded.Models...)
+	cfg := ports.SpawnConfig{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessAgy, RequestedMode: domain.SessionModeTUI}
+	got, err := m.resolveAgentConfig(ctx, m.withSavedModelDefault(ctx, cfg, domain.ProjectConfig{}), domain.ProjectConfig{})
+	if err != nil || got.Model != "gemini-4-neon-low" || got.Effort != "low" {
+		t.Fatalf("got %+v, %v; want the saved per-effort model", got, err)
+	}
+
+	m.modelCatalog = tuningCatalog{err: errors.New("catalog read failed")}
+	cfg.AgentConfig = ports.AgentConfig{Model: "gemini-4-neon", Effort: "high"}
+	cfg.ModelFromSettings, cfg.EffortFromSettings = true, true
+	got, err = m.resolveAgentConfig(ctx, cfg, domain.ProjectConfig{})
+	if err != nil || got.Model != "gemini-4-neon" || got.Effort != "" {
+		t.Fatalf("without a catalog: got %+v, %v; want the launch to go ahead without the default effort", got, err)
+	}
+}
+
 func TestSavedEffortAppliesWithoutASavedModel(t *testing.T) {
 	ctx := context.Background()
 	m := savedDefaultsManager(savedDefaultsFake{
