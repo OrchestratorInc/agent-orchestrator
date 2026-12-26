@@ -47,6 +47,7 @@ import { ImageDiffView, isWorkspaceImagePath } from "../ImageDiffView";
 import { REVIEW_CONTEXT_LINES, diffContentVersion, endsAtLastHunk, hydratedCopy, patchIdentity, stableFileDiff } from "./trailingContext";
 import { SelectionAskButton } from "./SelectionAskButton";
 import { codeReference, useCodeSelection } from "./useCodeSelection";
+import { useLatestCallback } from "../../hooks/useStable";
 import { usePersistentGutterUtility } from "./usePersistentGutterUtility";
 
 const parsedPatchCache = new Map<string, { patch: string; files: FileDiffMetadata[] }>();
@@ -277,6 +278,7 @@ export function WorkspaceReviewPane({
 	const [fileListOpen, setFileListOpen] = useState(false);
 	const threads = useDiffThreads({ hostId, prUrl, session, showResolved: viewOptions.resolvedComments, target });
 	const gutterHover = usePersistentGutterUtility(reviewRef);
+	const onPostRender = useLatestCallback((host: HTMLElement) => { prepareFoldedLineButtons(host, t("files.showFoldedLines")); gutterHover.restoreAfterRender(); });
 	// Set when a file row's overflow menu hands off to another surface (an editor,
 	// a preview, the feedback composer) so closing the menu doesn't pull focus
 	// back to its trigger; dismissing it without a choice still restores focus.
@@ -1034,7 +1036,7 @@ export function WorkspaceReviewPane({
 							lineHoverHighlight: "line",
 							loadDiffFiles,
 							maxLineDiffLength: 400,
-							onPostRender: (host) => { gutterHover.restoreAfterRender(); prepareFoldedLineButtons(host, t("files.showFoldedLines")); },
+							onPostRender,
 							overflow: !viewOptions.wrap ? "scroll" : "wrap",
 							preferredHighlighter: PIERRE_HIGHLIGHTER,
 							stickyHeaders: true,
