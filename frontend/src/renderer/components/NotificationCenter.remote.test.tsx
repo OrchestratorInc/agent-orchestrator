@@ -152,7 +152,7 @@ it("combines unread counts while keeping equal notification and session IDs tied
 	expect(mocks.navigate).toHaveBeenCalledWith({
 		to: "/host/$hostId/project/$projectId/session/$sessionId",
 		params: { hostId: "host-b", projectId: "same-project", sessionId: "same-session" },
-		state: { inputNotification: { sessionId: "remote:host-b:same-session", nonce: expect.any(Number) } },
+		state: { inputNotification: { sessionId: "remote:host-b:same-session", nonce: expect.any(String) } },
 	});
 
 	await user.click(screen.getByRole("button", { name: "3 unread notifications" }));
@@ -361,7 +361,7 @@ it("shows only new remote OS notifications and opens their host-qualified sessio
 	expect(mocks.navigate).toHaveBeenCalledWith({
 		to: "/host/$hostId/project/$projectId/session/$sessionId",
 		params: { hostId: "host-b", projectId: "same-project", sessionId: "new-session" },
-		state: { inputNotification: { sessionId: "remote:host-b:new-session", nonce: expect.any(Number) } },
+		state: { inputNotification: { sessionId: "remote:host-b:new-session", nonce: expect.any(String) } },
 	});
 });
 

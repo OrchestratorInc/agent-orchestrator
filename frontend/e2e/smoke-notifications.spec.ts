@@ -131,4 +131,10 @@ test("opening a needs-input notification reveals the approval behind a shell tab
 	await expect(page.getByRole("button", { name: "Allow once" })).toBeVisible();
 	await page.getByRole("tab", { name: "Terminal 1" }).click();
 	await expect(page.getByTestId("chat-shell-terminal")).toBeVisible();
+
+	await page.getByRole("button", { name: "Open Update the docs" }).click();
+	await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeFocused();
+	await page.goBack();
+	await expect(page).toHaveURL(/sessions\/release$/);
+	await expect(page.getByTestId("chat-shell-terminal")).toBeVisible();
 });

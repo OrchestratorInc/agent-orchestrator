@@ -3,6 +3,26 @@ import { useCallback } from "react";
 import { LOCAL_HOST, type HostId } from "./hosts";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 
+declare module "@tanstack/history" {
+	interface HistoryState {
+		inputNotification?: { sessionId: string; nonce: string };
+	}
+}
+
+let pendingInputNotification: string | undefined;
+
+export function requestInputReveal(sessionId: string) {
+	const nonce = crypto.randomUUID();
+	pendingInputNotification = nonce;
+	return { sessionId, nonce };
+}
+
+export function consumeInputReveal(nonce: string): boolean {
+	if (pendingInputNotification !== nonce) return false;
+	pendingInputNotification = undefined;
+	return true;
+}
+
 export type SessionNavigateTarget =
 	| { to: "/sessions/$sessionId"; params: { sessionId: string } }
 	| { to: "/projects/$projectId/sessions/$sessionId"; params: { projectId: string; sessionId: string } }

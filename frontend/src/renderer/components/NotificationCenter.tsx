@@ -78,7 +78,7 @@ import {
 	type NotificationSource,
 	withRevampKinds,
 } from "../lib/notification-preferences";
-import { sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
+import { requestInputReveal, sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
 import { captureRendererEvent } from "../lib/telemetry";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
@@ -232,14 +232,6 @@ function notificationOpenedProperties(notification: NotificationDTO, target: "se
 	};
 }
 
-declare module "@tanstack/history" {
-	interface HistoryState {
-		inputNotification?: { sessionId: string; nonce: number };
-	}
-}
-
-let inputNotificationNonce = 0;
-
 function useNotificationTargetNavigation() {
 	const navigate = useNavigate();
 	const openSession = useCallback(
@@ -250,7 +242,7 @@ function useNotificationTargetNavigation() {
 			void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "session", channel, hostId === LOCAL_HOST));
 			const target = sessionNavigateTarget(notification.projectId, sessionId, hostId);
 			if (notification.type === "needs_input") {
-				const inputNotification = { sessionId: sessionUiKey(sessionId, hostId), nonce: ++inputNotificationNonce };
+				const inputNotification = requestInputReveal(sessionUiKey(sessionId, hostId));
 				void navigate({ ...target, state: { inputNotification } });
 			} else {
 				void navigate(target);
