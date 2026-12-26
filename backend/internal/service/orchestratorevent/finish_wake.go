@@ -47,6 +47,7 @@ func (o *Outcomes) FinishWake(ctx context.Context, in FinishWakeInput) error {
 			return apierr.Invalid("FINISH_WAKE_TEXT_REQUIRED", "text is required unless show is silent", nil)
 		}
 	case domain.WakeShowSilent:
+		text = ""
 	default:
 		return apierr.Invalid("INVALID_FINISH_WAKE", "show must be now, ask, digest or silent", nil)
 	}

@@ -1279,7 +1279,7 @@ func TestAskedSubagentResultReachesTheUser(t *testing.T) {
 func TestSilentIsAcceptedForWorkTheUserAskedFor(t *testing.T) {
 	r := newOutcomeRig(t)
 	key := r.askedWake()
-	if code := r.finish(key, domain.WakeShowSilent, ""); code != "" {
+	if code := r.finish(key, domain.WakeShowSilent, "Still waiting on the other half."); code != "" {
 		t.Fatalf("silent = %q, want allowed", code)
 	}
 	r.endWakeTurn("still going")
