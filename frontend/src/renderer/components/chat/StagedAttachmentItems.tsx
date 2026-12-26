@@ -2,7 +2,7 @@ import { useEffect, useRef, type ComponentProps } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
-import { readAttachmentNames } from "../../lib/chat-attachment-names";
+import { attachmentNameLookup } from "../../lib/chat-attachment-names";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -83,7 +83,7 @@ export function StagedAttachmentItems({
 }) {
 	if (paths.length === 0) return null;
 	const images = paths.filter((path) => IMAGE_ATTACHMENT_PATH.test(path));
-	const originalNames = readAttachmentNames();
+	const originalName = attachmentNameLookup(sessionId);
 	return (
 		<ChatImageAttachmentRow>
 			<ul aria-label={ariaLabel} className={cn("flex max-w-full flex-wrap gap-2", className)}>
@@ -91,7 +91,7 @@ export function StagedAttachmentItems({
 					<StagedAttachmentItem
 						key={path}
 						path={path}
-						name={originalNames[path] ?? attachmentName(path)}
+						name={originalName(path) ?? attachmentName(path)}
 						imageIndex={images.indexOf(path)}
 						sessionId={sessionId}
 						apiBaseUrl={apiBaseUrl}
@@ -129,7 +129,7 @@ function StagedAttachmentItem({
 	const image = imageIndex >= 0;
 	// An image with no preview URL shows as a file chip, but it still can't go.
 	const remove = image ? undefined : onRemove;
-	const previewKind = attachmentPreviewKind(path);
+	const previewKind = attachmentPreviewKind(path, name);
 	return image && url ? (
 		<li className="max-w-full">
 			<ChatImage src={url} alt={t("chat.image.numbered", { index: imageIndex + 1 })} onError={local.onError} />
