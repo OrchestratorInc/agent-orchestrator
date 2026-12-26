@@ -14,6 +14,8 @@ const GB = 1_000_000_000;
 const simulator = (name: string, over: Partial<Item> = {}): Item => ({ kind: "simulator", id: name, name, detail: "iOS 27.1", bytes: 2 * GB, state: "free", ...over });
 const session = (n: number, over: Partial<Item> = {}): Item => ({ kind: "session", id: `s-${n}`, name: `Session ${n}`, detail: "demo", bytes: GB, state: "free", sessionId: `s-${n}`, sessionTitle: `Session ${n}`, ...over });
 
+const build = (name: string, over: Partial<Item> = {}): Item => ({ kind: "build", id: `b-${name}`, name, detail: "demo", bytes: GB / 4, usedAt: new Date().toISOString(), state: "free", ...over });
+
 /** The daemon: what it lists, and why it refuses to delete an id. */
 function serve(items: Item[], { refuse = {}, ...over }: Partial<Storage> & { refuse?: Record<string, string> } = {}) {
 	const daemon = { items, deleted: [] as string[] };
@@ -91,6 +93,19 @@ it("asks once and names devices and sessions", async () => {
 	await confirm();
 	await screen.findByText("Nothing to delete");
 	expect(daemon.deleted).toEqual(["A", "B", "s-1", "s-2"]);
+});
+
+it("lists saved app builds by project and says what deleting one means", async () => {
+	const { daemon } = serve([build("iOS"), build("Android", { state: "in_use" }), simulator("A")]);
+	const row = await screen.findByRole("checkbox", { name: /^demo ?iOS · Used today/ });
+	expect(screen.getByText("Android · In use")).toBeInTheDocument();
+	await userEvent.click(row);
+	expect(box("Select all: Saved app builds")).toBeChecked();
+	const { dialog, confirm } = await deleteTicked();
+	expect(dialog).toHaveTextContent("1 saved app build is deleted. The next session that needs it builds the app again.");
+	expect(dialog).not.toHaveTextContent("device");
+	await confirm();
+	await waitFor(() => expect(daemon.deleted).toEqual(["b-iOS"]));
 });
 
 it("keeps going when one delete fails and shows why", async () => {

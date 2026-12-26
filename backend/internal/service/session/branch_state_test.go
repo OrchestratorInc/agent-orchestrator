@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -231,6 +232,50 @@ func TestReconcileSessionBranchStateReportsConflictsWithTheBase(t *testing.T) {
 	want := headed(t, repo, domain.SessionBranchState{Branch: "feat/x", Commits: 1, Unpushed: 1, Base: "main", BaseRef: "origin/main", Behind: 1, Conflicts: true})
 	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
 		t.Fatalf("branch state = %+v, want %+v", got, want)
+	}
+}
+
+// A partial clone missing the merge's blobs leaves conflicts unknown without
+// fetching them, and the merge is retried once they arrive with no tip moving.
+func TestReconcileSessionBranchStateRetriesAConflictMergeThatCouldNotDecide(t *testing.T) {
+	clone, _ := bloblessConflictClone(t)
+	runGit(t, clone, "checkout", "--quiet", "feat/x")
+	before := missingObjects(t, clone)
+
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: clone, DiffBaseRef: "refs/remotes/origin/main",
+	}}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	svc := &Service{store: st, clock: func() time.Time { return now }}
+	ctx := context.Background()
+	conflicts := func() bool {
+		t.Helper()
+		if err := svc.ReconcileSessionBranchState(ctx, "ao-1"); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		got := st.sessions["ao-1"].BranchState
+		if got == nil || got.Commits != 1 || got.Behind != 1 {
+			t.Fatalf("branch state = %+v, want 1 ahead and 1 behind", got)
+		}
+		return got.Conflicts
+	}
+
+	if before == 0 || conflicts() {
+		t.Fatal("conflicts reported while the merge's blobs are missing")
+	}
+	if after := missingObjects(t, clone); after != before {
+		t.Fatalf("the branch refresh fetched %d missing objects", before-after)
+	}
+	if _, err := gitWorkspaceOutput(ctx, clone, "log", "--patch", "--all"); err != nil {
+		t.Fatalf("an ordinary read should still fetch on demand: %v", err)
+	}
+	if conflicts() {
+		t.Fatal("an unknown merge was retried before conflictMissRecheck passed")
+	}
+	now = now.Add(conflictMissRecheck)
+	if !conflicts() {
+		t.Fatal("conflicts not reported once the blobs are local")
 	}
 }
 

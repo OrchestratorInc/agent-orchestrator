@@ -8435,7 +8435,7 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: List a project's open orchestrator follow-ups and those that fired
-        into its chat in the last 30 days (V2)
+        into its chat in the last 30 days, without the orchestrator's own (V2)
       tags:
       - projects
   /api/v1/projects/{id}/follow-ups/{followUpId}/cancel:
@@ -23920,8 +23920,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: List what simulators, emulators and session packages take on this computer's
-        disk
+      summary: List what simulators, emulators, session packages and saved app builds
+        take on this computer's disk
       tags:
       - storage
   /api/v1/storage/delete:
@@ -23966,8 +23966,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Delete one simulator, emulator, or session's installed packages and
-        app builds
+      summary: Delete one simulator, emulator, saved app build, or session's installed
+        packages and app builds
       tags:
       - storage
   /api/v1/system/github-auth:
@@ -31284,6 +31284,9 @@ components:
       type: object
     ConversationBotMentionRequest:
       properties:
+        host:
+          maxLength: 200
+          type: string
         name:
           type: string
         projectId:
@@ -32340,6 +32343,14 @@ components:
           description: The notification, question or digest item a user follow-up
             is about.
           maxLength: 200
+          type: string
+        requestedBy:
+          description: 'Whose idea it is: user when the user asked for this reminder
+            or watch, orchestrator for the orchestrator''s own check, which the user
+            is not shown. Shown when omitted.'
+          enum:
+          - user
+          - orchestrator
           type: string
         state:
           description: Report state to watch for (silent fires when the worker stops
@@ -33494,6 +33505,12 @@ components:
         relatedRef:
           description: What a user follow-up is about, or the watched PR as owner/repo#12.
           type: string
+        requestedBy:
+          description: Whose idea it was. Empty when it was not recorded.
+          enum:
+          - user
+          - orchestrator
+          type: string
         state:
           type: string
         status:
@@ -33926,6 +33943,9 @@ components:
           - timeout
           - not_found_after_install
           - verify_failed
+          - version_unreadable
+          - version_unsupported
+          - login_rejected
           - node_missing
           - npm_missing
           - brew_missing
@@ -41158,6 +41178,7 @@ components:
           - simulator
           - emulator
           - session
+          - build
           type: string
       required:
       - kind
@@ -41178,7 +41199,8 @@ components:
           - "null"
           - string
         detail:
-          description: A device's OS version, or the id of a session's project.
+          description: A device's OS version, or the id of a session's or build's
+            project.
           type: string
         ended:
           description: The files of a session that ended.
@@ -41187,11 +41209,13 @@ components:
           type: string
         kind:
           description: session is the installed packages and app builds in a session's
-            folder.
+            folder. build is a debug app saved for a project's sessions, named by
+            its platform.
           enum:
           - simulator
           - emulator
           - session
+          - build
           type: string
         name:
           type: string

@@ -24,6 +24,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
 	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
@@ -652,6 +653,15 @@ func (c *commandContext) checkHarness(ctx context.Context, harness harnessProbe)
 			Level: doctorWarn, Section: doctorSectionAgents, Name: harness.Name,
 			Message:      fmt.Sprintf("%s not found in PATH", harness.BinaryName),
 			notInstalled: true,
+		}
+	}
+	if harness.Name == "cursor" && cursor.RunsGrok(path) {
+		if path, err = cursor.ResolveCursorBinary(ctx); err != nil {
+			return doctorCheck{
+				Level: doctorWarn, Section: doctorSectionAgents, Name: harness.Name,
+				Message:      "cursor-agent runs the Grok CLI, and no Cursor CLI is installed",
+				notInstalled: true,
+			}
 		}
 	}
 	if harness.VersionArg == "" {

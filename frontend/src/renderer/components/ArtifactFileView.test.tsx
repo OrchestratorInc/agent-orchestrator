@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FileAnnotationSendBar } from "./WorkspaceDiffView";
 import { useQueuedArtifactAnnotation } from "../hooks/useArtifactCommentQueue";
@@ -9,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
+import { artifactDraft, artifactDraftKeys, keepArtifactDraft, useArtifactDraftsStore } from "../stores/artifact-drafts-store";
 import { ArtifactFileView } from "./ArtifactFileView";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -1065,5 +1067,287 @@ describe("ArtifactFileView", () => {
 		renderWithQuery(<ArtifactFileView artifactName="flow.mmd" path="flow.mmd" rawUrl={RAW_URL} sessionId="sess-1" />);
 
 		expect(await screen.findByRole("figure", { name: "Mermaid diagram" })).toHaveTextContent("graph TD A-->B");
+	});
+});
+
+describe("an unsaved edit", () => {
+	const disk = new Map<string, string>();
+	const rawUrl = (sessionId: string, path: string) => `http://127.0.0.1:3001/api/v1/sessions/${sessionId}/artifact-files/${path}`;
+	const fingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
+	const view = (sessionId: string, path = "notes.md", props: Partial<Parameters<typeof ArtifactFileView>[0]> = {}) => (
+		<ArtifactFileView artifactName={path} path={path} rawUrl={rawUrl(sessionId, path)} sessionId={sessionId} {...props} />
+	);
+	const editor = () => screen.findByRole("textbox", { name: "Markdown source" });
+	const type = async (text: string) => {
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		fireEvent.change(await editor(), { target: { value: text } });
+	};
+
+	beforeEach(() => {
+		disk.clear();
+		vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+			const text = disk.get(String(input)) ?? "original";
+			return new Response(text, { headers: { "content-type": "text/markdown" } });
+		}));
+		putMock.mockImplementation(async (_route: string, { body, params }: { body: { content: string; expectedFileFingerprint: string; path: string }; params: { path: { sessionId: string } } }) => {
+			const url = rawUrl(params.path.sessionId, body.path);
+			if (body.expectedFileFingerprint !== fingerprint(disk.get(url) ?? "original")) return { error: Object.assign(new Error("File changed while it was being edited"), { code: "ARTIFACT_FILE_STALE" }) };
+			disk.set(url, body.content);
+			return { data: { fileFingerprint: fingerprint(body.content), path: body.path, size: body.content.length } };
+		});
+	});
+
+	afterEach(() => {
+		putMock.mockReset();
+		vi.unstubAllGlobals();
+		useArtifactDraftsStore.setState({ drafts: {} });
+	});
+
+	it("comes back after a session switch, for that session, host and artifact only", async () => {
+		const first = renderWithQuery(view("sess-1"));
+		await type("my draft");
+		first.unmount();
+
+		for (const other of [view("sess-2"), view("sess-1", "plan.md"), view("sess-1", "notes.md", { hostId: "host-a" })]) {
+			const shown = renderWithQuery(other);
+			expect(await screen.findByRole("button", { name: "Edit file" })).toBeInTheDocument();
+			expect(screen.queryByRole("textbox", { name: "Markdown source" })).not.toBeInTheDocument();
+			shown.unmount();
+		}
+
+		renderWithQuery(view("sess-1"));
+		expect(await editor()).toHaveValue("my draft");
+		expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+	});
+
+	it("is gone after Save and after Cancel", async () => {
+		const saved = renderWithQuery(view("sess-1"));
+		await type("saved text");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("button", { name: "Edit file" })).toBeInTheDocument();
+		expect(disk.get(rawUrl("sess-1", "notes.md"))).toBe("saved text");
+		saved.unmount();
+
+		const cancelled = renderWithQuery(view("sess-1"));
+		await type("cancelled text");
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		cancelled.unmount();
+
+		renderWithQuery(view("sess-1"));
+		expect(await screen.findByText("saved text")).toBeInTheDocument();
+		expect(screen.queryByRole("textbox", { name: "Markdown source" })).not.toBeInTheDocument();
+	});
+
+	it("does not overwrite a version written while it was away, even after another switch", async () => {
+		const url = rawUrl("sess-1", "notes.md");
+		const first = renderWithQuery(view("sess-1"));
+		await type("my draft");
+		first.unmount();
+		disk.set(url, "agent version");
+
+		for (const initialEditing of [false, true]) {
+			const back = renderWithQuery(view("sess-1", "notes.md", { initialEditing }));
+			expect(await editor()).toHaveValue("my draft");
+			await userEvent.click(screen.getByRole("button", { name: "Save" }));
+			expect(await screen.findByRole("alert")).toHaveTextContent("File changed while it was being edited");
+			expect(await editor()).toHaveValue("my draft");
+			expect(disk.get(url)).toBe("agent version");
+			back.unmount();
+		}
+	});
+
+	it("saves over the newer version only on a second Save, once the conflict was shown", async () => {
+		const url = rawUrl("sess-1", "notes.md");
+		const first = renderWithQuery(view("sess-1"));
+		await type("my draft");
+		first.unmount();
+		disk.set(url, "agent version");
+
+		renderWithQuery(view("sess-1"));
+		await editor();
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("File changed while it was being edited");
+		expect(disk.get(url)).toBe("agent version");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("button", { name: "Edit file" })).toBeInTheDocument();
+		expect(disk.get(url)).toBe("my draft");
+	});
+
+	it("keeps the open editor's text when the file is rewritten behind it", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderWithQuery(view("sess-1"), client);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		disk.set(rawUrl("sess-1", "notes.md"), "agent version");
+		await act(() => client.refetchQueries());
+		expect(await editor()).toHaveValue("original");
+	});
+
+	it("follows the file when it is renamed", async () => {
+		const first = renderWithQuery(view("sess-1"));
+		await type("my draft");
+		first.unmount();
+
+		// Its new path was another file's before, which rules out that path but not the ones it had itself.
+		const renamed = renderWithQuery(view("sess-1", "renamed.md", { artifact: { id: "artifact-1", previousPaths: ["notes.md"], pathShared: true } }));
+		expect(await editor()).toHaveValue("my draft");
+		renamed.unmount();
+
+		// Known by its identity now, it is no longer found by a path another file may take.
+		const other = renderWithQuery(view("sess-1", "notes.md", { artifact: { id: "artifact-2" } }));
+		expect(await screen.findByRole("button", { name: "Edit file" })).toBeInTheDocument();
+		other.unmount();
+		renderWithQuery(view("sess-1", "again.md", { artifact: { id: "artifact-1", previousPaths: [] } }));
+		expect(await editor()).toHaveValue("my draft");
+	});
+
+	it("ends in the panel once saved from a second view of the artifact", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderWithQuery(view("sess-1"), client);
+		await type("my draft");
+		renderWithQuery(<section aria-label="full screen">{view("sess-1")}</section>, client);
+		const fullscreen = within(screen.getByRole("region", { name: "full screen" }));
+		expect(await fullscreen.findByRole("textbox", { name: "Markdown source" })).toHaveValue("my draft");
+		await userEvent.click(fullscreen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(screen.queryByRole("textbox", { name: "Markdown source" })).not.toBeInTheDocument());
+	});
+
+	it("keeps what was typed while a save was on its way", async () => {
+		const save = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
+		renderWithQuery(view("sess-1", "notes.md", { save: () => save.promise }));
+		await type("first");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		fireEvent.change(await editor(), { target: { value: "first and more" } });
+		await act(async () => save.resolve({ fileFingerprint: "fp:first", size: 5 }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+		expect(Object.values(useArtifactDraftsStore.getState().drafts)).toEqual([{ content: "first and more", edit: expect.any(String), fingerprint: "fp:first" }]);
+	});
+
+	it("goes on from its own save in a view reopened before the save finished", async () => {
+		const pending = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
+		const save = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ fileFingerprint: "fp:second", size: 5 });
+		const first = renderWithQuery(view("sess-1", "notes.md", { save }));
+		await type("first");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		fireEvent.change(await editor(), { target: { value: "first and more" } });
+		first.unmount();
+
+		renderWithQuery(view("sess-1", "notes.md", { save }));
+		expect(await editor()).toHaveValue("first and more");
+		await act(async () => pending.resolve({ fileFingerprint: "fp:first", size: 5 }));
+		await waitFor(() => expect(Object.values(useArtifactDraftsStore.getState().drafts)[0]?.fingerprint).toBe("fp:first"));
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(save).toHaveBeenLastCalledWith({ content: "first and more", expectedFileFingerprint: "fp:first", path: "notes.md" });
+	});
+
+	it.each([["first", undefined], ["first and more", "fp:first"]])("settles a save begun before the file's identity was known, with %s typed", async (typed, left) => {
+		const pending = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
+		const save = () => pending.promise;
+		const first = renderWithQuery(view("sess-1", "notes.md", { save }));
+		await type("first");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		fireEvent.change(await editor(), { target: { value: typed } });
+		first.unmount();
+
+		renderWithQuery(view("sess-1", "notes.md", { artifact: { id: "artifact-1" }, save }));
+		expect(await editor()).toHaveValue(typed);
+		await act(async () => pending.resolve({ fileFingerprint: "fp:first", size: 5 }));
+		await waitFor(() => expect(Object.values(useArtifactDraftsStore.getState().drafts)[0]?.fingerprint).toBe(left));
+		expect(screen.queryAllByRole("textbox", { name: "Markdown source" })).toHaveLength(left ? 1 : 0);
+	});
+
+	it("ignores an older save's reply that comes after a newer save's", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const older = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
+		const newer = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
+		const save = vi.fn().mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+		const first = renderWithQuery(view("sess-1", "notes.md", { save }), client);
+		await type("first");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		first.unmount();
+
+		const second = renderWithQuery(view("sess-1", "notes.md", { save }), client);
+		fireEvent.change(await editor(), { target: { value: "second" } });
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(save).toHaveBeenCalledTimes(2);
+		// Typed back to "first": the mocked editor shows that already, so its change event would not fire.
+		const drafts = artifactDraftKeys("sess-1", "notes.md");
+		act(() => keepArtifactDraft(drafts, { ...artifactDraft(drafts)!, content: "first" }));
+		disk.set(rawUrl("sess-1", "notes.md"), "second");
+		await act(async () => newer.resolve({ fileFingerprint: "fp:second", size: 6 }));
+		await act(async () => older.resolve({ fileFingerprint: "fp:first", size: 5 }));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(Object.values(useArtifactDraftsStore.getState().drafts)).toEqual([{ content: "first", edit: expect.any(String), fingerprint: "fp:second" }]);
+		second.unmount();
+
+		renderWithQuery(view("sess-1", "notes.md", { save }), client);
+		expect(await editor()).toHaveValue("first");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+	});
+
+	it.each(["an abandoned edit", "an edit nothing was typed in"])("shows the newer save after a late reply to %s", async (edit) => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const older = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
+		const save = vi.fn().mockReturnValueOnce(older.promise).mockImplementationOnce(async ({ content }: { content: string }) => {
+			disk.set(rawUrl("sess-1", "notes.md"), content);
+			return { fileFingerprint: fingerprint(content), size: content.length };
+		});
+		const first = renderWithQuery(view("sess-1", "notes.md", { save }), client);
+		const typed = edit === "an abandoned edit";
+		if (typed) await type("first");
+		else {
+			await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+			disk.set(rawUrl("sess-1", "notes.md"), "agent version");
+			await act(() => client.refetchQueries());
+		}
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		first.unmount();
+
+		renderWithQuery(view("sess-1", "notes.md", { save }), client);
+		if (typed) {
+			await editor();
+			await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		}
+		await type("second");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByText("second")).toBeInTheDocument();
+		await act(async () => older.resolve({ fileFingerprint: fingerprint("first"), size: 5 }));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(screen.getByText("second")).toBeInTheDocument();
+	});
+
+	it("keeps an edit with its file when another file takes the path, but not when the file only gets its identity", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const at = (id?: string) => <QueryClientProvider client={client}><TooltipProvider>{view("sess-1", "notes.md", { artifact: { id } })}</TooltipProvider></QueryClientProvider>;
+		const shown = render(at());
+		await type("mine");
+		shown.rerender(at("artifact-1"));
+		expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+
+		shown.rerender(at("artifact-2"));
+		expect(await screen.findByRole("button", { name: "Edit file" })).toBeInTheDocument();
+		shown.rerender(at("artifact-1"));
+		expect(await editor()).toHaveValue("mine");
+	});
+
+	it("does not move a new edit onto the version an earlier edit's save wrote", async () => {
+		const pending = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
+		const save = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ fileFingerprint: "fp:second", size: 5 });
+		const first = renderWithQuery(view("sess-1", "notes.md", { save }));
+		await type("first");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		first.unmount();
+
+		const second = renderWithQuery(view("sess-1", "notes.md", { save }));
+		await editor();
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		await type("started over");
+		await act(async () => pending.resolve({ fileFingerprint: "fp:first", size: 5 }));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		second.unmount();
+
+		renderWithQuery(view("sess-1", "notes.md", { save }));
+		expect(await editor()).toHaveValue("started over");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(save).toHaveBeenLastCalledWith({ content: "started over", expectedFileFingerprint: fingerprint("original"), path: "notes.md" });
 	});
 });

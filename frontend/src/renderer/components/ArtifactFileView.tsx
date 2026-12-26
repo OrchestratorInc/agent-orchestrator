@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { useArtifactCommentQueue, useQueuedArtifactAnnotation, type ArtifactIdentity } from "../hooks/useArtifactCommentQueue";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactDraftKeys, promoteArtifactDraft } from "../stores/artifact-drafts-store";
 import { LocalArtifactCommentMarks, LocalUnplacedNote } from "./artifact-comments/LocalArtifactComments";
 import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThreadsFooter";
 import { LocalMediaBoxLayerContext, LocalMediaCommentsContext, LocalMediaDrawnContext } from "./artifact-comments/LocalArtifactMediaComments";
@@ -120,6 +121,15 @@ export function ArtifactFileView({
 	useEffect(() => () => {
 		if (useArtifactCommentsStore.getState().pickingFor === queueKey) useArtifactCommentsStore.getState().setPicking(null);
 	}, [queueKey]);
+	// Compared by value: each rewrite of the file brings a new identity object, which must not reach an open editor.
+	const draftKeyList = readOnly ? "null" : JSON.stringify(artifactDraftKeys(sessionId, path, hostId, artifact));
+	const draftKeys = useMemo(() => (JSON.parse(draftKeyList) as string[] | null) ?? undefined, [draftKeyList]);
+	useEffect(() => {
+		if (draftKeys) promoteArtifactDraft(draftKeys);
+	}, [draftKeys]);
+	// Another file at the same path is not the one being edited. A file only getting its identity still is.
+	const shown = useRef({ id: artifact?.id, replaced: 0 });
+	if (shown.current.id !== artifact?.id) shown.current = { id: artifact?.id, replaced: shown.current.replaced + (shown.current.id ? 1 : 0) };
 	const source = useMemo(
 		() => ({ kind: "artifact" as const, rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save }),
 		[rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save],
@@ -191,7 +201,7 @@ export function ArtifactFileView({
 						<LocalMediaBoxLayerContext.Provider value={mediaBoxLayer}>
 						<LocalMediaCommentsContext.Provider value={local ? queue : null}>
 						<LocalMediaDrawnContext.Provider value={setMediaDrawn}>
-						<FileContentPane active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} />
+						<FileContentPane key={shown.current.replaced} active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} draftKeys={draftKeys} />
 						</LocalMediaDrawnContext.Provider>
 						</LocalMediaCommentsContext.Provider>
 						</LocalMediaBoxLayerContext.Provider>

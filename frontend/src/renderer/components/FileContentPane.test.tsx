@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { MainViewVisibleContext } from "../lib/main-view-visibility";
 import { useUiStore } from "../stores/ui-store";
 import { AppBrowserLinkContext } from "./AppLink";
 import { FileContentPane } from "./FileContentPane";
@@ -59,7 +60,7 @@ describe("FileContentPane", () => {
 		useUiStore.setState({ inspectorSessions: {} });
 	});
 
-	it("keeps inactive editor drafts without letting them handle the active tab's save shortcut", async () => {
+	it("keeps inactive and covered editor drafts without letting them handle the active tab's save shortcut", async () => {
 		const detail = {
 			sessionId: "sess-1",
 			path: "src/App.tsx",
@@ -78,16 +79,20 @@ describe("FileContentPane", () => {
 		putMock.mockResolvedValue({ data: { ...detail, content: "draft", fileFingerprint: "saved-fingerprint" } });
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const annotation = noopAnnotation();
-		const pane = (active: boolean) => (
+		const pane = (active: boolean, visible = true) => (
 			<QueryClientProvider client={client}>
 				<TooltipProvider>
-					<FileContentPane active={active} annotation={annotation} initialEditing initialMode="file" path="src/App.tsx" sessionId="sess-1" split={false} />
+					<MainViewVisibleContext.Provider value={visible}>
+						<FileContentPane active={active} annotation={annotation} initialEditing initialMode="file" path="src/App.tsx" sessionId="sess-1" split={false} />
+					</MainViewVisibleContext.Provider>
 				</TooltipProvider>
 			</QueryClientProvider>
 		);
 		const view = render(pane(true));
 		fireEvent.change(await screen.findByRole("textbox", { name: "Edit src/App.tsx" }), { target: { value: "draft" } });
 		view.rerender(pane(false));
+		fireEvent.keyDown(window, { key: "s", metaKey: true });
+		view.rerender(pane(true, false));
 		fireEvent.keyDown(window, { key: "s", metaKey: true });
 		expect(putMock).not.toHaveBeenCalled();
 		expect(screen.getByRole("textbox", { name: "Edit src/App.tsx" })).toHaveValue("draft");
@@ -286,7 +291,7 @@ describe("FileContentPane", () => {
 	it.each([
 		{ path: "recording.mp4", hostId: undefined, reads: 1, follows: true },
 		{ path: "notes.txt", hostId: undefined, reads: 2, follows: false },
-		{ path: "recording.mp4", hostId: "host-a", reads: 2, follows: false },
+		{ path: "recording.mp4", hostId: "host-a", reads: 2, follows: true },
 	])("reads the artifact $path (host $hostId) $reads time(s) across a window focus", async ({ path, hostId, reads, follows }) => {
 		const fetchMock = vi.fn(async () => new Response("text", { headers: { etag: '"v1"' } }));
 		vi.stubGlobal("fetch", fetchMock);
