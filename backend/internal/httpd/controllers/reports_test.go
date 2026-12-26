@@ -22,6 +22,25 @@ type fakeReportService struct {
 	input   reportsvc.CreateInput
 	err     error
 	reports []domain.ReportRecord
+	groups  []domain.StuckReportDeliveryGroup
+	summary domain.ReportDeliverySummary
+	events  []domain.ReportDeliveryEvent
+	filter  domain.ReportDeliveryEventFilter
+}
+
+func (f *fakeReportService) ListStuckDeliveries(context.Context) ([]domain.StuckReportDeliveryGroup, domain.ReportDeliverySummary, error) {
+	if f.err != nil {
+		return nil, domain.ReportDeliverySummary{}, f.err
+	}
+	return f.groups, f.summary, nil
+}
+
+func (f *fakeReportService) ListDeliveryEvents(_ context.Context, filter domain.ReportDeliveryEventFilter) ([]domain.ReportDeliveryEvent, error) {
+	f.filter = filter
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.events, nil
 }
 
 func (f *fakeReportService) ListProject(_ context.Context, projectID domain.ProjectID, sessions ...domain.SessionID) ([]domain.ReportRecord, error) {
@@ -117,4 +136,41 @@ func reportContainsAll(s string, values ...string) bool {
 		}
 	}
 	return true
+}
+
+func TestReportsAPI_StuckDeliveriesAndEvents(t *testing.T) {
+	ts := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	svc := &fakeReportService{
+		groups: []domain.StuckReportDeliveryGroup{{
+			ProjectID: "ao", SessionID: "ao-7", SessionIDs: []domain.SessionID{"ao-7"},
+			ReportID: "rpt_1", Recipient: "no active orchestrator", CauseClass: "no_active_orchestrator",
+			Cause: "project ao has no active orchestrator", Attempts: 12, Age: 2 * time.Hour,
+			OldestReportAt: ts, Deliveries: 1,
+		}},
+		summary: domain.ReportDeliverySummary{WindowDays: 7, Total: 3, Acknowledged: 2, Pending: 1},
+		events: []domain.ReportDeliveryEvent{{
+			ID: 5, ReportID: "rpt_1", SessionID: "ao-7", ProjectID: "ao",
+			FromState: domain.ReportClaimed, ToState: domain.ReportPending,
+			Cause: domain.DeliveryCauseDeferred, Reason: "project ao has no active orchestrator",
+			OccurredAt: ts,
+		}},
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Reports: svc}, httpd.ControlDeps{}))
+	defer srv.Close()
+
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/reports/deliveries/stuck", "")
+	if status != http.StatusOK || !reportContainsAll(string(body), `"reportId":"rpt_1"`, `"causeClass":"no_active_orchestrator"`, `"acknowledged":2`) {
+		t.Fatalf("stuck status=%d body=%s", status, body)
+	}
+
+	body, status, _ = doRequest(t, srv, "GET", "/api/v1/reports/deliveries/events?reportId=rpt_1&limit=25", "")
+	if status != http.StatusOK || svc.filter.ReportID != "rpt_1" || svc.filter.Limit != 25 || !reportContainsAll(string(body), `"cause":"deferred"`, `"fromState":"claimed"`, `"toState":"pending"`) {
+		t.Fatalf("events status=%d filter=%+v body=%s", status, svc.filter, body)
+	}
+
+	_, status, _ = doRequest(t, srv, "GET", "/api/v1/reports/deliveries/events?limit=0", "")
+	if status != http.StatusBadRequest {
+		t.Fatalf("invalid limit status=%d, want 400", status)
+	}
 }
