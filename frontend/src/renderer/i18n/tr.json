@@ -356,6 +356,7 @@
 	"chat.usageLimit.resetsAt": "{{time}} itibarıyla sıfırlanır.",
 	"chat.usageLimit.waiting": "Otomatik devam, yeniden denemeyi bekliyor.",
 	"chat.usageLimit.resume": "Devam et",
+	"chat.usageLimit.resumeOn": "{{name}} ile devam et",
 	"chat.usageLimit.cancelAutoResume": "Otomatik devamı iptal et",
 	"chat.usageLimit.autoResume": "Sınır sıfırlandığında otomatik devam et",
 	"chat.usageLimit.switchAgent": "Şimdi devam etmek için aşağıdan başka bir aracı seçin.",

@@ -402,6 +402,7 @@
 	"chat.usageLimit.resetsAt": "Réinitialisation à {{time}}.",
 	"chat.usageLimit.waiting": "La reprise automatique attend une nouvelle tentative.",
 	"chat.usageLimit.resume": "Reprendre",
+	"chat.usageLimit.resumeOn": "Reprendre avec {{name}}",
 	"chat.usageLimit.cancelAutoResume": "Annuler la reprise automatique",
 	"chat.usageLimit.autoResume": "Reprise automatique à la réinitialisation",
 	"chat.usageLimit.switchAgent": "Pour continuer maintenant, choisissez un autre agent ci-dessous.",

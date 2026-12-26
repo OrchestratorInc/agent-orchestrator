@@ -605,6 +605,13 @@ export function lastChosenChatSettings(events: readonly CloudCpClientEvent[] | u
 	return undefined;
 }
 
+/** The model a turn's message named, when that message is loaded and named one. */
+function turnModel(events: readonly CloudCpClientEvent[], turnId: string): string | undefined {
+	const message = events.find((event) => event.type === "chat.user_message" && eventTurnID(event) === turnId);
+	const model = message && eventPayload(message).model;
+	return typeof model === "string" && model !== "" ? model : undefined;
+}
+
 function eventTurnID(event: CloudCpClientEvent): string | undefined {
 	const turnID = eventPayload(event).turnId;
 	return typeof turnID === "string" && turnID !== "" ? turnID : undefined;
@@ -2568,6 +2575,7 @@ export function CloudSessionChatSurface({
 			if (!leftOut) setFastLeftOut(undefined);
 		},
 	});
+	const settingsSaved = useRef<Promise<unknown>>(undefined);
 	const updateSettings = (next: CloudTurnSettings) => {
 		if (settingsLocked) return;
 		manualSelectionRef.current.version++;
@@ -2578,7 +2586,10 @@ export function CloudSessionChatSurface({
 		} catch {
 			// The choice still applies for this mounted session when storage is unavailable.
 		}
-		if (live?.canConfigure) shareSettings.mutate(next);
+		if (live?.canConfigure) {
+			settingsSaved.current = shareSettings.mutateAsync(next);
+			settingsSaved.current.catch(() => undefined);
+		}
 	};
 	// The model catalog comes from the session's worker, so it is asked for only
 	// while a worker is connected. Until then (a sandbox still starting, an
@@ -3273,6 +3284,21 @@ export function CloudSessionChatSurface({
 	useEffect(() => {
 		if (switchError) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
 	}, [switchError]);
+	const startPickedSwitch = (pick: PendingAgentSwitch) => cloudSwitch.start(pick).then(
+		() => {
+			setChosenSwitch(undefined);
+			if (!cloud) return;
+			const targetKey = `cloud-chat-settings:${cloud.orgId}:${session.id}:${pick.harness}`;
+			rememberAgentSwitchPick(targetKey, pick);
+			// Settings held from an earlier spell on that agent (a switch back) are
+			// stale now: drop them, so the agent's saved choice is read once it runs.
+			setSelected((current) => current.key === targetKey ? { key: "", settings: {} } : current);
+		},
+		(error: unknown) => {
+			setChosenSwitch(undefined);
+			throw error;
+		},
+	);
 	const runningSwitch = cloudSwitch.running;
 	// The agent runs on its creator's login, so only the creator can fix a refused
 	// one from here; a teammate in a shared session sees the failure as it is.
@@ -3453,9 +3479,18 @@ export function CloudSessionChatSurface({
 		void queryClient.invalidateQueries({ queryKey: ["cloud-session"] });
 		void invalidate();
 	};
+	// With another agent picked, the session switches to it first. Nothing is sent with the
+	// switch: the held turn itself runs there, so one that fails leaves it held, to resume later.
 	const resumeHeldLimit = useMutation({
-		mutationFn: async (turnId: string) => {
+		mutationFn: async ({ turnId, pick }: { turnId: string; pick?: PendingAgentSwitch; on?: string }) => {
 			if (!cloud) throw new AoError("CLOUD_SESSION_UNAVAILABLE", "Cloud session context is unavailable.");
+			if (pick) {
+				await startPickedSwitch(pick);
+				await cloudSwitch.finished(pick.harness);
+			} else {
+				// The control plane runs the turn on the model it has for the session.
+				await settingsSaved.current;
+			}
 			return client.resumeSessionAgentUsageLimit(cloud.orgId, session.id, turnId);
 		},
 		onSettled: refreshHeldLimit,
@@ -3468,13 +3503,24 @@ export function CloudSessionChatSurface({
 		onSettled: refreshHeldLimit,
 	});
 	const heldLimit = session.cloud?.agentUsageLimit;
+	const heldModel = useMemo(() => heldLimit ? turnModel(log.events, heldLimit.turnId) : undefined, [heldLimit, log.events]);
+	const pickedModel = live?.canConfigure && heldModel && shownSettings.model && !sameCloudModel(listedModels, heldModel, shownSettings.model)
+		? shownSettings.model : undefined;
+	const resumeOn = resumeHeldLimit.isPending ? resumeHeldLimit.variables.on
+		: pendingSwitch ? agentLabel(pendingSwitch.harness)
+			: pickedModel ? cloudCatalogModel(listedModels, pickedModel)?.displayName ?? pickedModel : undefined;
+	const resumeHeld = (turnId: string) => {
+		setSwitchError(undefined);
+		return resumeHeldLimit.mutateAsync({ turnId, pick: pendingSwitch, on: resumeOn });
+	};
 	const heldLimitControl: ChatRetryControl | undefined = heldLimit && !readOnly && session.isTerminated !== true ? {
-		retry: (turnId) => resumeHeldLimit.mutateAsync(turnId),
+		retry: resumeHeld,
 		// The control plane runs the held turn ahead of the messages queued behind it.
-		resumeOnPick: (turnId) => resumeHeldLimit.mutateAsync(turnId),
+		resumeOnPick: resumeHeld,
+		resumeOn,
 		pending: resumeHeldLimit.isPending,
 		error: resumeHeldLimit.error ? apiErrorMessage(resumeHeldLimit.error) : undefined,
-		turnId: resumeHeldLimit.variables,
+		turnId: resumeHeldLimit.variables?.turnId,
 		setAutoResume: (turnId, enabled) => heldLimitAutoResume.mutateAsync({ turnId, enabled }),
 		autoResumePending: heldLimitAutoResume.isPending,
 		autoResumeError: heldLimitAutoResume.error ? apiErrorMessage(heldLimitAutoResume.error) : undefined,
@@ -4466,20 +4512,9 @@ export function CloudSessionChatSurface({
 					// The switch starts first; the message, sent while it runs, waits for
 					// the new agent. Nothing was sent if the switch is refused, so the
 					// draft stays and the pick is dropped.
-					return cloudSwitch.start(pendingSwitch).then(
-						() => {
-							setChosenSwitch(undefined);
-							if (cloud) {
-								const targetKey = `cloud-chat-settings:${cloud.orgId}:${session.id}:${pendingSwitch.harness}`;
-								rememberAgentSwitchPick(targetKey, pendingSwitch);
-								// Settings held from an earlier spell on that agent (a switch back) are
-								// stale now: drop them, so the agent's saved choice is read once it runs.
-								setSelected((current) => current.key === targetKey ? { key: "", settings: {} } : current);
-							}
-							return sendMessage(true);
-						},
+					return startPickedSwitch(pendingSwitch).then(
+						() => sendMessage(true),
 						(error: unknown) => {
-							setChosenSwitch(undefined);
 							setSwitchError(error);
 							throw Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
 						},

@@ -9,7 +9,7 @@ import type { SideChatsState } from "../../lib/side-chats";
 import { cloudSideChatsKey } from "../../lib/cloud-side-chats";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { settingsQueryKey } from "../../hooks/useSettings";
-import type { CloudCpClient, CloudCpClientEvent } from "../../lib/cloud-cp";
+import type { CloudCpClient, CloudCpClientEvent, CloudCpSessionLive } from "../../lib/cloud-cp";
 import { narrowComposerFiles, PATH_SEARCH_RETRY_MS, resetComposerFileSearchForTests, searchComposerFiles } from "../../lib/cloud-composer-files";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { reportPlanRefusal, reportUpgradeViewed } from "../../lib/cloud-telemetry";
@@ -70,7 +70,17 @@ const cloudMocks = vi.hoisted(() => ({
 	listAgentAccounts: vi.fn(),
 	getSessionAgentAccount: vi.fn(),
 	switchSessionAgentAccount: vi.fn(),
+	resumeSessionAgentUsageLimit: vi.fn(),
+	setSessionChatSettings: vi.fn(),
 }));
+const cloudLive = vi.hoisted(() => ({ current: undefined as CloudCpSessionLive | undefined }));
+vi.mock("../../hooks/useCloudSessionLive", async (original) => {
+	const actual = await original<typeof import("../../hooks/useCloudSessionLive")>();
+	return { ...actual, useCloudSessionLive: (...args: Parameters<typeof actual.useCloudSessionLive>) => {
+		const live = actual.useCloudSessionLive(...args);
+		return cloudLive.current ?? live;
+	} };
+});
 const billing = vi.hoisted(() => ({ offering: { selfServeBilling: true, canManageBilling: true }, plan: "starter", limit: 15 as number | undefined }));
 vi.mock("../../lib/cloud-telemetry", async (original) => ({
 	...await original<typeof import("../../lib/cloud-telemetry")>(),
@@ -182,6 +192,7 @@ describe("CloudSessionChatSurface", () => {
 		cloudSetup.meUserId = "user-1";
 		cloudSetup.agentAccounts = false;
 		cloudSetup.fillTimeline = false;
+		cloudLive.current = undefined;
 	});
 
 	describe("switching the session's agent", () => {
@@ -370,6 +381,118 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
 			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].composerNotice).toBeTruthy());
 			expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.pending).toBeUndefined();
+		});
+	});
+
+	describe("resuming a turn held at a usage limit", () => {
+		const hold = { turnId: "turn-1", resetsAt: "2026-12-27T10:00:00Z", autoResume: true };
+		const held = (provider: WorkspaceSession["provider"], agentUsageLimit: object | undefined = hold) =>
+			({ ...session, provider, cloud: { orgId: "org-1", createdByUserId: "user-1", agentUsageLimit } }) as WorkspaceSession;
+		const transition = {
+			id: "transition-1", sessionId: session.id, sourceMode: "chat", targetMode: "chat", policy: "drain", phase: "requested",
+			sourceHarness: "claude-code", targetHarness: "codex", createdAt: session.updatedAt, updatedAt: session.updatedAt,
+		};
+		const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+
+		beforeEach(() => {
+			cloudSetup.agentSwitchHarnesses = ["claude-code", "codex"];
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [
+				{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { turnId: "turn-1", text: "Plan the trip", model: "claude-fable-5-2" }, createdAt: session.updatedAt },
+				{ sessionId: session.id, sequence: 2, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: session.updatedAt },
+				{ sessionId: session.id, sequence: 3, type: "chat.turn_aborted", payload: { turnId: "turn-1", reason: "usage_limit", error: "You've reached your Fable limit" }, createdAt: session.updatedAt },
+			], hasMore: false, nextAfter: 3 });
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [
+				{ id: "claude-fable-5-2", displayName: "Fable 5.2" }, { id: "claude-opus-5-6", displayName: "Opus 5.6" },
+			] });
+			cloudMocks.listUserProviderConnections.mockReset().mockResolvedValue({ providerConnections: [
+				{ provider: "claude-code", label: "default", validationState: "valid" },
+				{ provider: "codex", label: "default", validationState: "valid" },
+			] });
+			cloudMocks.getSession.mockReset().mockResolvedValue({ session: { interfaceMode: "chat", harness: "codex" } });
+			cloudMocks.getInterfaceTransition.mockReset().mockResolvedValue({ supported: true, targetMode: "tui" });
+			cloudMocks.startInterfaceTransition.mockReset().mockResolvedValue({ transition });
+			cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+			cloudMocks.resumeSessionAgentUsageLimit.mockReset().mockResolvedValue({});
+			cloudMocks.setSessionChatSettings.mockReset().mockResolvedValue({});
+			cloudMocks.chatProps.mockClear();
+		});
+
+		async function renderHeld() {
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={held("claude-code")} /></QueryClientProvider>);
+			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+			return { ...view, show: (next: WorkspaceSession) => view.rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={next} /></QueryClientProvider>) };
+		}
+
+		it("switches to the picked agent, then runs the held turn there once", async () => {
+			await renderHeld();
+			expect(chat().retryControl.resumeOn).toBeUndefined();
+			act(() => chat().agentSwitch.onPendingChange({ harness: "codex", model: "gpt-6.3-astra" }));
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("Codex"));
+			await act(async () => { await chat().retryControl.resumeOnPick("turn-1"); });
+			expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledExactlyOnceWith("org-1", session.id,
+				{ targetMode: "chat", policy: "drain", targetHarness: "codex", model: "gpt-6.3-astra" });
+			expect(cloudMocks.resumeSessionAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org-1", session.id, "turn-1");
+			expect(cloudMocks.startInterfaceTransition.mock.invocationCallOrder[0]).toBeLessThan(cloudMocks.resumeSessionAgentUsageLimit.mock.invocationCallOrder[0]);
+			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+		});
+
+		it("waits for the switch to finish before it resumes", async () => {
+			cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: { ...transition, phase: "draining" } });
+			await renderHeld();
+			act(() => chat().agentSwitch.onPendingChange({ harness: "codex" }));
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("Codex"));
+			let resumed: Promise<unknown> | undefined;
+			act(() => { resumed = chat().retryControl.resumeOnPick("turn-1"); });
+			await waitFor(() => expect(cloudMocks.startInterfaceTransition).toHaveBeenCalled());
+			await waitFor(() => expect(chat().retryControl.pending).toBe(true));
+			expect(chat().retryControl.resumeOn).toBe("Codex");
+			expect(cloudMocks.resumeSessionAgentUsageLimit).not.toHaveBeenCalled();
+			cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "tui" });
+			await act(async () => { await resumed; });
+			expect(cloudMocks.resumeSessionAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org-1", session.id, "turn-1");
+		});
+
+		it("says why a refused switch did not resume, and leaves the held turn", async () => {
+			cloudMocks.startInterfaceTransition.mockReset().mockRejectedValue(
+				new CloudCpError("The session's owner has no valid codex login.", { status: 409, code: "AGENT_LOGIN_REQUIRED" }));
+			await renderHeld();
+			act(() => chat().agentSwitch.onPendingChange({ harness: "codex" }));
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("Codex"));
+			await act(async () => { await chat().retryControl.resumeOnPick("turn-1").catch(() => undefined); });
+			await waitFor(() => expect(chat().retryControl.error).toBe("The session's owner has no valid codex login."));
+			expect(cloudMocks.resumeSessionAgentUsageLimit).not.toHaveBeenCalled();
+		});
+
+		it("does not resume on the old agent when the switch fails after it started", async () => {
+			cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "tui", transition: { ...transition, phase: "failed", errorDetail: "The new agent could not start." } });
+			cloudMocks.getSession.mockResolvedValue({ session: { interfaceMode: "chat", harness: "claude-code" } });
+			await renderHeld();
+			act(() => chat().agentSwitch.onPendingChange({ harness: "codex" }));
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("Codex"));
+			await act(async () => { await chat().retryControl.resumeOnPick("turn-1").catch(() => undefined); });
+			await waitFor(() => expect(chat().retryControl.error).toBe("The new agent could not start."));
+			expect(cloudMocks.resumeSessionAgentUsageLimit).not.toHaveBeenCalled();
+		});
+
+		it("offers Resume on another model of the same agent, once that pick is saved", async () => {
+			let saved: (() => void) | undefined;
+			cloudLive.current = {
+				type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "user-1",
+				chatSettings: { model: "claude-fable-5-2" }, canConfigure: true,
+			};
+			cloudMocks.setSessionChatSettings.mockReset().mockImplementation(() => new Promise<object>((resolve) => { saved = () => resolve({}); }));
+			await renderHeld();
+			await waitFor(() => expect(chat().models.length).toBeGreaterThan(1));
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, model: "claude-opus-5-6" }));
+			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("Opus 5.6"));
+			let resumed: Promise<unknown> | undefined;
+			act(() => { resumed = chat().retryControl.resumeOnPick("turn-1"); });
+			await act(async () => { await Promise.resolve(); });
+			expect(cloudMocks.resumeSessionAgentUsageLimit).not.toHaveBeenCalled();
+			await act(async () => { saved?.(); await resumed; });
+			expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
+			expect(cloudMocks.resumeSessionAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org-1", session.id, "turn-1");
 		});
 	});
 

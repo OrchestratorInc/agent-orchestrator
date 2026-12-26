@@ -14,6 +14,9 @@ import { interfaceTransitionIsActive, useSessionInterfaceTransition } from "./us
 /** A transition that switches a Cloud session's agent, as the status reports it. */
 export type AgentSwitchTransition = { sourceHarness?: string; targetHarness?: string; sourceModel?: string; targetModel?: string; targetReasoningEffort?: string };
 
+const SWITCH_POLL_MS = 1_000;
+const SWITCH_POLL_FAILURES = 10;
+
 /** The agent a transition switches the session to; undefined for an interface-only switch. */
 export function agentSwitchTarget(transition: unknown): string | undefined {
 	const target = (transition as AgentSwitchTransition | undefined)?.targetHarness;
@@ -103,6 +106,25 @@ export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 				throw new Error(appI18n.t("agentSwitch.busy"));
 			}
 			return transitions.start({ ...target, policy: "interrupt" });
+		},
+		/** Waits, also once this chat is left, until the session runs `harness`. Throws why when the switch did not get there. */
+		finished: async (harness: string) => {
+			if (!orgId || !session) return;
+			for (let failures = 0; ; await new Promise((resolve) => setTimeout(resolve, SWITCH_POLL_MS))) {
+				let reason: string | undefined;
+				try {
+					const { transition: current } = await client.getInterfaceTransition(orgId, session.id);
+					failures = 0;
+					if (interfaceTransitionIsActive(current as Parameters<typeof interfaceTransitionIsActive>[0])) continue;
+					// The control plane leaves a finished switch out: the agent says how it ended.
+					if (!current && (await client.getSession(orgId, session.id)).session.harness === harness) return;
+					reason = current?.errorDetail || appI18n.t("agentSwitch.switchFailed");
+				} catch (error) {
+					if (++failures >= SWITCH_POLL_FAILURES) throw error;
+					continue;
+				}
+				throw new Error(reason);
+			}
 		},
 	};
 }
