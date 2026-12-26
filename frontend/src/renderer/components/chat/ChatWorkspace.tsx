@@ -173,6 +173,7 @@ import {
 	CompactionMarker,
 	LiveWorkingMarkOverride,
 	ReportChatSetUp,
+	HideLiveStartup,
 	STALLED_SETUP_MS,
 	TurnActionsCopyOnly,
 	OrchestratorV1Marker,
@@ -7632,6 +7633,7 @@ export function Timeline({
 			// A search match in a child's step opens the child here, so its folds read the
 			// revealed row the way the timeline's do.
 			<RevealedChatActivity.Provider value={revealedActivity}>
+			<HideLiveStartup.Provider value={false}>
 			<SubagentPanel
 				subagents={subagents}
 				sessions={subagentSessions}
@@ -7644,6 +7646,7 @@ export function Timeline({
 				disclosureOverrides={activityDisclosureOverrides}
 				onDisclosureChange={onActivityDisclosureChange}
 			/>
+			</HideLiveStartup.Provider>
 			</RevealedChatActivity.Provider>,
 			subagentPanel.container,
 		) : null}
