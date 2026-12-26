@@ -79,6 +79,7 @@ describe("ArtifactChatDock", () => {
 		expect(useArtifactCommentsStore.getState().pending[KEY]).toBeUndefined();
 		expect(screen.queryByTestId("artifact-notes-card")).not.toBeInTheDocument();
 		expect(otherInput).toHaveValue("");
+		expect(within(other.container).getByRole("status")).toBeEmptyDOMElement();
 		other.unmount();
 		expect(screen.getByRole("textbox", { name: "Message the agent…" })).toHaveValue("");
 		await userEvent.click(screen.getByRole("button", { name: "Open in session" }));
@@ -96,16 +97,20 @@ describe("ArtifactChatDock", () => {
 		expect(screen.queryByTestId("artifact-notes-card")).not.toBeInTheDocument();
 		await userEvent.type(input, "Next draft{Enter}");
 		expect(send).toHaveBeenCalledOnce();
-		await act(async () => first.reject(new Error("Session is stopped")));
-		expect(input).toHaveValue("Update the plan\n\nNext draft");
+		await act(async () => first.reject(new MaybeSentError("No answer")));
+		await userEvent.type(input, "!{Enter}");
+		expect(input).toHaveValue("Next draft!");
+		expect(send).toHaveBeenCalledOnce();
+		expect(screen.getByRole("alert")).toHaveTextContent("They may have reached the agent already");
+		expect(screen.getByRole("alert")).toHaveTextContent("Update the plan");
 		expect(screen.getByTestId("artifact-notes-card")).toHaveTextContent("plan.md");
-		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		const parsed = parseArtifactCommentMessage(send.mock.calls[1]![0])!;
-		expect(parsed.message).toBe("Update the plan\n\nNext draft");
+		expect(parsed.message).toBe("Update the plan");
 		expect(parsed.batch.comments.map((comment) => comment.feedback)).toEqual(["Say which Friday"]);
-		await userEvent.type(input, "Follow up");
+		await userEvent.type(input, " follow up");
 		await act(async () => retry.resolve());
-		expect(input).toHaveValue("Follow up");
+		expect(input).toHaveValue("Next draft! follow up");
 		expect(useArtifactCommentsStore.getState().pending[KEY]).toBeUndefined();
 		await userEvent.clear(input);
 	});
@@ -261,30 +266,28 @@ describe("ArtifactChatDock", () => {
 		const second = render(<Dock send={send} sessionId="sess-failed-newer" />);
 		await userEvent.type(screen.getByRole("textbox", { name: "Message the agent…" }), "And the footer");
 		await act(async () => fail(new Error("Session is stopped")));
-		expect(screen.getByRole("textbox", { name: "Message the agent…" })).toHaveValue("Fix the header\n\nAnd the footer");
+		expect(screen.getByRole("textbox", { name: "Message the agent…" })).toHaveValue("And the footer");
+		expect(screen.getByRole("alert")).toHaveTextContent("Fix the header");
 		second.unmount();
 		render(<Dock send={send} sessionId="sess-failed-newer" />);
-		expect(screen.getByRole("textbox", { name: "Message the agent…" })).toHaveValue("Fix the header\n\nAnd the footer");
+		expect(screen.getByRole("textbox", { name: "Message the agent…" })).toHaveValue("And the footer");
+		expect(screen.getByRole("alert")).toHaveTextContent("Fix the header");
 	});
 
-	it("stays sending, Send held, when another dock's send fails meanwhile", async () => {
-		useArtifactCommentsStore.setState({ pending: {} });
-		const settle: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
-		const send = vi.fn((_message: string) => new Promise<void>((resolve, reject) => { settle.push({ resolve, reject }); }));
+	it("holds submission across views while still accepting a new draft", async () => {
+		const pending = Promise.withResolvers<void>();
+		const send = vi.fn((_message: string) => pending.promise);
 		const first = render(<Dock send={send} sessionId="sess-both" />);
-		await userEvent.type(within(first.container).getByRole("textbox", { name: "Message the agent…" }), "One{Enter}");
+		await userEvent.type(within(first.container).getByRole("textbox"), "One{Enter}");
 		const second = render(<Dock send={send} sessionId="sess-both" />);
-		const box = within(second.container).getByRole("textbox", { name: "Message the agent…" });
+		const box = within(second.container).getByRole("textbox");
 		await userEvent.type(box, "Two{Enter}");
-		expect(send).toHaveBeenCalledTimes(2);
-		await act(async () => settle[0]!.reject(new Error("Session is stopped")));
-		// The second dock's own send is still on its way: one Enter more sends nothing.
-		await userEvent.type(box, "{Enter}");
-		expect(send).toHaveBeenCalledTimes(2);
-		expect(within(second.container).queryByRole("alert")).not.toBeInTheDocument();
-		await act(async () => settle[1]!.resolve());
-		first.unmount();
-		second.unmount();
+		expect(within(second.container).getByRole("button", { name: "Send message" })).toBeDisabled();
+		expect(send).toHaveBeenCalledOnce();
+		await act(async () => pending.resolve());
+		expect(box).toHaveValue("Two");
+		expect(within(second.container).getByRole("button", { name: "Send message" })).toBeEnabled();
+		await userEvent.clear(box);
 	});
 
 	it("does not send text past the sender's limit, keeping it to shorten", async () => {

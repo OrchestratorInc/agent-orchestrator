@@ -60,18 +60,10 @@ export function sendErrorMessage(error: unknown, t: TFunction): string {
 }
 
 // Kept per session while the app runs: closing the preview or leaving full screen keeps the text.
-type DockDraft = { text: string; error?: string };
+type FailedMessage = { text: string; ids: ReadonlySet<string> };
+type DockDraft = { text: string; status: "idle" | "sending" | "sent" } | { text: string; status: "error"; error: string; uncertain?: boolean; failed?: FailedMessage };
+const emptyDraft: DockDraft = { text: "", status: "idle" };
 const useDockDrafts = create<Record<string, DockDraft>>(() => ({}));
-
-function saveDraft(key: string, text: string, error?: string) {
-	if (text || error) {
-		useDockDrafts.setState({ [key]: { text, error } });
-	} else {
-		const drafts = { ...useDockDrafts.getState() };
-		delete drafts[key];
-		useDockDrafts.setState(drafts, true);
-	}
-}
 
 const utf8 = new TextEncoder();
 
@@ -88,44 +80,54 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 }) {
 	const { t } = useTranslation();
 	const draftKey = `${artifactCommentsHost(hostId) ?? ""}\u0000${sessionId}`;
-	const { text = "", error } = useDockDrafts((drafts) => drafts[draftKey]) ?? {};
-	const notes = useSessionArtifactNotes(sessionId, hostId);
-	const [status, setStatus] = useState<"idle" | "sending" | "sent">("idle");
+	const draft = useDockDrafts((drafts) => drafts[draftKey] ?? emptyDraft);
+	const saveDraft = (next: DockDraft) => useDockDrafts.setState({ [draftKey]: next });
+	const currentDraft = () => useDockDrafts.getState()[draftKey] ?? emptyDraft;
+	const [accepted, setAccepted] = useState<DockDraft>();
+	const { text, status } = draft;
+	const failed = draft.status === "error" ? draft.failed : undefined;
 	const sending = status === "sending";
+	const notes = useSessionArtifactNotes(sessionId, hostId);
 	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
 	// Read from storage when the notes change (a message carrying some marks them), not per keystroke.
 	const held = useMemo(() => heldArtifactNoteIds(sessionId, hostId), [hostId, notes, sessionId]);
 	const sendable = notes.some((entry) => entry.notes.some((note) => !held.has(note.id)));
-	const canSend = !sending && (sendable || Boolean(text.trim()));
-	const submit = async () => {
-		if (!canSend) return;
-		const typed = text.trim();
-		const carried = takeSessionArtifactComments(sessionId, hostId, typed, maxBytes, heldArtifactNoteIds(sessionId, hostId));
-		// Text no note fits beside goes alone, as from the chat; with no text, notes too long for a message go as several.
-		if (!carried && !typed && !sendable) return;
+	const canSend = !sending && !failed && (sendable || Boolean(text.trim()));
+	const submit = async (retry?: FailedMessage) => {
+		if (currentDraft() !== draft || (!retry && !canSend)) return;
+		const submitted = retry?.text ?? text;
+		const typed = submitted.trim();
+		const available = retry?.ids ?? new Set(notes.flatMap((entry) => entry.notes.map((note) => note.id)));
+		const carried = takeSessionArtifactComments(sessionId, hostId, typed, maxBytes, heldArtifactNoteIds(sessionId, hostId), undefined, available);
 		const message = carried?.text ?? typed;
 		if (maxBytes !== undefined && utf8.encode(message).length > maxBytes) {
-			saveDraft(draftKey, text, t("artifactComments.dock.tooLong"));
+			saveDraft({ text, status: "error", error: t("artifactComments.dock.tooLong"), failed: retry });
 			return;
 		}
-		setStatus("sending");
-		saveDraft(draftKey, "");
+		saveDraft({ status: "sending", text: retry ? text : "" });
 		try {
-			const longSent = carried || typed ? null : await sendLongArtifactNotes({ held: heldArtifactNoteIds(sessionId, hostId), hostId, maxBytes, send, sessionId });
-			if (!longSent) await send(message);
-			if (longSent?.length === 0) {
-				saveDraft(draftKey, useDockDrafts.getState()[draftKey]?.text ?? "", t("artifactComments.local.tooLong"));
-				setStatus("idle");
-				return;
+			if (message) {
+				await send(message);
+			} else {
+				const sent = await sendLongArtifactNotes({ ids: available, held: heldArtifactNoteIds(sessionId, hostId), hostId, maxBytes, send, sessionId });
+				if (sent.length === 0) {
+					saveDraft({ text: currentDraft().text, status: "error", error: t("artifactComments.local.tooLong") });
+					return;
+				}
 			}
 			if (carried) settleCarriedArtifactComments(carried);
-			setStatus("sent");
+			const current = currentDraft().text;
+			const settled: DockDraft = { text: current, status: current ? "idle" : "sent" };
+			saveDraft(settled);
+			setAccepted(current ? undefined : settled);
 		} catch (sendError) {
 			if (carried) releaseCarriedArtifactComments(carried);
-			const current = useDockDrafts.getState()[draftKey]?.text ?? "";
-			const restored = typed ? (current ? `${text}\n\n${current}` : text) : current;
-			saveDraft(draftKey, restored, carried || !typed ? sendErrorMessage(sendError, t) : apiErrorMessage(sendError, t("remote.sendFailed")));
-			setStatus("idle");
+			const current = currentDraft().text;
+			const error = carried || !typed ? sendErrorMessage(sendError, t) : apiErrorMessage(sendError, t("remote.sendFailed"));
+			const ids = carried ? new Set(carried.ids) : typed ? new Set<string>() : available;
+			const failed = current ? { text: submitted, ids } : undefined;
+			const uncertain = sendError instanceof MaybeSentError || cloudMaybeSent(sendError);
+			saveDraft({ status: "error", text: current || submitted, error, failed, uncertain });
 		}
 	};
 	return (
@@ -147,8 +149,8 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 					aria-label={t("sideChat.messageTheAgent")}
 					className="board-scrollbar max-h-32 min-h-8 min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 font-sans text-control leading-5 text-foreground outline-none field-sizing-content placeholder:text-muted-foreground"
 					onChange={(event) => {
-						saveDraft(draftKey, event.target.value);
-						if (status !== "sending") setStatus("idle");
+						const keep = sending || (draft.status === "error" && (draft.failed || draft.uncertain));
+						saveDraft({ ...(keep ? draft : emptyDraft), text: event.target.value });
 					}}
 					onKeyDown={(event) => {
 						if (event.key !== "Enter" || event.shiftKey || event.altKey || event.nativeEvent.isComposing) return;
@@ -166,10 +168,23 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 					<ArrowUp aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</div>
-			{!sending && error ? <p className="px-1 text-xs text-error" role="alert">{error}</p> : null}
+			{draft.status === "error" ? (
+				<div className="px-1 text-xs" role="alert">
+					<p className="text-error">{draft.error}</p>
+					{failed ? (
+						<>
+							<p className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-foreground">{failed.text}</p>
+							<div className="flex gap-2">
+								<Button onClick={() => void submit(failed)} size="xs" type="button" variant="secondary">{t("artifactComments.retry")}</Button>
+								<Button onClick={() => saveDraft({ status: "idle", text })} size="xs" type="button" variant="ghost">{t("files.discardChanges")}</Button>
+							</div>
+						</>
+					) : null}
+				</div>
+			) : null}
 			{/* Mounted before the send, so a screen reader announces it. */}
 			<div aria-live="polite" role="status">
-				{status === "sent" && !text && !error ? (
+				{status === "sent" && draft === accepted ? (
 					<p className="flex min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
 						<Check aria-hidden="true" className="size-icon-sm shrink-0 text-success" />
 						<span>{t("browser.sent")}</span>
