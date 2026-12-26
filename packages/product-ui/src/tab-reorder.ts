@@ -5,6 +5,8 @@ const EDGE_SCROLL_PX = 32;
 
 type Strip = { onReorder: (next: string[]) => void };
 
+let cancelActive: (() => void) | null = null;
+
 /** Reorders a strip tab by pointer on release; returns the cancel for a tab lifted out of the strip. */
 export function startTabReorder(
 	event: { pointerId: number; clientX: number },
@@ -12,6 +14,7 @@ export function startTabReorder(
 	strip: { readonly current: Strip },
 	onDragging: (dragging: boolean) => void,
 ): () => void {
+	cancelActive?.();
 	const tabKey = item.dataset.terminalTabKey ?? "";
 	const group = item.parentElement;
 	const scroller = item.closest<HTMLElement>("[data-tab-scroll-region]");
@@ -54,6 +57,9 @@ export function startTabReorder(
 		resolve();
 		scrollFrame = requestAnimationFrame(edgeScroll);
 	};
+	const observer = new MutationObserver(() => {
+		if (dragging) resolve();
+	});
 	const move = (moveEvent: PointerEvent) => {
 		if (moveEvent.pointerId !== pointerId) return;
 		x = moveEvent.clientX;
@@ -69,6 +75,8 @@ export function startTabReorder(
 	const finish = (commit: boolean) => {
 		if (done) return;
 		done = true;
+		if (cancelActive === cancel) cancelActive = null;
+		observer.disconnect();
 		window.removeEventListener("pointermove", move, true);
 		window.removeEventListener("pointerup", up, true);
 		window.removeEventListener("pointercancel", cancel, true);
@@ -85,7 +93,10 @@ export function startTabReorder(
 		if (next) strip.current.onReorder(next);
 	};
 	const up = (upEvent: PointerEvent) => {
-		if (upEvent.pointerId === pointerId) finish(true);
+		if (upEvent.pointerId !== pointerId) return;
+		x = upEvent.clientX;
+		if (dragging) resolve();
+		finish(true);
 	};
 	const cancel = () => finish(false);
 	const onKey = (keyEvent: KeyboardEvent) => {
@@ -94,11 +105,13 @@ export function startTabReorder(
 		keyEvent.stopPropagation();
 		finish(false);
 	};
+	if (group) observer.observe(group, { childList: true });
 	window.addEventListener("pointermove", move, true);
 	window.addEventListener("pointerup", up, true);
 	window.addEventListener("pointercancel", cancel, true);
 	window.addEventListener("keydown", onKey, true);
 	window.addEventListener("blur", cancel);
+	cancelActive = cancel;
 	return cancel;
 }
 
