@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import {
 	DndContext,
@@ -476,6 +476,13 @@ function QueuedRelayFrame({ turnId, icon: Icon, hiddenFromView, portalContainer,
 			</Popover>
 		</div>
 	);
+}
+
+/** Puts the rows of what others sent in what the chat gives its messages (where a link, a file or an image opens), as the dock is drawn outside the conversation. */
+export const QueuedRelaySurround = createContext<(rows: ReactNode) => ReactNode>((rows) => rows);
+
+function QueuedRelayRows({ children }: { children: ReactNode }) {
+	return <>{useContext(QueuedRelaySurround)(children)}</>;
 }
 
 function QueuedRelayRow({ relay, lead, burst, hiddenFromView, portalContainer }: {
@@ -1004,17 +1011,19 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 									isOpen && count >= QUEUE_DOCK_VISIBLE_ROWS && "queue-dock-scroll-active",
 								)}
 							>
-								{relayRows.map(({ relay, lead, burst }, index) => (
-									<QueuedRelayRow
-										key={relay.turnId}
-										relay={relay}
-										lead={lead}
-										burst={burst}
-										// Folded, the dock keeps one row in view: the user's next message, or else the first of these.
-										hiddenFromView={!isOpen && (messages.length > 0 || index !== 0)}
-										portalContainer={relayDetailsContainer}
-									/>
-								))}
+								<QueuedRelayRows>
+									{relayRows.map(({ relay, lead, burst }, index) => (
+										<QueuedRelayRow
+											key={relay.turnId}
+											relay={relay}
+											lead={lead}
+											burst={burst}
+											// Folded, the dock keeps one row in view: the user's next message, or else the first of these.
+											hiddenFromView={!isOpen && (messages.length > 0 || index !== 0)}
+											portalContainer={relayDetailsContainer}
+										/>
+									))}
+								</QueuedRelayRows>
 								{displayMessages.map(({ turnId, message, pending, resetContext }, index) => {
 									const steering = steeringTurnIds?.has(turnId) ?? false;
 									const deleting = cancelPendingTurnId === turnId;

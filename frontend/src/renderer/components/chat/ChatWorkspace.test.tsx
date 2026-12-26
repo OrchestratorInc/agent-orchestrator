@@ -8071,7 +8071,8 @@ describe("automation reports", () => {
 			],
 		};
 
-		render(<ChatWorkspace snapshot={snapshot} />);
+		const onLinkOpen = vi.fn();
+		render(<ChatWorkspace snapshot={snapshot} onLinkOpen={onLinkOpen} />);
 		const dock = screen.getByTestId("queued-message-dock");
 		const rows = within(dock).getAllByTestId(/^queued-relay-/);
 		expect(rows).toHaveLength(2);
@@ -8083,6 +8084,10 @@ describe("automation reports", () => {
 		const log = screen.getByRole("log", { name: "Conversation" });
 		expect(within(log).queryByTestId("pull-request-feedback")).toBeNull();
 		expect(within(log).queryByText("Hold the release until the tabs land.")).toBeNull();
+		// A row's detail opens where the conversation would open it: in the session's browser.
+		fireEvent.click(within(rows[0]!).getByRole("button", { name: /3 comments from/ }));
+		fireEvent.click(within(screen.getByTestId("queued-relay-details-queued-review-0")).getByRole("button", { name: "styles.css:12" }));
+		expect(onLinkOpen).toHaveBeenCalledWith("https://github.com/o/r/pull/9120/files");
 	});
 
 	it("keeps queued Cloud feedback on the same number in two repositories as two rows", () => {

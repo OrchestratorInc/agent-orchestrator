@@ -276,7 +276,7 @@ import type { ComposerMention } from "../../lib/cloud-mentions";
 import { ContextMeter } from "./ContextMeter";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
-import { QueuedMessageDock, type QueuedMessage, type QueuedRelay } from "./QueuedMessageDock";
+import { QueuedMessageDock, QueuedRelaySurround, type QueuedMessage, type QueuedRelay } from "./QueuedMessageDock";
 import { LOCAL_TURN_PREFIX, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
 import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
 import { ActivityRun } from "./ActivityRun";
@@ -3147,6 +3147,34 @@ function ChatWorkspaceContent({
 		composerFocusRef.current?.focus();
 	});
 
+	// Where a message's links, files and images open in this session, for the conversation and for the queue dock's rows.
+	const inSessionContext = (children: ReactNode) => (
+		<ChatLinkProvider
+			sessionId={snapshot.sessionId}
+			onLinkOpen={onLinkOpen}
+			onFileOpen={onOpenFile}
+			onFileOpenDefault={onOpenFileDefault}
+			onSessionLinkOpen={onSessionLinkOpen}
+			onPullRequestOpen={onPullRequestOpen}
+			remoteHost={Boolean(activeRemoteHostId)}
+			hostLocalLinks={hostLocalLinks}
+			sessionLinkHostId={activeRemoteHostId}
+			sessionLinkSourceKind={sessionLinkSourceKind ?? (session?.cloud ? "cloud" : undefined)}
+			markdownFileSource={markdownFileSource}
+			workspacePaths={filePaths}
+		>
+			<ChatImageSourceProvider sessionId={assetSessionId ?? snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} hostId={activeRemoteHostId} artifacts={session?.artifactFiles} artifactsLoaded={Boolean(session)} cloud={session?.cloud}>
+			<ChatHostId.Provider value={activeRemoteHostId}>
+			<ChatTokenSkills.Provider value={skills ?? NO_SKILLS}>
+			<ChatReviewerProvider onOpenReviewer={openReviewerTab}>
+				{children}
+			</ChatReviewerProvider>
+			</ChatTokenSkills.Provider>
+			</ChatHostId.Provider>
+			</ChatImageSourceProvider>
+		</ChatLinkProvider>
+	);
+
 	return (
  <BotReactions.Provider value={visibleReactions}>
  <BotMessageAction.Provider value={botActionsEnabled ? actOnBotMessage : undefined}>
@@ -3292,25 +3320,8 @@ function ChatWorkspaceContent({
 						data-composer-placement={conversationEmpty ? "center" : "dock"}
 					>
 						<ComposerChipSourcesContext.Provider value={chipSources}>
-						<ChatLinkProvider
-							sessionId={snapshot.sessionId}
-							onLinkOpen={onLinkOpen}
-							onFileOpen={onOpenFile}
-							onFileOpenDefault={onOpenFileDefault}
-							onSessionLinkOpen={onSessionLinkOpen}
-							onPullRequestOpen={onPullRequestOpen}
-							remoteHost={Boolean(activeRemoteHostId)}
-							hostLocalLinks={hostLocalLinks}
-							sessionLinkHostId={activeRemoteHostId}
-							sessionLinkSourceKind={sessionLinkSourceKind ?? (session?.cloud ? "cloud" : undefined)}
-							markdownFileSource={markdownFileSource}
-							workspacePaths={filePaths}
-						>
-							<ChatImageSourceProvider sessionId={assetSessionId ?? snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} hostId={activeRemoteHostId} artifacts={session?.artifactFiles} artifactsLoaded={Boolean(session)} cloud={session?.cloud}>
-							<ChatHostId.Provider value={activeRemoteHostId}>
-							<ChatTokenSkills.Provider value={skills ?? NO_SKILLS}>
-							<ChatReviewerProvider onOpenReviewer={openReviewerTab}>
-
+						<QueuedRelaySurround.Provider value={inSessionContext}>
+						{inSessionContext(<>
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<QueuedPromptActions.Provider value={queuedPromptActions}>
 								<BotQuestion.Provider value={botQuestion}>
@@ -3398,11 +3409,7 @@ function ChatWorkspaceContent({
 								</ChatProject.Provider>
 								</BotQuestion.Provider>
 								</QueuedPromptActions.Provider>
-							</ChatReviewerProvider>
-							</ChatTokenSkills.Provider>
-							</ChatHostId.Provider>
-							</ChatImageSourceProvider>
-						</ChatLinkProvider>
+						</>)}
 
 						{/* An empty chat centers the composer on its own; the heading and sample
 						    prompts stand in a stack above it. The top padding is that stack's
@@ -3643,6 +3650,7 @@ function ChatWorkspaceContent({
 								{draftNotice}
 							</div>
 						</div>
+						</QueuedRelaySurround.Provider>
 						</ComposerChipSourcesContext.Provider>
 					</div>
 				</HoldWhileHidden>
