@@ -21,7 +21,7 @@ import { useKeyboardSendRefocus } from "./useKeyboardSendRefocus";
 import { useSettledField } from "./useSettledField";
 import { COMPOSER_FIELD_HEIGHT, COMPOSER_RADIUS, composerStyleRules } from "./composerStyles";
 import type { ChatImage, ChatResource } from "./types";
-import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
+import { composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
 
@@ -52,7 +52,6 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 	latestText.current = text;
 	const { items: attachments, notice: attachmentNotice } = useComposerAttachments(attachmentKey);
 	const trayItems = useMemo(() => composerTrayItems(attachments), [attachments]);
-	const clearAttachments = useCallback(() => updateComposerAttachments(attachmentKey, () => ({ items: [] })), [attachmentKey]);
 	const dismissAttachmentNotice = useCallback(() => updateComposerAttachments(attachmentKey, (current) => current.notice ? { items: current.items } : current), [attachmentKey]);
 	const [submitting, setSubmitting] = useState(false);
 	const inputRef = useRef<TextInputInstance>(null);
@@ -64,9 +63,10 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 	const listening = voice.state === "starting" || voice.state === "recording" || voice.state === "transcribing";
 	useEffect(() => {
 		if (!completedRetry) return;
-		if (text.trim() === completedRetry.draftText) { setText(""); clearAttachments(); }
+		forgetRetriedAttachments(attachmentKey, completedRetry.id);
+		if (!readComposerAttachments(attachmentKey).items.length && latestText.current.trim() === completedRetry.draftText) setText("");
 		void onAcknowledgeSend(completedRetry.id).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not clear the sent reply."));
-	}, [completedRetry, onAcknowledgeSend, text, clearAttachments]);
+	}, [completedRetry, onAcknowledgeSend, attachmentKey]);
 
 	const pasteLayout = useImagePaste(stopped || submitting || !attachmentsEnabled ? null : (assets, overflow) => {
 		setError("");

@@ -73,6 +73,7 @@ import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/conn
 import { trackMessageSent } from "../telemetry/messagesSent";
 import { excerptDraftText } from "./responseQuotes";
 import { mentionRefused, type BotMention } from "./botMentions";
+import { rememberSubmittedAttachments } from "./composerAttachments";
 import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, retriedDraft, type PendingSendRecord } from "./pendingSend";
 
 /**
@@ -854,7 +855,7 @@ export function useMobileConversation(
 						const code = conversationErrorCode(cause);
 						// Never arrived: its text names the images already on the machine,
 						// so it goes again whole, under the same id.
-						const resend = code === "CHAT_MESSAGE_NOT_RECEIVED" && pending.attachmentsStaged;
+						const resend = !via && code === "CHAT_MESSAGE_NOT_RECEIVED" && pending.attachmentsStaged;
 						if (!resend && (code === "CHAT_STEER_UNCERTAIN" || code === "CHAT_MESSAGE_NOT_RECEIVED")) {
 							throw new Error("This attachment message was not found. Discard it here, then reattach the files and send again.");
 						}
@@ -1022,12 +1023,12 @@ export function useMobileConversation(
 		const failed = pendingSendsRef.current.find((item) => item.state === "failed");
 		if (!failed || !pendingKey || options?.reviewId) return undefined;
 		const conflict = pendingSendConflict(failed, candidate);
-		if (!conflict) return undefined;
+		if (!conflict && !failed.hasAttachments) return undefined;
 		const status = await conversationMessageStatus(route, sessionId, failed.id);
-		if (status === "unknown") throw new Error(conflict);
+		if (status === "unknown") throw new Error(conflict ?? "Resolve the previous message before sending without its attachments.");
 		await clearPendingSend(pendingKey, failed.id);
 		setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== failed.id));
-		return status === "received" && receivedAsSameMessage(failed, candidate) ? failed.id : undefined;
+		return status === "received" && (!conflict || receivedAsSameMessage(failed, candidate)) ? failed.id : undefined;
 	}, [options?.reviewId, pendingKey, sessionId, setPendingSendsFor]);
 
 	const sendUntracked = useCallback(
@@ -1076,6 +1077,7 @@ export function useMobileConversation(
 				restore();
 				throw cause;
 			}
+			rememberSubmittedAttachments(saved.id, attachments, resources);
 			try {
 				stillHere();
 			} catch (cause) {
