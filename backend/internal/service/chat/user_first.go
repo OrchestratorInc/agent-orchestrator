@@ -69,10 +69,26 @@ func typedByUser(q domain.QueuedTurn) bool {
 	return !relayed && domain.UserSentMessage(q.Origin, q.SenderSessionID, q.AuthoredByUser)
 }
 
-// relayedSteerQueues reports a relayed steer that must wait: the user's own message does, or the agent takes no steers.
-func (c *Controller) relayedSteerQueues(ctx context.Context) bool {
-	_, steers := c.steerer()
-	return c.putsUserFirst(ctx) && (!steers || c.userWaits(ctx))
+// steerRelayedLocked records a relayed steer before steering it, so a refused one waits. It never stops the running turn.
+func (c *Controller) steerRelayedLocked(ctx context.Context, msg ports.ChatUserMessage) (SteerOrSendResult, error) {
+	turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
+	if err != nil || turn.State != domain.TurnStateQueued || !c.busy() || c.userWaits(ctx) {
+		return SteerOrSendResult{Turn: turn}, err
+	}
+	promoted, err := c.promoteQueuedTurnLocked(ctx, turn.ID, "")
+	switch {
+	case err == nil:
+		turn.State, turn.ProviderTurnID = domain.TurnStateRunning, promoted.ProviderTurnID
+		return SteerOrSendResult{
+			Steered: true, Turn: turn,
+			Steer: SteerResult{ProviderTurnID: promoted.ProviderTurnID, ActivityID: promoted.ActivityID},
+		}, nil
+	case errors.Is(err, ErrPromotionUncertain):
+		turn.State, turn.ErrorMessage = domain.TurnStateFailed, undeliveredReason
+	default:
+		c.log.Info("chat: a relayed steer waits in the queue", "session", c.sessionID, "turn", turn.ID, "error", err)
+	}
+	return SteerOrSendResult{Turn: turn}, nil
 }
 
 // resumesUser reports the user's earlier request, sent again after a newer message stopped it.
