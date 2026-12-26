@@ -1094,6 +1094,30 @@ func TestListLiveSessionsMatchesTheLiveRowsOfListAllSessions(t *testing.T) {
 	}
 }
 
+func TestListSubagentSessionsReturnsOnlyThatParentsSubagents(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	create := func(kind domain.SessionKind, parent domain.SessionID, terminated bool) domain.SessionID {
+		rec := sampleRecord("mer")
+		rec.Kind, rec.ParentSessionID, rec.IsTerminated = kind, parent, terminated
+		created, err := s.CreateSession(ctx, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created.ID
+	}
+	parent, other := create(domain.KindWorker, "", false), create(domain.KindWorker, "", false)
+	live, ended := create(domain.KindSubagent, parent, false), create(domain.KindSubagent, parent, true)
+	create(domain.KindSubagent, other, false)
+	create(domain.KindWorker, parent, false)
+
+	subagents, err := s.ListSubagentSessions(ctx, parent)
+	if err != nil || len(subagents) != 2 || subagents[0].ID != live || subagents[1].ID != ended {
+		t.Fatalf("subagents = %+v, %v; want %s and %s", subagents, err, live, ended)
+	}
+}
+
 func TestSessionCreateAssignsStandaloneIDsWithoutProject(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

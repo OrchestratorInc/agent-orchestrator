@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -15,11 +16,8 @@ import (
 
 type memStore struct{ recs []domain.SessionRecord }
 
-func (s memStore) ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error) {
-	return s.recs, nil
-}
-func (s memStore) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
-	return s.recs, nil
+func (s memStore) ListLiveSessions(context.Context) ([]domain.SessionRecord, error) {
+	return slices.DeleteFunc(slices.Clone(s.recs), func(rec domain.SessionRecord) bool { return rec.IsTerminated }), nil
 }
 
 type memRuntime struct{ roots map[string][]int }
@@ -94,6 +92,18 @@ func TestListMemorySkipsTerminatedAndUnprobeable(t *testing.T) {
 	}
 	if items[0].SampledAt != time.Unix(1000, 0) {
 		t.Fatalf("sampledAt = %v", items[0].SampledAt)
+	}
+}
+
+func TestListMemoryKeepsToTheProject(t *testing.T) {
+	recs := []domain.SessionRecord{
+		{ID: "s-a", ProjectID: "one", Metadata: domain.SessionMetadata{RuntimeHandleID: "a"}},
+		{ID: "s-b", ProjectID: "two", Metadata: domain.SessionMetadata{RuntimeHandleID: "b"}},
+	}
+	var snapshots int
+	items, err := newTestMemoryReader(t, recs, &snapshots).ListMemory(context.Background(), "two")
+	if err != nil || len(items) != 1 || items[0].SessionID != "s-b" {
+		t.Fatalf("items = %+v, %v; want only s-b", items, err)
 	}
 }
 

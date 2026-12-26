@@ -506,7 +506,7 @@ func (m *Manager) EndSubagents(ctx context.Context, id domain.SessionID) error {
 	}
 	// A start either finishes before this list or sees the session ending.
 	m.subagentMu.Lock()
-	subagents, err := m.subagentsOf(ctx, rec)
+	subagents, err := m.store.ListSubagentSessions(ctx, rec.ID)
 	m.subagentMu.Unlock()
 	if err != nil {
 		return err
@@ -519,19 +519,6 @@ func (m *Manager) EndSubagents(ctx context.Context, id domain.SessionID) error {
 		}
 	}
 	return errors.Join(errs...)
-}
-
-func (m *Manager) subagentsOf(ctx context.Context, rec domain.SessionRecord) ([]domain.SessionRecord, error) {
-	var recs []domain.SessionRecord
-	var err error
-	if rec.ProjectID == "" {
-		recs, err = m.store.ListAllSessions(ctx)
-	} else {
-		recs, err = m.store.ListSessions(ctx, rec.ProjectID)
-	}
-	return slices.DeleteFunc(recs, func(child domain.SessionRecord) bool {
-		return child.Kind != domain.KindSubagent || child.ParentSessionID != rec.ID
-	}), err
 }
 
 func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecord) (domain.ConversationSettings, error) {
