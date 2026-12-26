@@ -1,3 +1,4 @@
+import { ChatPROwners, useChatPROwners } from "../hooks/usePullRequestPreview";
 import { WorkerLabelContext } from "./WorkerLabelContext";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -1059,6 +1060,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// no PR tab is open.
 	const prSummaryQuery = useSessionScmSummary(session?.id, prTabs.open.length > 0 && Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
 	const prSummaries = prSummaryQuery.data?.prs;
+	const chatPROwners = useChatPROwners(session, (routedWorkspace ?? sessionWorkspace)?.sessions, prSummaries);
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {
 		if (sessionPRUrls === undefined) return;
@@ -4392,7 +4394,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							    asks this machine's daemon, which has never heard of a Cloud
 							    session and answers "session not found". */}
 							{showChatSurface && session?.cloud ? (
-								<>
+								<ChatPROwners.Provider value={chatPROwners}>
 								<CloudSessionChatSurface
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
@@ -4438,13 +4440,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									subagentContainer={subagentContainer}
 									onRevealSubagents={revealSubagentsPanel}
 								/>
-								</>
+								</ChatPROwners.Provider>
 							) : null}
 							{/* Recent chats stay mounted, hidden, so switching back shows them at once. Other
 							    sessions' chats stay kept while a terminal session is shown; this session's own
 							    chat is dropped when it leaves Chat. */}
 							<KeepRecentAlive activeKey={uiSessionId} show={Boolean(showChatSurface && !session?.cloud)}>
 							{showChatSurface && chatSession && !session?.cloud ? (
+								<ChatPROwners.Provider value={chatPROwners}>
 								<SessionTopbarScope>
 								<OrchestratorBotEra session={chatSession}>
 								<SessionChatSurface
@@ -4510,6 +4513,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								/>
 								</OrchestratorBotEra>
 								</SessionTopbarScope>
+								</ChatPROwners.Provider>
 							) : null}
 							</KeepRecentAlive>
 							{!showChatSurface ? (

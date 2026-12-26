@@ -110,7 +110,7 @@ import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/u
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
-import { prAwaitingChecks, prBrowserUrl, prCanMerge, prCardPresentation, prCommitCount, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
+import { prAwaitingChecks, prBrowserUrl, prCanMerge, prCardPresentation, prCommitCount, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, sessionPRLookup, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
@@ -569,30 +569,17 @@ export const SessionInspector = memo(function SessionInspector({
 		session?.cloud ? session.autoInjectCI === true : false,
 		hostId,
 	);
-	const sidebarPRs = sidebarPRsEnabled ? sessionPRDisplaySummaries(session, sidebarScmSummary.data?.prs).filter((pr) => Boolean(pr.url)) : [];
-	// A PR tab's name says "Checks starting" only until its empty rollup settles.
+	const summaries = sidebarScmSummary.data?.prs;
+	const { prs: sidebarPRs, findPR } = useMemo(() => sessionPRLookup(session, prSessions, summaries), [session, prSessions, summaries]);
 	usePRNoChecksClock(sidebarPRs);
-	// Each PR opens in a tab of its own (`pr:<url>`). Quick Details asks with the
-	// session fact's URL; the list may hold the SCM summary's spelling of the same
-	// PR, so match by canonical identity.
-	// A PR one of `prSessions` owns is read from that session, and stays with it while it lists the PR.
 	const sidebarPROwnerFor = (target: InspectorView | undefined) => {
 		const url = prSidebarUrl(target);
-		if (url === undefined) return undefined;
-		const own = sidebarPRs.find((pr) => samePRUrl(pr.url, url));
-		if (own && session) return { pr: own, session };
-		const ownerKey = `${uiKey}\n${url}`;
-		const keptId = keptPROwnersRef.current.get(ownerKey);
-		const owners = prSessions ?? [];
-		const kept = keptId === undefined ? undefined : owners.find((owner) => owner.id === keptId);
-		for (const owner of kept ? [kept, ...owners] : owners) {
-			const pr = sessionPRDisplaySummaries(owner).find((candidate) => Boolean(candidate.url) && samePRUrl(candidate.url, url));
-			if (pr) {
-				keptPROwnersRef.current.set(ownerKey, owner.id);
-				return { pr, session: owner };
-			}
-		}
-		return undefined;
+		if (!url) return;
+		const key = `${uiKey}\n${url}`;
+		const owner = findPR(url, keptPROwnersRef.current.get(key));
+		if (owner && owner.session !== session) keptPROwnersRef.current.set(key, owner.session.id);
+		else keptPROwnersRef.current.delete(key);
+		return owner;
 	};
 	const sidebarPRFor = (target: InspectorView | undefined) => sidebarPROwnerFor(target)?.pr;
 	const sessionTabFor = (target: InspectorView | undefined) => {
