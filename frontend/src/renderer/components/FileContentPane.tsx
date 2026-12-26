@@ -303,7 +303,7 @@ export function FileContentPane({
 		if (!draftKeys) return;
 		const kept = artifactDraft(draftKeys);
 		if (!kept && content === query.data?.content) return;
-		keepArtifactDraft(draftKeys, { content, fingerprint: kept?.fingerprint ?? (draftFingerprint || query.data?.fileFingerprint || "") });
+		keepArtifactDraft(draftKeys, { content, edit: kept?.edit ?? crypto.randomUUID(), fingerprint: kept?.fingerprint ?? (draftFingerprint || query.data?.fileFingerprint || "") });
 	};
 	const endEditing = useCallback(() => {
 		setEditing(false);
@@ -312,11 +312,14 @@ export function FileContentPane({
 		setSaveError("");
 		if (singleView) setMode(initialMode);
 	}, [initialMode, singleView]);
-	// Saved or cancelled in another view of the same artifact, the edit ends here too.
+	// Saved or cancelled in another view of the same artifact, the edit ends here too; saved while it went on, it goes on from the saved version.
 	useEffect(() => {
 		if (!draftKeys || !editing) return;
 		return useArtifactDraftsStore.subscribe((state, previous) => {
-			if (artifactDraft(draftKeys, previous.drafts) && !artifactDraft(draftKeys, state.drafts)) endEditing();
+			const before = artifactDraft(draftKeys, previous.drafts);
+			const after = artifactDraft(draftKeys, state.drafts);
+			if (before && !after) endEditing();
+			else if (before && after && before.edit === after.edit && before.fingerprint !== after.fingerprint) setDraftFingerprint(after.fingerprint);
 		});
 	}, [draftKeys, editing, endEditing]);
 	useEffect(() => {
@@ -327,6 +330,7 @@ export function FileContentPane({
 		const detail = query.data;
 		const expectedFileFingerprint = draftFingerprint || detail?.fileFingerprint;
 		if (source.kind === "snapshot" || source.kind === "local" || !path || !expectedFileFingerprint || saving) return;
+		const savedEdit = artifactDraft(draftKeys)?.edit;
 		setSaving(true);
 		setSaveError("");
 		try {
@@ -349,10 +353,11 @@ export function FileContentPane({
 				// The session's artifact list carries each file's modified time.
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 				const kept = artifactDraft(draftKeys);
+				// Cancelled and started over while the save was on its way: that edit is based on the version before it.
+				if (kept && kept.edit !== savedEdit) return;
 				if (draftKeys && kept && kept.content !== draft) {
 					// Typed on while the save was on its way: that text is still unsaved.
-					keepArtifactDraft(draftKeys, { content: kept.content, fingerprint: saved.fileFingerprint });
-					setDraftFingerprint(saved.fileFingerprint);
+					keepArtifactDraft(draftKeys, { ...kept, fingerprint: saved.fileFingerprint });
 					return;
 				}
 				if (draftKeys) discardArtifactDraft(draftKeys);
@@ -781,7 +786,7 @@ function artifactOriginOf(source: FilesSource): string | undefined {
 function CompleteFileView({ active = true, annotationReady = true, annotationRange, annotation, commitSha, detail: fileDetail, draftKeys, editing, markdownEditing = false, mediaKind, onContentReady, onEditChange, onRevealLineConsumed, revealLine, scope, sessionId, hostId, source, version }: { active?: boolean; annotationReady?: boolean; annotationRange?: FileAnnotationRange; annotation: FileAnnotationModel; commitSha?: string; detail: WorkspaceFileDetail; draftKeys?: readonly string[]; editing: boolean; markdownEditing?: boolean; mediaKind?: FileMediaKind; onContentReady?: () => void; onEditChange: (content: string) => void; onRevealLineConsumed?: (requestKey: number) => void; revealLine?: { line: number; requestKey: number }; scope: WorkspaceDiffScope; sessionId: string; hostId?: string; source: FilesSource; version: number | string }) {
 	const { t } = useTranslation();
 	// An open editor owns its text: a newer version of the file read behind it must not replace what is typed.
-	const openedKey = editing ? JSON.stringify([hostId, sessionId, fileDetail.path, draftKeys]) : "";
+	const openedKey = editing ? JSON.stringify([hostId, sessionId, fileDetail.path]) : "";
 	const opened = useRef<{ key: string; text?: Pick<WorkspaceFileDetail, "content" | "fileFingerprint"> }>({ key: "" });
 	if (opened.current.key !== openedKey) {
 		const kept = artifactDraft(draftKeys);

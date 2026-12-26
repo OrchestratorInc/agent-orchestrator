@@ -2026,7 +2026,7 @@ describe("SessionArtifactsView comes back as it was left", () => {
 
 	it("opens a page on its source while an unsaved edit is kept for it", async () => {
 		const drafts = artifactDraftKeys("sess-1", "report.html");
-		keepArtifactDraft(drafts, { content: "<p>mine</p>", fingerprint: "fingerprint" });
+		keepArtifactDraft(drafts, { content: "<p>mine</p>", edit: "edit-1", fingerprint: "fingerprint" });
 		onTestFinished(() => discardArtifactDraft(drafts));
 		const view = renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
 		expect(document.querySelector('iframe[title="report.html"]')).toBeNull();

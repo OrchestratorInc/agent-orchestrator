@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { useArtifactCommentQueue, useQueuedArtifactAnnotation, type ArtifactIdentity } from "../hooks/useArtifactCommentQueue";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
-import { artifactDraftKeys } from "../stores/artifact-drafts-store";
+import { artifactDraftKeys, promoteArtifactDraft } from "../stores/artifact-drafts-store";
 import { LocalArtifactCommentMarks, LocalUnplacedNote } from "./artifact-comments/LocalArtifactComments";
 import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThreadsFooter";
 import { LocalMediaBoxLayerContext, LocalMediaCommentsContext, LocalMediaDrawnContext } from "./artifact-comments/LocalArtifactMediaComments";
@@ -124,6 +124,9 @@ export function ArtifactFileView({
 	// Compared by value: each rewrite of the file brings a new identity object, which must not reach an open editor.
 	const draftKeyList = readOnly ? "null" : JSON.stringify(artifactDraftKeys(sessionId, path, hostId, artifact));
 	const draftKeys = useMemo(() => (JSON.parse(draftKeyList) as string[] | null) ?? undefined, [draftKeyList]);
+	useEffect(() => {
+		if (draftKeys) promoteArtifactDraft(draftKeys);
+	}, [draftKeys]);
 	const source = useMemo(
 		() => ({ kind: "artifact" as const, rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save }),
 		[rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save],

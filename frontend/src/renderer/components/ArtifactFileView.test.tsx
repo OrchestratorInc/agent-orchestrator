@@ -1187,7 +1187,16 @@ describe("an unsaved edit", () => {
 		await type("my draft");
 		first.unmount();
 
-		renderWithQuery(view("sess-1", "renamed.md", { artifact: { id: "artifact-1", previousPaths: ["notes.md"] } }));
+		// Its new path was another file's before, which rules out that path but not the ones it had itself.
+		const renamed = renderWithQuery(view("sess-1", "renamed.md", { artifact: { id: "artifact-1", previousPaths: ["notes.md"], pathShared: true } }));
+		expect(await editor()).toHaveValue("my draft");
+		renamed.unmount();
+
+		// Known by its identity now, it is no longer found by a path another file may take.
+		const other = renderWithQuery(view("sess-1", "notes.md", { artifact: { id: "artifact-2" } }));
+		expect(await screen.findByRole("button", { name: "Edit file" })).toBeInTheDocument();
+		other.unmount();
+		renderWithQuery(view("sess-1", "again.md", { artifact: { id: "artifact-1", previousPaths: [] } }));
 		expect(await editor()).toHaveValue("my draft");
 	});
 
@@ -1210,6 +1219,45 @@ describe("an unsaved edit", () => {
 		fireEvent.change(await editor(), { target: { value: "first and more" } });
 		await act(async () => save.resolve({ fileFingerprint: "fp:first", size: 5 }));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
-		expect(Object.values(useArtifactDraftsStore.getState().drafts)).toEqual([{ content: "first and more", fingerprint: "fp:first" }]);
+		expect(Object.values(useArtifactDraftsStore.getState().drafts)).toEqual([{ content: "first and more", edit: expect.any(String), fingerprint: "fp:first" }]);
+	});
+
+	it("goes on from its own save in a view reopened before the save finished", async () => {
+		const pending = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
+		const save = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ fileFingerprint: "fp:second", size: 5 });
+		const first = renderWithQuery(view("sess-1", "notes.md", { save }));
+		await type("first");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		fireEvent.change(await editor(), { target: { value: "first and more" } });
+		first.unmount();
+
+		renderWithQuery(view("sess-1", "notes.md", { save }));
+		expect(await editor()).toHaveValue("first and more");
+		await act(async () => pending.resolve({ fileFingerprint: "fp:first", size: 5 }));
+		await waitFor(() => expect(Object.values(useArtifactDraftsStore.getState().drafts)[0]?.fingerprint).toBe("fp:first"));
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(save).toHaveBeenLastCalledWith({ content: "first and more", expectedFileFingerprint: "fp:first", path: "notes.md" });
+	});
+
+	it("does not move a new edit onto the version an earlier edit's save wrote", async () => {
+		const pending = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
+		const save = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ fileFingerprint: "fp:second", size: 5 });
+		const first = renderWithQuery(view("sess-1", "notes.md", { save }));
+		await type("first");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		first.unmount();
+
+		const second = renderWithQuery(view("sess-1", "notes.md", { save }));
+		await editor();
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		await type("started over");
+		await act(async () => pending.resolve({ fileFingerprint: "fp:first", size: 5 }));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		second.unmount();
+
+		renderWithQuery(view("sess-1", "notes.md", { save }));
+		expect(await editor()).toHaveValue("started over");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(save).toHaveBeenLastCalledWith({ content: "started over", expectedFileFingerprint: fingerprint("original"), path: "notes.md" });
 	});
 });
