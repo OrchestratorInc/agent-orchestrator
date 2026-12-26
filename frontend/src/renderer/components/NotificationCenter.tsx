@@ -529,7 +529,7 @@ export function NotificationRuntime() {
 				if (previousIds.size > 512) previousIds.delete(previousIds.values().next().value!);
 			}
 		}
-	}, [remoteUnread.hosts, shouldAlert]);
+	}, [queryClient, remoteUnread.hosts, shouldAlert]);
 
 	// Cloud popups belong to the account and organization that raised them.
 	// They have no timer, so signing out or switching account or organization
@@ -589,7 +589,7 @@ export function NotificationRuntime() {
 				navigateToSessionRef.current(cloudProjectId, cloudSessionId);
 			} : undefined, () => void markCloudReadRef.current([cloudNotificationId]).catch(() => undefined));
 		}
-	}, [cloudItems, cloudScope, shouldAlert]);
+	}, [cloudItems, cloudScope, queryClient, shouldAlert]);
 
 	useEffect(() => {
 		return aoBridge.notifications.onClick((id) => {
