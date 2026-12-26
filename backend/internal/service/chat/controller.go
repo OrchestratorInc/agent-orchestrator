@@ -2887,7 +2887,9 @@ func (c *Controller) drainOne(ctx context.Context) error {
 	return c.drainLockedWithLimit(ctx, true, 1)
 }
 
-func (c *Controller) triggerDrain() {
+func (c *Controller) triggerDrain() { c.inBackground(c.drainOne) }
+
+func (c *Controller) inBackground(drain func(context.Context) error) {
 	c.mu.Lock()
 	if c.bgClosed || c.state == ports.ChatControllerStopped {
 		c.mu.Unlock()
@@ -2901,7 +2903,7 @@ func (c *Controller) triggerDrain() {
 	c.mu.Unlock()
 	go func() {
 		defer c.bgWG.Done()
-		_ = c.drainOne(bgCtx)
+		_ = drain(bgCtx) // drain logs failures.
 	}()
 }
 
@@ -3501,7 +3503,7 @@ func (c *Controller) beginForcedBranchHandoff(ctx context.Context, expectedTurnI
 		}
 		c.AbortHandoff()
 		if expectedTurnID != "" && c.endSwitchContinuePause() {
-			c.triggerDrain()
+			c.inBackground(c.drain)
 		}
 		return domain.ProviderSwitchResult{}, err
 	}

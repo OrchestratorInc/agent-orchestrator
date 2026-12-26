@@ -625,6 +625,9 @@ func TestSwitchAndContinueCrossAgentKeepsMessagesTheAgentHasNotRead(t *testing.T
 			running := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 				return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
 			})
+			if turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: reportText, ClientMessageID: "report", Origin: domain.MessageOriginAutomation}); err != nil || turn.State != domain.TurnStateQueued {
+				t.Fatalf("report = %+v %v, want it queued", turn, err)
+			}
 			if turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: questionText, ClientMessageID: "question", Origin: domain.MessageOriginHuman}); err != nil || turn.State != domain.TurnStateRunning {
 				t.Fatalf("send = %+v %v, want the message in the running turn", turn, err)
 			}

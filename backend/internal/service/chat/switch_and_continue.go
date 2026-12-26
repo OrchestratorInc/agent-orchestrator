@@ -273,7 +273,7 @@ func (c *Controller) continueSwitchedLocked(ctx context.Context, stoppedTurnID, 
 	}
 	turn, err := c.sendLocked(ctx, msg, waits, nil, nil, nil)
 	if err == nil && userFirst {
-		c.dropRedelivery(ctx, stoppedTurnID)
+		c.dropRedelivery(context.WithoutCancel(ctx), stoppedTurnID)
 	}
 	if replay := c.endSwitchContinuePause(); replay || waits {
 		_ = c.drainLocked(context.WithoutCancel(ctx), true) // drain logs failures.
@@ -334,7 +334,7 @@ func (s *Service) switchAgentAndContinue(
 	}); err != nil {
 		recoveryCtx := context.WithoutCancel(ctx)
 		if source, sourceErr := s.Controller(id); sourceErr == nil && source.putsUserFirst(recoveryCtx) && source.nextTypedTurn(recoveryCtx) != "" {
-			source.triggerDrain()
+			source.inBackground(source.drain)
 		}
 		return SwitchAndContinueResult{}, err
 	}
