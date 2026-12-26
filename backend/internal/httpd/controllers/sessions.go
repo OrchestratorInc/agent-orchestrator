@@ -340,6 +340,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/pr/{prNumber}/file/revision", c.getPRFileRevision)
 	r.Get("/sessions/{sessionId}/pr", c.listPRs)
 	r.Post("/sessions/{sessionId}/pr/claim", c.claimPR)
+	r.Put("/sessions/{sessionId}/blockers", c.setBlockers)
 	r.Get("/sessions/{sessionId}/transfer", c.transferState)
 	r.Post("/sessions/{sessionId}/transfer/prepare", c.prepareTransfer)
 	r.Get("/sessions/{sessionId}/transfer/{transferId}/archive", c.transferArchive)
@@ -2402,6 +2403,34 @@ func (c *SessionsController) claimPR(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, ClaimPRResponse{OK: true, SessionID: sessionID(r), PRs: sessionPRFacts(res.PRs), BranchChanged: res.BranchChanged, TakenOverFrom: nonNilSessionIDs(res.TakenOverFrom)})
 }
 
+// blockerSetter is the SessionService capability behind setBlockers.
+type blockerSetter interface {
+	SetBlockers(ctx context.Context, id domain.SessionID, prs, sessions []string) ([]domain.PRBlockLink, error)
+}
+
+// setBlockers replaces the PRs and sessions a session waits on.
+func (c *SessionsController) setBlockers(w http.ResponseWriter, r *http.Request) {
+	setter, ok := c.Svc.(blockerSetter)
+	if !ok {
+		apispec.NotImplemented(w, r, "PUT", "/api/v1/sessions/{sessionId}/blockers")
+		return
+	}
+	var in SetBlockersRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	blockers, err := setter.SetBlockers(r.Context(), sessionID(r), in.PRs, in.Sessions)
+	if err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "SESSION_BLOCKERS_FAILED", "Unable to set the session's blockers")
+		return
+	}
+	if blockers == nil {
+		blockers = []domain.PRBlockLink{}
+	}
+	envelope.WriteJSON(w, http.StatusOK, SetBlockersResponse{SessionID: sessionID(r), Blockers: blockers})
+}
+
 func (c *SessionsController) rename(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/sessions/{sessionId}")
@@ -2877,7 +2906,8 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	var err error
 	var delivery ports.MessageDeliveryState
 	if in.UserAuthored || in.SenderSessionID != "" || name != "" {
-		options := ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name}
+		// A message someone sends wakes a chat agent that is not running.
+		options := ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, WakeIfExited: true}
 		switch sender := c.Svc.(type) {
 		case sessionMessageDeliveryStateSender:
 			delivery, err = sender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)
@@ -2915,6 +2945,11 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		recordUserMessage(r.Context(), recorder, sessionID(r), in.SenderSessionID, false)
 	}
 	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, Delivery: string(delivery)}
+	if queued, ok := c.Svc.(interface {
+		MessageQueued(context.Context, domain.SessionID) bool
+	}); ok && (delivery == "" || delivery == ports.MessageDeliveryQueued) && queued.MessageQueued(r.Context(), sessionID(r)) {
+		response.Status = MessageQueuedStatus
+	}
 	if rec, getErr := c.Svc.GetRecord(r.Context(), sessionID(r)); getErr == nil {
 		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
 	}

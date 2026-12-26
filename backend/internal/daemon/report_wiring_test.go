@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
+	"github.com/aoagents/agent-orchestrator/backend/internal/codexops"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -33,8 +35,11 @@ func (c *startupReportCoordinator) Start(context.Context) <-chan struct{} {
 func TestStartReportCoordinatorForwardsActivityDuringStartup(t *testing.T) {
 	broadcaster := cdc.NewBroadcaster()
 	coordinator := &startupReportCoordinator{broadcaster: broadcaster}
-	_, unsubscribe := startReportCoordinator(t.Context(), broadcaster, coordinator)
+	started := make(chan struct{})
+	close(started)
+	done, unsubscribe := startReportCoordinator(t.Context(), broadcaster, coordinator, started)
 	defer unsubscribe()
+	<-done
 	if len(coordinator.states) != 1 || coordinator.states[0] != domain.ActivityIdle {
 		t.Fatalf("relayed startup activity = %v, want [idle]", coordinator.states)
 	}
@@ -52,4 +57,74 @@ func TestForwardReportActivityRelaysSessionUpdates(t *testing.T) {
 		recorder.states[1] != domain.ActivityActive || !recorder.terminated[1] {
 		t.Fatalf("relayed states=%v terminated=%v", recorder.states, recorder.terminated)
 	}
+}
+
+// wakingReportCoordinator is a coordinator whose first pass finds reports for
+// a sleeping orchestrator and wakes it, as reportSemanticDelivery does.
+type wakingReportCoordinator struct {
+	reportActivityRecorder
+	waker   *orchestratorWaker
+	started chan struct{}
+}
+
+func (c *wakingReportCoordinator) Start(ctx context.Context) <-chan struct{} {
+	close(c.started)
+	c.waker.start("immybot-434")
+	done := make(chan struct{})
+	go func() { <-ctx.Done(); close(done) }()
+	return done
+}
+
+// The 12:41 relaunch never bound its port: immybot-434, a Codex orchestrator,
+// had reports pending, and the coordinator, started before the listener, woke
+// it. The resume held the Codex operation gate shared, so startup's
+// account-switch reconcile, which takes it exclusively, waited until the wake
+// timed out. Delivery now waits for startup to end.
+func TestStartupWithPendingReportsForACodexOrchestratorBindsPromptly(t *testing.T) {
+	gate := codexops.NewGate()
+	woke := make(chan struct{})
+	waker := &orchestratorWaker{now: time.Now, wake: func(ctx context.Context, _ domain.SessionID) error {
+		release, err := gate.AcquireSharedWait(ctx) // a Codex resume's admission
+		if err != nil {
+			return err
+		}
+		defer release()
+		close(woke)
+		<-ctx.Done() // the resume does not finish during startup
+		return ctx.Err()
+	}}
+	coordinator := &wakingReportCoordinator{waker: waker, started: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	startupComplete := make(chan struct{})
+	done, unsubscribe := startReportCoordinator(ctx, cdc.NewBroadcaster(), coordinator, startupComplete)
+	defer unsubscribe()
+
+	// Startup reaches its account-switch reconcile a moment after the
+	// coordinator is wired, before the listener binds.
+	select {
+	case <-woke:
+	case <-time.After(300 * time.Millisecond):
+	}
+	bindCtx, cancelBind := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelBind()
+	lease, err := gate.AcquireExclusive(bindCtx)
+	if err != nil {
+		t.Fatalf("startup could not take the Codex gate within 5s, so the API would not bind: %v", err)
+	}
+	lease.Release()
+	select {
+	case <-coordinator.started:
+		t.Fatal("report delivery ran before startup completed")
+	default:
+	}
+
+	close(startupComplete)
+	select {
+	case <-woke:
+	case <-time.After(5 * time.Second):
+		t.Fatal("pending reports were not delivered once startup completed")
+	}
+	cancel()
+	<-done
 }

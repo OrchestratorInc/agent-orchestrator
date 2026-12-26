@@ -636,6 +636,11 @@ type MessageDeliveryOptions struct {
 	SenderSessionID string
 	SenderName      string
 	AuthoredByUser  bool
+	// WakeIfExited lets the message start a chat agent that is not running
+	// (it exited, or was idle when the app quit): it queues and the agent is
+	// woken in the background. `ao send` and session_send set it; AO's own
+	// relays leave an exited agent to its resume rules.
+	WakeIfExited bool
 }
 
 // MessageDeliveryState is what AO knows about a message it accepted for a

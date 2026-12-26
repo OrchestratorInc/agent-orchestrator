@@ -4402,6 +4402,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/blockers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the PRs and sessions a session waits on */
+        put: operations["setSessionBlockers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/canvas": {
         parameters: {
             query?: never;
@@ -5593,6 +5610,23 @@ export interface paths {
         get: operations["getSessionDeviceScreenshot"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/escalate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hand a worker's open question from its orchestrator to the user */
+        post: operations["escalateSessionQuestion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9926,6 +9960,11 @@ export interface components {
         ContainerReapConfig: {
             disabled?: boolean;
         };
+        ContractKanbanLink: {
+            session?: string;
+            text: string;
+            url?: string;
+        };
         ControllersAddAgentAccountAPIKeyRequest: {
             apiKey: string;
             /** @enum {string} */
@@ -10442,6 +10481,12 @@ export interface components {
             autoInjectCI: boolean;
             autoInjectReview: boolean;
             autoReviewEnabled: boolean;
+            /** @description A check failing on one of this session's open PRs that fails on its base branch's head too, so a fix to the base, not this session, unblocks it. */
+            baseFailure?: components["schemas"]["DomainBaseCIFailure"];
+            /** @description What this session waits on: the open PRs and live sessions it declared with ao session set-blockers, the PRs its PR bodies name ("Depends on #N"), the PR each of its PRs is stacked on, and the open PR that fixes a check failing on their base. A PR comes with the session that owns it when known; a session-only entry has number 0 and no url. The session's own PRs are never listed. */
+            blockedBy?: components["schemas"]["DomainPRBlockLink"][];
+            /** @description The open PRs and sessions waiting on this session or its PRs. A session-only entry has number 0 and no url. The session's own PRs are never listed. */
+            blocks?: components["schemas"]["DomainPRBlockLink"][];
             branch?: string;
             branchNaming?: boolean;
             branchState?: components["schemas"]["SessionBranchState"];
@@ -10452,7 +10497,7 @@ export interface components {
             createdAt: string;
             displayName?: string;
             /** @enum {string} */
-            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
+            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Waiting on CI" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Waiting on orchestrator" | "Base CI failing" | "Needs approval" | "Mergeable" | "Approved" | "Merged" | "Done" | "Closed without merge" | "Terminated";
             effort?: string;
             harness?: string;
             /** Format: date-time */
@@ -10462,7 +10507,7 @@ export interface components {
             isTerminated: boolean;
             issueId?: string;
             /** @enum {string} */
-            kanbanColumn: "building" | "validating" | "needs_review" | "ready" | "archive";
+            kanbanColumn: "building" | "validating" | "needs_attention" | "needs_review" | "ready" | "finished" | "archive";
             kind: string;
             /** Format: date-time */
             lastEventAt: string;
@@ -10481,6 +10526,10 @@ export interface components {
             moveStarted?: string;
             movedTo?: components["schemas"]["SessionMove"];
             needsResume: boolean;
+            /** @description What happens next to the session's open PR work while its agent is not working, and when; renderable as-is. Absent when the agent is working or there is nothing to say. */
+            nextStep?: string;
+            /** @description What nextStep names, so a client can link it: each PR as its "#N" text and URL, and each session that owns a PR the card waits on as its id text and session id, to open in the app. */
+            nextStepLinks?: components["schemas"]["ContractKanbanLink"][];
             /** @enum {string} */
             outputType: "none" | "pr" | "artifact" | "pr_artifact";
             ownerName?: string;
@@ -10527,6 +10576,17 @@ export interface components {
             workspaceCleanupReportOnly?: boolean;
             /** @description Whether the session has a recorded workspace that workspace reads can use. */
             workspacePublished: boolean;
+        };
+        ControllersSetBlockersRequest: {
+            /** @description Open PRs the session waits on to merge: URLs, or #N for a PR in the repository of the session's own PR. AO must track each. */
+            prs: string[];
+            /** @description Live sessions the session waits on, by id. */
+            sessions: string[];
+        };
+        ControllersSetBlockersResponse: {
+            /** @description What the session now waits on: each PR with the session that owns it, or a session alone. Each clears itself once its PR merges or closes, or its session ends; the daemon keeps them in memory only, so a restart forgets them. */
+            blockers: components["schemas"]["DomainPRBlockLink"][];
+            sessionId: string;
         };
         ControllersSetConversationGoalStatusRequest: {
             /** @enum {string} */
@@ -11116,6 +11176,8 @@ export interface components {
         CreateReportRequest: {
             /** @description Id of an open follow-up about this worker; the report closes it, or confirms a watch's condition. */
             followUpId?: string;
+            /** @enum {string} */
+            for?: "user" | "orchestrator";
             message?: string;
             /** @description At most 1000 characters, or 4000 for a routine worker's done report. */
             note?: string;
@@ -11336,6 +11398,26 @@ export interface components {
             lastActivityAt: string;
             state: string;
         };
+        DomainBaseCIFailure: {
+            /** @description The base branch's head commit the check fails on. */
+            baseHead: string;
+            /** @description The base branch that fails. */
+            branch: string;
+            /** @description The failing check's name. */
+            check: string;
+            /** @description The open PR that fixes it, when one is known. */
+            fixPr?: number;
+            /** @description The session that owns FixPR, when one does. */
+            fixSession?: string;
+            /** @description FixPR's page. */
+            fixUrl?: string;
+            /** @description Number of the session's PR it holds. */
+            pr: number;
+            /** @description host/owner/repo of that PR. */
+            repo: string;
+            /** @description The page of the base's failing run, when known. */
+            url?: string;
+        };
         DomainCloudOrigin: {
             name: string;
             projectName: string;
@@ -11349,6 +11431,11 @@ export interface components {
         };
         DomainDigestConfig: {
             enabled?: boolean;
+        };
+        DomainPRBlockLink: {
+            number: number;
+            session?: string;
+            url: string;
         };
         DomainRetentionConfig: {
             reportsDays?: number;
@@ -13238,6 +13325,8 @@ export interface components {
             message: string;
             ok: boolean;
             sessionId: string;
+            /** @description Set when the session's agent was not running: "queued; waking the agent". The message is delivered once the agent is up. */
+            status?: string;
             /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
             url?: string;
         };
@@ -13253,6 +13342,12 @@ export interface components {
             autoInjectCI: boolean;
             autoInjectReview: boolean;
             autoReviewEnabled: boolean;
+            /** @description A check failing on one of this session's open PRs that fails on its base branch's head too, so a fix to the base, not this session, unblocks it. */
+            baseFailure?: components["schemas"]["DomainBaseCIFailure"];
+            /** @description What this session waits on: the open PRs and live sessions it declared with ao session set-blockers, the PRs its PR bodies name ("Depends on #N"), the PR each of its PRs is stacked on, and the open PR that fixes a check failing on their base. A PR comes with the session that owns it when known; a session-only entry has number 0 and no url. The session's own PRs are never listed. */
+            blockedBy?: components["schemas"]["DomainPRBlockLink"][];
+            /** @description The open PRs and sessions waiting on this session or its PRs. A session-only entry has number 0 and no url. The session's own PRs are never listed. */
+            blocks?: components["schemas"]["DomainPRBlockLink"][];
             branchNaming?: boolean;
             branchState?: components["schemas"]["SessionBranchState"];
             browserTemporary?: boolean;
@@ -13262,7 +13357,7 @@ export interface components {
             createdAt: string;
             displayName?: string;
             /** @enum {string} */
-            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
+            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Waiting on CI" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Waiting on orchestrator" | "Base CI failing" | "Needs approval" | "Mergeable" | "Approved" | "Merged" | "Done" | "Closed without merge" | "Terminated";
             harness?: string;
             /** Format: date-time */
             hibernatedAt?: null | string;
@@ -13271,7 +13366,7 @@ export interface components {
             isTerminated: boolean;
             issueId?: string;
             /** @enum {string} */
-            kanbanColumn: "building" | "validating" | "needs_review" | "ready" | "archive";
+            kanbanColumn: "building" | "validating" | "needs_attention" | "needs_review" | "ready" | "finished" | "archive";
             kind: string;
             /** @description Error of the session's latest Chat turn when that turn failed; absent once a newer turn starts. Best effort: also absent when the turn could not be read, so its absence does not prove the latest turn succeeded. */
             lastTurnError?: string;
@@ -13280,6 +13375,10 @@ export interface components {
             moveStarted?: string;
             movedTo?: components["schemas"]["SessionMove"];
             needsResume: boolean;
+            /** @description What happens next to the session's open PR work while its agent is not working, and when; renderable as-is. Absent when the agent is working or there is nothing to say. */
+            nextStep?: string;
+            /** @description What nextStep names, so a client can link it: each PR as its "#N" text and URL, and each session that owns a PR the card waits on as its id text and session id, to open in the app. */
+            nextStepLinks?: components["schemas"]["ContractKanbanLink"][];
             /** @enum {string} */
             outputType: "none" | "pr" | "artifact" | "pr_artifact";
             ownerName?: string;
@@ -31862,6 +31961,69 @@ export interface operations {
             };
         };
     };
+    setSessionBlockers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersSetBlockersRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersSetBlockersResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getSessionCanvas: {
         parameters: {
             query?: never;
@@ -36556,6 +36718,54 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    escalateSessionQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
