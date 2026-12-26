@@ -277,3 +277,38 @@ func TestSpawnDurationClockKeepsTheMonotonicReading(t *testing.T) {
 		t.Fatalf("spawn duration clock %q has no monotonic reading", got)
 	}
 }
+
+type slowStreakStore struct{ clock *fakeClock }
+
+func (slowStreakStore) ListAutoSpawnStreaks(context.Context) ([]domain.AutoSpawnStreak, error) {
+	return nil, nil
+}
+
+func (s slowStreakStore) SaveAutoSpawnStreak(context.Context, domain.AutoSpawnStreak) error {
+	s.clock.advance(3 * time.Second)
+	return nil
+}
+
+func (s slowStreakStore) DeleteAutoSpawnStreak(context.Context, domain.AutoSpawnStreak) error {
+	s.clock.advance(3 * time.Second)
+	return nil
+}
+
+func (slowStreakStore) PruneAutoSpawnStreaks(context.Context, time.Time, time.Time) error {
+	return nil
+}
+
+func TestAsyncSpawnDurationExcludesBreakerStoreWrites(t *testing.T) {
+	svc, cmd, sink, st, _ := newAsyncSpawnService(t)
+	svc.autoSpawns.store = slowStreakStore{clock: cmd.clock}
+	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, CreatedBy: domain.SessionCreatedByAutomation}); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	st.sessions["chat-1"] = domain.SessionRecord{ID: "chat-1", ProjectID: "mer"}
+	cmd.clock.advance(2 * time.Second)
+	settle(cmd, domain.SessionProvisionFailed, sessionmanager.ErrWorkspaceCreate)
+	failed := named(sink, "ao.sessions.spawn_failed")
+	if len(failed) != 1 || failed[0].Payload["spawn_duration_ms"] != int64(2065) {
+		t.Fatalf("spawn_failed = %#v, want spawn_duration_ms 2065 without the breaker's store write", failed)
+	}
+}

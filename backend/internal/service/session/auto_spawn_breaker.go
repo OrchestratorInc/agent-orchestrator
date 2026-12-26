@@ -124,6 +124,7 @@ type autoSpawnBreaker struct {
 	unsaved      map[autoSpawnKey]*autoSpawnStreak
 	undeleted    map[autoSpawnKey]bool
 	retryAt      time.Time
+	loadAt       time.Time
 	manualClears []autoSpawnManualClear
 }
 
@@ -140,7 +141,7 @@ func (b *autoSpawnBreaker) load(ctx context.Context, now time.Time) {
 	if b.streaks == nil {
 		b.streaks = map[autoSpawnKey]*autoSpawnStreak{}
 	}
-	if b.store == nil || b.loaded {
+	if b.store == nil || b.loaded || now.Before(b.loadAt) {
 		return
 	}
 	if err := b.store.PruneAutoSpawnStreaks(ctx, now.Add(-autoSpawnStaleAfter), now.Add(-autoSpawnCooldown-autoSpawnStaleAfter)); err != nil {
@@ -149,6 +150,7 @@ func (b *autoSpawnBreaker) load(ctx context.Context, now time.Time) {
 	rows, err := b.store.ListAutoSpawnStreaks(ctx)
 	if err != nil {
 		b.warn("load", err)
+		b.loadAt = now.Add(autoSpawnStoreRetry)
 		return
 	}
 	b.loaded = true

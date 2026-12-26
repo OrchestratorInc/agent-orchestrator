@@ -449,6 +449,7 @@ func TestAutoSpawnManualSuccessBeforeLoadClearsStoredPause(t *testing.T) {
 	if _, _, _, err := svc.Spawn(t.Context(), manualStart); err != nil {
 		t.Fatalf("manual start = %v", err)
 	}
+	lab.now = lab.now.Add(autoSpawnStoreRetry)
 	if pauses := svc.AutoSpawnPauses(t.Context(), lab.project(t)); len(pauses) != 0 {
 		t.Fatalf("pauses after a manual success = %+v, want none", pauses)
 	}
@@ -485,5 +486,33 @@ func TestAutoSpawnRetryPassSharesOneDeadline(t *testing.T) {
 	}
 	if n := len(b.undeleted); n != 3 {
 		t.Fatalf("pending deletes = %d, want all 3 kept for later", n)
+	}
+}
+
+type hungListStore struct {
+	*sqlitestore.Store
+	lists atomic.Int32
+}
+
+func (s *hungListStore) ListAutoSpawnStreaks(ctx context.Context) ([]domain.AutoSpawnStreak, error) {
+	s.lists.Add(1)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestAutoSpawnFailedLoadBacksOff(t *testing.T) {
+	lab := newRestartLab(t)
+	store := &hungListStore{Store: lab.store}
+	svc := NewWithDeps(Deps{Manager: lab.fc, Store: store, Clock: func() time.Time { return lab.now }})
+	svc.AutoSpawnPauses(t.Context(), lab.project(t))
+	started := time.Now()
+	svc.AutoSpawnPauses(t.Context(), lab.project(t))
+	if took := time.Since(started); took > time.Second || store.lists.Load() != 1 {
+		t.Fatalf("second read took %s after %d loads, want no new load within the backoff", took, store.lists.Load())
+	}
+	lab.now = lab.now.Add(autoSpawnStoreRetry)
+	svc.AutoSpawnPauses(t.Context(), lab.project(t))
+	if n := store.lists.Load(); n != 2 {
+		t.Fatalf("loads after the backoff = %d, want a retry", n)
 	}
 }
