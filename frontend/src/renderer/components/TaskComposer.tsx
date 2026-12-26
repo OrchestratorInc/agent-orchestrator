@@ -1846,9 +1846,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 			autoCompactWindow: requestedAutoCompact,
 		}))
 		: "";
+	const earlyAgentTokenRef = useRef("");
 	useEffect(() => {
 		if (!earlyAgentSelection) return;
-		const timer = window.setTimeout(() => setEarlyAgent(preparedSessionId, JSON.parse(earlyAgentSelection), hostId), EARLY_AGENT_DELAY_MS);
+		const timer = window.setTimeout(() => {
+			earlyAgentTokenRef.current = preparedSessionId;
+			setEarlyAgent(preparedSessionId, JSON.parse(earlyAgentSelection), hostId);
+		}, EARLY_AGENT_DELAY_MS);
 		return () => window.clearTimeout(timer);
 	}, [earlyAgentSelection, hostId, preparedSessionId]);
 	// A branch override sends without this worktree, so its agent stops.
@@ -1856,6 +1860,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	useEffect(() => {
 		if (earlyAgentReleased) setEarlyAgent(preparedSessionId, undefined, hostId);
 	}, [earlyAgentReleased, hostId, preparedSessionId]);
+	// A check that leaves no agent to send with stops the one started early, unless a send has claimed it.
+	const earlyAgentOrphaned = Boolean(preparedSessionId && !isSubmitting && selectedAgent === "");
+	useEffect(() => {
+		if (!earlyAgentOrphaned || earlyAgentTokenRef.current !== preparedSessionId || taskPreparationRef.current !== preparedSessionId) return;
+		earlyAgentTokenRef.current = "";
+		setEarlyAgent(preparedSessionId, undefined, hostId);
+	}, [earlyAgentOrphaned, hostId, preparedSessionId]);
 	const launchFallback = (brief: string, clientRequestId?: string, files?: FileAttachmentPayload[]) =>
 		fallbackAction === "bypass-permissions"
 			? launch(brief, { interfaceMode: isChatOnlyAgent(selectedAgent) ? "chat" : undefined, approvalMode: "bypass-permissions", clientRequestId, attachments: files })
