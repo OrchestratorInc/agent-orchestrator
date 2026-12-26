@@ -5,19 +5,22 @@ import {
 	KeyboardSensor,
 	PointerSensor,
 	closestCenter,
+	type Active,
 	type DragEndEvent,
 	type DragStartEvent,
 	type Modifier,
+	type Over,
 	useSensor,
 	useSensors,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { ChevronDown, Circle, CornerDownLeft, GripVertical, Pencil, Trash2 } from "@/components/app-icons";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { SortableDropLine } from "../SortableDropLine";
 import type { ConversationContentSummary, ConversationMessage } from "../../types/conversation";
 import { useTranslation } from "react-i18next";
 import { attachmentName, attachmentURL, IMAGE_ATTACHMENT_PATH, labelInlineImages, stagedAttachmentParts } from "./messageAttachments";
@@ -123,23 +126,6 @@ function reorderById(ids: string[], activeId: string, overId: string): string[] 
 	return next;
 }
 
-function sortableRowStyle({
-	transform,
-	transition,
-	isDragging,
-	isReordering,
-}: {
-	transform: { x: number; y: number; scaleX: number; scaleY: number } | null;
-	transition: string | undefined;
-	isDragging: boolean;
-	isReordering: boolean;
-}): CSSProperties {
-	return {
-		transform: transform ? CSS.Transform.toString({ ...transform, x: 0, scaleX: 1, scaleY: 1 }) : undefined,
-		transition: isDragging || isReordering ? "none" : transition,
-	};
-}
-
 function QueuedMessageRowContent({
 	message,
 	showPersistentSteer,
@@ -215,9 +201,10 @@ function QueuedMessageRowContent({
 	const originalNames = readAttachmentNames();
 	const imageLabel = (index: number) => t("chat.image.numbered", { index });
 	const imageName = (path: string) => originalNames[path] ?? imageLabel(images.indexOf(path) + 1);
-	const fileNames = attachments
-		.filter((path) => !images.includes(path))
-		.map((path) => originalNames[path] ?? attachmentName(path));
+	const fileNames = [
+		...attachments.filter((path) => !images.includes(path)).map((path) => originalNames[path] ?? attachmentName(path)),
+		...(message.cloudAttachments ?? []).map((attachment) => attachment.fileName),
+	];
 	const typed = labelInlineImages(body, images, imageLabel);
 	// Without a way to read the files (a remote host offline), images read as their names.
 	const imageSource = images.length > 0 && attachmentSource && attachmentSource.apiBaseUrl !== null
@@ -291,99 +278,119 @@ function QueuedMessageRowContent({
 			</div>
 			<div className="queue-dock-actions flex shrink-0 items-center gap-0.5 whitespace-nowrap">
 				{showHoverSteerButton ? (
-					<Button
-						type="button"
-						variant="quiet"
-						size="sm"
-						disabled={busy}
-						onClick={() => {
-							void onRunAction(turnId, () => onPromoteQueuedTurn!(turnId));
-						}}
-						className={cn(
-							"transition-none focus-visible:pointer-events-auto focus-visible:opacity-100",
-							showHoverSteer
-								? "pointer-events-none opacity-100"
-								: busy
-									? "pointer-events-none opacity-0 disabled:opacity-0"
-									: "pointer-events-none opacity-0 group-hover/queued-row:pointer-events-auto group-hover/queued-row:opacity-100",
-						)}
-						aria-label="Steer this queued message into the running turn"
-						title="Steer into running turn"
-					>
-						Steer
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="quiet"
+								size="sm"
+								disabled={busy}
+								onClick={() => {
+									void onRunAction(turnId, () => onPromoteQueuedTurn!(turnId));
+								}}
+								className={cn(
+									"transition-none focus-visible:pointer-events-auto focus-visible:opacity-100",
+									showHoverSteer
+										? "pointer-events-none opacity-100"
+										: busy
+											? "pointer-events-none opacity-0 disabled:opacity-0"
+											: "pointer-events-none opacity-0 group-hover/queued-row:pointer-events-auto group-hover/queued-row:opacity-100",
+								)}
+								aria-label="Steer this queued message into the running turn"
+							>
+								Steer
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>Steer into running turn</TooltipContent>
+					</Tooltip>
 				) : null}
 				{showPersistentSteer && onPromoteQueuedTurn ? (
-					<Button
-						type="button"
-						variant="quiet"
-						size="sm"
-						disabled={busy}
-						className={steadyClass}
-						onClick={() => {
-							void onRunAction(turnId, () => onPromoteQueuedTurn(turnId));
-						}}
-						aria-label="Steer this queued message into the running turn"
-						title="Steer into running turn"
-					>
-						{/* The key hint hides in place on other rows, so every Steer button is the same width. */}
-						<span
-							className={cn(
-								"inline-flex shrink-0 items-center gap-1 text-muted-foreground",
-								!enterSteers && "opacity-0",
-							)}
-							data-enter-steers={enterSteers ? "true" : undefined}
-						>
-							<CornerDownLeft aria-hidden="true" className="size-icon-sm shrink-0" />
-						</span>
-						Steer
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="quiet"
+								size="sm"
+								disabled={busy}
+								className={steadyClass}
+								onClick={() => {
+									void onRunAction(turnId, () => onPromoteQueuedTurn(turnId));
+								}}
+								aria-label="Steer this queued message into the running turn"
+							>
+								{/* The key hint hides in place on other rows, so every Steer button is the same width. */}
+								<span
+									className={cn(
+										"inline-flex shrink-0 items-center gap-1 text-muted-foreground",
+										!enterSteers && "opacity-0",
+									)}
+									data-enter-steers={enterSteers ? "true" : undefined}
+								>
+									<CornerDownLeft aria-hidden="true" className="size-icon-sm shrink-0" />
+								</span>
+								Steer
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>Steer into running turn</TooltipContent>
+					</Tooltip>
 				) : null}
 				{sendNow && onPromoteQueuedTurn ? (
-					<Button
-						type="button"
-						variant="quiet"
-						size="sm"
-						disabled={busy}
-						className={steadyClass}
-						onClick={() => {
-							void onRunAction(turnId, () => onPromoteQueuedTurn(turnId));
-						}}
-						aria-label="Send this queued message now"
-						title="Nothing is running: send it now"
-					>
-						Send now
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="quiet"
+								size="sm"
+								disabled={busy}
+								className={steadyClass}
+								onClick={() => {
+									void onRunAction(turnId, () => onPromoteQueuedTurn(turnId));
+								}}
+								aria-label="Send this queued message now"
+							>
+								Send now
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>Nothing is running: send it now</TooltipContent>
+					</Tooltip>
 				) : null}
 				{onBeginQueuedEdit && editable ? (
-					<Button
-						type="button"
-						variant="quiet"
-						size="icon-sm"
-						disabled={busy}
-						className={steadyClass}
-						onClick={() => onBeginQueuedEdit(turnId, message.text)}
-						aria-label="Edit queued message"
-						title="Edit"
-					>
-						<Pencil aria-hidden="true" className="size-icon-sm shrink-0" />
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="quiet"
+								size="icon-sm"
+								disabled={busy}
+								className={steadyClass}
+								onClick={() => onBeginQueuedEdit(turnId, message.text)}
+								aria-label="Edit queued message"
+							>
+								<Pencil aria-hidden="true" className="size-icon-sm shrink-0" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>Edit</TooltipContent>
+					</Tooltip>
 				) : null}
 				{onCancelQueuedTurn && (canCancelMessage?.(message) ?? true) ? (
-					<Button
-						type="button"
-						variant="destructive-ghost"
-						size="icon-sm"
-						disabled={busy}
-						className={steadyClass}
-						onClick={() => {
-							void onRunAction(turnId, () => onCancelQueuedTurn(turnId));
-						}}
-						aria-label="Delete queued message"
-						title="Delete"
-					>
-						<Trash2 aria-hidden="true" className="size-icon-sm shrink-0" />
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="destructive-ghost"
+								size="icon-sm"
+								disabled={busy}
+								className={steadyClass}
+								onClick={() => {
+									void onRunAction(turnId, () => onCancelQueuedTurn(turnId));
+								}}
+								aria-label="Delete queued message"
+							>
+								<Trash2 aria-hidden="true" className="size-icon-sm shrink-0" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>Delete</TooltipContent>
+					</Tooltip>
 				) : null}
 				{showGrip ? (
 					<Pressable
@@ -454,7 +461,7 @@ function SortableQueuedMessageRow({
 	dragSnapshot?: DragRowSnapshot | null;
 	onRowHoverChange?: (turnId: string | null) => void;
 }) {
-	const { attributes, listeners, setActivatorNodeRef, setNodeRef, transform, transition, isDragging } =
+	const { attributes, listeners, setActivatorNodeRef, setNodeRef, isDragging } =
 		useSortable({
 			id: turnId,
 			disabled: !reorderEnabled,
@@ -467,14 +474,8 @@ function SortableQueuedMessageRow({
 			ref={setNodeRef}
 			className={cn(
 				"queue-dock-row group/queued-row w-full min-w-0 max-w-full overflow-hidden",
-				isDragging && "relative cursor-grabbing opacity-60",
+				isDragging && "opacity-60",
 			)}
-			style={sortableRowStyle({
-				transform,
-				transition,
-				isDragging,
-				isReordering: Boolean(isReordering),
-			})}
 			data-dragging={isDragging ? "true" : undefined}
 			data-testid={`queued-message-${turnId}`}
 			aria-hidden={hiddenFromView ? true : undefined}
@@ -755,6 +756,11 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		[canSteer, hoveredTurnId, suppressHoverSteer],
 	);
 
+	const dropOrder = useCallback(
+		(active: Active, over: Over) => ({ ids: displayTurnIds, next: reorderById(displayTurnIds, String(active.id), String(over.id)) }),
+		[displayTurnIds],
+	);
+
 	const onDragEnd = useCallback(
 		({ active, over }: DragEndEvent) => {
 			setIsReordering(false);
@@ -762,7 +768,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 			setHoveredTurnId(null);
 			suppressHoverSteer();
 			if (!over || !onReorderQueuedTurns) return;
-			const nextDisplay = reorderById(displayTurnIds, String(active.id), String(over.id));
+			const nextDisplay = dropOrder(active, over).next;
 			if (!nextDisplay) return;
 			setReorderError(undefined);
 			flushSync(() => setDisplayOrder(nextDisplay));
@@ -773,7 +779,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 				);
 			});
 		},
-		[displayTurnIds, onReorderQueuedTurns, suppressHoverSteer],
+		[dropOrder, onReorderQueuedTurns, suppressHoverSteer],
 	);
 
 	const rowProps = {
@@ -847,6 +853,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 						onDragStart={onDragStart}
 						sensors={reorderSensors}
 					>
+						<SortableDropLine order={dropOrder} />
 						<SortableContext items={displayTurnIds} strategy={verticalListSortingStrategy}>
 							<div
 								ref={scrollRef}

@@ -30,6 +30,7 @@ import { cn } from "../lib/utils";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import { fileMediaKind, type FileMediaKind } from "../lib/file-media";
 import { officeKind } from "../lib/office-files";
+import { artifactDraft, beginArtifactDraftSave, discardArtifactDraft, keepArtifactDraft, settleArtifactDraftSave, useArtifactDraftsStore } from "../stores/artifact-drafts-store";
 import { rememberedFileDisplayMode, useUiStore, type FileDisplayMode } from "../stores/ui-store";
 import { isAbsoluteFileReference } from "../lib/workspace-file-path";
 import { statusLabel, statusTone } from "../lib/workspace-file-status";
@@ -50,6 +51,7 @@ import { OfficePreview } from "./office/OfficePreview";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
 import { AoDiffFile } from "./diffs/AoDiffFile";
 import { AO_PIERRE_FILES_REVIEW_CSS } from "./diffs/pierreTheme";
+import { useMainViewVisible } from "../lib/main-view-visibility";
 import { AppBrowserLinkContext } from "./AppLink";
 import { BrowserIcon } from "./icons";
 import { Button } from "./ui/button";
@@ -114,6 +116,7 @@ export function FileContentPane({
 	menuActions,
 	footerHost,
 	onEditingChange,
+	draftKeys,
 }: {
 	annotation: FileAnnotationModel;
 	onOpenInCenter?: (mode: FileViewMode) => void;
@@ -157,6 +160,8 @@ export function FileContentPane({
 	footerHost?: HTMLElement | null;
 	/** Told whenever the file enters or leaves edit mode. */
 	onEditingChange?: (editing: boolean) => void;
+	/** Where an artifact's unsaved edit is kept while no view shows it; unset, it goes with the pane. */
+	draftKeys?: readonly string[];
 	/**
 	 * @deprecated Ignored: centre file tabs and the Files panel now share the
 	 * compact toolbar (breadcrumb + status/counts, icon mode switches).
@@ -211,11 +216,11 @@ export function FileContentPane({
 		return subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
 	}, [path, source.kind, commitSha, sessionId, queryClient, hostId]);
 	const mediaArtifact = source.kind === "artifact" && Boolean(fileMediaKind(path ?? ""));
-	const followsArtifactEvents = mediaArtifact && !source.cloud && !hostId;
+	const followsArtifactEvents = mediaArtifact && !source.cloud;
 	useEffect(() => {
 		if (!followsArtifactEvents || !active) return;
-		return subscribeArtifactFileChanges(sessionId, queryClient);
-	}, [active, followsArtifactEvents, queryClient, sessionId]);
+		return subscribeArtifactFileChanges(sessionId, queryClient, hostId);
+	}, [active, followsArtifactEvents, hostId, queryClient, sessionId]);
 	// A background refetch mid-selection would re-render the pane out from under
 	// an active native text selection.
 	const [selectionOrMenuActive, setSelectionOrMenuActive] = useState(false);
@@ -277,10 +282,11 @@ export function FileContentPane({
 		if (query.data && sourceHighlightReady) onContentReady?.();
 	}, [onContentReady, query.data, sourceHighlightReady]);
 	useEffect(() => {
-		setMode(restoredMode());
-		setEditing(initialEditing && source.kind !== "snapshot" && source.kind !== "local");
-		setDraft("");
-		setDraftFingerprint("");
+		const kept = artifactDraft(draftKeys);
+		setMode(kept ? "file" : restoredMode());
+		setEditing(Boolean(kept) || (initialEditing && source.kind !== "snapshot" && source.kind !== "local"));
+		setDraft(kept?.content ?? "");
+		setDraftFingerprint(kept?.fingerprint ?? "");
 		setSaveError("");
 	}, [commitSha, hostId, initialEditing, initialMode, initialRequestKey, path, rememberDisplayMode, scope, sessionId, source, uiSessionId,displayModePath]);
 	const selectMode = (next: FileViewMode) => {
@@ -288,19 +294,46 @@ export function FileContentPane({
 		if (rememberDisplayMode && path) setFileDisplayMode(uiSessionId, displayModePath!, next, initialRequestKey);
 	};
 	useEffect(() => {
-		if (initialEditing && query.data && !draftFingerprint) {
+		if (initialEditing && query.data && !draftFingerprint && !artifactDraft(draftKeys)) {
 			setDraft(query.data.content);
 			setDraftFingerprint(query.data.fileFingerprint ?? "");
 		}
-	}, [draftFingerprint, initialEditing, initialRequestKey, path, query.data]);
+	}, [draftFingerprint, draftKeys, initialEditing, initialRequestKey, path, query.data]);
+	const changeDraft = (content: string) => {
+		setDraft(content);
+		if (!draftKeys) return;
+		const kept = artifactDraft(draftKeys);
+		if (!kept && content === query.data?.content) return;
+		keepArtifactDraft(draftKeys, { content, edit: kept?.edit ?? crypto.randomUUID(), fingerprint: kept?.fingerprint ?? (draftFingerprint || query.data?.fileFingerprint || "") });
+	};
+	const endEditing = useCallback(() => {
+		setEditing(false);
+		setDraft("");
+		setDraftFingerprint("");
+		setSaveError("");
+		if (singleView) setMode(initialMode);
+	}, [initialMode, singleView]);
+	// Saved or cancelled in another view of the same artifact, the edit ends here too; saved while it went on, it goes on from the saved version.
+	useEffect(() => {
+		if (!draftKeys || !editing) return;
+		return useArtifactDraftsStore.subscribe((state, previous) => {
+			const before = artifactDraft(draftKeys, previous.drafts);
+			const after = artifactDraft(draftKeys, state.drafts);
+			if (before && !after) endEditing();
+			else if (before && after && before.edit === after.edit && before.fingerprint !== after.fingerprint) setDraftFingerprint(after.fingerprint);
+		});
+	}, [draftKeys, editing, endEditing]);
 	useEffect(() => {
 		onDirtyChange?.(hasUnsavedChanges);
 	}, [hasUnsavedChanges, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+	const mainViewVisible = useMainViewVisible();
 	const saveEditing = useCallback(async () => {
 		const detail = query.data;
 		const expectedFileFingerprint = draftFingerprint || detail?.fileFingerprint;
 		if (source.kind === "snapshot" || source.kind === "local" || !path || !expectedFileFingerprint || saving) return;
+		const fileQueryKey = sessionArtifactFileQueryOptions(sessionId, path, source.kind === "artifact" ? source.rawUrl : undefined).queryKey;
+		const draftSave = beginArtifactDraftSave(artifactDraft(draftKeys), draft, JSON.stringify([hostId, fileQueryKey]));
 		setSaving(true);
 		setSaveError("");
 		try {
@@ -314,18 +347,20 @@ export function FileContentPane({
 						sessionId,
 						hostId,
 					});
-				queryClient.setQueryData(sessionArtifactFileQueryOptions(sessionId, path, source.rawUrl).queryKey, {
+				const outcome = settleArtifactDraftSave(draftSave, saved.fileFingerprint);
+				if (outcome === "superseded") {
+					await queryClient.invalidateQueries({ queryKey: fileQueryKey });
+					return;
+				}
+				queryClient.setQueryData(fileQueryKey, {
 					...detail,
 					content: draft,
 					fileFingerprint: saved.fileFingerprint,
 					size: saved.size,
 				});
+				if (outcome === "ended" && !artifactDraft(draftKeys)) endEditing();
 				// The session's artifact list carries each file's modified time.
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
-				setEditing(false);
-				setDraft("");
-				setDraftFingerprint("");
-				setMode(initialMode);
 				return;
 			}
 			if (source.kind === "memory") {
@@ -367,11 +402,13 @@ export function FileContentPane({
 			setDraft("");
 			setDraftFingerprint("");
 		} catch (error) {
-			const errObj = error as { code?: string; status?: number } | null;
-			const isConflict = errObj?.code === "WORKSPACE_FILE_STALE" || errObj?.code === "ARTIFACT_FILE_STALE" || errObj?.status === 409;
+			const errObj = error as { cause?: { code?: string }; code?: string; status?: number } | null;
+			const code = errObj?.code ?? errObj?.cause?.code;
+			const isConflict = code === "WORKSPACE_FILE_STALE" || code === "ARTIFACT_FILE_STALE" || errObj?.status === 409;
 			if (isConflict) {
 				const refreshed = await query.refetch({ cancelRefetch: false }).catch(() => undefined);
 				if (refreshed?.data?.fileFingerprint) {
+					// Only here, not in the kept draft: a view opened later has not shown the conflict yet.
 					setDraftFingerprint(refreshed.data.fileFingerprint);
 				}
 			}
@@ -379,9 +416,9 @@ export function FileContentPane({
 		} finally {
 			setSaving(false);
 		}
-	}, [commitSha, draft, draftFingerprint, initialMode, path, query, queryClient, saving, scope, sessionId, source, hostId, t]);
+	}, [commitSha, draft, draftFingerprint, draftKeys, endEditing, path, query, queryClient, saving, scope, sessionId, source, hostId, t]);
 	useEffect(() => {
-		if (!active || !editing) return;
+		if (!active || !editing || !mainViewVisible) return;
 		const onSaveShortcut = (event: KeyboardEvent) => {
 			if (
 				event.key.toLowerCase() !== "s"
@@ -394,7 +431,7 @@ export function FileContentPane({
 		};
 		window.addEventListener("keydown", onSaveShortcut, true);
 		return () => window.removeEventListener("keydown", onSaveShortcut, true);
-	}, [active, editing, hasUnsavedChanges, saveEditing, saving]);
+	}, [active, editing, hasUnsavedChanges, mainViewVisible, saveEditing, saving]);
 	const refetch = refreshSource;
 	const retryAction = <span data-file-annotation-retry={annotationRange?.requestKey}><RetryButton onClick={() => void refetch()} /></span>;
 
@@ -477,7 +514,8 @@ export function FileContentPane({
 				detail={displayDetail}
 				editing={editing && effectiveMode === "file"}
 				revealLine={initialLine ? { line: initialLine, requestKey: initialRequestKey } : undefined}
-				onEditChange={setDraft}
+				onEditChange={changeDraft}
+				draftKeys={draftKeys}
 				onContentReady={onContentReady}
 				onRevealLineConsumed={onInitialLineConsumed}
 				scope={scope}
@@ -502,17 +540,15 @@ export function FileContentPane({
 		if (source.kind !== "memory") {
 			cancelFileAnnotations(annotation, (target) => target.surface !== "review" && target.path === detail.path);
 		}
-		setDraft(detail.content);
-		setDraftFingerprint(detail.fileFingerprint ?? "");
+		const kept = artifactDraft(draftKeys);
+		setDraft(kept?.content ?? detail.content);
+		setDraftFingerprint(kept?.fingerprint ?? detail.fileFingerprint ?? "");
 		setSaveError("");
 		setEditing(true);
 	};
 	const cancelEditing = () => {
-		setEditing(false);
-		setDraft("");
-		setDraftFingerprint("");
-		setSaveError("");
-		if (singleView) setMode(initialMode);
+		if (draftKeys) discardArtifactDraft(draftKeys);
+		endEditing();
 	};
 	const unsavedIndicator = hasUnsavedChanges && !onDirtyChange ? (
 		<span
@@ -746,8 +782,21 @@ function artifactOriginOf(source: FilesSource): string | undefined {
 	}
 }
 
-function CompleteFileView({ active = true, annotationReady = true, annotationRange, annotation, commitSha, detail, editing, markdownEditing = false, mediaKind, onContentReady, onEditChange, onRevealLineConsumed, revealLine, scope, sessionId, hostId, source, version }: { active?: boolean; annotationReady?: boolean; annotationRange?: FileAnnotationRange; annotation: FileAnnotationModel; commitSha?: string; detail: WorkspaceFileDetail; editing: boolean; markdownEditing?: boolean; mediaKind?: FileMediaKind; onContentReady?: () => void; onEditChange: (content: string) => void; onRevealLineConsumed?: (requestKey: number) => void; revealLine?: { line: number; requestKey: number }; scope: WorkspaceDiffScope; sessionId: string; hostId?: string; source: FilesSource; version: number | string }) {
+function CompleteFileView({ active = true, annotationReady = true, annotationRange, annotation, commitSha, detail: fileDetail, draftKeys, editing, markdownEditing = false, mediaKind, onContentReady, onEditChange, onRevealLineConsumed, revealLine, scope, sessionId, hostId, source, version }: { active?: boolean; annotationReady?: boolean; annotationRange?: FileAnnotationRange; annotation: FileAnnotationModel; commitSha?: string; detail: WorkspaceFileDetail; draftKeys?: readonly string[]; editing: boolean; markdownEditing?: boolean; mediaKind?: FileMediaKind; onContentReady?: () => void; onEditChange: (content: string) => void; onRevealLineConsumed?: (requestKey: number) => void; revealLine?: { line: number; requestKey: number }; scope: WorkspaceDiffScope; sessionId: string; hostId?: string; source: FilesSource; version: number | string }) {
 	const { t } = useTranslation();
+	// An open editor owns its text: a newer version of the file read behind it must not replace what is typed.
+	const openedKey = editing ? JSON.stringify([hostId, sessionId, fileDetail.path]) : "";
+	const opened = useRef<{ key: string; text?: Pick<WorkspaceFileDetail, "content" | "fileFingerprint"> }>({ key: "" });
+	if (opened.current.key !== openedKey) {
+		const kept = artifactDraft(draftKeys);
+		opened.current = {
+			key: openedKey,
+			text: !editing ? undefined : kept
+				? { content: kept.content, fileFingerprint: `draft:${crypto.randomUUID()}` }
+				: { content: fileDetail.content, fileFingerprint: fileDetail.fileFingerprint },
+		};
+	}
+	const detail = { ...fileDetail, ...opened.current.text };
 	const needsRevision = !mediaKind && source.kind !== "artifact" && source.kind !== "snapshot" && source.kind !== "memory" && source.kind !== "local" && (detail.deleted || detail.contentTruncated) && !detail.imageMediaType;
 	const revision = useQuery({
 		...sessionSourceFileRevisionQueryOptions({ commitSha, path: detail.path, scope, sessionId, hostId, side: detail.deleted ? "before" : "after", source, workspaceVersion: detail.workspaceVersion }),

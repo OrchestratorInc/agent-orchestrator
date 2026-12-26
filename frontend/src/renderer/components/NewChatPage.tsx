@@ -122,6 +122,15 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const orchestrators = useOrchestratorMode() === "v2";
 	const draftRevision = useUiStore((state) => state.newChatDraftRevision);
 	const draftScope = useMemo(() => newChatDraftScope(hostId), [hostId]);
+	// A restored draft reports its text and caret too; only an edit counts as typing.
+	const [restoredDraft, setRestoredDraft] = useState(() => ({ revision: draftRevision, text: readChatSessionDraft(draftScope).composer.text }));
+	if (restoredDraft.revision !== draftRevision) {
+		setRestoredDraft({ revision: draftRevision, text: readChatSessionDraft(draftScope).composer.text });
+	}
+	const { noteBriefTyped } = task;
+	const noteComposerInput = useCallback((text: string) => {
+		if (text && text !== restoredDraft.text) noteBriefTyped();
+	}, [noteBriefTyped, restoredDraft.text]);
 	// Drafts are kept per computer, so the typed brief follows the switch and
 	// joins any brief already waiting there. Staged attachments live on the
 	// computer that staged them and stay behind.
@@ -736,6 +745,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 						{hostId ? null : <MobileConnected />}
 					</>
 				}
+				onComposerInput={task.briefTyped ? undefined : noteComposerInput}
 				onSend={send}
 				busy={pending}
 				// The Cloud session started for this task is still coming up.

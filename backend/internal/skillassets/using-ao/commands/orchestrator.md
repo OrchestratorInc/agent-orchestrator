@@ -64,7 +64,7 @@ remove its PR watch tool. Attach PR watch only when the objective has you come
 back to the same pull requests, or the user asks you to watch one. Watches
 already set still fire after it is removed. Enabling the tool creates no watches.
 Record which PRs qualify, the trigger and the next action in the rules, then
-use `ao follow-up watch --pr` for each qualifying PR. Add a daily 9 am brief
+use `ao follow-up watch --requested-by <who> --pr` for each qualifying PR. Add a daily 9 am brief
 only when the objective needs it. Turning it off preserves user-created routines. Pass the whole
 text; an empty string clears them, and the orchestrator then writes its own.
 These are separate from `--orchestrator-rules`, which are the user's and win
