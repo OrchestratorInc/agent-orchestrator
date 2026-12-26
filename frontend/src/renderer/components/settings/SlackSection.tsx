@@ -1,14 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { retryCloudRead } from "../../hooks/useTeams";
 import { useSlackOrchestrators, type SlackOrchestrator } from "../../hooks/useSlackOrchestrators";
 import { aoBridge } from "../../lib/bridge";
 import type { CloudCpSlackBot, CloudCpSlackBotList, CloudCpSlackBotPlace, CloudCpSlackConnectionResponse, CloudCpUpdateSlackBotRequest } from "../../lib/cloud-cp";
 import { slackBotsQueryKey, slackConnectionQueryKey, slackErrorMessage, slackKeepsApp, startSlackAttempt } from "../../lib/slack-connect";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -114,6 +116,102 @@ function samePlace(a: CloudCpSlackBotPlace, b: CloudCpSlackBotPlace) {
 	return a.projectId === b.projectId && a.hostId === b.hostId;
 }
 
+type Option = { id: string; label: string };
+
+/** Everyone or everything (null), or only those picked, saved once when the menu closes. */
+function ChoiceMenu({ label, all, empty, options, value, disabled, onOpen, onChange }: {
+	label: string;
+	all: string;
+	empty: string;
+	options: Option[];
+	value: string[] | null;
+	disabled: boolean;
+	onOpen?: () => void;
+	onChange: (value: string[] | null) => void;
+}) {
+	const { t, i18n } = useTranslation();
+	const [draft, setDraft] = useState(value);
+	const latest = useRef(value);
+	const [open, setOpen] = useState(false);
+	const pick = (next: string[] | null) => {
+		latest.current = next;
+		setDraft(next);
+	};
+	const shown = open ? draft : value;
+	const known = [...options, ...(shown ?? []).filter((id) => !options.some((option) => option.id === id)).map((id) => ({ id, label: id }))];
+	const names = known.filter((option) => shown?.includes(option.id)).map((option) => option.label);
+	const summary = shown === null ? all : names.length === 0 ? t("settings.slack.none") : new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(names);
+	return (
+		<DropdownMenu
+			open={open}
+			onOpenChange={(next) => {
+				setOpen(next);
+				if (next) {
+					pick(value);
+					onOpen?.();
+				} else if (JSON.stringify(latest.current) !== JSON.stringify(value)) onChange(latest.current);
+			}}
+		>
+			<DropdownMenuTrigger asChild>
+				<Button aria-label={`${label}: ${summary}`} className="max-w-full" disabled={disabled} size="sm" type="button" variant="secondary"><span className="truncate">{summary}</span></Button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
+				<DropdownMenuCheckboxItem checked={draft === null} onCheckedChange={(checked) => pick(checked ? null : [])} onSelect={(event) => event.preventDefault()}>{all}</DropdownMenuCheckboxItem>
+				<DropdownMenuSeparator />
+				{known.length === 0 ? <DropdownMenuLabel>{empty}</DropdownMenuLabel> : null}
+				{known.map((option) => (
+					<DropdownMenuCheckboxItem
+						checked={draft?.includes(option.id) ?? false}
+						key={option.id}
+						onCheckedChange={(checked) => pick(checked ? [...(draft ?? []), option.id] : (draft ?? []).filter((id) => id !== option.id))}
+						onSelect={(event) => event.preventDefault()}
+					>
+						{option.label}
+					</DropdownMenuCheckboxItem>
+				))}
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
+type ChoiceProps = { orgId: string; bot: CloudCpSlackBot; disabled: boolean; onChange: (rules: CloudCpUpdateSlackBotRequest) => void };
+
+function PeopleRow({ orgId, bot, disabled, onChange }: ChoiceProps) {
+	const { t } = useTranslation();
+	const { client, ready, scope, errorOf } = useSlack(orgId);
+	const members = useQuery({
+		queryKey: ["cloud-slack-members", scope.baseUrl, scope.userId, orgId],
+		enabled: ready,
+		retry: retryCloudRead,
+		queryFn: async ({ signal }) => (await client.listOrgMembers(orgId, { signal })).members,
+	});
+	const options = (members.data ?? []).filter((member) => member.userId !== scope.userId).map((member) => ({ id: member.userId, label: member.displayName || member.email }));
+	return (
+		<SettingsRow label={t("settings.slack.people")} description={members.error ? <span className="text-error" role="alert">{errorOf(members.error)}</span> : t("settings.slack.peopleDescription")}>
+			<ChoiceMenu label={t("settings.slack.people")} all={t("settings.slack.peopleAll")} empty={t("settings.slack.noPeople")} options={options} value={bot.people ?? null} disabled={disabled || !members.data} onChange={(people) => onChange({ people })} />
+		</SettingsRow>
+	);
+}
+
+const slackChannelsQueryKey = (scope: Parameters<typeof slackBotsQueryKey>[0], bot: CloudCpSlackBot) => ["cloud-slack-channels", ...slackBotsQueryKey(scope), bot.hostId ?? "", bot.projectId, bot.appId ?? ""];
+
+function ChannelsRow({ orgId, bot, disabled, onChange }: ChoiceProps) {
+	const { t } = useTranslation();
+	const { client, ready, scope, errorOf } = useSlack(orgId);
+	const channels = useQuery({
+		queryKey: slackChannelsQueryKey(scope, bot),
+		enabled: ready,
+		retry: false,
+		queryFn: async ({ signal }) => (await client.listSlackBotChannels(orgId, bot, { signal })).channels,
+	});
+	const options = (channels.data ?? []).map(({ id, name, private: hidden }) => ({ id, label: hidden ? t("settings.slack.privateChannel", { name: `#${name}` }) : `#${name}` }));
+	return (
+		<SettingsRow label={t("settings.slack.channelList")} description={channels.error ? <span className="text-error" role="alert">{errorOf(channels.error)}</span> : t("settings.slack.channelListDescription")}>
+			<ChoiceMenu label={t("settings.slack.channelList")} all={t("settings.slack.channelsAll")} empty={t("settings.slack.noChannels")} options={options} value={bot.channelIds ?? null} disabled={disabled || !channels.data} onOpen={() => void channels.refetch()} onChange={(channelIds) => onChange({ channelIds })} />
+		</SettingsRow>
+	);
+}
+
 function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 	orgId: string;
 	orchestrator: SlackOrchestrator;
@@ -123,7 +221,7 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 	showRules?: boolean;
 }) {
 	const { t } = useTranslation();
-	const { client, connectionKey, connectionQuery, botsKey, errorOf } = useSlack(orgId);
+	const { client, scope, connectionKey, connectionQuery, botsKey, errorOf } = useSlack(orgId);
 	const queryClient = useQueryClient();
 	const [removing, setRemoving] = useState(false);
 	const { computer, place } = orchestrator;
@@ -165,6 +263,16 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 		},
 		onError: reread,
 	});
+	const reinstall = useMutation({
+		mutationFn: ({ bot: at }: { bot: CloudCpSlackBot; channelsKey: readonly unknown[] }) => client.reinstallSlackBot(orgId, at),
+		onMutate,
+		onSuccess: ({ bot: installed }, { bot: at, channelsKey }, started) => {
+			void queryClient.invalidateQueries({ queryKey: channelsKey });
+			return setBot(started, at, installed);
+		},
+		onError: reread,
+	});
+	const busy = change.isPending || remove.isPending || reinstall.isPending;
 	const forget = remove.variables?.forget === true || slackKeepsApp(remove.error);
 	const rules = { teammates: bot?.teammates ?? false, channels: bot?.channels ?? true, ...(change.isPending ? change.variables.rules : {}) };
 	const linkFirst = computer && !computer.linked
@@ -189,18 +297,23 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 						<Button aria-label={showWhere ? `${t("settings.slack.add")}: ${name}` : undefined} disabled={!connection || connection.reconnect} loading={add.isPending} onClick={() => add.mutate(place)} size="sm" type="button" variant="secondary">{t("settings.slack.add")}</Button>
 					)
 				) : bot.state !== "creating" ? (
-					<Button aria-label={showWhere ? `${t("settings.slack.remove")}: ${name}` : undefined} disabled={change.isPending} onClick={() => { remove.reset(); setRemoving(true); }} size="sm" type="button" variant="destructive-ghost">{t("settings.slack.remove")}</Button>
+					<Button aria-label={showWhere ? `${t("settings.slack.remove")}: ${name}` : undefined} disabled={change.isPending || reinstall.isPending} onClick={() => { remove.reset(); setRemoving(true); }} size="sm" type="button" variant="destructive-ghost">{t("settings.slack.remove")}</Button>
 				) : null}
 			</SettingsRow>
 			{showRules && bot?.state === "active" ? (
 				<>
 					{bot.hostId === undefined ? (
 						<SettingsRow label={t("settings.slack.teammates")} description={t("settings.slack.teammatesDescription")}>
-							<Switch aria-label={t("settings.slack.teammates")} checked={rules.teammates} disabled={change.isPending || remove.isPending} onCheckedChange={(teammates) => change.mutate({ at: bot, rules: { teammates } })} />
+							<Switch aria-label={t("settings.slack.teammates")} checked={rules.teammates} disabled={busy} onCheckedChange={(teammates) => change.mutate({ at: bot, rules: { teammates } })} />
 						</SettingsRow>
 					) : null}
+					{bot.hostId === undefined && rules.teammates ? <PeopleRow orgId={orgId} bot={bot} disabled={busy} onChange={(choice) => change.mutate({ at: bot, rules: choice })} /> : null}
 					<SettingsRow label={t("settings.slack.channels")} description={t("settings.slack.channelsDescription")}>
-						<Switch aria-label={t("settings.slack.channels")} checked={rules.channels} disabled={change.isPending || remove.isPending} onCheckedChange={(channels) => change.mutate({ at: bot, rules: { channels } })} />
+						<Switch aria-label={t("settings.slack.channels")} checked={rules.channels} disabled={busy} onCheckedChange={(channels) => change.mutate({ at: bot, rules: { channels } })} />
+					</SettingsRow>
+					{rules.channels ? <ChannelsRow orgId={orgId} bot={bot} disabled={busy} onChange={(choice) => change.mutate({ at: bot, rules: choice })} /> : null}
+					<SettingsRow label={t("settings.slack.reinstallTitle")} description={reinstall.error ? <span className="text-error" role="alert">{errorOf(reinstall.error)}</span> : t("settings.slack.reinstallDescription")}>
+						<Button disabled={busy && !reinstall.isPending} loading={reinstall.isPending} onClick={() => reinstall.mutate({ bot, channelsKey: slackChannelsQueryKey(scope, bot) })} size="sm" type="button" variant="secondary">{t("settings.slack.reinstall")}</Button>
 					</SettingsRow>
 					{change.error ? <div className="settings-row-bar text-xs text-destructive" role="alert">{errorOf(change.error)}</div> : null}
 				</>

@@ -1893,6 +1893,46 @@ export interface paths {
         patch: operations["updateSlackBot"];
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot/reinstall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Installs the bot's Slack app again, with the permissions this version asks for. Its messages and channels stay. Refusals are those of createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed. */
+        post: operations["reinstallSlackBot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The Slack channels the bot was added to, by name. 409 SLACK_REINSTALL when its app lacks the permission to list them. */
+        get: operations["listSlackBotChannels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot": {
         parameters: {
             query?: never;
@@ -1917,6 +1957,52 @@ export interface paths {
         head?: never;
         /** @description As updateSlackBot. Only the owner can use a computer's bot, so teammates true is 409 SLACK_OWNER_ONLY. */
         patch: operations["updateComputerSlackBot"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot/reinstall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Installs the bot's Slack app again, with the permissions this version asks for. Its messages and channels stay. Refusals are those of createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed. */
+        post: operations["reinstallComputerSlackBot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        /** @description The Slack channels the bot was added to, by name. 409 SLACK_REINSTALL when its app lacks the permission to list them. */
+        get: operations["listComputerSlackBotChannels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/cloud/v1/orgs/{orgId}/service-keys": {
@@ -7042,12 +7128,28 @@ export interface components {
             teammates?: boolean;
             /** @description The bot answers in channels, not only in direct messages. Absent means true. */
             channels?: boolean;
+            /** @description User ids of the only teammates who may use the bot while teammates is true. Null or absent means all of them. */
+            people?: string[] | null;
+            /** @description Slack ids of the only channels the bot answers in while channels is true. Null or absent means all of them. */
+            channelIds?: string[] | null;
             /** Format: date-time */
             createdAt: string;
         };
         UpdateSlackBotInput: {
             teammates?: boolean;
             channels?: boolean;
+            /** @description Null for all teammates. */
+            people?: string[] | null;
+            /** @description Null for all channels. */
+            channelIds?: string[] | null;
+        };
+        SlackChannel: {
+            id: string;
+            name: string;
+            private: boolean;
+        };
+        SlackChannelList: {
+            channels: components["schemas"]["SlackChannel"][];
         };
         SlackBotResponse: {
             bot: components["schemas"]["SlackBot"] | null;
@@ -16731,6 +16833,54 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    reinstallSlackBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reinstalled bot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSlackBotChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bot's channels. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackChannelList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getComputerSlackBot: {
         parameters: {
             query?: never;
@@ -16839,6 +16989,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    reinstallComputerSlackBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reinstalled bot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listComputerSlackBotChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bot's channels. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackChannelList"];
                 };
             };
             default: components["responses"]["Error"];

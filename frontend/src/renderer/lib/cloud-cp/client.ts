@@ -120,6 +120,7 @@ import type { CloudCpCreditLedger,
 	CloudCpSlackBotList,
 	CloudCpSlackBotPlace,
 	CloudCpSlackBotResponse,
+	CloudCpSlackChannelList,
 	CloudCpSlackConnectionResponse,
 	CloudCpUpdateSlackBotRequest,
 	CloudCpSetServiceKeyComputersInput,
@@ -401,6 +402,10 @@ export interface CloudCpClient {
 	/** Makes and installs the orchestrator's Slack app; it can take a minute or two. */
 	createSlackBot(orgId: string, place: CloudCpSlackBotPlace, options?: CloudCpRequestOptions): Promise<CloudCpSlackBotResponse>;
 	updateSlackBot(orgId: string, place: CloudCpSlackBotPlace, body: CloudCpUpdateSlackBotRequest, options?: CloudCpRequestOptions): Promise<CloudCpSlackBotResponse>;
+	/** Installs the bot's app again, with the permissions asked for now. */
+	reinstallSlackBot(orgId: string, place: CloudCpSlackBotPlace, options?: CloudCpRequestOptions): Promise<CloudCpSlackBotResponse>;
+	/** The channels the bot was added to in Slack. */
+	listSlackBotChannels(orgId: string, place: CloudCpSlackBotPlace, options?: CloudCpRequestOptions): Promise<CloudCpSlackChannelList>;
 	/** forget also drops a bot whose app Slack does not let the caller delete. */
 	deleteSlackBot(orgId: string, place: CloudCpSlackBotPlace, options?: CloudCpRequestOptions & { forget?: boolean }): Promise<void>;
 	updateProject(
@@ -1519,6 +1524,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		listSlackBots: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/slack/bots`, { signal: o?.signal }),
 		createSlackBot: (orgId, place, o) => requestJson("POST", slackBotPath(orgId, place), { resourceForbidden: true, signal: o?.signal }),
 		updateSlackBot: (orgId, place, body, o) => requestJson("PATCH", slackBotPath(orgId, place), { body, resourceForbidden: true, signal: o?.signal }),
+		reinstallSlackBot: (orgId, place, o) => requestJson("POST", `${slackBotPath(orgId, place)}/reinstall`, { resourceForbidden: true, signal: o?.signal }),
+		listSlackBotChannels: (orgId, place, o) => requestJson("GET", `${slackBotPath(orgId, place)}/channels`, { resourceForbidden: true, signal: o?.signal }),
 		deleteSlackBot: (orgId, place, o) =>
 			requestVoid("DELETE", slackBotPath(orgId, place), { query: { forget: o?.forget ? "true" : undefined }, resourceForbidden: true, signal: o?.signal }),
 		deleteProject: (orgId, projectId, o) =>

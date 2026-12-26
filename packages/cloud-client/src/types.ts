@@ -98,6 +98,8 @@ export type ConnectSlackInput = Schemas["ConnectSlackInput"];
 export type SlackBot = Schemas["SlackBot"];
 export type UpdateSlackBotInput = Schemas["UpdateSlackBotInput"];
 export type SlackBotList = Schemas["SlackBotList"];
+export type SlackChannel = Schemas["SlackChannel"];
+export type SlackChannelList = Schemas["SlackChannelList"];
 /** The orchestrator a bot belongs to: a Cloud project, or with hostId a project on that computer. */
 export type SlackBotPlace = Pick<SlackBot, "projectId" | "hostId">;
 export type SlackBotResponse = Schemas["SlackBotResponse"];

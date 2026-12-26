@@ -7,6 +7,7 @@ import type {
   SlackBotList,
   SlackBotPlace,
   SlackBotResponse,
+  SlackChannelList,
   SlackConnectionResponse,
   UpdateSlackBotInput,
   SetServiceKeyComputersInput,
@@ -566,6 +567,14 @@ export class CloudClient {
 
   updateSlackBot(orgId: string, place: SlackBotPlace, input: UpdateSlackBotInput, options: RequestOptions = {}): Promise<SlackBotResponse> {
     return this.request(this.slackBotPath(orgId, place), { method: "PATCH", body: input, signal: options.signal });
+  }
+
+  reinstallSlackBot(orgId: string, place: SlackBotPlace, options: RequestOptions = {}): Promise<SlackBotResponse> {
+    return this.request(`${this.slackBotPath(orgId, place)}/reinstall`, { method: "POST", signal: options.signal });
+  }
+
+  listSlackBotChannels(orgId: string, place: SlackBotPlace, options: RequestOptions = {}): Promise<SlackChannelList> {
+    return this.request(`${this.slackBotPath(orgId, place)}/channels`, options);
   }
 
   /** forget also drops a bot whose app Slack does not let the caller delete; the app stays in Slack. */

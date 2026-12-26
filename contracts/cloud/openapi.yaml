@@ -4148,6 +4148,45 @@ paths:
           description: The bot is gone.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot/reinstall:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: reinstallSlackBot
+      tags: [Slack]
+      description: >-
+        Installs the bot's Slack app again, with the permissions this version
+        asks for. Its messages and channels stay. Refusals are those of
+        createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed.
+      responses:
+        "200":
+          description: The reinstalled bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot/channels:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listSlackBotChannels
+      tags: [Slack]
+      description: >-
+        The Slack channels the bot was added to, by name. 409 SLACK_REINSTALL
+        when its app lacks the permission to list them.
+      responses:
+        "200":
+          description: The bot's channels.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackChannelList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4227,6 +4266,57 @@ paths:
       responses:
         "204":
           description: The bot is gone.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot/reinstall:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/RemoteHostId"
+      - name: projectId
+        in: path
+        required: true
+        description: The project's id on that computer.
+        schema:
+          type: string
+    post:
+      operationId: reinstallComputerSlackBot
+      tags: [Slack]
+      description: >-
+        Installs the bot's Slack app again, with the permissions this version
+        asks for. Its messages and channels stay. Refusals are those of
+        createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed.
+      responses:
+        "200":
+          description: The reinstalled bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot/channels:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/RemoteHostId"
+      - name: projectId
+        in: path
+        required: true
+        description: The project's id on that computer.
+        schema:
+          type: string
+    get:
+      operationId: listComputerSlackBotChannels
+      tags: [Slack]
+      description: >-
+        The Slack channels the bot was added to, by name. 409 SLACK_REINSTALL
+        when its app lacks the permission to list them.
+      responses:
+        "200":
+          description: The bot's channels.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackChannelList"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/service-keys:
@@ -14701,6 +14791,20 @@ components:
           description: >-
             The bot answers in channels, not only in direct messages. Absent
             means true.
+        people:
+          type: [array, "null"]
+          description: >-
+            User ids of the only teammates who may use the bot while teammates
+            is true. Null or absent means all of them.
+          items:
+            type: string
+        channelIds:
+          type: [array, "null"]
+          description: >-
+            Slack ids of the only channels the bot answers in while channels is
+            true. Null or absent means all of them.
+          items:
+            type: string
         createdAt:
           type: string
           format: date-time
@@ -14712,6 +14816,38 @@ components:
           type: boolean
         channels:
           type: boolean
+        people:
+          type: [array, "null"]
+          description: Null for all teammates.
+          maxItems: 500
+          items:
+            type: string
+        channelIds:
+          type: [array, "null"]
+          description: Null for all channels.
+          maxItems: 500
+          items:
+            type: string
+    SlackChannel:
+      type: object
+      additionalProperties: false
+      required: [id, name, private]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        private:
+          type: boolean
+    SlackChannelList:
+      type: object
+      additionalProperties: false
+      required: [channels]
+      properties:
+        channels:
+          type: array
+          items:
+            $ref: "#/components/schemas/SlackChannel"
     SlackBotResponse:
       type: object
       additionalProperties: false
