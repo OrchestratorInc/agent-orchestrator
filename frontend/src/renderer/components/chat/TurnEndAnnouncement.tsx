@@ -55,9 +55,11 @@ export function TurnEndAnnouncement({ quiet, turns, viewportRef }: {
 	useEffect(() => {
 		for (const turn of turns) {
 			// A sent message keeps its key when the daemon gives its turn an id; a steered turn keeps its id.
-			const ids = turn.turnId && !turn.earlierSegment ? [turn.key, turn.turnId] : [turn.key];
+			const ids = turn.turnId ? [turn.key, turn.turnId] : [turn.key];
 			if (turn.live) ids.forEach((id) => running.current.add(id));
-			else if (turn.outcome && ids.filter((id) => running.current.delete(id)).length > 0 && !turn.earlierSegment) {
+			else if (turn.earlierSegment) {
+				if (turn.turnId && running.current.delete(turn.key)) running.current.add(turn.turnId);
+			} else if (turn.outcome && ids.filter((id) => running.current.delete(id)).length > 0) {
 				const row = viewportRef.current?.querySelector(`[data-chat-turn="${CSS.escape(turn.key)}"]`);
 				const reply = turn.items.findLast((item) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "");
 				const shown = reply && (row ? row.querySelector(`[data-chat-focus-id="${CSS.escape(reply.id)}"]`) : !quiet);
