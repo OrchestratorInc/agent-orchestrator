@@ -2512,6 +2512,7 @@ func withAPICause(mapped, cause error) error {
 func mapSessionError(err error) error {
 	var relaunchErr *sessionmanager.RelaunchError
 	var importRefusedErr *ports.ImportRefusedError
+	var configRefusedErr *ports.AgentConfigRefusedError
 	var cleanupRefused *sessionmanager.CleanupRefusedError
 	var tooOldErr *ports.ChatAgentVersionError
 	var openCodeHistoryErr ports.OpenCodeHistoryError
@@ -2727,6 +2728,8 @@ func mapSessionError(err error) error {
 			"The agent could not resume its saved conversation. Your Orchestrator history is still available.", nil)
 	case errors.Is(err, ports.ErrAgentAuthRequired):
 		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but the project credential was rejected", nil)
+	case errors.As(err, &configRefusedErr):
+		return apierr.Conflict("AGENT_CONFIG_REFUSED", configRefusedErr.Message, nil)
 	case errors.Is(err, ports.ErrUnsupportedEffort):
 		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
 	case errors.Is(err, ports.ErrStandingInstructionsUnsupported):

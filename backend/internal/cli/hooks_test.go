@@ -1350,6 +1350,7 @@ func TestHookSemanticAcceptanceFacts(t *testing.T) {
 		domain.HarnessPi,
 		domain.HarnessAmp,
 		domain.HarnessPrimeAgent,
+		domain.HarnessNeovate,
 		domain.HarnessMiniMaxCode,
 	} {
 		t.Run(string(harness), func(t *testing.T) {

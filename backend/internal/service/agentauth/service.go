@@ -483,6 +483,9 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		// must not write the user's own agy login in the keychain.
 		omp.New().AugmentRuntimeEnv(env, s.dataDir)
 	}
+	if plan.AgentID == "neovate" {
+		env["NEOVATE_SELF_UPDATE"] = "none"
+	}
 	// A guided account login points the CLI at the account's own folder.
 	for key, value := range plan.accountEnv {
 		env[key] = value

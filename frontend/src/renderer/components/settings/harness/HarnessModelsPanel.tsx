@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Search } from "@/components/app-icons";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { setAgentEndpoint, useRefreshAfterEndpointChange, type AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
-import { agentModelsQueryOptions } from "../../../hooks/useAgentModelsQuery";
+import { agentModelsQueryOptions, isRefreshingCatalog } from "../../../hooks/useAgentModelsQuery";
 import { useSettings, useUpdateHarnessDefault } from "../../../hooks/useSettings";
 import { acceptsLocalModelID, agentModelDisplayLabel, isConcreteModelID, splitClaudeModels } from "../../../lib/agent-model-choices";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
@@ -27,7 +27,7 @@ const MODELS_PAGE_SIZE = 10;
 export const MULTI_PROVIDER_HARNESSES = new Set<string>([
 	"opencode", "opencode-v2", "kilocode", "pi", "omp", "kimchi", "prime-agent",
 	"crush", "mimo-code", "command-code", "aider", "kimi", "codewhale",
-	"continue", "goose", "vibe", "cline", "autohand", "qwen", "fx",
+	"continue", "goose", "vibe", "cline", "autohand", "qwen", "fx", "neovate",
 ]);
 
 /** The harness catalog, browsed by provider. With a custom endpoint saved,
@@ -272,6 +272,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		{error ? <p role="alert" className="text-xs text-error">{error}</p> : null}
 		{catalog.isPending ? null
 			: !models.length && endpointUnlisted && !normalizedModelSearch ? null
+			: !allModels?.length && isRefreshingCatalog(catalog.data) ? <p role="status" className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.models.refreshing")}</p>
 			: !models.length ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{t(normalizedModelSearch ? "settings.options.noMatches" : acceptsDirectModel ? "settings.harness.models.directEntry" : "settings.harness.models.empty", { agent })}</p>
 			: <ul className={cn(HARNESS_CARD_CLASS, "settings-thin-scrollbar min-h-0 flex-initial overflow-y-auto overscroll-contain")} tabIndex={0} aria-label={t("settings.harness.models.title")}>
 				{visibleModels.map((model) => <li key={model.id} className={cn(HARNESS_CARD_ROW_CLASS, "shrink-0 gap-4")}>

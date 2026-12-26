@@ -17,6 +17,7 @@ import (
 const qwenAuthInput = "i\x7f/auth\r"
 
 var plans = []Plan{
+	neovateLoginPlan(),
 	plan("mastra-code", ActionLogin, "Log in to Mastra Code", []string{"mastracode", "login"}, "Choose an OAuth account or Add an API key in Mastra's native provider chooser. After adding a key, open Mastra Code in build mode and use /model or /setup in the same AO profile to select a build model.", "https://github.com/mastra-ai/mastra/tree/8a0fd46222d8737e4c369291a3efa59e632aadbd/mastracode"),
 	plan("docker-agent", ActionSetup, "Set up Docker Agent", []string{"docker-agent", "setup"}, "Native model setup: connect Anthropic, OpenAI or Google and Docker Agent saves the key in its own env file, which Orchestrator's default configuration uses. To use your own YAML, set AO_DOCKER_AGENT_CONFIG to its absolute path. Authorization is checked by the provider on a live turn.", "https://docs.docker.com/ai/docker-agent/getting-started/quickstart/"),
 	loginMenuPlan("claude-code", "claude-login", nil, "Log in to Claude Code", []string{"claude", "auth", "login"}, "Choose Claude subscription, Anthropic Console, SSO, or setup token", "https://code.claude.com/docs/en/installation"),
@@ -267,6 +268,18 @@ func piLoginPlan() Plan {
 		{Text: "0.0%/"},
 		{Text: "Pi can explain its own features"},
 	}
+	p.sendInitialInputOnReadyTimeout = true
+	return p
+}
+
+// neovateLoginPlan opens Neovate's TUI and injects /login, its only provider
+// setup surface: API keys plus Codex and Qwen account sign-in. The startup
+// banner ends with the /help tip before the composer accepts input; if a
+// future banner drops it, /login is still sent when the ready wait expires.
+func neovateLoginPlan() Plan {
+	p := plan("neovate", ActionSetup, "Set up Neovate Code", []string{"neovate"}, "Neovate opens its provider login picker automatically", "https://github.com/neovateai/neovate-code")
+	p.initialInput = "/login"
+	p.initialInputReadyStates = []shellterm.InitialInputReadyState{{Text: "/help for more information"}}
 	p.sendInitialInputOnReadyTimeout = true
 	return p
 }
