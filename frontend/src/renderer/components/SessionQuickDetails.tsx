@@ -56,6 +56,7 @@ import { cn } from "../lib/utils";
 import { artifactDragProps, pullRequestDragProps } from "../lib/reference-drag";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
 import {
+	isOrchestratorSession,
 	sessionDeliverables,
 	sessionIsActive,
 	sessionWorkspaceReady,
@@ -758,7 +759,7 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 	const toHere = useContinueHere(session);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
 	const cloudTried = useCloudTried(session.workspaceId);
-	const computerMovable = !session.cloud && !session.movedTo && !session.moveStarted && sessionIsActive(session) && session.workspaceId !== STANDALONE_WORKSPACE_ID;
+	const computerMovable = !session.cloud && !session.movedTo && !session.moveStarted && sessionIsActive(session) && !isOrchestratorSession(session) && session.workspaceId !== STANDALONE_WORKSPACE_ID;
 	const { targets } = useMoveTargets(computerMovable ? session : undefined, { cachedOnly: true });
 	const move = useMoveSession(computerMovable ? session : undefined);
 	const moving = useMoveStore((state) => {

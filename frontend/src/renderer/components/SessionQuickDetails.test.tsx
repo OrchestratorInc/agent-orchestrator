@@ -271,8 +271,13 @@ describe("SessionQuickDetailsPanel", () => {
 			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
 			remote.unmount();
 
-			moves.toCloud.available = true;
 			computerMoves.targets = [{ hostId: "ao-akl-10", projectId: "proj-9", label: "ao-akl-10", projectName: "agent-orchestrator", orchestrator: false }];
+			// An orchestrator moves only with its whole project.
+			const project = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession({ kind: "orchestrator" })} subagentsAvailable />);
+			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
+			project.unmount();
+
+			moves.toCloud.available = true;
 			renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator session={makeSession({ kind: "orchestrator" })} subagentsAvailable />);
 			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
 		});
