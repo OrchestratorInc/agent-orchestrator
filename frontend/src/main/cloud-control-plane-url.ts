@@ -7,13 +7,20 @@
 /** The daemon the resolver asks: its loopback base URL and a key for this attachment. */
 export type ControlPlaneDaemon = { baseUrl: string; key: string };
 
-export type ControlPlaneUrlResolver = () => Promise<string | null>;
+/** The configured URL, null when the daemon names none, or undefined when no daemon could be asked. */
+export type ControlPlaneUrlResolver = () => Promise<string | null | undefined>;
+
+/** Why there is no control plane to send a request to. */
+export function noControlPlaneMessage(resolved: string | null | undefined): string {
+	return resolved === undefined
+		? "The Orchestrator daemon isn't answering, so Orchestrator Cloud can't be reached. Try again in a moment."
+		: "No Orchestrator Cloud control plane is configured.";
+}
 
 /**
  * Resolve the configured control-plane URL from the attached daemon, once per
  * attachment (a new daemon, or the same port with a new pid, asks again). A
- * failed read is not kept, so the next request asks again; null means no
- * daemon is attached or it names no control plane.
+ * failed read is not kept, so the next request asks again.
  */
 export function createControlPlaneUrlResolver(
 	daemon: () => ControlPlaneDaemon | null,
@@ -22,7 +29,7 @@ export function createControlPlaneUrlResolver(
 	let cached: { key: string; url: Promise<string | null> } | undefined;
 	return () => {
 		const current = daemon();
-		if (!current) return Promise.resolve(null);
+		if (!current) return Promise.resolve(undefined);
 		if (cached?.key !== current.key) {
 			const entry = {
 				key: current.key,
@@ -39,7 +46,7 @@ export function createControlPlaneUrlResolver(
 				if (cached === entry) cached = undefined;
 			});
 		}
-		return cached.url.catch(() => null);
+		return cached.url.catch(() => undefined);
 	};
 }
 

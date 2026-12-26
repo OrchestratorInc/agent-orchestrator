@@ -240,7 +240,7 @@ import { createCloudDesktopProxy, rendererOriginOf } from "./main/cloud-desktop-
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
 import { registerCloudSigninsIpc } from "./main/cloud-browser-signins";
-import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
+import { createControlPlaneUrlResolver, noControlPlaneMessage } from "./main/cloud-control-plane-url";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/posthog-config";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, type ExitFeedbackRequest } from "./shared/exit-feedback";
 import { EXIT_FEEDBACK_MARKER, createExitFeedbackFacts, createExitFeedbackGate, createExitFeedbackSender, decideExitFeedback, parseExitFeedbackOverride } from "./main/exit-feedback";
@@ -4535,7 +4535,7 @@ const remotesIpc = registerRemotesIpc(ipcMain, {
 	getAccountId: async () => (await getCloudSession(cloudDataDir()))?.user.id ?? "",
 	cloudRequest: async (method, path, { body, signal, account } = {}) => {
 		const baseUrl = await cloudControlPlaneUrl();
-		if (!baseUrl) throw new ExpectedIpcError("No Orchestrator Cloud control plane is configured.");
+		if (!baseUrl) throw new ExpectedIpcError(noControlPlaneMessage(baseUrl));
 		return cloudCpProxy.request({
 			baseUrl, path, method, account,
 			...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
@@ -4828,7 +4828,7 @@ registerCloudArtifactIpc({
 	ipcMain,
 	viewSharedArtifact: async (linkId) => {
 		const baseUrl = await cloudControlPlaneUrl();
-		if (!baseUrl) throw new ExpectedIpcError("No Orchestrator Cloud control plane is configured.");
+		if (!baseUrl) throw new ExpectedIpcError(noControlPlaneMessage(baseUrl));
 		const response = await cloudCpProxy.request({ baseUrl, path: `/api/cloud/v1/artifact-shares/${encodeURIComponent(linkId)}/view`, method: "POST" });
 		if (response.status === 401) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to add a shared artifact.");
 		if (response.status === 403 || response.status === 404) throw new ExpectedIpcError("This artifact is no longer shared with you.");

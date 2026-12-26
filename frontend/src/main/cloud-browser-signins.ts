@@ -4,7 +4,7 @@ import { BlockList, isIP } from "node:net";
 import type { CookiesSetDetails } from "electron";
 import { getDomain } from "tldts";
 import type { BrowserImportWarning } from "../shared/browser-profile-import";
-import type { ControlPlaneUrlResolver } from "./cloud-control-plane-url";
+import { noControlPlaneMessage, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 
 export const CLOUD_SIGNINS_PREPARE_CHANNEL = "cloudSignins:prepare";
@@ -96,7 +96,7 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 
 	const call = async (method: string, path: string, body?: unknown): Promise<Response> => {
 		const configured = await deps.controlPlaneUrl();
-		if (!configured) throw new AoError("CLOUD_NOT_CONFIGURED", "No Orchestrator Cloud control plane is configured.");
+		if (!configured) throw new AoError("CLOUD_NOT_CONFIGURED", noControlPlaneMessage(configured));
 		const base = parseCloudBaseUrl(configured).href;
 		const token = await deps.getToken().catch(() => null);
 		if (!token) throw new AoError("CLOUD_SIGNED_OUT", "Sign in to Orchestrator Cloud, then try again.");

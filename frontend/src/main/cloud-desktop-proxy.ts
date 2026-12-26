@@ -116,7 +116,7 @@ export function createCloudDesktopProxy(
 	const targetIsConfigured = async (base: URL): Promise<boolean> => {
 		if (!controlPlaneUrl) return true;
 		const configured = await controlPlaneUrl();
-		return configured !== null && sameControlPlaneUrl(base.href, configured);
+		return typeof configured === "string" && sameControlPlaneUrl(base.href, configured);
 	};
 	let current: Promise<RunningProxy> | undefined;
 	const sessionTokens = new Map<string, string>();
