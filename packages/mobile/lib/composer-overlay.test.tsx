@@ -9,6 +9,7 @@ vi.mock("react-native", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
 		DeviceEventEmitter: { addListener: () => ({ remove: () => {} }) },
+		Dimensions: { get: () => ({ width: 400, height: 800 }) },
 		Keyboard: {
 			isVisible: () => fixtures.keysUp,
 			addListener: (event: string, listener: () => void) => {
@@ -65,6 +66,22 @@ afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstu
 const hostType = (node: ReactTestInstance): string => (typeof node.type === "string" ? node.type : "");
 
 describe("composer overlay over the keyboard", () => {
+	// Android's back gesture starts as a touch at the screen's edge. Closing on it
+	// left the gesture to the keyboard, which it then hid.
+	it("waits for a touch at Android's screen edge to lift before it closes", () => {
+		fixtures.os = "android";
+		const onDismiss = vi.fn();
+		act(() => { renderer = create(<ComposerOverlay overKeyboard visible onDismiss={onDismiss}><></></ComposerOverlay>); });
+		const band = renderer!.root.findAll((node) => hostType(node) === "Pressable")[0];
+		const touch = (pageX: number) => ({ nativeEvent: { pageX } });
+		for (const pageX of [3, 397]) act(() => band.props.onPressIn(touch(pageX)));
+		expect(onDismiss).not.toHaveBeenCalled();
+		act(() => band.props.onTouchEnd(touch(41)));
+		expect(onDismiss).toHaveBeenCalledOnce();
+		act(() => band.props.onPressIn(touch(200)));
+		expect(onDismiss).toHaveBeenCalledTimes(2);
+	});
+
 	// The touch areas that put it away are hidden from screen readers, so
 	// VoiceOver needs its escape gesture to do it.
 	it("puts itself away on VoiceOver's escape while up, and not while hidden", () => {

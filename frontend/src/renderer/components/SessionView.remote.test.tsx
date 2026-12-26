@@ -23,6 +23,8 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	...await importOriginal<typeof import("@tanstack/react-router")>(),
 	useNavigate: () => vi.fn(),
 	useBlocker: () => undefined,
+	// No router here: the view reads as not routed, so it takes no session panes.
+	useRouterState: ({ select }: { select: (state: { matches: { params: object }[] }) => unknown }) => select({ matches: [] }),
 }));
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: false, baseUrl: "", client: {} }) }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: undefined, ready: false }) }));

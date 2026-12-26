@@ -143,6 +143,8 @@ vi.mock("@tanstack/react-router", () => ({
 		if (typeof options.enableBeforeUnload === "function") routeBlockerState.files = options as NonNullable<typeof routeBlockerState.files>;
 		else routeBlockerState.options = options as NonNullable<typeof routeBlockerState.options>;
 	},
+	// No router here: the view reads as not routed, so it takes no session panes.
+	useRouterState: ({ select }: { select: (state: { matches: { params: object }[] }) => unknown }) => select({ matches: [] }),
 }));
 
 vi.mock("../lib/platform", () => ({
@@ -974,6 +976,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	cloudSessionsQueryKey: ["cloud-sessions"],
 	useRemoteSessionProject: () => undefined,
 	useRemoteHostWorkspacesQuery: () => ({ data: undefined }),
+	useRemoteWorkspaces: () => ({ data: [], failedHostIds: [] }),
 	workspaceQueryKey: ["workspaces"],
 	workspaceQueryOptions: { queryKey: ["workspaces"], queryFn: async () => workspaceQueryState.data ?? [] },
 	useWorkspaceQuery: () => ({

@@ -503,6 +503,17 @@ function cachedRemoteWorkspaces(queryClient: QueryClient, hostId: string): Works
 	return projects && sessions ? toRemoteWorkspaces(hostId, projects, sessions) : undefined;
 }
 
+/** A machine's project list as last read: the same array until a read changes it. */
+export function cachedRemoteProjects(queryClient: QueryClient, hostId: string) {
+	return queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteProjects>>>(remoteProjectsQueryKey(hostId));
+}
+
+/** The running orchestrator of a project on another machine, from its lists as last read. */
+export function cachedRemoteOrchestrator(queryClient: QueryClient, hostId: string, projectId: string): WorkspaceSession | undefined {
+	const workspace = cachedRemoteWorkspaces(queryClient, hostId)?.find((candidate) => candidate.id === projectId);
+	return workspace ? newestActiveOrchestrator(workspace.sessions) : undefined;
+}
+
 function cachedRemoteReadAt(queryClient: QueryClient, hostId: string): number | undefined {
 	const projectsAt = queryClient.getQueryState(remoteProjectsQueryKey(hostId))?.dataUpdatedAt;
 	const sessionsAt = queryClient.getQueryState(remoteSessionsQueryKey(hostId))?.dataUpdatedAt;
@@ -1379,6 +1390,22 @@ export function useRemoteHostWorkspacesQuery(hostId: string, options: WorkspaceS
 		initialData: () => cachedRemoteWorkspaces(queryClient, hostId),
 		initialDataUpdatedAt: () => cachedRemoteReadAt(queryClient, hostId),
 	});
+}
+
+/** One session on a remote host and its project, from the lists the sidebar
+ * keeps for that host. It never fetches, and follows each sidebar read. */
+export function useCachedRemoteSession(hostId: string, sessionId: string): { workspace: WorkspaceSummary; session: WorkspaceSession } | undefined {
+	const selectSession = useCallback((sessions: Awaited<ReturnType<typeof fetchRemoteSessions>>) => sessions.find((session) => session.id === sessionId), [sessionId]);
+	const session = useQuery({ queryKey: remoteSessionsQueryKey(hostId), queryFn: () => fetchRemoteSessions(hostId), retry: 1, enabled: false, select: selectSession }).data;
+	const projectId = session?.projectId;
+	const selectProject = useCallback((projects: Awaited<ReturnType<typeof fetchRemoteProjects>>) => ({ project: projects.find((project) => project.id === projectId) }), [projectId]);
+	const projects = useQuery({ queryKey: remoteProjectsQueryKey(hostId), queryFn: () => fetchRemoteProjects(hostId), retry: 1, enabled: false, select: selectProject }).data;
+	return useMemo(() => {
+		if (!session || !projects) return undefined;
+		const workspace = toRemoteWorkspaces(hostId, projects.project ? [projects.project] : [], [session])[0];
+		const listed = workspace?.sessions[0];
+		return workspace && listed ? { workspace, session: listed } : undefined;
+	}, [hostId, projects, session]);
 }
 
 // Route-level recovery for a Cloud session that has just been created or whose

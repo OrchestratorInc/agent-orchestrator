@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { Keyboard, type TextInputInstance } from "react-native";
+import { AppState, Keyboard, Platform, type TextInputInstance } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import type { EffortSliderSwitch } from "./useEffortSlider";
 
@@ -42,6 +42,17 @@ export function useKeysWithPickers(field: RefObject<TextInputInstance | null>, s
 			});
 		});
 		return () => { for (const off of unsubscribe) off(); };
+	}, [field, ...switches]); // eslint-disable-line react-hooks/exhaustive-deps
+	// Android's Back goes to the keyboard under an open picker, and leaves the field focused.
+	useEffect(() => {
+		const hidden = Keyboard.addListener("keyboardDidHide", () => {
+			if (Platform.OS !== "android") return;
+			const open = switches.filter((picker) => picker.isOpen());
+			if (!open.length || AppState.currentState !== "active" || !field.current?.isFocused()) return;
+			for (const picker of open) picker.setOpen(false);
+			showKeys(field.current);
+		});
+		return () => hidden.remove();
 	}, [field, ...switches]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 

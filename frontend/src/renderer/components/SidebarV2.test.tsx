@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionUiKey } from "../lib/hosts";
 import type { components } from "../../api/schema";
 import { SidebarV2 as Sidebar } from "./SidebarV2";
+import { orchestratorSidebarLayout, sidebarOrchestrators } from "./projectbots/ProjectBotsSidebar";
 import { SettingsProvider } from "./SettingsDialog";
 import {
 	STANDALONE_PROJECT_KIND,
@@ -412,7 +413,7 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Map<string, boolean>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [] });
+	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Map<string, boolean>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [], pinnedOpen: true });
 	for (const key of Object.keys(botLastMessages)) delete botLastMessages[key];
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
@@ -909,6 +910,44 @@ describe("Sessions and orchestrators", () => {
 		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: sessionUiKey("proj-1", "box-b") }, over: { id: "proj-1" } }));
 		expect(names()[0]).toContain("Nova");
 		expect(names()[1]).toContain("Release");
+	});
+
+	it("lists every machine's pins once, in one Pinned section above the machines, in the order ⌘1–9 opens them", async () => {
+		const user = userEvent.setup();
+		const identity = (name: string) => ({ name, color: "blue", setUp: true, nameSet: true });
+		const local = (id: string, name: string): WorkspaceSummary => ({ ...workspace, id, path: `/tmp/${id}`, sessions: [], identity: identity(name) });
+		const remote: WorkspaceSummary = { ...workspace, id: "proj-mac", path: "/tmp/proj-mac", hostId: "box-b", sessions: [], identity: identity("Release") };
+		const remoteHosts = [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected" as const }];
+		const remoteKey = sessionUiKey("proj-mac", "box-b");
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-a", "proj-b", remoteKey], orchestratorSort: "name", pinnedOrchestratorIds: [remoteKey, "proj-b"] });
+		const workspaces = [local("proj-a", "Alpha"), local("proj-b", "Bravo"), adhoc];
+		renderSidebar({ workspaces, remoteHosts, remoteWorkspaces: [remote] });
+		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
+		const pinnedRows = () => Array.from(section.querySelectorAll("[data-pinned-orchestrators] [data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
+		const rows = () => Array.from(section.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
+
+		// The pins lead the sidebar in pin order, the remote one naming its machine, and leave their machines' groups.
+		expect(section.querySelector("[data-orchestrator-place]")).toHaveAttribute("data-orchestrator-place", "pinned");
+		expect(within(section).getByText("Orchestrators").compareDocumentPosition(section.querySelector('[data-orchestrator-place="pinned"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(pinnedRows()).toEqual(["proj-mac", "proj-b"]);
+		expect(rows()).toEqual(["proj-mac", "proj-b", "proj-a"]);
+		expect(within(section.querySelector<HTMLElement>('[data-pinned-orchestrators] [data-orchestrator-row="proj-mac"]')!).getByText("Box B")).toBeInTheDocument();
+		expect(screen.queryByRole("group", { name: "Box B" })).toBeNull();
+		const { pinned, places } = orchestratorSidebarLayout(sidebarOrchestrators(workspaces, [remote], useSidebarViewStore.getState()), useSidebarViewStore.getState().pinnedOrchestratorIds, remoteHosts);
+		expect([...pinned, ...places.flatMap((place) => place.projects)].map((project) => project.id)).toEqual(rows());
+
+		// A drag reorders the pins among themselves, whatever machine each runs on.
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-b" }, over: { id: remoteKey } }));
+		expect(pinnedRows()).toEqual(["proj-b", "proj-mac"]);
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-a" }, over: { id: "proj-b" } }));
+		expect(useSidebarViewStore.getState().pinnedOrchestratorIds).toEqual(["proj-b", remoteKey]);
+
+		// Its heading folds it, and the fold is kept.
+		await user.click(within(section).getByRole("button", { name: "Pinned" }));
+		expect(within(section).getByRole("button", { name: "Pinned" })).toHaveAttribute("aria-expanded", "false");
+		expect(pinnedRows()).toEqual([]);
+		expect(rows()).toEqual(["proj-a"]);
+		expect(window.localStorage.getItem("ao.sidebar.pinned-open")).toBe("false");
 	});
 
 	it("changes orchestrator density and order independently from the Orchestrators ⋯ menu", async () => {
