@@ -635,7 +635,14 @@ func (m *Manager) runInterfaceTransition(
 			m.applyImportedConfigEnv(ctx, rec, env)
 			if bridgeErr := storageBridge.PrepareInterfaceHandoffStorage(ctx, ports.SessionRef{
 				ID: string(rec.ID), WorkspacePath: rec.Metadata.WorkspacePath,
-				Metadata: map[string]string{ports.MetadataKeyAgentSessionID: transition.NativeConversationID},
+				Metadata: map[string]string{
+					ports.MetadataKeyAgentSessionID: transition.NativeConversationID,
+					"providerConversationId":        rec.Metadata.ProviderConversationID,
+					"latestUserPrompt":              rec.Metadata.LatestUserPrompt,
+					"latestAssistantUpdate":         rec.Metadata.LatestAssistantUpdate,
+					"model":                         rec.Metadata.Model,
+					"effort":                        rec.Metadata.Effort,
+				},
 			}, transition.SourceMode, transition.TargetMode, transition.NativeConversationID, env); bridgeErr != nil {
 				fail("HANDOFF_STORAGE_BRIDGE_FAILED", bridgeErr)
 				return
@@ -910,7 +917,10 @@ func (m *Manager) nativeConversationID(
 	mode := domain.NormalizeSessionMode(rec.Mode)
 	ref := ports.SessionRef{
 		ID: string(rec.ID), WorkspacePath: rec.Metadata.WorkspacePath,
-		Metadata: map[string]string{ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID},
+		Metadata: map[string]string{
+			ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID,
+			"dataDir":                       m.dataDir,
+		},
 	}
 	id, ok, err := handoff.NativeConversationID(ctx, ref, mode, rec.Metadata.ProviderConversationID)
 	if err != nil {

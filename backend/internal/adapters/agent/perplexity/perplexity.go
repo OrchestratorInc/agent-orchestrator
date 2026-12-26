@@ -37,6 +37,15 @@ const (
 	interruptKeys = "\x1b[27u\x1b[27u"
 )
 
+const (
+	metadataKeyProviderConversationID = "providerConversationId"
+	metadataKeyLatestUserPrompt       = "latestUserPrompt"
+	metadataKeyLatestAssistantUpdate  = "latestAssistantUpdate"
+	metadataKeySessionModel           = "model"
+	metadataKeySessionEffort          = "effort"
+	metadataKeyDataDir                = "dataDir"
+)
+
 // Plugin is the Perplexity adapter.
 type Plugin struct {
 	agentbase.Base
@@ -290,7 +299,7 @@ func (p *Plugin) NativeConversationID(
 		return "", false, err
 	}
 	if currentMode == domain.SessionModeChat {
-		stateDir, err := chatStateDir(nil)
+		stateDir, err := chatStateDir(map[string]string{"AO_DATA_DIR": session.Metadata[metadataKeyDataDir]})
 		if err != nil {
 			return "", false, err
 		}
@@ -311,14 +320,32 @@ func (p *Plugin) PrepareInterfaceHandoffStorage(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if from != domain.SessionModeTUI || to != domain.SessionModeChat {
-		return nil
-	}
 	stateDir, err := chatStateDir(env)
 	if err != nil {
 		return err
 	}
-	return bridgestate.PrepareNativeSession(stateDir, nativeConversationID, session.WorkspacePath)
+	if from == domain.SessionModeChat && to == domain.SessionModeTUI {
+		bridgeID := strings.TrimSpace(session.Metadata[metadataKeyProviderConversationID])
+		if bridgeID == "" {
+			return nil
+		}
+		return bridgestate.CloneNativeSession(stateDir, bridgeID, nativeConversationID, session.WorkspacePath)
+	}
+	if from != domain.SessionModeTUI || to != domain.SessionModeChat {
+		return nil
+	}
+	state := bridgestate.NativeSessionState{
+		ID: nativeConversationID, Cwd: session.WorkspacePath, NativeID: nativeConversationID,
+		NativeModel:  strings.TrimSpace(session.Metadata[metadataKeySessionModel]),
+		NativeEffort: strings.TrimSpace(session.Metadata[metadataKeySessionEffort]),
+	}
+	if prompt := strings.TrimSpace(session.Metadata[metadataKeyLatestUserPrompt]); prompt != "" {
+		state.Transcript = append(state.Transcript, bridgestate.TranscriptRow{Role: "user", Text: prompt})
+	}
+	if response := strings.TrimSpace(session.Metadata[metadataKeyLatestAssistantUpdate]); response != "" {
+		state.Transcript = append(state.Transcript, bridgestate.TranscriptRow{Role: "agent", Text: response})
+	}
+	return bridgestate.PrepareNativeSessionState(stateDir, state)
 }
 
 func chatStateDir(env map[string]string) (string, error) {
@@ -331,7 +358,7 @@ func chatStateDir(env map[string]string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		dataDir = filepath.Join(home, ".ao")
+		dataDir = filepath.Join(home, ".ao", "data")
 	}
 	return filepath.Join(dataDir, "chat-bridge", string(domain.HarnessPerplexity)), nil
 }

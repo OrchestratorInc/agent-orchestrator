@@ -14,6 +14,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/bridgestate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -177,6 +178,42 @@ func TestBridgeLoadOfUnknownSessionIsResourceNotFound(t *testing.T) {
 		if !errors.As(err, &requestErr) || requestErr.Code != -32002 {
 			t.Fatalf("load %q = %v, want ACP resource-not-found", id, err)
 		}
+	}
+}
+
+func TestPerplexityHandoffReplaysCheckpointAndResumesNativeSession(t *testing.T) {
+	stateDir := t.TempDir()
+	workspace := t.TempDir()
+	nativeID := "92a74ac6-347b-44eb-bba5-3f41ebc1a8c6"
+	bridgeID := "8f8fa8b6-1877-46d8-b534-f9c02beb52dc"
+	state := bridgestate.NativeSessionState{
+		ID: bridgeID, Cwd: workspace, NativeID: nativeID, NativeModel: "sonar-pro", NativeEffort: "high",
+		Transcript: []bridgestate.TranscriptRow{{Role: "user", Text: "trusted prior-turn marker"}, {Role: "agent", Text: "completed terminal answer"}},
+	}
+	if err := bridgestate.PrepareNativeSessionState(stateDir, state); err != nil {
+		t.Fatal(err)
+	}
+	updates := &recordingUpdater{}
+	recipe, err := RecipeFor(domain.HarnessPerplexity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAgent(ServeConfig{Recipe: recipe, Provider: "perplexity", StateDir: stateDir, Mode: ports.PermissionModeDefault})
+	a.conn = updates
+	if _, err := a.LoadSession(context.Background(), acpsdk.LoadSessionRequest{SessionId: acpsdk.SessionId(nativeID), Cwd: workspace}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"user:trusted prior-turn marker", "agent:completed terminal answer"}
+	if got := updates.texts(); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("handoff history replay = %#v, want %#v", got, want)
+	}
+	sess := a.sessions[acpsdk.SessionId(nativeID)]
+	if sess == nil || sess.state.NativeID != nativeID || sess.cwd != workspace || sess.model != "sonar-pro" || sess.state.NativeEffort != "high" {
+		t.Fatalf("loaded native session lost identity/settings/worktree: %+v", sess)
+	}
+	turn, err := recipe.Build(Turn{Prompt: "continue from marker", Cwd: sess.cwd, Model: sess.model, Effort: sess.state.NativeEffort, NativeID: sess.state.NativeID, NativeModel: sess.state.NativeModel, NativeEffort: sess.state.NativeEffort})
+	if err != nil || !contains(turn.Args, "--resume") || !contains(turn.Args, nativeID) || contains(turn.Args, "--fork") {
+		t.Fatalf("handoff prompt did not resume exact native session: args=%v err=%v", turn.Args, err)
 	}
 }
 
