@@ -9,6 +9,11 @@ Assume the reader knows the product and has never seen the issue.
 **Lead with one line of impact.** Who had what problem, what changes for
 them, and how much does it matter? Scale or severity helps people prioritize.
 
+Read the opening on its own. Can you tell what happened before and what
+this PR changes? Describe the new behavior in the present tense. For a
+measured gain, make the baseline and workload clear up front.
+If the benefit is still a prediction, say so.
+
 Give readers enough to decide in 30 seconds. Often 60–100 words up front
 will do. Give a harder decision the space it deserves. See the
 [example descriptions](examples.md) for a one-line fix, measured speedup,

@@ -5,8 +5,8 @@ facts. Choose the approach that best explains your own change.
 
 ## A one-line fix
 
-**One unused style name in the bot demo was failing design lint on every
-frontend PR.** Removing it took the check from one error to zero.
+**Removing one unused style name from the bot demo fixes a lint error that
+blocked every frontend PR.** Design lint now reports zero errors instead of one.
 
 I'd merge with high confidence. The name suggests an animation, but a search
 found no CSS or test using it. Restoring motion would be a separate design
@@ -16,7 +16,8 @@ decision. Type checks and the test suite were left to CI. Tests kept: none.
 
 ## A measured speedup
 
-**With 50 live chats, the median wait for memory usage fell below 100 ms.**
+**In the Linux benchmark with 50 live chats, this PR cuts the median wait
+for memory usage from 1.34–1.35 seconds to 84–88 ms.**
 The reader already filters dead hosts, so it can skip a separate check for each chat.
 
 | Linux, two runs per build | Before | After |
@@ -33,9 +34,10 @@ fail on main. Tests kept: none.
 
 ## A product decision inside a small fix
 
-**In 14 days the app recorded 63 attempts to install OpenCode through
-winget on Windows. All 63 failed**, affecting 40 people. Winget dropped
-the package. Removing the two-line override reuses the existing npm plan.
+**The Windows installer now uses npm for OpenCode because winget dropped
+the package.** In 14 days the app recorded 63 attempts to install OpenCode
+through winget on Windows. All failed, affecting 40 people. Removing the
+two-line override reuses the existing npm plan.
 
 I'm sure the old plan is broken. I'd wait on the replacement. Are we willing
 to require Windows users to install npm first? I'd also want one real Windows
