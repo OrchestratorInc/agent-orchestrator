@@ -118,6 +118,7 @@ vi.mock("./ArtifactFileView", async () => {
 			<BarProbe />
 			<button type="button" onClick={() => onEditingChange?.(true)}>start editing</button>
 			<button type="button" onClick={() => onEditingChange?.(false)}>stop editing</button>
+			<input aria-label="unsent note" type="checkbox" />
 			{sendMessage ? <button type="button" onClick={() => void sendMessage("looks good")}>send feedback</button> : null}
 		</div>
 	),
@@ -812,7 +813,7 @@ describe("SessionArtifactsView", () => {
 		await userEvent.click(screen.getByRole("menuitemradio", { name: "View source" }));
 		// Not the file view's dead end: the source cannot be read, so the page is offered.
 		expect(await screen.findByText("This page's source is too large to show (541 KB).")).toBeInTheDocument();
-		expect(screen.queryByTestId("artifact-view")).toBeNull();
+		expect(screen.getByTestId("artifact-view").closest(".hidden")).not.toBeNull();
 		await userEvent.click(screen.getByRole("button", { name: "Rich preview" }));
 		expect(document.querySelector('iframe[title="big.html"]')).not.toBeNull();
 		expect(screen.queryByText(/too large to show/)).toBeNull();
@@ -852,6 +853,24 @@ describe("SessionArtifactsView", () => {
 		// Once the edit is closed, the page is offered.
 		await userEvent.click(screen.getByRole("button", { name: "stop editing" }));
 		expect(await screen.findByText(/too large to show/)).toBeInTheDocument();
+		growingPage.overCap = false;
+	});
+
+	it("keeps unsent feedback in the file view when the page grows past the read cap", async () => {
+		growingPage.overCap = false;
+		const page: SessionArtifact = { ...BIG_PAGE, name: "grows.html", path: "grows.html", inlineUrl: "http://ao-inline-artifact.sess-1.localhost/grows.html", size: 20 };
+		const { client } = renderView(<SessionArtifactsView session={session([...artifacts, page])} />);
+		await userEvent.click(screen.getByRole("button", { name: /^grows\.html/ }));
+		await userEvent.click(screen.getByRole("button", { name: "grows.html" }));
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "View source" }));
+		// The mock's stand-in for a note box's local state, lost if the file view unmounts.
+		await userEvent.click(await screen.findByRole("checkbox", { name: "unsent note" }));
+		growingPage.overCap = true;
+		await act(() => client.invalidateQueries({ queryKey: ["artifact-file"] }));
+		expect(await screen.findByText(/too large to show/)).toBeInTheDocument();
+		// Offered the page, the file view stays mounted, hidden, with what was typed in it.
+		expect(screen.getByTestId("artifact-view").closest(".hidden")).not.toBeNull();
+		expect(screen.getByRole("checkbox", { name: "unsent note", hidden: true })).toBeChecked();
 		growingPage.overCap = false;
 	});
 

@@ -1128,6 +1128,8 @@ export function SessionArtifactsView({
 	const hasKeptEdit = selected !== undefined && owner && !archived
 		&& Boolean(artifactDraft(artifactDraftKeys(session.id, selected.path, hostId, { id: selected.id, ...artifactRenameContext(selected, listedPaths) })));
 	const keptEditPath = hasHtmlPreview && hasKeptEdit ? selected.path : null;
+	// An edit open or kept keeps its file view even when a later read of the grown file is cut short.
+	const sourceTooLarge = showingHtmlSource && hasHtmlPreview && previewVersion === null && Boolean(selectedFile.data?.contentTruncated) && !editingFile && !hasKeptEdit;
 	const requestKey = request?.key;
 	useEffect(() => {
 		if (keptEditPath !== null) setHtmlSourcePath(keptEditPath);
@@ -1270,53 +1272,58 @@ export function SessionArtifactsView({
 							/>
 							</ListedArtifactPathsContext.Provider>
 						</ArtifactZoomContext.Provider>
-					) : showingHtmlSource && hasHtmlPreview && previewVersion === null && selectedFile.data?.contentTruncated && !editingFile && !hasKeptEdit ? (
-						// Too large to read as text, so neither shown nor edited
-						// here; its page still renders. An edit open or kept
-						// keeps its file view even when a later read of the
-						// grown file is cut short.
-						<PanelMessage
-							action={(
-								<Button onClick={() => { setEditingPath(null); setHtmlSourcePath(null); }} size="sm" type="button" variant="secondary">
-									{t("files.rendered")}
-								</Button>
-							)}
-						>
-							{/* The read stops at the cap, so its byte count is not the file's size: the listing's is. */}
-							{selected.size ? t("artifacts.sourceTooLarge", { size: formatBytes(selected.size) }) : t("artifacts.sourceTooLargeUnsized")}
-						</PanelMessage>
 					) : (
-						<ArtifactScrollMemoryContext.Provider value={showingPage && !remote ? scrollMemory : null}>
-						<ListedArtifactPathsContext.Provider value={listedPaths}>
-						<ArtifactViewerBody
-							active={active}
-							artifact={selected}
-							htmlSource={showingHtmlSource}
-							initialEditing={editingPath === selected.path && Boolean(selectedFile.data?.editable && selectedFile.data?.fileFingerprint) && !selectedFile.data?.binary && !selectedFile.data?.contentTruncated}
-							artifactRoot={cloud ? pinned.root : undefined}
-							cloud={cloud}
-							cloudVersions={cloud ? cloudVersions : undefined}
-							onAccessRefused={cloud ? accessRefused : undefined}
-							feedbackRequestKey={request?.feedback && request.path === selected.path ? request.key : undefined}
-							hostId={hostId}
-							onFeedbackRequestConsumed={onRequestConsumed}
-							onPreviewVersion={setPreviewVersion}
-							previewVersion={previewVersion}
-							readOnly={!owner || archived}
-							canSend={!archived}
-							noFeedback={noFeedback}
-							publishedFile={publishedFile}
-							publishedSlug={commentsSlug}
-							save={cloud && owner && !archived ? saveCloudArtifact : undefined}
-							sendMessage={cloud ? sendCloudFeedback : undefined}
-							sessionId={session.id}
-							toolbarHost={toolbarHost}
-							onEditingChange={setEditingFile}
-							zoomController={zoomController}
-							menuActions={fileMenuActions}
-						/>
-						</ListedArtifactPathsContext.Provider>
-						</ArtifactScrollMemoryContext.Provider>
+						<>
+							{sourceTooLarge ? (
+								// Too large to read as text, so neither shown nor
+								// edited here; its page still renders. The file view
+								// stays mounted under the offer, so unsent feedback
+								// in it is kept.
+								<PanelMessage
+									action={(
+										<Button onClick={() => { setEditingPath(null); setHtmlSourcePath(null); }} size="sm" type="button" variant="secondary">
+											{t("files.rendered")}
+										</Button>
+									)}
+								>
+									{/* The read stops at the cap, so its byte count is not the file's size: the listing's is. */}
+									{selected.size ? t("artifacts.sourceTooLarge", { size: formatBytes(selected.size) }) : t("artifacts.sourceTooLargeUnsized")}
+								</PanelMessage>
+							) : null}
+							<div className={sourceTooLarge ? "hidden" : "contents"}>
+								<ArtifactScrollMemoryContext.Provider value={showingPage && !remote ? scrollMemory : null}>
+								<ListedArtifactPathsContext.Provider value={listedPaths}>
+								<ArtifactViewerBody
+									active={active}
+									artifact={selected}
+									htmlSource={showingHtmlSource}
+									initialEditing={editingPath === selected.path && Boolean(selectedFile.data?.editable && selectedFile.data?.fileFingerprint) && !selectedFile.data?.binary && !selectedFile.data?.contentTruncated}
+									artifactRoot={cloud ? pinned.root : undefined}
+									cloud={cloud}
+									cloudVersions={cloud ? cloudVersions : undefined}
+									onAccessRefused={cloud ? accessRefused : undefined}
+									feedbackRequestKey={request?.feedback && request.path === selected.path ? request.key : undefined}
+									hostId={hostId}
+									onFeedbackRequestConsumed={onRequestConsumed}
+									onPreviewVersion={setPreviewVersion}
+									previewVersion={previewVersion}
+									readOnly={!owner || archived}
+									canSend={!archived}
+									noFeedback={noFeedback}
+									publishedFile={publishedFile}
+									publishedSlug={commentsSlug}
+									save={cloud && owner && !archived ? saveCloudArtifact : undefined}
+									sendMessage={cloud ? sendCloudFeedback : undefined}
+									sessionId={session.id}
+									toolbarHost={sourceTooLarge ? null : toolbarHost}
+									onEditingChange={setEditingFile}
+									zoomController={zoomController}
+									menuActions={fileMenuActions}
+								/>
+								</ListedArtifactPathsContext.Provider>
+								</ArtifactScrollMemoryContext.Provider>
+							</div>
+						</>
 					)}
 					<ArtifactZoomControls controller={zoomController} endRef={setBarEnd} startRef={setBarStart} threads={barThreads} />
 					</ArtifactFindScope>
