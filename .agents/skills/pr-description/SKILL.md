@@ -9,24 +9,33 @@ Assume the reader knows the product and has never seen the issue.
 **Lead with one line of impact.** Who had what problem, what changes for
 them, and how much does it matter? Scale or severity helps people prioritize.
 
-Help readers answer two questions in 30 seconds. Often 60–100 words
-up front will do. Give a harder decision the space it deserves.
+Give readers enough to decide in 30 seconds. Often 60–100 words up front
+will do. Give a harder decision the space it deserves.
 
 - **Would you merge now?** Give your honest confidence and the strongest
   reason against. Separate the judgment call from regression risk. Even an
   obvious fix can be risky. What could break, for whom, and why? If you'd
   wait, name the question or check that would settle it.
+- **Why this much code?** Explain the size in a line. What drives the diff,
+  why does the fix reach that far, and where does behavior actually change?
+  Flag extra scope, even when most lines are mechanical. For a small fix,
+  “removing one override reuses the existing default” can be enough.
 - **What proves it?** Give the decisive check and result in plain words,
   including failures and important gaps. Put uncertainty in the claim itself.
   “Visible effect unknown” is more useful than guessing from a class name.
   The old rule may already be gone. A test in a diff hasn't necessarily run.
   Missing proof means an incomplete draft.
 
-Choose the clearest form. Two sentences may cover a docs fix. A table,
-annotated image or measured comparison can replace paragraphs. Skip scores,
-repetition and counts that don't help a decision. Anticipate the follow-up.
-What still works? What bounds disk growth? Will older clients break? Keep
-blockers, rollout order and irreversible costs up front.
+Use counts when they explain review effort. Count additions plus deletions
+in the final PR diff against its merge base. For example, in
+[#12990](https://github.com/OrchestratorInc/agent-orchestrator/pull/12990),
+“Why 15 files for a change to replies? The quote has to reach the running
+agent and still appear in chat. Tests account for 103 of 269 changed
+lines (38%) and generated API files for eight. Start in `ChatComposer.tsx`.”
+
+Choose your own form. A table, image or measurement can replace paragraphs.
+Anticipate the follow-up. What still works? What bounds disk growth?
+Will older clients break? Keep blockers, rollout order and irreversible costs up front.
 
 For someone with two minutes, add whatever helps them go deeper, such as
 design choices, omissions, a diagram or where to start reading. Collapse
@@ -61,13 +70,15 @@ long notes with `<details>`.
 >
 > I'd merge with high confidence. A stopped chat can linger for two seconds
 > while the process list is cached. Killing a host dropped its row on the
-> next fresh reading. No Mac or Windows timings. Five local suite failures
-> also fail on main. Tests kept: none.
+> next fresh reading. One redundant process check goes away because the
+> memory reader already filters dead hosts. No Mac or Windows timings.
+> Five local suite failures also fail on main. Tests kept: none.
 
 [Windows installer](https://github.com/OrchestratorInc/agent-orchestrator/pull/13012)
 
 > **All 63 Windows attempts to install OpenCode failed in 14 days**, affecting
-> 40 people. The installer switches to npm because winget dropped the package.
+> 40 people. Winget dropped the package. Removing the two-line Windows
+> override lets the existing npm plan take over.
 >
 > I'm sure the old plan is broken. I'd wait on the replacement. Are we willing
 > to require Windows users to install npm first? I'd also want one real Windows
