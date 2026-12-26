@@ -828,30 +828,6 @@ function FormField({
 	}
 
 	const numeric = property.type === "number" || property.type === "integer";
-	const control = (
-		<input
-			data-elicitation-answer=""
-			id={id}
-			type={numeric ? "number" : "text"}
-			aria-required={required || undefined}
-			min={typeof property.minimum === "number" ? property.minimum : undefined}
-			max={typeof property.maximum === "number" ? property.maximum : undefined}
-			step={property.type === "integer" ? 1 : undefined}
-			minLength={typeof property.minLength === "number" ? property.minLength : undefined}
-			maxLength={typeof property.maxLength === "number" ? property.maxLength : undefined}
-			value={typeof value === "string" || typeof value === "number" ? value : ""}
-			disabled={disabled}
-			aria-invalid={invalid || undefined}
-			aria-describedby={invalid ? errorId : undefined}
-			onChange={(event) => onChange(numeric && event.target.value !== "" ? Number(event.target.value) : event.target.value)}
-			data-field="field"
-			className={cn(
-				"mt-1.5 h-8 w-full min-w-0 rounded-lg border bg-background/40 px-2.5 text-xs leading-relaxed text-foreground outline-none transition-colors focus-visible:border-border-strong",
-				invalid ? "border-destructive" : "border-border",
-			)}
-		/>
-	);
-
 	if (rows) {
 		const text = typeof value === "string" || typeof value === "number" ? value : "";
 		const answer = {
@@ -928,6 +904,30 @@ function FormField({
 			</>
 		);
 	}
+
+	const control = (
+		<input
+			data-elicitation-answer=""
+			id={id}
+			type={numeric ? "number" : "text"}
+			aria-required={required || undefined}
+			min={typeof property.minimum === "number" ? property.minimum : undefined}
+			max={typeof property.maximum === "number" ? property.maximum : undefined}
+			step={property.type === "integer" ? 1 : undefined}
+			minLength={typeof property.minLength === "number" ? property.minLength : undefined}
+			maxLength={typeof property.maxLength === "number" ? property.maxLength : undefined}
+			value={typeof value === "string" || typeof value === "number" ? value : ""}
+			disabled={disabled}
+			aria-invalid={invalid || undefined}
+			aria-describedby={invalid ? errorId : undefined}
+			onChange={(event) => onChange(numeric && event.target.value !== "" ? Number(event.target.value) : event.target.value)}
+			data-field="field"
+			className={cn(
+				"mt-1.5 h-8 w-full min-w-0 rounded-lg border bg-background/40 px-2.5 text-xs leading-relaxed text-foreground outline-none transition-colors focus-visible:border-border-strong",
+				invalid ? "border-destructive" : "border-border",
+			)}
+		/>
+	);
 
 	return (
 		<label htmlFor={id} className="block">
