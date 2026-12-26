@@ -21,6 +21,41 @@ export class IncompatibleRemoteVersionError extends Error {
 
 type FetchImpl = typeof fetch;
 
+/** The host answered its identity probe with an HTTP error. */
+export class RemoteHttpError extends Error {
+	readonly code: string = "REMOTE_HTTP_ERROR";
+	constructor(readonly status: number) {
+		super(`remote identity probe returned ${status}`);
+	}
+}
+
+const REFUSED = new Set(["ECONNREFUSED"]);
+const DNS = new Set(["ENOTFOUND", "EAI_AGAIN"]);
+const TIMED_OUT = new Set(["ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
+const NO_ROUTE = new Set(["EHOSTUNREACH", "ENETUNREACH", "EHOSTDOWN", "ENETDOWN"]);
+const DROPPED = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
+const TLS = /^(?:ERR_TLS_|ERR_SSL_|CERT_|UNABLE_TO_|SELF_SIGNED_|DEPTH_ZERO_|EPROTO$|HOSTNAME_MISMATCH$|INVALID_CA$)/;
+
+// Cloudflare answers these itself when a tunnel or the machine behind it is gone.
+const httpFailureCode = (status: number): string => status === 530 || (status >= 521 && status <= 523) ? "tunnel-down" : `http-${status}`;
+
+/** A fixed code for why a check failed, safe to log: never the error's text, which can hold an address. */
+export function remoteFailureCode(error: unknown): string {
+	if (error instanceof IncompatibleRemoteVersionError) return "incompatible";
+	if (error instanceof RemoteHttpError) return httpFailureCode(error.status);
+	if (error instanceof SyntaxError) return "bad-answer";
+	const { name, code, cause } = (error ?? {}) as { name?: string; code?: unknown; cause?: { code?: unknown } };
+	if (name === "TimeoutError" || name === "AbortError") return "timeout";
+	const system = String(cause?.code ?? code ?? "");
+	if (REFUSED.has(system)) return "refused";
+	if (DNS.has(system)) return "dns";
+	if (TIMED_OUT.has(system)) return "timeout";
+	if (NO_ROUTE.has(system)) return "no-route";
+	if (DROPPED.has(system)) return "dropped";
+	if (TLS.test(system)) return "tls";
+	return error instanceof TypeError ? "network" : "bad-answer";
+}
+
 /** Cache only the identity of the daemon attachment confirmed by the supervisor. */
 export function createLocalHostIdentity(
 	attachment: () => { port: number; pid?: number; generation: number } | null,
@@ -55,7 +90,7 @@ export async function readRemoteIdentity(
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
 		throw new Error("remote host must use an HTTP(S) URL without embedded credentials");
 	const response = await fetchImpl(url.href, { method: "GET", redirect: "error", signal });
-	if (!response.ok) throw new Error(`remote identity probe returned ${response.status}`);
+	if (!response.ok) throw new RemoteHttpError(response.status);
 	const body = (await response.json()) as { hostId?: unknown; apiVersion?: unknown };
 	if (typeof body.hostId !== "string" || body.hostId === "") throw new Error("remote identity probe returned no host ID");
 	if (body.hostId === "local") throw new Error("remote identity probe returned reserved local host ID");
@@ -63,11 +98,18 @@ export async function readRemoteIdentity(
 	return body.hostId;
 }
 
-export async function probeRemote(
+export async function probeRemote(entry: RemoteEntry, fetchImpl: FetchImpl = fetch, timeoutMs = 5_000): Promise<RemoteHealth> {
+	return (await checkRemote(entry, fetchImpl, timeoutMs)).health;
+}
+
+/** `code` is remoteFailureCode's reason, for the log. */
+export type RemoteCheck = { health: RemoteHealth; code?: string };
+
+export async function checkRemote(
 	entry: RemoteEntry,
 	fetchImpl: FetchImpl = fetch,
 	timeoutMs = 5_000,
-): Promise<RemoteHealth> {
+): Promise<RemoteCheck> {
 	try {
 		const base = (entry.url.includes("://") ? entry.url : `http://${entry.url}`).replace(/\/+$/, "");
 		const url = new URL(`${base}/healthz`);
@@ -82,8 +124,8 @@ export async function probeRemote(
 			},
 			signal: AbortSignal.timeout(timeoutMs),
 		});
-		if (response.status === 401 || response.status === 403) return "unauthorized";
-		if (!response.ok) return "offline";
+		if (response.status === 401 || response.status === 403) return { health: "unauthorized" };
+		if (!response.ok) return { health: "offline", code: httpFailureCode(response.status) };
 		// A status code proves something replied, not that it is a daemon. An SPA
 		// catch-all (an Expo dev server on a mistyped port, say) answers every path
 		// with 200 and an HTML page; accepting that as the api base hands the whole
@@ -91,12 +133,12 @@ export async function probeRemote(
 		const text = await response.text();
 		let body: unknown;
 		try { body = JSON.parse(text); }
-		catch { return "not-a-daemon"; }
-		return parseDaemonProbe("healthz", body) === null ? "not-a-daemon" : "online";
-	} catch {
+		catch { return { health: "not-a-daemon" }; }
+		return parseDaemonProbe("healthz", body) === null ? { health: "not-a-daemon" } : { health: "online" };
+	} catch (error) {
 		// A transport failure is indistinguishable from a wrong port here, and
 		// both mean the same thing to the user: it is not reachable.
-		return "offline";
+		return { health: "offline", code: remoteFailureCode(error) };
 	}
 }
 

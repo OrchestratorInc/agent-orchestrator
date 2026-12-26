@@ -1766,6 +1766,8 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [dismissTrigger, shownTriggerKey]);
 	const markSlashPick = useTelemetrySurface("slash_menu", Boolean(menuShown && trigger?.kind === "skill"), { choice: true });
 	const markMentionPick = useTelemetrySurface("mention_menu", Boolean(menuShown && trigger?.kind === "file"), { choice: true });
+	const [blockedSendShown, setBlockedSendShown] = useState(false);
+	useEffect(() => { if (!sendBlockedReason) setBlockedSendShown(false); }, [sendBlockedReason]);
 	useTelemetrySurface("composer");
 	useEffect(() => {
 		if (sendError) uiUsage.errorShown("composer_send_failed", "inline", "composer", sendError.code);
@@ -3063,7 +3065,10 @@ export const ChatComposer = memo(function ChatComposer({
 	function submit(event?: FormEvent, forceSteer?: boolean, input?: SendInput): Promise<void> {
 		event?.preventDefault();
 		flushPendingDraftPersist();
-		if (sendBlockedReason) return Promise.resolve();
+		if (sendBlockedReason) {
+			setBlockedSendShown(Boolean(textRef.current.trim()));
+			return Promise.resolve();
+		}
 		// Only a person's Enter or click on a new message is counted: never a held
 		// draft sent later, a repeat Enter on the message already sending, /model, /compact
 		// or saving an edit to a queued message, which sends nothing new.
@@ -4189,6 +4194,7 @@ export const ChatComposer = memo(function ChatComposer({
 		draftPersistenceError ??
 		(optimisticSend ? null : deliveryRecoveryNotice) ??
 		(attachmentsRefusal && fileAttachments.attachments.length > 0 && !durableDelivery ? attachmentsRefusal : null) ??
+		(blockedSendShown ? sendBlockedReason : null) ??
 		sendError?.message ??
 		(fileAttachments.attachments.some((file) => !file.data && !file.stagedPath && !file.file)
 			? "chat.draft.filesUnavailable" : null) ??
