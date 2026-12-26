@@ -171,6 +171,24 @@ run: |
     );
   });
 
+  it("builds release artifacts without restoring a shared cache", async () => {
+    for (const name of ["build-artifacts.yml", "host-packages.yml", "linux-arm64-host.yml"]) {
+      const contents = await readFile(path.join(workflowsDirectory, name), "utf8");
+      const steps = contents.split(/\n {6}- /);
+      const goSetups = steps.filter((step) => /uses:\s*actions\/setup-go@/.test(step));
+
+      expect(goSetups.length, `${name} sets up Go`).toBeGreaterThan(0);
+      for (const step of goSetups) {
+        expect(step, `${name} setup-go`).toMatch(/^\s+cache:\s*false\s*$/m);
+      }
+      for (const step of steps.filter((step) => /uses:\s*actions\/setup-node@/.test(step))) {
+        expect(step, `${name} setup-node`).not.toMatch(/^\s+cache:/m);
+      }
+      expect(contents, name).not.toMatch(/uses:\s*(?:actions\/cache(?:\/restore)?@|\.\/\.github\/actions\/setup-go-cached)/);
+      expect(contents, name).not.toMatch(/type=gha|--cache-from/);
+    }
+  });
+
   it("requires the WorkOS client ID for unsigned artifacts", async () => {
     const contents = await readFile(artifactBuilder, "utf8");
 

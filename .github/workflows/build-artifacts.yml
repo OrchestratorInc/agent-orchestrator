@@ -121,19 +121,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.build-matrix.outputs.sha }}
+      # No shared cache here or in setup-go: a release ships only what this run built.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            packages/product-ui/package-lock.json
       # The daemon is compiled by build-daemon.mjs during premake, so the Go
       # toolchain must be present and pinned on every runner.
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          cache: false
       - run: npm ci
       - name: Install product UI dependencies
         run: npm ci
