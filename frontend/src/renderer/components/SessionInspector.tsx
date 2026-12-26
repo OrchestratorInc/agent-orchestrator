@@ -247,6 +247,7 @@ export const SessionInspector = memo(function SessionInspector({
 	isInspectorVisible: isInspectorVisibleProp,
 	onToggleBrowserPopOut,
 	artifactRequest,
+	onArtifactEditingChange,
 	onArtifactRequestConsumed,
 	onOpenArtifact,
 	onOpenFiles,
@@ -292,6 +293,7 @@ export const SessionInspector = memo(function SessionInspector({
 	onToggleBrowserPopOut?: (next: boolean) => void;
 	/** The artifact the Artifacts view should show, e.g. one clicked in the Summary. */
 	artifactRequest?: ArtifactOpenRequest | null;
+	onArtifactEditingChange?: (editing: boolean) => void;
 	onArtifactRequestConsumed?: (key: number) => void;
 	onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
 	onOpenFiles?: () => void;
@@ -1241,7 +1243,7 @@ export const SessionInspector = memo(function SessionInspector({
 		sideChat: sideChatView ?? <p className="p-4 text-xs text-muted-foreground">{t("sideChat.unavailable")}</p>,
 		subagents: subagentsView,
 		artifacts: session ? (
-						<SessionArtifactsView active={dockedSet.has("artifacts") ? prTabState.active === panelTabId("artifacts") : isInspectorVisible && view === "artifacts"} hostId={hostId} key={sessionUiKey(session.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
+						<SessionArtifactsView active={dockedSet.has("artifacts") ? prTabState.active === panelTabId("artifacts") : isInspectorVisible && view === "artifacts"} hostId={hostId} key={sessionUiKey(session.id, hostId)} onEditingChange={onArtifactEditingChange} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
 					) : undefined,
 		canvas: session && canvasAvailable ? (
 						<SessionCanvasView canvas={canvas} hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenArtifacts={openArtifactsView} sessionId={session.id} />

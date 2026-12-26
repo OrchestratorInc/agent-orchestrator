@@ -766,6 +766,7 @@ export function SessionArtifactsView({
 	active = true,
 	hostId,
 	onClose,
+	onEditingChange,
 	onRequestConsumed,
 	request,
 	session,
@@ -775,6 +776,7 @@ export function SessionArtifactsView({
 	hostId?: string;
 	/** Set outside the panel: the view is full screen only, and leaving full screen closes it. */
 	onClose?: () => void;
+	onEditingChange?: (editing: boolean) => void;
 	onRequestConsumed?: (key: number) => void;
 	request?: ArtifactOpenRequest | null;
 	session: WorkspaceSession;
@@ -1028,6 +1030,15 @@ export function SessionArtifactsView({
 	// is refreshed, so the refresh does not reload it.
 	const pinned = usePinnedArtifactUrl(cloud ? cloudRoot : undefined, cloud ? listed?.path : undefined, listed?.updatedAt);
 	const selected = listed && cloud ? { ...listed, rawUrl: pinned.url } : listed;
+	const editingSelected = editingFile && Boolean(selected);
+	useEffect(() => {
+		onEditingChange?.(editingSelected);
+		return () => onEditingChange?.(false);
+	}, [editingSelected, onEditingChange]);
+	const listShown = active && !selected;
+	useEffect(() => {
+		if (listShown) useUiStore.getState().setArtifactsUnseen(uiKey, false);
+	}, [listShown, uiKey]);
 	const artifactRow = (artifact: SessionArtifact): ArtifactRow => {
 		const hostLink = hostId ? findHostShareLink(hostShareLinks, hostId, session.id, artifact) : undefined;
 		const shareUrl = artifact.shareUrl ?? hostLink?.url;
