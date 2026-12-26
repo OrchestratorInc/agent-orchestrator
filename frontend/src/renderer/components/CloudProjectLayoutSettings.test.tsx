@@ -210,6 +210,27 @@ it("keeps Cloud instructions read-only for members even on form submission", asy
 	expect(mocks.patch).not.toHaveBeenCalled();
 });
 
+it("reports a dirty instructions draft as unsaveable when the member loses admin rights", async () => {
+	const onSaveState = vi.fn();
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const view = render(<QueryClientProvider client={client}><CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>);
+	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "Unsaved worker." } });
+	mocks.org = { id: "org-1", role: "member" };
+	view.rerender(<QueryClientProvider client={client}><CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>);
+	await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ dirty: true, unsaveable: true })));
+	expect(screen.getByLabelText("Worker instructions")).toBeDisabled();
+});
+
+it("omits a whitespace-only worker edit when saving changed orchestrator instructions", async () => {
+	mocks.get.mockResolvedValue({ project: project({}) });
+	renderWith(<CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" />);
+	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "   " } });
+	fireEvent.change(screen.getByLabelText("Orchestrator instructions"), { target: { value: "Updated orchestrator." } });
+	await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { orchestratorRules: "Updated orchestrator." } });
+});
+
 it("preserves instruction drafts when a refresh fails and retries without replacing them", async () => {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	mocks.get.mockResolvedValue({ project: project({ agentRules: "Saved worker." }) });

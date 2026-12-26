@@ -66,17 +66,15 @@ export function ProjectInstructionsSettings({ projectId, onSaveState, asOrchestr
 	const project = query.data;
 	const refreshError = query.isError ? (query.error instanceof Error ? query.error.message : t(asOrchestrator ? "settings.orchestrator.loadFailed" : "settings.project.loadFailed")) : undefined;
 	const save = async (values: InstructionsDraft, baseline: InstructionsDraft) => {
-		const normalized = normalizeDraft(values);
-		const normalizedBaseline = normalizeDraft(baseline);
 		const body: components["schemas"]["SetProjectInstructionsInput"] = {};
-		if (normalized.agentRules !== normalizedBaseline.agentRules) {
-			body.agentRules = normalized.agentRules;
+		if (values.agentRules !== baseline.agentRules) {
+			body.agentRules = values.agentRules;
 		}
-		if (normalized.orchestratorRules !== normalizedBaseline.orchestratorRules) {
-			body.orchestratorRules = normalized.orchestratorRules;
+		if (values.orchestratorRules !== baseline.orchestratorRules) {
+			body.orchestratorRules = values.orchestratorRules;
 		}
 		if (body.agentRules === undefined && body.orchestratorRules === undefined) {
-			return normalizedBaseline;
+			return baseline;
 		}
 		const { data, error } = await apiClient.PATCH("/api/v1/projects/{id}/instructions", {
 			params: { path: { id: project.id } },
@@ -141,7 +139,7 @@ export function InstructionsEditor({ initial, persist, refreshError, onRetryRefr
 	const invalid = Boolean(errors.agentRules || errors.orchestratorRules);
 
 	const mutation = useMutation({
-		mutationFn: ({ values, baseline }: { values: InstructionsDraft; baseline: InstructionsDraft }) => persist(values, baseline),
+		mutationFn: ({ values, baseline }: { values: InstructionsDraft; baseline: InstructionsDraft }) => persist(normalizeDraft(values), normalizeDraft(baseline)),
 		onSuccess: (nextSaved, { values: submitted }) => {
 			upstream.current = nextSaved;
 			setSaved(nextSaved);
@@ -167,11 +165,11 @@ export function InstructionsEditor({ initial, persist, refreshError, onRetryRefr
 		onSaveState?.({
 			phase: mutation.isPending ? "saving" : mutation.isError ? "failed" : savedAt && !dirty ? "saved" : "idle",
 			dirty,
-			unsaveable: dirty && invalid,
+			unsaveable: dirty && (invalid || Boolean(readOnlyMessage)),
 			requestPending: mutation.isPending,
 			error: mutation.error instanceof Error ? mutation.error.message : undefined,
 		});
-	}, [dirty, invalid, mutation.error, mutation.isError, mutation.isPending, onSaveState, savedAt]);
+	}, [dirty, invalid, mutation.error, mutation.isError, mutation.isPending, onSaveState, readOnlyMessage, savedAt]);
 
 	useEffect(() => () => onSaveState?.({ phase: "idle" }), [onSaveState]);
 
