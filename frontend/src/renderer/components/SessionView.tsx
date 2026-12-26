@@ -2849,7 +2849,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					// A working or flagged session shows its sidebar mark beside the logo,
 					// so a pane waiting on the user reads the same as its row. A quiet one
 					// shows nothing: being on screen keeps it read.
-					status: paneIndicator === null ? undefined : <SessionStatusDot indicator={paneIndicator} session={shown} />,
+					status: paneIndicator === null ? undefined : <SessionStatusDot session={shown} />,
 				};
 			}
 			if (key === SESSION_TAB_KEY) {
@@ -4032,7 +4032,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 
 	const handleQuickDetailsArchiveConfirm = useCallback(
-		({ deleteArtifacts }: SessionArchiveChoice) => {
+		({ deleteArtifacts, children }: SessionArchiveChoice) => {
 			setQuickDetailsArchiveOpen(false);
 			if (!session) return;
 			const allWorkspaces = hostId
@@ -4043,8 +4043,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					workspace.id === session.workspaceId &&
 					(!session.cloud?.orgId || workspace.cloudOrgId === session.cloud.orgId),
 			);
-			terminateSession.mutate({ ...session, deleteArtifacts });
-			const nextRoute = resolveNextNavigationAfterSessionKill(fullWorkspace, session.id);
+			terminateSession.mutate({ ...session, deleteArtifacts, children });
+			const nextRoute = resolveNextNavigationAfterSessionKill(fullWorkspace, session.id, undefined, children === "archive");
 			if (nextRoute.target === "session") {
 				void navigate(sessionNavigateTarget(session.workspaceId, nextRoute.sessionId, hostId));
 				return;

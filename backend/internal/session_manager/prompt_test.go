@@ -235,7 +235,7 @@ func TestBuildSystemPrompt_WorkerRequiresDurableReports(t *testing.T) {
 	for _, want := range []string{
 		"## Worker Reports",
 		"ao report --checkpoint --note <text>",
-		"ao report --needs-input --note <text>",
+		"ao report --needs-input --note <question>",
 		"ao report --stuck --note <text>",
 		"ao report --done --note <text>",
 		"Do not report routine commands; this limits reports, not what you tell the user",
@@ -301,7 +301,7 @@ func TestBuildSystemPrompt_AutomationWorkerPreservesWorkerReports(t *testing.T) 
 		for _, want := range []string{
 			"## Worker Reports",
 			"Report meaningful progress to Orchestrator:",
-			"ao report --needs-input --note <text>",
+			"ao report --needs-input --note <question>",
 			"ao report --stuck --note <text>",
 			"ao report --done --note <text>",
 			"send your final report (`ao report --done`)",

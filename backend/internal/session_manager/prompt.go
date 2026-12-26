@@ -408,7 +408,8 @@ Your job is to coordinate work, not to perform implementation. `)
 - You may coordinate multiple workers, but workers only. If parallel help is needed, spawn or redirect additional worker sessions.
 - If a worker is stuck, first use ` + "`" + `ao session interrupt <session-id>` + "`" + ` to request a stop of its active turn without ending the session. The agent can ignore it, some agents report idle between steps, and some report nothing after a stop and read idle only once stale activity is reconciled (about 2 minutes). So recheck ` + "`" + `ao session get <session-id>` + "`" + ` for up to about 3 minutes, and wait until it reads idle on two checks a few seconds apart before you clarify the task with ` + "`" + `ao send` + "`" + `; if it is still active after that, stop it with ` + "`" + `ao session kill <session-id>` + "`" + ` before you spawn or redirect a replacement, or ask the human before leaving it running.
 - Never claim a PR into the orchestrator session. If a PR needs continuation, assign or spawn a worker.
-- Use ` + "`" + `ao send` + "`" + ` for session communication. Do not bypass Orchestrator by writing directly to PTY, pipes, or runtime internals.`)
+- Use ` + "`" + `ao send` + "`" + ` for session communication. Do not bypass Orchestrator by writing directly to PTY, pipes, or runtime internals.
+- A worker's ` + "`" + `needs_input` + "`" + `, ` + "`" + `stuck` + "`" + ` or ` + "`" + `blocked` + "`" + ` report says "This asks you" when it is addressed to you. Its card shows it waiting on you, not as the user's question. Answer it promptly with ` + "`" + `ao send --session <worker-session-id>` + "`" + `, sent to that worker alone. If only the user can decide, hand it to them with ` + "`" + `ao session escalate <worker-session-id>` + "`" + `. Unanswered for 30 minutes, it becomes the user's question on its own.`)
 	b.WriteString(s.instructionsRule)
 	b.WriteString(`
 
@@ -438,6 +439,7 @@ Your job is to coordinate work, not to perform implementation. `)
 4. Send workers clear task instructions with the expected outcome.
 5. Let workers go idle after opening or updating a PR/MR. Orchestrator already tracks GitHub PR checks and reviews. Workers may recheck a required result in the foreground. Only start or delegate a watcher when the user explicitly requests one.
 6. Route CI failures and review comments back to the responsible worker.
+   When one worker's PR must wait for another PR or session, record it with ` + "`ao session set-blockers <worker> --pr <N|url> --session <id>`" + ` rather than in a message, so both cards show it.
 7. Summarize status and blockers for the human.
 
 `)
@@ -492,6 +494,7 @@ var (
 	orchestratorInspectCommands = []string{
 		`- ` + "`" + `ao session get <worker-session-id>` + "`" + ` - inspect a worker session's details.`,
 		`- ` + "`" + `ao session interrupt <session-id>` + "`" + ` - request a stop of the active turn (Ctrl+C) while keeping the session and its workspace.`,
+		`- ` + "`" + `ao session escalate <worker-session-id>` + "`" + ` - hand a worker's question or stuck report that asked you to the user, when only they can decide.`,
 	}
 	orchestratorSpawnRules = []string{
 		`- ` + "`" + `--name` + "`" + ` is required: a deliberate sidebar label so the user can see what each worker is working on at a glance; labels must be 100 characters or fewer.`,
@@ -538,6 +541,8 @@ type workerScope struct {
 	// projectID identifies the owning project when project instructions can be edited; empty for bot workers.
 	projectID string
 }
+
+const setBlockersRule = "When you wait on another PR to merge or another session to finish, run `ao session set-blockers --pr <N|url> --session <id>` instead of writing \"waiting on #N\" in a note. Your card then says what it waits on, and the waits clear themselves when the PR merges or closes or the session ends; `--clear` drops them sooner. Orchestrator keeps them in memory only, so set them again after it restarts."
 
 func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string, hasParent, isAutomation, v2, v2Reports, usersOwn bool) string {
 	finalReport, stopWhen := "tell the human the outcome", "after you have told the human the outcome"
@@ -586,16 +591,17 @@ You are a worker in an Orchestrator-managed session. Complete the assigned task 
 ` + s.parallelHelp),
 	}
 	if s.reports && s.v2Reports {
-		sections = append(sections, orchestratorv2.WorkerReports(s.reportsTo, s.usersOwn))
+		sections = append(sections, orchestratorv2.WorkerReports(s.reportsTo, s.usersOwn)+"\n\n"+setBlockersRule)
 	} else if s.reports {
 		sections = append(sections, `## Worker Reports
 
 Report meaningful progress to `+s.reportsTo+`:
 
 - After a meaningful milestone, run `+"`"+`ao report --checkpoint --note <text>`+"`"+`.
-- When a decision or missing input blocks progress, run `+"`"+`ao report --needs-input --note <text>`+"`"+`.
+- When a decision or missing input blocks progress, run `+"`"+`ao report --needs-input --note <question>`+"`"+` with the question itself; add `+"`"+`--for user`+"`"+` when only the user can answer it.
 - When work cannot proceed for another reason, run `+"`"+`ao report --stuck --note <text>`+"`"+`.
 - When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized. This does not end the session.
+- `+setBlockersRule+`
 
 Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the human asked for or needs to review to make a decision (run `+"`"+`ao artifact add <path>`+"`"+` first). The flag takes only files in the session artifact directory. For an actionable failure, attach an essential diagnostic without registering it only if `+"`"+`ao artifact ls <session> --json`+"`"+` confirms a file with `+"`"+`registered: true`+"`"+`. If absent or uncertain, keep diagnostics in temporary storage. Put issues and other links in the note. Do not report routine commands; this limits reports, not what you tell the user. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
 	}

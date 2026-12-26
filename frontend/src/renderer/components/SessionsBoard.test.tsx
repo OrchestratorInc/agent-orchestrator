@@ -165,11 +165,13 @@ vi.mock("../lib/platform", async (importOriginal) => {
 
 import { isMacPlatform } from "../lib/platform";
 import { useUiStore } from "../stores/ui-store";
+import { aoBridge } from "../lib/bridge";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
 import { ArchiveModalHost } from "./ArchiveModalHost";
 import { SessionsBoard } from "./SessionsBoard";
 import { latestSessionArtifacts, toBoardSessionPresentation } from "./SessionsBoardAdapters";
 import { TooltipProvider } from "./ui/tooltip";
+import { useViewPreferencesStore } from "../stores/view-preferences-store";
 
 function renderBoard(projectId?: string) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -330,6 +332,20 @@ describe("SessionsBoard", () => {
 		}
 	});
 
+	it("copies a session's id from its card's context menu, for pasting into an orchestrator", async () => {
+		const user = userEvent.setup();
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([boardSession({ id: "s1", title: "Fix login", status: "working" })])],
+			isSuccess: true, isError: false,
+		});
+		renderBoard("p1");
+
+		vi.mocked(aoBridge.clipboard.writeText).mockResolvedValue(undefined);
+		fireEvent.contextMenu(await screen.findByText("Fix login"));
+		await user.click(await screen.findByRole("menuitem", { name: "Copy session ID" }));
+		expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("s1");
+	});
+
 	it("renames a session from its card's context menu", async () => {
 		const user = userEvent.setup();
 		workspaceQueryMock.mockReturnValue({
@@ -414,7 +430,8 @@ describe("SessionsBoard", () => {
 			isSuccess: true, isError: false,
 		});
 		renderBoard("p1");
-		expect(screen.queryByText("Working")).not.toBeInTheDocument();
+		const card = screen.getByText("Unverified task").closest<HTMLElement>('[data-testid="board-session-card"]')!;
+		expect(within(card).queryByText("Working")).not.toBeInTheDocument();
 		expect(screen.getByText("Unable to verify")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Retry status check" })).not.toBeInTheDocument();
 		expect(postMock).not.toHaveBeenCalled();
@@ -513,6 +530,15 @@ describe("SessionsBoard", () => {
 		renderBoard("p1");
 		await screen.findByText("Issue task");
 		expect(screen.queryByRole("link", { name: /Issue/ })).not.toBeInTheDocument();
+	});
+
+	// The card shows what happens next only if the adapter hands it over.
+	it("hands the daemon's next step to the card", () => {
+		const presentation = toBoardSessionPresentation(
+			boardSession({ id: "next-step-session", nextStep: "Waiting on your answer: A or B?", status: "idle", title: "asking task" }),
+		);
+
+		expect(presentation.nextStep).toBe("Waiting on your answer: A or B?");
 	});
 
 	it("uses the last human message time rather than generic session updatedAt", () => {
@@ -734,7 +760,7 @@ describe("SessionsBoard", () => {
 		expect(working).toHaveAttribute("data-kanban-column", "building");
 		expect(working).toHaveClass("text-status-working");
 		expect(working.style.getPropertyValue("--session-status-tone")).toBe("");
-		expect(working.querySelector('[aria-hidden="true"]')).toHaveClass("animate-spin");
+		expect(working.querySelector('[data-kanban-glyph="building"] .animate-spin')).not.toBeNull();
 	});
 
 	// A multi-PR session aggregates `status` from its worst open PR while
@@ -766,7 +792,10 @@ describe("SessionsBoard", () => {
 		expect(status.querySelector(".animate-spin")).toBeNull();
 	});
 
-	it("keeps the loader on a Retrying review card", () => {
+	// A card leads its status with its lane's glyph, the one the lane header
+	// and the sidebar row show: AO's review loop is Validating's hourglass, and
+	// only a working agent's card spins.
+	it("leads a Retrying review card with Validating's glyph, not a spinner", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [
 				workspaceWithSessions([
@@ -788,7 +817,10 @@ describe("SessionsBoard", () => {
 		const card = screen.getByText("review-pending-card-task").closest('[data-testid="board-session-card"]') as HTMLElement;
 		const status = within(card).getByTestId("session-status");
 		expect(status).toHaveTextContent("Retrying review");
-		expect(status.querySelector(".animate-spin")).not.toBeNull();
+		const glyph = within(card).getByTestId("session-status-glyph");
+		expect(glyph).toHaveAttribute("data-kanban-glyph", "validating");
+		expect(glyph).toHaveAccessibleName("Validating");
+		expect(status.querySelector(".animate-spin")).toBeNull();
 	});
 
 	// The loader follows the phrase: a working agent gets the "Working" phrase
@@ -1002,9 +1034,10 @@ describe("SessionsBoard", () => {
 			"data-kanban-column",
 			"building",
 		);
+		// A silent agent is not working: it waits with the stopped ones.
 		expect(within(noSignalCard).getByText("No signal").parentElement).toHaveAttribute(
 			"data-kanban-column",
-			"building",
+			"needs_attention",
 		);
 		expect(within(draftCard).getByText("Draft PR").parentElement).toHaveAttribute(
 			"data-kanban-column",
@@ -1012,14 +1045,16 @@ describe("SessionsBoard", () => {
 		);
 	});
 
-	it("places a local no-signal display status alongside idle even with a review column", () => {
+	// The daemon places a silent session: with no live PR it needs attention,
+	// but one whose PR an AO loop is still fixing stays in that loop's lane.
+	it("keeps a no-signal card in the column the daemon sent", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
 				boardSession({
-					id: "no-signal-review",
-					title: "silent reviewer",
-					status: "review_pending",
-					kanbanColumn: "needs_review",
+					id: "no-signal-ci",
+					title: "silent fixer",
+					status: "ci_failed",
+					kanbanColumn: "validating",
 					displayStatus: "No signal",
 				}),
 			])],
@@ -1027,17 +1062,17 @@ describe("SessionsBoard", () => {
 		});
 
 		renderBoard("p1");
-		const card = screen.getByText("silent reviewer").closest('[data-testid="board-session-card"]') as HTMLElement;
-		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", "building");
-		const building = screen.getAllByTestId("board-column").find((column) => column.dataset.column === "building");
-		expect(building).toBeDefined();
-		expect(within(building!).getByText("silent reviewer")).toBeInTheDocument();
+		const card = screen.getByText("silent fixer").closest('[data-testid="board-session-card"]') as HTMLElement;
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", "validating");
+		const validating = screen.getAllByTestId("board-column").find((column) => column.dataset.column === "validating");
+		expect(within(validating!).getByText("silent fixer")).toBeInTheDocument();
 	});
 
 	it.each([
 		["building", "building"],
 		["validating", "validating"],
-		["needs_review", "needs_review"],
+		// An older cloud's needs_review is no longer a lane: a pending review validates.
+		["needs_review", "validating"],
 		["ready", "ready"],
 		[undefined, "validating"],
 	] as const)("places a silent cloud session with lane %s in %s", (kanbanColumn, expectedColumn) => {
@@ -1063,7 +1098,8 @@ describe("SessionsBoard", () => {
 
 	it.each([
 		[undefined, "building"],
-		["needs_review", "needs_review"],
+		// ...and a silent one needs attention.
+		["needs_review", "needs_attention"],
 	] as const)("places a cloud no_signal status with lane %s in %s", (kanbanColumn, expectedColumn) => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
@@ -1084,7 +1120,7 @@ describe("SessionsBoard", () => {
 		expect(card.closest('[data-testid="board-column"]')).toHaveAttribute("data-column", expectedColumn);
 	});
 
-	it("keeps a PR-less exited session in the building lane with an Exited badge", () => {
+	it("keeps a PR-less exited session in Needs attention with an Exited badge", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [
 				workspaceWithSessions([
@@ -1096,10 +1132,10 @@ describe("SessionsBoard", () => {
 						provider: "codex",
 						branch: "ao/exited",
 						status: "exited",
-						// What the daemon derives for a worker with no PR, whatever its
-						// runtime status. Set explicitly so this covers the daemon path,
-						// not the older-daemon fallback.
-						kanbanColumn: "building",
+						// What the daemon derives for a stopped worker with no PR. Set
+						// explicitly so this covers the daemon path, not the older-daemon
+						// fallback.
+						kanbanColumn: "needs_attention",
 						activity: { state: "exited", lastActivityAt: "2026-01-01T00:00:00Z" },
 						updatedAt: "2026-01-01T00:00:00Z",
 						prs: [],
@@ -1112,13 +1148,12 @@ describe("SessionsBoard", () => {
 
 		renderBoard("p1");
 
-		// Lanes follow the daemon's column: a worker with no PR is still building,
-		// whatever its runtime status. The card keeps its Exited badge.
-		const buildingColumn = screen.getByLabelText("Building sessions");
-		expect(within(buildingColumn).getByText("agent-exited-task")).toBeInTheDocument();
-		expect(within(buildingColumn).getByText("Exited").parentElement).toHaveAttribute(
+		// Lanes follow the daemon's column; the card keeps its Exited badge.
+		const attentionColumn = screen.getByLabelText("Needs attention sessions");
+		expect(within(attentionColumn).getByText("agent-exited-task")).toBeInTheDocument();
+		expect(within(attentionColumn).getByText("Exited").parentElement).toHaveAttribute(
 			"data-kanban-column",
-			"building",
+			"needs_attention",
 		);
 	});
 
@@ -1193,7 +1228,7 @@ describe("SessionsBoard", () => {
 		});
 		const view = renderBoardWithClient(queryClient, "p1");
 
-		const p1Lane = screen.getByRole("region", { name: "Building sessions" });
+		const p1Lane = screen.getByRole("region", { name: "Working sessions" });
 		expect(p1Lane).toHaveTextContent("p1 idle");
 		expect(p1Lane).toHaveTextContent("p1 active");
 
@@ -1205,7 +1240,7 @@ describe("SessionsBoard", () => {
 			</QueryClientProvider>,
 		);
 
-		const p2Lane = screen.getByRole("region", { name: "Building sessions" });
+		const p2Lane = screen.getByRole("region", { name: "Working sessions" });
 		expect(screen.queryByText("p1 idle")).not.toBeInTheDocument();
 		expect(p2Lane).toHaveTextContent("p2 idle");
 		expect(p2Lane).toHaveTextContent("p2 active");
@@ -1338,6 +1373,34 @@ describe("SessionsBoard", () => {
 		const card = screen.getByText("live merged worker").closest<HTMLElement>("[data-testid='board-session-card']");
 		expect(card).not.toBeNull();
 		expect(within(card!).queryByTestId("session-pr-progress")).not.toBeInTheDocument();
+	});
+
+	it("opens the session that owns the PR a card waits on, not the card's own", async () => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({
+					id: "s-485",
+					title: "stacked worker",
+					status: "idle",
+					kanbanColumn: "ready",
+					displayStatus: "Waiting on base PR",
+					nextStep: "Waiting on #11991 (s-497) to land",
+					nextStepLinks: [{ text: "#11991", url: "https://github.com/acme/app/pull/11991" }, { text: "s-497", session: "s-497" }],
+				}),
+				boardSession({ id: "s-497", title: "base worker", status: "idle" }),
+			])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+
+		const card = screen.getByText("stacked worker").closest<HTMLElement>("[data-testid='board-session-card']");
+		await userEvent.click(within(card!).getByRole("button", { name: "s-497" }));
+		expect(navigateMock).toHaveBeenCalledTimes(1);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "p1", sessionId: "s-497" },
+		});
 	});
 
 	it("restores a terminated session, refreshes workspace data, and opens the restored terminal", async () => {
@@ -1827,7 +1890,7 @@ describe("SessionsBoard", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it("keeps a live merged session in the ready lane and opens its card without restore", async () => {
+	it("keeps a live merged session in the finished lane and opens its card without restore", async () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([boardSession({ id: "s-merged", title: "merged worker", status: "merged" })])],
 			isError: false,
@@ -1836,9 +1899,9 @@ describe("SessionsBoard", () => {
 
 		renderBoard("p1");
 
-		const readyLane = screen.getByRole("region", { name: "Ready sessions" });
-		expect(within(readyLane).getByText("Ready")).toHaveClass("text-status-ready");
-		expect(within(readyLane).getByText("merged worker")).toBeInTheDocument();
+		const finishedLane = screen.getByRole("region", { name: "Finished sessions" });
+		expect(within(finishedLane).getByText("Finished")).toHaveClass("text-status-merged");
+		expect(within(finishedLane).getByText("merged worker")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /^Archived sessions, \d+$/ })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Restore merged worker" })).not.toBeInTheDocument();
 
@@ -1868,13 +1931,12 @@ describe("SessionsBoard", () => {
 						status: "working",
 						kanbanColumn: "building",
 					}),
-					// Mergeable on the card, but no AO loop is turning it, so the
-					// review-feedback loop is on a person's turn.
+					// Mergeable on the card, but the daemon says it needs attention.
 					boardSession({
-						id: "s-needs-review",
-						title: "in review worker",
+						id: "s-needs-attention",
+						title: "attention worker",
 						status: "mergeable",
-						kanbanColumn: "needs_review",
+						kanbanColumn: "needs_attention",
 					}),
 				]),
 			],
@@ -1885,10 +1947,10 @@ describe("SessionsBoard", () => {
 		renderBoard("p1");
 
 		const lane = (label: string) => screen.getByLabelText(label);
-		expect(within(lane("Building sessions")).getByText("building worker")).toBeInTheDocument();
+		expect(within(lane("Working sessions")).getByText("building worker")).toBeInTheDocument();
 		expect(within(lane("Validating sessions")).getByText("validating worker")).toBeInTheDocument();
-		expect(within(lane("In review sessions")).getByText("in review worker")).toBeInTheDocument();
-		expect(within(lane("Ready sessions")).queryByText("in review worker")).toBeNull();
+		expect(within(lane("Needs attention sessions")).getByText("attention worker")).toBeInTheDocument();
+		expect(within(lane("Ready to merge sessions")).queryByText("attention worker")).toBeNull();
 	});
 
 	it("renders the daemon's display status on the card", () => {
@@ -1958,8 +2020,7 @@ describe("SessionsBoard", () => {
 	});
 
 	// Mixed-version upgrade: an older daemon sends no kanbanColumn at all. Cards
-	// must stay in the lanes their status already put them in, not pile into the
-	// leftmost one.
+	// must land on the lanes their status implies, not pile into the leftmost one.
 	it("keeps an older daemon's sessions in their status-implied lanes", () => {
 		const legacy = (id: string, title: string, status: WorkspaceSession["status"]): WorkspaceSession => {
 			const session = boardSession({ id, title, status });
@@ -1982,13 +2043,13 @@ describe("SessionsBoard", () => {
 		renderBoard("p1");
 
 		const lane = (label: string) => screen.getByLabelText(label);
-		expect(within(lane("Building sessions")).getByText("legacy working worker")).toBeInTheDocument();
+		expect(within(lane("Working sessions")).getByText("legacy working worker")).toBeInTheDocument();
 		expect(within(lane("Validating sessions")).getByText("legacy review worker")).toBeInTheDocument();
-		expect(within(lane("In review sessions")).getByText("legacy action worker")).toBeInTheDocument();
-		expect(within(lane("Ready sessions")).getByText("legacy ready worker")).toBeInTheDocument();
+		expect(within(lane("Needs attention sessions")).getByText("legacy action worker")).toBeInTheDocument();
+		expect(within(lane("Ready to merge sessions")).getByText("legacy ready worker")).toBeInTheDocument();
 	});
 
-	it("orders the lanes building, validating, in review, then ready", () => {
+	it("orders the lanes building, validating, needs attention, ready to merge, then finished", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([boardSession({ id: "s-one", title: "worker one", status: "idle" })])],
 			isError: false,
@@ -2000,8 +2061,9 @@ describe("SessionsBoard", () => {
 		expect(screen.getAllByTestId("board-column").map((column) => column.dataset.column)).toEqual([
 			"building",
 			"validating",
-			"needs_review",
+			"needs_attention",
 			"ready",
+			"finished",
 		]);
 	});
 
@@ -2026,13 +2088,13 @@ describe("SessionsBoard", () => {
 		const laneScrollers = screen
 			.getAllByTestId("board-column")
 			.flatMap((column) => Array.from(column.querySelectorAll<HTMLElement>(".overflow-y-auto")));
-		expect(laneScrollers).toHaveLength(4);
+		expect(laneScrollers).toHaveLength(5);
 		for (const scroller of laneScrollers) {
 			expect(scroller).toHaveClass("scrollbar-none", "overflow-y-auto");
 		}
 	});
 
-	it("archives a terminated merged runtime without duplicating it in the ready lane", async () => {
+	it("archives a terminated merged runtime without duplicating it in the finished lane", async () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [
 				workspaceWithSessions([
@@ -2046,9 +2108,9 @@ describe("SessionsBoard", () => {
 
 		renderBoard("p1");
 
-		const readyLane = screen.getByRole("region", { name: "Ready sessions" });
-		expect(within(readyLane).getByText("live merged worker")).toBeInTheDocument();
-		expect(within(readyLane).queryByText("archived merged worker")).not.toBeInTheDocument();
+		const finishedLane = screen.getByRole("region", { name: "Finished sessions" });
+		expect(within(finishedLane).getByText("live merged worker")).toBeInTheDocument();
+		expect(within(finishedLane).queryByText("archived merged worker")).not.toBeInTheDocument();
 
 		const archive = await expandArchive();
 		const archivedMergedRow = within(archive)
@@ -2423,7 +2485,7 @@ describe("SessionsBoard search", () => {
 		const lane = screen.getByText("Fix login redirect").closest('[data-testid="board-column"]') as HTMLElement;
 		expect(lane).toHaveAttribute("data-column", toKanbanColumn(undefined, "working"));
 		// Lanes stay, with counts for what is shown; the archive stays reachable.
-		expect(screen.getAllByTestId("board-column")).toHaveLength(4);
+		expect(screen.getAllByTestId("board-column")).toHaveLength(5);
 		expect(screen.getByRole("button", { name: /^Archived sessions, 1$/ })).toBeInTheDocument();
 
 		const field = searchField();
@@ -2588,3 +2650,184 @@ function terminatedSession(overrides: Partial<WorkspaceSession> = {}): Workspace
 		...overrides,
 	};
 }
+
+describe("SessionsBoard graph view", () => {
+	it("shows a project whose only live session is its orchestrator, not the empty board", async () => {
+		act(() => useViewPreferencesStore.getState().setBoardView("graph"));
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([boardSession({ id: "p1-orchestrator", title: "the orchestrator", status: "working", kind: "orchestrator" })])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+		expect(within(await screen.findByTestId("session-graph")).getByText("the orchestrator")).toBeInTheDocument();
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
+	});
+
+	it("shows each session's board card under the session whose PR it waits on, linked, and opens a session from its card", async () => {
+		const openPR = (number: number) => ({ url: `https://github.com/acme/repo/pull/${number}`, number, state: "open", ci: "passing", review: "approved", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-01-01T00:00:00Z" }) as WorkspaceSession["prs"][number];
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({ id: "p1-orchestrator", title: "the orchestrator", status: "working", kind: "orchestrator" }),
+				// Archived, but its open PR still holds the child up.
+				boardSession({ id: "s-base", title: "base worker", status: "terminated", kind: "worker", isTerminated: true, kanbanColumn: "archive", prs: [openPR(41)] }),
+				boardSession({
+					id: "s-child",
+					title: "child worker",
+					status: "working",
+					kind: "worker",
+					// The orchestrator started it; that is not a link here.
+					parentSessionId: "p1-orchestrator",
+					blockedBy: [{ number: 41, url: "https://github.com/acme/repo/pull/41", session: "s-base" }],
+					prs: [openPR(42)],
+				}),
+			])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+
+		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Board");
+		await userEvent.click(screen.getByRole("button", { name: "Graph" }));
+		const graph = await screen.findByTestId("session-graph");
+		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Graph");
+		const cardOf = (title: string) => within(graph).getByText(title).closest<HTMLElement>('[data-testid="board-session-card"]')!;
+		const nodeOf = (title: string) => cardOf(title).closest<HTMLElement>("[data-graph-node]")!;
+		expect(within(graph).getAllByTestId("board-session-card")).toHaveLength(3);
+		// The blocker sits a row above the session it holds up, in one group, with a line between them.
+		expect(nodeOf("base worker").closest("li")).toBe(nodeOf("child worker").closest("li"));
+		expect(nodeOf("base worker").parentElement).not.toBe(nodeOf("child worker").parentElement);
+		expect(nodeOf("base worker").compareDocumentPosition(nodeOf("child worker")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(nodeOf("the orchestrator").closest("li")).not.toBe(nodeOf("child worker").closest("li"));
+		const link = graph.querySelector('[data-blocker-link="s-base s-child"]');
+		expect(link).not.toBeNull();
+		expect(graph.querySelectorAll("[data-blocker-link]")).toHaveLength(1);
+		// Pointing at a card lights the chain it is part of.
+		fireEvent.pointerEnter(nodeOf("child worker"));
+		expect(link).toHaveAttribute("data-lit", "true");
+		fireEvent.pointerLeave(nodeOf("child worker"));
+		expect(link).not.toHaveAttribute("data-lit");
+		// The daemon does not rename an orchestrator, so its card offers no rename.
+		fireEvent.contextMenu(cardOf("the orchestrator"));
+		expect(await screen.findByRole("menuitem", { name: /^Rename/ })).toHaveAttribute("aria-disabled", "true");
+		await userEvent.keyboard("{Escape}");
+		// The lanes' card, with its PR.
+		expect(within(cardOf("child worker")).getByText("#42")).toBeInTheDocument();
+		expect(within(graph).queryByRole("status")).not.toBeInTheDocument();
+		// The board's search stays, as on the lanes.
+		expect(screen.getByRole("searchbox", { name: "Search through board" })).toBeInTheDocument();
+
+		// Zoom: the controls step and reset it, and Cmd + scroll zooms by the wheel's factor.
+		const chart = within(graph).getByRole("list", { name: "Graph" });
+		await userEvent.click(within(graph).getByRole("button", { name: "Zoom in" }));
+		expect(within(graph).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("110%");
+		expect(chart.style.getPropertyValue("--graph-zoom")).toBe("1.1");
+		await userEvent.click(within(graph).getByRole("button", { name: "Reset zoom" }));
+		expect(chart.style.getPropertyValue("--graph-zoom")).toBe("1");
+		fireEvent.wheel(chart.parentElement!, { deltaY: -100, metaKey: true });
+		expect(within(graph).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("128%");
+		fireEvent.wheel(chart.parentElement!, { deltaY: -100 });
+		expect(within(graph).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("128%");
+		await userEvent.click(within(graph).getByRole("button", { name: "Reset zoom" }));
+
+		await userEvent.click(within(graph).getByText("child worker"));
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "p1", sessionId: "s-child" },
+		});
+		// The choice is kept for the next visit; put the default back for other tests.
+		expect(useViewPreferencesStore.getState().boardView).toBe("graph");
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
+	});
+
+	it("lists each session's card under the session whose PR it waits on in the Gantt view, as wide as its PRs' cached sizes", async () => {
+		const pr = (number: number, size: { additions: number; deletions: number }, state: "open" | "closed" = "open") =>
+			({ url: `https://github.com/acme/repo/pull/${number}`, number, state, ci: "passing", review: "none", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-01-01T00:00:00Z", ...size }) as WorkspaceSession["prs"][number];
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({ id: "s-parent", title: "parent worker", status: "working", kind: "worker", createdAt: "2026-01-01T00:00:00Z", prs: [pr(1, { additions: 10, deletions: 0 })] }),
+				boardSession({ id: "s-other", title: "other blocker", status: "working", kind: "worker", createdAt: "2026-01-01T00:00:30Z", prs: [pr(5, { additions: 1, deletions: 0 })] }),
+				boardSession({
+					id: "s-child", title: "child worker", status: "working", kind: "worker", createdAt: "2026-01-01T00:01:00Z",
+					blockedBy: [{ number: 1, url: "https://github.com/acme/repo/pull/1" }, { number: 5, url: "https://github.com/acme/repo/pull/5" }],
+					// A closed, unmerged PR is abandoned work and does not count.
+					prs: [pr(2, { additions: 100, deletions: 30 }), pr(3, { additions: 20, deletions: 0 }), pr(4, { additions: 999, deletions: 999 }, "closed")],
+				}),
+			])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+
+		await userEvent.click(screen.getByRole("button", { name: "Gantt" }));
+		const gantt = await screen.findByTestId("session-gantt");
+		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Gantt");
+		expect(within(gantt).getByText("+120")).toBeInTheDocument();
+		expect(within(gantt).getByText("−30")).toBeInTheDocument();
+		const row = (id: string) => gantt.querySelector<HTMLElement>(`[data-session-id="${id}"]`)!;
+		const cardWidth = (id: string) => parseFloat((row(id).firstElementChild as HTMLElement).style.getPropertyValue("--gantt-card-width"));
+		// The child sits a level in under the blocker that started first, names the
+		// other, and its 150 changed lines make it the widest card.
+		const order = [...gantt.querySelectorAll<HTMLElement>("li[data-session-id]")].map((one) => one.dataset.sessionId);
+		expect(order).toEqual(["s-parent", "s-child", "s-other"]);
+		expect(row("s-child").style.getPropertyValue("--gantt-indent")).toBe("24px");
+		expect(row("s-other").style.getPropertyValue("--gantt-indent")).toBe("0px");
+		expect(within(row("s-child")).getByTestId("gantt-also-waits-on")).toHaveTextContent("Also waits on other blocker");
+		expect(within(row("s-other")).queryByTestId("gantt-also-waits-on")).not.toBeInTheDocument();
+		expect(cardWidth("s-child")).toBeGreaterThan(cardWidth("s-parent"));
+		// Sizes come from the cached PR facts: nothing is diffed per card.
+		expect(getMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/manifest", expect.anything());
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
+	});
+
+	it("searches the graph and Gantt like the lanes, keeping what each match waits on dimmed above it", async () => {
+		const base = { number: 1, url: "https://github.com/acme/repo/pull/1" };
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({
+					id: "p1-orc", title: "the base change", status: "working", kind: "worker", createdAt: "2026-01-01T00:00:00Z",
+					prs: [{ ...base, state: "open", ci: "passing", review: "none", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-01-01T00:00:00Z" }],
+				}),
+				boardSession({ id: "s-login", title: "fix login redirect", status: "working", kind: "worker", blockedBy: [base], createdAt: "2026-01-01T00:01:00Z" }),
+				boardSession({ id: "s-theme", title: "theme picker", status: "working", kind: "worker", blockedBy: [base], createdAt: "2026-01-01T00:02:00Z" }),
+				boardSession({ id: "s-solo", title: "unrelated task", status: "working", kind: "worker", createdAt: "2026-01-01T00:03:00Z" }),
+			])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+		const field = () => screen.getByRole("searchbox", { name: "Search through board" });
+		const cards = (root: HTMLElement) => within(root).getAllByTestId("board-session-card").map((card) => card.textContent ?? "");
+		const contextOf = (root: HTMLElement, title: string) =>
+			within(root).getByText(title).closest<HTMLElement>("[data-search-context]");
+
+		await userEvent.click(screen.getByRole("button", { name: "Graph" }));
+		await userEvent.type(field(), "login");
+		const graph = await screen.findByTestId("session-graph");
+		await waitFor(() => expect(cards(graph)).toHaveLength(2));
+		expect(cards(graph).some((text) => text.includes("theme picker") || text.includes("unrelated task"))).toBe(false);
+		// The PR the match waits on stays above it, dimmed; the match is not.
+		expect(contextOf(graph, "the base change")).toHaveClass("opacity-60");
+		expect(graph.querySelector('[data-blocker-link="p1-orc s-login"]')).not.toBeNull();
+		expect(contextOf(graph, "fix login redirect")).toBeNull();
+		// Matches that happen not to be linked are not "no links yet".
+		expect(within(graph).queryByRole("status")).not.toBeInTheDocument();
+
+		// The query carries over to the Gantt.
+		await userEvent.click(screen.getByRole("button", { name: "Gantt" }));
+		const gantt = await screen.findByTestId("session-gantt");
+		expect(gantt.querySelector('[data-session-id="s-login"]')).not.toBeNull();
+		expect(gantt.querySelector('[data-session-id="p1-orc"] [data-search-context]')).not.toBeNull();
+		expect(gantt.querySelector('[data-session-id="s-theme"]')).toBeNull();
+
+		// A query nothing matches shows the board's empty state, in any view.
+		await userEvent.clear(field());
+		await userEvent.type(field(), "nothing-like-this");
+		expect(await screen.findByTestId("board-search-empty")).toHaveTextContent("No sessions match “nothing-like-this”");
+		expect(screen.queryByTestId("session-gantt")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+		expect(await screen.findByTestId("session-gantt")).toBeInTheDocument();
+		expect(within(screen.getByTestId("session-gantt")).getAllByTestId("board-session-card")).toHaveLength(4);
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
+	});
+});

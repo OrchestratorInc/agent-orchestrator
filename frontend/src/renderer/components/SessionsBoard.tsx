@@ -11,7 +11,7 @@ import {
 	largestSession,
 	type ChipTone,
 } from "@aoagents/product-ui";
-import { AlertTriangle, Archive, LogOut, RotateCw } from "@/components/app-icons";
+import { AlertTriangle, Archive, ChartGantt, Columns2, GitFork, LogOut, RotateCw } from "@/components/app-icons";
 import {
 	CLOUD_PROJECT_KIND,
 	isScratchpadWorkspace,
@@ -67,6 +67,11 @@ import { ProjectBoardActions } from "./ProjectBoardActions";
 import { useDiagnosticsEnabled, usePressureState, useSessionMemory } from "../hooks/useSessionMemory";
 import { AppMemoryIndicator, toSessionFacts } from "./SessionMemoryPanel";
 import { Button } from "./ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { BaseCIBanner, WakeAgentAnyway } from "./BaseCIFailure";
+import { SessionsGantt } from "./SessionsGantt";
+import { SessionsGraph } from "./SessionsGraph";
+import { useViewPreferencesStore, type BoardView } from "../stores/view-preferences-store";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import {
 	BoardSessionCardAdapter,
@@ -104,11 +109,12 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const localWorkspaceQuery = useWorkspaceQuery();
 	const remoteProjectQuery = useRemoteProjectQuery(hostId ?? "", projectId ?? "");
 	const hostAnsweredAt = useRemoteHostAnsweredAt(hostId ?? "");
-	const all = localWorkspaceQuery.data ?? [];
-	const workspaces = hostId
-		? remoteProjectQuery.data ? [remoteProjectQuery.data] : []
-		: projectId ? all.filter((candidate) => candidate.id === projectId
+	const workspaces = useMemo(() => {
+		if (hostId) return remoteProjectQuery.data ? [remoteProjectQuery.data] : [];
+		const all = localWorkspaceQuery.data ?? [];
+		return projectId ? all.filter((candidate) => candidate.id === projectId
 			&& (cloudScope === undefined || (candidate.kind === CLOUD_PROJECT_KIND) === cloudScope)) : all;
+	}, [hostId, projectId, cloudScope, localWorkspaceQuery.data, remoteProjectQuery.data]);
 	const workspace = projectId ? workspaces[0] : undefined;
 	const workerLabels = Boolean(workspace && isProjectBotWorkspace(workspace));
 	// A Freestyle or boat cloud project's orchestrator starts in place (see
@@ -217,10 +223,13 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const [shareTarget, setShareTarget] = useState<WorkspaceSession | null>(null);
 	const [shareOpen, setShareOpen] = useState(false);
 	const shareTargetWorkspace = shareTarget ? workspaces.find((candidate) => candidate.id === shareTarget.workspaceId) : undefined;
+	// A silent agent is not working: it waits with the stopped ones for a
+	// person. The daemon's column already says so; this only places a silent
+	// session an older daemon sent without one.
 	const boardSessions = activeSessions.map((session) =>
-		(!session.cloud && (session.status === "no_signal" || session.displayStatus === "No signal")) ||
-		(!session.kanbanColumn && session.status === "no_signal")
-			? { ...session, kanbanColumn: "building" as const }
+		!session.kanbanColumn && (session.status === "no_signal" || (!session.cloud && session.displayStatus === "No signal"))
+			? // A cloud session's lane is the cloud's; a lane-less no_signal one is still working there.
+				{ ...session, kanbanColumn: session.cloud ? ("building" as const) : ("needs_attention" as const) }
 			: session,
 	);
 	// Search narrows the cards already loaded for this board; lanes and their
@@ -251,7 +260,17 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const searching = boardSearchTokens(deferredSearchQuery).length > 0;
 	const visibleBoardSessions = filterBoardSessions(boardSessions, deferredSearchQuery);
-	const searchMissed = searching && boardSessions.length > 0 && visibleBoardSessions.length === 0;
+	const boardView: BoardView = useViewPreferencesStore((state) => state.boardView);
+	const setBoardView = useViewPreferencesStore((state) => state.setBoardView);
+	// Graph and Gantt show orchestrators and archived parents too. Searching
+	// them keeps each match's ancestors, which the views dim, so a match stays
+	// in its tree.
+	const hierarchySessions = workspaces.flatMap((candidate) => candidate.sessions);
+	const hierarchyEmpty = !hierarchySessions.some((session) => !isArchivedSession(session));
+	const hierarchyMatches = searching ? filterBoardSessions(hierarchySessions.filter((session) => !isArchivedSession(session)), deferredSearchQuery) : hierarchySessions;
+	const searchMissed = searching && (boardView === "lanes"
+		? boardSessions.length > 0 && visibleBoardSessions.length === 0
+		: !hierarchyEmpty && hierarchyMatches.length === 0);
 	const clearSearch = () => {
 		setSearchQuery("");
 		// The button that cleared it goes away with the empty state.
@@ -319,6 +338,16 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 		if (session.kind === "worker") recordManualWorkerOpen(session.id, hostId);
 		void navigate(sessionNavigateTarget(session.workspaceId, session.id, hostId));
 	}, [navigate, hostId]);
+	// A card's next step can name the session that owns a PR it waits on; open
+	// it like any card, when it is one of these workspaces' sessions.
+	const sessionsById = useMemo(
+		() => new Map(workspaces.flatMap((workspace) => workspace.sessions).map((session) => [session.id, session])),
+		[workspaces],
+	);
+	const openSessionFor = useCallback((sessionId: string) => {
+		const target = sessionsById.get(sessionId);
+		return target ? () => openSession(target) : undefined;
+	}, [sessionsById, openSession]);
 	const openSessionArtifact = useCallback((session: WorkspaceSession, path: string) => {
 		useUiStore.getState().requestWorkspaceFileOpen(session.id, path, hostId, "artifact");
 		openSession(session);
@@ -357,7 +386,48 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 		});
 	};
 
-	const search = <ToolbarSearch persistent inputRef={searchInputRef} label={t("board.search")} query={searchQuery} onQueryChange={setSearchQuery} shortcut="find-in-chat" />;
+	const viewSwitch = (
+		<div aria-label={t("board.view.label")} className="flex items-center gap-0.5" role="group">
+			{([["lanes", Columns2, t("board.view.lanes")], ["graph", GitFork, t("board.view.graph")], ["gantt", ChartGantt, t("board.view.gantt")]] as const).map(([value, Icon, label]) => (
+				<Tooltip key={value}>
+					<TooltipTrigger asChild>
+						<Button aria-label={label} aria-pressed={boardView === value} data-active={boardView === value} onClick={() => setBoardView(value)} size="icon-sm" type="button" variant="ghost">
+							<Icon aria-hidden="true" className="size-icon-sm" />
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent side="bottom">{label}</TooltipContent>
+				</Tooltip>
+			))}
+		</div>
+	);
+	// One card for both views, so the graph has the lanes' PR, CI and review
+	// facts and the same actions.
+	const renderSessionCard = (session: WorkspaceSession) => (
+		<BoardSessionCardAdapter
+			backgroundTasks={!hostId || connected ? <WakeAgentAnyway hostId={hostId} session={session} /> : undefined}
+			participants={participantsBySession.get(session.id)}
+			me={cloudUserId}
+			memory={memoryBySession?.get(session.id)}
+			memoryTone={chipToneOf(session)}
+			onOpen={() => openSession(session)}
+			openSessionFor={openSessionFor}
+			onOpenArtifact={(path) => openSessionArtifact(session, path)}
+			onOpenArtifacts={() => openSessionArtifacts(session)}
+			// An orchestrator in the graph or Gantt is archived from its own view, not by a slip on a card.
+			onTerminate={(!hostId || connected) && !isOrchestratorSession(session) ? ({ deleteArtifacts, children }) => terminateSession.mutate({ ...session, deleteArtifacts, children }) : undefined}
+			onShare={canShareSession(session) ? () => {
+				setShareTarget(session);
+				setShareOpen(true);
+			} : undefined}
+			session={session}
+		/>
+	);
+	const search = (
+		<>
+			{viewSwitch}
+			<ToolbarSearch persistent inputRef={searchInputRef} label={t("board.search")} query={searchQuery} onQueryChange={setSearchQuery} shortcut="find-in-chat" />
+		</>
+	);
 	const actions = projectId && (!hostId || connected) ? (
 		<>
 			<ProjectTerminationFeedback projectId={projectId} hostId={hostId} />
@@ -398,7 +468,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 						tabIndex={-1}
 						data-testid="board-topbar-label"
 					>
-						{boardLabel}
+						{boardView === "graph" ? t("board.view.graph") : boardView === "gantt" ? t("board.view.gantt") : boardLabel}
 						{hostLabel ? <span className="truncate text-muted-foreground">· {hostLabel}</span> : null}
 					</PageTopbarTitle>
 				)}
@@ -407,6 +477,10 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 			{connected && remoteProjectQuery.isError ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("shell.couldNotLoadProjects")}</p> : null}
 			{hostId && remoteProjectQuery.isSuccess && !workspace ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("session.notFound")}</p> : null}
 
+			{!showWelcome && (!hostId || connected) ? (
+				// Above the lanes, not in them: the lanes shrink to fit under it.
+				<BaseCIBanner hostId={hostId} openSessionFor={openSessionFor} sessions={boardSessions} workspaces={workspaces} />
+			) : null}
 			<div className={cn("min-h-0 flex-1 overflow-hidden", hostOffline && workspace && "opacity-75")} data-host-offline={hostOffline && workspace ? "" : undefined}>
 				{projectId && !guest && health.state !== "ok" && (!hostId || connected) ? (
 					<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground" data-telemetry-zone="board.notice">
@@ -454,7 +528,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 					</div>
 				) : hostId && !workspace ? null : showWelcome ? (
 				<BoardWelcome />
-				) : showProjectEmpty ? (
+				) : showProjectEmpty && (boardView === "lanes" || hierarchyEmpty) ? (
 					<ProjectBoardEmpty
 						actions={guest ? null : <ProjectBoardActions actions={projectActions} placement="empty" />}
 						offer={projectId && !hostId ? <ProjectImportOffer className="mt-8 w-full text-left" projectId={projectId} /> : null}
@@ -468,28 +542,17 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 							{t("board.searchClear")}
 						</Button>
 					</div>
+				) : boardView === "graph" ? (
+					// Every live session is a node, and an archived one whose open PR a live one waits on.
+					<SessionsGraph context={searching ? hierarchySessions : undefined} openSessionFor={openSessionFor} renderSessionCard={renderSessionCard} sessions={hierarchyMatches} />
+				) : boardView === "gantt" ? (
+					<SessionsGantt context={searching ? hierarchySessions : undefined} renderSessionCard={renderSessionCard} sessions={hierarchyMatches} />
 				) : (
 					<SessionsBoardGridView
 						columns={columns}
 						key={scopeKey}
 						labels={boardLabels}
-						renderSessionCard={(session) => (
-							<BoardSessionCardAdapter
-								participants={participantsBySession.get(session.id)}
-								me={cloudUserId}
-								memory={memoryBySession?.get(session.id)}
-								memoryTone={chipToneOf(session)}
-								onOpen={() => openSession(session)}
-								onOpenArtifact={(path) => openSessionArtifact(session, path)}
-								onOpenArtifacts={() => openSessionArtifacts(session)}
-								onTerminate={!hostId || connected ? ({ deleteArtifacts }) => terminateSession.mutate({ ...session, deleteArtifacts }) : undefined}
-								onShare={canShareSession(session) ? () => {
-									setShareTarget(session);
-									setShareOpen(true);
-								} : undefined}
-								session={session}
-							/>
-						)}
+						renderSessionCard={renderSessionCard}
 						sessions={visibleBoardSessions}
 					/>
 				)}

@@ -186,10 +186,10 @@ export function SessionTopbarActions({
 					key={archiveTarget.id}
 					session={archiveTarget}
 					orchestratorId={orchestrator?.id}
-					onKilled={(workspaceId) => {
+					onKilled={(workspaceId, _orchestratorId, children) => {
 						const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId)) ?? [];
 						const fullWorkspace = workspaces.find((w: WorkspaceSummary) => w.id === workspaceId);
-						const nextRoute = resolveNextNavigationAfterSessionKill(fullWorkspace, archiveTarget.id);
+						const nextRoute = resolveNextNavigationAfterSessionKill(fullWorkspace, archiveTarget.id, undefined, children === "archive");
 						if (nextRoute.target === "session") {
 							void navigate(sessionNavigateTarget(workspaceId, nextRoute.sessionId, hostId));
 							return;
@@ -313,7 +313,7 @@ export function SessionArchiveShortcut({
 }: {
 	session: WorkspaceSession;
 	orchestratorId?: string;
-	onKilled: (workspaceId: string, orchestratorId?: string) => void;
+	onKilled: (workspaceId: string, orchestratorId?: string, children?: SessionArchiveChoice["children"]) => void;
 }) {
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const queryClient = useQueryClient();
@@ -321,10 +321,10 @@ export function SessionArchiveShortcut({
 	const { error, isPending } = useTerminateSessionState(session.id, session.hostId);
 	const paneFocused = useFocusedPaneSessionId(session.id) !== undefined;
 
-	const confirmKill = ({ deleteArtifacts }: SessionArchiveChoice) => {
+	const confirmKill = ({ deleteArtifacts, children }: SessionArchiveChoice) => {
 		setConfirmOpen(false);
-		kill.mutate({ ...session, deleteArtifacts });
-		onKilled(session.workspaceId, orchestratorId);
+		kill.mutate({ ...session, deleteArtifacts, children });
+		onKilled(session.workspaceId, orchestratorId, children);
 	};
 	useSessionShortcut("archive-session", () => {
 		// Another session's pane has focus: archiving this one would act on a

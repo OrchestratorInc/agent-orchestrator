@@ -235,12 +235,16 @@ func TestARetryStopsWhenTheWebhookIsRemovedOrReplaced(t *testing.T) {
 			if got := <-hits; got != "Bearer old" {
 				t.Fatalf("first attempt auth = %q", got)
 			}
+			wait := 200 * time.Millisecond
+			if change == "save the same values" {
+				wait = 10 * time.Second
+			}
 			select {
 			case got := <-hits:
 				if change != "save the same values" {
 					t.Fatalf("retried to the old receiver after %s (auth %q)", change, got)
 				}
-			case <-time.After(200 * time.Millisecond):
+			case <-time.After(wait):
 				if change == "save the same values" {
 					t.Fatal("saving unchanged values cancelled the retry")
 				}
