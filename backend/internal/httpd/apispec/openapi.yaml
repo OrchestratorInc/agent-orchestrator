@@ -33171,6 +33171,8 @@ components:
           type: string
         text:
           type: string
+        unsure:
+          type: boolean
       required:
       - text
       type: object

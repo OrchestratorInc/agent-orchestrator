@@ -193,42 +193,55 @@ func (m *Manager) returnMovedQueueOnce(ctx context.Context, id domain.SessionID)
 	if err != nil || !found {
 		return err
 	}
-	noAgent := moved || rec.IsTerminated || rec.Activity.State == domain.ActivityExited
 	queue, err := m.readMovedQueue(id)
 	if err != nil {
 		return err
 	}
-	for len(queue.Messages) > 0 {
-		message, rest := queue.Messages[0], movedQueue{Key: queue.Key, Messages: queue.Messages[1:]}
-		if message.ForAgent == "" && noAgent {
-			return nil
-		}
-		// A terminal cannot tell a repeated message apart, so it leaves the file before it is typed.
-		terminal := message.ForAgent == "" && domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat
-		if terminal {
-			if err := m.writeMovedQueue(id, rest); err != nil {
-				return err
-			}
-		}
-		if message.ForAgent != "" {
-			err = m.noteUnsent(ctx, id, queue.returnKey(), message)
-		} else {
-			err = m.send(ctx, id, message.Text, queue.returnKey(), movedMessageOptions(message))
-		}
-		if err != nil {
-			if terminal {
-				err = errors.Join(err, m.writeMovedQueue(id, queue))
-			}
+	if moved {
+		// The destination has the rest, so only the notes are left to write.
+		_, queue.Messages = queue.splitSendable()
+		if err := m.writeMovedQueue(id, queue); err != nil {
 			return err
 		}
-		if !terminal {
-			if err := m.writeMovedQueue(id, rest); err != nil {
-				return err
-			}
+	}
+	noAgent := rec.IsTerminated || rec.Activity.State == domain.ActivityExited
+	for len(queue.Messages) > 0 {
+		message := queue.Messages[0]
+		switch {
+		case !message.Sendable():
+			err = m.noteUnsent(ctx, id, queue.returnKey(), message)
+		case noAgent:
+			return nil
+		case domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat:
+			err = m.send(ctx, id, message.Text, queue.returnKey(), movedMessageOptions(message))
+		default:
+			err = m.typeMovedMessage(ctx, id, queue)
 		}
-		queue = rest
+		if err != nil {
+			return err
+		}
+		queue.Messages = queue.Messages[1:]
+		if err := m.writeMovedQueue(id, queue); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// typeMovedMessage sends the first message to a terminal, which cannot tell a repeated one apart.
+// Once it may have been typed it stays marked Unsure, so the next attempt reports it.
+func (m *Manager) typeMovedMessage(ctx context.Context, id domain.SessionID, queue movedQueue) error {
+	message := &queue.Messages[0]
+	message.Unsure = true
+	if err := m.writeMovedQueue(id, queue); err != nil {
+		return err
+	}
+	err := m.send(ctx, id, message.Text, queue.returnKey(), movedMessageOptions(*message))
+	if err == nil || errors.Is(err, ErrDeliveryUnconfirmed) || ctx.Err() != nil {
+		return err
+	}
+	message.Unsure = false
+	return errors.Join(err, m.writeMovedQueue(id, queue))
 }
 
 func (m *Manager) noteUnsent(ctx context.Context, id domain.SessionID, key string, message domain.SessionTransferMessage) error {
@@ -239,10 +252,10 @@ func (m *Manager) noteUnsent(ctx context.Context, id domain.SessionID, key strin
 	return chat.NoteUnsentForMove(ctx, id, key, message)
 }
 
-// splitByAgent separates the messages the session's own agent may take from those for another one.
-func (q movedQueue) splitByAgent() (own, other []domain.SessionTransferMessage) {
+// splitSendable separates the messages a move delivers from those it only reports.
+func (q movedQueue) splitSendable() (own, other []domain.SessionTransferMessage) {
 	for _, message := range q.Messages {
-		if message.ForAgent == "" {
+		if message.Sendable() {
 			own = append(own, message)
 		} else {
 			other = append(other, message)

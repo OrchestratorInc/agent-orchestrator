@@ -317,7 +317,7 @@ async function receive(target: Client, projectId: string, transfer: Transfer, la
 			if (res.error || !res.data) throw apiErrorException(res.error, "The other computer could not start the session");
 			const missed = (transfer.queuedMessages ?? []).slice(res.data.queuedMessages ?? 0);
 			const undelivered = missed.length > 0 ? [`${label} runs an older version that does not take queued messages. Send these again: ${missed.map((message) => message.text).join(" | ")}`] : [];
-			const forOthers = (transfer.otherAgentMessages ?? []).map(({ forAgent, text }) => `Moving this session took a queued message for ${forAgent} off the queue without sending it. Send it to ${forAgent} again if you still need it: ${text}`);
+			const forOthers = (transfer.otherAgentMessages ?? []).map(({ forAgent, text, unsure }) => unsure ? `A queued message may not have reached the agent after a move. Check the terminal, and send it again if it is missing: ${text}` : `Moving this session took a queued message for ${forAgent} off the queue without sending it. Send it to ${forAgent} again if you still need it: ${text}`);
 			return { sessionId: res.data.session.id, warnings: [...(res.data.warnings ?? []), ...undelivered, ...forOthers], resumed: res.data.resumed ?? false };
 		} catch (error) {
 			if (attempt >= 1 || !(error instanceof Unreachable)) throw error;

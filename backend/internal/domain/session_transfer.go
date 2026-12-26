@@ -52,8 +52,8 @@ type SessionTransfer struct {
 	// QueuedMessages are the messages still waiting for the agent when it
 	// stopped, oldest first. The destination delivers them.
 	QueuedMessages []SessionTransferMessage `json:"queuedMessages,omitempty"`
-	// OtherAgentMessages were queued for an agent other than Harness. The
-	// destination must not deliver them; the source tells the user.
+	// OtherAgentMessages are not Sendable, mostly because they were queued for an
+	// agent other than Harness. The destination must not deliver them; the source tells the user.
 	OtherAgentMessages []SessionTransferMessage `json:"otherAgentMessages,omitempty"`
 }
 
@@ -64,10 +64,18 @@ type SessionTransferMessage struct {
 	SenderName     string `json:"senderName,omitempty"`
 	// ForAgent is the agent the message waited to switch to.
 	ForAgent AgentHarness `json:"forAgent,omitempty"`
+	// Unsure is set while a terminal is typed the message, and stays when nothing confirms it arrived.
+	Unsure bool `json:"unsure,omitempty"`
 }
 
-// UnsentNote tells the user about a message for another agent, which a move does not send.
+// Sendable is false for a message the user must send, or check, themselves.
+func (m SessionTransferMessage) Sendable() bool { return m.ForAgent == "" && !m.Unsure }
+
+// UnsentNote tells the user about a message that is not Sendable.
 func (m SessionTransferMessage) UnsentNote() string {
+	if m.Unsure {
+		return "A queued message may not have reached the agent after a move. Check the terminal, and send it again if it is missing: " + m.Text
+	}
 	return fmt.Sprintf("Moving this session took a queued message for %s off the queue without sending it. Send it to %s again if you still need it: %s", m.ForAgent, m.ForAgent, m.Text)
 }
 

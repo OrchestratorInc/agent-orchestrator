@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
 
@@ -910,6 +911,60 @@ func TestPrepareTransferKeepsAChatsQuestionAndQueue(t *testing.T) {
 	}
 	if queue, err := m.readMovedQueue(rec.ID); err != nil || len(queue.Messages) != 1 {
 		t.Fatalf("saved %+v, %v; want a message the chat already took back kept once", queue.Messages, err)
+	}
+}
+
+func TestReturnedMessageIsTypedIntoATerminalOnce(t *testing.T) {
+	m, store, _, _ := newMoveManager(t)
+	messenger := &fakeMessenger{}
+	m.messenger = sessionguard.New(store, messenger, nil)
+	chat := &movedChat{recordingLauncher: &recordingLauncher{}}
+	m.chat = chat
+	queued := func() movedQueue {
+		return movedQueue{Key: "back", Messages: []domain.SessionTransferMessage{{Text: "carry on", AuthoredByUser: true}}}
+	}
+	saved := func() []domain.SessionTransferMessage {
+		t.Helper()
+		queue, err := m.readMovedQueue("mer-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return queue.Messages
+	}
+	if err := m.writeMovedQueue("mer-1", queued()); err != nil {
+		t.Fatal(err)
+	}
+	messenger.err = errors.New("pane is gone")
+	if err := m.returnMovedQueueOnce(ctx, "mer-1"); !errors.Is(err, messenger.err) || len(saved()) != 1 || saved()[0].Unsure {
+		t.Fatalf("refused send: %v, saved %+v; want it kept to try again", err, saved())
+	}
+	messenger.err, messenger.msgs = ErrDeliveryUnconfirmed, nil
+	messenger.onSend = func(domain.SessionID, string) {
+		if len(saved()) != 1 || !saved()[0].Unsure {
+			t.Errorf("saved %+v while typing; want the message on record", saved())
+		}
+	}
+	if err := m.returnMovedQueueOnce(ctx, "mer-1"); !errors.Is(err, ErrDeliveryUnconfirmed) {
+		t.Fatalf("unconfirmed send: %v", err)
+	}
+	if err := m.returnMovedQueueOnce(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(messenger.msgs) != 1 || !slices.Equal(chat.noted, []string{"carry on"}) || len(saved()) != 0 {
+		t.Fatalf("typed %q, noted %q, saved %+v; want it typed once, then reported", messenger.msgs, chat.noted, saved())
+	}
+
+	store.moves["mer-1"] = domain.SessionMovedTo{TransferID: "trdone0000", HostID: toB.HostID, SessionID: "web-9"}
+	left := queued()
+	left.Messages = append(left.Messages, domain.SessionTransferMessage{Text: "elsewhere", ForAgent: "other-agent"})
+	if err := m.writeMovedQueue("mer-1", left); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.returnMovedQueueOnce(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(messenger.msgs) != 1 || !slices.Equal(chat.noted, []string{"carry on", "elsewhere"}) || len(saved()) != 0 {
+		t.Fatalf("after the move typed %q, noted %q, saved %+v", messenger.msgs, chat.noted, saved())
 	}
 }
 

@@ -11383,6 +11383,7 @@ export interface components {
             forAgent?: string;
             senderName?: string;
             text: string;
+            unsure?: boolean;
         };
         DomainSideReference: {
             comment?: string;

@@ -102,9 +102,9 @@ async function cancelInDaemon(source: MoveInput["source"], transferId: string): 
 		const res = await source.client.DELETE("/api/v1/sessions/{sessionId}/move", { params: { path: { sessionId: source.sessionId }, query: { transferId } } });
 		if (!res.error) return true;
 		if (apiErrorCode(res.error) !== "NO_MOVE") return false;
-		// The daemon may have picked up an unfinished move under that move's ID.
+		// The daemon may have ended this move, or picked up an unfinished one under that move's ID.
 		const now = await source.client.GET("/api/v1/sessions/{sessionId}/move", { params: { path: { sessionId: source.sessionId } } });
-		return now.data ? now.data.move.state !== "waiting" && now.data.move.state !== "moving" : apiErrorCode(now.error) === "NO_MOVE";
+		return !now.data && apiErrorCode(now.error) === "NO_MOVE";
 	} catch {
 		return false;
 	}

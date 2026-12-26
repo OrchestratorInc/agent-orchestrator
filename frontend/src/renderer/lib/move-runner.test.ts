@@ -137,11 +137,14 @@ describe("runMove", () => {
 
 			useMoveStore.setState({ moves: {} });
 			const renamed = daemonInput(undefined);
-			renamed.source.client = { DELETE: async () => ({ error: { code: "NO_MOVE" } }), GET: async () => ({ data: { move: { ...waiting, state: "moving", transferId: "tr-earlier" } } }) } as never;
-			void runMove(key, renamed);
-			cancelWaitingMove(key);
-			await vi.advanceTimersByTimeAsync(0);
-			expect(useMoveStore.getState().moves[key]).toMatchObject({ phase: "waiting" });
+			for (const state of ["moving", "done"]) {
+				useMoveStore.setState({ moves: {} });
+				renamed.source.client = { DELETE: async () => ({ error: { code: "NO_MOVE" } }), GET: async () => ({ data: { move: { ...waiting, state, transferId: "tr-earlier" } } }) } as never;
+				void runMove(key, renamed);
+				cancelWaitingMove(key);
+				await vi.advanceTimersByTimeAsync(0);
+				expect(useMoveStore.getState().moves[key]).toMatchObject({ phase: "waiting" });
+			}
 
 			useMoveStore.setState({ moves: {} });
 			const onFail = vi.fn();
