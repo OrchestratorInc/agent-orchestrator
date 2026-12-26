@@ -11,6 +11,7 @@ import { workerRowIndicator, type WorkerRowIndicator } from "../workerRowMarker"
 import { useOpenSession, useSession, WorkerLogo } from "./AutomationMessage";
 import { LatticeCometLoader } from "./LatticeCometLoader";
 import type { StartedWorker } from "./orchestratorChat";
+import type { Joins } from "./bubbleRuns";
 import { ReplyBubble } from "./ReplyBubbles";
 
 const INDICATOR_LABELS: Record<Exclude<WorkerRowIndicator, null>, string> = {
@@ -24,8 +25,8 @@ const INDICATOR_LABELS: Record<Exclude<WorkerRowIndicator, null>, string> = {
 const shownState = (session: DashboardSession | undefined) => session && workerRowIndicator(session);
 
 /** The workers an orchestrator's turn started, one card each, as on desktop: its agent, title and where it is now. */
-export function StartedWorkers({ workers }: { workers: readonly StartedWorker[] }) {
-	return <View style={{ gap: space.xxs, paddingTop: space.xxs }} testID="started-workers">{workers.map((worker) => <WorkerCard key={worker.sessionId} worker={worker} />)}</View>;
+export function StartedWorkers({ workers, above, below }: { workers: readonly StartedWorker[] } & Joins) {
+	return <View style={{ gap: space.xxs, paddingTop: above ? 0 : space.xxs, paddingBottom: below ? space.xxs : 0 }} testID="started-workers">{workers.map((worker) => <WorkerCard key={worker.sessionId} worker={worker} />)}</View>;
 }
 
 function WorkerCard({ worker }: { worker: StartedWorker }) {

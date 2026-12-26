@@ -108,6 +108,7 @@ export function BrowserChromeSection() {
 	return (
 		<SettingsSection title={t("settings.browserChrome.title")} sectionId={SECTION_ID} grouped>
 			<SettingsRow
+				activatesControl={!status?.enabled}
 				label={t("settings.browserChrome.mode")}
 				description={
 					<>

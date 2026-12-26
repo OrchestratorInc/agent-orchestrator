@@ -28,11 +28,12 @@ import { AlertTriangle, Loader2 } from "@/components/app-icons";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
-import { daemonTurnIds } from "./background-turns";
+import { daemonTurnIds, isHumanSteer } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
-import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { relayToRemoteBots, remoteRelay, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
@@ -100,6 +101,7 @@ import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
 import { useComposerReferences } from "./useComposerReferences";
 import { useComposerBots } from "./useComposerBots";
+import type { SubagentTabsHost } from "./SubagentPanel";
 import { withoutRemoteControlNotices } from "../../lib/remote-control-notice";
 
 export interface ConversationWorkState {
@@ -134,6 +136,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	connectorsContainer,
 	subagentContainer,
 	onRevealSubagents,
+	subagentTabs,
 	session,
 	hostId,
 	assetBaseUrl,
@@ -225,6 +228,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	subagentContainer?: HTMLDivElement | null;
 	/** Brings the Subagents tab up the way the host switches any inspector tab, resizing it on the way. */
 	onRevealSubagents?: () => void;
+	/** Set where each subagent opens in a tab of its own (an orchestrator's page). */
+	subagentTabs?: SubagentTabsHost;
 	session: WorkspaceSession;
 	/** Owning daemon for a remote session; omitted for the local daemon. */
 	hostId?: string;
@@ -354,12 +359,15 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		acknowledgeAcceptedTurn,
 		acknowledgeLocalEcho,
 		localEchos = [],
+		pendingAcceptedRequestId,
 		pendingAcceptedTurnId,
 	} = commands;
 	const conversationWorkKnown = Boolean(snapshot);
 	const [sideWork, setSideWork] = useState(false);
 	const acceptedLocalTurnObserved = Boolean(
-		pendingAcceptedTurnId && snapshot?.turns.some((turn) => turn.id === pendingAcceptedTurnId),
+		pendingAcceptedTurnId && (snapshot?.turns.some((turn) => turn.id === pendingAcceptedTurnId) ||
+			// A message that joined the running turn has no turn of its own.
+			(pendingAcceptedRequestId && snapshot?.items.some((item) => isHumanSteer(item) && item.detail?.clientMessageId === pendingAcceptedRequestId))),
 	);
 	const acceptedLocalWorkPending = Boolean(pendingAcceptedTurnId && !acceptedLocalTurnObserved);
 	const controllerBusy =
@@ -586,7 +594,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// Why the picked agent has no modes, once its Chat check has failed.
 	const pendingUnavailable = displayedSwitch ? permissionModes?.unavailable.get(displayedSwitch.harness) : undefined;
 	const accountSwitch = useSessionAccountSwitch(session, hostId ?? session.hostId);
-	const account = accountSwitch.choice;
+	const account = accountSwitch.loading ? undefined : accountSwitch.choice;
 	const agentSwitch = useMemo(
 		() => currentHarness && !session.cloud && !newWorkDisabled
 			? { projectId: session.workspaceId, hostId, pending: displayedSwitch, pendingPermissionModes, chatPermissionMode, onPendingChange: choosePendingSwitch, disabled: switchBlocked, ultracode, autoCompact, account }
@@ -608,12 +616,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			),
 		);
 		const queuedTurnIds = new Set(snapshot.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id));
+		const steeredIds = new Set(snapshot.items.flatMap((item) => isHumanSteer(item) ? item.detail?.clientMessageId ?? [] : []));
 		for (const echo of localEchos) {
 			if (echo.opening && !isSeededConversationSnapshot(snapshot) && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
 			else if (
 				echo.turnId && durableHumanTurnIds.has(echo.turnId) &&
 				!(echo.backgroundWake && queuedTurnIds.has(echo.turnId))
 			) acknowledgeLocalEcho?.(echo.turnId);
+			else if (echo.turnId && steeredIds.has(echo.clientMessageId)) acknowledgeLocalEcho?.(echo.turnId);
 		}
 	}, [acknowledgeLocalEcho, localEchos, snapshot]);
 	useEffect(() => {
@@ -819,8 +829,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const subagentPanel = useMemo(
 		() => subagentContainer === undefined || !onRevealSubagents
 			? undefined
-			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: reportSubagents, models },
-		[models, onRevealSubagents, reportSubagents, subagentContainer],
+			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: reportSubagents, tabs: subagentTabs, models },
+		[models, onRevealSubagents, reportSubagents, subagentContainer, subagentTabs],
 	);
 	const attachToSide = useAttachSelectionToSide(uiSessionId, snapshot?.conversationId, sideChats, openSideInspector);
 
@@ -1450,7 +1460,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
 				freshSessionEnabled
 				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, mentions, resetContext) => {
-					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name }));
+					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name, ...(mention.hostId ? { host: mention.host || mention.hostId } : {}) }));
+					const remoteBots = (mentions ?? []).flatMap((mention): RemoteBotTarget[] => {
+						if (mention.kind !== "bot" || !mention.hostId) return [];
+						const host = mention.host || mention.hostId;
+						const sessionId = cachedRemoteOrchestrator(queryClient, mention.hostId, mention.id)?.id;
+						if (!sessionId) throw new AoError("BOT_UNAVAILABLE", t("mention.bot.remoteUnavailable", { name: mention.name, host }));
+						return [{ hostId: mention.hostId, sessionId, name: mention.name, host }];
+					});
 					// Only claim /btw where side chats can open. Elsewhere the
 					// text goes to the agent as typed (it may be the harness's own skill),
 					// so a failed side launch can never strand the main draft.
@@ -1497,7 +1514,16 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
 					if (botMentions.length && (resetContext || displayedSwitch)) throw new AoError("BOT_MENTION_UNSUPPORTED", t("mention.bot.notHere"));
-					return sendThroughPick(message);
+					const remoteBot = remoteBots[0];
+					const relay = remoteBot ? await remoteRelay(text, { name: orchestratorProject?.identity?.name || session.workspaceId, sessionId: session.id }) : undefined;
+					if (remoteBot && !relay) throw new AoError("BOT_MESSAGE_TOO_LONG", t("mention.bot.remoteTooLong", { name: remoteBot.name, host: remoteBot.host }));
+					const sent = await sendThroughPick(message);
+					if (relay) {
+						void relayToRemoteBots(remoteBots, relay, clientMessageId).then((missed) => {
+							for (const bot of missed) useUiStore.getState().showGlobalToast(t("mention.bot.remoteNotDelivered", { name: bot.name, host: bot.host }), undefined, "error");
+						});
+					}
+					return sent;
 				}}
 				commandError={commands.error}
 				agentSwitch={agentSwitchWithActive}
