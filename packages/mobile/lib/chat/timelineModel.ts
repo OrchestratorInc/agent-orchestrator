@@ -86,7 +86,7 @@ export function readableConversationItems(snapshot: ConversationSnapshot, openin
 	const replaced = botReplies ? replacedBotNotices(snapshot.items) : undefined;
 	const plannedTurns = new Set(snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id));
 	const queued = queuedTurnIds(snapshot, openingTurnId);
-	const askingTurns = new Set(snapshot.items.flatMap((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending" && item.turnId ? [item.turnId] : []));
+	const askingTurns = new Set(snapshot.items.flatMap((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending" ? [item.turnId ?? ""] : []));
 	const readable = snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined || (botReplies && botReplyOf(item) !== undefined)).filter((item) => item.kind === "message" || (
 		item.activityKind !== "usage" &&
 		item.activityKind !== "reasoning" &&
