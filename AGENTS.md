@@ -134,6 +134,7 @@ The CLI's hand-mirrored DTOs are a deliberate manual boundary and are not genera
 ## PR hygiene
 
 - Follow `.agents/skills/pr-description/SKILL.md` for every PR description: verified change counts first, then the impact, then before-and-after evidence, with screenshots or recordings for UI changes.
+- When adding or auditing a coding-agent harness, follow `.agents/skills/ao-agent-harness/SKILL.md`.
 - Open PRs as drafts while you are still working on them. CI and AI review feedback on unfinished work mostly tells you things you already know, which clutters your context and spends shared runner time and review budget. Moving a PR to ready is your own call, with no need to ask: do it once you are satisfied the work is complete and outside feedback would tell you something new. If that feedback leads to major rework, the PR can go back to draft.
 - Before handing over a PR, run the CI jobs for the areas you touched locally, with the workflow's commands, pinned runtimes and complete suites, not only focused tests. Fix failures and rerun the affected suites, then address remote failures when reported. If a job cannot run locally (another OS, Docker, credentials), say exactly which one and leave verification to CI. Never label it locally passed. Never run publishing or a production deployment as a validation step.
 - Branch from `main` unless explicitly continuing an existing PR.
