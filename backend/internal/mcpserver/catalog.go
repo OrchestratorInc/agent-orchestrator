@@ -689,7 +689,7 @@ var catalog = []catalogTool{
 		required: []string{"prompt"},
 		call:     callSessionSpawn,
 	},
-	onSubagents(otherSession(routed("session_send", "Send a message to a session", "Sends a message to another session's agent. The agent reads it as its next instruction.", true,
+	onSubagents(otherSession(routed("session_send", "Send a message to a session", "Sends a message to another session's agent on this machine. The agent reads it as its next instruction. For a session on another of the user's machines, run ao send --host instead.", true,
 		map[string]any{"sessionId": otherSessionProp, "message": stringProp("The message, at most 4096 bytes.")},
 		[]string{"sessionId", "message"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/send",
