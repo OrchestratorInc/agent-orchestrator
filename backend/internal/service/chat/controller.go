@@ -103,6 +103,7 @@ type Store interface {
 
 	FixConversationApprovalMode(ctx context.Context, conversationID string, mode domain.PermissionMode, now time.Time) error
 	SetConversationSettings(ctx context.Context, conversationID string, settings domain.ConversationSettings, now time.Time) error
+	SwitchConversationModel(ctx context.Context, conversationID string, settings domain.ConversationSettings, now time.Time) error
 
 	// Usage and rate limits are current state, not timeline entries: each write
 	// replaces the last. The provider reports usage after every tool call, so an
@@ -2351,7 +2352,17 @@ func (c *Controller) Settings() domain.ConversationSettings {
 // The row is written first: if that fails, the in-memory copy must not move, or a
 // restart would silently revert a choice the user watched take effect.
 func (c *Controller) SetSettings(ctx context.Context, settings domain.ConversationSettings) error {
-	if err := c.store.SetConversationSettings(ctx, c.conversation.ID, settings, c.now()); err != nil {
+	return c.setSettings(ctx, settings, false)
+}
+
+func (c *Controller) setSettings(ctx context.Context, settings domain.ConversationSettings, switchModel bool) error {
+	save := c.store.SetConversationSettings
+	if switchModel {
+		c.sendMu.Lock()
+		defer c.sendMu.Unlock()
+		save = c.store.SwitchConversationModel
+	}
+	if err := save(ctx, c.conversation.ID, settings, c.now()); err != nil {
 		return errors.Errorf("record conversation settings: %w", err)
 	}
 	c.mu.Lock()

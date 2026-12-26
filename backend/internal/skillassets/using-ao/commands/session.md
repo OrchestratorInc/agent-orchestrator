@@ -412,6 +412,10 @@ anything stops. A model it does not list only warns on agents that take custom
 models (Claude Code, Codex). A running Chat agent only takes a model from its
 own list, and the refusal names them.
 
+If a Chat turn hit a usage limit, switching to a different model lets an agent
+send a follow-up with `-m` or `ao send`. The failed turn is not retried by the
+switch. If a retry was scheduled for the reset, it still goes first.
+
 A switch that has to stop the agent is refused while it is working or waiting
 on an approval. `--force` stops the current turn, cancels queued messages and
 pending approvals, and switches anyway. Use it when the agent is stuck. On a
