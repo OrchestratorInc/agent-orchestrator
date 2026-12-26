@@ -66,8 +66,6 @@ type ReviewerObserver interface {
 	ApplyReviewerObservations(ctx context.Context, pass ReviewerObservationPass) error
 }
 
-const ChatAccountSignedInEvent = "chat.account.signed-in"
-
 // ActivitySignal is pushed by the agent hooks. Only a Valid activity state is
 // authoritative; a stale/absent one is ignored rather than read as idleness.
 // AgentSessionID may be supplied independently by metadata-only hooks such as
@@ -79,9 +77,10 @@ const ChatAccountSignedInEvent = "chat.account.signed-in"
 // a hook and persisted for later restore. A signal without these fields keeps
 // plain state-only semantics.
 type ActivitySignal struct {
-	Valid     bool
-	State     domain.ActivityState
-	Timestamp time.Time
+	SuppressMergeTeardown bool
+	Valid                 bool
+	State                 domain.ActivityState
+	Timestamp             time.Time
 	// ExpectedRevision fences a daemon observer's pre-probe snapshot. nil is an
 	// unversioned hook, while a pointer to zero is a valid initial revision.
 	ExpectedRevision *int64

@@ -9,7 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-const SignedInEvent = ports.ChatAccountSignedInEvent
+const SignedInEvent = "chat.account.signed-in"
 
 func (s *Service) ReleaseLoginHold(ctx context.Context, id domain.SessionID, confirmedAt time.Time) error {
 	if s.sessions == nil || s.activity == nil {
@@ -26,50 +26,56 @@ func (s *Service) ReleaseLoginHold(ctx context.Context, id domain.SessionID, con
 	if controller.busy() {
 		return nil
 	}
-	rec, ok, err := s.sessions.GetSession(ctx, id)
-	if err != nil || !ok {
-		return err
+	for range 3 {
+		rec, ok, err := s.sessions.GetSession(ctx, id)
+		if err != nil || !ok {
+			return err
+		}
+		if rec.IsTerminated || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+			return nil
+		}
+		if rec.Activity.State != domain.ActivityWaitingInput || rec.Metadata.ControllerGeneration == "" {
+			return nil
+		}
+		if rec.Metadata.ControllerGeneration != controller.generation {
+			return nil
+		}
+		conversation, err := s.store.ConversationForSession(ctx, id)
+		if errors.Is(err, domain.ErrNoConversation) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		pending, err := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
+		if err != nil || pending {
+			return err
+		}
+		account, err := s.store.ConversationAccount(ctx, conversation.ID)
+		if err != nil || account == nil || account.ReauthRequiredAt == nil || !account.ReauthRequiredAt.Before(confirmedAt) {
+			return err
+		}
+		if err := s.activity.ApplyActivitySignal(ctx, id, ports.ActivitySignal{
+			Valid:                 true,
+			SuppressMergeTeardown: true,
+			State:                 domain.ActivityIdle,
+			Timestamp:             s.now(),
+			Event:                 SignedInEvent,
+			ControllerGeneration:  rec.Metadata.ControllerGeneration,
+			ExpectedRevision:      &rec.Revision,
+		}); err != nil {
+			if errors.Is(err, ports.ErrActivityProjectionContention) {
+				continue
+			}
+			return err
+		}
+		current, found, err := s.sessions.GetSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !found || current.Revision == rec.Revision || current.Activity.State != domain.ActivityWaitingInput {
+			return nil
+		}
 	}
-	if rec.IsTerminated || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
-		return nil
-	}
-	if rec.Activity.State != domain.ActivityWaitingInput || rec.Metadata.ControllerGeneration == "" {
-		return nil
-	}
-	if rec.Metadata.ControllerGeneration != controller.generation {
-		return nil
-	}
-	conversation, err := s.store.ConversationForSession(ctx, id)
-	if errors.Is(err, domain.ErrNoConversation) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	pending, err := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
-	if err != nil || pending {
-		return err
-	}
-	account, err := s.store.ConversationAccount(ctx, conversation.ID)
-	if err != nil || account == nil || account.ReauthRequiredAt == nil || !account.ReauthRequiredAt.Before(confirmedAt) {
-		return err
-	}
-	if err := s.activity.ApplyActivitySignal(ctx, id, ports.ActivitySignal{
-		Valid:                true,
-		State:                domain.ActivityIdle,
-		Timestamp:            s.now(),
-		Event:                SignedInEvent,
-		ControllerGeneration: rec.Metadata.ControllerGeneration,
-		ExpectedRevision:     &rec.Revision,
-	}); err != nil {
-		return err
-	}
-	current, found, err := s.sessions.GetSession(ctx, id)
-	if err != nil {
-		return err
-	}
-	if found && current.Revision != rec.Revision && current.Activity.State == domain.ActivityWaitingInput {
-		return errors.New("session activity changed while releasing sign-in hold")
-	}
-	return nil
+	return errors.New("session activity changed while releasing sign-in hold")
 }
