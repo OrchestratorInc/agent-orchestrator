@@ -5,6 +5,7 @@ import { appI18n } from "../i18n";
 export function daemonFailureMessage(status: DaemonStatus, t: TFunction = appI18n.t): string {
 	if (status.exitReason === "schema_newer") return t("daemon.message.schemaNewer");
 	if (status.exitReason === "update_copy_failed") return t("daemon.message.updateCopyFailed");
+	if (status.code === "identity_mismatch") return t("daemon.message.identityMismatch");
 	// Prefer the daemon-provided English diagnostic when present.
 	if (status.message) return status.message;
 	if (status.state === "starting") return t("daemon.message.starting");
@@ -39,13 +40,13 @@ export function daemonFailureHint(status: DaemonStatus, t: TFunction = appI18n.t
 			return t("daemon.hint.binaryMissing");
 		case "spawn_failed":
 		case "exited":
+		case "identity_mismatch":
 			return "";
 		case "not_ready":
 			return t("daemon.hint.notReady");
 		case "not_configured":
 			return t("daemon.hint.notConfigured");
 		case "daemon_unreachable":
-		case "identity_mismatch":
 			return t("daemon.hint.conflict");
 		default:
 			return t("daemon.hint.default");

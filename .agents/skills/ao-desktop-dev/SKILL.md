@@ -182,8 +182,8 @@ Quit the dev app gracefully. Never `kill -9`, `pkill` or `killall` Electron, and
 
   Without the first four the instances still collide, on the profile lock, the run
   file, the daemon's SQLite data, or the daemon port: with `AO_PORT` unset
-  every dev instance uses 3002, and the one that starts second shuts down the
-  first one's daemon to take the port.
+  every dev instance uses 3002, and the second one reports that another
+  Orchestrator is already running.
 - After merging `main`, `npm run dev` re-syncs `node_modules` with `package-lock.json` on its own before building. If the window still shows a Vite `Failed to resolve import` overlay for a package the merge added, stop the app, run `npm ci` in `frontend/`, and relaunch.
 - An inherited `AO_DATA_DIR` changes dev mode from isolated data to real data. Always choose and report the mode instead of inheriting it accidentally.
 - Repeated `/healthz/` 404 entries from external probes can be noisy; readiness is determined by Electron's daemon status and successful API traffic, not by log volume.
