@@ -3,7 +3,7 @@ import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestio
 import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
@@ -52,7 +52,7 @@ import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import { readChatAhead } from "../lib/bot-navigation";
 import { prefetchSessionCard } from "../lib/prefetch-session-card";
-import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
+import { pinSessionMutationKey, unpinSessionMutationKey, usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useResizable } from "../hooks/useResizable";
@@ -932,7 +932,9 @@ export const SidebarV2 = memo(function SidebarV2({
 		}
 		view.setSessionSort(sort);
 	});
+	const pinsChanging = useIsMutating({ mutationKey: pinSessionMutationKey }) + useIsMutating({ mutationKey: unpinSessionMutationKey }) > 0;
 	useEffect(() => {
+		if (pinsChanging) return;
 		const changed: Record<string, GroupOrder> = {};
 		const reconcile = (group: string, entries: readonly SidebarListEntry[], manual: boolean) => {
 			const saved = sessionOrders[group];
@@ -943,7 +945,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		reconcile(STANDALONE_SESSIONS_GROUP, listEntries, sessionSort === "manual");
 		for (const [owner, workers] of workersByProject) reconcile(owner, workers, orchestratorSort === "manual");
 		if (Object.keys(changed).length > 0) useSidebarViewStore.getState().setSessionOrders(changed);
-	}, [listEntries, orchestratorSort, sessionOrders, sessionSort, workersByProject]);
+	}, [listEntries, orchestratorSort, pinsChanging, sessionOrders, sessionSort, workersByProject]);
 	const removeOrchestratorProject = useLatestCallback((project: BotWorkspace) => project.hostId
 		? onRemoveRemoteProject(project.hostId, project.id)
 		: onRemoveProject(project.id, project.kind === CLOUD_PROJECT_KIND));
