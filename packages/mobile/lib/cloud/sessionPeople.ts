@@ -67,7 +67,7 @@ export function sessionPeopleFromLive(live: CloudSessionLive): SessionPerson[] {
 
 /** Initials for a person's circle: up to two letters from their name. */
 export function personInitials(name: string): string {
-	const letters = name.trim().split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "");
+	const letters = name.trim().split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((part) => Array.from(part)[0]?.toUpperCase() ?? "");
 	return letters.join("") || "?";
 }
 

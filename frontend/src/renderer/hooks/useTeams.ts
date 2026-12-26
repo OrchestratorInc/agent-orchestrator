@@ -145,20 +145,19 @@ export function looksLikeEmail(value: string): boolean {
 	return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value.trim());
 }
 
+function tileInitials(first: string, second?: string): string {
+	const letters = second ? [Array.from(first)[0], Array.from(second)[0]] : Array.from(first).slice(0, 2);
+	return letters.join("").toUpperCase();
+}
+
 /** Two letters for an avatar: initials of a name, else the start of an email. */
 export function avatarInitials(name: string | undefined, email: string | undefined): string {
-	const source = (name ?? "").trim();
-	if (source) {
-		const words = source.split(/\s+/).filter(Boolean);
-		const letters = words.length > 1 ? words[0]![0]! + words[words.length - 1]![0]! : source.slice(0, 2);
-		return letters.toUpperCase();
-	}
-	return (email ?? "?").slice(0, 2).toUpperCase();
+	const [first, ...rest] = (name ?? "").trim().split(/\s+/);
+	return first ? tileInitials(first, rest.at(-1)) : tileInitials(email ?? "?");
 }
 
 /** Two letters for a team tile. */
 export function teamInitials(name: string): string {
-	const words = name.trim().split(/\s+/).filter(Boolean);
-	if (words.length === 0) return "?";
-	return (words.length > 1 ? words[0]![0]! + words[1]![0]! : words[0]!.slice(0, 2)).toUpperCase();
+	const [first, second] = name.trim().split(/\s+/);
+	return tileInitials(first || "?", second);
 }
