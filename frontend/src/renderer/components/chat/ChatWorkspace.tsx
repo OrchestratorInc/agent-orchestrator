@@ -5760,9 +5760,6 @@ export function Timeline({
 
 	const readable = useMemo(() => readableItems(snapshot), [snapshot]);
 	const items = useStableList(readable, itemKey, sameContent);
-	const seenHumanMessageIds = useRef<Set<string> | undefined>(undefined);
-	const lastSeenLatestSequence = useRef<number | undefined>(undefined);
-	const [newHumanMessageIds, setNewHumanMessageIds] = useState<ReadonlySet<string>>(new Set());
 	const editedMessageVisible = Boolean(
 		messageEdit &&
 		items.some(
@@ -5826,44 +5823,6 @@ export function Timeline({
 		itemKey,
 		sameContent,
 	);
-	// Keyed by identity, not row id: the local echo already played the entrance, so the
-	// durable row that replaces it must not announce itself a second time. A layout
-	// effect, so the flag lands before the bubble's first paint: set after it, the
-	// entrance would restart from opacity 0 and the bubble would blink.
-	useLayoutEffect(() => {
-		const humanMessages = timelineItems.filter(
-			(item): item is ConversationMessage =>
-				item.kind === "message" && item.role === "user" && item.origin === "human",
-		);
-		const humanMessageKeys = new Set(humanMessages.map(itemKey));
-		if (!seenHumanMessageIds.current) {
-			seenHumanMessageIds.current = humanMessageKeys;
-			lastSeenLatestSequence.current = snapshot.latestSequence;
-			return;
-		}
-		const openingTurnId = openingStartedAt ? snapshot.turns[0]?.id : undefined;
-		const added = new Set(
-			humanMessages
-				.filter(
-					(item) =>
-						!seenHumanMessageIds.current?.has(itemKey(item)) &&
-						item.sequence > (lastSeenLatestSequence.current ?? -Infinity) &&
-						// A prompt the reader did not watch arrive (sent from another device
-						// while they were away, or while the window was hidden) is history.
-						item.sequence > (entranceGate.floor ?? -Infinity) &&
-						// A local echo can appear while hidden with no new snapshot to raise
-						// the floor (a send that resolved after the reader left); it is seen
-						// here, so it never enters on their return.
-						!pageHidden() &&
-						// The brief that started the chat made its entrance on the new chat page.
-						!(openingTurnId && item.turnId === openingTurnId),
-				)
-				.map(itemKey),
-		);
-		seenHumanMessageIds.current = humanMessageKeys;
-		lastSeenLatestSequence.current = snapshot.latestSequence;
-		if (added.size > 0) setNewHumanMessageIds(added);
-	}, [timelineItems, snapshot.latestSequence, openingStartedAt, snapshot.turns]);
 	const previousEchoIds = useRef<ReadonlySet<string>>(new Set(localEchos.map((echo) => echo.clientMessageId)));
 	const previousComposerSends = useRef(composerSends);
 	const previousSends = useRef({ sessionId: snapshot.sessionId, ids: sentMessageIds });
@@ -7830,7 +7789,6 @@ export function Timeline({
 										inlineEditOutcomeNotice)}
 									branchPoints={branchPoints}
 									editableTurns={editableTurns}
-									newHumanMessageIds={turnNewHumanMessageIds(turn, newHumanMessageIds)}
 									onActivateBranch={canActivateBranch ? activateBranch : undefined}
 									activateBranchPending={activateBranchPending}
 									activateBranchDisabled={activateBranchDisabled || Boolean(durableTurn)}
@@ -8239,7 +8197,6 @@ const TurnGroup = memo(function TurnGroup({
 	login,
 	busy,
 	queued,
-	newHumanMessageIds,
 	startup,
 	setupHoldsLiveRow = false,
 	onSelectAnnotation,
@@ -8289,7 +8246,6 @@ const TurnGroup = memo(function TurnGroup({
 	busy?: boolean;
 	/** This turn was recorded but not sent, so its message can say so. */
 	queued: boolean;
-	newHumanMessageIds: ReadonlySet<string>;
 	/** The opening turn of a starting session: its setup checklist. */
 	startup?: ComponentProps<typeof SessionStartup> & { label?: string };
 	/** Setup holds the live row of this turn's live group, so it shows no compaction there. */
@@ -8526,7 +8482,6 @@ const TurnGroup = memo(function TurnGroup({
 			activateBranchError={activateBranchError}
 			busy={busy}
 			queued={queued}
-			newHumanMessageIds={newHumanMessageIds}
 			showCopy={!endsWithOutcome && run.items[0]?.id === copyableMessageId}
 			live={group.live}
 			onRollback={
@@ -8886,7 +8841,6 @@ const TimelineItem = memo(function TimelineItem({
 	activateBranchError,
 	busy,
 	queued,
-	newHumanMessageIds,
 	showCopy,
 	live,
 	onRollback,
@@ -8930,7 +8884,6 @@ const TimelineItem = memo(function TimelineItem({
 	 * so. A group is one turn, so this holds for every item in it.
 	 */
 	queued?: boolean;
-	newHumanMessageIds: ReadonlySet<string>;
 	/** This is the final assistant response of a turn that has finished. */
 	showCopy?: boolean;
 	live?: boolean;
@@ -8996,8 +8949,6 @@ const TimelineItem = memo(function TimelineItem({
 					sessionId={sessionId}
 					apiBaseUrl={apiBaseUrl}
 					queued={queued}
-					animateIn={newHumanMessageIds.has(itemKey(item))}
-					entranceKey={itemKey(item)}
 					onEdit={editAvailable ? (_turnID, text) => onSubmitMessageEdit(text) : undefined}
 					editing={editing}
 					editText={editing ? messageEdit?.text : undefined}
@@ -10798,15 +10749,10 @@ const EMPTY_DISCLOSURE_OVERRIDES: Readonly<Record<string, boolean>> = Object.fre
 
 /**
  * What a turn reads of the timeline-wide flags, so a send or steer redraws only
- * the turns it changes. A turn uses the new-message ids only for its own human
- * messages' entrance, `editBusy` only in the message being edited, and `busy`
- * only on an approval card; other turns get the same value every time and keep
- * their memoized render.
+ * the turns it changes. A turn uses `editBusy` only in the message being edited,
+ * and `busy` only on an approval card; other turns get the same value every time
+ * and keep their memoized render.
  */
-const NO_NEW_HUMAN_MESSAGES: ReadonlySet<string> = new Set();
-function turnNewHumanMessageIds(group: TimelineGroup, ids: ReadonlySet<string>): ReadonlySet<string> {
-	return ids.size > 0 && group.items.some((item) => ids.has(itemKey(item))) ? ids : NO_NEW_HUMAN_MESSAGES;
-}
 function turnEditing(group: TimelineGroup, edit: MessageEditDraft | undefined): boolean {
 	return Boolean(edit && group.items.some((item) => item.kind === "message" && item.turnId === edit.turnId));
 }

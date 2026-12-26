@@ -5291,10 +5291,10 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	}
 }
 
-/* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
-   will sit, from the corner nearest its sender: the bot's top left, the
-   user's top right. It does not rise: the view jumps to the end as it lands,
-   so the scale alone says it arrived. */
+/* A reply bubble arriving in a bubbles chat fades in and scales from 0.96
+   where it will sit, from its top left. It does not rise: the view jumps to
+   the end as it lands, so the scale alone says it arrived. The user's own
+   message appears at once. */
 @keyframes chat-bubble-in {
 	from {
 		opacity: 0;
@@ -5307,11 +5307,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
 }
 
-[data-bubble-turn] .chat-human-message-enter {
-	transform-origin: 100% 0;
-	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
-}
-
 /* What the bot is doing sits beside its face, not in a bubble: a reply bubble's
    type and vertical padding with none at the sides, so the line is as tall as a
    line of reply (the padding rule above) and the words start by the face. */
@@ -5321,12 +5316,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 @media (prefers-reduced-motion: reduce) {
 	.chat-reply-enter {
-		animation: none;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	[data-bubble-turn] .chat-human-message-enter {
 		animation: none;
 	}
 }
@@ -5363,21 +5352,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	}
 	to {
 		opacity: 0;
-	}
-}
-
-.chat-human-message-enter {
-	animation: chat-human-message-in var(--duration-moderate) var(--ease-out) both;
-}
-
-@keyframes chat-human-message-in {
-	from {
-		opacity: 0;
-		transform: translateY(16px);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0);
 	}
 }
 
@@ -5655,10 +5629,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.chat-human-message-enter {
-		animation: none;
-	}
-
 	.chat-human-fold[data-animating] {
 		transition: none;
 	}
