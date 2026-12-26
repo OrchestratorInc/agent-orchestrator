@@ -269,6 +269,7 @@ export function useAgentAccounts(cfg: ServerConfig | null | undefined, harness: 
 	const land = useCallback((order: number, next: NonNullable<typeof loaded>) => {
 		if (order < landed.current) return false;
 		landed.current = order;
+		loadedRef.current = next;
 		setLoaded(next);
 		return true;
 	}, []);

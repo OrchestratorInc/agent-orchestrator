@@ -278,8 +278,13 @@ describe("useAgentAccounts", () => {
 		expect(probe.get().current).toBe("c1");
 		const older = probe.get().reload();
 		const newer = probe.get().reload();
-		await land(2, "c2");
-		await land(1, "c1");
+		// Both land before the next render.
+		await act(async () => {
+			bindings[2]("c2");
+			await vi.advanceTimersByTimeAsync(0);
+			bindings[1]("c1");
+			await vi.advanceTimersByTimeAsync(0);
+		});
 		expect(probe.get().current).toBe("c2");
 		expect([(await older)?.current, (await newer)?.current]).toEqual(["c2", "c2"]);
 		probe.unmount();
