@@ -190,6 +190,9 @@ func TestNativeConversationIDBridgesBothInterfaces(t *testing.T) {
 	if _, ok, err := p.NativeConversationID(context.Background(), ref, domain.SessionModeChat, "missing-bridge-id"); err != nil || ok {
 		t.Fatalf("missing Chat identity = %v, %v; want unavailable", ok, err)
 	}
+	if err := bridgestate.PrepareNativeSession(stateDir, "../../outside", t.TempDir()); err == nil {
+		t.Fatal("path-like native identity was accepted")
+	}
 	ref.Metadata[ports.MetadataKeyAgentSessionID] = " "
 	if _, ok, err := p.NativeConversationID(context.Background(), ref, domain.SessionModeTUI, firstID); err != nil || ok {
 		t.Fatalf("missing Terminal identity = %v, %v; want unavailable", ok, err)
