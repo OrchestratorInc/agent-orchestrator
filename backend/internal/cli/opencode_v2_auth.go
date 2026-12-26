@@ -3,9 +3,10 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 )
 
 func newOpenCodeV2AuthCommand(c *commandContext) *cobra.Command {
@@ -16,9 +17,9 @@ func newOpenCodeV2AuthCommand(c *commandContext) *cobra.Command {
 		Hidden: true,
 		Args:   cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			home := os.Getenv("XDG_DATA_HOME")
+			home, err := opencode.V2DataHome()
 			if (args[0] != "login" && args[0] != "logout") || binary == "" ||
-				!filepath.IsAbs(home) || os.Getenv("OPENCODE_DB") != "opencode.db" {
+				err != nil || os.Getenv("OPENCODE_DB") != opencode.V2DatabasePath(home) {
 				return usageError{fmt.Errorf("invalid OpenCode 2 account setup")}
 			}
 			return c.deps.WithOpenCodeV2Auth(cmd.Context(), binary, home, args[0], func() error {

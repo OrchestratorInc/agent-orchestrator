@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,9 +56,15 @@ const sessionImportLock = ".opencode-session-import.lock"
 
 func sessionDataHome(ctx context.Context, binary, id string, env map[string]string) (string, error) {
 	home, err := DataHome(ctx)
-	database := launchEnv(env, "OPENCODE_DB")
-	if err != nil || id == "" || database == "" || database == opencode.V2DatabaseName || database == ":memory:" {
+	if err != nil || id == "" {
 		return home, err
+	}
+	if err := opencode.RestoreV2SessionMedia(ctx, home, id, env); err != nil {
+		slog.WarnContext(ctx, "opencode-v2: could not restore session attachments", "error", err)
+	}
+	database := launchEnv(env, "OPENCODE_DB")
+	if database == "" || database == opencode.V2DatabaseName || database == ":memory:" {
+		return home, ctx.Err()
 	}
 	lock, err := datadirlock.AcquireNamed(ctx, home, sessionImportLock, time.Minute)
 	if err != nil {
