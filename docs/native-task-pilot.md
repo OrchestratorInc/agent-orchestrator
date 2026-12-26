@@ -130,16 +130,49 @@ hide nonmatching cards and their arrows. Use **Task tree** to see groups.
 
 ### Update the desktop app
 
-Use **Check for updates** at the bottom of the sidebar. If a release is available,
-the sidebar shows the download and restart controls. AO uses the releases from
-`georgeyhere/agent-orchestrator`. The Windows installer targets the current app
-directory so the pilot launcher can still find the app.
+The pilot follows the `main` branch of `georgeyhere/agent-orchestrator`. The
+fork does not publish releases. Each machine builds the new version from source.
+The updater is `ao-pilot update`. It needs git and Go on the machine. The
+desktop app build also needs Node 22 to 24 with npm. Node 26 does not work
+(`better-sqlite3` has no prebuilt file and the Electron packager stops without
+an error). If the machine has a newer Node, give `--node-dir` a folder that holds
+Node 24.
 
-The fork must publish a compatible installer and update metadata before the first
-update can work. The desktop control updates the local app only. The native
-queue service and worker CLI on the-closet still require a separate deployment.
-Check their compatibility before you install an update that changes the queue
-protocol.
+1. `ao-pilot update check` compares the installed commit with the branch. It
+   downloads nothing.
+2. `ao-pilot update build [--gui]` fetches the branch, builds `ao` and
+   `ao-pilot` (and with `--gui` the desktop app) at low priority, and keeps the
+   result in `~/.ao/task-pilot/update/staging/<commit>`. It checks that each
+   file names the new commit and starts a smoke daemon in a separate data
+   folder. It changes no installed file.
+3. `ao-pilot update apply --detach` installs the staged build. Close the desktop
+   app first. The command refuses to run from an agent session or an AO
+   terminal. It replaces `bin/ao`, `bin/ao-pilot` and the app folder together,
+   starts the pilot again and waits for `ao status` to say `ready`. It then
+   checks that `bin/ao`, `bin/ao-pilot`, the daemon in the app and the running
+   daemon all name the new commit. If one check fails, it puts the old files
+   back, starts the old build and marks the update as failed.
+4. `ao-pilot update rollback` puts back the files of the last update.
+   `ao-pilot update status` shows the state.
+
+The updater stops only the processes that it started. On Windows it waits for
+the desktop app and the pilot daemon to exit and never ends them. On Linux the
+unit must have `KillMode=process` so that a restart keeps the detached chat
+hosts. Use `--accept-chat-resume` to accept that chats resume instead. The result
+lists the chat hosts that stopped.
+
+Before an update, write the restart settings once with
+`ao-pilot update relaunch --exe PATH --env AO_DATA_DIR=... --env AO_RUN_FILE=...`
+(Windows) or `--units ao-task-pilot.service,...` (Linux). The file
+`update/relaunch.json` holds paths and settings only, no secret.
+
+On Windows the helper tries to leave the job of its parent. If the job does not
+allow this, the updater makes a one-shot scheduled task for the current user.
+The helper deletes the task when it ends.
+
+The update of the server on the-closet is separate from the update of the
+desktop app. The desktop control updates the local app only. Check the
+compatibility before you install an update that changes the queue protocol.
 
 ### Enroll the human planning client
 
@@ -239,7 +272,8 @@ replacement machine. Never repurpose an old ID for another machine.
   Keep the database for later use. The main AO service runs separately.
 - To resume, use
   `systemctl --user enable --now ao-task-pilot.service ao-task-pilot-worker.service`.
-- Build `./cmd/ao` and `./cmd/ao-pilot` from `backend` for the target OS. The
+- To update, use `ao-pilot update` (see "Update the desktop app"). To build by
+  hand, build `./cmd/ao` and `./cmd/ao-pilot` from `backend` for the target OS. The
   pilot directory contains both binaries in `bin` and the [test worker](../scripts/task-pilot.py)
   in its root. The home binary embeds the Python team runtime and requires
   Python 3.11 or later. The Windows shortcut uses the existing Python environment.

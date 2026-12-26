@@ -94,7 +94,7 @@ func Build(ctx context.Context, o Options) (res BuildResult, err error) {
 	final := o.stagingDir(target)
 	if m, ok := readManifest(final); ok && SameCommit(m.SHA, target) {
 		// A finished build of this commit exists. Check it again and use it.
-		if err := o.verifyStaged(ctx, filepath.Join(final, "bin"), target); err == nil {
+		if err := o.verifyStaged(ctx, filepath.Join(final, "bin"), target); err == nil && (!o.GUI || o.verifyApp(ctx, filepath.Join(final, "app"), target) == nil) {
 			res.Staging = final
 			return o.finishBuild(&st, res)
 		}
@@ -112,6 +112,15 @@ func Build(ctx context.Context, o Options) (res BuildResult, err error) {
 	}
 	if err := o.verifyStaged(ctx, bin, target); err != nil {
 		return fail(err)
+	}
+	if o.GUI {
+		app := filepath.Join(tmp, "app")
+		if err := o.buildGUI(ctx, logFile, app); err != nil {
+			return fail(err)
+		}
+		if err := o.verifyApp(ctx, app, target); err != nil {
+			return fail(err)
+		}
 	}
 	smoke := o.Smoke
 	if smoke == nil {
