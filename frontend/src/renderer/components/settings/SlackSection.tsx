@@ -66,6 +66,7 @@ function SlackWorkspaceSection({ orgId, title, titleHidden }: { orgId: string; t
 		onSuccess: async (_gone, _none, startedKey) => {
 			await queryClient.cancelQueries({ queryKey: startedKey });
 			queryClient.setQueryData<CloudCpSlackConnectionResponse>(startedKey, { connection: null });
+			void queryClient.invalidateQueries({ queryKey: startedKey });
 			connect.reset();
 			setConfirming(false);
 		},
