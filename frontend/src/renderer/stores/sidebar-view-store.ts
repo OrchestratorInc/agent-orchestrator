@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { GroupOrder } from "../lib/sidebar-order";
 import { newestActiveOrchestrator, type WorkspaceSummary } from "../types/workspace";
 
 /** Compact: one line per session. Detailed: a second line with project and agent. */
@@ -7,6 +8,9 @@ export type SidebarDensity = "compact" | "detailed";
 /** Orchestrators by their last message, newest first, by project name, or in the user's dragged order. */
 export type SidebarOrchestratorSort = "recent" | "name" | "manual";
 
+/** Standalone sessions by their last message, by title, or in the user's dragged order. Workers follow the Orchestrators sort. */
+export type SidebarSessionSort = SidebarOrchestratorSort;
+
 export const SIDEBAR_DENSITY_STORAGE_KEY = "ao.sidebar.density";
 export const SIDEBAR_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.orchestrators";
 export const SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY = "ao.sidebar.orchestrator-order";
@@ -14,14 +18,22 @@ export const SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY = "ao.sidebar.orchestrator
 export const SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY = "ao.sidebar.orchestrator-sort";
 export const SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY = "ao.sidebar.orchestrator-activity";
 export const SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.pinned-orchestrators";
+/** Not `ao.sidebar.collapsed-folders`: that key belonged to the removed global folders. */
+export const SIDEBAR_COLLAPSED_PROJECT_FOLDERS_STORAGE_KEY = "ao.sidebar.collapsed-project-folders";
+export const SIDEBAR_SESSION_SORT_STORAGE_KEY = "ao.sidebar.session-sort";
+export const SIDEBAR_SESSION_ORDERS_STORAGE_KEY = "ao.sidebar.session-orders";
 const SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY = "ao.sidebar.notifications-height";
 export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrators-height";
 
 const EXPANDED_BOTS_KEY = "ao.sidebar.expanded-orchestrators";
 const SESSIONS_OPEN_KEY = "ao.sidebar.sessions-open";
 const PINNED_OPEN_KEY = "ao.sidebar.pinned-open";
-const COLLAPSED_HOSTS_KEY = "ao.sidebar.collapsed-hosts";
+const COLLAPSED_PLACES_KEY = "ao.sidebar.collapsed-places";
+const LEGACY_COLLAPSED_HOSTS_KEY = "ao.sidebar.collapsed-hosts";
 const PLACE_ORDER_KEY = "ao.sidebar.place-order";
+
+/** The `sessionOrders` group of the Standalone sessions list. */
+export const STANDALONE_SESSIONS_GROUP = "@sidebar/standalone";
 
 const DENSITY_VALUES: readonly SidebarDensity[] = ["compact", "detailed"];
 const ORCHESTRATOR_SORT_VALUES: readonly SidebarOrchestratorSort[] = ["recent", "name", "manual"];
@@ -50,6 +62,13 @@ function readStringSet(key: string): string[] {
 	return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
 }
 
+function readCollapsedPlaces(): string[] {
+	const saved = read(COLLAPSED_PLACES_KEY) === null
+		? readStringSet(LEGACY_COLLAPSED_HOSTS_KEY).map((hostId) => `host:${hostId}`)
+		: readStringSet(COLLAPSED_PLACES_KEY);
+	return [...new Set(saved)];
+}
+
 function readExpandedBots() {
 	const saved = read(EXPANDED_BOTS_KEY);
 	const expanded = new Map<string, boolean>();
@@ -59,6 +78,22 @@ function readExpandedBots() {
 		}
 	}
 	return expanded;
+}
+
+function readIds(value: unknown): string[] {
+	return Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === "string"))] : [];
+}
+
+function readSessionOrders(): Record<string, GroupOrder> {
+	const saved = read(SIDEBAR_SESSION_ORDERS_STORAGE_KEY);
+	if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+	const out: Record<string, GroupOrder> = {};
+	for (const [key, value] of Object.entries(saved as Record<string, unknown>)) {
+		if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+		const { pinned, rest } = value as Record<string, unknown>;
+		out[key] = { pinned: readIds(pinned), rest: readIds(rest) };
+	}
+	return out;
 }
 
 function readNumberRecord(key: string): Record<string, number> {
@@ -84,14 +119,24 @@ export function orchestratorActivityTime(project: WorkspaceSummary, optimisticAt
 	return Math.max(serverAt, optimisticAt ?? 0);
 }
 
+/** A folder being named: it is saved, with these sessions in it, once it has a name. */
+export type FolderDraft = { scopeKey: string; sessionKeys: readonly string[] };
+
 type SidebarViewState = {
+	/** Ids of the closed session folders. The daemon keeps the folders themselves. */
+	collapsedFolders: ReadonlySet<string>;
+	setFolderCollapsed: (folderId: string, collapsed: boolean) => void;
+	folderDraft: FolderDraft | null;
+	setFolderDraft: (draft: FolderDraft | null) => void;
+	editingFolderId: string | null;
+	setEditingFolderId: (folderId: string | null) => void;
 	expandedBots: ReadonlyMap<string, boolean>;
 	setWorkersExpanded: (key: string, expanded: boolean | undefined) => void;
 	sessionsOpen: boolean;
 	setSessionsOpen: (open: boolean) => void;
-	/** Machines whose orchestrators the Orchestrators list folds under their heading. */
-	collapsedHostIds: string[];
-	setHostCollapsed: (hostId: string, collapsed: boolean) => void;
+	/** Place groups (local, cloud, host:<id>) whose orchestrators the Orchestrators list folds under their heading. */
+	collapsedPlaces: string[];
+	setPlaceCollapsed: (placeKey: string, collapsed: boolean) => void;
 	/** The order of the Orchestrators list's place groups (This computer, Cloud, each machine), by place key. */
 	placeOrder: string[];
 	setPlaceOrder: (order: readonly string[]) => void;
@@ -116,6 +161,11 @@ type SidebarViewState = {
 	setOrchestratorSort: (sort: SidebarOrchestratorSort) => void;
 	setOrchestratorOrder: (order: readonly string[]) => void;
 	setDensity: (density: SidebarDensity) => void;
+	sessionSort: SidebarSessionSort;
+	setSessionSort: (sort: SidebarSessionSort) => void;
+	/** Each session list's dragged order, keyed by its group: an orchestrator's key for its workers, or STANDALONE_SESSIONS_GROUP. */
+	sessionOrders: Readonly<Record<string, GroupOrder>>;
+	setSessionOrders: (orders: Readonly<Record<string, GroupOrder>>) => void;
 	/** Records optimistic activity so the orchestrator moves to the top immediately. */
 	touchOrchestrator: (projectId: string, at?: number, options?: { ensureListed?: boolean }) => void;
 	/** Takes the project's orchestrator off the list; the orchestrator itself keeps running. */
@@ -144,6 +194,19 @@ function readHeight(key: string): number | null {
  * under ~/.ao).
  */
 export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
+	collapsedFolders: new Set(readStringSet(SIDEBAR_COLLAPSED_PROJECT_FOLDERS_STORAGE_KEY)),
+	setFolderCollapsed: (folderId, collapsed) => {
+		if (get().collapsedFolders.has(folderId) === collapsed) return;
+		const collapsedFolders = new Set(get().collapsedFolders);
+		if (collapsed) collapsedFolders.add(folderId);
+		else collapsedFolders.delete(folderId);
+		write(SIDEBAR_COLLAPSED_PROJECT_FOLDERS_STORAGE_KEY, [...collapsedFolders]);
+		set({ collapsedFolders });
+	},
+	folderDraft: null,
+	setFolderDraft: (folderDraft) => set({ folderDraft }),
+	editingFolderId: null,
+	setEditingFolderId: (editingFolderId) => set({ editingFolderId }),
 	expandedBots: readExpandedBots(),
 	setWorkersExpanded: (key, expanded) => {
 		if (get().expandedBots.get(key) === expanded) return;
@@ -158,19 +221,19 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 		write(SESSIONS_OPEN_KEY, sessionsOpen);
 		set({ sessionsOpen });
 	},
-	collapsedHostIds: [...new Set(readStringSet(COLLAPSED_HOSTS_KEY))],
+	collapsedPlaces: readCollapsedPlaces(),
 	placeOrder: readStringSet(PLACE_ORDER_KEY),
 	setPlaceOrder: (order) => {
 		const next = [...order];
 		write(PLACE_ORDER_KEY, next);
 		set({ placeOrder: next });
 	},
-	setHostCollapsed: (hostId, collapsed) => {
-		const current = get().collapsedHostIds;
-		if (current.includes(hostId) === collapsed) return;
-		const next = collapsed ? [...current, hostId] : current.filter((id) => id !== hostId);
-		write(COLLAPSED_HOSTS_KEY, next);
-		set({ collapsedHostIds: next });
+	setPlaceCollapsed: (placeKey, collapsed) => {
+		const current = get().collapsedPlaces;
+		if (current.includes(placeKey) === collapsed) return;
+		const next = collapsed ? [...current, placeKey] : current.filter((key) => key !== placeKey);
+		write(COLLAPSED_PLACES_KEY, next);
+		set({ collapsedPlaces: next });
 	},
 	density: readChoice(SIDEBAR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "compact"),
 	orchestratorProjectIds: read(SIDEBAR_ORCHESTRATORS_STORAGE_KEY) === null ? null : readStringSet(SIDEBAR_ORCHESTRATORS_STORAGE_KEY),
@@ -213,6 +276,17 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	setDensity: (density) => {
 		write(SIDEBAR_DENSITY_STORAGE_KEY, density);
 		set({ density });
+	},
+	sessionSort: readChoice(SIDEBAR_SESSION_SORT_STORAGE_KEY, ORCHESTRATOR_SORT_VALUES, "recent"),
+	setSessionSort: (sessionSort) => {
+		write(SIDEBAR_SESSION_SORT_STORAGE_KEY, sessionSort);
+		set({ sessionSort });
+	},
+	sessionOrders: readSessionOrders(),
+	setSessionOrders: (orders) => {
+		const next = { ...get().sessionOrders, ...orders };
+		write(SIDEBAR_SESSION_ORDERS_STORAGE_KEY, next);
+		set({ sessionOrders: next });
 	},
 	touchOrchestrator: (projectId, at = Date.now(), options) => {
 		const state = get();

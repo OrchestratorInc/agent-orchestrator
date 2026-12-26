@@ -2,7 +2,7 @@ import { Feather } from "../icons";
 import { useStableFunctionProps } from "../useStableFunctionProps";
 import * as Clipboard from "expo-clipboard";
 import * as Linking from "expo-linking";
-import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import {
 	findNodeHandle,
 	FlatList,
@@ -179,6 +179,7 @@ import {
 	countActivityNodes,
 	partitionTurnItems,
 	settledTurnItems,
+	queuedAnswerRequestIds,
 	readableConversationItems,
 	sameActivities,
 	startupPlacement,
@@ -202,7 +203,7 @@ import { AccountHandoffRow, UsageLimitNotice } from "./UsageLimitNotice";
 import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
-import { ConversationHarness, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { ConversationHarness, HostSenderMessage, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
 import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
 import { samePullRequest } from "../../../shared/chat/pull-request-automation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
@@ -675,6 +676,14 @@ function Timeline({
 	const asked = questionInChat(snapshot, Boolean(orchestrator.face));
 	const askedId = asked?.id;
 	const superseded = useMemo(() => askedId !== undefined && questionSuperseded(snapshot.items, askedId), [askedId, snapshot.items]);
+	const queuedAnswersRef = useRef<ReadonlySet<string>>(new Set());
+	const queuedAnswers = useMemo(() => {
+		const next = queuedAnswerRequestIds(snapshot, sentTurnId);
+		const previous = queuedAnswersRef.current;
+		if (next.size === previous.size && [...next].every((id) => previous.has(id))) return previous;
+		queuedAnswersRef.current = next;
+		return next;
+	}, [snapshot, sentTurnId]);
 	const openQuestion = useMemo(() => askedId === undefined ? undefined : { id: askedId, harness: snapshot.harness, superseded, onResolve: onResolveInput }, [askedId, onResolveInput, snapshot.harness, superseded]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.
@@ -1359,6 +1368,7 @@ function Timeline({
 				<LiveRepliesContext.Provider value={liveReplies ?? null}>
 					<Animated.View style={[styles.timelineWrap, growthLift]}>
 						<OrchestratorQuestionContext.Provider value={openQuestion}>
+						<QueuedAnswers.Provider value={queuedAnswers}>
 						<RevealFocusedField.Provider value={revealField}>
 						<MessageMenuProvider on={beforeOrchestrator !== undefined} hold={holdForMenu}>
 						<ReaderOpens.Provider value={readerOpens}>
@@ -1497,6 +1507,7 @@ function Timeline({
 						</ReaderOpens.Provider>
 						</MessageMenuProvider>
 						</RevealFocusedField.Provider>
+						</QueuedAnswers.Provider>
 						</OrchestratorQuestionContext.Provider>
 						{/* An unresolved edit whose prompt left the conversation keeps its Retry and
 						    Abandon controls here, apart from the list, as the desktop does. */}
@@ -1861,7 +1872,10 @@ const TimelineItem = memo(function TimelineItem({
 		// The note that asks a new orchestrator to open its chat is for the agent only (as on desktop).
 		if (item.role === "user" && item.origin !== "human" && item.clientMessageId?.startsWith("orchestrator-greeting:")) return null;
 		const shared = orchestratorOn ? sharedFrom(item) : null;
-		if (shared) return <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
+		if (shared) {
+			const card = <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
+			return item.senderHost ? <HostSenderMessage sender={item.senderHost} body={shared.body} createdAt={item.createdAt} fallback={card} /> : card;
+		}
 		if (item.role === "user") {
 			return <OriginMessageView message={item} fallback={<OriginMessage label={item.senderLabel || (item.origin === "automation" ? "Automation" : "Orchestrator")} text={item.text} />} />;
 		}
@@ -1900,7 +1914,10 @@ const TimelineItem = memo(function TimelineItem({
 		// Another agent's message that arrived mid-turn names its sender, as one
 		// between turns does, and is marked steered as the person's own steer is.
 		const shared = orchestratorOn ? sharedFrom(item) : null;
-		if (shared) return <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
+		if (shared) {
+			const card = <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
+			return detail.senderHost ? <HostSenderMessage sender={detail.senderHost} body={shared.body} createdAt={item.createdAt} fallback={card} /> : card;
+		}
 		if (isAutomationSteer(detail)) {
 			const sender = detail.senderSessionId?.trim();
 			// AO Cloud's pull request feedback, queued then steered: its event, as it read while queued.
@@ -2929,11 +2946,15 @@ function ApprovalCard({ activity, busy, onDecide, handledBelow }: { activity: Co
 	</View>;
 }
 
+/** Request ids of the questions whose answer still waits in the queue behind the running turn. */
+const QueuedAnswers = createContext<ReadonlySet<string>>(new Set());
+
 /** An agent's question that is no longer open, with its answer or how it ended (the desktop's ElicitationHistory). */
 function AnsweredRequest({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
 	const styles = useThemedStyles(makeStyles);
-	const said = askedAndAnswered(activity, harness);
-	const accepted = Boolean(givenAnswers(activity));
+	const queued = useContext(QueuedAnswers).has(activity.requestId ?? "");
+	const said = askedAndAnswered(activity, harness).map((part) => (queued ? { ...part, answered: [] } : part));
+	const accepted = !queued && Boolean(givenAnswers(activity));
 	return <View style={[styles.requestCard, styles.requestCardResolved]}>
 		{said.map(({ key, asked, answered }, index) => <View key={key} style={styles.answeredQuestion}>
 			<ChatMarkdown text={asked} />
@@ -2941,7 +2962,7 @@ function AnsweredRequest({ activity, harness }: { activity: ConversationActivity
 				{label ? <Text style={styles.answerLabel}>{label}</Text> : null}
 				<Text selectable style={[styles.answerText, label ? styles.answerTextLabelled : undefined]}>{text}</Text>
 			</View>)}
-			{!answered.length && (accepted || index === said.length - 1) ? <Text style={styles.answerText}>{questionEnding(activity, "Question closed")}</Text> : null}
+			{!answered.length && (accepted || index === said.length - 1) ? <Text style={styles.answerText}>{queued ? "Queued" : questionEnding(activity, "Question closed")}</Text> : null}
 		</View>)}
 	</View>;
 }

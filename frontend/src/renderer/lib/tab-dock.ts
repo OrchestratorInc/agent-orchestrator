@@ -1,4 +1,4 @@
-import type { PaneDropTarget } from "./pane-drag";
+import { tabDropLine, type PaneDropResolution, type PaneDropTarget } from "./pane-drag";
 import type { ClientRect } from "./pane-split";
 
 /**
@@ -15,7 +15,7 @@ import type { ClientRect } from "./pane-split";
  *   pointer position to where a drop would land.
  * - The drop target. It reads the boxes from the DOM, by data attributes the
  *   two strips carry, and plugs into lib/pane-drag.ts beside the split target,
- *   so a tab lifts, follows the pointer and lands the same way for both.
+ *   so a tab lifts and shows where it lands with the same drop line for both.
  */
 
 export type DockSide = "center" | "sidebar";
@@ -77,7 +77,7 @@ export type DockStrip = {
 	keys?: string[];
 	/** Where the first tab would start when it has none. */
 	start: number;
-	/** The element whose children are the tabs; it parts them for an incoming tab. */
+	/** The element whose children are the tabs. */
 	items?: HTMLElement | null;
 };
 
@@ -186,8 +186,6 @@ function readSurface(root: ParentNode, side: DockSide): DockSurface {
 		if (items && itemsBox) {
 			for (const child of items.children) {
 				if (!isTab(child)) continue;
-				// From layout, not the painted box: a tab parted for an incoming one
-				// still counts where it stands, so the gap does not chase the pointer.
 				tabs.push({
 					left: itemsBox.left + child.offsetLeft - items.offsetLeft,
 					top: itemsBox.top,
@@ -207,33 +205,6 @@ export function readDockLayout(sidebarOpen: boolean, root: ParentNode = document
 	return { center: readSurface(root, "center"), sidebar: { ...readSurface(root, "sidebar"), open: sidebarOpen } };
 }
 
-/**
- * Opens a gap the width of the incoming tab at `index`: the tabs from there on
- * slide over, and what follows the strip (its new-tab button) is pushed along.
- * Returns the undo.
- */
-export function partTabs(items: HTMLElement, index: number, width: number): () => void {
-	const shifted: HTMLElement[] = [];
-	let position = 0;
-	for (const child of items.children) {
-		if (!isTab(child)) continue;
-		if (position++ < index) continue;
-		child.style.setProperty("--dock-shift", `${width}px`);
-		child.setAttribute("data-dock-shift", "");
-		shifted.push(child);
-	}
-	items.style.marginInlineEnd = `${width}px`;
-	return () => {
-		for (const child of shifted) {
-			child.removeAttribute("data-dock-shift");
-			child.style.removeProperty("--dock-shift");
-		}
-		items.style.marginInlineEnd = "";
-	};
-}
-
-export type DockDropLabels = { toSidebar: string; toCenter: string };
-
 /** Boxes are read at most this often during a drag; a tab strip does not move faster than that. */
 const LAYOUT_TTL_MS = 80;
 
@@ -244,7 +215,6 @@ const LAYOUT_TTL_MS = 80;
  */
 export function createDockDropTarget(options: {
 	sidebarOpen: () => boolean;
-	labels: () => DockDropLabels;
 	root?: ParentNode;
 }): PaneDropTarget {
 	let cached: { at: number; open: boolean; layout: DockLayout } | null = null;
@@ -268,15 +238,10 @@ export function createDockDropTarget(options: {
 			if (!mover) return null;
 			const drop = resolveDockDrop(layoutNow(), side, x, y);
 			if (!drop) return null;
-			const labels = options.labels();
-			const items = drop.strip?.items;
-			const index = drop.index;
+			const line = dockDropLine(drop, layoutNow()[drop.to].strip?.items ?? null, options.root ?? document);
+			if (!line) return null;
 			return {
-				rect: drop.rect,
-				kind: drop.kind,
-				id: `${drop.to}:${drop.zone}:${index ?? ""}`,
-				show: items && index !== null ? (ghost) => partTabs(items, index, ghost.width) : undefined,
-				label: drop.kind === "pane" ? (drop.to === "sidebar" ? labels.toSidebar : labels.toCenter) : undefined,
+				line,
 				commit: () => {
 					cached = null;
 					mover.move({ tabId, from: side, to: drop.to, index: drop.index, before: drop.before });
@@ -284,4 +249,22 @@ export function createDockDropTarget(options: {
 			};
 		},
 	};
+}
+
+/**
+ * Where the drop line goes for a dock drop: between the strip's tabs at the
+ * slot it lands in (a body drop lands last), or on the center pane's right
+ * edge where a closed sidebar opens.
+ */
+function dockDropLine(drop: DockDrop, items: HTMLElement | null, root: ParentNode): PaneDropResolution["line"] | null {
+	if (drop.zone === "edge") {
+		const body = root.querySelector(bodySelector("center"));
+		return body ? { target: body, edge: "after", axis: "x" } : null;
+	}
+	const tabs = items ? Array.from(items.children).filter(isTab) : [];
+	const index = drop.index ?? tabs.length;
+	if (tabs[index]) return tabDropLine(tabs[index], "before");
+	if (tabs[index - 1]) return tabDropLine(tabs[index - 1], "after");
+	const body = root.querySelector(bodySelector(drop.to));
+	return items ? { target: items, edge: "before", axis: "x" } : body ? { target: body, edge: "before", axis: "x" } : null;
 }

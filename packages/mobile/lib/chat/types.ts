@@ -4,6 +4,7 @@ import type { PullRequestAutomation } from "../../../shared/chat/pull-request-au
 import type { SessionMode } from "../api";
 
 export type ControllerState = "connecting" | "ready" | "busy" | "recovering" | "hibernated" | "stopped";
+export type SenderHost = { hostId: string; sessionId: string; projectId?: string };
 /**
  * `recovered` is a turn replayed from a provider's stored history whose outcome
  * the provider did not report; the daemon swaps it for the known result when it
@@ -136,6 +137,8 @@ export type ConversationMessage = {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** A sender on another machine: that machine's host id, and its session and project there. */
+	senderHost?: SenderHost;
 	/** The pull request event an automation message reports, when AO Cloud sent it with the message. */
 	pullRequestEvent?: PullRequestAutomation;
 	/** The daemon can branch before this human prompt and resend it edited. */
@@ -249,6 +252,7 @@ export type ActivityDetail = {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	senderHost?: SenderHost;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	providerInputSourceTurnIds?: string[];
@@ -256,6 +260,8 @@ export type ActivityDetail = {
 	attachedFiles?: MessageFile[];
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** steer: an answer to a question, edited in the queue before it went in. */
+	answerEdited?: boolean;
 	fromModel?: string;
 	toModel?: string;
 	origin?: string;
@@ -456,8 +462,4 @@ export function pendingInput(snapshot: ConversationSnapshot): ConversationActivi
 		(item): item is ConversationActivity =>
 			item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending",
 	);
-}
-
-export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
-	return (snapshot.mcpServers ?? []).filter((server) => server.status === "failed" || server.status === "cancelled");
 }

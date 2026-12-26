@@ -169,6 +169,9 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => workspaceQueryMock(),
 	useRemoteWorkspaces: () => ({ data: [], failedHostIds: [], loadedProjectHostIds: [], loadedSessionHostIds: [], refetch: vi.fn() }),
 	workspaceQueryKey: ["workspaces"],
+	workspaceQueryKeyForHost: (hostId?: string) => (hostId ? ["remote-workspaces", hostId] : ["workspaces"]),
+	cloudSessionsQueryKey: ["cloud-sessions"],
+	cachedRemoteWorkspaces: () => undefined,
 }));
 
 vi.mock("../lib/notifications", async (importOriginal) => ({
