@@ -119,6 +119,8 @@ func TestCodexFailureKeepsItsTypedReason(t *testing.T) {
 		{"uncategorized by Codex", "Request failed", `"other"`, ports.ChatProviderReason{Code: "provider_other"}},
 		{"kind from a newer Codex", "Request failed", `"private text"`, ports.ChatProviderReason{Code: "provider_unrecognized"}},
 		{"refused model", refusedModel, `"other"`, ports.ChatProviderReason{Code: "model_unavailable"}},
+		{"usage limit without copy", "", `"usageLimitExceeded"`, ports.ChatProviderReason{Code: "usage_limit_exceeded"}},
+		{"usage limit with generic copy", "Usage limit", `"usageLimitExceeded"`, ports.ChatProviderReason{Code: "usage_limit_exceeded"}},
 		{"no kind", "Request failed", `null`, ports.ChatProviderReason{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

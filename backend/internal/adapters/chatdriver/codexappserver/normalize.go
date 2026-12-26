@@ -729,10 +729,10 @@ func codexProviderFailure(turnErr codexproto.TurnError) error {
 	if strings.TrimSpace(turnErr.Message) == "" && strings.TrimSpace(detail) == "" && cause == nil {
 		return nil
 	}
-	if strings.TrimSpace(turnErr.Message) == "" && strings.TrimSpace(detail) == "" && errors.Is(cause, errCodexUsageLimitExceeded) {
-		return ports.NewChatProviderFailure("Usage limit exceeded", "", cause)
-	}
 	reason := codexFailureReason(turnErr.CodexErrorInfo)
+	if strings.TrimSpace(turnErr.Message) == "" && strings.TrimSpace(detail) == "" && errors.Is(cause, errCodexUsageLimitExceeded) {
+		return ports.WithChatProviderReason(ports.NewChatProviderFailure("Usage limit exceeded", "", cause), reason)
+	}
 	// A model the ChatGPT account cannot use: say what to do now. The
 	// conversation records the refusal for its account.
 	if _, unavailable := codexagent.ParseUnavailableModel(turnErr.Message); unavailable {
@@ -743,13 +743,13 @@ func codexProviderFailure(turnErr codexproto.TurnError) error {
 	}
 	failure := ports.WithChatProviderReason(ports.NewChatProviderFailure(turnErr.Message, detail, cause), reason)
 	if errors.Is(cause, errCodexUsageLimitExceeded) && domain.ParseConversationUsageLimit(failure.Error(), nil) == nil {
-		return ports.NewChatProviderFailure("Usage limit exceeded", failure.Error(), cause)
+		return ports.WithChatProviderReason(ports.NewChatProviderFailure("Usage limit exceeded", failure.Error(), cause), reason)
 	}
 	return failure
 }
 
 // codexFailureCodes names every codexErrorInfo kind of Codex 0.180.0.
-var codexFailureCodes = map[string]string{
+var codexFailureCodes = map[string]string{ //nolint:gosec // G101: error names, not credentials.
 	"contextWindowExceeded":          "context_window_exceeded",
 	"sessionBudgetExceeded":          "session_budget_exceeded",
 	"usageLimitExceeded":             "usage_limit_exceeded",
