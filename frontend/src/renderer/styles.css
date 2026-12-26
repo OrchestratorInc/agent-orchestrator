@@ -953,7 +953,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	margin-inline-end: var(--floating-tab-gap);
 }
 
-/* Modular inspector tabs wrap reorderable items in a Reorder.Group inside the
+/* Modular inspector tabs wrap reorderable items in a group inside the
  * scroll strip. */
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > :last-child > [data-terminal-tab-key]:last-child [data-terminal-tab-frame],
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > [data-terminal-tab-key]:last-child [data-terminal-tab-frame] {
@@ -970,14 +970,9 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	padding-inline-start: 0;
 }
 
-/* Draggable tab wrappers are opaque so a dragged tab hides the tabs it
- * crosses; on the floating bar that fill is the chrome, and only while dragging. */
+/* Tab wrappers take the strip's fill; on the floating bar that fill is the chrome. */
 .center-panel-shell--floating-topbar [data-terminal-tab-key] {
 	background: transparent;
-}
-
-.center-panel-shell--floating-topbar [data-terminal-tab-key][data-dragging] {
-	background: var(--color-bg-sidebar);
 }
 
 /* The bars themselves carry no fill or divider: the frame's top edge is the
@@ -1956,6 +1951,11 @@ textarea,
 @layer base {
 	body {
 		cursor: default;
+	}
+
+	/* The ring follows the control's own corners; one without any gets these. */
+	[data-keyboard-focus]:focus-visible {
+		border-radius: var(--radius-sm);
 	}
 
 	input,
@@ -3909,6 +3909,10 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	outline: 2px solid var(--color-ring);
 	outline-offset: -2px;
 }
+/* Rows and tabs squared off at rest still get a rounded ring, like every other control. */
+[data-keyboard-focus]:focus-visible:is(.rounded-none, .settings-grouped-rows .settings-row-bar) {
+	border-radius: var(--radius-sm);
+}
 /* A filled control wears the ring outside its fill, as button.css and switch.css ask. */
 :where([data-keyboard-focus]):focus-visible:where(.button-raised, [role="switch"], [role="checkbox"]) {
 	outline-offset: 2px;
@@ -4414,6 +4418,75 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	--composer-bg-solid: var(--color-bg-elevated);
 }
 
+/* Narrow composers, like a chat in a split pane, keep one row of controls:
+   labels fold to their icons, and every control stays. Each keeps its title
+   and accessible name, and the menus still show the values. */
+.chat-composer-footer {
+	container: composer-footer / inline-size;
+}
+
+@container composer-footer (max-width: 400px) {
+	.chat-composer-footer [data-composer-label] {
+		display: none;
+	}
+}
+
+/* The permission picker never drops: its icon shows the mode, and a risky
+   one keeps its warning tint. The model and mode stay one click away. */
+@container composer-footer (max-width: 280px) {
+	.chat-composer-footer [data-composer-model],
+	.chat-composer-footer [data-composer-mic],
+	.chat-composer-footer [data-option-caret] {
+		display: none;
+	}
+}
+
+/* A narrow field keeps its placeholder on one line instead of wrapping into
+   the space the draft will use. */
+.composer-field-frame {
+	container: composer-field / inline-size;
+}
+
+[data-placeholder-short] {
+	display: none;
+}
+
+@container composer-field (max-width: 400px) {
+	/* An empty narrow field is one line tall, as the compact composer's, so a
+	   split pane's conversation keeps the room; it still grows as you type. */
+	[contenteditable="true"][role="combobox"],
+	[data-composer-placeholder] {
+		min-height: calc(var(--spacing) * 9);
+	}
+
+	[data-placeholder-full] {
+		display: none;
+	}
+
+	[data-placeholder-short] {
+		display: inline;
+	}
+
+	/* A suggested next message shows its first two lines rather than filling
+	   a narrow pane (one line read as a fragment of placeholder copy); the
+	   rest scrolls, and Tab still takes all of it. The last visible line's end
+	   fades, so a longer suggestion never reads as complete. The field holds
+	   its top padding and two lines of the suggestion (the field's size,
+	   leading-relaxed 1.625). */
+	.composer-field:has([data-testid="prompt-suggestion"]) {
+		max-height: calc(var(--spacing) + 3.25em);
+		mask:
+			linear-gradient(to left, transparent, black calc(var(--spacing) * 8)) bottom / 100% 1.625em no-repeat,
+			linear-gradient(black, black) top / 100% calc(100% - 1.625em) no-repeat;
+	}
+
+	[data-composer-placeholder] > :not([data-testid="prompt-suggestion"]) {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+}
+
 .composer-tile-remove {
 	background: color-mix(in oklch, var(--foreground) 18%, var(--composer-bg-solid, var(--color-bg-elevated)));
 	color: color-mix(in oklch, var(--foreground) 88%, transparent);
@@ -4518,10 +4591,9 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 }
 
 /* When an in-flow notice sits directly above the composer (UsageLimitNotice,
-   RolledBackNotice, connectorDock, McpServerBanner), keep the stack in flow
-   below that notice so floating controls never cover its actions, and skip the
-   transcript padding and jump-to-latest lift since the stack no longer overlaps
-   the transcript. */
+   RolledBackNotice, connectorDock), keep the stack in flow below that notice so
+   floating controls never cover its actions, and skip the transcript padding and
+   jump-to-latest lift since the stack no longer overlaps the transcript. */
 [data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box] .chat-composer-floating-stack,
 [data-composer-placement="dock"] [data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack] .chat-composer-floating-stack {
 	position: static;
@@ -7635,40 +7707,6 @@ html[data-shell-linux] body > .files-popout-overlay {
 	mask-image: none;
 }
 
-.browser-panel__tab--drag-placeholder {
-	opacity: 0;
-	pointer-events: none;
-}
-
-/* The dragged tab: its hover pill on the panel's fill, so it hides the tabs
- * it crosses, as a dragged session tab does. */
-.browser-panel__tab--drag-overlay {
-	width: 100%;
-	min-width: 0;
-	flex: none;
-	height: 100%;
-	background: var(--bg);
-	cursor: grabbing;
-	pointer-events: none;
-}
-
-.browser-panel__tab--drag-overlay [data-terminal-tab-frame] {
-	margin-inline-end: 0;
-}
-
-.browser-panel__tab--drag-overlay [data-terminal-tab-frame]::after {
-	content: none;
-}
-
-.browser-panel__tab--drag-overlay [data-terminal-tab-frame]::before {
-	background-color: var(--color-interactive-hover);
-}
-
-.browser-panel__tab-new--dragging {
-	visibility: hidden;
-	pointer-events: none;
-}
-
 .browser-panel__url-wrap {
 	display: flex;
 	align-items: center;
@@ -8804,6 +8842,36 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 }
 
 /* ── Reference drag: a sidebar session lifted toward a chat ──────────────── */
+/* Set by product-ui's drop-line.ts: rows stay put, the cursor and one accent line show the drag. */
+:root[data-row-drag],
+:root[data-row-drag] * {
+	cursor: grabbing !important;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+:root[data-row-drag="none"],
+:root[data-row-drag="none"] * {
+	cursor: not-allowed !important;
+}
+
+:root[data-row-drag] iframe,
+:root[data-row-drag] webview {
+	pointer-events: none;
+}
+
+.drop-line {
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: calc(var(--z-overlay) + 1);
+	border-radius: 1px;
+	background: var(--bridge-accent);
+	pointer-events: none;
+	contain: strict;
+	visibility: hidden;
+}
+
 /* Set by lib/reference-drag.ts. Only the cursor shows the drag; it turns to
  * copy over a chat that takes it, whose composer lights itself. */
 :root[data-reference-drag],
@@ -8823,142 +8891,25 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 	pointer-events: none;
 }
 
-/* ── Split panes: tab drag ghost, drop preview, divider ──────────────────── */
-/* Positioned by lib/pane-drag.ts: the ghost moves by transform only, the
- * preview box moves only when the zone under the pointer changes. */
-body.is-pane-dragging {
-	cursor: grabbing;
-	user-select: none;
-	-webkit-user-select: none;
-}
-
-/* Embedded documents would swallow the pointer stream mid-drag. */
-body.is-pane-dragging iframe,
-body.is-pane-dragging webview {
-	pointer-events: none;
-}
-
+/* ── Split panes: tab drag, divider ──────────────────────────────────────── */
+/* A tab dragged by lib/pane-drag.ts stays in its strip, dimmed like a dragged
+ * row. A drop that opens a pane highlights the area it will take; a drop in a
+ * strip shows the drop line (drop-line.ts). */
 [data-pane-drag-source] [data-terminal-tab-frame],
 [data-pane-drag-source] [data-pane-drag-chip],
+[data-pane-drag-source][data-pane-drag-chip],
 [data-pane-drag-source][data-terminal-tab-frame] {
-	opacity: 0.4;
-	transition: opacity var(--duration-fast) var(--ease-out);
+	opacity: 0.6;
 }
 
-.pane-drag-ghost {
+.pane-drop-area {
 	position: fixed;
 	top: 0;
 	left: 0;
-	z-index: calc(var(--z-overlay) + 2);
-	display: flex;
-	overflow: hidden;
-	pointer-events: none;
-	/* Exactly the tab's box: square like the tab, no ring or scale that would
-	   read larger. Only a soft shadow lifts it off the page. */
-	background: var(--color-bg-elevated);
-	box-shadow: var(--shadow-popover);
-	opacity: 0;
-	will-change: transform;
-	transition: opacity var(--duration-fast) var(--ease-out);
-}
-
-.pane-drag-ghost > [data-terminal-tab-frame],
-.pane-drag-ghost > [data-pane-drag-chip] {
-	flex: 1;
-	min-width: 0;
-	max-width: none;
-}
-
-/* On the floating top bar a tab is a pill: round the ghost to match and
-   drop the trailing gap and separator, which sit outside the measured box. */
-.pane-drag-ghost.center-panel-shell--tab-pills {
-	border-radius: var(--radius-topbar-control);
-}
-
-.pane-drag-ghost.center-panel-shell--tab-pills > [data-terminal-tab-frame] {
-	margin-inline-end: 0;
-}
-
-.pane-drag-ghost.center-panel-shell--tab-pills > [data-terminal-tab-frame]::after {
-	content: none;
-}
-
-.pane-drag-ghost[data-lifted] {
-	opacity: 0.96;
-}
-
-.pane-drag-ghost[data-leaving] {
-	opacity: 0;
-	transition-timing-function: var(--ease-out);
-}
-
-.pane-drop-preview {
-	position: fixed;
 	z-index: calc(var(--z-overlay) + 1);
 	pointer-events: none;
-	border-radius: var(--radius-lg);
 	background: color-mix(in oklch, var(--primary) 7%, transparent);
-	box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 32%, transparent);
-	opacity: 0;
 	contain: strict;
-	transition:
-		opacity var(--duration-fast) var(--ease-out),
-		left var(--duration-moderate) var(--ease-in-out),
-		top var(--duration-moderate) var(--ease-in-out),
-		width var(--duration-moderate) var(--ease-in-out),
-		height var(--duration-moderate) var(--ease-in-out);
-}
-
-.pane-drop-preview[data-visible] {
-	opacity: 1;
-}
-
-.pane-drop-preview[data-instant] {
-	transition: none;
-}
-
-/* What releasing a dragged tab here does, named inside the preview. */
-.pane-drop-preview[data-label]::after {
-	content: attr(data-label);
-	position: absolute;
-	left: 50%;
-	top: 50%;
-	max-width: calc(100% - 16px);
-	padding: 4px 10px;
-	overflow: hidden;
-	transform: translate(-50%, -50%);
-	border-radius: var(--radius-md);
-	background: color-mix(in oklch, var(--background) 90%, transparent);
-	box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 32%, transparent);
-	color: var(--foreground);
-	font-size: var(--font-size-sm);
-	line-height: 16px;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-/* The dropped ghost glides into the gap its strip opened while it fades. */
-.pane-drag-ghost[data-landing] {
-	transition:
-		opacity var(--duration-fast) var(--ease-out),
-		transform var(--duration-fast) var(--ease-out);
-}
-
-/* A strip parts its tabs for one dragged in from the other side. `translate`
-   leaves the strip's own reorder transforms alone, and only eases while a tab
-   is in the air, so the gap is gone the instant the tab lands in it. */
-[data-tab-dock-items] > [data-dock-shift] {
-	translate: var(--dock-shift, 0) 0;
-}
-
-.is-pane-dragging [data-tab-dock-items],
-.is-pane-drag-settling [data-tab-dock-items] {
-	transition: margin-inline-end var(--duration-moderate) var(--ease-out);
-}
-
-.is-pane-dragging [data-tab-dock-items] > *,
-.is-pane-drag-settling [data-tab-dock-items] > * {
-	transition: translate var(--duration-moderate) var(--ease-out);
 }
 
 /* The title bar of one pane in a split: the pane's handle, name and exits. */
@@ -9074,13 +9025,6 @@ body.is-pane-dragging webview {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.pane-drag-ghost,
-	.pane-drag-ghost[data-landing],
-	.pane-drop-preview,
-	.is-pane-dragging [data-tab-dock-items],
-	.is-pane-dragging [data-tab-dock-items] > *,
-	.is-pane-drag-settling [data-tab-dock-items],
-	.is-pane-drag-settling [data-tab-dock-items] > *,
 	.pane-split-divider::after,
 	.pane-split-junction::after {
 		transition: none;
@@ -10140,6 +10084,14 @@ html[data-new-desktop-ui] [data-composer-suggest-menu] [role="option"][aria-sele
  * (settings menus) paint the box itself, so they keep the row corner. */
 html[data-new-desktop-ui] .settings-menu-surface :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"])[class*="before:absolute"] {
 	border-radius: 0;
+}
+/* So the focus ring goes on the highlight too. */
+.settings-menu-surface :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"])[class*="before:absolute"][data-keyboard-focus]:focus-visible {
+	outline: none;
+}
+.settings-menu-surface :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"])[class*="before:absolute"][data-keyboard-focus]:focus-visible::before {
+	outline: 2px solid var(--color-ring);
+	outline-offset: -2px;
 }
 
 /* A segmented switch inside an overlay (the model picker's Auto/200k/1M):

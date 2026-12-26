@@ -620,6 +620,7 @@ type OrchestratorFollowUp struct {
 	Outcome            string
 	CreatedTurnID      string
 	FiredTurnID        string
+	RequestedBy        string
 }
 
 type OrchestratorOpenWake struct {

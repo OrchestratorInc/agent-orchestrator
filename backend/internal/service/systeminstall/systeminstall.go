@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/review/terminal"
 )
 
 var (
@@ -365,7 +366,7 @@ type Job struct {
 	Error               string    `json:"error,omitempty" description:"Set on failure or when the target is unsupported on this machine: the exec error, the Unsupported reason, or a timeout message."`
 	// FailureCause is derived from Error and Output and carries none of
 	// their text, so the desktop may send it as analytics.
-	FailureCause FailureCause `json:"failureCause,omitempty" enum:"timeout,not_found_after_install,verify_failed,node_missing,npm_missing,brew_missing,tool_missing,xcode_tools_missing,disk_full,permission_denied,network,locked,exit_nonzero,other" description:"Set only when status is failed: why, from a closed list read from the error and output."`
+	FailureCause FailureCause `json:"failureCause,omitempty" enum:"timeout,not_found_after_install,verify_failed,version_unreadable,version_unsupported,login_rejected,node_missing,npm_missing,brew_missing,tool_missing,xcode_tools_missing,disk_full,permission_denied,network,locked,exit_nonzero,other" description:"Set only when status is failed: why, from a closed list read from the error and output."`
 	Notice       string       `json:"notice,omitempty" description:"Fixed user-visible consequence to acknowledge before running this install."`
 	// Pointers, not time.Time: omitempty has no effect on a struct, so a bare
 	// time.Time always serializes (as the zero value's "0001-01-01..."
@@ -404,7 +405,8 @@ type Deps struct {
 	Verifier HarnessVerifier
 	Sessions SessionLister
 	// Reviewers, when set, keeps maintenance away from live reviewers too.
-	Reviewers ReviewerLister
+	Reviewers       ReviewerLister
+	ReviewerRuntime terminal.MaintenanceRuntime
 	// DisableUpdateChecks stops update advisories from reaching the network
 	// (AO_HARNESS_UPDATE_CHECKS=off).
 	DisableUpdateChecks bool
@@ -453,6 +455,7 @@ type Service struct {
 	verifier              HarnessVerifier
 	sessions              SessionLister
 	reviewers             ReviewerLister
+	reviewerRuntime       terminal.MaintenanceRuntime
 	// goos selects the platform branch in planFor. Real use is always
 	// runtime.GOOS; tests override it to exercise every OS branch from one
 	// machine, the same seam lookPath provides for PATH probing.
@@ -576,6 +579,7 @@ func NewWithDeps(executables ports.ExecutableFinder, commands ports.CommandRunne
 		verifier:                   deps.Verifier,
 		sessions:                   deps.Sessions,
 		reviewers:                  deps.Reviewers,
+		reviewerRuntime:            deps.ReviewerRuntime,
 		updateChecksDisabled:       deps.DisableUpdateChecks,
 		updateWhileRunningDisabled: deps.DisableUpdateWhileRunning,
 		updateWhenIdle:             deps.UpdateWhenIdle,
@@ -925,7 +929,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		var active *HarnessActiveError
 		switch {
 		case errors.Is(err, errUpdateWhenIdle) && !plan.Unsupported:
-			s.emitHarnessUpdate(target, UpdateWhileRunningIdle, "waiting", 0)
+			s.emitHarnessUpdate(target, UpdateWhileRunningIdle, "waiting", 0, "")
 			// Wait for idle sessions without holding the harness meanwhile.
 			return s.startIdleUpdate(ctx, plan, baseline)
 		case errors.As(err, &active):
@@ -933,7 +937,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 			if active.Starting {
 				result = "refused_starting"
 			}
-			s.emitHarnessUpdate(target, active.Level, result, active.Count())
+			s.emitHarnessUpdate(target, active.Level, result, active.Count(), "")
 		}
 		if err != nil {
 			return Job{}, err
@@ -1505,7 +1509,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	progress := newProgressTracker(outputWriter)
 	stopProgress := s.publishAgentProgress(job, out, progress)
 	var runErr error
-	cleanupFailed := false
+	cleanupFailed, loginRejected := false, false
 	if plan.managed {
 		runErr = s.runManagedInstall(ctx, plan, baseline, env, progress)
 	} else if plan.Script != nil {
@@ -1525,11 +1529,12 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			env = append(env, vendorUpdateEnv[plan.Target]...)
 			env = append(env, grokEnv...)
 		}
+		commandOutput := io.Writer(progress)
 		runCommand := func(ctx context.Context, argv []string) error {
 			if s.installCommands != nil {
-				return s.installCommands.RunInstall(ctx, ports.InstallCommand{Argv: argv, Env: env}, progress, progress)
+				return s.installCommands.RunInstall(ctx, ports.InstallCommand{Argv: argv, Env: env}, commandOutput, commandOutput)
 			}
-			return s.commands.Run(ctx, argv, progress, progress)
+			return s.commands.Run(ctx, argv, commandOutput, commandOutput)
 		}
 		for _, argv := range plan.Prepare {
 			if err := runCommand(ctx, argv); err != nil && ctx.Err() == nil {
@@ -1538,6 +1543,15 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		}
 		if ctx.Err() == nil {
 			runErr = runCommand(ctx, plan.Command)
+		}
+		if runErr != nil && ctx.Err() == nil && operation == AgentOperationUpdate && plan.Target == TargetCursor &&
+			strings.Contains(out.String(), cursorLoginRejected) {
+			_, _ = io.WriteString(out, cursorAnonymousRetry)
+			env = append(env, cursorIgnoreSavedLogin)
+			retryOutput := &markedOutput{dst: progress, marker: cursorLoginRejectedText, maxPending: maxOutputBytes}
+			commandOutput = retryOutput
+			runErr = runCommand(ctx, plan.Command)
+			loginRejected = retryOutput.Confirmed()
 		}
 		// Cleanup undoes what Prepare changed, so it runs even after a timeout
 		// or a failed Command. Each step has its own deadline: one that hangs
@@ -1586,10 +1600,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			strings.Contains(out.String(), "The existing installation was not changed.") {
 			message = fmt.Sprintf("Autohand could not start the downloaded CLI; the existing installation was not changed. Its startup check can time out on a busy machine. Let other updates finish, then retry. (%v)", runErr)
 		}
-		// Cursor's update service accepts anonymous requests but rejects a
-		// stale or revoked saved login, which `cursor-agent status` still
-		// reports as logged in. Without a stored login the update succeeds.
-		if plan.Target == TargetCursor && strings.Contains(out.String(), "[unauthenticated]") {
+		if loginRejected {
 			message = fmt.Sprintf("Cursor's update service rejected the CLI's saved login. Log out of Cursor, update, then log in again. (%v)", runErr)
 		}
 		// winget reports "no package found" for an ID its catalog dropped, and
@@ -1615,6 +1626,17 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	}
 	s.runAgentVerification(s.backgroundContext, job, baseline, updaterReport)
 }
+
+// Cursor's update service accepts anonymous requests but rejects a stale or
+// revoked saved login, which `cursor-agent status` still reports as logged in.
+// The memory store makes one command ignore that login and leaves it saved.
+const (
+	cursorLoginRejected    = "[unauthenticated]"
+	cursorIgnoreSavedLogin = "AGENT_CLI_CREDENTIAL_STORE=memory"
+	cursorAnonymousRetry   = "\nCursor rejected the saved login. Updating without it.\n"
+)
+
+var cursorLoginRejectedText = regexp.MustCompile(regexp.QuoteMeta(cursorLoginRejected))
 
 // wingetNoApplicationsFound is APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND,
 // winget's exit code for an ID its catalog does not have. Matching the code,
@@ -1779,7 +1801,7 @@ func (s *Service) finishAgentJob(job *Job, status Status, output, errorMessage, 
 		return
 	}
 	if wasUpdate {
-		s.emitHarnessUpdate(target, level, string(status), 0)
+		s.emitHarnessUpdate(target, level, string(status), 0, snapshot.FailureCause)
 	}
 	if status == StatusSucceeded && callback != nil {
 		callback(target)
