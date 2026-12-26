@@ -25,6 +25,10 @@ type Pending = {
 
 export class ConsentManager {
 	private readonly pending = new Map<string, Pending>();
+	/** Counts revokes, so an ask that a revoke overtook opens no prompt. */
+	private revocations = 0;
+	private readonly sessionRevocations = new Map<string, number>();
+	private storing: Promise<unknown> = Promise.resolve();
 
 	constructor(
 		private readonly chrome: ChromeApi,
@@ -58,9 +62,31 @@ export class ConsentManager {
 		return isRecord(stored[APPROVALS_KEY]) ? (stored[APPROVALS_KEY] as Record<string, Approval>) : {};
 	}
 
-	/** Resolve once the session is allowed; ask the user if it is not. */
-	async ensure(sessionId: string): Promise<Approval> {
+	/**
+	 * Resolve once the session is allowed; ask the user if it is not. An
+	 * aborted signal stops this caller's wait with BROWSER_COMMAND_CANCELED,
+	 * so a cancelled command never goes on to act once the user answers; the
+	 * prompt stays open for the session's other commands.
+	 */
+	async ensure(sessionId: string, signal?: AbortSignal): Promise<Approval> {
+		if (!signal) return this.ask(sessionId);
+		throwIfCanceled(signal);
+		let onAbort!: () => void;
+		const aborted = new Promise<never>((_, reject) => {
+			onAbort = () => reject(canceled());
+			signal.addEventListener("abort", onAbort, { once: true });
+		});
+		try {
+			return await Promise.race([this.ask(sessionId, signal), aborted]);
+		} finally {
+			signal.removeEventListener("abort", onAbort);
+		}
+	}
+
+	private async ask(sessionId: string, signal?: AbortSignal): Promise<Approval> {
+		const generation = this.generationOf(sessionId);
 		const approvals = await this.approvals();
+		if (this.generationOf(sessionId) !== generation) throw stopped();
 		const approval = approvals[sessionId] ?? approvals[ALL_SESSIONS];
 		if (approval) return approval;
 		const denials = await this.denials();
@@ -68,8 +94,10 @@ export class ConsentManager {
 		if (deniedUntil && deniedUntil > this.now()) {
 			throw new BridgeError("BROWSER_CHROME_CONSENT_DENIED", "The user denied this Orchestrator-managed session access to Chrome; ask them to allow it from the Orchestrator Browser Bridge menu");
 		}
+		if (this.generationOf(sessionId) !== generation) throw stopped();
 		const existing = this.pending.get(sessionId);
 		if (existing) return existing.promise;
+		throwIfCanceled(signal);
 		let resolve!: (approval: Approval) => void;
 		let reject!: (error: Error) => void;
 		const promise = new Promise<Approval>((res, rej) => {
@@ -81,7 +109,7 @@ export class ConsentManager {
 		const timer = setTimeout(() => {
 			if (this.pending.get(sessionId) !== pending) return;
 			this.pending.delete(sessionId);
-			if (pending.windowId !== undefined) void this.chrome.windows.remove(pending.windowId).catch(() => undefined);
+			void this.closePrompt(pending);
 			reject(new BridgeError("BROWSER_CHROME_CONSENT_TIMEOUT", "Nobody answered the Orchestrator consent prompt in Chrome"));
 		}, CONSENT_TIMEOUT_MS);
 		promise.then(
@@ -97,6 +125,7 @@ export class ConsentManager {
 				focused: true,
 			});
 			pending.windowId = window.id;
+			if (this.pending.get(sessionId) !== pending) await this.closePrompt(pending);
 		} catch (error) {
 			this.pending.delete(sessionId);
 			reject(new BridgeError("BROWSER_CHROME_CONSENT_UNAVAILABLE", `Could not ask for consent: ${String(error)}`));
@@ -110,10 +139,12 @@ export class ConsentManager {
 		const pending = this.pending.get(decision.sessionId);
 		this.pending.delete(decision.sessionId);
 		if (decision.allow) {
-			const approvals = await this.approvals();
 			const approval = { approvedAt: this.now(), trusted: decision.trusted };
-			approvals[decision.allSessions === true ? ALL_SESSIONS : decision.sessionId] = approval;
-			await this.chrome.storage.local.set({ [APPROVALS_KEY]: approvals });
+			await this.serialized(async () => {
+				const approvals = await this.approvals();
+				approvals[decision.allSessions === true ? ALL_SESSIONS : decision.sessionId] = approval;
+				await this.chrome.storage.local.set({ [APPROVALS_KEY]: approvals });
+			});
 			const denials = await this.denials();
 			delete denials[decision.sessionId];
 			await this.chrome.storage.local.set({ [DENIALS_KEY]: denials });
@@ -124,7 +155,7 @@ export class ConsentManager {
 			await this.chrome.storage.local.set({ [DENIALS_KEY]: denials });
 			pending?.reject(new BridgeError("BROWSER_CHROME_CONSENT_DENIED", "The user denied this Orchestrator-managed session access to Chrome"));
 		}
-		if (pending?.windowId !== undefined) await this.chrome.windows.remove(pending.windowId).catch(() => undefined);
+		if (pending) await this.closePrompt(pending);
 	}
 
 	/** The approval a session runs under, if any. */
@@ -138,19 +169,51 @@ export class ConsentManager {
 	 * ends it, or that session would stay allowed.
 	 */
 	async revoke(sessionId?: string, includeAllSessions = false): Promise<void> {
-		const approvals = sessionId ? await this.approvals() : {};
-		if (sessionId) delete approvals[sessionId];
-		if (includeAllSessions) delete approvals[ALL_SESSIONS];
-		await this.chrome.storage.local.set({ [APPROVALS_KEY]: approvals });
+		if (sessionId) this.sessionRevocations.set(sessionId, (this.sessionRevocations.get(sessionId) ?? 0) + 1);
+		else this.revocations += 1;
+		await this.serialized(async () => {
+			const approvals = sessionId ? await this.approvals() : {};
+			if (sessionId) delete approvals[sessionId];
+			if (includeAllSessions) delete approvals[ALL_SESSIONS];
+			await this.chrome.storage.local.set({ [APPROVALS_KEY]: approvals });
+		});
 		for (const [id, pending] of this.pending) {
 			if (sessionId && id !== sessionId) continue;
 			this.pending.delete(id);
-			pending.reject(new BridgeError("BROWSER_CHROME_STOPPED", "The user stopped Orchestrator agents in Chrome"));
+			pending.reject(stopped());
+			await this.closePrompt(pending);
 		}
+	}
+
+	/** Runs one read-and-write of the stored approvals at a time, so none restores what another removed. */
+	private serialized<T>(work: () => Promise<T>): Promise<T> {
+		const run = this.storing.then(work);
+		this.storing = run.catch(() => undefined);
+		return run;
+	}
+
+	private async closePrompt(pending: Pending): Promise<void> {
+		if (pending.windowId !== undefined) await this.chrome.windows.remove(pending.windowId).catch(() => undefined);
+	}
+
+	private generationOf(sessionId: string): number {
+		return this.revocations + (this.sessionRevocations.get(sessionId) ?? 0);
 	}
 
 	private async denials(): Promise<Record<string, number>> {
 		const stored = await this.chrome.storage.local.get(DENIALS_KEY);
 		return isRecord(stored[DENIALS_KEY]) ? (stored[DENIALS_KEY] as Record<string, number>) : {};
 	}
+}
+
+function canceled(): BridgeError {
+	return new BridgeError("BROWSER_COMMAND_CANCELED", "Browser command was canceled");
+}
+
+function throwIfCanceled(signal?: AbortSignal): void {
+	if (signal?.aborted) throw canceled();
+}
+
+function stopped(): BridgeError {
+	return new BridgeError("BROWSER_CHROME_STOPPED", "The user stopped Orchestrator agents in Chrome");
 }
