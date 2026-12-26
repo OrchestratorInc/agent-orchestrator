@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 )
 
 const (
@@ -40,7 +41,15 @@ type EventsController struct {
 	Source      cdc.Source
 	Live        cdcSubscriber
 	TaskChanges taskSubscription
-	ChatDeltas  chatDeltaSubscription
+	// ChatPages reads conversation pages for streams that ask for chat rows.
+	// Nil leaves rows off: no stream is told it can have them.
+	ChatPages chatPageReader
+	// CredentialRevoked reports whether the credential a stream opened with has
+	// since been revoked. A stream that pushes chat rows reads transcripts long
+	// after it was authenticated, so it asks before each read and ends once the
+	// answer is yes. Nil never revokes.
+	CredentialRevoked func(requestscope.Credential) bool
+	ChatDeltas        chatDeltaSubscription
 }
 
 // Register mounts the CDC SSE stream route.
@@ -123,7 +132,35 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Accel-Buffering", "no")
 	h.Set(eventAfterHeader, strconv.FormatInt(after, 10))
 	w.WriteHeader(http.StatusOK)
-	if startAtHead {
+	var rows *chatRowsPusher
+	if req := parseChatRowsRequest(r); req != nil && c.ChatPages != nil {
+		rows = newChatRowsPusher(c.ChatPages, req)
+		credential := requestscope.CredentialFrom(r.Context())
+		reqCtx := r.Context()
+		rows.revoked = func() bool {
+			if !requestscope.CredentialStillAccepted(reqCtx) {
+				return true
+			}
+			return c.CredentialRevoked != nil && c.CredentialRevoked(credential)
+		}
+		ready, err := json.Marshal(rows.ready())
+		if err != nil {
+			return
+		}
+		// The first frame: the only sign a client gets that this daemon pushes
+		// rows, so any other first frame means it does not. A stream starting at
+		// head gives it the cursor frame's id and sends no cursor frame; a
+		// resumed one gives it no id, so it never moves the cursor.
+		if startAtHead {
+			_, err = fmt.Fprintf(w, "id: %d\nevent: chat_rows_ready\ndata: %s\n\n", after, ready) //nolint:gosec // G705: ready is JSON from json.Marshal and holds no newline.
+		} else {
+			_, err = fmt.Fprintf(w, "event: chat_rows_ready\ndata: %s\n\n", ready) //nolint:gosec // G705: ready is JSON from json.Marshal and holds no newline.
+		}
+		if err != nil {
+			return
+		}
+	}
+	if startAtHead && rows == nil {
 		// Give EventSource a Last-Event-ID before the first live change so an
 		// immediate reconnect replays the gap instead of starting at head again.
 		if _, err := fmt.Fprintf(w, "id: %d\nevent: cursor\ndata: {}\n\n", after); err != nil { //nolint:gosec // G705: an int64 formatted with %d cannot inject SSE fields.
@@ -133,8 +170,14 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	sentSeq := after
-	if err := c.replay(ctx, w, flusher, &sentSeq); err != nil {
+	if err := c.replay(ctx, w, flusher, &sentSeq, rows); err != nil {
 		return
+	}
+	// Each followed chat opens with its rows, read after replay.
+	if rows != nil {
+		if err := rows.flush(ctx, w, flusher, &sentSeq); err != nil {
+			return
+		}
 	}
 
 	// Keep the pipe moving while nothing is happening.
@@ -186,21 +229,81 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 			return
 		case e := <-live:
 			if chatDeltas != nil && isChatDeltaOnlyCDCEvent(e) {
-				if e.Seq > sentSeq {
-					sentSeq = e.Seq
-				}
+				skipStreamEvent(e, &sentSeq, rows)
 				continue
 			}
-			if err := writeSSEEvent(w, flusher, e, &sentSeq); err != nil {
+			if err := writeStreamEvent(ctx, w, flusher, e, &sentSeq, rows); err != nil {
 				return
+			}
+			if rows == nil {
+				continue
+			}
+			// Take every change already queued before reading the chats once, so
+			// a burst becomes one frame per chat.
+			for drained := false; !drained; {
+				select {
+				case e := <-live:
+					if chatDeltas != nil && isChatDeltaOnlyCDCEvent(e) {
+						skipStreamEvent(e, &sentSeq, rows)
+						continue
+					}
+					if err := writeStreamEvent(ctx, w, flusher, e, &sentSeq, rows); err != nil {
+						return
+					}
+				default:
+					drained = true
+				}
+			}
+			if rows.pending() {
+				if err := rows.flush(ctx, w, flusher, &sentSeq); err != nil {
+					return
+				}
 			}
 		}
 	}
 }
 
-func (c *EventsController) replay(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, sentSeq *int64) error {
+// writeStreamEvent writes e, or, for a chat the stream follows, marks the chat
+// and leaves out the notice its frame replaces. Frames already due go first, so
+// ids leave the stream in order.
+func writeStreamEvent(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, e cdc.Event, sentSeq *int64, rows *chatRowsPusher) error {
+	if rows == nil {
+		return writeSSEEvent(w, flusher, e, sentSeq)
+	}
+	if e.Seq <= *sentSeq {
+		return nil
+	}
+	if rows.observe(e) {
+		return nil
+	}
+	if rows.pending() {
+		if err := rows.flush(ctx, w, flusher, sentSeq); err != nil {
+			return err
+		}
+	}
+	return writeSSEEvent(w, flusher, e, sentSeq)
+}
+
+// skipStreamEvent passes over a notice the stream's live deltas already carry.
+// While a chat frame is waiting, the frame stands for the notice too, so the
+// cursor never moves past a change the client has not been sent.
+func skipStreamEvent(e cdc.Event, sentSeq *int64, rows *chatRowsPusher) {
+	if e.Seq <= *sentSeq {
+		return
+	}
+	if rows != nil && rows.pending() {
+		rows.covered = max(rows.covered, e.Seq)
+		return
+	}
+	*sentSeq = e.Seq
+}
+
+func (c *EventsController) replay(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, sentSeq *int64, rows *chatRowsPusher) error {
+	// Its own cursor: a notice a chat frame replaces is read but not written, so
+	// it does not move sentSeq until the frame goes out.
+	cursor := *sentSeq
 	for {
-		events, err := c.Source.EventsAfter(ctx, *sentSeq, eventsReplayBatch)
+		events, err := c.Source.EventsAfter(ctx, cursor, eventsReplayBatch)
 		if err != nil {
 			return err
 		}
@@ -208,9 +311,10 @@ func (c *EventsController) replay(ctx context.Context, w http.ResponseWriter, fl
 			return nil
 		}
 		for _, e := range events {
-			if err := writeSSEEvent(w, flusher, e, sentSeq); err != nil {
+			if err := writeStreamEvent(ctx, w, flusher, e, sentSeq, rows); err != nil {
 				return err
 			}
+			cursor = max(cursor, e.Seq)
 		}
 		if len(events) < eventsReplayBatch {
 			return nil

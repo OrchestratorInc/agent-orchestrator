@@ -391,6 +391,15 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 					maybeSetPreviewAuthCookie(w, r, tok)
 				}
 				ctx := requestscope.WithCredential(r.Context(), credential)
+				// A stream outlives this check, and the connection it rides on can be
+				// recorded under a later request's credential, so it asks again by
+				// its own token whether a retired password, account token, device or
+				// agent token is still accepted.
+				pairing := isDevicePairing(r)
+				ctx = requestscope.WithCredentialCheck(ctx, func() bool {
+					again, ok, _ := state.authenticate(tok, pairing)
+					return ok && again == credential
+				})
 				if bearerToken(r) != "" {
 					ctx = context.WithValue(ctx, lanBearerContextKey{}, true)
 				} else {
