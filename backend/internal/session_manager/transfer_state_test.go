@@ -804,6 +804,7 @@ type movedChat struct {
 	midTurn   bool
 	queue     []domain.SessionTransferMessage
 	cancelErr error
+	noteErr   error
 	noted     []string
 }
 
@@ -816,6 +817,9 @@ func (c *movedChat) HasChatMessage(_ context.Context, _ domain.SessionID, client
 }
 
 func (c *movedChat) NoteUnsentForMove(_ context.Context, _ domain.SessionID, _ string, message domain.SessionTransferMessage) error {
+	if c.noteErr != nil {
+		return c.noteErr
+	}
 	c.noted = append(c.noted, message.Text)
 	return nil
 }
@@ -906,5 +910,46 @@ func TestPrepareTransferKeepsAChatsQuestionAndQueue(t *testing.T) {
 	}
 	if queue, err := m.readMovedQueue(rec.ID); err != nil || len(queue.Messages) != 1 {
 		t.Fatalf("saved %+v, %v; want a message the chat already took back kept once", queue.Messages, err)
+	}
+}
+
+func TestCommitTransferRetriesTheNoteForAnotherAgent(t *testing.T) {
+	m, store, _, _ := newMoveManager(t)
+	rec := store.sessions["mer-1"]
+	rec.Mode = domain.SessionModeChat
+	rec.Metadata.ProviderConversationID = "provider-1"
+	store.sessions[rec.ID] = rec
+	waits := movedQueueRetries
+	movedQueueRetries = []time.Duration{time.Hour}
+	t.Cleanup(func() { movedQueueRetries = waits })
+	stop, cancel := context.WithCancel(ctx)
+	defer cancel()
+	m.backgroundContext = stop
+	chat := &movedChat{recordingLauncher: &recordingLauncher{}, noteErr: errors.New("database is locked"), queue: []domain.SessionTransferMessage{{Text: "mine"}, {Text: "elsewhere", ForAgent: "other-agent"}}}
+	m.chat = chat
+	if _, err := m.PrepareTransfer(ctx, rec.ID, "trnoted000", toB, true); err != nil {
+		t.Fatal(err)
+	}
+	done := toB
+	done.SessionID = "web-9"
+	if _, err := m.CommitTransfer(ctx, rec.ID, "trnoted000", done); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := m.WaitBackgroundWorkers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if queue, err := m.readMovedQueue(rec.ID); err != nil || len(queue.Messages) != 1 || queue.Messages[0].Text != "elsewhere" {
+		t.Fatalf("saved %+v, %v; want only the message whose note failed", queue.Messages, err)
+	}
+	chat.noteErr = nil
+	if err := m.returnMovedQueueOnce(ctx, rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if queue, err := m.readMovedQueue(rec.ID); err != nil || len(queue.Messages) != 0 || !slices.Equal(chat.noted, []string{"elsewhere"}) || len(chat.relayed) != 0 {
+		t.Fatalf("saved %+v, %v, noted %q, sent %q", queue.Messages, err, chat.noted, chat.relayed)
+	}
+	if _, err := m.readMovedQueue("../../secrets"); !errors.Is(err, ErrTransferUnsupported) {
+		t.Fatalf("a session id that is a path = %v", err)
 	}
 }

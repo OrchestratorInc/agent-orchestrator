@@ -58,13 +58,21 @@ type movedQueue struct {
 	Messages []domain.SessionTransferMessage
 }
 
-func (m *Manager) movedQueuePath(id domain.SessionID) string {
-	return filepath.Join(m.dataDir, "transfer-queues", filepath.Clean("/"+string(id)+".json"))
+func (m *Manager) movedQueuePath(id domain.SessionID) (string, error) {
+	name := string(id)
+	if !sessionFilePattern.MatchString(name) {
+		return "", errors.Errorf("%w: invalid session id", ErrTransferUnsupported)
+	}
+	return filepath.Join(m.dataDir, "transfer-queues", name+".json"), nil
 }
 
 func (m *Manager) readMovedQueue(id domain.SessionID) (movedQueue, error) {
 	var queue movedQueue
-	data, err := os.ReadFile(m.movedQueuePath(id))
+	path, err := m.movedQueuePath(id)
+	if err != nil {
+		return queue, err
+	}
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return queue, nil
 	}
@@ -76,7 +84,10 @@ func (m *Manager) readMovedQueue(id domain.SessionID) (movedQueue, error) {
 }
 
 func (m *Manager) writeMovedQueue(id domain.SessionID, queue movedQueue) error {
-	path := m.movedQueuePath(id)
+	path, err := m.movedQueuePath(id)
+	if err != nil {
+		return err
+	}
 	if len(queue.Messages) == 0 {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -141,7 +152,7 @@ func (m *Manager) returnMovedQueue(id domain.SessionID) {
 	if m.dataDir == "" {
 		return
 	}
-	if queue, err := m.readMovedQueue(id); err == nil && len(queue.Messages) == 0 {
+	if queue, err := m.readMovedQueue(id); errors.Is(err, ErrTransferUnsupported) || err == nil && len(queue.Messages) == 0 {
 		return
 	}
 	base := m.backgroundContext
@@ -164,8 +175,8 @@ func (m *Manager) returnMovedQueue(id domain.SessionID) {
 	})
 }
 
-// returnMovedQueueOnce leaves the queue alone while a move owns it or no agent
-// can take it; cancelling the move or resuming the agent asks again.
+// returnMovedQueueOnce leaves the queue alone while a move owns it, and a message
+// for the agent until one can take it; cancelling the move or resuming the agent asks again.
 func (m *Manager) returnMovedQueueOnce(ctx context.Context, id domain.SessionID) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -174,19 +185,24 @@ func (m *Manager) returnMovedQueueOnce(ctx context.Context, id domain.SessionID)
 		return err
 	}
 	defer unlock()
-	if _, moving, err := m.transferState(ctx, id); err != nil || moving {
+	state, moved, err := m.transferState(ctx, id)
+	if err != nil || moved && state.Pending() {
 		return err
 	}
 	rec, found, err := m.store.GetSession(ctx, id)
-	if err != nil || !found || rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+	if err != nil || !found {
 		return err
 	}
+	noAgent := moved || rec.IsTerminated || rec.Activity.State == domain.ActivityExited
 	queue, err := m.readMovedQueue(id)
 	if err != nil {
 		return err
 	}
 	for len(queue.Messages) > 0 {
 		message, rest := queue.Messages[0], movedQueue{Key: queue.Key, Messages: queue.Messages[1:]}
+		if message.ForAgent == "" && noAgent {
+			return nil
+		}
 		// A terminal cannot tell a repeated message apart, so it leaves the file before it is typed.
 		terminal := message.ForAgent == "" && domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat
 		if terminal {

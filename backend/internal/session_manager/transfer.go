@@ -56,8 +56,10 @@ var (
 const transferStaleAfter = 7 * 24 * time.Hour
 
 var (
-	transferIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$`)
-	commitSHAPattern  = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+	// sessionFilePattern admits every session ID, which starts with its project's ID, and no path.
+	sessionFilePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	transferIDPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$`)
+	commitSHAPattern   = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
 type sessionTransferStore interface {
@@ -621,18 +623,27 @@ func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, 
 			}
 		}
 	}
-	terminal := false
-	if len(t.QueuedMessages) > 0 {
-		current, err := m.getRecord(ctx, rec.ID)
-		if err != nil {
-			return false, nil, err
-		}
-		terminal = domain.NormalizeSessionMode(current.Mode) != domain.SessionModeChat
-	}
 	for i, message := range t.QueuedMessages {
 		key := fmt.Sprintf("queued:%d", i)
 		warning, done := receipt.Completed[key]
 		if !done {
+			current, err := m.getRecord(ctx, rec.ID)
+			if err != nil {
+				return false, nil, err
+			}
+			terminal := domain.NormalizeSessionMode(current.Mode) != domain.SessionModeChat
+			sendKey := fmt.Sprintf("transfer:%s:%s", t.TransferID, key)
+			// The chat may have taken it before the session became a terminal.
+			if chat, ok := m.chat.(ChatMover); ok && terminal {
+				taken, err := chat.HasChatMessage(ctx, rec.ID, sendKey)
+				if err != nil {
+					return false, nil, err
+				}
+				if taken {
+					receipt.Completed[key] = ""
+					continue
+				}
+			}
 			// A terminal cannot tell a repeated message apart, so an unsure send is reported, not repeated.
 			if terminal {
 				receipt.Completed[key] = fmt.Sprintf("Check that the queued message %q arrived; the move was interrupted while sending it.", message.Text)
@@ -640,7 +651,7 @@ func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, 
 					return false, nil, err
 				}
 			}
-			if err := m.send(ctx, rec.ID, message.Text, fmt.Sprintf("transfer:%s:%s", t.TransferID, key), movedMessageOptions(message)); err != nil {
+			if err := m.send(ctx, rec.ID, message.Text, sendKey, movedMessageOptions(message)); err != nil {
 				if ctx.Err() != nil {
 					return false, nil, ctx.Err()
 				}
@@ -1163,16 +1174,15 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
-	if queue, err := m.readMovedQueue(id); err == nil {
-		_, other := queue.splitByAgent()
-		for i, message := range other {
-			if err := m.noteUnsent(ctx, id, fmt.Sprintf("%s:%d", transferID, i), message); err != nil {
-				m.logger.Warn("transfer: could not note an unsent message", "sessionID", id, "error", err)
-			}
+	if queue, err := m.readMovedQueue(id); err != nil {
+		m.logger.Warn("transfer: could not read the moved queue", "sessionID", id, "error", err)
+	} else {
+		// The rest is noted in this chat, retried until it is stored.
+		_, queue.Messages = queue.splitByAgent()
+		if err := m.writeMovedQueue(id, queue); err != nil {
+			m.logger.Warn("transfer: could not remove the delivered messages", "sessionID", id, "error", err)
 		}
-	}
-	if err := m.writeMovedQueue(id, movedQueue{}); err != nil {
-		m.logger.Warn("transfer: could not remove the moved queue", "sessionID", id, "error", err)
+		m.returnMovedQueue(id)
 	}
 	if dest.Resumed && rec.Harness == domain.HarnessClaudeCode {
 		if err := removeMovedConversation(dir); err != nil {
