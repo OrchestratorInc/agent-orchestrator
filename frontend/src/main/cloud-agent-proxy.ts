@@ -8,7 +8,7 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { WebSocket, WebSocketServer } from "ws";
-import { agentBrowserRunning, agentViewerUrl, HOP_BY_HOP_HEADERS, listenOnStablePort } from "./agent-viewer";
+import { agentBrowserRunning, agentViewerUrl, DEVTOOLS_PAGE_TAIL, HOP_BY_HOP_HEADERS, listenOnStablePort } from "./agent-viewer";
 import { getCloudAccessToken } from "./cloud-auth";
 import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
@@ -43,8 +43,13 @@ type ProxyResponse = Writable & { headersSent: boolean; writeHead(status: number
 // viewer keeps its storage, and cannot be guessed without this file.
 const SECRET_FILE = "cloud-agent-browser.key";
 const ID = /^[\w-]{1,128}$/;
-// The viewer's own routes, by method; its socket is ws/cdp.
-const GET_TAILS = /^(?:v\/cdp|stats|download\/[\w-]+)$/;
+// The viewer's own routes, by method; its socket is ws/cdp. DevTools for one
+// tab: the front end's files and that page's socket (never the browser's).
+const GET_TAILS = /^(?:v\/cdp|stats|download\/[\w-]+|devtools\/(?:\w[\w.-]*\/)*\w[\w.-]*\.(?:html|js|mjs|css|json|map|svg|png|avif|webp|gif|wasm|ttf|woff2?))$/;
+// DevTools sends large messages (heap snapshots, traces). The control plane
+// takes up to 64 MiB from the window; past 512 MiB no JavaScript string holds one.
+const DEVTOOLS_MAX_CLIENT_MESSAGE = 64 * 1024 * 1024;
+const DEVTOOLS_MAX_PAGE_MESSAGE = 512 * 1024 * 1024;
 const STRIP_REQUEST_HEADERS = new Set(["host", "origin", "cookie", "authorization", "proxy-authorization", ...HOP_BY_HOP_HEADERS]);
 // The CP's cookies are not the viewer's.
 const STRIP_RESPONSE_HEADERS = new Set([...HOP_BY_HOP_HEADERS, "set-cookie"]);
@@ -100,6 +105,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 		const hosts = new Map<string, Target>();
 		const sockets = new Set<TLSSocket>();
 		const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+		const devtoolsWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: DEVTOOLS_MAX_CLIENT_MESSAGE });
 		let port = 0;
 
 		// The registered session a request is for, the viewer's own origin, and
@@ -176,12 +182,18 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 
 		const handleUpgrade = async (req: IncomingMessage, socket: Socket, head: Buffer): Promise<void> => {
 			const found = route(req.headers.host, req.url);
-			if (!found || found.tail !== "ws/cdp" || req.headers.origin !== found.origin) return void socket.destroy();
+			if (!found) return void socket.destroy();
+			const origin = req.headers.origin;
+			const devtools = DEVTOOLS_PAGE_TAIL.test(found.tail);
+			if (origin !== found.origin || !(devtools || found.tail === "ws/cdp")) return void socket.destroy();
 			const token = await bearer();
 			if (!token || socket.destroyed) return void socket.destroy();
-			const url = cpUrl(found.target, found.tail, found.search);
+			const url = cpUrl(found.target, found.tail, devtools ? "" : found.search);
 			url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-			const upstream = new WebSocket(url, { headers: { authorization: `Bearer ${token}` }, perMessageDeflate: false, handshakeTimeout: 8_000 });
+			const upstream = new WebSocket(url, {
+				headers: { authorization: `Bearer ${token}` }, perMessageDeflate: false, handshakeTimeout: 8_000,
+				...(devtools ? { maxPayload: DEVTOOLS_MAX_PAGE_MESSAGE } : {}),
+			});
 			let client: WebSocket | undefined;
 			// Unheard, a socket error would crash the main process; "close" follows it.
 			upstream.on("error", (error: Error) => warn(`control plane socket failed (${error.message})`));
@@ -191,7 +203,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			upstream.once("open", () => {
 				socket.off("close", abandon);
 				if (socket.destroyed) return void upstream.terminate();
-				wss.handleUpgrade(req, socket, head, (accepted) => {
+				(devtools ? devtoolsWss : wss).handleUpgrade(req, socket, head, (accepted) => {
 					client = accepted;
 					accepted.on("error", () => undefined);
 					accepted.on("message", (data, isBinary) => upstream.send(data, { binary: isBinary }));

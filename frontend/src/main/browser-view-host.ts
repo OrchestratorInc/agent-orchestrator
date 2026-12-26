@@ -498,12 +498,30 @@ export function createBrowserViewHost(
     view.setBorderRadius?.(BROWSER_VIEW_BORDER_RADIUS);
     return applied;
   };
+  // The viewer URL and page each agent tab's DevTools window was opened with
+  // (agent-devtools-window.ts): a reconnect can move the tab's viewer to
+  // another origin, and the window stays the one for the old.
+  const agentDevToolsOpened = new WeakMap<BrowserEntry, { viewerUrl: string; page: string }>();
+  const agentDevToolsOpenFor = (entry: BrowserEntry | undefined): boolean => {
+    const opened = entry && agentDevToolsOpened.get(entry);
+    return Boolean(opened && options.agentDevTools?.isOpen(opened.viewerUrl, opened.page));
+  };
+  const agentDevToolsHandles = (entry: BrowserEntry): boolean => {
+    const contents = entry.view.webContents;
+    return entry.agentTab !== undefined && Boolean(contents) && !contents.isDestroyed?.() &&
+      Boolean(options.agentDevTools?.handles(contents.getURL()));
+  };
+  const closeAgentDevTools = (entry: BrowserEntry): void => {
+    const opened = agentDevToolsOpened.get(entry);
+    if (opened) options.agentDevTools?.close(opened.viewerUrl, opened.page);
+    agentDevToolsOpened.delete(entry);
+  };
   const pushDevToolsState = (
     session: BrowserSessionEntry,
   ): BrowserDevToolsState => {
     const state: BrowserDevToolsState = {
       viewId: session.viewId,
-      open: Boolean(session.devtools),
+      open: Boolean(session.devtools) || agentDevToolsOpenFor(session.tabs.get(session.activeTabId)),
       activeTabId: session.activeTabId,
       placement: session.devtools?.placement ?? session.devtoolsPlacement,
     };
@@ -2076,12 +2094,15 @@ export function createBrowserViewHost(
         previous.view.webContents.send("browser:annotation:stopDictation");
     }
     next.driver().show(true);
-    if (session.devtools && isBlankBrowserEntry(next)) destroyDevTools(session);
+    if (session.devtools && (
+      isBlankBrowserEntry(next) || agentDevToolsOpenFor(next) || agentDevToolsHandles(next)
+    )) destroyDevTools(session);
     applySessionBounds(session, next);
     pushNavState(options, next);
     pushFindState(next);
     if (notify) pushTabsState(options, session, { kind: "selected", tabId });
-    if (session.devtools) pushDevToolsState(session);
+    // An agent tab's DevTools window is open or not per tab.
+    if (session.devtools || agentDevToolsOpenFor(previous) || agentDevToolsOpenFor(next)) pushDevToolsState(session);
     if (session.devtools && session.devtools.desiredTabId !== tabId) {
       void retargetDevTools(session, tabId).catch(() => undefined);
     }
@@ -2166,6 +2187,7 @@ export function createBrowserViewHost(
     if (wasCapturing) syncTabThrottling(session);
     tabsByWebContentsId.delete(closedContents?.id ?? tab.view.webContents.id);
     if (closedContents) {
+      closeAgentDevTools(tab);
       options.mainWindow.contentView.removeChildView?.(tab.view);
       if (session.nativeActiveTabId === tabId)
         session.nativeActiveTabId = undefined;
@@ -2623,9 +2645,9 @@ export function createBrowserViewHost(
     operation: InternalBrowserDevToolsOperation,
     placement?: BrowserDevToolsPlacement,
   ): Promise<BrowserDevToolsState> => {
-    const wasOpen = Boolean(session.devtools);
+    const wasOpen = Boolean(session.devtools) || agentDevToolsOpenFor(session.tabs.get(session.activeTabId));
     const state = await devtoolsAction(session, operation, placement);
-    if (!wasOpen && session.devtools)
+    if (!wasOpen && state.open)
       shellWebContents.send("browser:usage", "devtools_open");
     return state;
   };
@@ -2636,6 +2658,28 @@ export function createBrowserViewHost(
     placement?: BrowserDevToolsPlacement,
   ): Promise<BrowserDevToolsState> => {
     assertProfileStable(session);
+    // An agent tab's page gets DevTools in a window of its own.
+    if (operation === "close" && session.tabs.size) closeAgentDevTools(activeEntry(session));
+    if ((operation === "open" || operation === "toggle") && options.agentDevTools && session.tabs.size) {
+      const entry = activeEntry(session);
+      // A cloud agent tab never gets the viewer's own DevTools, even while
+      // its page is not known yet or has no DevTools window to open.
+      if (agentDevToolsOpenFor(entry) || agentDevToolsHandles(entry)) {
+        if (session.devtools) destroyDevTools(session);
+        const opened = agentDevToolsOpenFor(entry) ? agentDevToolsOpened.get(entry) : undefined;
+        if (opened && operation === "toggle") {
+          closeAgentDevTools(entry);
+        } else if (opened) {
+          options.agentDevTools.open(opened.viewerUrl, opened.page, entry.state.title);
+        } else {
+          const viewerUrl = entry.view.webContents.getURL();
+          const page = entry.agentTab;
+          if (page && options.agentDevTools.open(viewerUrl, page, entry.state.title))
+            agentDevToolsOpened.set(entry, { viewerUrl, page });
+        }
+        return pushDevToolsState(session);
+      }
+    }
     switch (operation) {
       case "open":
         return openDevTools(session);
@@ -3122,6 +3166,7 @@ export function createBrowserViewHost(
       for (const entry of session.tabs.values()) {
         tabsByWebContentsId.delete(entry.view.webContents.id);
         disposeNetworkCapture(entry, "session-closed");
+        closeAgentDevTools(entry);
         try {
           entry.view.webContents.close?.();
         } catch {
@@ -3142,6 +3187,8 @@ export function createBrowserViewHost(
   const destroy = (viewId: string): void => destroySession(viewId, true);
 
   const destroyTabView = (entry: BrowserEntry): void => {
+    // Its DevTools window goes with it.
+    closeAgentDevTools(entry);
     clearTabFreezeTimer(entry);
     entry.lifecycleFrozen = false;
     clearSiteChallenge(entry);
@@ -4122,6 +4169,12 @@ export function createBrowserViewHost(
 		emitLiveState(session);
 	}
 
+  // A DevTools window the person closed: the toolbar shows it closed.
+  const stopAgentDevToolsClosed = options.agentDevTools?.onClosed(() => {
+    if (shellWebContents.isDestroyed?.()) return;
+    for (const session of entries.values()) pushDevToolsState(session);
+  });
+
   return {
     execute: createAgentCommandExecutor({
       options,
@@ -4153,6 +4206,8 @@ export function createBrowserViewHost(
         for (const viewId of [...entries.keys()]) {
           destroy(viewId);
         }
+        stopAgentDevToolsClosed?.();
+        options.agentDevTools?.closeAll();
         if (options.browserHistoryStore)
           await options.browserHistoryStore.drain();
         while (pendingTemporaryPartitionClears.size > 0) {
