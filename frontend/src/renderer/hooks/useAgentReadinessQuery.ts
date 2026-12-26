@@ -150,7 +150,7 @@ export async function loadProjectAgentDefaults(queryClient: QueryClient, hostId?
 }
 
 const FIRST_CHECKS_POLL_MS = 1000;
-const FAILED_CHECKS_POLL_MS = 5000;
+const FAILED_CHECKS_POLL_MS = 30_000;
 
 function firstChecksPollMs(agents: readonly AgentReadinessSnapshot[] = []): number | false {
 	if (agents.some(awaitsFirstCheck)) return FIRST_CHECKS_POLL_MS;
