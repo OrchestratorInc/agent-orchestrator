@@ -355,6 +355,47 @@ type linkRewriteStore struct {
 	copiedFrom, copiedTo   string
 }
 
+type retryForkStore struct {
+	*linkRewriteStore
+	fork domain.SessionFork
+}
+
+func (s *retryForkStore) GetSessionFork(_ context.Context, id domain.SessionID) (domain.SessionFork, bool, error) {
+	return s.fork, s.fork.ForkSessionID == id, nil
+}
+
+func TestRetrySavedChatForkPointsLinksAtItself(t *testing.T) {
+	const id = domain.SessionID("mer-1")
+	const copyID = "saved-fork"
+	launcher := &recordingLauncher{providerConversationID: copyID}
+	m, st, _ := newChatManager(t, launcher)
+	seedChatResumeSession(st, domain.ActivityExited)
+	rec := st.sessions[id]
+	rec.Metadata.ProviderConversationID = copyID
+	rec.ProvisionState = domain.SessionProvisionFailed
+	st.sessions[id] = rec
+	store := &retryForkStore{
+		linkRewriteStore: &linkRewriteStore{fakeStore: st},
+		fork:             domain.SessionFork{ForkSessionID: id, SourceSessionID: "mer-0"},
+	}
+	m.store = store
+	result, err := m.ResumeAgentWithMode(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Session.ProvisionState != domain.SessionProvisionReady || len(launcher.started) != 1 ||
+		launcher.started[0].ProviderConversationID != copyID || len(launcher.drained) != 1 {
+		t.Fatalf("retry = %+v, starts = %+v, drained = %v", result.Session, launcher.started, launcher.drained)
+	}
+	if store.conversation != "conv-mer-1" || store.from != "ao://sessions/mer/mer-0/artifacts/" ||
+		store.to != "ao://sessions/mer/mer-1/artifacts/" {
+		t.Fatalf("rewrite = %q %q -> %q", store.conversation, store.from, store.to)
+	}
+	if store.copiedFrom != "conv-mer-0" || store.copiedTo != "conv-mer-1" {
+		t.Fatalf("images copied from %q to %q", store.copiedFrom, store.copiedTo)
+	}
+}
+
 func (s *linkRewriteStore) CopyForkMessageContent(_ context.Context, source, fork string) (int, error) {
 	s.copiedFrom, s.copiedTo = source, fork
 	return 1, nil

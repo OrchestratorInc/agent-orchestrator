@@ -527,6 +527,24 @@ func (m *Manager) isSessionFork(ctx context.Context, id domain.SessionID) bool {
 	return err == nil && found
 }
 
+func (m *Manager) pointRetriedForkLinks(ctx context.Context, rec domain.SessionRecord) {
+	if rec.Metadata.ProviderConversationID == "" {
+		return
+	}
+	lineage, ok := m.store.(forkLineageReader)
+	if !ok {
+		return
+	}
+	fork, found, err := lineage.GetSessionFork(ctx, rec.ID)
+	if err != nil {
+		m.logger.Warn("session fork: find origin for link rewrite", "session", rec.ID, "err", err)
+		return
+	}
+	if found {
+		m.pointForkLinksAtFork(ctx, rec.ProjectID, fork.SourceSessionID, rec.ID)
+	}
+}
+
 // cleanupForkLeftovers removes what a fork copied for itself: its artifact
 // files, its starting-files ref, and the agent's own session file made for it. The original's are
 // never touched.
