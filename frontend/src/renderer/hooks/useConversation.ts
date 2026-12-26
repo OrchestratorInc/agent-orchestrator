@@ -3491,6 +3491,8 @@ export function useConversationCommands(
 		send: sendCommand,
 		pendingAcceptedTurnId:
 			trackedDispatch?.state === "accepted" ? trackedDispatch.turnId : undefined,
+		pendingAcceptedRequestId:
+			trackedDispatch?.state === "accepted" ? trackedDispatch.requestId : undefined,
 		acknowledgeAcceptedTurn,
 		localEchos: stateSessionId ? localEchosBySession[stateSessionId] ?? NO_LOCAL_ECHOS : NO_LOCAL_ECHOS,
 		acknowledgeLocalEcho,

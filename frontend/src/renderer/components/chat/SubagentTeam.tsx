@@ -386,7 +386,7 @@ export function SubagentTypeLabel({ agent }: { agent: Subagent }) {
 }
 
 /** How long the child has worked, or did: counting while it works, hidden under a second. */
-export function elapsedLabel(agent: Subagent, now: number): string | undefined {
+export function elapsedLabel(agent: Pick<Subagent, "state" | "startedAt" | "endedAt">, now: number): string | undefined {
 	const elapsedMs = (agent.endedAt ?? (isUnfinished(agent) ? now : agent.startedAt)) - agent.startedAt;
 	return isUnfinished(agent) || elapsedMs >= 1_000 ? formatElapsed(elapsedMs) : undefined;
 }
