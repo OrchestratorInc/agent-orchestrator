@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
+import { useLatestCallback } from "../../hooks/useStable";
 import { apiErrorCode } from "../../lib/api-client";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { SideChatTabs, SideChatsState } from "../../lib/side-chats";
@@ -22,7 +23,8 @@ export function useSideChatSurface(
 		ui.setInspectorView(uiSessionId, "sideChat");
 		ui.setInspectorOpen(uiSessionId, true);
 	}, [uiSessionId]);
-	useEffect(() => { if (container) sideChats.show(); }, [container]);
+	const show = useLatestCallback(sideChats.show);
+	useEffect(() => { if (container) show(); }, [container, show]);
 	const present = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
 	const creating = sideChats.pending;
 	const reported = useRef<SideChatsState | undefined>(undefined);
