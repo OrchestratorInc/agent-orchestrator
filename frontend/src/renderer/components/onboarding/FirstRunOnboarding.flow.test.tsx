@@ -8,6 +8,7 @@ import { agentReadiness } from "../../test/agent-readiness-fixtures";
 import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
+import { TooltipProvider } from "../ui/tooltip";
 import { FirstRunOnboarding } from "./FirstRunOnboarding";
 
 // The flow's branching: which page it opens on, Back, and closing when a
@@ -79,6 +80,7 @@ function renderOnboarding(client = queryClient()) {
 		<QueryClientProvider client={client}>
 			<FirstRunOnboarding />
 		</QueryClientProvider>,
+		{ wrapper: TooltipProvider },
 	);
 	return {
 		...view,
@@ -177,6 +179,7 @@ describe("FirstRunOnboarding flow", () => {
 			<QueryClientProvider client={client}>
 				<FirstRunOnboarding shellReady={false} />
 			</QueryClientProvider>,
+			{ wrapper: TooltipProvider },
 		);
 		act(() => useUiStore.setState({ settingsModal: { scope: "global" } as never }));
 		expect(screen.getByTestId("first-run-onboarding")).not.toHaveAttribute("data-aside");
