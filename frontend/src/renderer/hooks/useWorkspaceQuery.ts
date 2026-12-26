@@ -1381,6 +1381,22 @@ export function useRemoteHostWorkspacesQuery(hostId: string, options: WorkspaceS
 	});
 }
 
+/** One session on a remote host and its project, from the lists the sidebar
+ * keeps for that host. It never fetches, and follows each sidebar read. */
+export function useCachedRemoteSession(hostId: string, sessionId: string): { workspace: WorkspaceSummary; session: WorkspaceSession } | undefined {
+	const selectSession = useCallback((sessions: Awaited<ReturnType<typeof fetchRemoteSessions>>) => sessions.find((session) => session.id === sessionId), [sessionId]);
+	const session = useQuery({ queryKey: remoteSessionsQueryKey(hostId), queryFn: () => fetchRemoteSessions(hostId), retry: 1, enabled: false, select: selectSession }).data;
+	const projectId = session?.projectId;
+	const selectProject = useCallback((projects: Awaited<ReturnType<typeof fetchRemoteProjects>>) => ({ project: projects.find((project) => project.id === projectId) }), [projectId]);
+	const projects = useQuery({ queryKey: remoteProjectsQueryKey(hostId), queryFn: () => fetchRemoteProjects(hostId), retry: 1, enabled: false, select: selectProject }).data;
+	return useMemo(() => {
+		if (!session || !projects) return undefined;
+		const workspace = toRemoteWorkspaces(hostId, projects.project ? [projects.project] : [], [session])[0];
+		const listed = workspace?.sessions[0];
+		return workspace && listed ? { workspace, session: listed } : undefined;
+	}, [hostId, projects, session]);
+}
+
 // Route-level recovery for a Cloud session that has just been created or whose
 // list cache is stale. The session screen must resolve it through the control
 // plane, never try the local daemon just because the list query has not caught

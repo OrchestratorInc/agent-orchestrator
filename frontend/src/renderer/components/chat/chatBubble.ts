@@ -46,7 +46,7 @@ function shrinkToText(el: HTMLElement) {
 		}
 	}
 	if (right === 0) return;
-	// Client rects include transforms: a just-sent bubble mounts scaled to 0.96 by its entrance.
+	// Client rects include transforms: a new reply bubble mounts scaled to 0.96 by its entrance.
 	const layoutWidth = el.offsetWidth;
 	const scale = layoutWidth > 0 && Math.abs(box.width - layoutWidth) >= 1 ? box.width / layoutWidth : 1;
 	// A pixel to spare so the text never re-wraps at the width it was measured at.
