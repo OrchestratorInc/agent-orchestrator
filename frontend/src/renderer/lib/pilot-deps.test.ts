@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { PilotTask } from "../../shared/pilot-tree";
-import { containsTask, indexTasks, orderGroups, orderSiblings, taskStatus, waitsFor } from "./pilot-deps";
+import { containsTask, indexTasks, orderGroups, orderSiblings, prerequisiteCandidates, taskStatus, waitsFor } from "./pilot-deps";
 
 const task = (id: string, extra: Partial<PilotTask> = {}): PilotTask => ({
 	id, seq: Number(id.slice(2)), creator: "pc", revision: 1, parent: null, summary: false, title: id,
@@ -60,4 +60,19 @@ it("lists the unfinished tasks that wait for a task, across groups", () => {
 	expect(index.blocks.get("T-4")).toEqual(["T-5", "T-6"]);
 	expect(containsTask(tree[1], "T-6")).toBe(true);
 	expect(containsTask(tree[0], "T-6")).toBe(false);
+});
+
+it("offers no prerequisite that would make a loop", () => {
+	const a = task("T-1");
+	const b = task("T-2", { dependencies: ["T-1"] });
+	const c = task("T-3", { dependencies: ["T-2"] });
+	const free = task("T-4");
+	const closed = task("T-5", { state: "cancelled" });
+	const archived = task("T-6", { archived_at: "2026-12-21" });
+	const tree = [task("T-10", { summary: true, children: [a, b, c] }), free, closed, archived];
+	// T-2 and T-3 wait for T-1, directly or through others, so T-1 cannot wait for them.
+	expect(prerequisiteCandidates(a, tree).map(t => t.id)).toEqual(["T-4"]);
+	// T-3 already waits for T-2. It may wait for T-1 and T-4 as well.
+	expect(prerequisiteCandidates(c, tree).map(t => t.id)).toEqual(["T-1", "T-4"]);
+	expect(prerequisiteCandidates(free, tree).map(t => t.id)).toEqual(["T-1", "T-2", "T-3"]);
 });

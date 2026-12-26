@@ -70,3 +70,20 @@ export function orderGroups(tasks: PilotTask[]): PilotTask[] {
 export function containsTask(task: PilotTask, id: string): boolean {
 	return task.id === id || (task.children ?? []).some(child => containsTask(child, id));
 }
+
+/**
+ * The tasks that a task can take as a new prerequisite. A task cannot wait for
+ * itself, for a task that already waits for it (directly or through others), or
+ * for a group. It also cannot take a prerequisite that it already has, or one
+ * that is archived or cancelled.
+ */
+export function prerequisiteCandidates(task: PilotTask, tasks: PilotTask[]): PilotTask[] {
+	const all = flattenTasks(tasks);
+	const dependents = new Map<string, string[]>();
+	for (const item of all) for (const id of item.dependencies ?? []) dependents.set(id, [...(dependents.get(id) ?? []), item.id]);
+	// A Set visits the IDs that the loop adds, so this walks every transitive dependent.
+	const loops = new Set([task.id]);
+	for (const id of loops) for (const next of dependents.get(id) ?? []) loops.add(next);
+	const have = new Set(task.dependencies ?? []);
+	return all.filter(item => !item.summary && !loops.has(item.id) && !have.has(item.id) && !item.archived_at && item.state !== "cancelled");
+}
