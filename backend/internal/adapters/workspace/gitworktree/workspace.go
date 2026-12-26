@@ -32,6 +32,7 @@ const (
 	// at once and the lookup runs again in the background, so a remote that
 	// renames its default branch is picked up by the start after that.
 	automaticDefaultRecheck = 10 * time.Minute
+	gitPipeDrainDelay       = time.Second
 )
 
 // ErrUnsafePath is returned when a resolved worktree path escapes the managed
@@ -2828,8 +2829,11 @@ func runCommand(ctx context.Context, binary string, args ...string) ([]byte, err
 		cmd.Env = untranslatedGitEnv(cmd.Env)
 	}
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
+	// Git's helpers (git-remote-https, ssh, hooks) inherit its output pipe and would keep Wait blocked past ctx.
+	aoprocess.ConfigureTreeCancellation(cmd)
+	cmd.WaitDelay = gitPipeDrainDelay
 	out, err := cmd.CombinedOutput()
-	if err != nil {
+	if err != nil && (cmd.ProcessState == nil || !cmd.ProcessState.Success()) {
 		return out, commandError{args: append([]string{binary}, args...), output: string(out), err: err}
 	}
 	return out, nil
