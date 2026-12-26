@@ -422,9 +422,18 @@ orchestrators included, except the agent session running the command. It runs
 four at a time and exits 1 if any was not switched or did not get the message. `claude` means `claude-code`. Run `ao agent ls` for
 the agents you can switch to.
 
+When your user asks you to run on another model or effort, switch your own
+session: `ao session switch self --model <model>`. In Chat it applies from your
+next turn, and the turn in progress finishes on the old settings. In a terminal
+(TUI) session it is refused while you work, which you always are when you run
+it: tell the user to run `ao session switch <your-id> --model <model>` once you
+are idle. Do not add `--force` to `self`: it ends your turn without a reply, and
+`-m` is not sent. Never switch your own or another session's model on your own
+initiative.
+
 **Syntax:**
 ```
-ao session switch <id> [agent] [flags]
+ao session switch <id>|self [agent] [flags]
 ao session switch --from <agent> [agent] [flags]
 ```
 
@@ -449,6 +458,11 @@ ao session switch mer-3 codex
 ```bash
 # Keep the agent, change its model and effort
 ao session switch mer-3 --model opus --effort high
+```
+
+```bash
+# Your user asked you to use another model
+ao session switch self --model opus
 ```
 
 ```bash
