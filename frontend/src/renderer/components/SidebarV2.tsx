@@ -3,7 +3,7 @@ import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestio
 import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutationState, useQueryClient } from "@tanstack/react-query";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
@@ -11,6 +11,7 @@ import {
 	AutoScrollActivator,
 	DndContext,
 	KeyboardSensor,
+	MeasuringStrategy,
 	PointerSensor,
 	closestCenter,
 	getClientRect,
@@ -52,7 +53,7 @@ import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import { readChatAhead } from "../lib/bot-navigation";
 import { prefetchSessionCard } from "../lib/prefetch-session-card";
-import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
+import { pinSessionMutationKey, unpinSessionMutationKey, usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useResizable } from "../hooks/useResizable";
@@ -131,9 +132,9 @@ import { useBotLastMessage } from "../hooks/useBotLastMessage";
 import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
 import { botFaceKey, useBotFace } from "../stores/bot-face-store";
 import { sessionReadKey, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
-import { orchestratorActivityTime, useSidebarViewStore, type SidebarDensity, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
+import { orchestratorActivityTime, STANDALONE_SESSIONS_GROUP, useSidebarViewStore, type SidebarDensity, type SidebarOrchestratorSort, type SidebarSessionSort } from "../stores/sidebar-view-store";
 import { isUrgentMarker } from "../hooks/useSidebarGroup";
-import { FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects } from "../lib/sidebar-order";
+import { applyOrder, EMPTY_GROUP_ORDER, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, type GroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useSettings } from "../hooks/useSettings";
@@ -816,6 +817,8 @@ export const SidebarV2 = memo(function SidebarV2({
 		[killingSessionKey, pinSessionMutate, terminateSessionMutate, unpinSessionMutate],
 	);
 
+	const sessionSort = useSidebarViewStore((state) => state.sessionSort);
+	const sessionOrders = useSidebarViewStore((state) => state.sessionOrders);
 	const { listEntries, nestedOwners, workersByProject } = useMemo(() => {
 		const workersByProject = new Map<string, SidebarListEntry[]>();
 		const listedOwners = new Map<WorkspaceSummary, string>(listedBots.map((project) => [project, sessionUiKey(project.id, project.hostId)]));
@@ -857,9 +860,9 @@ export const SidebarV2 = memo(function SidebarV2({
 				: () => workspace.id);
 		}
 		for (const workspace of remoteWorkspaces) add(workspace, () => workspace.id);
-		for (const workers of workersByProject.values()) workers.sort(compareListEntries);
-		return { listEntries: entries.sort(compareListEntries), nestedOwners, workersByProject };
-	}, [listedBots, remoteHosts, remoteWorkspaces, workerOwners, workspaces]);
+		for (const [owner, workers] of workersByProject) workersByProject.set(owner, orderListEntries(workers, orchestratorSort, sessionOrders[owner]));
+		return { listEntries: orderListEntries(entries, sessionSort, sessionOrders[STANDALONE_SESSIONS_GROUP]), nestedOwners, workersByProject };
+	}, [listedBots, orchestratorSort, remoteHosts, remoteWorkspaces, sessionOrders, sessionSort, workerOwners, workspaces]);
 	const activeListKey = selection.activeRemoteHostId && selection.activeRemoteSessionId
 		? sessionUiKey(selection.activeRemoteSessionId, selection.activeRemoteHostId)
 		: selection.activeSessionId;
@@ -920,6 +923,36 @@ export const SidebarV2 = memo(function SidebarV2({
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
 		else selection.goSession(entry.routeProjectId, entry.session.id);
 	});
+	const reorderListEntries = useLatestCallback((next: string[]) => {
+		const view = useSidebarViewStore.getState();
+		view.setSessionOrders({ [STANDALONE_SESSIONS_GROUP]: entryGroupOrder(next, listEntries) });
+		if (view.sessionSort !== "manual") view.setSessionSort("manual");
+	});
+	const changeSessionSort = useLatestCallback((sort: SidebarSessionSort) => {
+		const view = useSidebarViewStore.getState();
+		if (sort === "manual" && !keepsGroupOrder(view.sessionOrders[STANDALONE_SESSIONS_GROUP], listEntries)) {
+			view.setSessionOrders({ [STANDALONE_SESSIONS_GROUP]: entryGroupOrder(listEntries.map((entry) => entry.key), listEntries) });
+		}
+		view.setSessionSort(sort);
+	});
+	const pendingPinOf = (mutation: { state: { variables: unknown } }) => (mutation.state.variables as WorkspaceSession | undefined)?.id ?? "";
+	const pendingPins = useMutationState({ filters: { mutationKey: pinSessionMutationKey, status: "pending" }, select: pendingPinOf });
+	const pendingUnpins = useMutationState({ filters: { mutationKey: unpinSessionMutationKey, status: "pending" }, select: pendingPinOf });
+	const unsettledPinIds = [...pendingPins, ...pendingUnpins].sort().join("\n");
+	useEffect(() => {
+		const unsettled = new Set(unsettledPinIds.split("\n"));
+		const changed: Record<string, GroupOrder> = {};
+		const reconcile = (group: string, entries: readonly SidebarListEntry[], manual: boolean) => {
+			const saved = sessionOrders[group];
+			if (!saved && !manual) return;
+			const settled = entries.filter((entry) => !unsettled.has(entry.session.id));
+			const next = reconcileGroupOrder(saved ?? EMPTY_GROUP_ORDER, settled, manual);
+			if (next !== saved) changed[group] = next;
+		};
+		reconcile(STANDALONE_SESSIONS_GROUP, listEntries, sessionSort === "manual");
+		for (const [owner, workers] of workersByProject) reconcile(owner, workers, orchestratorSort === "manual");
+		if (Object.keys(changed).length > 0) useSidebarViewStore.getState().setSessionOrders(changed);
+	}, [listEntries, orchestratorSort, sessionOrders, sessionSort, unsettledPinIds, workersByProject]);
 	const removeOrchestratorProject = useLatestCallback((project: BotWorkspace) => project.hostId
 		? onRemoveRemoteProject(project.hostId, project.id)
 		: onRemoveProject(project.id, project.kind === CLOUD_PROJECT_KIND));
@@ -1215,7 +1248,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 							) : null}
 						>
-							{!isIconRail ? <SessionsSectionHeader onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
+							{!isIconRail ? <SessionsSectionHeader onMarkAllRead={markAllRead} onSortChange={changeSessionSort} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
 							{workspaceError ? (
 								<div className="sidebar-expanded-chrome px-2.5 py-3 group-data-[collapsible=icon]:hidden">
 									<p className="text-sm text-foreground">{t("shell.couldNotLoadOrchestrators")}</p>
@@ -1233,6 +1266,7 @@ export const SidebarV2 = memo(function SidebarV2({
 											activeKey={activeListKey}
 											onKilled={handleListEntryKilled}
 											onOpenEntry={openListEntry}
+											onReorder={reorderListEntries}
 											entries={listEntries}
 										/>
 									</SidebarSectionScroller>
@@ -1701,15 +1735,35 @@ function OrchestratorsSection({
 		};
 	}, [listDragging]);
 
+	// Workers follow this section's sort, so Manual places them by the order they show now.
+	const shownWorkerOrders = useCallback((keepSaved: boolean) => {
+		const saved = useSidebarViewStore.getState().sessionOrders;
+		const orders: Record<string, GroupOrder> = {};
+		for (const [owner, workers] of workersByProject) {
+			if (keepSaved && keepsGroupOrder(saved[owner], workers)) continue;
+			orders[owner] = entryGroupOrder(workers.map((entry) => entry.key), workers);
+		}
+		return orders;
+	}, [workersByProject]);
+
 	const handleSortChange = useCallback((value: string) => {
 		const next = value as SidebarOrchestratorSort;
+		if (next === "manual") useSidebarViewStore.getState().setSessionOrders(shownWorkerOrders(true));
 		const savedOrder = useSidebarViewStore.getState().orchestratorOrder;
 		if (next === "manual" && !listedIds.some((id) => savedOrder.includes(id))) {
 			setOrchestratorOrder(listedIds);
 			return;
 		}
 		setSort(next);
-	}, [listedIds, setOrchestratorOrder, setSort]);
+	}, [listedIds, setOrchestratorOrder, setSort, shownWorkerOrders]);
+
+	// A worker drag turns the section to Manual with everything else where it shows now.
+	const reorderWorkers = useLatestCallback((owner: string, next: string[]) => {
+		const view = useSidebarViewStore.getState();
+		const manual = view.orchestratorSort === "manual";
+		view.setSessionOrders({ ...(manual ? {} : shownWorkerOrders(false)), [owner]: entryGroupOrder(next, workersByProject.get(owner) ?? []) });
+		if (!manual) setOrchestratorOrder([...pinnedKeys, ...listedIds]);
+	});
 
 	const onDragStart = useCallback(({ active }: DragStartEvent) => {
 		if (isPlaceDrag(active)) {
@@ -1753,10 +1807,14 @@ function OrchestratorsSection({
 				const keys = next.map(placeKeyOf);
 				setPlaceOrder([...keys, ...useSidebarViewStore.getState().placeOrder.filter((key) => !keys.includes(key))]);
 			} else if (next && pinnedIds.includes(activeId)) setPinnedOrchestratorOrder(next);
-			else if (next) setOrchestratorOrder(next);
+			else if (next) {
+				const view = useSidebarViewStore.getState();
+				if (view.orchestratorSort !== "manual") view.setSessionOrders(shownWorkerOrders(false));
+				setOrchestratorOrder(next);
+			}
 			setListDragging(false);
 		});
-	}, [dragClickGuard, dropOrder, pinnedIds, setOrchestratorOrder, setPinnedOrchestratorOrder, setPlaceOrder]);
+	}, [dragClickGuard, dropOrder, pinnedIds, setOrchestratorOrder, setPinnedOrchestratorOrder, setPlaceOrder, shownWorkerOrders]);
 
 	const onDragCancel = useCallback(() => setListDragging(false), []);
 	const renderRow = (project: BotWorkspace, inPinned = false) => {
@@ -1768,6 +1826,7 @@ function OrchestratorsSection({
 				toggleWorkers={toggleWorkers}
 				workers={workersByProject.get(key)}
 				onOpenEntry={onOpenEntry}
+				onReorderWorkers={reorderWorkers}
 				onRemoveProject={onRemoveProject}
 				activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
 				consumeDragClick={dragClickGuard.consumeClick}
@@ -1784,11 +1843,6 @@ function OrchestratorsSection({
 				project={project}
 			/>
 		);
-	};
-	const sortLabel: Record<SidebarOrchestratorSort, string> = {
-		recent: t("shell.sortRecent"),
-		name: t("shell.sortName"),
-		manual: t("shell.sortManual"),
 	};
 	const rowsClass = cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5");
 	return (
@@ -1825,13 +1879,7 @@ function OrchestratorsSection({
 							<TooltipContent>{t("shell.orchestratorsOptions")}</TooltipContent>
 						</Tooltip>
 						<DropdownMenuContent align="start" side="right" className="min-w-56" data-orchestrators-menu="">
-							<DropdownMenuSegmentedRow data-orchestrators-sort="" label={t("shell.sortBy")} onValueChange={handleSortChange} value={sort}>
-								{(["recent", "name", "manual"] as const).map((value) => (
-									<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
-										{sortLabel[value]}
-									</DropdownMenuSegment>
-								))}
-							</DropdownMenuSegmentedRow>
+							<SidebarSortRow data-orchestrators-sort="" onSortChange={handleSortChange} sort={sort} />
 							<SidebarDensityRow orchestrators density={density} setDensity={setDensity} />
 						</DropdownMenuContent>
 					</DropdownMenu>
@@ -2143,10 +2191,12 @@ function SessionsSectionHeader({
 	projects,
 	remoteProjects,
 	onMarkAllRead,
+	onSortChange,
 }: {
 	projects: readonly WorkspaceSummary[];
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
 	onMarkAllRead: () => void;
+	onSortChange: (sort: SidebarSessionSort) => void;
 }) {
 	const { t } = useTranslation();
 	const sessionsOpen = useSidebarViewStore((state) => state.sessionsOpen);
@@ -2202,6 +2252,7 @@ function SessionsSectionHeader({
 				archiveHosts={archiveHosts}
 				onMarkAllRead={onMarkAllRead}
 				onOpenArchive={onOpenArchive}
+				onSortChange={onSortChange}
 			/>
 		</SidebarSectionHeader>
 	);
@@ -2236,6 +2287,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	toggleWorkers,
 	workers,
 	onOpenEntry,
+	onReorderWorkers,
 	onRemoveProject,
 	pinned,
 	onPinnedChange,
@@ -2258,6 +2310,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	toggleWorkers: (key: string) => void;
 	workers?: SidebarListEntry[];
 	onOpenEntry: (entry: SidebarListEntry) => void;
+	/** Saves a dragged order of the workers under the orchestrator with this key. */
+	onReorderWorkers: (projectKey: string, next: string[]) => void;
 	onRemoveProject: (project: BotWorkspace) => void;
 	pinned: boolean;
 	onPinnedChange: (projectKey: string, pinned: boolean) => void;
@@ -2560,10 +2614,11 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 			<WorkerLabelContext.Provider value>
 			<SessionRowDisplayContext.Provider value={workerDisplay}>
 				<div className={cn("sidebar-tree", detailed && "-mt-1.5")} data-orchestrator-workers={detailed ? "detailed" : "compact"}>
-					<SidebarMenuSub className={FLAT_LIST_CLASS}>
-						{workers.map((entry) => (
+					<SessionReorderList className={FLAT_LIST_CLASS} dndId={`sidebar-workers-${rowKey}`} entries={workers} onReorder={(next) => onReorderWorkers(rowKey, next)}>
+						{(entry, consumeWorkerDragClick) => (
 							<ListSessionRow
 								active={entry === activeWorker}
+								consumeDragClick={consumeWorkerDragClick}
 								entry={entry}
 								hideHost={grouped && entry.hostId === project.hostId}
 								key={entry.key}
@@ -2571,8 +2626,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								onOpenEntry={onOpenEntry}
 								tree
 							/>
-						))}
-					</SidebarMenuSub>
+						)}
+					</SessionReorderList>
 				</div>
 			</SessionRowDisplayContext.Provider>
 			</WorkerLabelContext.Provider>
@@ -2692,6 +2747,45 @@ function compareListEntries(a: SidebarListEntry, b: SidebarListEntry): number {
 	return sessionLastMessageTimestamp(b.session) - sessionLastMessageTimestamp(a.session);
 }
 
+/** A session list as its sort shows it: pins first, then the rest, each part in the dragged order under Manual with new sessions on top. */
+function orderListEntries(entries: SidebarListEntry[], sort: SidebarSessionSort, order: GroupOrder | undefined): SidebarListEntry[] {
+	const recent = entries.sort(compareListEntries);
+	if (sort === "recent") return recent;
+	const pinned = recent.filter((entry) => isPinnedWorker(entry.session));
+	const rest = recent.filter((entry) => !isPinnedWorker(entry.session));
+	if (sort === "name") return [...pinned, ...rest.sort((a, b) => a.session.title.localeCompare(b.session.title))];
+	if (!order) return recent;
+	const keyOf = (entry: SidebarListEntry) => entry.key;
+	return [...applyOrder(pinned, keyOf, order.pinned, "start"), ...applyOrder(rest, keyOf, order.rest, "start")];
+}
+
+/** A list's shown order, split by each session's pin now. */
+function entryGroupOrder(keys: readonly string[], entries: readonly SidebarListEntry[]): GroupOrder {
+	const pinned = new Set(entries.filter((entry) => isPinnedWorker(entry.session)).map((entry) => entry.key));
+	return { pinned: keys.filter((key) => pinned.has(key)), rest: keys.filter((key) => !pinned.has(key)) };
+}
+
+/** Forgets each listed session's slot in the pin part it left and, under Manual, saves new sessions on top of their part as they show. */
+function reconcileGroupOrder(order: GroupOrder, entries: readonly SidebarListEntry[], placeNew: boolean): GroupOrder {
+	const listed = new Set(entries.map((entry) => entry.key));
+	const pinnedNow = new Set(entries.filter((entry) => isPinnedWorker(entry.session)).map((entry) => entry.key));
+	let pinned = order.pinned.filter((key) => !listed.has(key) || pinnedNow.has(key));
+	let rest = order.rest.filter((key) => !listed.has(key) || !pinnedNow.has(key));
+	if (placeNew) {
+		const placed = new Set([...pinned, ...rest]);
+		const fresh = entries.filter((entry) => !placed.has(entry.key)).map((entry) => entry.key);
+		pinned = [...fresh.filter((key) => pinnedNow.has(key)), ...pinned];
+		rest = [...fresh.filter((key) => !pinnedNow.has(key)), ...rest];
+	}
+	const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((key, index) => key === b[index]);
+	return same(pinned, order.pinned) && same(rest, order.rest) ? order : { pinned, rest };
+}
+
+/** Whether a saved Manual order still places any of the list, so choosing Manual brings it back instead of seeding a new one. */
+function keepsGroupOrder(order: GroupOrder | undefined, entries: readonly SidebarListEntry[]): boolean {
+	return Boolean(order && entries.some((entry) => order.pinned.includes(entry.key) || order.rest.includes(entry.key)));
+}
+
 /** The project a Detailed row names on its second line. */
 type SessionRowProject = { name: string; seed: string; avatarUrl?: string; botColor?: string };
 
@@ -2749,6 +2843,27 @@ function keepMenuOpen(event: Event) {
 	event.preventDefault();
 }
 
+function SidebarSortRow({ sort, onSortChange, ...props }: {
+	sort: SidebarOrchestratorSort;
+	onSortChange: (sort: SidebarOrchestratorSort) => void;
+} & Record<`data-${string}`, string>) {
+	const { t } = useTranslation();
+	const sortLabel: Record<SidebarOrchestratorSort, string> = {
+		recent: t("shell.sortRecent"),
+		name: t("shell.sortName"),
+		manual: t("shell.sortManual"),
+	};
+	return (
+		<DropdownMenuSegmentedRow {...props} label={t("shell.sortBy")} onValueChange={(value) => onSortChange(value as SidebarOrchestratorSort)} value={sort}>
+			{(["recent", "name", "manual"] as const).map((value) => (
+				<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
+					{sortLabel[value]}
+				</DropdownMenuSegment>
+			))}
+		</DropdownMenuSegmentedRow>
+	);
+}
+
 function SidebarDensityRow({ density, setDensity, orchestrators = false }: {
 	density: SidebarDensity;
 	setDensity: (density: SidebarDensity) => void;
@@ -2771,18 +2886,21 @@ function SidebarDensityRow({ density, setDensity, orchestrators = false }: {
 	);
 }
 
-/** The Sessions ⋯ menu: Density, mark all read, and the archive. */
+/** The Sessions ⋯ menu: Sort by, Density, mark all read, and the archive. */
 function SessionsViewMenu({
 	archiveHosts,
 	onMarkAllRead,
 	onOpenArchive,
+	onSortChange,
 }: {
 	/** Connected computers, each with its own archive beside this computer's. */
 	archiveHosts: readonly { hostId: string; label: string }[];
 	onMarkAllRead: () => void;
 	onOpenArchive: (hostId?: string) => void;
+	onSortChange: (sort: SidebarSessionSort) => void;
 }) {
 	const { t } = useTranslation();
+	const sort = useSidebarViewStore((state) => state.sessionSort);
 	const density = useSidebarViewStore((state) => state.density);
 	const setDensity = useSidebarViewStore((state) => state.setDensity);
 	return (
@@ -2807,6 +2925,7 @@ function SessionsViewMenu({
 			<DropdownMenuContent align="start" side="right" className="min-w-56" data-sessions-view-menu="">
 				{/* Each view choice is a label over a segmented track, and choosing keeps
 				    the menu open, so the list can be tried both ways without reopening it. */}
+				<SidebarSortRow data-sessions-sort="" onSortChange={onSortChange} sort={sort} />
 				<SidebarDensityRow density={density} setDensity={setDensity} />
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onSelect={onMarkAllRead}>{t("shell.markAllRead")}</DropdownMenuItem>
@@ -2960,16 +3079,89 @@ function ProjectOrchestratorOpener({ workspace }: { workspace: WorkspaceSummary 
 
 const FLAT_LIST_CLASS = "mx-0 ml-0 translate-x-0 gap-0.5 border-l-0 px-0 py-0.5";
 
+const SESSION_LIST_MEASURING = { droppable: { strategy: MeasuringStrategy.BeforeDragging } };
+const SESSION_LIST_MODIFIERS = [restrictToListBounds];
+
+/** A session list whose rows drag to reorder it, pins among pins and the rest among the rest. */
+function SessionReorderList({
+	dndId,
+	entries,
+	className,
+	testId,
+	onReorder,
+	children: renderRow,
+}: {
+	dndId: string;
+	entries: readonly SidebarListEntry[];
+	className: string;
+	testId?: string;
+	onReorder: (next: string[]) => void;
+	children: (entry: SidebarListEntry, consumeDragClick: (key: string) => boolean) => ReactNode;
+}) {
+	const sensors = useReorderSensors();
+	const dragClickGuard = usePostDragClickGuard();
+	const ids = useMemo(() => entries.map((entry) => entry.key), [entries]);
+	const pinned = useMemo(() => new Set(entries.filter((entry) => isPinnedWorker(entry.session)).map((entry) => entry.key)), [entries]);
+	const listRef = useRef<HTMLUListElement>(null);
+	const draggingRef = useRef(false);
+	const endDrag = useCallback(() => {
+		if (!draggingRef.current) return;
+		draggingRef.current = false;
+		setSessionPreviewDragSuppressed(false);
+		delete listRef.current?.dataset.listDragging;
+	}, []);
+	useEffect(() => endDrag, [endDrag]);
+	const onDragStart = useCallback(() => {
+		draggingRef.current = true;
+		setSessionPreviewDragSuppressed(true);
+		if (listRef.current) listRef.current.dataset.listDragging = "true";
+	}, []);
+	const dropOrder = useCallback<SortableDropOrder>((active, over) => {
+		const activeId = String(active.id);
+		const overId = String(over.id);
+		if (pinned.has(activeId) !== pinned.has(overId)) return null;
+		return { ids, next: reorderById(ids, activeId, overId) };
+	}, [ids, pinned]);
+	// The new order lands in the same commit that ends the drag, so the first frame after a drop shows it.
+	const onDragEnd = useCallback(({ active, over }: DragEndEvent) => {
+		dragClickGuard.markDragEnded(String(active.id));
+		endDrag();
+		const next = over ? dropOrder(active, over)?.next : null;
+		if (next) flushSync(() => onReorder(next));
+	}, [dragClickGuard, dropOrder, endDrag, onReorder]);
+	return (
+		<DndContext
+			collisionDetection={closestCenter}
+			id={dndId}
+			measuring={SESSION_LIST_MEASURING}
+			modifiers={SESSION_LIST_MODIFIERS}
+			onDragCancel={endDrag}
+			onDragEnd={onDragEnd}
+			onDragStart={onDragStart}
+			sensors={sensors}
+		>
+			<SortableDropLine order={dropOrder} />
+			<SortableContext items={ids} strategy={verticalListSortingStrategy}>
+				<SidebarMenuSub className={className} data-testid={testId} ref={listRef}>
+					{entries.map((entry) => renderRow(entry, dragClickGuard.consumeClick))}
+				</SidebarMenuSub>
+			</SortableContext>
+		</DndContext>
+	);
+}
+
 function SessionListView({
 	entries,
 	activeKey,
 	onOpenEntry,
 	onKilled,
+	onReorder,
 }: {
 	entries: readonly SidebarListEntry[];
 	activeKey?: string;
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onKilled: (session: WorkspaceSession) => void;
+	onReorder: (next: string[]) => void;
 }) {
 	const { t } = useTranslation();
 	const startingTitle = useUiStore((state) => state.startingStandaloneTitle);
@@ -2984,21 +3176,23 @@ function SessionListView({
 			{entries.length === 0 && !startingTitle ? (
 				<p className="px-2.5 py-1.5 text-sm text-passive" data-sidebar-sessions-empty="">{t("shell.noSessions")}</p>
 			) : (
-				<SidebarMenuSub className={FLAT_LIST_CLASS} data-testid="session-list-flat">
-					{entries.map((entry) => (
-						<ListSessionRow active={entry.key === activeKey} entry={entry} key={entry.key} onKilled={onKilled} onOpenEntry={onOpenEntry} />
-					))}
-				</SidebarMenuSub>
+				<SessionReorderList className={FLAT_LIST_CLASS} dndId="sidebar-sessions" entries={entries} onReorder={onReorder} testId="session-list-flat">
+					{(entry, consumeDragClick) => (
+						<ListSessionRow active={entry.key === activeKey} consumeDragClick={consumeDragClick} entry={entry} key={entry.key} onKilled={onKilled} onOpenEntry={onOpenEntry} />
+					)}
+				</SessionReorderList>
 			)}
 		</div>
 	);
 }
 
+/** One row of a SessionReorderList. */
 const ListSessionRow = memo(function ListSessionRow({
 	entry,
 	active,
 	onOpenEntry,
 	onKilled,
+	consumeDragClick,
 	tree = false,
 	hideHost = false,
 }: {
@@ -3006,9 +3200,18 @@ const ListSessionRow = memo(function ListSessionRow({
 	active: boolean;
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onKilled: (session: WorkspaceSession) => void;
+	consumeDragClick: (key: string) => boolean;
 	tree?: boolean;
 	hideHost?: boolean;
 }) {
+	const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef } = useSortable({
+		animateLayoutChanges: noLayoutAnimation,
+		id: entry.key,
+	});
+	const reorder = useMemo(
+		() => ({ attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, consumeDragClick: () => consumeDragClick(entry.key) }),
+		[attributes, consumeDragClick, entry.key, isDragging, listeners, setActivatorNodeRef, setNodeRef],
+	);
 	const open = useCallback(() => onOpenEntry(entry), [entry, onOpenEntry]);
 	return (
 		<SessionRow
@@ -3018,6 +3221,7 @@ const ListSessionRow = memo(function ListSessionRow({
 			indented={false}
 			onKilled={onKilled}
 			onOpen={open}
+			reorder={reorder}
 			session={entry.session}
 			tree={tree}
 		/>
@@ -3157,6 +3361,8 @@ const SessionActivityLabel = memo(function SessionActivityLabel({ session, pinne
 
 type SessionReorder = Pick<SortableRow, "isDragging" | "listeners" | "setActivatorNodeRef" | "setNodeRef"> & {
 	attributes?: SortableRow["attributes"];
+	/** True for the click a drop of this row leaves behind, which must not open it. */
+	consumeDragClick?: () => boolean;
 };
 
 // One worker-session row. Reads as a link by default; double-click/double-tap
@@ -3186,7 +3392,7 @@ const SessionRow = memo(function SessionRow({
 	/** Project drags pause nested session projection work. */
 	onKilled?: (session: WorkspaceSession) => void;
 	onOpen: () => void;
-	/** Present only for rows inside a reorderable project list. */
+	/** Present only for rows inside a reorderable session list. */
 	reorder?: SessionReorder;
 }) {
 	const { t } = useTranslation();
@@ -3466,6 +3672,7 @@ const SessionRow = memo(function SessionRow({
 					<NavRowHighlight active={active} disabled={Boolean(reorder?.isDragging)} />
 					<div className={cn("relative z-[1] flex min-w-0 flex-1", reorder?.isDragging && "cursor-grabbing")}>
 						<Pressable
+							{...(reorder?.attributes ?? {})}
 							aria-current={active ? "page" : undefined}
 							data-testid={session.hostId ? "remote-session-row" : undefined}
 							aria-keyshortcuts="F2"
@@ -3515,7 +3722,7 @@ const SessionRow = memo(function SessionRow({
 							}}
 							onFocus={prefetchConversation}
 							onClick={(event) => {
-								if (event.detail > 1) return;
+								if (event.detail > 1 || reorder?.consumeDragClick?.()) return;
 								if (suppressTouchOpenRef.current) {
 									suppressTouchOpenRef.current = false;
 									return;
