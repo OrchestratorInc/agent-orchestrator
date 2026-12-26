@@ -1741,7 +1741,7 @@ export function CloudSessionChatSurface({
 	const workspaceReady = useCloudWorkspaceReady(session);
 	const liveRef = useRef({ connected: workerConnected, terminated: session.isTerminated === true });
 	liveRef.current = { connected: workerConnected, terminated: session.isTerminated === true };
-	const accountSwitch = useCloudSessionAccountSwitch(session);
+	const accountSwitch = useCloudSessionAccountSwitch(session, true);
 	const modelAccountScope = JSON.stringify([
 		cloud?.orgId ?? "", session.id, accountSwitch.catalogAccountId,
 		accountSwitch.accountRevision, accountSwitch.bindingRevision,
