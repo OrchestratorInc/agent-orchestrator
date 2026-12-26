@@ -355,6 +355,50 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		expect(h.status()).toMatchObject({ state: "ready", port: 3001 });
 	});
 
+	it("discovers the persistent daemon inside a scope by launch ID and tracks its PID across a crash", async () => {
+		const h = setup();
+		h.env.AO_KEEP_DAEMON = "1";
+		h.planDaemonSpawnIsolation.mockResolvedValueOnce({
+			kind: "scope", unit: "u", slice: "app-ao.slice",
+			launch: { command: "/usr/bin/systemd-run", args: ["--scope", "--", "/owned/ao"], cwd: "/owned/data", source: "dev", shell: false },
+		});
+		await h.start();
+		const info = { pid: 73, port: 3001, startedAt: new Date().toISOString(), owner: "persistent" };
+		h.setMarker(JSON.stringify({ ...info, appRunId: "another-app" }));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(h.status().state).toBe("starting");
+		h.setMarker(JSON.stringify({ ...info, appRunId: "test-app" }));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(h.status()).toMatchObject({ state: "ready", port: 3001, pid: 73 });
+		expect(h.establishSupervisorLink).not.toHaveBeenCalled();
+		h.crash(null, "SIGKILL");
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(h.spawn).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([true, false])("does not signal a successor after a graceful replacement (answering: %s)", async (answering) => {
+		const h = setup();
+		h.useDiscovery();
+		h.setMarker(JSON.stringify({ pid: 42, port: 3001, owner: "app", appRunId: "old-app" }));
+		h.probe.mockImplementation(async (_port, endpoint) => ({
+			status: endpoint === "healthz" ? "ok" : "ready", service: "agent-orchestrator-daemon", pid: 42, workingDirectory: "/owned/data",
+		}));
+		h.replace.mockImplementation(async () => {
+			h.setMarker(JSON.stringify({ pid: 73, port: 3001, owner: "persistent", startedAt: new Date().toISOString() }));
+			h.setLockPid(73);
+			h.readProcessStartMs.mockResolvedValue(Date.now());
+			h.probe.mockResolvedValue(answering ? {
+				status: "ok", service: "agent-orchestrator-daemon", pid: 73, workingDirectory: "/owned/data",
+			} : null);
+		});
+		await h.start();
+		expect(h.replace).toHaveBeenCalledOnce();
+		expect(h.status()).toMatchObject({ state: "error", code: "identity_mismatch" });
+		expect(h.kill).not.toHaveBeenCalled();
+		expect(h.unlink).not.toHaveBeenCalled();
+		expect(h.spawn).not.toHaveBeenCalled();
+	});
+
 	it("does not take over a process the desktop cannot signal even if the data folder matches", async () => {
 		const h = setup();
 		h.useDiscovery();
