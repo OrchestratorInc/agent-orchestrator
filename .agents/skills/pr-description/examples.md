@@ -5,8 +5,8 @@ facts. Choose the approach that best explains your own change.
 
 ## A one-line fix
 
-**Removing one unused style name from the bot demo fixes a lint error that
-blocked every frontend PR.** Design lint now reports zero errors instead of one.
+**Frontend PRs can pass design lint again.** One unused style name in
+the bot demo blocked every frontend PR. Removing it cleared the only error.
 
 I'd merge with high confidence. The name suggests an animation, but a search
 found no CSS or test using it. Restoring motion would be a separate design
@@ -16,17 +16,21 @@ decision. Type checks and the test suite were left to CI. Tests kept: none.
 
 ## A measured speedup
 
-**In the Linux benchmark with 50 live chats, this PR cuts the median wait
-for memory usage from 1.34–1.35 seconds to 84–88 ms.**
-The reader already filters dead hosts, so it can skip a separate check for each chat.
+**The memory window and `ao session top` can show memory use much faster
+when many chats are running.** With 50 live chats on Linux, the wait fell
+from about 1.3 seconds to under a tenth of a second.
+
+The memory reader already filters out stopped chats. Removing a redundant
+check saves two process launches per chat on macOS and Linux. Windows
+already avoided that cost.
 
 | Linux, two runs per build | Before | After |
 | --- | --- | --- |
 | Median response time | 1.34–1.35 s | 84–88 ms |
 | Chats listed | 50 | 50 |
 
-I'd merge with high confidence. A stopped chat can linger for two seconds
-while the process list is cached. Killing a host dropped its row on the next
+I'd merge. A stopped chat can stay visible for up to two seconds
+between refreshes. Killing a host dropped its row on the next
 fresh reading. No Mac or Windows timings. Five local suite failures also
 fail on main. Tests kept: none.
 

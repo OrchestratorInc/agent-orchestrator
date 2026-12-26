@@ -5,19 +5,17 @@ description: Write or update a pull request description so a reviewer can decide
 
 # Write for the merge decision
 
-Assume the reader knows the product and has never seen the issue.
-**Lead with one line of impact.** Who had what problem, what changes for
-them, and how much does it matter? Scale or severity helps people prioritize.
+Picture a teammate scanning a long queue of PRs. They know the product,
+but they missed the conversation that led to this change. They haven't
+read the issue or opened the diff.
 
-Read the opening on its own. Can you tell what happened before and what
-this PR changes? Describe the new behavior in the present tense. For a
-measured gain, make the baseline and workload clear up front.
-If the benefit is still a prediction, say so.
+**Their first decision is whether this deserves attention now.** In one
+line, tell them what will be different if they merge and why that matters.
+Use words they'd recognize from using or maintaining the product.
 
-Give readers enough to decide in 30 seconds. Often 60–100 words up front
-will do. Give a harder decision the space it deserves. See the
-[example descriptions](examples.md) for a one-line fix, measured speedup,
-product decision and UI change.
+Then help them decide whether to merge. What would you want to know
+before taking responsibility for this change? Give them the essentials
+in 30 seconds. Let the decision shape the [description](examples.md).
 
 - **Would you merge now?** Give your honest confidence and the strongest
   reason against. Separate the judgment call from regression risk. Even an
@@ -28,10 +26,12 @@ product decision and UI change.
   Flag extra scope, even when most lines are mechanical. For a small fix,
   “removing one override reuses the existing default” can be enough.
 - **What proves it?** Give the decisive check and result in plain words,
-  including failures and important gaps. Put uncertainty in the claim itself.
-  “Visible effect unknown” is more useful than guessing from a class name.
-  The old rule may already be gone. A test in a diff hasn't necessarily run.
-  Missing proof means an incomplete draft.
+  including failures and important gaps. Distinguish what you observed
+  from what you expect. Missing proof means an incomplete draft.
+
+Read just the opening as that teammate. What would you think changed,
+and for whom? If you'd come away with the wrong idea, rewrite it. For
+example, where you ran a benchmark can sound like a limit on who benefits.
 
 Use counts when they explain review effort. Verify additions plus deletions
 with `git diff --numstat <base>...HEAD` or the final PR file list.
