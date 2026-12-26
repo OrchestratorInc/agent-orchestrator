@@ -8,7 +8,7 @@
  * encode PNG and JPEG only, and a WebP of a card is about half a JPEG's size.
  */
 
-import type { BrowserWindow, NativeImage } from "electron";
+import type { BrowserWindow, NativeImage, WebContents } from "electron";
 import {
 	ARTIFACT_SNAPSHOT_HEIGHT,
 	ARTIFACT_SNAPSHOT_QUALITY,
@@ -77,11 +77,12 @@ const IDLE_FRAME_RATE = 4;
  * Electron, so it counts for `getAllWindows()` and `window-all-closed`: main closes it
  * with the shell window and on quit.
  */
-export function createArtifactSnapshotRenderer(deps: WindowDeps): { render: SnapshotRenderer; close: () => void } {
+export function createArtifactSnapshotRenderer(deps: WindowDeps): { render: SnapshotRenderer; close: () => void; owns: (contents: WebContents) => boolean } {
 	let current: Promise<BrowserWindow> | undefined;
 	let idle: ReturnType<typeof setTimeout> | undefined;
 	// The size each window's content is at; it opens at 16:9 and takes each job's shape before drawing it.
 	const sizes = new WeakMap<BrowserWindow, string>();
+	const pages = new WeakSet<WebContents>();
 
 	function open(): Promise<BrowserWindow> {
 		if (current) return current;
@@ -101,6 +102,7 @@ export function createArtifactSnapshotRenderer(deps: WindowDeps): { render: Snap
 				},
 			});
 			const contents = window.webContents;
+			pages.add(contents);
 			// The page is the app's own; it may not open a window or navigate away. The window shares the
 			// app's session on purpose (the artifacts need its daemon and cloud access), so it sets no
 			// session-wide handlers: a permission handler here would apply to the whole app.
@@ -212,5 +214,5 @@ export function createArtifactSnapshotRenderer(deps: WindowDeps): { render: Snap
 		close();
 	}
 
-	return { render, close: closeNow };
+	return { render, close: closeNow, owns: (contents) => pages.has(contents) };
 }
