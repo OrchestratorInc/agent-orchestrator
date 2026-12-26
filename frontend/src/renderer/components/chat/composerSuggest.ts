@@ -39,6 +39,8 @@ export interface ActiveTrigger {
  * the next Enter select a skill instead of sending the message.
  */
 const TRIGGER_BOUNDARY = /\s/;
+const TRIGGER_OR_BOUNDARY = /[/@\s]/;
+const TRIGGER_SCAN_BLOCK = 1024;
 
 /**
  * Find the trigger the caret is inside, if any.
@@ -49,7 +51,12 @@ const TRIGGER_BOUNDARY = /\s/;
  * existing prose.
  */
 export function findActiveTrigger(text: string, caret: number): ActiveTrigger | undefined {
-	for (let i = caret - 1; i >= 0; i -= 1) {
+	for (let i = caret; i > 0;) {
+		if (i % TRIGGER_SCAN_BLOCK === 0 && !TRIGGER_OR_BOUNDARY.test(text.slice(i - TRIGGER_SCAN_BLOCK, i))) {
+			i -= TRIGGER_SCAN_BLOCK;
+			continue;
+		}
+		i -= 1;
 		const char = text[i]!;
 		if (TRIGGER_BOUNDARY.test(char)) return undefined;
 		if (char !== "/" && char !== "@") continue;
