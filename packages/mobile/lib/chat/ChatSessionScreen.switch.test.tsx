@@ -230,6 +230,7 @@ vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
 vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
 
 import { Alert } from "react-native";
+import { UnreachableError } from "../connectionError";
 import { ChatSessionScreen, UNANSWERED_LOAD_RETRY_MS } from "./ChatSessionScreen";
 import { resumeSessionAgent } from "../api";
 import { MOVE_READ_RETRY_MS } from "./useChatAccountSwitch";
@@ -1070,9 +1071,35 @@ describe("Chat while it switches account", () => {
 		await mount();
 		await pick("w");
 		expect(question()[0]).toBe("Couldn't switch account");
-		// The answer may only have been lost: the move can still be running.
-		expect(fixtures.interfaceSwitch.refresh).toHaveBeenCalledOnce();
 		expect(composer().props).toMatchObject({ switchingAccount: undefined, disabled: false });
+	});
+
+	it("keeps naming the account when a move's answer is lost, until the machine says whether it started", async () => {
+		vi.useFakeTimers();
+		const switching = () => composer().props.switchingAccount;
+		const later = () => act(async () => { await vi.advanceTimersByTimeAsync(MOVE_READ_RETRY_MS); });
+		const { refresh } = fixtures.interfaceSwitch;
+		fixtures.moveAccount.mockRejectedValue(new UnreachableError("timeout"));
+		// An older move to the same account is not this one.
+		fixtures.interfaceSwitch.transition = move("completed");
+		refresh.mockResolvedValue({ ok: false, error: "offline" });
+		await mount();
+		await pick("w");
+		expect(switching()).toBe("work@example.com");
+		await later();
+		expect(refresh).toHaveBeenCalledTimes(2);
+		expect(switching()).toBe("work@example.com");
+		expect(Alert.alert).not.toHaveBeenCalled();
+		refresh.mockResolvedValue({ ok: true, status: { transition: move("completed") } });
+		await later();
+		expect(question()[0]).toBe("Couldn't switch account");
+		expect(switching()).toBeUndefined();
+		vi.mocked(Alert.alert).mockClear();
+		refresh.mockResolvedValue({ ok: true, status: { transition: { ...move("target_starting"), id: "t-2" } } });
+		await pick("w");
+		expect(Alert.alert).not.toHaveBeenCalled();
+		await later();
+		expect(refresh).toHaveBeenCalledTimes(4);
 	});
 
 	it("offers Cancel while the move waits for the turn", async () => {

@@ -5,12 +5,13 @@ import type { ServerConfig } from "../config";
 import type { SessionInterfaceTransition } from "./api";
 import { haptics } from "../haptics";
 import { wheelAccounts } from "../model-wheel-accounts";
-import { userFacingError } from "../connectionError";
+import { isUnreachableError, userFacingError } from "../connectionError";
+import type { InterfaceTransitionRecheck } from "../session/useInterfaceTransition";
 import { agentName } from "./useChatModelWheel";
 
 type AccountMove = { id: string; targetAccountId?: string };
 
-/** How long until the chat is read again after a move, when the machine did not answer. */
+/** How long until the chat, or a move whose answer was lost, is read again when the machine did not answer. */
 export const MOVE_READ_RETRY_MS = 3_000;
 
 /** Whether a move is restarting the agent. A finished one counts until the chat is read again: the copy on screen can still say the old agent stopped. */
@@ -53,7 +54,7 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 	turnWaiting: boolean;
 	messagesQueued: boolean;
 	adopt: (transition: SessionInterfaceTransition) => void;
-	refresh: () => Promise<unknown>;
+	refresh: () => Promise<InterfaceTransitionRecheck | undefined>;
 }) {
 	// Reread the binding once a move settles: it commits at the end of the move.
 	const { accounts, current: bound, reload } = useAgentAccounts(cfg, terminated ? undefined : harness, sessionId, moving ? undefined : move?.id);
@@ -72,8 +73,28 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 	const scope = JSON.stringify([cfg, sessionId]);
 	const latestScope = useRef(scope);
 	latestScope.current = scope;
+	// By machine, not route: a lost answer is asked for again over whichever route comes back.
+	const chat = JSON.stringify([cfg?.hostId ?? cfg?.host, sessionId]);
+	const latest = useRef<{ chat?: string; refresh: typeof refresh }>({ refresh });
+	useEffect(() => { latest.current = { chat, refresh }; });
+	useEffect(() => () => { latest.current = { ...latest.current, chat: undefined }; }, []);
+	/** Reads the status until the machine says whether the move started. Undefined once another chat is open. */
+	const moveStarted = async (accountId: string, previousMove: string | undefined): Promise<boolean | undefined> => {
+		for (;;) {
+			const read = await latest.current.refresh();
+			if (latest.current.chat !== chat) return undefined;
+			if (read?.ok) {
+				const found = read.status.transition;
+				return found?.targetAccountId === accountId && found.id !== previousMove;
+			}
+			if (read?.status !== undefined && read.status < 500) return false;
+			await new Promise((resolve) => setTimeout(resolve, MOVE_READ_RETRY_MS));
+			if (latest.current.chat !== chat) return undefined;
+		}
+	};
 	const start = async (accountId: string, stopTurn: boolean) => {
 		if (!cfg) return;
+		const previousMove = move?.id;
 		const answered = () => setAsked((latest) => latest?.sessionId === sessionId && latest.accountId === accountId ? undefined : latest);
 		setAsked({ sessionId, accountId });
 		try {
@@ -85,9 +106,8 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 			}
 			await refresh();
 		} catch (cause) {
+			if (isUnreachableError(cause) && await moveStarted(accountId, previousMove) !== false) return;
 			Alert.alert("Couldn't switch account", userFacingError(cause));
-			// Only the answer may be lost, with the move running.
-			if (latestScope.current === scope) void refresh();
 		} finally {
 			answered();
 		}

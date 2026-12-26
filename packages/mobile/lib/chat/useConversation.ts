@@ -401,7 +401,6 @@ export function useMobileConversation(
 	boardReplyAtRef.current = options?.boardReplyAt;
 	// The newest `refresh`, for reads scheduled outside it.
 	const refreshRef = useRef<() => Promise<boolean>>(async () => false);
-	const lastReadAnswered = useRef(false);
 	const scheduleQuietRetry = useCallback(() => {
 		if (quietRetryTimer.current) return;
 		quietRetryTimer.current = setTimeout(() => {
@@ -416,7 +415,7 @@ export function useMobileConversation(
 	// the pages and is cleared once the change is on screen.
 	const refreshCost = useRef(0);
 	const shownFrom = useRef<number | null>(null);
-	const refreshQueue = useRef(createRefreshQueue()).current;
+	const refreshQueue = useRef(createRefreshQueue<boolean>()).current;
 
 	const snapshot = useMemo(() => mergeConversationPages(pages), [pages]);
 	// The agent the chat runs, for a retried switch's send (see deliver).
@@ -470,15 +469,13 @@ export function useMobileConversation(
 		// One read at a time, at most one more queued (see refreshQueue): every
 		// answer is shown, where a newer request used to discard the older one's.
 		// On a slow link that left the transcript still for the whole reply.
-		await refreshQueue.run(async (isCurrent) => {
+		const answered = await refreshQueue.run(async (isCurrent) => {
 			const replyAtSent = boardReplyAtRef.current ?? undefined;
-			lastReadAnswered.current = false;
 			try {
 				const live = options?.reviewId
 					? await getReviewerConversationPage(cfg, options.reviewId)
 					: await getConversationPage(cfg, sessionId);
-				if (!mounted.current || !isCurrent()) return;
-				lastReadAnswered.current = true;
+				if (!mounted.current || !isCurrent()) return false;
 				const old = newestPages.current;
 				const next = withLivePage(old, live);
 				cacheConversationPages(conversationPageCache, cacheKey, old, next);
@@ -509,8 +506,9 @@ export function useMobileConversation(
 				setUnavailable(undefined);
 				setError(undefined);
 				setErrorUnreachable(false);
+				return true;
 			} catch (cause) {
-				if (!mounted.current || !isCurrent()) return;
+				if (!mounted.current || !isCurrent()) return false;
 				// A machine that did not answer is the connection's news, not the
 				// conversation's: on a screen that shows the machine's status
 				// (`quietUnanswered`), with the transcript on screen the read stays
@@ -518,7 +516,6 @@ export function useMobileConversation(
 				// a host that did not answer. A send waiting to go again says so in its
 				// own bubble. A first load still reports it: the offline states need it.
 				const unanswered = isUnreachableError(cause);
-				lastReadAnswered.current = !unanswered;
 				const quiet = quietRef.current;
 				// The saved page counts as shown from when it is read, before it renders.
 				const shown = newestPages.current.length > 0 || savedPage.current !== undefined;
@@ -536,22 +533,23 @@ export function useMobileConversation(
 							setError(undefined);
 							setErrorUnreachable(false);
 						}
-						return;
+						return false;
 					}
 					// The board still hears the machine, so its status line stays hidden:
 					// reads that keep failing are this chat's problem, and are said.
 					quietFailures.current += 1;
-					if (quietFailures.current < QUIET_READ_FAILURES_BEFORE_ERROR) return;
+					if (quietFailures.current < QUIET_READ_FAILURES_BEFORE_ERROR) return false;
 				}
 				const classified = classifyConversationError(cause, Boolean(options?.reviewId));
 				setErrorUnreachable(unanswered && !classified.permanent);
 				if (classified.permanent) setUnavailable({ code: classified.code, message: classified.message });
 				else setError(classified.message);
+				return !unanswered;
 			} finally {
 				if (mounted.current && isCurrent()) setLoading(false);
 			}
 		});
-		return lastReadAnswered.current;
+		return answered ?? false;
 	}, [cacheKey, cfg, options?.reviewId, refreshQueue, scheduleQuietRetry, sessionId]);
 	refreshRef.current = refresh;
 
