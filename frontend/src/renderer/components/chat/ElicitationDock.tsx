@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
@@ -9,7 +9,7 @@ import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelin
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
-import type { ConversationActivity, ConversationItem, ConversationTurn } from "../../types/conversation";
+import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
@@ -84,29 +84,12 @@ export function ElicitationDock({
 /** Copy (and a time) beside a question or answer bubble, shown while its row is hovered or focused. */
 export const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none";
 
-const NO_QUEUED_ANSWERS: ReadonlySet<string> = new Set();
-export const QueuedAnswersContext = createContext(NO_QUEUED_ANSWERS);
-
-const INPUT_ANSWER_ID = /^input-answer:(?:retry:\d+:)?(.+)$/;
-
-export function queuedAnswers(items: readonly ConversationItem[], turns: readonly Pick<ConversationTurn, "id" | "state">[]): ReadonlySet<string> {
-	const queued = new Set(turns.filter((turn) => turn.state === "queued").map((turn) => turn.id));
-	const requests = new Set<string>();
-	for (const item of items) {
-		const requestId = item.kind === "message" && item.turnId && queued.has(item.turnId) ? INPUT_ANSWER_ID.exec(item.clientMessageId ?? "")?.[1] : undefined;
-		if (requestId) requests.add(requestId);
-	}
-	return requests.size > 0 ? requests : NO_QUEUED_ANSWERS;
-}
-
 export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
 	const { t } = useTranslation();
 	const bubbles = useContext(BubbleReplies);
-	const answerQueued = useContext(QueuedAnswersContext).has(activity.requestId ?? "");
 	const response = activity.inputResponse;
-	const accepted = (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
-	const answered = accepted && !answerQueued;
-	const outcome = accepted && answerQueued ? t("chat.question.answerQueued") : activity.status === "failed" ? "Question expired"
+	const answered = (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
+	const outcome = activity.status === "failed" ? "Question expired"
 		: activity.status === "cancelled" || response?.action === "cancel" ? "Cancelled"
 			: response?.action === "decline" ? "Skipped"
 				: answered ? "Answered" : "Question closed";

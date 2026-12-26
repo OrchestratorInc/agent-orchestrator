@@ -7088,7 +7088,6 @@
 	"bots.question.skipped": "Atlandı",
 	"bots.question.sendFailed": "Yanıt gönderilemedi.",
 	"bots.question.unanswered": "Bu soru yanıtlanmadı.",
-	"chat.question.answerQueued": "Yanıt sırada",
 	"bots.repos.loadFailed": "Depolar yüklenemedi.",
 	"bots.repos.fixed": "{{name}} orkestratörün kendi klasörünün parçası olduğu için kaldırılamaz.",
 	"bots.repos.add": "Depo ekle",

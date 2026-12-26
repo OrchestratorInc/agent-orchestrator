@@ -287,7 +287,7 @@ import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivi
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
-import { ElicitationDock, ElicitationHistory, QueuedAnswersContext, queuedAnswers } from "./ElicitationDock";
+import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
@@ -329,6 +329,7 @@ import {
 	fullQueuedTurnOrder,
 	hiddenTimelineTurnIds,
 	isUserQueuePrompt,
+	isQuestionAnswer,
 	needsReauth,
 	queuedTurnIds,
 	turnsThatDidWork,
@@ -470,7 +471,7 @@ function useQueuedMessages(snapshot: ConversationSnapshot, excludeTurnId?: strin
 	return useMemo(() => {
 		const messagesByTurn = new Map(
 			snapshot.items
-				.filter((item): item is ConversationMessage => isUserQueuePrompt(item) && Boolean(item.turnId))
+				.filter((item): item is ConversationMessage => isUserQueuePrompt(item) && !isQuestionAnswer(item) && Boolean(item.turnId))
 				.map((message) => [message.turnId as string, message]),
 		);
 		const next = snapshot.turns.flatMap((queuedTurn) => {
@@ -5831,7 +5832,6 @@ export function Timeline({
 	// sent, through the agent connecting, until its turn settles.
 	const openingPending = Boolean(openingStartedAt) && !openingTurnSettled(snapshot, controllerStopped);
 	const prevBatchedReports = useRef<BatchedReports>(NO_BATCHED_REPORTS);
-	const queuedAnswerRequests = useMemo(() => queuedAnswers(snapshot.items, snapshot.turns), [snapshot.items, snapshot.turns]);
 	const batchedReports = useMemo(() => {
 		const next = workerUpdates ? placeBatchedReports(snapshot.batchedDeliveries ?? [], snapshot.items) : NO_BATCHED_REPORTS;
 		const prev = prevBatchedReports.current;
@@ -5868,7 +5868,10 @@ export function Timeline({
 	const grouped = useMemo(() => {
 		const hiddenTurns = hiddenTimelineTurnIds(snapshot);
 		if (openingTurnId) hiddenTurns.delete(openingTurnId);
-		if (queuedInline) for (const turn of snapshot.turns) if (turn.state === "queued") hiddenTurns.delete(turn.id);
+		if (queuedInline) {
+			const answerTurns = new Set(snapshot.items.flatMap((item) => isQuestionAnswer(item) && item.turnId ? [item.turnId] : []));
+			for (const turn of snapshot.turns) if (turn.state === "queued" && !answerTurns.has(turn.id)) hiddenTurns.delete(turn.id);
+		}
 		const firstTurn = snapshot.turns[0];
 		if (openingPending && firstTurn) hiddenTurns.delete(firstTurn.id);
 		// An AO action outlives a rolled-back or hidden turn, so it stands on its own there.
@@ -7817,7 +7820,6 @@ export function Timeline({
 								<WorkerUpdateIndexContext.Provider value={workerUpdateIndex}>
 								<EndedSpawnsContext.Provider value={endedSpawns}>
 								<BatchedReportsContext.Provider value={batchedReports}>
-								<QueuedAnswersContext.Provider value={queuedAnswerRequests}>
 								<LatestForkTurnContext.Provider value={latestForkTurnId}>
 								<BotEraGroup look={botEraLook} bot={botEraGroups[index] ?? false} bubbles={bubbleReplies}>
 								{group.folded ? (
@@ -7830,7 +7832,6 @@ export function Timeline({
 								) : renderTurn(group)}
 								</BotEraGroup>
 								</LatestForkTurnContext.Provider>
-								</QueuedAnswersContext.Provider>
 								</BatchedReportsContext.Provider>
 								</EndedSpawnsContext.Provider>
 								</WorkerUpdateIndexContext.Provider>

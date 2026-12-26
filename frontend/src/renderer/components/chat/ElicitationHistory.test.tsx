@@ -2,9 +2,9 @@ import { render as rtlRender, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { describe, expect, it } from "vitest";
 import { TooltipProvider } from "../ui/tooltip";
-import type { ConversationActivity, ConversationMessage, ConversationTurn } from "../../types/conversation";
+import type { ConversationActivity } from "../../types/conversation";
 import { BubbleReplies } from "./ChatTimelineItems";
-import { ElicitationHistory, QueuedAnswersContext, queuedAnswers } from "./ElicitationDock";
+import { ElicitationHistory } from "./ElicitationDock";
 
 // A bubble's Copy button has a tooltip, which needs its provider.
 const render = (ui: ReactElement) => rtlRender(ui, { wrapper: TooltipProvider });
@@ -36,36 +36,6 @@ function question(overrides: Partial<ConversationActivity> = {}): ConversationAc
 }
 
 describe("ElicitationHistory", () => {
-	it("shows a queued answer as queued only until it is sent, steered or deleted", () => {
-		const answer = (turnId: string, clientMessageId: string): ConversationMessage => ({
-			kind: "message", id: `${turnId}-message`, turnId, sequence: 2, revision: 0, role: "user", origin: "human",
-			text: "fix/login, fix/settings", streaming: false, createdAt: "2026-10-19T00:00:01Z", clientMessageId,
-		});
-		const queuedFor = (state: ConversationTurn["state"]) => queuedAnswers(
-			[answer("t-answer", "input-answer:question-1"), answer("t-typed", "typed-follow-up")],
-			[{ id: "t-answer", state }, { id: "t-typed", state: "queued" }],
-		);
-		expect([...queuedAnswers([answer("t-retry", "input-answer:retry:2:question-1")], [{ id: "t-retry", state: "queued" }])]).toEqual(["question-1"]);
-		const card = (queued: ReadonlySet<string>, activity = question({ requestId: "question-1" })) => (
-			<QueuedAnswersContext.Provider value={queued}><ElicitationHistory activity={activity} /></QueuedAnswersContext.Provider>
-		);
-
-		const { rerender } = render(card(queuedFor("queued")));
-		expect(screen.getByText("Which worktrees should I delete?")).toBeVisible();
-		expect(screen.getByText("Answer queued")).toBeVisible();
-		expect(screen.queryByText("fix/login, fix/settings")).not.toBeInTheDocument();
-
-		for (const state of ["running", "completed"] as const) {
-			rerender(card(queuedFor(state)));
-			expect(screen.getByText("fix/login, fix/settings")).toBeVisible();
-			expect(screen.queryByText("Answer queued")).not.toBeInTheDocument();
-		}
-
-		rerender(card(queuedFor("cancelled"), question({ requestId: "question-1", inputResponse: { action: "cancel" } })));
-		expect(screen.getByText("Cancelled")).toBeVisible();
-		expect(screen.queryByText("fix/login, fix/settings")).not.toBeInTheDocument();
-	});
-
 	it("keeps the line breaks in a question's text", () => {
 		const { container } = render(<ElicitationHistory activity={question({
 			detail: { inputMode: "url", message: "Pick one:\nA) keep\nB) delete", url: "https://example.com" },
