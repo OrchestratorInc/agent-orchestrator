@@ -229,6 +229,13 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				if reviewerHarnessMatches && !explicitModel && reviewer != nil && reviewer.AgentConfig != nil {
 					opts.model = strings.TrimSpace(reviewer.AgentConfig.Model)
 					agentMode = strings.TrimSpace(reviewer.AgentConfig.Mode)
+				} else if !explicitModel && namedHarness != "" && project.Config != nil &&
+					strings.TrimSpace(project.Config.Worker.Agent) == opts.harness {
+					if m := strings.TrimSpace(project.Config.Worker.AgentConfig.Model); m != "" {
+						opts.model = m
+					} else {
+						opts.model = strings.TrimSpace(project.Config.AgentConfig.Model)
+					}
 				}
 				if strings.TrimSpace(opts.model) == "" {
 					defaultModel = true
