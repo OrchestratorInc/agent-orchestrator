@@ -131,6 +131,16 @@ The CLI's hand-mirrored DTOs are a deliberate manual boundary and are not genera
 - **Verify macOS artifacts with `frontend/scripts/verify-mac-artifact.sh`, never by hand.** Plain `unzip` breaks the seal and yields a convincing false failure; `spctl` without `-vv` prints nothing on success.
 - **macOS ships both a `.zip` and a `.dmg`.** The dmg is for first install only. The zip and `latest-mac.yml` must keep publishing forever: electron-updater cannot install an update from a dmg. macOS differential updates are permanently disabled; see issues #3151 and #3267.
 
+## Docs and orchestrator.inc pages
+
+When a PR adds, changes or removes something users see or rely on (a feature, command, setting, agent, platform, install step, price, limit or default), use [docs/site-impact.md](docs/site-impact.md) to find every page that states it. Then:
+
+1. Update the docs pages in the same PR.
+2. List the docs pages updated and the orchestrator.inc pages to change under **Site impact** in the PR description, with the new fact and suggested wording for each site page. Write `none` when no such fact changes. The site is a separate private repo, `OrchestratorInc/ao-landing`; if you have access, open a companion PR there and link it.
+3. Unless it is `none`, post one PR comment that tags @somewherelostt and @illegalcall with that list. Edit that comment if the list changes.
+
+Describe what has shipped: write "in nightly" until a stable release has it.
+
 ## PR hygiene
 
 - Follow `.agents/skills/pr-description/SKILL.md` for every PR description: verified change counts first, then the impact, then before-and-after evidence, with screenshots or recordings for UI changes.

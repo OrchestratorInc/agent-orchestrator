@@ -28,6 +28,10 @@ Problem this solves / issue it closes (e.g. `Fixes #123`).
 Key implementation decisions, trade-offs, or areas reviewers should focus on.
 Call out intentional omissions (especially vs older TypeScript behavior) when relevant.
 
+## Site impact
+
+Docs pages updated here, and orchestrator.inc pages to change with the new fact and suggested wording. Write `none` if no fact users rely on changes. See `AGENTS.md`, "Docs and orchestrator.inc pages".
+
 ## Testing
 
 - **Proof:** How you verified the change (commands, repro, temporary test, logs, or captures).
@@ -40,4 +44,5 @@ Call out intentional omissions (especially vs older TypeScript behavior) when re
 - [ ] Follows [AGENTS.md](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/AGENTS.md) conventions and PR hygiene
 - [ ] Impact and Before / After filled in; UI changes include screenshots or a recording
 - [ ] Verification proof recorded; any permanent tests added clear the `AGENTS.md` keep bar (or `Tests kept: none`)
+- [ ] Site impact filled in and maintainers tagged in one comment (or `none`)
 - [ ] Relevant CI checks pass for the area touched (`go`, frontend, etc.)

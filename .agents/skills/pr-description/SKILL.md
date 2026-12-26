@@ -6,8 +6,8 @@ description: Write and maintain pull request descriptions in this repository, in
 # PR description
 
 Use the section order in `.github/pull_request_template.md`: change-count header,
-Impact, What, Why, Before / After, How, Testing, Checklist. Preserve the rest of an
-existing PR description when updating it.
+Impact, What, Why, Before / After, How, Site impact, Testing, Checklist. Preserve the
+rest of an existing PR description when updating it.
 
 ## Change-count header
 
@@ -91,4 +91,6 @@ After creating or updating the PR, read the published description and verify tha
 
 - its opening lines match the current GitHub diff counts and required order;
 - the impact line still matches the final change and the numbers below it;
-- every image and recording in Before / After, or in a PR comment, loads.
+- every image and recording in Before / After, or in a PR comment, loads;
+- Site impact follows "Docs and orchestrator.inc pages" in `AGENTS.md`: `none`, or the
+  page list plus one PR comment tagging the maintainers.
