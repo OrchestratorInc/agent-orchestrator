@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"strings"
@@ -69,7 +68,7 @@ func prepareContinuation(ctx context.Context, store Store, reader SnapshotReader
 		}
 		targetTurnID = msg.ContinueTurnID
 	}
-	startID, request := "", continuedInQueue(rows, targetTurnID)
+	startID, request := "", carriedRequest(rows, targetTurnID)
 	if request != "" {
 		startID = targetTurnID
 	}
@@ -81,16 +80,31 @@ func prepareContinuation(ctx context.Context, store Store, reader SnapshotReader
 	return msg, nil
 }
 
-// continuedInQueue is the request of a stopped turn that itself resumed earlier work after a message of the user's,
-// which is newer than that request and already answered.
-func continuedInQueue(rows ConversationRows, turnID string) string {
+// carriedRequest is the request a stopped continuation itself carried on, when the user has sent newer messages since,
+// which are already answered.
+func carriedRequest(rows ConversationRows, turnID string) string {
+	latest := ""
 	for _, message := range rows.Messages {
-		if message.TurnID == turnID && message.Role == domain.MessageRoleUser {
-			if !message.Continuation || message.Origin != domain.MessageOriginAutomation {
-				return ""
-			}
-			return cmp.Or(continuedRequest(message.DeliveryContentJSON), strings.TrimSuffix(message.Text, resumed))
+		if message.Role != domain.MessageRoleUser {
+			continue
 		}
+		if message.TurnID != turnID {
+			if !message.Continuation {
+				latest = message.Text
+			}
+			continue
+		}
+		if !message.Continuation {
+			return ""
+		}
+		request := continuedRequest(message.DeliveryContentJSON)
+		if text, again := strings.CutSuffix(message.Text, resumed); request == "" && again {
+			request = text
+		}
+		if request == latest {
+			return ""
+		}
+		return request
 	}
 	return ""
 }

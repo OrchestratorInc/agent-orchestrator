@@ -275,8 +275,7 @@ func (c *Controller) continueSwitchedLocked(ctx context.Context, stoppedTurnID, 
 	if err == nil && userFirst {
 		c.dropRedelivery(ctx, stoppedTurnID)
 	}
-	c.endSwitchContinuePause()
-	if waits {
+	if replay := c.endSwitchContinuePause(); replay || waits {
 		_ = c.drainLocked(context.WithoutCancel(ctx), true) // drain logs failures.
 	}
 	return turn, err

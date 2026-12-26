@@ -84,10 +84,14 @@ func (c *Controller) sendUserFirstLocked(ctx context.Context, msg ports.ChatUser
 	c.mu.Lock()
 	running := c.pendingTurnID
 	c.mu.Unlock()
-	if running == "" || c.switchContinuePaused() {
+	if running == "" {
 		return turn, PromoteQueuedTurnResult{}, nil
 	}
 	lead, background := c.backgroundTurn(ctx, running)
+	if c.switchContinuePaused() {
+		c.watchUserMessage(lead, turn.ID, since, background)
+		return turn, PromoteQueuedTurnResult{}, nil
+	}
 	if msg.QueuedProviderSwitch == "" && c.nextTypedTurn(ctx) == turn.ID {
 		note := ""
 		if background {
