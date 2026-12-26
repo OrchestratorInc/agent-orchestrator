@@ -4778,6 +4778,72 @@ func TestKillMergedPreservesReplacementAndStartingWorkers(t *testing.T) {
 	}
 }
 
+type mergeFenceChat struct {
+	ChatLauncher
+	busy     bool
+	stops    int
+	released int
+}
+
+func (c *mergeFenceChat) BeginMergeArchive(ctx context.Context, _ domain.SessionID, check func(context.Context) (bool, error)) (func(), bool, error) {
+	if c.busy {
+		return func() {}, false, nil
+	}
+	if check != nil {
+		ok, err := check(ctx)
+		if err != nil || !ok {
+			return func() {}, false, err
+		}
+	}
+	return func() { c.released++ }, true, nil
+}
+
+func (c *mergeFenceChat) StopChat(context.Context, domain.SessionID) error {
+	c.stops++
+	return nil
+}
+
+func TestKillMergedChecksUseHoldsAndFenceBeforeTeardown(t *testing.T) {
+	for _, scenario := range []string{"allow false", "allow flips false inside fence", "chat fence busy", "shell running", "awaits subagents"} {
+		t.Run(scenario, func(t *testing.T) {
+			m, st, rt, ws := newManager()
+			preview := &fakePreviewLifecycle{}
+			browser := &fakeBrowserLifecycle{}
+			m.preview = preview
+			m.browser = browser
+			chat := &mergeFenceChat{busy: scenario == "chat fence busy"}
+			m.chat = chat
+			rec := mkLive("mer-1")
+			rec.Mode = domain.SessionModeChat
+			rec.Metadata.ControllerGeneration = "original"
+			rec.Activity.State = domain.ActivityIdle
+			st.sessions[rec.ID] = rec
+			if scenario == "shell running" {
+				m.SetShellTerminalCloser(&fakeShellTerminalCloser{running: true})
+			}
+			if scenario == "awaits subagents" {
+				m.store = subagentStore{fakeStore: st, awaits: true}
+			}
+			checks := 0
+			allow := func(context.Context, domain.SessionRecord) (bool, error) {
+				checks++
+				if scenario == "allow false" {
+					return false, nil
+				}
+				if scenario == "allow flips false inside fence" {
+					return checks == 1, nil
+				}
+				return true, nil
+			}
+			terminated, err := m.KillMergedIf(ctx, rec.ID, rec.ControllerOwner(), allow)
+			if err != nil || terminated || chat.stops != 0 || len(preview.stopped) != 0 || len(browser.destroyed) != 0 || rt.destroyed != 0 || ws.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
+				t.Fatalf("unexpected teardown: terminated=%v stops=%d preview=%d browser=%d runtime=%d workspace=%d err=%v",
+					terminated, chat.stops, len(preview.stopped), len(browser.destroyed), rt.destroyed, ws.destroyed, err)
+			}
+		})
+	}
+}
+
 func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {
 	m, st, rt, ws := newManager()
 	preview := &fakePreviewLifecycle{}

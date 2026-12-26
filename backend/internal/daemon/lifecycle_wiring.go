@@ -1006,6 +1006,14 @@ func (c chatLauncher) ChatSettled(ctx context.Context, id domain.SessionID) (boo
 	return c.svc.ChatSettled(ctx, id)
 }
 
+func (c chatLauncher) BeginMergeArchive(
+	ctx context.Context,
+	id domain.SessionID,
+	check func(context.Context) (bool, error),
+) (func(), bool, error) {
+	return c.svc.BeginMergeArchive(ctx, id, check)
+}
+
 func (c chatLauncher) HasLiveChatController(id domain.SessionID) bool {
 	return c.svc.HasLiveChatController(id)
 }

@@ -6,6 +6,7 @@ import (
 	"path"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -743,7 +744,19 @@ func (s *Service) admitController(ctx context.Context, id domain.SessionID, admi
 			if controller, err := s.Controller(id); err == nil {
 				controller.mu.Lock()
 				handoff := controller.handoff
+				mergeDone := controller.mergeArchiveDone
 				controller.mu.Unlock()
+				if handoff == controllerHandoffMergeArchive {
+					if mergeDone == nil {
+						return nil, nil, ErrNoController
+					}
+					select {
+					case <-mergeDone:
+						continue
+					case <-ctx.Done():
+						return nil, nil, ctx.Err()
+					}
+				}
 				if handoff != controllerHandoffNone && handoff != controllerHandoffHibernate {
 					return nil, nil, ErrControllerHandoff
 				}
@@ -761,10 +774,24 @@ func (s *Service) admitController(ctx context.Context, id domain.SessionID, admi
 			controller, err := s.Controller(id)
 			if err == nil {
 				controller.mu.Lock()
-				hibernating := controller.handoff == controllerHandoffHibernate
+				handoff := controller.handoff
+				hibernating := handoff == controllerHandoffHibernate
 				stopped := controller.state == ports.ChatControllerStopped
 				forkDone := controller.forkDone
+				mergeDone := controller.mergeArchiveDone
 				controller.mu.Unlock()
+				if handoff == controllerHandoffMergeArchive {
+					gate.unlock()
+					if mergeDone == nil {
+						return nil, nil, ErrNoController
+					}
+					select {
+					case <-mergeDone:
+						continue
+					case <-ctx.Done():
+						return nil, nil, ctx.Err()
+					}
+				}
 				if forkDone != nil {
 					gate.unlock()
 					select {
@@ -1198,17 +1225,8 @@ func (s *Service) stoppedForUpdate(id domain.SessionID) bool {
 // ChatSettled reports that a chat has no turn running or queued, waits on no
 // answer, and as far as its agent can tell has no background work left.
 func (s *Service) ChatSettled(ctx context.Context, id domain.SessionID) (bool, error) {
-	conversation, err := s.store.ConversationForSession(ctx, id)
-	if err != nil {
-		return false, err
-	}
-	if _, err := s.store.NextQueuedTurn(ctx, conversation.ID); !errors.Is(err, domain.ErrNoQueuedTurn) {
-		return false, err
-	}
-	if running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID); err != nil || len(running) > 0 {
-		return false, err
-	}
-	if pending, err := s.store.HasPendingConversationInteractions(ctx, conversation.ID); err != nil || pending {
+	settled, err := s.chatRowsSettled(ctx, id)
+	if err != nil || !settled {
 		return false, err
 	}
 	controller, err := s.Controller(id)
@@ -1219,7 +1237,7 @@ func (s *Service) ChatSettled(ctx context.Context, id domain.SessionID) (bool, e
 		return false, err
 	}
 	controller.mu.Lock()
-	busy := controller.pendingTurnID != "" || controller.dispatchingTurnID != "" || controller.compactionPending
+	busy := controller.operations != 0 || controller.pendingTurnID != "" || controller.dispatchingTurnID != "" || controller.compactionPending
 	controller.mu.Unlock()
 	if busy {
 		return false, nil
@@ -1231,4 +1249,156 @@ func (s *Service) ChatSettled(ctx context.Context, id domain.SessionID) (bool, e
 	release := controller.beginOperation()
 	defer release()
 	return hibernator.CanHibernate(ctx)
+}
+
+func (s *Service) chatRowsSettled(ctx context.Context, id domain.SessionID) (bool, error) {
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return s.chatConversationSettled(ctx, conversation.ID)
+}
+
+func (s *Service) chatConversationSettled(ctx context.Context, conversationID string) (bool, error) {
+	if _, err := s.store.NextQueuedTurn(ctx, conversationID); !errors.Is(err, domain.ErrNoQueuedTurn) {
+		return false, err
+	}
+	if running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversationID); err != nil || len(running) > 0 {
+		return false, err
+	}
+	if pending, err := s.store.HasPendingConversationInteractions(ctx, conversationID); err != nil || pending {
+		return false, err
+	}
+	return true, nil
+}
+
+// BeginMergeArchive atomically verifies id is idle and fences intake until release runs.
+func (s *Service) BeginMergeArchive(
+	ctx context.Context,
+	id domain.SessionID,
+	check func(context.Context) (bool, error),
+) (func(), bool, error) {
+	noop := func() {}
+	gate := s.controllerGate(domain.SessionConversationOwner(id))
+	if err := gate.lock(ctx); err != nil {
+		return noop, false, err
+	}
+	if s.isWaking(id) || s.sendHold(id) != nil {
+		gate.unlock()
+		return noop, false, nil
+	}
+	holdWithoutController := func() (func(), bool, error) {
+		held := make(chan struct{})
+		s.wakeMu.Lock()
+		if s.waking[id] > 0 || s.updateStops[id] || s.sendHolds[id] != nil || s.hibernatedAppends[id] > 0 {
+			s.wakeMu.Unlock()
+			gate.unlock()
+			return noop, false, nil
+		}
+		s.sendHolds[id] = held
+		s.wakeMu.Unlock()
+		var once sync.Once
+		releaseSends := func() {
+			once.Do(func() {
+				s.wakeMu.Lock()
+				if s.sendHolds[id] == held {
+					delete(s.sendHolds, id)
+				}
+				s.wakeMu.Unlock()
+				close(held)
+			})
+		}
+		settled, settleErr := s.chatRowsSettled(ctx, id)
+		if settleErr != nil || !settled {
+			releaseSends()
+			gate.unlock()
+			return noop, false, settleErr
+		}
+		if check != nil {
+			ready, checkErr := check(ctx)
+			if checkErr != nil || !ready {
+				releaseSends()
+				gate.unlock()
+				return noop, false, checkErr
+			}
+		}
+		gate.unlock()
+		return releaseSends, true, nil
+	}
+	controller, err := s.Controller(id)
+	if errors.Is(err, ErrNoController) {
+		return holdWithoutController()
+	}
+	if err != nil {
+		gate.unlock()
+		return noop, false, err
+	}
+	if controller.State() == ports.ChatControllerReady {
+		if hibernator, ok := controller.conv.(ports.ChatProviderHibernator); ok {
+			releaseOp := controller.beginOperation()
+			gate.unlock()
+			ready, checkErr := hibernator.CanHibernate(ctx)
+			releaseOp()
+			if checkErr != nil || !ready {
+				return noop, false, checkErr
+			}
+			if err := gate.lock(ctx); err != nil {
+				return noop, false, err
+			}
+			if s.isWaking(id) || s.sendHold(id) != nil {
+				gate.unlock()
+				return noop, false, nil
+			}
+			current, err := s.Controller(id)
+			if errors.Is(err, ErrNoController) {
+				return holdWithoutController()
+			}
+			if err != nil || current != controller {
+				gate.unlock()
+				return noop, false, err
+			}
+		}
+	}
+	if !controller.sendMu.TryLock() {
+		gate.unlock()
+		return noop, false, nil
+	}
+	controller.mu.Lock()
+	stateReady := controller.state == ports.ChatControllerReady || controller.state == ports.ChatControllerStopped
+	busy := controller.terminating ||
+		!stateReady ||
+		controller.operations != 0 ||
+		controller.handoff != controllerHandoffNone ||
+		controller.pendingTurnID != "" ||
+		controller.dispatchingTurnID != "" ||
+		controller.compactionPending
+	controller.mu.Unlock()
+	if busy {
+		controller.sendMu.Unlock()
+		gate.unlock()
+		return noop, false, nil
+	}
+	settled, err := s.chatConversationSettled(ctx, controller.conversation.ID)
+	if err != nil || !settled {
+		controller.sendMu.Unlock()
+		gate.unlock()
+		return noop, false, err
+	}
+	if check != nil {
+		ready, checkErr := check(ctx)
+		if checkErr != nil || !ready {
+			controller.sendMu.Unlock()
+			gate.unlock()
+			return noop, false, checkErr
+		}
+	}
+	done := make(chan struct{})
+	controller.mu.Lock()
+	controller.handoff = controllerHandoffMergeArchive
+	controller.mergeArchiveDone = done
+	controller.mu.Unlock()
+	controller.sendMu.Unlock()
+	gate.unlock()
+	var once sync.Once
+	return func() { once.Do(controller.releaseMergeArchive) }, true, nil
 }
