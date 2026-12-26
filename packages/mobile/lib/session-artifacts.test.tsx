@@ -1,12 +1,13 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ArtifactsBackend } from "./artifactsBackend";
 
 const fixtures = vi.hoisted(() => ({
 	params: { sessionId: "session-1", hostId: "host-1" },
 	navigation: { setOptions: vi.fn() },
 	router: { push: vi.fn(), navigate: vi.fn() },
 	// No backend yet: a cold start from a notification, or the reconnect after an app switch.
-	backend: null as object | null,
+	backend: null as Pick<ArtifactsBackend, "list"> | null,
 	unreachable: false,
 	paired: true as boolean | null,
 	// The board poll's last failure: none after an app switch.
@@ -27,6 +28,7 @@ vi.mock("react-native", async () => {
 	};
 });
 vi.mock("expo-router", () => ({
+	useFocusEffect: () => {},
 	useLocalSearchParams: () => fixtures.params,
 	useNavigation: () => fixtures.navigation,
 	useRouter: () => fixtures.router,
@@ -37,12 +39,11 @@ vi.mock("./Toast", () => ({ ToastHost: "ToastHost" }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn() } }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 vi.mock("./useArtifactsBackend", () => ({ useArtifactsBackend: () => ({ backend: fixtures.backend, cloud: false }) }));
-vi.mock("./useSessionArtifacts", () => ({
-	useSessionArtifacts: () => ({ artifacts: null, loading: false, error: undefined, reload: vi.fn(), markDeleted: vi.fn() }),
-}));
 vi.mock("./store", () => {
 	const currentApp = () => ({
 		currentHostId: "host-1",
+		sessions: [],
+		refresh: async () => {},
 		refreshHost: fixtures.refreshHost,
 		// What an app switch leaves behind: never read as offline (see machineState).
 		connection: "closed",
@@ -161,4 +162,20 @@ describe("session artifacts while the connection is away", () => {
 		expect(titles()).toEqual([]);
 		expect(nodes("ActivityIndicator")).toHaveLength(1);
 	});
+});
+
+it("shows progress while retrying the gallery and recovers after another failure", async () => {
+	const retry = Promise.withResolvers<never>();
+	const file = { name: "report.md", path: "report.md", kind: "markdown", size: 12, updatedAt: "2026-01-01T00:00:00Z" };
+	const list = vi.fn().mockRejectedValueOnce(new Error("Unavailable")).mockReturnValueOnce(retry.promise).mockResolvedValue([file]);
+	fixtures.backend = { list };
+	await openArtifacts();
+	expect(titles()).toEqual(["Couldn't load artifacts"]);
+	await act(async () => { nodes("EmptyState")[0]!.props.action.props.onPress(); });
+	expect(titles()).toEqual([]);
+	expect(nodes("ActivityIndicator")[0]!.props.accessibilityLabel).toBe("Loading artifacts");
+	await act(async () => { retry.reject(new Error("Unavailable")); });
+	expect(titles()).toEqual(["Couldn't load artifacts"]);
+	await act(async () => { nodes("EmptyState")[0]!.props.action.props.onPress(); });
+	expect(nodes("FlatList")[0]!.props.data).toEqual([file]);
 });

@@ -73,6 +73,7 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 	}, [load]));
 
 	const reload = useCallback(async () => {
+		setLoading(true);
 		await Promise.all([load(), refresh().catch(() => {})]);
 	}, [load, refresh]);
 
