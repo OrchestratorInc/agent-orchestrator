@@ -179,7 +179,7 @@ export type ComposerReference =
 	| { kind: "session"; href: string; title: string; provider: string }
 	| { kind: "secret"; name: string; wire: string };
 
-const SECRET_MENTION = /([A-Za-z_][A-Za-z0-9_]*) \(saved in "[^"\n]*"; read it inside commands and never print it\)/g;
+const SECRET_MENTION = /\b([A-Za-z_][A-Za-z0-9_]{0,63}) \(saved in "[^"\n]*"; read it inside commands and never print it\)/g;
 
 /** What the agent reads in place of a secret. */
 export const secretMention = (name: string, path: string) => `${name} (saved in "${path.replaceAll("\\", "/")}"; read it inside commands and never print it)`;

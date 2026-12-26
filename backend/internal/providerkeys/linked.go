@@ -66,12 +66,15 @@ func SaveReference(ctx context.Context, dataDir, name string, reference domain.S
 }
 
 // SetLinkedValue keeps the value read for a linked variable; "" forgets it.
-// It reports whether the variable has a value now.
+// It reports whether it kept value; one it refuses leaves the last value.
 func SetLinkedValue(dataDir, name, value string) bool {
 	linkedMu.Lock()
 	defer linkedMu.Unlock()
-	if value == "" || !validValue(value) {
+	if value == "" {
 		delete(linked[dataDir], name)
+		return false
+	}
+	if !validValue(value) {
 		return false
 	}
 	if linked[dataDir] == nil {

@@ -22,7 +22,7 @@ import {
 } from "./ChatComposer";
 import { SendsDirectly } from "./chatBubble";
 import { captureFileReference } from "../../../shared/chat-file-reference";
-import { sendDesktopAnnotationToChat, sendReferenceToChat } from "../../lib/chat-context-bus";
+import { sendDesktopAnnotationToChat, sendReferenceToChat, sendTextToChat } from "../../lib/chat-context-bus";
 import { attachmentURL } from "./messageAttachments";
 import { getApiBaseUrl } from "../../lib/api-client";
 import { TooltipProvider } from "../ui/tooltip";
@@ -175,6 +175,9 @@ it("never saves what follows /secret in the draft", async () => {
 	fireEvent(window, new Event("blur"));
 	expect(readChatSessionDraft("secret-draft").composer.text).toBe("/secret ");
 	expect(composerWireText(field)).toBe("/secret sk-live-1");
+	act(() => { sendTextToChat("secret-draft", "Fix this comment"); });
+	expect(composerWireText(field)).toContain("Fix this comment");
+	expect(JSON.stringify(readChatSessionDraft("secret-draft"))).not.toContain("sk-live-1");
 });
 
 describe("send key preference", () => {

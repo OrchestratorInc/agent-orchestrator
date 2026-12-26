@@ -1228,6 +1228,7 @@ export const ChatComposer = memo(function ChatComposer({
 			flushPendingDraftPersist(false, false);
 		}
 	}, [flushPendingDraftPersist, registeredDraftFlush]);
+	const withoutTypedSecret = useCallback((text: string) => secretHostId ? text.replace(/^(\s*\/secret\s)[\s\S]+$/i, "$1") : text, [secretHostId]);
 	const scheduleDraftPersist = useCallback((text: string, mentions: readonly ComposerMention[]) => {
 		if (!draftScope && !draftScopeKey) return;
 		if (pendingDraftPersist.current?.scopeKey && pendingDraftPersist.current.scopeKey !== draftScopeKey) {
@@ -1236,7 +1237,7 @@ export const ChatComposer = memo(function ChatComposer({
 		pendingDraftPersist.current = {
 			scope: draftScope,
 			scopeKey: draftScopeKey,
-			text: secretHostId ? text.replace(/^(\s*\/secret\s)[\s\S]+$/i, "$1") : text,
+			text: withoutTypedSecret(text),
 			mentions: mentions.length > 0 ? [...mentions] : EMPTY_MENTIONS,
 		};
 		if (!mountedRef.current || draftScopeKey !== activeDraftScopeKeyRef.current) {
@@ -1249,7 +1250,7 @@ export const ChatComposer = memo(function ChatComposer({
 			pendingDraftPersistTimer.current = undefined;
 			flushPendingDraftPersist();
 		}, DRAFT_PERSIST_DEBOUNCE_MS);
-	}, [draftScope, draftScopeKey, flushPendingDraftPersist, registeredDraftFlush, secretHostId]);
+	}, [draftScope, draftScopeKey, flushPendingDraftPersist, registeredDraftFlush, withoutTypedSecret]);
 	const persistComposerText = useCallback((text: string) => {
 		if (!draftScope) return;
 		const pending = pendingDraftPersist.current;
@@ -1257,8 +1258,8 @@ export const ChatComposer = memo(function ChatComposer({
 			writeDraftMentions(pending.scopeKey, pending.mentions);
 		}
 		cancelPendingDraftPersist();
-		persistComposerTextForScope(draftScope, text, true, mountedRef.current);
-	}, [cancelPendingDraftPersist, draftScope, persistComposerTextForScope]);
+		persistComposerTextForScope(draftScope, withoutTypedSecret(text), true, mountedRef.current);
+	}, [cancelPendingDraftPersist, draftScope, persistComposerTextForScope, withoutTypedSecret]);
 	const onEditorBlur = useCallback(() => flushPendingDraftPersist(true, false), [flushPendingDraftPersist]);
 	useLayoutEffect(() => {
 		mountedRef.current = true;
