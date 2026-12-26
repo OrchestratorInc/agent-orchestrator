@@ -28,10 +28,11 @@ export function indexSplitReplies(items: readonly Item[]) {
 		reasoning = false;
 	}
 	return function replyStartFor(group: readonly Item[]): number | undefined {
-		if (!starts.size) return;
+		if (!starts.size) return undefined;
 		for (let index = group.length - 1; index >= 0; index--) {
 			const item = group[index]!;
 			if (isReply(item)) return starts.get(item.id);
 		}
+		return undefined;
 	};
 }
