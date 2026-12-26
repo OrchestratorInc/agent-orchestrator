@@ -184,8 +184,9 @@ Quit the dev app gracefully. Never `kill -9`, `pkill` or `killall` Electron, and
   files, the second launch can replace the first daemon. A different checkout
   or data directory on the same port (3002 by default) reports that another
   Orchestrator is running. With `AO_DAEMON_COMMAND`, the daemon must start
-  in this checkout for takeover to work. A command that changes directories
-  can obscure that identity. Give each custom launch its own paths and port.
+  in the desktop app directory (`frontend/` in development) for takeover to
+  work. Starting in the repository root or `backend/` will fail the check.
+  Give each custom launch its own paths and port.
 - On Windows, use a daemon from the same desktop build for
   `AO_DAEMON_COMMAND` or `AO_DEV_DAEMON_BINARY`. Stop-on-exit supervision
   starts when the log shows `supervisor-link: connected`. Older builds use

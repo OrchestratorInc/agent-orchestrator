@@ -2406,14 +2406,21 @@ async function readDaemonProbe(port: number, endpoint: "healthz" | "readyz", onT
 	}
 }
 
-function daemonConflict() {
-	return { state: "error", code: "identity_mismatch", message: "Another Orchestrator is already running on this computer." } as const;
+function daemonConflict(launch: DaemonLaunchSpec) {
+	return {
+		state: "error",
+		code: "identity_mismatch",
+		message: "Another Orchestrator is already running on this computer.",
+		details: launch.source === "configured"
+			? "AO_DAEMON_COMMAND can only reclaim a daemon started in the app directory (frontend/ in development). A command that changes directories can prevent takeover."
+			: undefined,
+	} as const;
 }
 
 function daemonIdentityError(launch: DaemonLaunchSpec, probe: DaemonProbe): string | null {
 	// The daemon changes into its data directory before serving either probe.
 	if (probe.pid <= 1 || !processAlive(probe.pid) || !probe.workingDirectory || !sameCanonicalPath(probe.workingDirectory, desktopDataDir)) {
-		return daemonConflict().message;
+		return daemonConflict(launch).message;
 	}
 	if (launch.source === "bundled") {
 		return bundledDaemonIdentityError(probe, launch.command, process.env.APPIMAGE, sameCanonicalPath);
@@ -2421,7 +2428,7 @@ function daemonIdentityError(launch: DaemonLaunchSpec, probe: DaemonProbe): stri
 	// A custom shell command need not name the executable it ultimately runs.
 	if (probe.startupWorkingDirectory && sameCanonicalPath(probe.startupWorkingDirectory, launch.cwd)) return null;
 	if (launch.source === "dev" && probe.executablePath && canonicalPathInside(probe.executablePath, launch.cwd)) return null;
-	return daemonConflict().message;
+	return daemonConflict(launch).message;
 }
 
 function dropBrowserRuntimeLink(): void {
@@ -2671,7 +2678,7 @@ async function inspectExistingDaemon(
 	});
 	if (!status) return null;
 	const info = runFileContents ? parseRunFile(runFileContents) : null;
-	return { status: status.code === "identity_mismatch" ? daemonConflict() : status, owner: info?.owner, appRunId: info?.appRunId };
+	return { status: status.code === "identity_mismatch" ? daemonConflict(launch) : status, owner: info?.owner, appRunId: info?.appRunId };
 }
 
 async function gracefullyReplaceDaemonForBrowser(status: DaemonStatus): Promise<void> {
@@ -2902,7 +2909,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	if (candidate) {
 		if (autoRestartIntent) return daemonStatus;
 		if (candidate.state !== "ready" || !candidate.pid) {
-			setDaemonStatus(candidate.code === "not_ready" ? candidate : daemonConflict());
+			setDaemonStatus(candidate.code === "not_ready" ? candidate : daemonConflict(launch));
 			return daemonStatus;
 		}
 		let record: { owner?: string; appRunId?: string } | null = existing;
@@ -2910,7 +2917,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			const info = await readDaemonRunFile();
 			if (info?.pid === candidate.pid && info.port === candidate.port) record = info;
 			if (!record && !(await dataDirRecordedPid(candidate.pid))) {
-				if (!startCancelled()) setDaemonStatus(daemonConflict());
+				if (!startCancelled()) setDaemonStatus(daemonConflict(launch));
 				return daemonStatus;
 			}
 			if (startCancelled()) return daemonStatus;
@@ -2961,14 +2968,14 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	if (startCancelled() || (autoRestartIntent && orphanProbe)) return daemonStatus;
 	// The previous daemon's shutdown cannot authorize replacing a successor.
 	if (orphanProbe && (candidate || daemonIdentityError(launch, orphanProbe))) {
-		setDaemonStatus(daemonConflict());
+		setDaemonStatus(daemonConflict(launch));
 		return daemonStatus;
 	}
 	if (!orphanProbe && reportTimedOutProbe()) return daemonStatus;
 	const runFile = await readDaemonRunFile();
 	if (startCancelled()) return daemonStatus;
 	if (candidate && runFile && runFile.pid !== candidate.pid && processAlive(runFile.pid) && await dataDirRecordedPid(runFile.pid)) {
-		if (!startCancelled()) setDaemonStatus(daemonConflict());
+		if (!startCancelled()) setDaemonStatus(daemonConflict(launch));
 		return daemonStatus;
 	}
 	const holder = autoRestartIntent || candidate
@@ -2992,7 +2999,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		const owned = await dataDirRecordedPid(holderPid);
 		if (startCancelled()) return daemonStatus;
 		if (!owned || !processAlive(holderPid)) {
-			setDaemonStatus(daemonConflict());
+			setDaemonStatus(daemonConflict(launch));
 			return daemonStatus;
 		}
 		lifecycleLog("daemon_kill_unresponsive", {
@@ -3202,12 +3209,23 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	};
 
 	const reportBoundPort = (port: number, pid = wrapped ? undefined : child.pid) => {
-		if (boundPort || childExited || daemonProcess !== child || daemonStoppingProcess === child) return;
+		if (childExited || daemonProcess !== child || daemonStoppingProcess === child) return;
+		const first = boundPort === undefined;
+		if (!first && (port !== boundPort || boundPid !== undefined || pid === undefined)) return;
 		boundPort = port;
 		boundPid = pid;
-		stopDiscovery();
-		lifecycleLog("daemon_ready", { daemonPid: pid ?? null, port, startupMs: Date.now() - spawnedAtMs });
+		if (pid !== undefined) {
+			stopDiscovery();
+		} else {
+			// A wrapped listen line confirms the port only. Keep polling briefly
+			// for its matching PID without delaying readiness or relinking twice.
+			if (fallbackTimer) clearTimeout(fallbackTimer);
+			fallbackTimer = setTimeout(stopDiscovery, PORT_DISCOVERY_TIMEOUT_MS);
+		}
+		if (first) lifecycleLog("daemon_ready", { daemonPid: pid ?? null, port, startupMs: Date.now() - spawnedAtMs });
 		setDaemonStatus({ state: "ready", port, pid });
+		if (first && !keep) establishSupervisorLink();
+		if (pid === undefined) return;
 		// The renderer opens event streams on a *.localhost name only while the
 		// daemon also serves [::1] at this port; its probe says whether it does.
 		void readDaemonProbe(port, "healthz").then((probe) => {
@@ -3217,23 +3235,6 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			daemonStatus = { ...daemonStatus, ipv6Loopback: true };
 			getShellWebContents()?.send("daemon:status", daemonStatus);
 		});
-
-		// Establish the OS-native liveness link on the spawn path (we own this
-		// daemon). Holding the connection keeps the daemon alive; when Electron
-		// exits for any reason, the OS closes the fd and the daemon detects EOF,
-		// then self-stops after its ~5s grace period. The attach paths link only
-		// when the daemon is app-owned (see establishSupervisorLink +
-		// shouldLinkOnAttach); headless `ao start` daemons stay unlinked so they
-		// remain persistent across app quit.
-		//
-		// AO_KEEP_DAEMON opts out of the link entirely: the daemon is spawned but
-		// survives the window closing, stopping only on an explicit `ao stop`.
-		// Reuse the `keep` captured at spawn rather than re-reading process.env
-		// here: the flag is a property of this spawn, not a value that should be
-		// able to flip between spawn and port-confirmation.
-		if (!keep) {
-			establishSupervisorLink();
-		}
 	};
 
 	// One scanner per stream: each keeps its own partial-line buffer.
@@ -3379,7 +3380,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			// A listen line confirms the port before running.json can tell us
 			// which process behind the wrapper actually served it.
 			const info = runFile.info;
-			const exitedPid = boundPid ?? (wrapped && info && info.port === boundPort && matchesSpawn(info)
+			const exitedPid = boundPid ?? (wrapped && info && (boundPort === undefined || info.port === boundPort) && matchesSpawn(info)
 				? info.pid
 				: child.pid ?? null);
 			const observed = { daemonPid: exitedPid, code, signal, runFilePresent: runFile.present, runFilePid: runFile.pid };
