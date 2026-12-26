@@ -2084,6 +2084,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				}
 			}
 		}()
+		go func() {
+			defer sentryobs.RecoverBackground()
+			runProviderEventRetention(ctx, done, store, log)
+		}()
 		resumeDone := make(chan struct{})
 		usageLimitResumeDone = resumeDone
 		go func() {
