@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "./config";
-import { clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameFailed, frameLoaded, withFrame, phoneConnecting, phoneProblem } from "./deviceInput";
+import { clampPoint, creatableDevices, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameFailed, frameLoaded, withFrame, phoneConnecting, phoneProblem } from "./deviceInput";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
 	default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() },
@@ -138,6 +138,23 @@ describe("missingPlatforms", () => {
 	it("is empty when both run, and names only the missing one otherwise", () => {
 		expect(missingPlatforms([{ platform: "ios", available: true }, { platform: "android", available: true }])).toBe("");
 		expect(missingPlatforms([{ platform: "ios", available: true }, { platform: "android", available: false }])).toBe("Android: Not available.");
+	});
+});
+
+describe("creatableDevices", () => {
+	const both = [{ platform: "ios", canCreate: true }, { platform: "android", canCreate: true }] as const;
+
+	it("offers only what the daemon says it can make", () => {
+		expect(creatableDevices({ platforms: both, devices: [] }, "s1").map((device) => device.name)).toEqual(["iPhone simulator", "Android emulator"]);
+		expect(creatableDevices({ platforms: [{ platform: "ios" }, both[1]!], devices: [] }, "s1").map((device) => device.platform)).toEqual(["android"]);
+	});
+
+	it("offers nothing on a daemon from before it could, which would open any free device instead", () => {
+		expect(creatableDevices({ platforms: [{ platform: "ios" }, { platform: "android" }], devices: [] }, "s1")).toEqual([]);
+	});
+
+	it("offers no second one while the session's own is listed", () => {
+		expect(creatableDevices({ platforms: both, devices: [{ platform: "ios", madeFor: "s1" }, { platform: "android", madeFor: "s2" }, { platform: "android" }] }, "s1").map((device) => device.platform)).toEqual(["android"]);
 	});
 });
 

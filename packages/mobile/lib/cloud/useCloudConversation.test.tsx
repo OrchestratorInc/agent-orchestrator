@@ -777,6 +777,29 @@ describe("a shared session's owner-set settings", () => {
 		expect(saved.has("ao.cloud.turnSettings.org.s1")).toBe(false);
 	});
 
+	// The composer hands every setting it shows back with a pick.
+	it("keeps the approval mode the session runs on out of the owner's choices until they pick one", async () => {
+		const client = withSettings();
+		const base = client.getSession;
+		client.getSession = vi.fn(async (...args: Parameters<typeof base>) => {
+			const answer = await base(...args);
+			return { ...answer, session: { ...answer.session, currentApprovalMode: "bypass-permissions" } };
+		}) as typeof base;
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(chat.snapshot!.settings.approvalMode).toBe("bypass-permissions");
+		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, model: "sonnet" }); });
+		await settle();
+		expect(chat.settings).toMatchObject({ model: "sonnet" });
+		expect(chat.settings.approvalMode).toBeUndefined();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", expect.not.objectContaining({ approvalMode: expect.anything() }));
+		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "auto" }); });
+		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "bypass-permissions" }); });
+		expect(chat.settings.approvalMode).toBe("bypass-permissions");
+	});
+
 	// Live state that arrived before the phone read its stored choice marked the
 	// session seeded with nothing, and the restored choice never reached anyone.
 	it("seeds the session with the owner's stored choice once it has been read", async () => {

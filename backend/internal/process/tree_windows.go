@@ -33,3 +33,10 @@ func killProcessTree(cmd *exec.Cmd) error {
 	}
 	return nil
 }
+
+// cleanupProcessTree is a no-op on Windows: taskkill /T finds children through
+// their live parent, and after the parent exited the PID may already belong to
+// another process, so there is no safe tree left to kill.
+func cleanupProcessTree(*exec.Cmd) error {
+	return nil
+}

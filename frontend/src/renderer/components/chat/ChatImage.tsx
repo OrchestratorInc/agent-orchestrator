@@ -23,6 +23,7 @@ import { MediaGalleryProvider, useMediaGalleryItem } from "../MediaViewer";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
+import { COMPOSER_CHIP_LINK_CLASS, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
 import { copyChatImage, saveChatImage } from "./chat-image-actions";
 import { useChatImageSrc, useCloudChatImagePath, useCloudWorkspaceImageSrc } from "./chat-image-source";
 import { ATTACHMENT_TILE_CLASS } from "./messageAttachments";
@@ -207,19 +208,22 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 						else setOpen(true);
 					}}
 					aria-label={label ? t("chat.image.open", { name: label }) : t("chat.image.openUnnamed")}
+					data-image-chip={inline ? "" : undefined}
 					className={cn(
-						"max-w-full cursor-zoom-in overflow-hidden rounded-md transition-opacity duration-normal hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
-						// A tile's edge is on the image, so its border counts inside the 64px.
-						!inAttachmentRow && "border border-border bg-background",
+						"cursor-zoom-in",
 						inline
-							? "mx-0.5 inline-flex items-center gap-1 py-0.5 pl-0.5 pr-1.5 align-middle text-[0.9em] leading-none"
-							: "inline-block align-top",
+							? cn(IMAGE_CHIP_CLASS, COMPOSER_CHIP_LINK_CLASS)
+							: cn(
+								"inline-block max-w-full overflow-hidden rounded-md align-top transition-opacity duration-normal hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+								// A tile's edge is on the image, so its border counts inside the 64px.
+								!inAttachmentRow && "border border-border bg-background",
+							),
 					)}
 				>
 					{inline ? (
 						<>
-							<img crossOrigin={mediaCrossOrigin(url)} src={url} alt="" onError={onError} className="size-4 shrink-0 rounded-sm object-cover" />
-							<span>{label}</span>
+							<img crossOrigin={mediaCrossOrigin(url)} src={url} alt="" onError={onError} className={IMAGE_CHIP_THUMB_CLASS} />
+							<span className="min-w-0 overflow-clip text-ellipsis">{label}</span>
 						</>
 					) : (
 					<img

@@ -33,6 +33,8 @@ func TestSubagentWorksInItsParentsFolderAndNeverOwnsIt(t *testing.T) {
 	deferred := deferredBackground(m)
 	ws := m.workspace.(*fakeWorkspace)
 	parent := subagentParent(t, st, ports.PermissionModeAuto)
+	parent.BrowserTemporary = true
+	st.sessions[parent.ID] = parent
 
 	rec, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID))
 	if err != nil {
@@ -47,6 +49,9 @@ func TestSubagentWorksInItsParentsFolderAndNeverOwnsIt(t *testing.T) {
 	got := st.sessions[rec.ID]
 	if got.Metadata.WorkspacePath != "" || got.Metadata.Branch != "" || got.ParentSessionID != parent.ID || got.ProjectID != parent.ProjectID {
 		t.Fatalf("subagent row = %+v, want no folder or branch of its own", got)
+	}
+	if !got.BrowserTemporary {
+		t.Fatal("the subagent of a temporary-browser session opens the signed-in browser")
 	}
 	if got.ProvisionState != domain.SessionProvisionReady || launcher.queued[0] != "review the change" || len(launcher.drained) != 1 {
 		t.Fatalf("state = %q queued = %v drained = %v", got.ProvisionState, launcher.queued, launcher.drained)

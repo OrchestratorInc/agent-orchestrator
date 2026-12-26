@@ -148,3 +148,15 @@ export function missingPlatforms(platforms: readonly { platform: "ios" | "androi
 		.map((platform) => `${platform.platform === "ios" ? "iOS" : "Android"}: ${platform.reason ?? "Not available."}`)
 		.join("\n");
 }
+
+/**
+ * The new devices this machine can make for the session. A daemon from before
+ * it could says nothing about it, and would answer the request with any free
+ * device. One made for the session earlier is in the list, and the daemon would
+ * answer with that one.
+ */
+export function creatableDevices(status: { platforms: readonly { platform: "ios" | "android"; canCreate?: boolean }[]; devices: readonly { platform: "ios" | "android"; madeFor?: string }[] }, sessionID: string): { platform: "ios" | "android"; name: string }[] {
+	return status.platforms
+		.filter(({ canCreate, platform }) => canCreate && !status.devices.some((device) => device.platform === platform && device.madeFor === sessionID))
+		.map(({ platform }) => ({ platform, name: platform === "ios" ? "iPhone simulator" : "Android emulator" }));
+}

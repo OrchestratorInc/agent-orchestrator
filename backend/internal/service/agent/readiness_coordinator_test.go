@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -671,6 +672,69 @@ func TestReadinessCoordinatorDoesNotSurfaceSeparateOpenCodeVersionAsMismatch(t *
 			}
 			if got := testAgent.authCalls.Load(); got != 0 {
 				t.Fatalf("authentication checks = %d, want none", got)
+			}
+		})
+	}
+}
+
+func TestLaunchReadinessRunsSavedOpenCodeOnInstalledVersion(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                  string
+		asked                 string
+		v1, v2                bool
+		launch, saved, listed string
+	}{
+		{"1.x with only 2.x", "opencode", false, true, "opencode-v2", "opencode-v2", "opencode-v2"},
+		{"2.x with only 1.x", "opencode-v2", true, false, "opencode", "opencode-v2", "opencode"},
+		{"1.x with only 1.x", "opencode", true, false, "opencode", "opencode", "opencode"},
+		{"1.x with both", "opencode", true, true, "opencode", "opencode-v2", "opencode-v2"},
+		{"1.x with neither", "opencode", false, false, "opencode", "opencode", "opencode-v2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			version := func(installed bool) *readinessTestAgent {
+				return &readinessTestAgent{
+					resolve: func(context.Context) (string, error) {
+						if !installed {
+							return "", ports.ErrAgentBinaryNotFound
+						}
+						return "opencode", nil
+					},
+					auth: func(context.Context) (ports.AgentAuthStatus, error) { return ports.AgentAuthStatusAuthorized, nil },
+				}
+			}
+			svc := NewWithAgents([]agentregistry.HarnessAgent{
+				readinessHarness("opencode", "opencode", version(tc.v1)),
+				readinessHarness("opencode-v2", "OpenCode", version(tc.v2)),
+			})
+			launch, err := svc.EnsureReadiness(context.Background(), []string{tc.asked}, domain.AgentReadinessPurposeLaunch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := launch.Agents[0].ID; got != tc.launch {
+				t.Fatalf("launch agent = %q, want %q", got, tc.launch)
+			}
+			display, err := svc.EnsureReadiness(context.Background(), []string{tc.asked}, domain.AgentReadinessPurposeDisplay)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := display.Agents[0].ID; got != tc.asked {
+				t.Fatalf("display agent = %q, want the asked %q", got, tc.asked)
+			}
+			all, err := svc.EnsureReadiness(context.Background(), nil, domain.AgentReadinessPurposeDisplay)
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := []string{}
+			for _, info := range projectInventory(all.Agents).Supported {
+				listed = append(listed, info.ID)
+			}
+			if !slices.Equal(listed, []string{tc.listed}) {
+				t.Fatalf("listed agents = %q, want only %q", listed, tc.listed)
+			}
+			if got := ports.SavedOpenCode(context.Background(), svc, domain.AgentHarness(tc.asked)); string(got) != tc.saved {
+				t.Fatalf("saved agent = %q, want %q", got, tc.saved)
 			}
 		})
 	}

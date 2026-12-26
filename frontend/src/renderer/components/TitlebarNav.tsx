@@ -62,12 +62,14 @@ function TitlebarBrand({ brandRef }: { brandRef: React.Ref<HTMLSpanElement> }) {
 }
 
 export function TitlebarNav({
+  inlineSidebarToggle = false,
   sidebarV2 = false,
   onBack,
   historyLocked = false,
   isFullScreen = false,
   zoomFactor = 1,
 }: {
+  inlineSidebarToggle?: boolean;
   sidebarV2?: boolean;
   onBack?: () => void;
   historyLocked?: boolean;
@@ -172,6 +174,7 @@ export function TitlebarNav({
   return (
     <nav
       aria-label={t("shell.titlebarNavLabel")}
+      style={inlineSidebarToggle && isSidebarOpen ? { display: "none" } : undefined}
       className={`fixed ${topClass} ${leftClass} z-titlebar flex ${heightClass} items-center gap-1`}
       data-sidebar-titlebar={sidebarV2 ? "" : undefined}
       data-sidebar-controls={splitControls ? (isMac && !isFullScreen ? "traffic-lights" : "plain") : undefined}

@@ -461,7 +461,11 @@ func linuxApplicationsDir() (string, error) {
 
 // desktopExecPath quotes per the Desktop Entry spec's two layers: the quoting rule escapes
 // " ` $ \ inside the quotes, then the string rule escapes every backslash again.
+// Quotes only a path that needs them: xdg-open on Hyprland reads them as part of the file name.
 func desktopExecPath(appPath string) string {
+	if !strings.ContainsAny(appPath, " \t\n\"'`\\$<>~|&;*?#()%") {
+		return appPath
+	}
 	quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", "$", `\$`).Replace(appPath)
 	return `"` + strings.ReplaceAll(strings.ReplaceAll(quoted, `\`, `\\`), "%", "%%") + `"`
 }
