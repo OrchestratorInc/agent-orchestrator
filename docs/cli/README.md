@@ -288,6 +288,40 @@ The CLI and daemon share the same environment-driven config:
 The primary daemon always binds `127.0.0.1`. Connect Mobile is a separate,
 opt-in authenticated listener; see [network boundaries](../architecture.md#multi-listener-architecture-loopback--lan).
 
+## Local runtime profiles
+
+Set `AO_RUNTIME_PROFILES=1` in the daemon's startup environment for a diagnostic
+run. Set it before the next normal start. The default is off. The loopback
+listener serves `GET /debug/pprof/heap` and `GET /debug/pprof/goroutine` to
+native requests with the Principal credential. The LAN listener returns 404
+for these paths. The daemon creates the credential in its data directory if
+necessary.
+
+On Windows, set `$daemonRunFile` and `$daemonDataDir` to the run file and data
+directory of the new daemon. Take one sample before the work and one after it.
+Use the same daemon process for both samples.
+
+```powershell
+$daemonPort = (Get-Content -LiteralPath $daemonRunFile -Raw | ConvertFrom-Json).port
+$profileHeaders = @{
+  'X-AO-Team-Credential' = (Get-Content -LiteralPath (Join-Path $daemonDataDir 'team-principal.key') -Raw).Trim()
+}
+$profileUrl = "http://127.0.0.1:$daemonPort/debug/pprof"
+Invoke-WebRequest -Uri "$profileUrl/heap?gc=1" -Headers $profileHeaders -OutFile "$env:TEMP/ao-heap-before.pb.gz"
+Invoke-WebRequest -Uri "$profileUrl/goroutine" -Headers $profileHeaders -OutFile "$env:TEMP/ao-goroutine-before.pb.gz"
+# Repeat the same workload or wait for the daemon memory to grow.
+Invoke-WebRequest -Uri "$profileUrl/heap?gc=1" -Headers $profileHeaders -OutFile "$env:TEMP/ao-heap-after.pb.gz"
+Invoke-WebRequest -Uri "$profileUrl/goroutine" -Headers $profileHeaders -OutFile "$env:TEMP/ao-goroutine-after.pb.gz"
+Remove-Variable profileHeaders
+go tool pprof -top -inuse_space -base "$env:TEMP/ao-heap-before.pb.gz" "$env:TEMP/ao-heap-after.pb.gz"
+go tool pprof -top -base "$env:TEMP/ao-goroutine-before.pb.gz" "$env:TEMP/ao-goroutine-after.pb.gz"
+```
+
+`gc=1` runs garbage collection before the heap sample. The heap profile shows
+sampled Go allocations. Use the process working set to measure resident
+memory. Remove `AO_RUNTIME_PROFILES` from the startup environment before the
+next normal start.
+
 ## Manual smoke test
 
 ```bash

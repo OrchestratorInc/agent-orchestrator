@@ -82,6 +82,9 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountHealth(r, cfg, control.IPv6Loopback)
 	mountTerminalMux(r, termMgr, log, cfg.AllowedOrigins)
 	mountControl(r, control)
+	if cfg.RuntimeProfiles && deps.ProfileCredentials != nil {
+		mountRuntimeProfiles(r, deps.ProfileCredentials, log)
+	}
 	mountTelemetry(r, cfg, deps.Telemetry)
 	mountUsageFlush(r, deps.UsageFlush)
 	mountTelemetryIdentity(r, deps.TelemetryIdentity)

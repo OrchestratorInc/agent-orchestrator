@@ -11,6 +11,21 @@ import (
 	"time"
 )
 
+func TestLoadRuntimeProfiles(t *testing.T) {
+	for _, value := range []string{"", "0", "on", "1"} {
+		t.Run("value="+value, func(t *testing.T) {
+			t.Setenv("AO_RUNTIME_PROFILES", value)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.RuntimeProfiles != (value == "1") {
+				t.Fatalf("RuntimeProfiles = %t for %q", cfg.RuntimeProfiles, value)
+			}
+		})
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
 	// Clear every recognised var so we observe pure defaults regardless of the
 	// surrounding environment.
