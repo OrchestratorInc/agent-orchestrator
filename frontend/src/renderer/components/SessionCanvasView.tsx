@@ -201,6 +201,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			setStoredDraft(draftKey, null);
 			return;
 		}
+		if (draftMemory.get(draftKey)?.posting) return;
 		setStoredDraft(draftKey, { anchor, text: "", posting: false, token: ++nextDraftToken });
 	}, [draftKey]);
 	const updateDraftText = useCallback((token: number, text: string) => {
@@ -561,7 +562,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		setSelectedId(frameId);
 		setSelectedMark(null);
 		setDraft({ frameId, x: Math.round(point.x), y: Math.round(point.y), element });
-	}, [probeAt]);
+	}, [probeAt, setDraft]);
 	const startComment = useCallback(() => {
 		// With an element selected, C comments on it straight away.
 		const mark = selectedMark;
@@ -582,7 +583,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		const frame = framesRef.current.find((item) => item.id === selectedRef.current);
 		if (!frame) return;
 		setDraft({ frameId: frame.id, x: 0, y: 0, width: frame.width, height: frame.height, element: null });
-	}, [selectedMark, startComment]);
+	}, [selectedMark, setDraft, startComment]);
 
 	const postDraft = useCallback(async (token: number, text: string): Promise<boolean> => {
 		const current = draftMemory.get(draftKey);
@@ -601,8 +602,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			storeCanvas(queryClient, sessionId, next);
 			if (draftMemory.get(draftKey)?.token === submitted.token) {
 				setStoredDraft(draftKey, null);
+				viewportRef.current?.focus({ preventScroll: true });
 			}
-			viewportRef.current?.focus({ preventScroll: true });
 			return true;
 		} catch (cause) {
 			const latest = draftMemory.get(draftKey);
