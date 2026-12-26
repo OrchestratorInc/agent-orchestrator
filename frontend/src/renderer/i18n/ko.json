@@ -277,6 +277,7 @@
 	"settings.harness.manualUpdate": "수동 업데이트",
 	"settings.harness.updateNoticeTitle": "에이전트 업데이트 사용 가능",
 	"settings.harness.updateNoticeHelp": "새 버전에는 버그 수정, 새 모델과 기능이 포함됩니다.",
+	"settings.harness.updateRequiredForChat": "채팅을 사용하려면 {{agent}} {{version}} 이상이 필요합니다. 업데이트해 주세요.",
 	"settings.harness.updateCardTitle": "{{agent}} 업데이트 사용 가능",
 	"settings.harness.sync.title": "다른 호스트의 {{agent}}",
 	"settings.harness.sync.started": "{{host}}: {{version}}(으)로 업데이트 중",

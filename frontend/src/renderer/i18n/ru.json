@@ -279,6 +279,7 @@
 	"settings.harness.manualUpdate": "Обновить вручную",
 	"settings.harness.updateNoticeTitle": "Доступны обновления агентов",
 	"settings.harness.updateNoticeHelp": "Новые версии содержат исправления ошибок, новые модели и функции.",
+	"settings.harness.updateRequiredForChat": "Для чата нужен {{agent}} {{version}} или новее. Обновите, чтобы пользоваться чатом.",
 	"settings.harness.updateCardTitle": "Доступно обновление {{agent}}",
 	"settings.harness.sync.title": "{{agent}} на других хостах",
 	"settings.harness.sync.started": "{{host}}: обновляется до {{version}}",

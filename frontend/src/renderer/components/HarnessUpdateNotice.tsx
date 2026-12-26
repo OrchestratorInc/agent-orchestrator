@@ -222,10 +222,15 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		if (!advisory) return undefined;
 		const method = installers.data?.find((plan) => plan.agentId === agentId)?.methods.find((candidate) => candidate.id === maintenanceMethodId(advisory));
 		const needsLogin = needsHarnessLogin(authPlans.data?.find((plan) => plan.agentId === agentId), readinessById.get(agentId)?.authentication.state);
-		if (!method?.available || !method.updateAvailable || needsLogin) return undefined;
-		const key = harnessUpdateNoticeKey(agentId, advisory.latestVersion!);
+		const canUpdate = Boolean(method?.available && method.updateAvailable);
+		const chatBlocked = Boolean(advisory.chatMinimumVersion);
+		if (needsLogin || (!canUpdate && !chatBlocked)) return undefined;
+		const release = harnessUpdateNoticeKey(agentId, advisory.latestVersion!);
 		// With automatic updates on there is no card: AO runs the update itself and the sidebar strip shows it.
-		if (autoUpdate) return undefined;
+		// A release Chat needs still gets one when AO cannot install it by itself.
+		const autoUpdateStuck = !canUpdate || Boolean(advisoryInUse(advisory)) || (autoAttemptedReleases.has(release) && !starting.has(agentId));
+		if (autoUpdate && !(chatBlocked && autoUpdateStuck)) return undefined;
+		const key = chatBlocked ? `${release}:chat` : release;
 		return dismissed.has(key) ? undefined : { advisory, key };
 	};
 	const updates = AGENT_OPTIONS.flatMap((agentId) => {
@@ -233,6 +238,8 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		if (!local) return [];
 		return [{ agentId, ...local }];
 	}).sort((left, right) => {
+		const chatBlocked = Number(Boolean(right.advisory.chatMinimumVersion)) - Number(Boolean(left.advisory.chatMinimumVersion));
+		if (chatBlocked) return chatBlocked;
 		const a = readinessById.get(left.agentId);
 		const b = readinessById.get(right.agentId);
 		const usage = (b?.usageCount ?? 0) - (a?.usageCount ?? 0);
@@ -303,7 +310,11 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		<span>{t("settings.harness.updateAll")}</span>
 	</Button>;
 	const help = t("settings.harness.updateNoticeHelp");
-	const updateItem = ({ agentId, advisory, key }: (typeof updates)[number], variant: "card" | "row") => {
+	const chatHelp = (update?: (typeof updates)[number]) => update?.advisory.chatMinimumVersion
+		? t("settings.harness.updateRequiredForChat", { agent: agentLabel(update.agentId), version: versionLabel(update.advisory.chatMinimumVersion) })
+		: undefined;
+	const updateItem = (update: (typeof updates)[number], variant: "card" | "row") => {
+		const { agentId, advisory, key } = update;
 		const plan = installers.data?.find((candidate) => candidate.agentId === agentId);
 		const job = jobFor(agentId);
 		const method = plan?.methods.find((candidate) => candidate.id === maintenanceMethodId(advisory));
@@ -324,7 +335,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			dismissLabel={t("settings.harness.dismissAgentUpdate", { agent: agentLabel(agentId) })}
 			icon={<AgentAvatar className="size-icon-lg shrink-0" decorative provider={agentId} />}
 			title={variant === "row" ? agentLabel(agentId) : t("settings.harness.updateCardTitle", { agent: agentLabel(agentId) })}
-			help={variant === "card" ? help : undefined}>
+			help={chatHelp(update) ?? (variant === "card" ? help : undefined)}>
 			<div className="mt-2 flex items-center gap-2">
 				<VersionChange from={advisory.currentVersion!} to={advisory.latestVersion!} />
 				{/* One width for every label, so Updating… never pushes the versions around. */}
@@ -375,7 +386,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			</span>}
 			title={stackTitle}
 			// The Update all summary takes the help line's place while it is shown.
-			help={updateAllSummary && !startingAll ? updateAllSummary : help}
+			help={updateAllSummary && !startingAll ? updateAllSummary : chatHelp(updates[0]) ?? help}
 			footer={<>
 				{/* The list toggle keeps one place, opposite Update all, whichever way it points. */}
 				<Button type="button" size="sm" variant="secondary" className="shrink-0" aria-expanded={isExpanded} aria-controls={stackId}

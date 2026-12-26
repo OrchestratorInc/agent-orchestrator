@@ -8530,6 +8530,8 @@ export interface components {
         AgentUpdateAdvisory: {
             agentId: string;
             binaryPath?: string;
+            /** @description Oldest release that runs Chat, set only when the installed one is older and the latest one is new enough. */
+            chatMinimumVersion?: string;
             /** Format: date-time */
             checkedAt: string;
             currentVersion?: string;
