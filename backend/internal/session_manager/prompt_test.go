@@ -579,6 +579,7 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 	for _, want := range []string{
 		"You are the user's main point of contact.",
 		"You are proactive: move the work toward your objective without waiting to be asked.",
+		"If they already asked for several steps, don't add an approval between them, even before a hard-to-undo one, unless they asked for one or your rules require it.",
 		"## Every Question Gets an Answer",
 		"Let workers go idle after PR/MR pushes",
 		"Only add or delegate PR watches explicitly requested by users or objectives",

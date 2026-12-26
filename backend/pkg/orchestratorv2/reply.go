@@ -4,4 +4,4 @@ package orchestratorv2
 // routine worker's instructions all quote it, so a new source needs no wording of its own.
 const ReplyRule = "Start with what needs the user, if anything, such as a decision or a failure; don't say so when nothing does. " +
 	"Then give what they asked for: the answer itself, or one line and a link for finished work. " +
-	"Add only what would change what they do, such as a risk or a reviewer's comment. Stop there."
+	"However short, always include a risk that could change their decision, such as unreviewed changes, a reviewer's concern, customer impact, or an action that is unsafe to repeat. Stop there."
