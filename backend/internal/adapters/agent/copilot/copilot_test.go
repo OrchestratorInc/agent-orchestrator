@@ -527,6 +527,72 @@ func TestResolveCopilotBinaryIgnoresVSCodeLauncher(t *testing.T) {
 	})
 }
 
+func TestResolveCopilotBinaryIgnoresVSCodeNativeShim(t *testing.T) {
+	oldUnixPaths := copilotUnixPaths
+	copilotUnixPaths = nil
+	t.Cleanup(func() { copilotUnixPaths = oldUnixPaths })
+
+	name := "copilot"
+	if runtime.GOOS == "windows" {
+		name = "copilot.exe"
+	}
+	setup := func(t *testing.T) (home, shim string) {
+		home = t.TempDir()
+		for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "VOLTA_HOME", "NVM_SYMLINK"} {
+			t.Setenv(key, home)
+		}
+		t.Setenv("FNM_DIR", "")
+		shim = writeExecutable(t, filepath.Join(home, "Microsoft VS Code", "bin", "copilot-shim", name))
+		t.Setenv("PATH", filepath.Dir(shim))
+		return home, shim
+	}
+	wantNotFound := func(t *testing.T) {
+		t.Helper()
+		if got, err := ResolveCopilotBinary(context.Background()); !errors.Is(err, ports.ErrAgentBinaryNotFound) {
+			t.Fatalf("ResolveCopilotBinary = %q, %v; want ErrAgentBinaryNotFound", got, err)
+		}
+	}
+	wantBinary := func(t *testing.T, want string) {
+		t.Helper()
+		if got, err := ResolveCopilotBinary(context.Background()); err != nil || got != want {
+			t.Fatalf("ResolveCopilotBinary = %q, %v; want %q", got, err, want)
+		}
+	}
+
+	t.Run("shim alone is not an install", func(t *testing.T) {
+		setup(t)
+		wantNotFound(t)
+	})
+
+	t.Run("the CLI after the shim on PATH is used", func(t *testing.T) {
+		_, shim := setup(t)
+		want := writeExecutable(t, filepath.Join(t.TempDir(), name))
+		t.Setenv("PATH", filepath.Dir(shim)+string(os.PathListSeparator)+filepath.Dir(want))
+		wantBinary(t, want)
+	})
+
+	t.Run("the Linux package link to the shim is still the shim", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Linux package layout")
+		}
+		_, shim := setup(t)
+		bin := t.TempDir()
+		if err := os.Symlink(shim, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+		wantNotFound(t)
+	})
+
+	t.Run("the Windows MSI install is found when PATH lacks it", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("Windows MSI layout")
+		}
+		home, _ := setup(t)
+		wantBinary(t, writeExecutable(t, filepath.Join(home, "GitHubCopilotCLI", name)))
+	})
+}
+
 func writeExecutable(t *testing.T, path string) string {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
