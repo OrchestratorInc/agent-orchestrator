@@ -22,6 +22,7 @@
 // phone.
 
 import { AGY_LOOPBACK_PATH, agyLoopbackRedirect, buildAgyAuthorizeUrl } from "../../../shared/cloud/agy-sign-in";
+import { claudeLoginAccount, type ClaudeLoginAccount } from "../../../shared/cloud/claude-account";
 
 export type LoginDeps = {
 	fetch: typeof fetch;
@@ -53,6 +54,7 @@ export const CLAUDE_MANUAL_REDIRECT = "https://platform.claude.com/oauth/code/ca
 const CLAUDE_SCOPE = "user:inference";
 const CLAUDE_TOKEN_TTL_SECONDS = 31_536_000;
 
+export type ClaudeCredential = { secret: string; account?: ClaudeLoginAccount };
 export type ClaudeLogin = { authorizeUrl: string; verifier: string; state: string; redirectUri: string };
 
 /** Claude's loopback redirect, as the desktop and the CLI register it: any port, /callback. */
@@ -100,12 +102,12 @@ export function parseClaudeCode(pasted: string, expectedState: string): string {
 	return code;
 }
 
-export async function finishClaudeLogin(login: ClaudeLogin, pasted: string, deps: Pick<LoginDeps, "fetch">): Promise<string> {
+export async function finishClaudeLogin(login: ClaudeLogin, pasted: string, deps: Pick<LoginDeps, "fetch">): Promise<ClaudeCredential> {
 	return exchangeClaudeCode(login, parseClaudeCode(pasted, login.state), deps);
 }
 
 /** Exchange an authorization code for the setup token; the redirect must match the authorize request's. */
-export async function exchangeClaudeCode(login: ClaudeLogin, code: string, deps: Pick<LoginDeps, "fetch">): Promise<string> {
+export async function exchangeClaudeCode(login: ClaudeLogin, code: string, deps: Pick<LoginDeps, "fetch">): Promise<ClaudeCredential> {
 	const response = await deps.fetch(CLAUDE_TOKEN_URL, {
 		method: "POST",
 		headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -125,7 +127,7 @@ export async function exchangeClaudeCode(login: ClaudeLogin, code: string, deps:
 	const body = await response.json() as Record<string, unknown>;
 	const token = body.access_token;
 	if (typeof token !== "string" || !token.startsWith("sk-ant-oat")) throw new Error("Claude did not return a setup token.");
-	return token;
+	return { secret: token, account: claudeLoginAccount(body) };
 }
 
 // ---- Codex (ChatGPT) --------------------------------------------------------
