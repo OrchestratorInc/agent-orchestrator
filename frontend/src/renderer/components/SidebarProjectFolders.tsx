@@ -158,6 +158,7 @@ export function FolderDraftRow({ scope, folders, projectRef, flat = false }: { s
 	const { t } = useTranslation();
 	const home = useContext(FolderHomeContext);
 	const queryClient = useQueryClient();
+	const saving = useRef(false);
 	const draft = useSidebarViewStore((state) => (state.folderDraft?.scopeKey === scope.key ? state.folderDraft : null));
 	const setFolderDraft = useSidebarViewStore((state) => state.setFolderDraft);
 	if (!draft) return null;
@@ -176,7 +177,10 @@ export function FolderDraftRow({ scope, folders, projectRef, flat = false }: { s
 					if (byKeyboard) focusHome(projectRef.current, home);
 				}}
 				onSave={(saved, byKeyboard) => {
+					if (saving.current) return;
+					saving.current = true;
 					void createFolder(queryClient, scope, saved, draft.sessionKeys).then((id) => {
+						saving.current = false;
 						close();
 						if (id && byKeyboard) requestAnimationFrame(() => projectRef.current?.querySelector<HTMLElement>(`[data-sidebar-folder="${id}"] button`)?.focus());
 					});
