@@ -83,6 +83,22 @@ function simulateDrag(activeId: string, overId: string) {
 	});
 }
 
+function dispatchPointerEvent(
+	target: Element,
+	type: "pointerdown" | "click",
+	point: { pointerId: number; x: number; y: number; detail: number },
+) {
+	const event = new MouseEvent(type, {
+		bubbles: true,
+		cancelable: true,
+		clientX: point.x,
+		clientY: point.y,
+		detail: point.detail,
+	});
+	Object.defineProperty(event, "pointerId", { value: point.pointerId });
+	fireEvent(target, event);
+}
+
 describe("QueuedMessageDock reorder", () => {
 	it("submits FIFO order when dragging the last row to the top", async () => {
 		const onReorderQueuedTurns = vi.fn().mockResolvedValue(undefined);
@@ -356,6 +372,42 @@ describe("ChatWorkspace queue reorder", () => {
 		expect(
 			within(screen.getByTestId("queued-message-queued-second")).getByRole("button", { name: "Send this queued message now" }),
 		).toBeInTheDocument();
+	});
+
+	it("ignores a second press on the queued delete after the next row slides under the pointer", async () => {
+		const onCancelQueuedTurn = vi.fn().mockResolvedValue(undefined);
+		const queue = (entries: Array<{ id: string; sequence: number; text: string }>) => ({
+			...chatFixture,
+			turns: [
+				...chatFixture.turns,
+				...entries.map((entry) => ({ id: entry.id, state: "queued" as const, requestedAt: `2026-08-11T10:0${entry.sequence - 99}:00Z` })),
+			],
+			items: [
+				...chatFixture.items,
+				...entries.map((entry) => queuedPrompt(entry.id, entry.sequence, "human", entry.text)),
+			],
+		});
+		const chat = (entries: Array<{ id: string; sequence: number; text: string }>) => (
+			<ChatWorkspace snapshot={queue(entries)} onSteer={vi.fn()} onCancelQueuedTurn={onCancelQueuedTurn} />
+		);
+		const first = { id: "queued-first", sequence: 100, text: "first prompt" };
+		const second = { id: "queued-second", sequence: 101, text: "second prompt" };
+		const { rerender } = renderChat(chat([first, second]));
+		const deleteSecond = within(screen.getByTestId("queued-message-queued-second")).getByRole("button", { name: "Delete queued message" });
+		const point = { pointerId: 1, x: 240, y: 80 };
+
+		dispatchPointerEvent(deleteSecond, "pointerdown", { ...point, detail: 0 });
+		dispatchPointerEvent(deleteSecond, "click", { ...point, detail: 1 });
+		expect(onCancelQueuedTurn).toHaveBeenCalledWith("queued-second");
+
+		rerender(chat([first]));
+		const deleteFirst = within(screen.getByTestId("queued-message-queued-first")).getByRole("button", { name: "Delete queued message" });
+		dispatchPointerEvent(deleteFirst, "pointerdown", { ...point, detail: 0 });
+		dispatchPointerEvent(deleteFirst, "click", { ...point, detail: 2 });
+
+		expect(onCancelQueuedTurn).toHaveBeenCalledTimes(1);
+		expect(onCancelQueuedTurn).toHaveBeenCalledWith("queued-second");
+		await act(async () => {});
 	});
 });
 

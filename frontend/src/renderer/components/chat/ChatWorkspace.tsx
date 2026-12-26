@@ -1704,6 +1704,7 @@ function ChatWorkspaceContent({
 	);
 	const stablePromoteQueuedTurn = useStableCallback(onPromoteQueuedTurn);
 	const stableCancelQueuedTurn = useStableCallback(onCancelQueuedTurn);
+	const { guardProps: queuedDeleteGuardProps, arm: armQueuedDeleteGuard } = useQueuedDeleteGuard();
 	const [queueEdit, setQueueEdit] = useState<ChatDraftQueuedEdit | undefined>(
 		() => (draftPersistenceAvailable ? readChatSessionDraft(draftScope).queuedEdit : undefined),
 	);
@@ -1766,11 +1767,12 @@ function ChatWorkspaceContent({
 		async (turnId: string) => {
 			if (!onCancelQueuedTurn) return;
 			if (queueEditRef.current?.turnId === turnId && queueEditRef.current.clientMessageId) return;
+			armQueuedDeleteGuard();
 			await stableCancelQueuedTurn(turnId);
 			const current = queueEditRef.current;
 			if (current?.turnId === turnId && !current.clientMessageId) updateQueueDraft(undefined, current.revision);
 		},
-		[onCancelQueuedTurn, queueEdit, stableCancelQueuedTurn, updateQueueDraft],
+		[armQueuedDeleteGuard, onCancelQueuedTurn, queueEdit, stableCancelQueuedTurn, updateQueueDraft],
 	);
 	// Messages and steers this composer sent that the onboarding funnel waits to see
 	// arrive (FirstTaskFunnel): the chat holding one is what counts as delivered.
@@ -3114,6 +3116,7 @@ function ChatWorkspaceContent({
 			data-chat-find-scope=""
 			onKeyDown={handleChatKeyDown}
 			onClick={handleChatSurfaceClick}
+			{...queuedDeleteGuardProps}
 			aria-label="Chat"
 			className="cursor-chat-surface flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden [font-size:var(--chat-font-size)]"
 			data-session-mode={snapshot.mode}
@@ -9541,6 +9544,46 @@ function steerEchoArrived(item: ConversationItem, echo: SteerEcho): boolean {
 	return item.detail.clientMessageId
 		? item.detail.clientMessageId === echo.clientMessageId
 		: item.sequence > echo.sentAfterSequence && (item.detail.text ?? item.summary) === echo.text;
+}
+
+const QUEUED_DELETE_PRESS_GUARD_MS = 500;
+const QUEUED_DELETE_PRESS_GUARD_RADIUS = 4;
+
+function useQueuedDeleteGuard() {
+	const pressPoint = useRef<{ x: number; y: number } | undefined>(undefined);
+	const guardedPoint = useRef<{ x: number; y: number; until: number } | undefined>(undefined);
+	const swallowedPointers = useRef(new Set<number>());
+	const swallow = (event: { preventDefault: () => void; stopPropagation: () => void }) => {
+		event.preventDefault();
+		event.stopPropagation();
+	};
+	const arm = useCallback(() => {
+		const point = pressPoint.current;
+		if (!point) return;
+		guardedPoint.current = { ...point, until: performance.now() + QUEUED_DELETE_PRESS_GUARD_MS };
+	}, []);
+	const guardProps = useMemo(
+		() => ({
+			onPointerDownCapture: (event: ReactPointerEvent<HTMLElement>) => {
+				swallowedPointers.current.delete(event.pointerId);
+				const point = guardedPoint.current;
+				if (!point || performance.now() >= point.until) return;
+				if (Math.hypot(event.clientX - point.x, event.clientY - point.y) > QUEUED_DELETE_PRESS_GUARD_RADIUS) return;
+				swallowedPointers.current.add(event.pointerId);
+				swallow(event);
+			},
+			onClickCapture: (event: ReactMouseEvent<HTMLElement>) => {
+				const pointerId = (event.nativeEvent as PointerEvent).pointerId;
+				if (pointerId !== undefined && swallowedPointers.current.delete(pointerId)) {
+					swallow(event);
+					return;
+				}
+				pressPoint.current = event.detail > 0 ? { x: event.clientX, y: event.clientY } : undefined;
+			},
+		}),
+		[],
+	);
+	return { guardProps, arm };
 }
 
 /**
