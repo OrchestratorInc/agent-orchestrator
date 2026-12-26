@@ -152,7 +152,7 @@ import { BuildInfoTooltip } from "./BuildInfoTooltip";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { menuFocusReturnTarget } from "./ui/menu-focus";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger, openOnKeyboardFocusOnly } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
 import { ProjectIcon } from "./ProjectIcon";
@@ -1637,7 +1637,7 @@ export const Sidebar = memo(function Sidebar({
 						</Tooltip>
 						{railBell}
 						<Tooltip>
-							<TooltipTrigger asChild>
+							<TooltipTrigger asChild onFocus={openOnKeyboardFocusOnly}>
 								<Pressable
 									data-telemetry-id="sidebar.settings"
 									aria-label={t("shell.settings")}
@@ -3923,7 +3923,7 @@ function FooterAccountRow({
 			{notifications}
 			{configured ? (
 				<Tooltip>
-					<TooltipTrigger asChild>
+					<TooltipTrigger asChild onFocus={openOnKeyboardFocusOnly}>
 						<Button
 							data-telemetry-id="sidebar.settings"
 							aria-label={t("shell.settings")}

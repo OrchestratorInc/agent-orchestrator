@@ -29,6 +29,11 @@ function TooltipTrigger({ ...props }: React.ComponentProps<typeof TooltipPrimiti
 	return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />;
 }
 
+/** `onFocus` for a trigger that gets focus back after a click: only keyboard focus opens its tooltip. */
+function openOnKeyboardFocusOnly(event: React.FocusEvent<HTMLElement>) {
+	if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
+}
+
 /** The user's current first binding for a command (honours custom keybindings), or undefined if unbound. */
 function useShortcutKeys(id: AppShortcutId | undefined): readonly string[] | undefined {
 	const overrides = useKeybindingsStore((state) => state.overrides);
@@ -83,4 +88,4 @@ function TooltipContent({
 	);
 }
 
-export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider, useShortcutKeys };
+export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider, openOnKeyboardFocusOnly, useShortcutKeys };
