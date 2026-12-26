@@ -733,6 +733,23 @@ describe("ChatWorkspace steering", () => {
 		expect(within(screen.getByTestId("queued-message-dock")).getByText("second queued")).toBeVisible();
 	});
 
+	it("keeps a question's queued answer out of the queue while a same-text message stays in it", () => {
+		const base = withQueuedMessages();
+		const snapshot = {
+			...base,
+			items: base.items.map((item) =>
+				item.kind !== "message" || !item.turnId?.startsWith("queued-") ? item
+					: { ...item, text: "Leave it running", ...(item.turnId === "queued-1" ? { clientMessageId: "input-answer:q1" } : {}) },
+			),
+		};
+		render(<ChatWorkspace snapshot={snapshot} onSteer={vi.fn()} />);
+
+		const dock = screen.getByTestId("queued-message-dock");
+		expect(within(dock).queryByTestId("queued-message-queued-1")).not.toBeInTheDocument();
+		expect(within(dock).getByTestId("queued-message-queued-2")).toHaveTextContent("Leave it running");
+		expect(screen.getAllByText("Leave it running")).toHaveLength(1);
+	});
+
 	// A chat that cannot steer a queued message (a Cloud control plane without
 	// queued-steer) offers no Steer on its queue. The button once called nothing
 	// there, yet hid the message and drew it as steered until the next remount

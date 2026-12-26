@@ -8094,6 +8094,153 @@ func TestQueuedInputAnswerSettlesBeforeTheNextTurn(t *testing.T) {
 	}
 }
 
+type deleteAnswerBeforeRecordStore struct {
+	*sqlite.Store
+}
+
+func (s deleteAnswerBeforeRecordStore) ResolveApproval(ctx context.Context, conversationID, requestID, detailJSON string, now time.Time) error {
+	if strings.Contains(detailJSON, `"accept"`) {
+		snapshot, err := s.LoadConversationSnapshot(ctx, conversationID)
+		if err != nil {
+			return err
+		}
+		for _, message := range snapshot.Messages {
+			if message.ClientMessageID == ports.ChatInputAnswerPrefix+requestID {
+				if err := s.CancelQueuedTurnByID(ctx, conversationID, message.TurnID, now); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return s.Store.ResolveApproval(ctx, conversationID, requestID, detailJSON, now)
+}
+
+func TestQueuedInputAnswerLeavingUnsentNoLongerReadsAnswered(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		deleteBeforeRecord bool
+		leave              func(t *testing.T, h *harness, answerTurn string)
+		want               string
+	}{
+		{name: "deleted before the answer was recorded", deleteBeforeRecord: true},
+		{name: "deleted", want: "cancel", leave: func(t *testing.T, h *harness, answerTurn string) {
+			if err := h.svc.CancelQueuedTurn(context.Background(), testSession, answerTurn); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "stopped", want: "cancel", leave: func(t *testing.T, h *harness, answerTurn string) {
+			if err := h.svc.Interrupt(context.Background(), testSession); err != nil {
+				t.Fatal(err)
+			}
+			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return slices.ContainsFunc(s.Turns, func(turn domain.ConversationTurn) bool {
+					return turn.ID == answerTurn && turn.State == domain.TurnStateInterrupted
+				})
+			})
+		}},
+		{name: "interface handoff", want: "cancel", leave: func(t *testing.T, h *harness, _ string) {
+			if _, err := h.st.CancelAllQueuedTurns(context.Background(), h.ctrl.ConversationID(), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "delivered", want: "accept", leave: func(t *testing.T, h *harness, _ string) {
+			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+			if got := awaitSentTexts(h.conv, 2); len(got) != 2 || got[1] != "Start review" {
+				t.Fatalf("provider received %v, want the answer once after the running turn", got)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			if tc.deleteBeforeRecord {
+				h = newHarnessWithConversationAndStore(t, nil, func(st *sqlite.Store) chatsvc.Store { return deleteAnswerBeforeRecordStore{st} })
+			}
+			ctx := context.Background()
+			h.conv.emit(ports.ChatEvent{
+				Kind: ports.ChatEventInputRequested, ProviderItemID: "q1", RequestID: "q1",
+				Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Start review?"},
+			})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 })
+			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "wake", ClientMessageID: "wake", Origin: domain.MessageOriginAutomation}); err != nil {
+				t.Fatal(err)
+			}
+			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+			})
+			h.conv.mu.Lock()
+			h.conv.inputErr = &ports.ChatInputAnswerMessage{Text: "Start review", FinishSend: func(error) {}}
+			h.conv.mu.Unlock()
+			response := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Start review"}}
+			if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err != nil {
+				t.Fatal(err)
+			}
+			if tc.deleteBeforeRecord {
+				deleted, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+				if err != nil || !strings.Contains(string(deleted.Activities[0].Detail), `"action":"cancel"`) {
+					t.Fatalf("answer deleted before it was recorded reads %s, err = %v; want cancel", deleted.Activities[0].Detail, err)
+				}
+				return
+			}
+			sameText, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "Start review", ClientMessageID: "typed", Origin: domain.MessageOriginHuman})
+			if err != nil || sameText.State != domain.TurnStateQueued {
+				t.Fatalf("same-text follow-up = %+v, err = %v", sameText, err)
+			}
+			if err := h.svc.CancelQueuedTurn(ctx, testSession, sameText.ID); err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			answerTurn := ""
+			for _, message := range snapshot.Messages {
+				if message.ClientMessageID == ports.ChatInputAnswerPrefix+"q1" {
+					answerTurn = message.TurnID
+				}
+			}
+			if answerTurn == "" || !strings.Contains(string(snapshot.Activities[0].Detail), `"action":"accept"`) {
+				t.Fatalf("deleting a same-text message changed the answer: turn %q, detail %s", answerTurn, snapshot.Activities[0].Detail)
+			}
+			tc.leave(t, h, answerTurn)
+			after, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(after.Activities[0].Detail), `"action":"`+tc.want+`"`) {
+				t.Fatalf("question detail = %s, want action %s", after.Activities[0].Detail, tc.want)
+			}
+		})
+	}
+}
+
+type failingWithdrawStore struct {
+	*sqlite.Store
+}
+
+func (failingWithdrawStore) WithdrawUnsentInputAnswers(context.Context, string, time.Time) error {
+	return errors.New("withdraw failed")
+}
+
+func TestQueuedInputAnswerStaysSentWhenWithdrawalFails(t *testing.T) {
+	h := newHarnessWithConversationAndStore(t, nil, func(st *sqlite.Store) chatsvc.Store { return failingWithdrawStore{st} })
+	ctx := context.Background()
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderItemID: "q1", RequestID: "q1",
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Start review?"},
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 })
+	outcome := errors.New("not finished")
+	h.conv.mu.Lock()
+	h.conv.inputErr = &ports.ChatInputAnswerMessage{Text: "Start review", FinishSend: func(err error) { outcome = err }}
+	h.conv.mu.Unlock()
+	response := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Start review"}}
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err != nil || outcome != nil {
+		t.Fatalf("resolve = %v, finish = %v; a failed withdrawal must not fail a recorded answer", err, outcome)
+	}
+}
+
 func TestUnconfirmedAnswerKeepsReceiptOnRetry(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()

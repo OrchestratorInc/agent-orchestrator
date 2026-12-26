@@ -3655,13 +3655,31 @@ func (s *Store) CancelQueuedTurns(
 ) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.CancelQueuedConversationTurns(ctx, gen.CancelQueuedConversationTurnsParams{
-		CompletedAt:    sql.NullTime{Time: now, Valid: true},
-		ConversationID: conversationID,
-		RequestedAt:    cutoff,
-		CurrentHarness: string(harness),
+	return s.inTx(ctx, "cancel queued turns", func(q *gen.Queries) error {
+		if err := q.CancelQueuedConversationTurns(ctx, gen.CancelQueuedConversationTurnsParams{
+			CompletedAt:    sql.NullTime{Time: now, Valid: true},
+			ConversationID: conversationID,
+			RequestedAt:    cutoff,
+			CurrentHarness: string(harness),
+		}); err != nil {
+			return errors.Errorf("cancel queued turns for %s: %w", conversationID, err)
+		}
+		return withdrawUnsentInputAnswers(ctx, q, conversationID, now)
+	})
+}
+
+// WithdrawUnsentInputAnswers marks a question cancelled when its queued answer left the queue unsent.
+func (s *Store) WithdrawUnsentInputAnswers(ctx context.Context, conversationID string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return withdrawUnsentInputAnswers(ctx, s.qw, conversationID, now)
+}
+
+func withdrawUnsentInputAnswers(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) error {
+	if err := q.WithdrawUnsentConversationInputAnswers(ctx, gen.WithdrawUnsentConversationInputAnswersParams{
+		UpdatedAt: now, ConversationID: conversationID,
 	}); err != nil {
-		return errors.Errorf("cancel queued turns for %s: %w", conversationID, err)
+		return errors.Errorf("withdraw unsent answers for %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -3670,13 +3688,24 @@ func (s *Store) CancelQueuedTurns(
 func (s *Store) DropQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time) (int64, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.DropQueuedConversationTurns(ctx, gen.DropQueuedConversationTurnsParams{
-		CompletedAt:    sql.NullTime{Time: now, Valid: true},
-		ConversationID: conversationID,
-		RequestedAt:    cutoff,
+	var rows int64
+	err := s.inTx(ctx, "drop queued turns", func(q *gen.Queries) error {
+		var err error
+		rows, err = q.DropQueuedConversationTurns(ctx, gen.DropQueuedConversationTurnsParams{
+			CompletedAt:    sql.NullTime{Time: now, Valid: true},
+			ConversationID: conversationID,
+			RequestedAt:    cutoff,
+		})
+		if err != nil {
+			return errors.Errorf("drop queued turns for %s: %w", conversationID, err)
+		}
+		if rows == 0 {
+			return nil
+		}
+		return withdrawUnsentInputAnswers(ctx, q, conversationID, now)
 	})
 	if err != nil {
-		return 0, errors.Errorf("drop queued turns for %s: %w", conversationID, err)
+		return 0, err
 	}
 	return rows, nil
 }
@@ -3691,12 +3720,20 @@ func (s *Store) CancelAllQueuedTurns(
 ) (int, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.CancelAllQueuedConversationTurns(ctx, gen.CancelAllQueuedConversationTurnsParams{
-		CompletedAt:    sql.NullTime{Time: now, Valid: true},
-		ConversationID: conversationID,
+	var rows int64
+	err := s.inTx(ctx, "cancel all queued turns", func(q *gen.Queries) error {
+		var err error
+		rows, err = q.CancelAllQueuedConversationTurns(ctx, gen.CancelAllQueuedConversationTurnsParams{
+			CompletedAt:    sql.NullTime{Time: now, Valid: true},
+			ConversationID: conversationID,
+		})
+		if err != nil {
+			return errors.Errorf("cancel all queued turns for %s: %w", conversationID, err)
+		}
+		return withdrawUnsentInputAnswers(ctx, q, conversationID, now)
 	})
 	if err != nil {
-		return 0, errors.Errorf("cancel all queued turns for %s: %w", conversationID, err)
+		return 0, err
 	}
 	return int(rows), nil
 }
@@ -3710,19 +3747,21 @@ func (s *Store) CancelQueuedTurnByID(
 ) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.CancelQueuedConversationTurnByID(ctx,
-		gen.CancelQueuedConversationTurnByIDParams{
-			CompletedAt:    sql.NullTime{Time: now, Valid: true},
-			ID:             turnID,
-			ConversationID: conversationID,
-		})
-	if err != nil {
-		return errors.Errorf("cancel queued turn %s: %w", turnID, err)
-	}
-	if rows == 0 {
-		return errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
-	}
-	return nil
+	return s.inTx(ctx, "cancel queued turn", func(q *gen.Queries) error {
+		rows, err := q.CancelQueuedConversationTurnByID(ctx,
+			gen.CancelQueuedConversationTurnByIDParams{
+				CompletedAt:    sql.NullTime{Time: now, Valid: true},
+				ID:             turnID,
+				ConversationID: conversationID,
+			})
+		if err != nil {
+			return errors.Errorf("cancel queued turn %s: %w", turnID, err)
+		}
+		if rows == 0 {
+			return errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
+		}
+		return withdrawUnsentInputAnswers(ctx, q, conversationID, now)
+	})
 }
 
 // ErrInvalidQueuedTurnOrder is domain.ErrInvalidQueuedTurnOrder.

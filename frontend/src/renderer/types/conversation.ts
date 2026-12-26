@@ -1324,6 +1324,10 @@ export function isUserQueuePrompt(item: ConversationItem): item is ConversationM
 		(item.origin === "human" || (item.origin === "automation" && Boolean(item.authoredByUser)));
 }
 
+export function isQuestionAnswer(item: ConversationItem): boolean {
+	return item.kind === "message" && Boolean(item.clientMessageId?.startsWith("input-answer:"));
+}
+
 /**
  * Turn ids the timeline does not draw, because their message shows elsewhere.
  *

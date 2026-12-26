@@ -330,6 +330,7 @@ import {
 	fullQueuedTurnOrder,
 	hiddenTimelineTurnIds,
 	isUserQueuePrompt,
+	isQuestionAnswer,
 	needsReauth,
 	queuedTurnIds,
 	turnsThatDidWork,
@@ -471,7 +472,7 @@ function useQueuedMessages(snapshot: ConversationSnapshot, excludeTurnId?: strin
 	return useMemo(() => {
 		const messagesByTurn = new Map(
 			snapshot.items
-				.filter((item): item is ConversationMessage => isUserQueuePrompt(item) && Boolean(item.turnId))
+				.filter((item): item is ConversationMessage => isUserQueuePrompt(item) && !isQuestionAnswer(item) && Boolean(item.turnId))
 				.map((message) => [message.turnId as string, message]),
 		);
 		const next = snapshot.turns.flatMap((queuedTurn) => {
@@ -5866,7 +5867,10 @@ export function Timeline({
 	const grouped = useMemo(() => {
 		const hiddenTurns = hiddenTimelineTurnIds(snapshot);
 		if (openingTurnId) hiddenTurns.delete(openingTurnId);
-		if (queuedInline) for (const turn of snapshot.turns) if (turn.state === "queued") hiddenTurns.delete(turn.id);
+		if (queuedInline) {
+			const answerTurns = new Set(snapshot.items.flatMap((item) => isQuestionAnswer(item) && item.turnId ? [item.turnId] : []));
+			for (const turn of snapshot.turns) if (turn.state === "queued" && !answerTurns.has(turn.id)) hiddenTurns.delete(turn.id);
+		}
 		const firstTurn = snapshot.turns[0];
 		if (openingPending && firstTurn) hiddenTurns.delete(firstTurn.id);
 		// An AO action outlives a rolled-back or hidden turn, so it stands on its own there.

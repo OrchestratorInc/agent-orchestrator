@@ -136,6 +136,7 @@ type Store interface {
 	RejectEditDelivery(ctx context.Context, conversationID, clientMessageID string, kind domain.ConversationEditRejectionKind, message string, now time.Time) error
 	CancelQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time, harness domain.AgentHarness) error
 	DropQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time) (int64, error)
+	WithdrawUnsentInputAnswers(ctx context.Context, conversationID string, now time.Time) error
 	CancelAllQueuedTurns(ctx context.Context, conversationID string, now time.Time) (int, error)
 	CancelQueuedTurnByID(ctx context.Context, conversationID, turnID string, now time.Time) error
 	QueuedTurnMessage(ctx context.Context, conversationID, turnID string) (domain.ConversationMessage, error)
@@ -3705,6 +3706,11 @@ func (c *Controller) finishInputSend(
 	}
 	if err == nil {
 		err = c.recordInputResponse(context.WithoutCancel(ctx), requestID, response)
+	}
+	if err == nil {
+		if withdrawErr := c.store.WithdrawUnsentInputAnswers(context.WithoutCancel(ctx), c.conversation.ID, c.now()); withdrawErr != nil {
+			c.log.Error("withdraw unsent answer failed", "session", c.sessionID, "request", requestID, "error", withdrawErr)
+		}
 	}
 	msg.FinishSend(err)
 	return err

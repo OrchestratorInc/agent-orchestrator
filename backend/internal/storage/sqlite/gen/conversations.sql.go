@@ -7524,3 +7524,47 @@ func (q *Queries) UpdateQueuedConversationTurnRequestedAt(ctx context.Context, a
 	}
 	return result.RowsAffected()
 }
+
+const withdrawUnsentConversationInputAnswers = `-- name: WithdrawUnsentConversationInputAnswers :exec
+UPDATE conversation_activities
+SET detail_json = json_patch(detail_json, '{"action":"cancel","content":null}'),
+    revision = revision + 1,
+    updated_at = ?1
+WHERE conversation_activities.conversation_id = ?2
+  AND conversation_activities.status = 'resolved'
+  AND conversation_activities.request_id <> ''
+  AND json_extract(conversation_activities.detail_json, '$.action') = 'accept'
+  AND EXISTS (
+      SELECT 1 FROM conversation_messages AS answer
+      JOIN conversation_turns AS turn ON turn.id = answer.turn_id
+      WHERE answer.conversation_id = conversation_activities.conversation_id
+        AND answer.role = 'user'
+        AND (answer.client_message_id = 'input-answer:' || conversation_activities.request_id
+          OR (answer.client_message_id LIKE 'input-answer:retry:%'
+            AND substr(answer.client_message_id, -length(conversation_activities.request_id) - 1) = ':' || conversation_activities.request_id))
+        AND turn.state IN ('cancelled', 'interrupted')
+        AND turn.started_at IS NULL
+        AND turn.promoted_to_turn_id IS NULL
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_messages AS answer
+      JOIN conversation_turns AS turn ON turn.id = answer.turn_id
+      WHERE answer.conversation_id = conversation_activities.conversation_id
+        AND answer.role = 'user'
+        AND (answer.client_message_id = 'input-answer:' || conversation_activities.request_id
+          OR (answer.client_message_id LIKE 'input-answer:retry:%'
+            AND substr(answer.client_message_id, -length(conversation_activities.request_id) - 1) = ':' || conversation_activities.request_id))
+        AND turn.state NOT IN ('cancelled', 'interrupted', 'failed')
+  )
+`
+
+type WithdrawUnsentConversationInputAnswersParams struct {
+	UpdatedAt      time.Time
+	ConversationID string
+}
+
+// A question's answer that left the queue without being sent no longer reads as answered.
+func (q *Queries) WithdrawUnsentConversationInputAnswers(ctx context.Context, arg WithdrawUnsentConversationInputAnswersParams) error {
+	_, err := q.db.ExecContext(ctx, withdrawUnsentConversationInputAnswers, arg.UpdatedAt, arg.ConversationID)
+	return err
+}
