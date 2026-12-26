@@ -839,6 +839,13 @@ async function completeCloudSignIn(
   dataDir: string,
 ): Promise<CompletedCloudSignIn> {
   if (!workos) throw new Error("WorkOS is not configured.");
+  if (code === null && callbackState === null) {
+    // The return page drops its query, so reloading its tab opens the bare link.
+    const { session, pkce } = await withAuthMutation(dataDir, () => readAuthStore(dataDir));
+    if (session && !isLocalSession(session) && !pkce) {
+      return { account: publicAccount(session), exchanged: false, pendingKept: false };
+    }
+  }
   if (!code || !callbackState) throw new Error("WorkOS callback is incomplete.");
 
   const callbackDigest = createHash("sha256")
@@ -906,7 +913,7 @@ export async function handleCloudDeepLink(
   let completed: CompletedCloudSignIn;
   try {
     const error = url.searchParams.get("error");
-    if (error) {
+    if (error !== null) {
       throw new Error(
         url.searchParams.get("error_description") || `WorkOS sign-in failed: ${error}`,
       );
@@ -955,7 +962,7 @@ function startLoopbackCallbackServer(dataDir: string): void {
     void (async () => {
       try {
         const error = requestURL.searchParams.get("error");
-        if (error) {
+        if (error !== null) {
           throw new Error(
             requestURL.searchParams.get("error_description") ||
               `WorkOS sign-in failed: ${error}`,

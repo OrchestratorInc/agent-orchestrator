@@ -234,6 +234,37 @@ describe("native WorkOS authentication", () => {
     expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
   });
 
+  it("quietly returns to a signed-in app when a reloaded return page opens the bare link", async () => {
+    const states: unknown[] = [];
+    await beginCloudSignIn(dataDir);
+    const account = (await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir))?.account;
+    const saved = await readAuthStore(dataDir);
+    setCloudSignInStateListener((state) => states.push(state));
+    try {
+      for (const bare of ["ao-app://callback", "ao-app://callback?web_distinct_id=visitor_123"]) {
+        await expect(handleCloudDeepLink(bare, dataDir)).resolves.toEqual({ account, exchanged: false, pendingKept: false });
+      }
+      expect(states).toEqual([]);
+      await expect(readAuthStore(dataDir)).resolves.toEqual(saved);
+
+      for (const partial of ["ao-app://callback?code=code_123", "ao-app://callback?state=state_123"]) {
+        await expect(handleCloudDeepLink(partial, dataDir)).rejects.toThrow("WorkOS callback is incomplete");
+      }
+      await expect(handleCloudDeepLink("ao-app://callback?error=", dataDir)).rejects.toThrow("WorkOS sign-in failed");
+
+      await beginCloudSignIn(dataDir);
+      const pending = await readAuthStore(dataDir);
+      await expect(handleCloudDeepLink("ao-app://callback", dataDir)).rejects.toThrow("WorkOS callback is incomplete");
+      await expect(readAuthStore(dataDir)).resolves.toEqual(pending);
+
+      await signOutCloud(dataDir);
+      await expect(handleCloudDeepLink("ao-app://callback", dataDir)).rejects.toThrow("WorkOS callback is incomplete");
+      expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
+    } finally {
+      setCloudSignInStateListener(null);
+    }
+  });
+
   it("does not restore a signed-out account when its old return button is clicked", async () => {
     await beginCloudSignIn(dataDir);
     const callback = "ao-app://callback?code=code_123&state=state_123";
