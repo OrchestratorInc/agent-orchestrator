@@ -428,20 +428,25 @@ func (l *agentLauncher) endpointEnv(spec LaunchSpec, accountEnv map[string]strin
 	if len(accountEnv) == 0 || stored != nil {
 		return env, nil
 	}
-	if strings.TrimSpace(env[harnessSpec.BaseURLEnv]) == "" {
-		env[harnessSpec.BaseURLEnv] = ""
-		for key := range accountEnv {
-			delete(env, key)
-		}
-		return env, nil
-	}
+	hasURL := strings.TrimSpace(env[harnessSpec.BaseURLEnv]) != ""
 	hasKey := false
 	for _, name := range harnessSpec.KeyEnv {
-		env[name] = strings.TrimSpace(env[name])
-		hasKey = hasKey || env[name] != ""
+		hasKey = hasKey || strings.TrimSpace(env[name]) != ""
+	}
+	if !hasURL {
+		env[harnessSpec.BaseURLEnv] = ""
+		if !hasKey {
+			for key := range accountEnv {
+				delete(env, key)
+			}
+			return env, nil
+		}
 	}
 	if !hasKey {
 		return nil, errors.Errorf("%w: set a project endpoint key or remove %s", harnessendpoint.ErrIncompleteOverride, harnessSpec.BaseURLEnv)
+	}
+	for _, name := range harnessSpec.KeyEnv {
+		env[name] = strings.TrimSpace(env[name])
 	}
 	return env, nil
 }

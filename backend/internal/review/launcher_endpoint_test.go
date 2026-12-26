@@ -289,7 +289,9 @@ func TestLauncherKeepsSavedAccountKeyOffProjectGateway(t *testing.T) {
 		wantKey string
 		wantErr bool
 	}{
-		{name: "bare project key", project: map[string]string{"ANTHROPIC_API_KEY": "project-key"}, wantKey: "account-key"},
+		{name: "saved account key", wantKey: "account-key"},
+		{name: "bare project key", project: map[string]string{"ANTHROPIC_API_KEY": "project-key"}, wantKey: "project-key"},
+		{name: "bare project bearer token", project: map[string]string{"ANTHROPIC_AUTH_TOKEN": "project-key"}},
 		{name: "gateway without key", project: map[string]string{"ANTHROPIC_BASE_URL": "https://project.example.com"}, wantErr: true},
 		{name: "gateway with its own key", project: map[string]string{"ANTHROPIC_BASE_URL": "https://project.example.com", "ANTHROPIC_AUTH_TOKEN": "project-key"}},
 	} {
