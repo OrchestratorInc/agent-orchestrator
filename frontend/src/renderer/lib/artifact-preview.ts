@@ -9,10 +9,12 @@ import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFil
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { artifactContentUrl } from "./artifact-content-url";
 import type { ArtifactRow } from "./artifacts";
+import { aoBridge } from "./bridge";
 import { isDelimitedTextPath } from "./delimited-text";
 import { downscaledImage, requestDownscaledImage } from "./downscaled-image";
 import { LOCAL_HOST } from "./hosts";
-import { isMermaidPath, isRasterImagePath } from "./image-files";
+import { fileMediaKind } from "./file-media";
+import { isMermaidPath, isRasterImagePath, isSvgPath } from "./image-files";
 import { isMarkdownPreviewPath } from "./markdown-frontmatter";
 
 const ARTIFACT_PREVIEW_HOST_LABEL = "ao-preview-artifact";
@@ -48,6 +50,12 @@ export function isArtifactTextPreview(path: string, kind: string): boolean {
 	return kind === "markdown" || isMarkdownPreviewPath(path) || PLAIN_TEXT.test(path) || isDelimitedTextPath(path) || isMermaidPath(path);
 }
 
+/** Whether a card draws a preview of this file rather than its icon. */
+export function hasArtifactPreview(row: Pick<ArtifactRow, "path" | "kind">): boolean {
+	return row.kind === "html" || isArtifactTextPreview(row.path, row.kind) || isRasterImagePath(row.path) || isSvgPath(row.path)
+		|| /\.pdf$/i.test(row.path) || fileMediaKind(row.path) === "video";
+}
+
 export function keyedSignal() {
 	const listeners = new Map<string, Set<() => void>>();
 	return {
@@ -70,6 +78,7 @@ const statuses = new Map<string, "missing" | "ready">();
 const statusSignal = keyedSignal();
 const breaks = new Map<string, number>();
 const loadedSnapshots = new Map<string, HTMLImageElement>();
+const lastShown = new Map<string, string>();
 const warmingSnapshots = new Map<string, HTMLImageElement>();
 let speculativeDownscaleController: AbortController | undefined;
 let activeDownscaleController: AbortController | undefined;
@@ -110,6 +119,26 @@ export function artifactSnapshotJob(row: ArtifactRow, appearance: string, size: 
 		styleTheme,
 		size,
 	};
+}
+
+function pictureKey(job: ArtifactSnapshotJob): string {
+	return JSON.stringify([job.sessionId, job.path, job.theme, job.styleTheme, job.size ?? ""]);
+}
+
+/** The picture a card last showed for this file, whatever its version. An account's own is never kept: it must go with a sign-out. */
+export function lastShownSnapshot(job: ArtifactSnapshotJob): string | undefined {
+	return isAccountBoundSnapshot(job) ? undefined : lastShown.get(pictureKey(job));
+}
+
+export function rememberShownSnapshot(job: ArtifactSnapshotJob, src: string): void {
+	if (!isAccountBoundSnapshot(job)) lastShown.set(pictureKey(job), src);
+}
+
+/** For a file that was deleted: its pictures go, and a new file at its path never shows them. */
+export function discardDeletedSnapshots(file: Pick<ArtifactSnapshotJob, "sessionId" | "path" | "hostId" | "cloud">): void {
+	const prefix = JSON.stringify([file.sessionId, file.path]).replace(/]$/, ",");
+	for (const key of [...lastShown.keys()]) if (key.startsWith(prefix)) lastShown.delete(key);
+	void aoBridge.artifactSnapshot.discard(file).catch(() => undefined);
 }
 
 export function getSnapshotStatus(url: string): "missing" | "ready" | undefined {

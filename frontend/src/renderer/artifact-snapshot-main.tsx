@@ -29,13 +29,21 @@ const QUIET_PDF_MS = 1_200;
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { networkMode: "always", retry: false, refetchOnWindowFocus: false } } });
 let activity = Date.now();
+let frame = 0;
+let painted = false;
 let quietMs = QUIET_MS;
 let started = false;
 let mounted: { root: Root; observer: MutationObserver } | undefined;
 const loadedFrames = new WeakSet<Element>();
 
+/** The window paints a few times a second: without a frame since the last change, main would capture the artifact before this one. */
 function bump() {
 	activity = Date.now();
+	painted = false;
+	cancelAnimationFrame(frame);
+	frame = requestAnimationFrame(() => {
+		frame = requestAnimationFrame(() => { painted = true; });
+	});
 }
 
 function state(): State {
@@ -45,7 +53,7 @@ function state(): State {
 	if (reported === "unavailable") return "unavailable";
 	if (reported === "error") return "error";
 	if (!started || reported !== "content" || !root) return "loading";
-	if (Date.now() - activity < quietMs || document.fonts.status !== "loaded") return "loading";
+	if (!painted || Date.now() - activity < quietMs || document.fonts.status !== "loaded") return "loading";
 	for (const image of root.querySelectorAll("img")) if (!image.complete) return "loading";
 	for (const video of root.querySelectorAll("video")) if (video.readyState < 2) return "loading";
 	// An HTML page can take longer than the quiet period to load; a frame still loading is a blank or half-drawn card.

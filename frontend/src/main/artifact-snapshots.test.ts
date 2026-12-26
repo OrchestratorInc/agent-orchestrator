@@ -110,6 +110,109 @@ describe("artifact snapshot store", () => {
 		expect(peak).toBe(1);
 	});
 
+	describe("with work made ahead", () => {
+		const gated = () => {
+			const order: string[] = [];
+			const gates = new Map<string, () => void>();
+			const render = (slot: string) => (request: ArtifactSnapshotJob) => new Promise<Buffer>((resolve) => {
+				order.push(`${slot}:${request.path}@${request.updatedAt.slice(11, 13)}`);
+				gates.set(request.path, () => resolve(Buffer.from(request.updatedAt)));
+			});
+			return { order, gates, store: createArtifactSnapshotStore({ directory, render: render("main"), spareRender: render("spare"), gapMs: 0 }) };
+		};
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+		it("lets cards go first, uses the spare window only for them, and joins a card to work already waiting", async () => {
+			const { order, gates, store } = gated();
+			const running = store.request(job({ path: "ahead-1.md" }), { ahead: true });
+			await vi.waitFor(() => expect(order).toEqual(["main:ahead-1.md@10"]));
+			const later = store.request(job({ path: "ahead-2.md" }), { ahead: true });
+			const wanted = store.request(job({ path: "ahead-3.md" }), { ahead: true });
+			await settle();
+			expect(order).toHaveLength(1);
+
+			const card = store.request(job({ path: "ahead-3.md" }));
+			await vi.waitFor(() => expect(order[1]).toBe("spare:ahead-3.md@10"));
+			gates.get("ahead-1.md")!();
+			await running;
+			await settle();
+			expect(order).toHaveLength(2);
+			const newest = store.request(job({ path: "ahead-4.md" }), { ahead: true });
+			await settle();
+			gates.get("ahead-3.md")!();
+			expect(await card).toEqual(await wanted);
+			await vi.waitFor(() => expect(order[2]).toBe("main:ahead-4.md@10"));
+			gates.get("ahead-4.md")!();
+			await newest;
+			await vi.waitFor(() => expect(order[3]).toBe("main:ahead-2.md@10"));
+			gates.get("ahead-2.md")!();
+			await later;
+		});
+
+		it("makes the pictures of cards that show only an icon first: web pages, PDFs and videos", async () => {
+			const { order, gates, store } = gated();
+			const text = { kind: "text" };
+			const asked = [store.request(job({ path: "1.md", ...text })), store.request(job({ path: "2.md", ...text }))];
+			await vi.waitFor(() => expect(order).toHaveLength(2));
+			for (const [path, kind] of [["old.md", "text"], ["page.html", "html"], ["guide.pdf", "file"], ["clip.mp4", "file"], ["table.csv", "text"], ["new.md", "text"]] as const) {
+				asked.push(store.request(job({ path, kind })));
+				await settle();
+			}
+			for (let done = 0; done < asked.length; done += 1) {
+				await vi.waitFor(() => expect(order.length).toBeGreaterThan(done));
+				gates.get(order[done]!.replace(/^\w+:|@.*$/g, ""))!();
+				await settle();
+			}
+			await Promise.all(asked);
+			expect(order.slice(2).map((entry) => entry.replace(/^\w+:|@.*$/g, ""))).toEqual(["clip.mp4", "guide.pdf", "page.html", "new.md", "table.csv", "old.md"]);
+		});
+
+		it("does not keep a render its file outran: edited or deleted meanwhile", async () => {
+			const { order, gates, store } = gated();
+			const kept = job({ path: "edited.md", updatedAt: "2026-11-10T09:00:00Z" });
+			const first = store.request(kept);
+			await vi.waitFor(() => expect(order).toHaveLength(1));
+			gates.get("edited.md")!();
+			await first;
+
+			const outran = job({ path: "edited.md" });
+			const edited = job({ path: "edited.md", updatedAt: "2026-11-10T11:00:00Z" });
+			const stale = store.request(outran);
+			await vi.waitFor(() => expect(order).toHaveLength(2));
+			await store.discard(edited, edited.updatedAt);
+			gates.get("edited.md")!();
+			expect(await stale).toBeNull();
+			expect(await store.get(outran)).toBeNull();
+			expect(await store.get(kept)).not.toBeNull();
+
+			const fresh = store.request(edited);
+			await vi.waitFor(() => expect(order).toHaveLength(3));
+			await store.discard(edited);
+			gates.get("edited.md")!();
+			expect(await fresh).toBeNull();
+			expect((await fs.readdir(directory)).filter((name) => name.endsWith(".webp"))).toEqual([]);
+
+			const again = store.request(edited);
+			await vi.waitFor(() => expect(order).toHaveLength(4));
+			gates.get("edited.md")!();
+			expect(await again).not.toBeNull();
+		});
+
+		it("removes a deleted file's pictures, and no other file's", async () => {
+			const store = createArtifactSnapshotStore({ directory, render: async () => Buffer.from("x"), gapMs: 0 });
+			await store.request(job({ path: "gone.md" }));
+			await store.request(job({ path: "gone.md", theme: "light", size: "5:4" }));
+			await store.request(job({ path: "stays.md" }));
+			const oldName = path.join(directory, `${"a".repeat(40)}.webp`);
+			await fs.writeFile(oldName, "x");
+			await store.discard(job({ path: "gone.md" }));
+			await expect(fs.stat(oldName)).rejects.toThrow();
+			expect(await store.get(job({ path: "gone.md" }))).toBeNull();
+			expect(await store.get(job({ path: "gone.md", theme: "light", size: "5:4" }))).toBeNull();
+			expect(await store.get(job({ path: "stays.md" }))).not.toBeNull();
+		});
+	});
+
 	it("does not retry a failed render until the retry delay has passed", async () => {
 		let clock = 1_000;
 		const render = vi.fn<() => Promise<Buffer>>().mockRejectedValueOnce(new Error("boom")).mockResolvedValue(Buffer.from("ok"));
@@ -334,32 +437,32 @@ describe("artifact snapshot store", () => {
 		const store = createArtifactSnapshotStore({ directory, render: async () => Buffer.alloc(10) });
 		await fs.mkdir(directory, { recursive: true });
 		for (let n = 0; n < 4_010; n++) {
-			const file = path.join(directory, `${String(n).padStart(40, "0")}.webp`);
+			const file = path.join(directory, `0-${String(n).padStart(40, "0")}.webp`);
 			await fs.writeFile(file, "x");
 			await fs.utimes(file, new Date(1_000 + n), new Date(1_000 + n));
 		}
 		await store.prune();
 		const left = await fs.readdir(directory);
 		expect(left.length).toBe(4_000);
-		expect(left).not.toContain(`${"0".padStart(40, "0")}.webp`);
-		expect(left).toContain(`${"4009".padStart(40, "0")}.webp`);
+		expect(left).not.toContain(`0-${"0".padStart(40, "0")}.webp`);
+		expect(left).toContain(`0-${"4009".padStart(40, "0")}.webp`);
 	});
 });
 
 describe("registerArtifactSnapshotIpc", () => {
 	it("renders only well-formed jobs, and answers whether the snapshot is now cached", async () => {
 		const handlers = new Map<string, (event: unknown, value: unknown) => unknown>();
-		const store = { request: vi.fn<(request: ArtifactSnapshotJob) => Promise<Buffer | null | typeof SNAPSHOT_DROPPED>>(async () => Buffer.from("b")) };
+		const store = { request: vi.fn<(request: ArtifactSnapshotJob) => Promise<Buffer | null | typeof SNAPSHOT_DROPPED>>(async () => Buffer.from("b")), discard: vi.fn(async () => undefined) };
 		registerArtifactSnapshotIpc({ ipcMain: { handle: (channel, handler) => void handlers.set(channel, handler as never) }, store });
 		const request = handlers.get("artifactSnapshot:request")!;
 		expect(await request({}, { nope: true })).toBe(false);
 		expect(await request({}, job({ hostId: 42 as unknown as string }))).toBe(false);
 		expect(store.request).not.toHaveBeenCalled();
 		expect(await request({}, job({ hostId: "host-2" }))).toBe(true);
-		expect(store.request).toHaveBeenLastCalledWith(expect.objectContaining({ hostId: "host-2" }));
+		expect(store.request).toHaveBeenLastCalledWith(expect.objectContaining({ hostId: "host-2" }), { ahead: false });
 		expect(await request({}, job())).toBe(true);
 		store.request.mockResolvedValueOnce(SNAPSHOT_DROPPED).mockResolvedValueOnce(null);
-		expect(await request({}, job())).toBe(false);
+		expect(await request({}, job())).toBeNull();
 		expect(await request({}, job())).toBe(false);
 	});
 });
