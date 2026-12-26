@@ -259,7 +259,7 @@ func TestProjectConfigFlagsListsEveryFieldFlag(t *testing.T) {
 
 // storedProjectConfig carries fields set in the desktop app that no
 // set-config flag manages (effort, preRemove, workersRequestReview, browserTemporary).
-const storedProjectConfig = `{"sessionPrefix":"old","env":{"KEEP":"1"},"preRemove":["make clean"],` +
+const storedProjectConfig = `{"sessionPrefix":"old","orchestrator":{"agentConfig":{"model":""}},"env":{"KEEP":"1"},"preRemove":["make clean"],` +
 	`"agentConfig":{"model":"m1","effort":"high"},"worker":{"agent":"codex","agentConfig":{"effort":"medium"}},` +
 	`"reviewers":[{"harness":"claude-code","agentConfig":{"effort":"max"}}],"workersRequestReview":true,"browserTemporary":true}`
 
@@ -340,6 +340,27 @@ func TestProjectSetConfig_FlagsUpdateOnlyChangedFields(t *testing.T) {
 				cfg.SessionPrefix = ""
 			},
 		},
+		{
+			name: "a role's model and effort keep the rest of the role",
+			args: []string{"--worker-model", "gpt-6", "--worker-effort", "low", "--reviewer-model", "opus"},
+			change: func(cfg *domain.ProjectConfig) {
+				cfg.Worker.AgentConfig.Model, cfg.Worker.AgentConfig.Effort = "gpt-6", "low"
+				cfg.Reviewers[0].AgentConfig.Model = "opus"
+			},
+		},
+		{
+			name: "another agent does not keep the old one's model or effort, nor the project's model",
+			args: []string{"--worker-agent", "claude-code", "--reviewer-agent", "codex"},
+			change: func(cfg *domain.ProjectConfig) {
+				cfg.Worker = domain.RoleOverride{Harness: "claude-code", AgentConfig: domain.AgentConfig{DefaultModel: true}}
+				cfg.Reviewers = []domain.ReviewerConfig{{Harness: "codex"}}
+			},
+		},
+		{
+			name:   "an empty reviewer agent follows the worker",
+			args:   []string{"--reviewer-agent", ""},
+			change: func(cfg *domain.ProjectConfig) { cfg.Reviewers = nil },
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -362,6 +383,67 @@ func TestProjectSetConfig_FlagsUpdateOnlyChangedFields(t *testing.T) {
 				t.Fatalf("PUT config = %+v\nwant %+v", got, want)
 			}
 		})
+	}
+}
+
+func TestProjectDefaultAgentsAreShownAndPinned(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var put []byte
+	defaults := `{"worker":{"agent":"codex","model":"gpt-6","modelSource":"role","effort":"medium","effortSource":"agent"},"orchestrator":{},
+		"reviewer":{"agent":"codex","model":"gpt-6","modelSource":"worker","effort":"medium","effortSource":"agent"}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/projects/demo":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","config":{"agentConfig":{"model":"gpt-5"},"worker":{"agent":"codex","agentConfig":{"model":"gpt-6"}}}}}`)
+		case "GET /api/v1/projects/demo/default-agents":
+			if defaults == "" {
+				w.WriteHeader(http.StatusForbidden)
+			}
+			_, _ = io.WriteString(w, defaults)
+		case "PUT /api/v1/projects/demo/config":
+			put, _ = io.ReadAll(r.Body)
+			_, _ = io.WriteString(w, `{"project":{"id":"demo"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, errOut, err := executeCLI(t, deps, "orchestrator", "get", "demo")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, errOut)
+	}
+	for _, want := range []string{"model: gpt-6 (set here)", "effort: medium (agent default)", "orchestrator  not set", "model: gpt-6 (from worker)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("get lacks %q:\n%s", want, out)
+		}
+	}
+	if _, errOut, err := executeCLI(t, deps, "orchestrator", "set-config", "demo", "--reviewer-effort", "high"); err != nil {
+		t.Fatalf("%v\n%s", err, errOut)
+	}
+	got := putConfig(t, &projectConfigCapture{putBody: put})
+	if want := []domain.ReviewerConfig{{Harness: "codex", AgentConfig: domain.AgentConfig{Model: "gpt-6", Effort: "high"}}}; !reflect.DeepEqual(got.Reviewers, want) {
+		t.Fatalf("reviewers = %+v, want %+v", got.Reviewers, want)
+	}
+	if _, _, err := executeCLI(t, deps, "orchestrator", "set-config", "demo", "--reviewer", "codex", "--reviewer-model", "gpt-6"); ExitCode(err) != 2 {
+		t.Fatalf("two reviewer settings at once: %v", err)
+	}
+	if _, errOut, err := executeCLI(t, deps, "orchestrator", "set-config", "demo", "--worker-agent", "claude-code", "--reviewer-effort", "high"); err != nil {
+		t.Fatalf("%v\n%s", err, errOut)
+	}
+	if got := putConfig(t, &projectConfigCapture{putBody: put}); len(got.Reviewers) != 1 || got.Reviewers[0].Harness != "claude-code" || got.Reviewers[0].AgentConfig.Model != "" {
+		t.Fatalf("reviewers after the worker's agent changed too = %+v", got.Reviewers)
+	}
+	put = nil
+	if _, _, err := executeCLI(t, deps, "orchestrator", "set-config", "demo", "--worker-agent", "", "--reviewer-effort", "high"); ExitCode(err) != 2 || put != nil {
+		t.Fatalf("pinned a reviewer nobody named: %v, %s", err, put)
+	}
+	defaults = ""
+	if out, errOut, err := executeCLI(t, deps, "orchestrator", "get", "demo"); err != nil || !strings.Contains(out, "gpt-6") || !strings.Contains(errOut, "default agents not shown") {
+		t.Fatalf("get without its default agents: %v\n%s\n%s", err, out, errOut)
 	}
 }
 
@@ -490,8 +572,8 @@ func TestProjectGet_Success(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
 	}
-	if capture.method != http.MethodGet || capture.path != "/api/v1/projects/demo" {
-		t.Fatalf("request = %s %s, want GET /api/v1/projects/demo", capture.method, capture.path)
+	if capture.method != http.MethodGet || capture.path != "/api/v1/projects/demo/default-agents" {
+		t.Fatalf("request = %s %s, want GET /api/v1/projects/demo/default-agents", capture.method, capture.path)
 	}
 	for _, want := range []string{"Project demo (ok)", "name: Demo", "path: /repo/demo", "default branch: main", "agent: codex"} {
 		if !strings.Contains(out, want) {

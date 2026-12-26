@@ -3009,6 +3009,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/default-agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Show what the project's next worker, orchestrator and review run on */
+        get: operations["getProjectDefaultAgents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/follow-ups": {
         parameters: {
             query?: never;
@@ -12521,6 +12538,21 @@ export interface components {
             trackerIntake?: components["schemas"]["TrackerIntakeConfig"];
             worker?: components["schemas"]["RoleOverride"];
             workersRequestReview?: boolean;
+        };
+        ProjectDefaultAgent: {
+            agent?: string;
+            effort?: string;
+            /** @enum {string} */
+            effortSource?: "role" | "project" | "settings" | "worker" | "agent";
+            model?: string;
+            /** @enum {string} */
+            modelSource?: "role" | "project" | "settings" | "worker" | "agent";
+            problem?: string;
+        };
+        ProjectDefaultAgents: {
+            orchestrator: components["schemas"]["ProjectDefaultAgent"];
+            reviewer: components["schemas"]["ProjectDefaultAgent"];
+            worker: components["schemas"]["ProjectDefaultAgent"];
         };
         ProjectGetResponse: {
             project: components["schemas"]["ProjectOrDegraded"];
@@ -26302,6 +26334,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getProjectDefaultAgents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDefaultAgents"];
                 };
             };
             /** @description Bad Request */

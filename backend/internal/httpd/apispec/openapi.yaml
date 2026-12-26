@@ -8392,6 +8392,45 @@ paths:
       summary: Replace a project's per-project config
       tags:
       - projects
+  /api/v1/projects/{id}/default-agents:
+    get:
+      operationId: getProjectDefaultAgents
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectDefaultAgents'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Show what the project's next worker, orchestrator and review run on
+      tags:
+      - projects
   /api/v1/projects/{id}/follow-ups:
     get:
       operationId: listProjectFollowUps
@@ -36105,6 +36144,46 @@ components:
           $ref: '#/components/schemas/RoleOverride'
         workersRequestReview:
           type: boolean
+      type: object
+    ProjectDefaultAgent:
+      properties:
+        agent:
+          type: string
+        effort:
+          type: string
+        effortSource:
+          enum:
+          - role
+          - project
+          - settings
+          - worker
+          - agent
+          type: string
+        model:
+          type: string
+        modelSource:
+          enum:
+          - role
+          - project
+          - settings
+          - worker
+          - agent
+          type: string
+        problem:
+          type: string
+      type: object
+    ProjectDefaultAgents:
+      properties:
+        orchestrator:
+          $ref: '#/components/schemas/ProjectDefaultAgent'
+        reviewer:
+          $ref: '#/components/schemas/ProjectDefaultAgent'
+        worker:
+          $ref: '#/components/schemas/ProjectDefaultAgent'
+      required:
+      - worker
+      - orchestrator
+      - reviewer
       type: object
     ProjectGetResponse:
       properties:

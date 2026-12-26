@@ -1064,6 +1064,14 @@ func TestSessionLifecycleMessengerCarriesClientMessageID(t *testing.T) {
 	}
 }
 
+func (f *fakeSessionLifecycle) DefaultAgents(context.Context, domain.ProjectID, domain.ProjectConfig) domain.DefaultAgents {
+	return domain.DefaultAgents{}
+}
+
+func (f *fakeSessionLifecycle) CheckDefaultAgents(context.Context, domain.ProjectID, domain.ProjectConfig, domain.ProjectConfig) error {
+	return nil
+}
+
 func (f *fakeSessionLifecycle) HoldsArchive(context.Context, domain.SessionID) bool { return false }
 
 func (f *fakeSessionLifecycle) KillMerged(ctx context.Context, id domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {

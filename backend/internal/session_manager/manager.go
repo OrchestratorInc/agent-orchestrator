@@ -2701,8 +2701,8 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	// has the final say, as it already does for Codex. Only what the saved
 	// catalog proves is refused here: a model that needs a newer Claude Code,
 	// and an effort the listed model does not support.
-	catalog, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false)
-	if err != nil || !savedCatalogCovers(catalog, modelID, resolved.Effort) {
+	catalog, err := m.savedCatalog(ctx, cfg.Harness, cfg.ProjectID)
+	if !readsCatalogOnce(ctx) && (err != nil || !savedCatalogCovers(catalog, modelID, resolved.Effort)) {
 		m.refreshModelCatalogInBackground(cfg.Harness, cfg.ProjectID)
 	}
 	if cfg.Harness == domain.HarnessFreebuff && resolved.Effort != "" && !freebuffCatalogConfirmsEffort(catalog, err, modelID, resolved.Effort) {
@@ -2838,7 +2838,7 @@ func (m *Manager) refuseUnavailableCodexModel(ctx context.Context, cfg ports.Spa
 	// another account's models: that account's refusal stays until expiry,
 	// without borrowing another account's list.
 	if m.modelCatalog != nil && strings.TrimSpace(home) == "" {
-		if catalog, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false); err == nil {
+		if catalog, err := m.savedCatalog(ctx, cfg.Harness, cfg.ProjectID); err == nil {
 			for _, item := range catalog.Models {
 				if item.ID == model {
 					// The listing counts only as of when it was observed: a
@@ -2860,7 +2860,7 @@ func (m *Manager) refuseUnavailableCodexModel(ctx context.Context, cfg ports.Spa
 			}
 		}
 		// The account may list the model again; look, at most once per interval.
-		if m.claimRefusedModelRefresh(cfg.Harness, cfg.ProjectID) {
+		if !readsCatalogOnce(ctx) && m.claimRefusedModelRefresh(cfg.Harness, cfg.ProjectID) {
 			m.refreshModelCatalogInBackground(cfg.Harness, cfg.ProjectID)
 		}
 	}
@@ -10477,10 +10477,14 @@ func freebuffCatalogConfirmsEffort(catalog ports.AgentModelCatalog, err error, m
 	return false
 }
 
+func freshModelCatalog(catalog ports.AgentModelCatalog) bool {
+	return !catalog.Stale && len(catalog.Models) > 0 && (catalog.RefreshState == "" || catalog.RefreshState == "idle")
+}
+
 // savedCatalogCovers reports whether a saved model catalog can answer a launch's
 // model and effort checks without a live rediscovery.
 func savedCatalogCovers(catalog ports.AgentModelCatalog, modelID, effort string) bool {
-	if catalog.Stale || len(catalog.Models) == 0 || (catalog.RefreshState != "" && catalog.RefreshState != "idle") {
+	if !freshModelCatalog(catalog) {
 		return false
 	}
 	for _, item := range catalog.Models {

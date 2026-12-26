@@ -3047,6 +3047,16 @@ func TestManager_InitializeRepositoryCreateResumesItsOwnFolder(t *testing.T) {
 	})
 }
 
+type checkedDefaultAgents struct {
+	project.DefaultAgentsResolver
+	next domain.ProjectConfig
+}
+
+func (c *checkedDefaultAgents) CheckDefaultAgents(_ context.Context, _ domain.ProjectID, _, next domain.ProjectConfig) error {
+	c.next = next
+	return nil
+}
+
 func TestUpdateSettingsReturnsCommittedOrchestratorSelection(t *testing.T) {
 	ctx := context.Background()
 	store := sqlitetest.MustOpen(t)
@@ -3068,10 +3078,18 @@ func TestUpdateSettingsReturnsCommittedOrchestratorSelection(t *testing.T) {
 	if err := store.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: "committed-chat-model"}, now); err != nil {
 		t.Fatal(err)
 	}
-	got, err := project.New(store).UpdateSettings(ctx, "chat-settings", project.UpdateSettingsInput{
-		DisplayName: "New name",
-		Config:      domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "stale-model"}}},
-	})
+	checked := &checkedDefaultAgents{}
+	m := project.NewWithDeps(project.Deps{Store: store, DefaultAgents: checked})
+	stale := domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Model: "stale-model", Effort: "high"}}
+	saved, err := m.UpdateSettings(ctx, "chat-settings", project.UpdateSettingsInput{DisplayName: "New name", Config: domain.ProjectConfig{Orchestrator: stale}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Config == nil || checked.next.Orchestrator != saved.Config.Orchestrator || checked.next.Orchestrator.AgentConfig.Effort != "high" {
+		t.Fatalf("checked %+v, saved %+v", checked.next.Orchestrator, saved.Config)
+	}
+	stale.Harness = domain.HarnessCodex
+	got, err := m.UpdateSettings(ctx, "chat-settings", project.UpdateSettingsInput{DisplayName: "New name", Config: domain.ProjectConfig{Orchestrator: stale}})
 	if err != nil {
 		t.Fatal(err)
 	}

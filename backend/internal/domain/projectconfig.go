@@ -255,7 +255,7 @@ func (c ProjectConfig) DefaultWorkerReviewer() (ReviewerHarness, AgentConfig) {
 		return "", AgentConfig{}
 	}
 	config := AgentConfig{Model: c.AgentConfig.Model, Effort: c.AgentConfig.Effort}
-	if c.Worker.AgentConfig.Model != "" {
+	if c.Worker.AgentConfig.Model != "" || c.Worker.AgentConfig.DefaultModel {
 		config.Model = c.Worker.AgentConfig.Model
 	}
 	if c.Worker.AgentConfig.Effort != "" {
