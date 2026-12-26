@@ -234,6 +234,8 @@ type Config struct {
 	// session, for a binding that reads the failure from the agent's own record,
 	// and whether the turn brought any reply text or tool call.
 	SessionPromptResponseFailure func(sessionID string, response acpsdk.PromptResponse, answered bool) error
+	// FinalChunkFailure fails a normally ended turn whose final chunk is a runtime error.
+	FinalChunkFailure *FinalChunkFailure
 	// PromptErrorFailure lets a provider binding restate a session/prompt the
 	// agent answered with a JSON-RPC error, given whether the turn brought any
 	// reply text or tool call. A nil result keeps the generic error, and an
@@ -351,6 +353,12 @@ type Config struct {
 	// correction that covers every credential source — including the Bedrock
 	// and Vertex chains AO cannot inspect at all. Optional.
 	OnAuthRejected func()
+}
+
+// FinalChunkFailure classifies an inline runtime error streamed as the turn's final chunk.
+type FinalChunkFailure struct {
+	Match          func(chunk string) error                // final top-level message chunk, or "" if superseded
+	IgnoreToolCall func(acpsdk.SessionUpdateToolCall) bool // synthetic status tool calls that do not clear the chunk
 }
 
 // TurnSettingsValidator validates live turn settings against launch-time state.
@@ -1459,6 +1467,7 @@ func (d *Driver) initialize(
 	conv.emptyTurnNotice = d.cfg.EmptyTurnNotice
 	conv.promptFailureCode = d.cfg.PromptFailureCode
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
+	conv.finalChunkFailure = d.cfg.FinalChunkFailure
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
 	conv.sessionCloseWait = d.cfg.SessionCloseWait
 	conv.hibernationCheck = d.cfg.CanHibernate

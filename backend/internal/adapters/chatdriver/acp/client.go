@@ -608,6 +608,7 @@ func stableACPRequestID(meta map[string]any) string {
 func (c *conversation) UpdatePlan(plan *domain.ConversationPlan) {
 	c.mu.Lock()
 	turnID := c.activeTurn
+	c.lastMessageChunk = ""
 	c.mu.Unlock()
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventPlanUpdated, ProviderTurnID: turnID, Plan: plan})
 }
@@ -1434,6 +1435,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 			id = c.providerItemID(segmentedMessageID(update.AgentThoughtChunk.MessageId, childScoped("thought", parent), itemTurn, 0))
 		} else {
 			c.sealUnnamed(cycle, turnID, true, false, emit)
+			if cycle == nil {
+				c.clearLastMessageChunk()
+			}
 			id = c.resolveStreamItemID(cycle, turnID, itemTurn, itemThought, update.AgentThoughtChunk.MessageId, emit)
 		}
 		parentID := c.providerItemID(parent)
@@ -1459,6 +1463,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	case update.ToolCall != nil:
 		if parentToolUseID(update.ToolCall.Meta) == "" {
 			c.sealUnnamed(cycle, turnID, true, true, emit)
+			if cycle == nil && !c.ignoresFinalChunkToolCall(*update.ToolCall) {
+				c.clearLastMessageChunk()
+			}
 		}
 		tool := newToolState(update.ToolCall)
 		if !replaying && (c.proc == nil || !c.proc.reconnected || turnID != "") {
@@ -1489,6 +1496,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.mu.Unlock()
 		if !knownTool && parentToolUseID(update.ToolCallUpdate.Meta) == "" {
 			c.sealUnnamed(cycle, turnID, true, true, emit)
+			if cycle == nil && !c.ignoresFinalChunkToolCall(toolCallFromUpdate(update.ToolCallUpdate)) {
+				c.clearLastMessageChunk()
+			}
 		}
 		tool := c.mergeToolUpdate(update.ToolCallUpdate)
 		if delta := terminalOutput(update.ToolCallUpdate.Meta); delta != "" {
@@ -1514,6 +1524,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.observeJournalLaunch(tool)
 		c.observePendingQuestion(turnID, tool)
 	case update.Plan != nil:
+		if cycle == nil && parentToolUseID(update.Plan.Meta) == "" {
+			c.clearLastMessageChunk()
+		}
 		plan := normalizePlan(update.Plan.Entries)
 		ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.Plan.Meta))...)
 		plan.SpansTurns = c.plansSpanTurns
@@ -1635,6 +1648,7 @@ func (c *conversation) resetTurnItemsLocked() {
 	c.thoughtSegment = 0
 	c.openUnnamedMessage = ""
 	c.openUnnamedThought = ""
+	c.lastMessageChunk = ""
 	c.thoughts = make(map[string]string)
 	c.thoughtParents = make(map[string]string)
 	c.nestedMessages = make(map[string]nestedMessageState)
@@ -1811,6 +1825,31 @@ func segmentedMessageID(id *string, prefix, turnID string, segment int) string {
 		return fmt.Sprintf("%s-%s-%d", prefix, turnID, segment)
 	}
 	return prefix + "-" + turnID
+}
+
+func (c *conversation) clearLastMessageChunk() {
+	c.mu.Lock()
+	c.lastMessageChunk = ""
+	c.mu.Unlock()
+}
+
+func (c *conversation) ignoresFinalChunkToolCall(tc acpsdk.SessionUpdateToolCall) bool {
+	return c.finalChunkFailure != nil && c.finalChunkFailure.IgnoreToolCall != nil && c.finalChunkFailure.IgnoreToolCall(tc)
+}
+
+func toolCallFromUpdate(update *acpsdk.SessionToolCallUpdate) acpsdk.SessionUpdateToolCall {
+	tc := acpsdk.SessionUpdateToolCall{
+		ToolCallId: update.ToolCallId,
+		RawInput:   update.RawInput,
+		Meta:       update.Meta,
+	}
+	if update.Title != nil {
+		tc.Title = *update.Title
+	}
+	if update.Kind != nil {
+		tc.Kind = *update.Kind
+	}
+	return tc
 }
 
 func newToolState(call *acpsdk.SessionUpdateToolCall) *toolState {
