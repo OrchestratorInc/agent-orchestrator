@@ -180,6 +180,85 @@ func TestNewSweepsLeftoverDiscards(t *testing.T) {
 	}
 }
 
+func TestInterruptedRemovalKeepsUncommittedWork(t *testing.T) {
+	git := requireGit(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name      string
+		interrupt func(t *testing.T, ws *Workspace, info ports.WorkspaceInfo)
+		aside     bool
+	}{
+		{name: "daemon died before the dirty check finished", interrupt: func(t *testing.T, ws *Workspace, info ports.WorkspaceInfo) {
+			if _, moved := ws.discard(info.Path, checkingDirName); !moved {
+				t.Fatal("worktree was not moved")
+			}
+		}},
+		{name: "older daemon died before the dirty check finished", aside: true, interrupt: func(t *testing.T, ws *Workspace, info ports.WorkspaceInfo) {
+			if _, moved := ws.discard(info.Path, discardedDirName); !moved {
+				t.Fatal("worktree was not moved")
+			}
+		}},
+		{name: "worktree claims another session's path", aside: true, interrupt: func(t *testing.T, ws *Workspace, info ports.WorkspaceInfo) {
+			writeFile(t, info.Path, ".git", "gitdir: fake\n")
+			if err := os.MkdirAll(filepath.Join(info.Path, "fake"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(info.Path, "fake"), "gitdir", filepath.Join(ws.managedRoot, "other", ".git"))
+			if _, moved := ws.discard(info.Path, checkingDirName); !moved {
+				t.Fatal("worktree was not moved")
+			}
+		}},
+		{name: "a dev server recreated the path during the check", interrupt: func(t *testing.T, ws *Workspace, info ports.WorkspaceInfo) {
+			inner := ws.run
+			ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+				if strings.Contains(strings.Join(args, " "), "status --porcelain") {
+					if err := os.MkdirAll(filepath.Join(info.Path, "node_modules", ".vite"), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return inner(ctx, binary, args...)
+			}
+			if err := ws.Destroy(ctx, info); !errors.Is(err, ports.ErrWorkspaceDirty) {
+				t.Fatalf("destroy = %v, want ports.ErrWorkspaceDirty", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			opts := Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}}
+			ws, err := New(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/one"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, info.Path, "in-progress.txt", "agent work")
+			tc.interrupt(t, ws, info)
+
+			restarted, err := New(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restarted.waitForDiscards()
+			if tc.aside {
+				if kept, _ := filepath.Glob(filepath.Join(ws.managedRoot, checkingDirName, "*", "in-progress.txt")); len(kept) != 1 {
+					t.Fatalf("uncommitted work kept in %s = %q, want one copy", checkingDirName, kept)
+				}
+				return
+			}
+			if got, err := os.ReadFile(filepath.Join(info.Path, "in-progress.txt")); err != nil || string(got) != "agent work" {
+				t.Fatalf("uncommitted work after the restart = %q, %v", got, err)
+			}
+			if status := gitOutput(t, git, info.Path, "status", "--porcelain"); status != "?? in-progress.txt" {
+				t.Fatalf("restored worktree status = %q", status)
+			}
+		})
+	}
+}
+
 func writeIgnoredTree(t *testing.T, worktree string) {
 	t.Helper()
 	deps := filepath.Join(worktree, "deps", "pkg")
@@ -497,8 +576,8 @@ func TestDirtyProbeRunsAgainstTheIsolatedDirectory(t *testing.T) {
 		if probed == info.Path {
 			t.Fatalf("dirty probe ran against the live worktree %q; anything written after it would be deleted unchecked", probed)
 		}
-		if !strings.HasPrefix(probed, ws.discardedRoot()) {
-			t.Fatalf("dirty probe ran against %q, want a path under the discard root %q", probed, ws.discardedRoot())
+		if checking := filepath.Join(ws.managedRoot, checkingDirName); !strings.HasPrefix(probed, checking) {
+			t.Fatalf("dirty probe ran against %q, want a path under %q, which is never swept", probed, checking)
 		}
 	}
 	ws.waitForDiscards()

@@ -1049,15 +1049,14 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 	// rename the directory out of the way, drop the registration, unlink in the
 	// background. This runs on daemon shutdown and orchestrator replacement,
 	// which stalled on the same unlink that used to stall a kill.
-	if discarded, moved := w.discard(path); moved {
+	if discarded, moved := w.discard(path, discardedDirName); moved {
 		// A failed prune must leave both halves intact. Deleting anyway would
 		// report failure while destroying the directory and stranding its
 		// registration, and that dangling entry blocks the path from being
 		// used again; restoring lets the caller retry against the state it
 		// started from.
 		if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
-			w.undiscard(discarded, path)
-			return errors.Errorf("gitworktree: worktree prune: %w", err)
+			return errors.Join(errors.Errorf("gitworktree: worktree prune: %w", err), w.undiscard(discarded, path))
 		}
 		w.removeInBackground(discarded)
 		return nil
@@ -1869,14 +1868,9 @@ func (w *Workspace) isOrphanedWorktreeOf(ctx context.Context, repo, path string)
 	if err != nil {
 		return false, errors.Errorf("gitworktree: read %q: %w", gitFile, err)
 	}
-	line, _, _ := strings.Cut(string(data), "\n")
-	gitdir, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
-	gitdir = strings.TrimSpace(gitdir)
-	if !ok || gitdir == "" {
+	gitdir := gitDirFrom(path, data)
+	if gitdir == "" {
 		return false, nil
-	}
-	if !filepath.IsAbs(gitdir) {
-		gitdir = filepath.Join(path, gitdir)
 	}
 	if _, err := os.Lstat(gitdir); err == nil {
 		// The admin entry still exists, so git did not forget this worktree;
@@ -1902,6 +1896,20 @@ func (w *Workspace) isOrphanedWorktreeOf(ctx context.Context, repo, path string)
 		return false, errors.Errorf("gitworktree: resolve worktree admin dir %q: %w", gitdir, err)
 	}
 	return filepath.Dir(adminDir) == adminRoot, nil
+}
+
+// gitDirFrom returns the admin dir that data, the content of path/.git, names.
+func gitDirFrom(path string, data []byte) string {
+	line, _, _ := strings.Cut(string(data), "\n")
+	gitdir, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
+	gitdir = strings.TrimSpace(gitdir)
+	if !ok || gitdir == "" {
+		return ""
+	}
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(path, gitdir)
+	}
+	return gitdir
 }
 
 // addNewBranchWorktree runs `git worktree add [--force] -b <branch> <path>
@@ -2083,10 +2091,9 @@ func (w *Workspace) forceDestroyPath(ctx context.Context, repo, path string) err
 	// Force teardown has no refusal to honour, so the move is unconditional:
 	// rename the directory out of the way, drop the registration, unlink in the
 	// background.
-	if discarded, ok := w.discard(path); ok {
+	if discarded, ok := w.discard(path, discardedDirName); ok {
 		if err := w.pruneWorktrees(ctx, repo); err != nil {
-			w.undiscard(discarded, path)
-			return err
+			return errors.Join(err, w.undiscard(discarded, path))
 		}
 		w.removeInBackground(discarded)
 		return nil
