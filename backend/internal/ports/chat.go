@@ -1121,6 +1121,8 @@ type (
 // ChatTurnRef identifies a turn the provider accepted.
 type ChatTurnRef struct {
 	ProviderTurnID string
+	// Taken reports a steer the agent had already read when the call returned, not only queued.
+	Taken bool
 }
 
 // ChatDeferredTurnStarter is implemented by protocols whose prompt call is the

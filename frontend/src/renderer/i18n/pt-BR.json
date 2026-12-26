@@ -6562,6 +6562,7 @@
 	"bots.working.web": "Pesquisando online",
 	"bots.working.waiting": "Aguardando o worker",
 	"bots.working.working": "Trabalhando nisso",
+	"bots.working.typing": "Digitando",
 	"chat.botYou": "Você",
 	"chat.cancelReply": "Cancelar resposta",
 	"chat.botReply": "Responder",
