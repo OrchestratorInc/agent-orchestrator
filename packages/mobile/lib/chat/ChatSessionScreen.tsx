@@ -110,6 +110,7 @@ import { ARCHIVE_SESSION_CONFIRM } from "../worker-action-model";
 import { changedPathCount, fileRoute, filesRoute, FilesNavigationContext, type FilesNavigation } from "../files/navigation";
 import { isAbsoluteFileReference, matchBareFile } from "./fileLinks";
 import { TurnArtifactsContext, useTurnArtifactSourceFor } from "./TurnArtifacts";
+import { useTurnsAgain } from "./turnRetry";
 import { TurnRecoveryContext, type TurnRecovery } from "./UsageLimitNotice";
 import { usageLimitedTurn } from "./usageLimit";
 import { useChangeSummary } from "../files/useChangeSummary";
@@ -1076,7 +1077,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const accountPicker = useMemo(() => ({ options: agentAccountOptions(accountSwitch.accounts, accountSwitch.current), selected: accountSwitch.current ?? "" }), [accountSwitch.accounts, accountSwitch.current]);
 	const subscribeAccountPicker = useValueFeed(accountPicker);
 	const limitedTurnId = useMemo(() => conversation.snapshot ? usageLimitedTurn(conversation.snapshot)?.id : undefined, [conversation.snapshot]);
-	const { retryTurn, setTurnAutoResume, acknowledgeSend, retrySend, pendingSends } = conversation;
+	const { retryTurn, continueTurn, setTurnAutoResume, acknowledgeSend, retrySend, pendingSends } = conversation;
 	// With another agent picked, Resume moves the chat to it, as on desktop: a plain message
 	// sent with the switch, which names the limited turn so the daemon hands that request
 	// over in its note. Not a retry, which would replay it on the agent that hit the limit.
@@ -1154,12 +1155,16 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		// message is refused as an unresolved one.
 		await acknowledgeResume(id);
 	}, [acknowledgeResume, pendingSends, pendingSwitch, resumeBranchId, resumeConversationId, retrySend, retryTurn, sendThroughPick]);
+	const turnsAgain = useTurnsAgain(conversation.snapshot, !conversation.saved && !terminated && !interfaceTransitionActive && conversation.snapshot?.controller.state !== "stopped", !conversationActionUnsupported("retry", conversation.actionCodes.retry));
 	const turnRecovery = useMemo((): TurnRecovery => ({
 		limitedTurnId,
+		again: turnsAgain,
+		retry: retryTurn,
+		continueTurn,
 		resume: resumeTurn,
 		setAutoResume: setTurnAutoResume,
 		accountLabel: accountNameOf,
-	}), [accountNameOf, limitedTurnId, resumeTurn, setTurnAutoResume]);
+	}), [accountNameOf, continueTurn, limitedTurnId, resumeTurn, retryTurn, setTurnAutoResume, turnsAgain]);
 	const menuGroups = useMemo(() => menuReady ? conversationMenuGroups({
 		previewReady,
 		deviceName: menuDeviceName,
@@ -1591,6 +1596,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					onOpenPullRequest={(pr) => openPage(reviewRouteForPR(session.id, pr, currentHostId))}
 					pullRequestListRequest={pullRequestListRequest}
 					onExpandedChange={composerOpen.set}
+					reportsDraft={chatViewing && !isCloudHost(currentHostId)}
 					sessionId={session.id}
 					config={config}
 					machine={machine}

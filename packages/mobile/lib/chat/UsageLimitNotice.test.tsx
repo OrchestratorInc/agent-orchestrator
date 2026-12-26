@@ -63,6 +63,9 @@ function recovery(patch: Partial<TurnRecovery> = {}): TurnRecovery {
 		limitedTurnId: "t1",
 		resume: vi.fn(async () => {}),
 		setAutoResume: vi.fn(async () => {}),
+		again: { retryable: new Set() },
+		retry: vi.fn(async () => {}),
+		continueTurn: vi.fn(async () => {}),
 		accountLabel: (id) => (id === "a2" ? "work@example.com" : undefined),
 		...patch,
 	};

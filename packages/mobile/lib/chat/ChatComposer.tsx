@@ -85,8 +85,10 @@ import { type MessageSource, sourceOfExcerpt } from "./messageFinder";
 import { ReplyPreview } from "./ReplyPreview";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
 import { afterDraftWrites } from "./pendingSend";
-import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
+import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
+import { COMPOSER_MAX_CHARS, longPasteIn, pastedTextAttachment } from "./longPaste";
+import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { useImagePaste } from "./useImagePaste";
 import { isAbortError } from "../request";
 
@@ -166,6 +168,7 @@ function Composer({
 	onOpenPullRequest,
 	pullRequestListRequest,
 	onExpandedChange,
+	reportsDraft = false,
 	sessionId,
 	config,
 	machine,
@@ -248,6 +251,8 @@ function Composer({
 	pullRequestListRequest?: number;
 	/** Told as the pill opens and closes, so the screen can clear what floats over it. */
 	onExpandedChange?(expanded: boolean): void;
+	/** The person has this computer's chat open: the daemon hears while a draft waits. */
+	reportsDraft?: boolean;
 	sessionId: string;
 	config: ServerConfig | null;
 	/** The store's `machine`: keys the draft and attachments, which must survive the connection dropping. */
@@ -438,6 +443,7 @@ function Composer({
 	// restored draft, a transcript) leaves the native caret at its end without
 	// a selection event, so an unknown caret reads as the end of the text.
 	const [cursor, setCursor] = useState<number>();
+	const fieldSelection = useRef<{ start: number; end: number }>(undefined);
 	// Every change to the draft or its caret (typing, dictation, a mention, the
 	// clear after a send) reaches a shared session's composer lease.
 	const draftChange = useRef(onDraftChange);
@@ -541,6 +547,7 @@ function Composer({
 	const { closedByBlur } = useKeyboardMotion();
 	const { input: focusedInput } = useReanimatedFocusedInput();
 	const held = !dictating && (keyboardSend.holding || hasDraft || attachments.length > 0);
+	useComposerDraftSignal(reportsDraft ? config : null, sessionId, hasDraft || attachments.length > 0);
 	const heldOpen = useSharedValue(held);
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
 	// An orchestrator has no Stop, as on the desktop: a message reaches it while it works.
@@ -608,9 +615,11 @@ function Composer({
 				});
 			})
 			.catch(() => {})
+			.then(() => restorePastedText(attachmentKey))
+			.catch(() => {})
 			.finally(() => { if (mounted) setDraftLoaded(true); });
 		return () => { mounted = false; };
-	}, [draftKey]);
+	}, [attachmentKey, draftKey]);
 	// A send this conversation's composer made, in this one or one since closed, failed: its text comes back.
 	useEffect(() => {
 		if (!draftKey) return;
@@ -834,10 +843,25 @@ function Composer({
 	latestSubmit.current = submit;
 
 	// Pasting is a way to attach too, so it follows the same gate as the menu.
-	const pasteLayout = useImagePaste(stopped || machineDown || submitting || attachmentsUnavailable ? null : (assets, overflow) => {
+	const attachOff = stopped || machineDown || submitting || Boolean(attachmentsUnavailable);
+	const pasteLayout = useImagePaste(attachOff ? null : (assets, overflow) => {
 		setLocalError(undefined);
 		if (attachComposerImages(attachmentKey, assets, overflow)) haptics.tap();
 	});
+	// The full-screen editor is where long text is worked on, so there it stays text.
+	const takeTyped = (value: string) => {
+		watchFieldBriefly();
+		// Before the draft is read back its files are not counted, so a long paste stays text.
+		const paste = attachOff || (draftKey && !draftLoaded) || !(canEmbedFiles || fileUploads) ? undefined : longPasteIn(latestText.current, value, fieldSelection.current);
+		const file = paste && pastedTextAttachment(paste.pasted, readComposerAttachments(attachmentKey).items, fileUploads?.maxBytes ?? MAX_EMBEDDED_FILE_BYTES);
+		const next = paste && file ? paste.rest : value;
+		if (file) {
+			updateComposerAttachments(attachmentKey, (current) => ({ items: [...current.items, file], notice: current.notice }));
+			haptics.tap();
+		}
+		latestText.current = next;
+		setText(next);
+	};
 	const addImage = async () => {
 		// Captured now: the pick can outlive this composer, and the stored list may
 		// have changed while the picker was open.
@@ -1183,7 +1207,7 @@ function Composer({
 			});
 		}}
 	/> : null;
-	const attachMenu = <ChatAttachmentMenu disabled={locked || stopped || machineDown || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
+	const attachMenu = <ChatAttachmentMenu disabled={locked || attachOff} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
 	// A denied mic still dictates from here: its tap opens Settings, where the
 	// microphone can be turned back on.
 	const canDictate = voice.state !== "unavailable";
@@ -1523,8 +1547,12 @@ function Composer({
 							accessibilityLabel="Message the agent"
 							editable={fieldEditable}
 							value={text}
-							onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}
-							onSelectionChange={(event) => { if (!editor.editorOpen.current) setCursor(event.nativeEvent.selection.start); }}
+							onChangeText={takeTyped}
+							onSelectionChange={(event) => {
+								if (editor.editorOpen.current) return;
+								fieldSelection.current = event.nativeEvent.selection;
+								setCursor(event.nativeEvent.selection.start);
+							}}
 							onFocus={() => { setFocused(true); keyboardSend.focused(); }}
 							onBlur={() => { setFocused(false); blurred(); }}
 							placeholder={placeholder}
@@ -1536,7 +1564,7 @@ function Composer({
 							// each new line first scrolled the field and cut off its top line.
 							style={[styles.input, styles.framedInput, fieldSize.input, dictating && styles.hiddenField]}
 							multiline
-							maxLength={40_000}
+							maxLength={COMPOSER_MAX_CHARS}
 						/>
 						</Pressable>
 					</HardwareReturn>

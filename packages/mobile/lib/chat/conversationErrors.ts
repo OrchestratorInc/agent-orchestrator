@@ -80,10 +80,14 @@ export function editRefusedDefinitively(code: string | undefined): boolean {
 		code === "CHAT_EDIT_TURN_INVALID" || code === "CHAT_EDIT_IDEMPOTENCY_CONFLICT";
 }
 
-export function conversationActionUnsupported(action: "steer" | "compact" | "mcp", code?: string): boolean {
-	return code === ({
-		steer: "CHAT_STEER_UNSUPPORTED",
-		compact: "CHAT_COMPACTION_UNSUPPORTED",
-		mcp: "CHAT_MCP_RELOAD_UNSUPPORTED",
-	} as const)[action];
+const UNSUPPORTED: Record<"steer" | "compact" | "mcp" | "retry", readonly string[]> = {
+	steer: ["CHAT_STEER_UNSUPPORTED"],
+	compact: ["CHAT_COMPACTION_UNSUPPORTED"],
+	mcp: ["CHAT_MCP_RELOAD_UNSUPPORTED"],
+	// A computer from before the retry route answers that it has none.
+	retry: ["CHAT_RETRY_UNSUPPORTED", "ROUTE_NOT_FOUND"],
+};
+
+export function conversationActionUnsupported(action: keyof typeof UNSUPPORTED, code?: string): boolean {
+	return code !== undefined && UNSUPPORTED[action].includes(code);
 }

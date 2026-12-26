@@ -112,7 +112,7 @@ export type DeliveryState ="queued" | "sending" | "accepted" | "uncertain" | "fa
 export type ExcerptSnapshot = { version: 1; referenceFormat?: "numbered-v1"; captureMode: "exact" | "block" | "legacy"; rawText: string; sourceTurnId?: string; sourceRange?: { start: number; end: number; offsetUnit: "utf-16" } };
 /** `id` and `order` are set on a reaction or a reply (messageReactions.ts). */
 export type ChatExcerpt = { id?: string; order?: number; conversationId: string; messageId: string; revision: number; text: string; snapshot?: ExcerptSnapshot };
-export type ConversationContentSummary = { type: string; text?: string; comment?: string; annotationId?: string; annotationOrder?: number; sourceConversationId?: string; sourceMessageId?: string; sourceRevision?: number; snapshot?: ExcerptSnapshot };
+export type ConversationContentSummary = { type: string; text?: string; name?: string; comment?: string; annotationId?: string; annotationOrder?: number; sourceConversationId?: string; sourceMessageId?: string; sourceRevision?: number; snapshot?: ExcerptSnapshot };
 /** A file a message carries as an upload (a cloud session's attachment), not as a worktree path in its text. */
 export type MessageFile = { id: string; name: string; mimeType: string; size: number };
 export type ConversationMessage = {
@@ -256,6 +256,8 @@ export type ActivityDetail = {
 	attachedFiles?: MessageFile[];
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** compaction: an AO Cloud agent starts afresh from a summary. */
+	restartsFromSummary?: boolean;
 	fromModel?: string;
 	toModel?: string;
 	origin?: string;
@@ -363,6 +365,8 @@ export type ConversationSnapshot = {
 	capabilities?: string[];
 	/** The branch these rows belong to; an edit or branch switch changes it. Absent on older hosts. */
 	activeBranchId?: string;
+	/** The stopped turn a continue would pick up; "" or absent when there is none. */
+	continueTurnId?: string;
 	/** Human prompts after this sequence can fork natively; 0 or absent means none. */
 	nativeForkAvailableAfterSequence?: number;
 };

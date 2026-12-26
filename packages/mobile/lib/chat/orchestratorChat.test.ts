@@ -167,6 +167,22 @@ describe("orchestratorV2Items", () => {
 		const withResults = tell("t1", "I've dropped the task.", "The repo only has a README.\n\nMorning brief: 3 new issues.");
 		expect(ids(orchestratorV2Items([wake, question, reply, withResults], [turn("t1")]))).toEqual(ids([question, reply, withResults]));
 	});
+	it("shows CI and review feedback with the reply to it, as the user's own turns do", () => {
+		const failing = message("user", "automation", "CI is failing on PR #12 \"Fix login\" (fix-login → main).\n\nFailed: test (failure)\n\nUse the included log tail to fix it.\nPR: https://github.com/o/r/pull/12", "t1");
+		const reply = message("assistant", "provider", "Fixing the login test.", "t1");
+		const told = tell("t1", "PR #12 is green again.");
+		expect(ids(orchestratorV2Items([failing, reply, told], [turn("t1")]))).toEqual(ids([failing, reply, told]));
+	});
+	it("shows a wake the user's message joined only from that message on, unless nothing followed it", () => {
+		const wake = message("user", "daemon", "Why you woke", "t1");
+		const before = message("assistant", "provider", "Checking the workers.", "t1");
+		const asked = activity("system", { event: "steer", text: "How is it going?" }, "t1");
+		const after = message("assistant", "provider", "Two PRs are up.", "t1");
+		expect(ids(orchestratorV2Items([wake, before, asked, after], [turn("t1")]))).toEqual(ids([asked, after]));
+		expect(ids(orchestratorV2Items([wake, before, asked], [turn("t1", { state: "running" })]))).toEqual(ids([asked]));
+		expect(ids(orchestratorV2Items([wake, before, asked], [turn("t1")]))).toEqual(ids([before, asked]));
+		expect(ids(orchestratorV2Items([wake, before, asked, message("assistant", "provider", "[digest] All quiet.", "t1")], [turn("t1")]))).toEqual(ids([before, asked]));
+	});
 	it("drops prompts AO delivered on the user's side but keeps the user's own automation", () => {
 		const report = message("user", "automation", "<ao-worker-reports>…</ao-worker-reports>", "t1");
 		const note = message("user", "automation", "Fix this button", "t1", { authoredByUser: true });

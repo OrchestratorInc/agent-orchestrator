@@ -12,6 +12,7 @@ import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { SwitchModelSourceContext, type SwitchModelSource } from "../chat/ProviderSwitchMarker";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
 import { TurnRecoveryContext, type TurnRecovery } from "../chat/UsageLimitNotice";
+import { useTurnsAgain, type TurnsAgain } from "../chat/turnRetry";
 import { usageLimitedTurn } from "../chat/usageLimit";
 import { composerOpening } from "../chat/composerOpening";
 import { useCardGlide } from "../chat/cardGlide";
@@ -379,18 +380,6 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const interfaceSwitch = useInterfaceTransitionWith(interfaceBackend, sessionId, readSwitchedSession);
 	// The turn its agent's own usage limit holds: Resume runs it now, auto-resume at the reset.
 	const heldLimit = Boolean(session?.agentUsageLimit) && !readOnly && !terminated;
-	const turnRecovery = useMemo<TurnRecovery | null>(() => heldLimit && orgId && snapshot ? {
-		limitedTurnId: usageLimitedTurn(snapshot)?.id,
-		resume: async (turnId) => {
-			await client.resumeAgentUsageLimit(orgId, sessionId, turnId);
-			await readSwitchedSession();
-		},
-		setAutoResume: async (turnId, enabled) => {
-			await client.setAgentUsageLimitAutoResume(orgId, sessionId, turnId, enabled);
-			await readSwitchedSession();
-		},
-		accountLabel: () => undefined,
-	} : null, [client, heldLimit, orgId, readSwitchedSession, sessionId, snapshot]);
 	const switchTarget = tui ? "tui" as const : "chat" as const;
 	const switchTo = tui ? "chat" as const : "tui" as const;
 	// The same route switches the session's agent (a transition naming a
@@ -624,6 +613,36 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	useSwipeToReply(canAnswer);
 	const showMessage = useCallback((source: MessageSource) => messageActions?.finder.show?.(source), [messageActions?.finder]);
 	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
+	// A picked agent takes the next message, so a Continue to the running one would be left waiting.
+	const again = useTurnsAgain(snapshot, queuedActions.retry || queuedActions.continue);
+	const turnsAgain = useMemo<TurnsAgain>(() => ({
+		retryable: queuedActions.retry ? again.retryable : new Set(),
+		...(queuedActions.continue && !pendingSwitch ? { continuableId: again.continuableId } : {}),
+	}), [again, pendingSwitch, queuedActions.continue, queuedActions.retry]);
+	const againRef = useRef(conversation);
+	againRef.current = conversation;
+	const limitedTurnId = heldLimit && snapshot ? usageLimitedTurn(snapshot)?.id : undefined;
+	const turnRecovery = useMemo<TurnRecovery | null>(() => orgId ? {
+		limitedTurnId,
+		resume: async (turnId) => {
+			await client.resumeAgentUsageLimit(orgId, sessionId, turnId);
+			await readSwitchedSession();
+		},
+		setAutoResume: async (turnId, enabled) => {
+			await client.setAgentUsageLimitAutoResume(orgId, sessionId, turnId, enabled);
+			await readSwitchedSession();
+		},
+		again: turnsAgain,
+		retry: async (turnId) => {
+			await againRef.current.retryTurn(turnId, leaseGrant(leaseRef.current));
+			leaseRef.current.sent();
+		},
+		continueTurn: async (turnId) => {
+			await againRef.current.continueTurn(turnId, leaseGrant(leaseRef.current));
+			leaseRef.current.sent();
+		},
+		accountLabel: () => undefined,
+	} : null, [client, limitedTurnId, orgId, readSwitchedSession, sessionId, turnsAgain]);
 	const { promoteQueuedTurn: steerQueued, cancelQueuedTurn: deleteQueued } = conversation;
 	const promoteQueuedTurn = useCallback(async (turnId: string) => {
 		try {

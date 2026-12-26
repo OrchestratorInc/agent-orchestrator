@@ -18,6 +18,7 @@ import { ComposerGlass } from "./composer-glass";
 import { useComposerDockRise } from "./composerDock";
 import { HardwareReturn } from "./HardwareReturn";
 import { useKeyboardSendRefocus } from "./useKeyboardSendRefocus";
+import { COMPOSER_MAX_CHARS } from "./longPaste";
 import { useSettledField } from "./useSettledField";
 import { COMPOSER_FIELD_HEIGHT, COMPOSER_RADIUS, composerStyleRules } from "./composerStyles";
 import type { ChatImage, ChatResource } from "./types";
@@ -163,7 +164,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 						placeholderTextColor={t.textFaint}
 						{...textSelectionColors(t)}
 						multiline
-						maxLength={40_000}
+						maxLength={COMPOSER_MAX_CHARS}
 						editable={!stopped && !submitting}
 						// Grows with its text between the rule's min and max, as ChatComposer's does.
 						style={[styles.input, listening && hiddenField]}

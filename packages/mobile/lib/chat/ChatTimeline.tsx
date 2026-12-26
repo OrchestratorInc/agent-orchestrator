@@ -43,7 +43,8 @@ import { LatticeLoader } from "./LatticeLoader";
 import { TurnPlan } from "./TurnPlan";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { FirstLineMarker } from "./FirstLineMarker";
-import { ProviderSwitchMarker } from "./ProviderSwitchMarker";
+import { TurnAgainButton, useTurnAgain } from "./TurnAgainButton";
+import { ContinuedMarker, ProviderSwitchMarker } from "./ProviderSwitchMarker";
 import { OrchestratorEraMarker, OrchestratorMessageRow } from "./OrchestratorMessage";
 import { OrchestratorTurnContext, useOrchestratorChat } from "./orchestratorChatContext";
 import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
@@ -1671,7 +1672,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 				{workers.length ? <StartedWorkers workers={workers} {...joins?.get(workersId ?? "")} /> : null}
 				{ended && group.turn?.state === "failed" && !group.turn.errorMessage && !group.turn.usageLimit ? <View style={styles.assistantRow}><ReplyBubble><Text style={styles.bubbleText}>I ran into a problem and could not finish.</Text></ReplyBubble></View> : null}
 				{working ? <OrchestratorWorkingRow {...working} /> : null}
-				{ended && group.turn && reply && !joinBelow ? <TurnActions turn={group.turn} reply={reply} /> : null}
+				{ended && group.turn && !joinBelow ? reply ? <TurnActions turn={group.turn} reply={reply} /> : <TurnAgainRow turnId={group.turn.id} /> : null}
 				{group.turn && group.endsTurn !== false ? <TurnSummary turn={group.turn} plan={group.plan} replyText={reply?.text} /> : null}
 				{waiting}
 				{roomEnd(roomStyle)}
@@ -1815,11 +1816,13 @@ const TimelineItem = memo(function TimelineItem({
 	const joinedOwn = [above === "bubble" && styles.ownJoinsAbove, below === "bubble" && styles.ownJoinsBelow];
 	if (item.kind === "message") {
 		if (item.role === "user" && item.origin === "human") {
-			if (editor) return <View style={styles.userRow}>{editor}</View>;
-			const delivery = deliveryCopy(item.delivery);
 			// Reports the daemon folded in while the orchestrator was busy are drawn as
 			// the worker rows they are, above what the user typed.
 			const reports = piggybackedUpdates(item);
+			if (item.continuation) return reports.length > 0 ? <><WorkerUpdateRows updates={reports} /><ContinuedMarker /></> : <ContinuedMarker />;
+			if (editor) return <View style={styles.userRow}>{editor}</View>;
+			const delivery = deliveryCopy(item.delivery);
+			const embedded = item.content?.filter((content) => content.type === "resource" && content.name) ?? [];
 			const { body, attachments } = stagedAttachmentParts(humanVisibleText(item.text));
 			if (reports.length > 0 && reactionOf(item)) return <WorkerUpdateRows updates={reports} />;
 			const content = (
@@ -1828,6 +1831,7 @@ const TimelineItem = memo(function TimelineItem({
 					{body ? <SentText style={[styles.userText, tintedText]} text={body} /> : null}
 					{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}
 					{item.files?.length ? <MessageFiles files={item.files} spaced={Boolean(body) || attachments.length > 0} /> : null}
+					{embedded.length > 0 ? <View style={[styles.attachments, Boolean(body) && styles.attachmentsSpaced]}>{embedded.map((file, index) => <StagedAttachment key={index} name={file.name!} tileSize={0} />)}</View> : null}
 					{delivery ? <Text style={styles.delivery}>{delivery}</Text> : null}
 				</>
 			);
@@ -1959,11 +1963,18 @@ function TurnActions({ turn, reply, onRollback, onFork }: { turn: ConversationTu
 			{copyText ? <CopyResponseButton text={copyText} /> : null}
 			{canFork && onFork ? <TurnForkButton turnId={turn.id} onFork={onFork} compact /> : null}
 			{canRollBack && onRollback ? <TurnRollbackButton turnId={turn.id} onRollback={onRollback} compact /> : null}
+			<TurnAgainButton turnId={turn.id} />
 			{/* The row's height is fixed, so the time stops growing where its line
 			    still fits it; uncapped, the largest text sizes cut it off. */}
 			{time ? <Text style={styles.turnTime} maxFontSizeMultiplier={fontScaleCap.chrome} accessibilityLabel={`Written ${time}`}>{time}</Text> : null}
 		</View>
 	);
+}
+
+/** The same row for a turn that ended with no reply to act on. */
+function TurnAgainRow({ turnId }: { turnId: string }) {
+	const styles = useThemedStyles(makeStyles);
+	return useTurnAgain(turnId) ? <View style={styles.turnActions}><TurnAgainButton turnId={turnId} /></View> : null;
 }
 
 /** The same row under what an orchestrator told the user outside a reply. */
@@ -2870,6 +2881,9 @@ function ChangedFiles({ turn, changed }: { turn: ConversationTurn; changed: Diff
 	</View>;
 }
 
+// Android wraps selectable text past its one line and clips the rest instead of ending it with "…".
+const ONE_LINE_SELECTABLE = Platform.OS !== "android";
+
 /**
  * What was asked, with no way to answer it — for a request whose controls live
  * in the composer. The timeline stays the record; the composer is the surface.
@@ -2880,7 +2894,7 @@ function RequestEcho({ title, detail }: { title: string; detail?: string }) {
 	return <View style={styles.approvalResolved}>
 		<View style={[styles.approvalDot, { backgroundColor: t.amber }]} />
 		<Text style={styles.approvalResolvedLabel}>{title}</Text>
-		{detail ? <Text selectable numberOfLines={1} style={styles.approvalResolvedCommand}>{detail}</Text> : null}
+		{detail ? <Text selectable={ONE_LINE_SELECTABLE} numberOfLines={1} style={styles.approvalResolvedCommand}>{detail}</Text> : null}
 	</View>;
 }
 
@@ -2897,7 +2911,7 @@ function ApprovalCard({ activity, busy, onDecide, handledBelow }: { activity: Co
 	if (!pending) return <View style={styles.approvalResolved}>
 		<Feather name={presentation.icon} size={iconSize.xs} color={t.textFaint} />
 		<Text style={styles.approvalResolvedLabel}>{presentation.title}</Text>
-		<Text selectable numberOfLines={1} style={styles.approvalResolvedCommand}>{command}</Text>
+		<Text selectable={ONE_LINE_SELECTABLE} numberOfLines={1} style={styles.approvalResolvedCommand}>{command}</Text>
 	</View>;
 	return <View style={styles.approvalRequest}>
 		<View style={styles.approvalStatus}><View style={styles.approvalDot} /><Text style={styles.approvalStatusText}>{presentation.title}</Text></View>
