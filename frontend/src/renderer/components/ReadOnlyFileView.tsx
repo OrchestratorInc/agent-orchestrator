@@ -208,7 +208,9 @@ export function ReadOnlyFileView({
 	const file: FileContents = {
 		name: detail.path,
 		contents: detail.content,
-		cacheKey: detail.fileFingerprint ?? detail.workspaceVersion ?? `${detail.path}:${detail.size}`,
+		cacheKey: source.kind === "local" && !editing
+			? undefined
+			: detail.fileFingerprint ?? detail.workspaceVersion ?? `${detail.path}:${detail.size}`,
 	};
 	function beginRangeAnnotation(start: number, end: number, copyText?: string): boolean {
 		const first = Math.min(start, end);
