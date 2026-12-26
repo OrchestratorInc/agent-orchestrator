@@ -64,6 +64,9 @@ type CreateReportRequest struct {
 	Outputs    []ReportOutputRequest `json:"outputs,omitempty"`
 	FollowUpID string                `json:"followUpId,omitempty" description:"Id of an open follow-up about this worker; the report closes it, or confirms a watch's condition."`
 	WaitingFor string                `json:"waitingFor,omitempty" description:"With state waiting in Orchestrator V2: how long the wait is expected to last, as a Go duration from 1m to 24h. Orchestrator flags the worker when it is still quiet after that."`
+	// For is who a needs_input or stuck report asks. Omitted, it asks the
+	// project's live orchestrator unless the note names the user.
+	For string `json:"for,omitempty" enum:"user,orchestrator"`
 }
 
 // ReportOutputRequest is one ordered structured output reference.
@@ -1754,10 +1757,15 @@ type SendSessionMessageResponse struct {
 	SessionID domain.SessionID `json:"sessionId"`
 	URL       string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Message   string           `json:"message"`
+	Status    string           `json:"status,omitempty" description:"Set when the session's agent was not running: \"queued; waking the agent\". The message is delivered once the agent is up."`
 	// Delivery is what the daemon knew about the message when it answered. It is
 	// omitted by older daemons; a client treats that as accepted.
 	Delivery string `json:"delivery,omitempty" enum:"seen_active,dispatched,queued,accepted" description:"What the daemon knew when it answered: seen_active, a terminal agent was seen taking the message up; dispatched, a Chat turn was started with it, which the provider can still refuse; queued, it is held behind the running turn, a sleeping session, or an interface handoff, and its delivery is not confirmed; accepted, it was written or recorded with no signal that the agent took it up. None of these means the agent acted on it."`
 }
+
+// MessageQueuedStatus is the send reply's status for a message that waits for
+// its agent to be woken.
+const MessageQueuedStatus = "queued; waking the agent"
 
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.

@@ -10,6 +10,12 @@ an agent mid-turn, use `--steer`.
 A message the user sends to an orchestrator in Orchestrator V2 is the exception:
 it always reaches the running turn, or runs next.
 
+A Chat session whose agent is not running (it exited, or was idle when the app
+quit) is woken: the message is queued, `ao send` says it is waking the agent,
+and the agent reads the message once it is up. AO wakes the
+same agent this way at most once every 5 minutes; within that window, or for an
+archived session, the send fails as before.
+
 ## Syntax
 
 ```
@@ -39,12 +45,14 @@ A plain send prints one line with what the daemon knew when it answered:
 |---|---|
 | `Orchestrator delivered the message to mer-3, and the agent was seen taking it up.` | A terminal agent that reports prompt submission (Claude Code and the agents that use its hooks) recorded the submission of this exact message, by its delivery id. Only a send from another Orchestrator session carries that id, so a send from your own terminal reports at most accepted. The session going active is never enough, since another turn can explain it. |
 | `Orchestrator started a new turn in mer-3 with the message; the agent has not been seen taking it up yet.` | A Chat session started a turn with it. The provider can still refuse the turn; the turn then fails in the Chat. |
+| `Orchestrator queued the message for mer-3 and is waking its agent; delivery to the agent is not confirmed.` | The Chat session's agent was not running. The message waits until the agent is up. |
 | `Orchestrator queued the message for mer-3; delivery to the agent is not confirmed.` | It is held behind a running Chat turn, a sleeping session, or an interface switch. Delivery is tried later and can still fail or be cancelled. |
 | `Orchestrator accepted the message for mer-3; delivery to the agent is not confirmed.` | It was written to the agent, or recorded, with no signal that the agent took it up. An older daemon always gives this line. |
 
 None of these lines means the agent acted on the message. With `--json`, the
 same fact is `deliveryState`: `seen_active`, `dispatched`, `queued` or
-`accepted`, and it is absent from an older daemon. `--wait` (see below) returns when
+`accepted`, and it is absent from an older daemon; `status` is
+`queued; waking the agent` when the agent is being woken. `--wait` (see below) returns when
 the session finishes a turn that began after the send was prepared; that turn
 can belong to another sender, so it does not prove this message was taken up.
 For a Chat session, check the transcript with

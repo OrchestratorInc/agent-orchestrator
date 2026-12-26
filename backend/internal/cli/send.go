@@ -37,16 +37,19 @@ type sendResult struct {
 	Delivery        *steerOrSendAPIResponse `json:"delivery,omitempty"`
 	// DeliveryState is the daemon's delivery state for a plain send:
 	// seen_active, dispatched, queued or accepted. Empty from an older daemon.
-	DeliveryState string             `json:"deliveryState,omitempty"`
-	Wait          *sessionWaitResult `json:"wait,omitempty"`
-	Reply         string             `json:"reply,omitempty"`
+	DeliveryState string `json:"deliveryState,omitempty"`
+	// Status says the agent was not running: "queued; waking the agent".
+	Status string             `json:"status,omitempty"`
+	Wait   *sessionWaitResult `json:"wait,omitempty"`
+	Reply  string             `json:"reply,omitempty"`
 }
 
 // sendAPIResponse mirrors the daemon's SendSessionMessageResponse; only the
-// session link and the delivery state are read.
+// session link, the delivery state and the waking status are read.
 type sendAPIResponse struct {
 	URL      string `json:"url"`
 	Delivery string `json:"delivery"`
+	Status   string `json:"status"`
 }
 
 // sendAPIRequest mirrors the daemon's SendSessionMessageRequest body for
@@ -250,6 +253,9 @@ func (opts *sendOptions) applyArgs(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// deliveryWaking is a queued send whose agent was not running.
+const deliveryWaking = "waking"
+
 // printSendDelivery reports a plain send's success with only the fact the
 // daemon reported. No state claims the agent acted on the message, and an
 // older daemon that reports none is treated as accepted. Steering prints its
@@ -265,6 +271,8 @@ func (c *commandContext) printSendDelivery(opts sendOptions, delivery string) {
 		line = "Orchestrator delivered the message to %s, and the agent was seen taking it up."
 	case "dispatched":
 		line = "Orchestrator started a new turn in %s with the message; the agent has not been seen taking it up yet."
+	case deliveryWaking:
+		line = "Orchestrator queued the message for %s and is waking its agent; delivery to the agent is not confirmed."
 	case "queued":
 		line = "Orchestrator queued the message for %s; delivery to the agent is not confirmed."
 	default:
@@ -345,6 +353,10 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 		if opts.result != nil {
 			opts.result.URL = receipt.URL
 			opts.result.DeliveryState = delivery
+			opts.result.Status = receipt.Status
+		}
+		if receipt.Status != "" {
+			return deliveryWaking, nil
 		}
 		return delivery, nil
 	}

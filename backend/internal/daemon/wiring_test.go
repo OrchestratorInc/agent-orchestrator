@@ -1064,6 +1064,13 @@ func TestSessionLifecycleMessengerCarriesClientMessageID(t *testing.T) {
 	}
 }
 
+func (*fakeSessionLifecycle) ResumeAgentWithMode(context.Context, domain.SessionID) (sessionmanager.RestoreResult, error) {
+	return sessionmanager.RestoreResult{}, nil
+}
+func (*fakeSessionLifecycle) ResumeAgentAutomatically(context.Context, domain.SessionID) (sessionmanager.RestoreResult, error) {
+	return sessionmanager.RestoreResult{}, nil
+}
+
 func (f *fakeSessionLifecycle) HoldsArchive(context.Context, domain.SessionID) bool { return false }
 
 func (f *fakeSessionLifecycle) KillMerged(ctx context.Context, id domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {

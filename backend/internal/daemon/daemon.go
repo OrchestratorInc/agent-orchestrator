@@ -153,6 +153,44 @@ const workspaceCleanupSweepTick = 10 * time.Minute
 const usageLimitIdleRescan = 30 * time.Second
 const usageLimitIdleStartOffset = 9 * time.Second
 
+// usageLimitBackfillMarker records that the one pass arming prompts limited
+// before limited prompts were armed as they failed has started.
+const usageLimitBackfillMarker = "usage-limit-auto-resume-armed"
+
+// codexTextBackfillMarker records the same for the prompts whose reset only
+// Codex's text gives, which a later build learned to read.
+const codexTextBackfillMarker = "usage-limit-auto-resume-armed-codex-text"
+
+// usageLimitResumeErr marks the refusals that start nothing and pass (another
+// operation holds the session, its harness is being installed) as
+// chatsvc.ErrAgentStartDeferred, so a scheduled resume tries again instead of
+// stopping for good.
+func usageLimitResumeErr(err error) error {
+	if errors.Is(err, sessionmanager.ErrResumeInProgress) || errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress) ||
+		errors.Is(err, sessionmanager.ErrHarnessInstallActive) {
+		return errors.Errorf("%w: %w", chatsvc.ErrAgentStartDeferred, err)
+	}
+	return err
+}
+
+// armUsageLimitedTurnsOnce runs arm at most once per data dir. The marker is
+// written first: a pass that stops part way is not run again, because it
+// would arm again a prompt a person cancelled in between. A prompt it missed
+// is left as it was before arming was automatic, for a person to schedule.
+func armUsageLimitedTurnsOnce(ctx context.Context, dataDir, markerName string, arm func(context.Context) error, log *slog.Logger) {
+	marker := filepath.Join(dataDir, markerName)
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		log.Warn("record usage-limit resume scheduling; not scheduling earlier limited prompts", "err", err)
+		return
+	}
+	if err := arm(ctx); err != nil {
+		log.Warn("schedule resumes for usage-limited sessions", "err", err)
+	}
+}
+
 // sentryEnvironment maps the daemon's app version to a Sentry environment so a
 // nightly/edge build's issues do not mix with stable release health.
 func sentryEnvironment(version string) string {
@@ -694,6 +732,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			}
 		},
 	})
+	// Report delivery and background wakes wait until the daemon listens and
+	// its startup reconcile finishes. A wake resumes an agent, which holds the
+	// Codex operation gate that startup's account-switch reconcile takes
+	// exclusively: one begun before the listener bound kept the API down until
+	// the wake timed out.
+	startupComplete := make(chan struct{})
+	chatSvc.SetStartupGate(startupComplete)
 	chatSvc.SetRenderCheck(renderViaDesktop(browserBroker, "__render-check"))
 	chatSvc.SetRenderMeasure(renderViaDesktop(browserBroker, "__render-measure"))
 	chatSvc.SetUrgentWriteNotifier(cdcPipe.NotifyUrgentWrite)
@@ -862,6 +907,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
+	sessionSvc.SetFollowUpPlanner(lcStack.LCM)
 	sessionSvc.SetRemoteHandoffNote(func(ctx context.Context, rec domain.SessionRecord, source string) (string, error) {
 		return chatSvc.MoveNote(ctx, rec, source, "", false, 0)
 	})
@@ -1002,6 +1048,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			return err
 		})
 	}
+	if auto, ok := sessMgr.(interface {
+		WakeChatAutomatically(context.Context, domain.SessionID) error
+	}); ok {
+		chatSvc.SetAutoResumeAgentCallback(func(ctx context.Context, id domain.SessionID) error {
+			return usageLimitResumeErr(auto.WakeChatAutomatically(ctx, id))
+		})
+	}
 	if cold, ok := sessMgr.(interface {
 		LaunchColdChatSwitch(context.Context, domain.SessionID, domain.AgentHarness, func(context.Context, sessionmanager.ChatStart) error) error
 	}); ok {
@@ -1107,7 +1160,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	reportCoordinator := reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
 		Store:    store,
-		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store, delivered: chatSvc},
+		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store, wake: newOrchestratorWaker(sessMgr), delivered: chatSvc},
 		Held:     orchestratorevent.PausedCheck(store, settingsSvc.OrchestratorMode),
 		ArtifactDir: func(id domain.SessionID) string {
 			return sessionartifacts.Dir(cfg.DataDir, id)
@@ -1121,7 +1174,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		V1Report: func(context.Context, domain.ReportRecord) { reportCoordinator.Wake() },
 		Logger:   log,
 	})
-	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: orchestratorEvents.ReportCreated, Serialize: reportCoordinator.Exclusive, RoutineOutputs: sessionSvc, Mode: settingsSvc.OrchestratorMode,
+	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, UserName: gitUserName, OnCreated: orchestratorEvents.ReportCreated, Serialize: reportCoordinator.Exclusive, RoutineOutputs: sessionSvc, Mode: settingsSvc.OrchestratorMode,
 		Orchestrated: func(ctx context.Context, projectID domain.ProjectID) bool {
 			active := true
 			orchestrators, err := sessionSvc.List(ctx, sessionsvc.ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
@@ -1132,7 +1185,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}, nil)
 	followUpSvc.SetSerialize(reportCoordinator.Exclusive)
 	chatSvc.SetReportCoordinator(reportCoordinator)
-	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
+	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator, startupComplete)
 	subagentSessions, ok := sessMgr.(subagentsvc.Sessions)
 	if !ok {
 		return errors.New("wire subagents: session manager cannot end them")
@@ -1943,7 +1996,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	var usageLimitResumeDone <-chan struct{}
 	runErr := srv.RunWithReady(ctx, func() {
 		steps.done(stepListen)
-		emitStartupSteps(telemetrySink, daemonReadyEvent, steps, daemonReadyTotal)
+		emitStartupSteps(telemetrySink, log, daemonReadyEvent, steps, daemonReadyTotal)
 		deviceSvc.Start()
 		// Agent-readiness warming is advisory and idempotent, and request paths
 		// lazily Ensure on demand. Kick it here, after the listener is live, so its
@@ -1963,6 +2016,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		go func() {
 			defer sentryobs.RecoverBackground()
 			defer close(done)
+			defer close(startupComplete)
 			defer lcStack.StartReaperLoop()
 			restore := newStartupSteps(time.Now(), time.Now)
 			if reconcileErr := reconcilePersistentChatHosts(ctx, cfg.DataDir, store, cfg.AppRunID); reconcileErr != nil {
@@ -1997,7 +2051,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			}
 			// A restore cut short by shutdown is not a startup measurement.
 			if ctx.Err() == nil {
-				emitStartupSteps(telemetrySink, daemonStartupReconciledEvent, restore, daemonReconcileTotal)
+				emitStartupSteps(telemetrySink, log, daemonStartupReconciledEvent, restore, daemonReconcileTotal)
 			}
 		}()
 		go func() {
@@ -2099,6 +2153,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			case <-ctx.Done():
 				return
 			}
+			armUsageLimitedTurnsOnce(ctx, cfg.DataDir, usageLimitBackfillMarker, chatSvc.ArmUsageLimitedTurns, log)
+			armUsageLimitedTurnsOnce(ctx, cfg.DataDir, codexTextBackfillMarker, chatSvc.ArmCodexTextLimitedTurns, log)
 			// Every second while a turn is armed or resuming, an account handoff
 			// is in flight, or handoff is on; otherwise every usageLimitIdleRescan.
 			// Arming a turn or turning handoff on wakes the loop at once.
@@ -2145,6 +2201,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		go func() {
 			defer sentryobs.RecoverBackground()
 			runVersionRefreshSweep(ctx, cfg, settingsSvc, sessMgr, systemInstall, startupReconcileDone, log)
+		}()
+		go func() {
+			defer sentryobs.RecoverBackground()
+			runPRFollowUpSweep(ctx, lcStack.LCM, sessMgr, log)
 		}()
 	})
 
@@ -2355,6 +2415,8 @@ type reportSemanticDelivery struct {
 	store    interface {
 		GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	}
+	// wake starts an orchestrator's chat that has no running agent.
+	wake      *orchestratorWaker
 	delivered interface {
 		DeliveredTurnID(context.Context, domain.SessionID, string) (string, bool, error)
 	}
@@ -2365,6 +2427,10 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 		return "", reportsvc.ErrReportDeliveryModeUnsupported
 	}
 	turnID, err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
+	if errors.Is(err, chatsvc.ErrNoController) && d.wake != nil {
+		d.wake.start(id)
+		return "", errors.Errorf("%w: %w", reportsvc.ErrOrchestratorAsleep, err)
+	}
 	if errors.Is(err, domain.ErrClientMessageConflict) && d.delivered != nil {
 		// An earlier attempt already delivered this id; only its wake text was newer.
 		if delivered, found, lookupErr := d.delivered.DeliveredTurnID(ctx, id, idempotencyKey); lookupErr == nil && found {
@@ -2546,7 +2612,9 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 // supervisors can capture it separately from any structured stdout protocol
 // added later, and, from when openFile is called, to $AO_DATA_DIR/daemon.log so
 // the log outlives the process that read it. Run opens the file only after it
-// holds the data-dir lock (see deferredLogFile).
+// holds the data-dir lock (see deferredLogFile). It is also slog's default, so
+// packages that log through slog.Default() (lifecycle, among others) reach
+// daemon.log, not only stderr.
 func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 	file := &deferredLogFile{}
 	// The level is debug, as it always was, so support keeps the detail of every
@@ -2558,6 +2626,7 @@ func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 		Level:       logLevelFromEnv(os.Getenv("AO_LOG_LEVEL")),
 		ReplaceAttr: nameTraceLevel,
 	}))
+	slog.SetDefault(log)
 	return log, func(dataDir string) {
 		rotating, err := openRotatingLogFile(filepath.Join(dataDir, daemonLogName), maxDaemonLogBytes)
 		if err != nil {
