@@ -120,7 +120,7 @@ ao session get <id> [flags]
 | `-p, --project string` | Project id to check the session against. Not a visibility restriction. Pass it when a cross-project lookup needs the project id explicitly. | - |
 | `--transcript N` | Newest N chat entries (messages and activities together), printed oldest first. One entry counts the same whatever its type. | Omit the flag to keep today's session output. N is an integer from 1 to 500. |
 | `--before SEQ` | Exclusive cursor: entries with sequence less than SEQ. Requires `--transcript`. | - |
-| `--cap CHARS` | Max Unicode characters kept per text field. The middle is omitted. `0` keeps the full field. Requires `--transcript`. | 1000. Otherwise 80 to 1000000. |
+| `--cap CHARS` | Max Unicode characters kept per text field. The middle is omitted. `0` keeps the full field. The printed `older:` command keeps the cap you chose. Requires `--transcript`. | 1000. Otherwise 80 to 1000000. |
 
 `--transcript` reads the local daemon, or Orchestrator Cloud with `--host cloud`. A Terminal UI session has no durable transcript: the command exits 1 and tells you to use `ao session get <id>` for status or to open the terminal. It does not read the terminal, and it does not read remote-host sessions.
 
