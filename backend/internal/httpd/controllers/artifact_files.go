@@ -453,7 +453,7 @@ func writeArtifactTemp(root *os.Root, name string, perm fs.FileMode, content []b
 	if _, err := rand.Read(suffix); err != nil {
 		return "", err
 	}
-	temp := filepath.Join(filepath.Dir(name), "."+filepath.Base(name)+".ao-save-"+hex.EncodeToString(suffix))
+	temp := filepath.Join(filepath.Dir(name), "._ao-save-"+hex.EncodeToString(suffix))
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return "", err
