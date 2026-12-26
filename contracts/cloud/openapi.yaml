@@ -13838,7 +13838,10 @@ components:
             session's pull request details and writes comments, thread
             resolves, state changes and a chosen merge method as the person;
             without it a client reads no details, offers none of those writes
-            and sends no merge method. session-fork when sessions can be forked
+            and sends no merge method. project.pullRequestApproval when a
+            project may let its agents approve pull requests
+            (ProjectAllowPullRequestApproval); without it a client does not
+            show or send that setting. session-fork when sessions can be forked
             (getSessionForkOptions, forkSession); without it a client offers
             no Fork. orchestrator.objectives when createOrchestrator takes
             objectiveTemplate and setOrchestratorIdentity takes objectiveRules,
@@ -14818,6 +14821,8 @@ components:
           $ref: "#/components/schemas/ProjectRules"
         workersRequestReview:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
+        allowPullRequestApproval:
+          $ref: "#/components/schemas/ProjectAllowPullRequestApproval"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
         paused:
@@ -15306,6 +15311,8 @@ components:
           $ref: "#/components/schemas/ProjectRules"
         workersRequestReview:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
+        allowPullRequestApproval:
+          $ref: "#/components/schemas/ProjectAllowPullRequestApproval"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
         paused:
@@ -15390,6 +15397,16 @@ components:
         Orchestrator V2: what happens when a worker stops without reporting.
         log, the default, tells the orchestrator with the next thing that
         starts it; wake starts it; off does nothing.
+    ProjectAllowPullRequestApproval:
+      type: boolean
+      description: >-
+        Lets the project's agents approve a pull request, or dismiss a review
+        of one, as the person who asked. Defaults to off: either can let a pull
+        request be merged, so it is refused and the agent is told to leave a
+        comment review instead. Requesting changes and commenting do not need
+        it. Organization owners and admins only, signed in: anyone else gets
+        403 forbidden for the whole request, and a service key 403
+        SERVICE_KEY_FORBIDDEN, whether it turns it on or off.
     ProjectCoAuthorCommits:
       type: boolean
       description: >-

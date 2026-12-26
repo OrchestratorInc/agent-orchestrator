@@ -49,6 +49,8 @@ export const TURN_CONTINUE_FEATURE = "turn-continue";
 export const TURN_RETRY_FEATURE = "turn-retry";
 export const MESSAGE_RERUN_FEATURE = "message-rerun";
 export const CHAT_COMPACT_FEATURE = "chat-compact";
+/** Offering feature of a control plane that refuses agents' approvals unless the project allows them. */
+export const PULL_REQUEST_APPROVAL_FEATURE = "project.pullRequestApproval";
 /** Offering feature of a control plane that schedules cloud automations (/orgs/{orgId}/automations). */
 export const AUTOMATIONS_FEATURE = "automations";
 export const AUTOMATION_CALLS_FEATURE = "automations.call";
