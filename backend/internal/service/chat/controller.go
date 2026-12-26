@@ -104,7 +104,6 @@ type Store interface {
 
 	FixConversationApprovalMode(ctx context.Context, conversationID string, mode domain.PermissionMode, now time.Time) error
 	SetConversationSettings(ctx context.Context, conversationID string, settings domain.ConversationSettings, now time.Time) error
-	SwitchConversationModel(ctx context.Context, conversationID string, settings domain.ConversationSettings, now time.Time) error
 
 	// Usage and rate limits are current state, not timeline entries: each write
 	// replaces the last. The provider reports usage after every tool call, so an
@@ -314,8 +313,6 @@ type Controller struct {
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
 	sendMu sync.Mutex
-	// Only the next dispatch must wait for a model save. A parked steer holds sendMu until Stop.
-	modelSwitchMu sync.Mutex
 	// A current-context copy fences dispatch, but Stop cancels it before waiting.
 	forkCancel context.CancelFunc
 	forkDone   chan struct{}
@@ -414,6 +411,8 @@ type Controller struct {
 	// this controller's end must not settle them as work it left behind. Edits and
 	// branch activation never set it: they refuse a chat with queued messages.
 	keepQueuedThroughHandoff bool
+	// A cancelled retry can free waiting messages during an idle switch.
+	drainAfterAbort bool
 	// pauseDrainForSwitch stops event-pump drainLocked from releasing queued
 	// messages while SwitchAndContinue interrupts, applies new settings, and
 	// dispatches its continuation turn ahead of the queue.
@@ -1992,7 +1991,7 @@ func (c *Controller) sendLocked(
 			return domain.ConversationTurn{}, err
 		}
 		if !queuedAhead && !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
-			if queuedAhead, err = c.queueHeld(ctx); err != nil {
+			if queuedAhead, err = c.queueHeldForModel(ctx, c.Settings().Model); err != nil {
 				return domain.ConversationTurn{}, err
 			}
 		}
@@ -2369,17 +2368,7 @@ func (c *Controller) Settings() domain.ConversationSettings {
 // The row is written first: if that fails, the in-memory copy must not move, or a
 // restart would silently revert a choice the user watched take effect.
 func (c *Controller) SetSettings(ctx context.Context, settings domain.ConversationSettings) error {
-	return c.setSettings(ctx, settings, false)
-}
-
-func (c *Controller) setSettings(ctx context.Context, settings domain.ConversationSettings, switchModel bool) error {
-	save := c.store.SetConversationSettings
-	if switchModel {
-		c.modelSwitchMu.Lock()
-		defer c.modelSwitchMu.Unlock()
-		save = c.store.SwitchConversationModel
-	}
-	if err := save(ctx, c.conversation.ID, settings, c.now()); err != nil {
+	if err := c.store.SetConversationSettings(ctx, c.conversation.ID, settings, c.now()); err != nil {
 		return errors.Errorf("record conversation settings: %w", err)
 	}
 	c.mu.Lock()
@@ -2400,8 +2389,6 @@ func (c *Controller) setSettings(ctx context.Context, settings domain.Conversati
 
 // turnSettings converts the stored choices into what a driver takes per turn.
 func (c *Controller) turnSettings() ports.ChatTurnSettings {
-	c.modelSwitchMu.Lock()
-	defer c.modelSwitchMu.Unlock()
 	current := c.Settings()
 	return ports.ChatTurnSettings{
 		Model:    current.Model,
@@ -2982,6 +2969,9 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 		c.deferredDrainForSwitch = true
 	}
 	handoff := c.handoff
+	if handoff == controllerHandoffIdleBranch && c.keepQueuedThroughHandoff && allowDispatch {
+		c.drainAfterAbort = true
+	}
 	c.queuedSwitchAsked = false
 	c.mu.Unlock()
 
@@ -3008,7 +2998,7 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 	if !allowDispatch || c.waitingForResume(ctx) {
 		return nil
 	}
-	if held, err := c.queueHeld(ctx); err != nil || held {
+	if held, err := c.queueHeldForModel(ctx, c.Settings().Model); err != nil || held {
 		return err
 	}
 	// The provider cannot take a prompt while a rollback is unsettled. Queued work
@@ -3479,7 +3469,7 @@ func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMaySta
 		// A retry can reserve the queue between the drain asking for this
 		// switch and the handoff taking the dispatch lock.
 		if forQueuedTurn != "" {
-			if held, err := c.queueHeld(ctx); err != nil {
+			if held, err := c.queueHeldForModel(ctx, c.settings.Model); err != nil {
 				return err
 			} else if held {
 				return errQueuedSwitchMoved
@@ -3645,7 +3635,9 @@ func (c *Controller) AbortHandoff() {
 	kept, _ := c.moveKeepsQueue(context.Background())
 	c.mu.Lock()
 	resumeDispatch := c.handoff == controllerHandoffInterfaceDrain ||
-		c.handoff == controllerHandoffInterfaceInterrupt
+		c.handoff == controllerHandoffInterfaceInterrupt ||
+		(c.drainAfterAbort && c.state == ports.ChatControllerReady)
+	c.drainAfterAbort = false
 	branchHandoffDone := c.branchHandoffDone
 	c.branchHandoffDone = nil
 	c.handoff = controllerHandoffNone
@@ -4061,7 +4053,7 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 			var dropped int64
 			if expectedTurnID != "" && target.State == domain.TurnStateQueued {
 				var held bool
-				held, err = c.canStopIdleQueue(ctx)
+				held, err = c.queueHeld(ctx)
 				if err == nil && held {
 					var queued []domain.QueuedTurn
 					queued, err = c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)

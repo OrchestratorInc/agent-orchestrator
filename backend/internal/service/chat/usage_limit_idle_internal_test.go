@@ -26,10 +26,6 @@ func (s *blockingAutoResumeStore) AutoResumeTurns(context.Context) ([]domain.Con
 	return nil, nil
 }
 
-func (s *blockingAutoResumeStore) CancelTurnAutoResume(context.Context, string, string) (bool, error) {
-	return false, nil
-}
-
 func (s *blockingAutoResumeStore) SetTurnAutoResume(context.Context, string, string, *time.Time, bool, string) error {
 	return nil
 }

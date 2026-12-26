@@ -3170,6 +3170,12 @@ func TestCancellingRetryAfterModelSwitchLetsAnAgentSendAgain(t *testing.T) {
 }
 
 func TestCancellingRetryAfterModelSwitchDeliversTheWaitingMessage(t *testing.T) {
+	t.Run("idle", func(t *testing.T) { checkCancelledRetryDelivery(t, false) })
+	t.Run("handoff aborted", func(t *testing.T) { checkCancelledRetryDelivery(t, true) })
+}
+
+func checkCancelledRetryDelivery(t *testing.T, abort bool) {
+	t.Helper()
 	h := newHarness(t)
 	ctx := t.Context()
 	limited := failUsageLimitedTurn(t, h, timedUsageLimit)
@@ -3187,11 +3193,47 @@ func TestCancellingRetryAfterModelSwitchDeliversTheWaitingMessage(t *testing.T) 
 	if got := h.conv.sentTexts(); len(got) != 1 {
 		t.Fatalf("message bypassed the scheduled retry: %q", got)
 	}
+	if abort {
+		if err := h.ctrl.BeginIdleProviderSwitchHandoff(ctx, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := h.svc.SetTurnAutoResume(ctx, testSession, limited.ID, false); err != nil {
 		t.Fatal(err)
 	}
+	if abort {
+		// Force the drain to encounter the handoff before the source reopens.
+		if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+			t.Fatal(err)
+		}
+		if len(h.conv.sentTexts()) != 1 {
+			t.Fatal("sent a message during the handoff")
+		}
+		h.ctrl.AbortHandoff()
+	}
 	if got := awaitSentTexts(h.conv, 2); !slices.Equal(got, []string{"finish this task", "carry on"}) {
 		t.Fatalf("provider received %q, want the waiting message without another send", got)
+	}
+}
+
+func TestModelSwitchKeepsUndeliveredMessagesThroughControllerRecovery(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	source := failUsageLimitedTurnBehindQueue(t, h, "waiting")
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A same-branch restart settles abandoned turns before the next drain.
+	if err := h.st.SettleOrphanedTurns(ctx, testSession, source.ConversationID, h.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.conv.sentTexts(); !slices.Equal(got, []string{"finish this task", "waiting"}) {
+		t.Fatalf("after recovery the provider received %q, want the waiting message once", got)
 	}
 }
 

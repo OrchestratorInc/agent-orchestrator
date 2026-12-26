@@ -33,7 +33,6 @@ const usageLimitAutoResumeWorkers = 4
 
 type usageLimitStore interface {
 	BeginAutoResumeProbe(context.Context, string, int64) (func(), error)
-	CancelTurnAutoResume(context.Context, string, string) (bool, error)
 	SetTurnAutoResume(context.Context, string, string, *time.Time, bool, string) error
 	UpdateArmedTurn(context.Context, string, string, domain.ConversationUsageLimit) (bool, error)
 	AutoResumeTurns(context.Context) ([]domain.ConversationTurn, error)
@@ -42,6 +41,7 @@ type usageLimitStore interface {
 }
 
 type queueHoldStore interface {
+	ConversationQueueHeldForModel(context.Context, string, string, time.Time) (bool, error)
 	ConversationQueueHeld(context.Context, string, time.Time) (bool, error)
 	ReleaseConversationQueue(context.Context, string) error
 	ReleaseConversationQueueHeldBy(ctx context.Context, conversationID, turnID string) error
@@ -57,19 +57,19 @@ func (c *Controller) queueHeld(ctx context.Context) (bool, error) {
 	return store.ConversationQueueHeld(ctx, c.conversation.ID, c.now())
 }
 
-// A model switch releases the hold before the next send. Targeted Stop
-// can still cancel messages waiting behind that usage-limit failure.
-func (c *Controller) canStopIdleQueue(ctx context.Context) (bool, error) {
-	held, err := c.queueHeld(ctx)
-	store, ok := c.store.(usageLimitStore)
-	if err != nil || held || !ok {
-		return held, err
-	}
-	latest, err := store.LatestAutoResumeTurn(ctx, c.conversation.ID)
-	if errors.Is(err, domain.ErrNoConversationTurn) {
+// A different model can take new work while the original hold still
+// protects waiting messages during a restart and gives a scheduled retry priority.
+func (c *Controller) queueHeldForModel(ctx context.Context, model string) (bool, error) {
+	store, ok := c.store.(queueHoldStore)
+	if !ok {
 		return false, nil
 	}
-	return latest.State == domain.TurnStateFailed && latest.UsageLimit != nil && latest.Model != c.Settings().Model, err
+	if resolver, ok := c.conv.(ports.ChatModelVariantResolver); ok && model != "" {
+		if base, split := resolver.ModelVariantBase(model); split {
+			model = base
+		}
+	}
+	return store.ConversationQueueHeldForModel(ctx, c.conversation.ID, model, c.now())
 }
 
 type failedTurnQueueHoldStore interface {
@@ -137,14 +137,14 @@ func (s *Service) SetTurnAutoResume(ctx context.Context, id domain.SessionID, tu
 		return domain.ErrNoConversationTurn
 	}
 	if !enabled {
-		released, err := store.CancelTurnAutoResume(ctx, conversation.ID, turnID)
+		err = store.SetTurnAutoResume(ctx, conversation.ID, turnID, nil, false, "")
 		if err == nil {
 			s.autoResumeMu.Lock()
 			delete(s.autoResumeRetry, turnID)
 			s.autoResumeMu.Unlock()
 			// Nothing is running to drain these messages on completion.
-			if released {
-				if c, err := s.Controller(id); err == nil && c.conversation.ID == conversation.ID {
+			if source.UsageLimit != nil && source.UsageLimit.AutoResume {
+				if c, err := s.Controller(id); err == nil && c.conversation.ID == conversation.ID && c.Settings().Model != source.Model {
 					c.triggerDrain()
 				}
 			}
