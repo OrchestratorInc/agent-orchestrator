@@ -3863,7 +3863,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	cursor: grabbing;
 }
 
-[data-list-dragging="true"] > [data-slot="sidebar-menu-sub-item"] {
+[data-list-dragging="true"] > li {
 	pointer-events: none;
 }
 
