@@ -8459,7 +8459,7 @@ describe("SessionInspector Cloud reviews", () => {
       const readyPR = prSummary(7, "open", { headSha: "abc123" });
       cloudCpMock.listSessionPullRequests.mockResolvedValue({
         sessionId: "sess-1",
-        pullRequests: [{ url: readyPR.url, number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" }],
+        pullRequests: [listedCloudPR({ url: readyPR.url, number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" })],
       });
       cloudCpMock.getSessionReviewState.mockResolvedValue(reviewState("needs_review"));
       renderWithQuery(<SessionInspector session={session([pr(7, "open")], { cloud: { orgId: "org-1" } })} />, undefined, (client) => {
