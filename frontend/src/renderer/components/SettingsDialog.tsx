@@ -596,7 +596,7 @@ export function SettingsProvider({
 	);
 }
 
-/** The opener itself, else the control that replaced it once the sidebar is back, else the composer. */
+/** The opener itself, else the control that replaced it once the sidebar is back, else the composer or the page heading. */
 function restoreSettingsOpenerFocus(opener: HTMLElement | null) {
 	if (opener?.isConnected && opener !== document.body) {
 		opener.focus({ preventScroll: true });
@@ -605,10 +605,19 @@ function restoreSettingsOpenerFocus(opener: HTMLElement | null) {
 	requestAnimationFrame(() => {
 		if (document.activeElement !== document.body) return;
 		const id = opener?.dataset.telemetryId;
-		const replacements = id ? document.querySelectorAll<HTMLElement>(`[data-telemetry-id="${id}"]:not([tabindex="-1"])`) : [];
-		const target = Array.from(replacements).find((element) => !element.closest("[inert]")) ?? queryShown<HTMLElement>(COMPOSER_SELECTOR);
-		target?.focus({ preventScroll: true });
+		const replacements = Array.from(id ? document.querySelectorAll<HTMLElement>(`[data-telemetry-id="${id}"]:not([tabindex="-1"])`) : [])
+			.filter((element) => !element.closest("[inert]") && sidebarRowKey(element) === sidebarRowKey(opener));
+		const target = replacements.length > 1
+			? replacements.find((element) => element.getAttribute("aria-label") === opener?.getAttribute("aria-label"))
+			: replacements[0];
+		(target ?? queryShown<HTMLElement>(COMPOSER_SELECTOR) ?? queryShown<HTMLElement>('main h1[tabindex="-1"]'))?.focus({ preventScroll: true });
 	});
+}
+
+/** Rows of one kind share a telemetry id, so the session or project tells them apart. */
+function sidebarRowKey(element: HTMLElement | null): string | undefined {
+	const row = element?.closest<HTMLElement>("[data-session-row], [data-project-id]");
+	return row?.dataset.sessionRow ?? row?.dataset.projectId;
 }
 
 function ActiveSettingsBridge({

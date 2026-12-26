@@ -3398,7 +3398,7 @@ const SessionRow = memo(function SessionRow({
 					indent?.rename ?? (tree ? "pl-0.5" : "pl-1.5"),
 					active && "text-foreground",
 				)}
-				data-session-row=""
+				data-session-row={sessionUiKey(session.id, session.hostId)}
 			>
 				<NavRowHighlight active={active} />
 				<SessionStatusDot indicator={indicator} session={session} />
@@ -3441,7 +3441,7 @@ const SessionRow = memo(function SessionRow({
 				"hover:text-foreground",
 				active && "text-foreground",
 			)}
-			data-session-row=""
+			data-session-row={sessionUiKey(session.id, session.hostId)}
 			data-dragging={isDragging ? "true" : undefined}
 			data-preview-open={preview.open ? "" : undefined}
 			ref={preview.rowRef}
