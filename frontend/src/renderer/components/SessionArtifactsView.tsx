@@ -45,6 +45,7 @@ import { ArtifactBarContext, useArtifactBar } from "./artifact-comments/artifact
 import type { ArtifactIdentity } from "../hooks/useArtifactCommentQueue";
 import { ArtifactPageFeedback } from "./ArtifactPageFeedback";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactDraft, artifactDraftKeys } from "../stores/artifact-drafts-store";
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { ArtifactGalleryCard } from "./ArtifactGalleryCard";
 import { ArtifactFindScope } from "./ArtifactFindScope";
@@ -1104,6 +1105,14 @@ export function SessionArtifactsView({
 	}, [content, zoomController]);
 	const hasHtmlPreview = Boolean(selected && selected.kind === "html" && (cloud || (remote ? Boolean(selected.rawUrl) : selected.inlineUrl && isInlineArtifactUrl(selected.inlineUrl))));
 	const showingHtmlSource = selected !== undefined && htmlSourcePath === selected.path;
+	// A page opened with an unsaved edit kept for it opens on its source, where the edit is.
+	const hasKeptEdit = selected !== undefined && owner && !archived
+		&& Boolean(artifactDraft(artifactDraftKeys(session.id, selected.path, hostId, { id: selected.id, ...artifactRenameContext(selected, listedPaths) })));
+	const keptEditPath = hasHtmlPreview && hasKeptEdit ? selected.path : null;
+	const requestKey = request?.key;
+	useEffect(() => {
+		if (keptEditPath !== null) setHtmlSourcePath(keptEditPath);
+	}, [keptEditPath, requestKey]);
 	// A page scrolls inside its frame, which reports and restores its own
 	// scroll; the file view, a PDF and the list scroll here. A saved version is
 	// a passing look and opens at its top.
