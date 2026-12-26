@@ -26,22 +26,19 @@ import {
 } from "./SubagentTeam";
 import { SubagentComposer } from "./SubagentComposer";
 import { SubagentTranscript } from "./SubagentTranscript";
-import { TurnSettingsBar } from "./TurnSettingsBar";
 import { isSubagentSpawn, isUnfinished, launchedSession, nestedSubagents, readSubagent, sessionChildTranscript, type Subagent, type SubagentEntry, type SubagentRef, type SubagentSession } from "./subagent-team";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { BubbleReplies, ChatHostId, LiveWorkingMarkOverride } from "./ChatTimelineItems";
 import { ChatLinkSessionScope, ChatSubagentLinks } from "./ChatMarkdown";
 import { useWorkerUpdateIndex } from "./WorkerUpdates";
 import { ChatImageSessionScope } from "./chat-image-source";
-import { activeTurn, hiddenTimelineTurnIds, type ChatModel, type TurnSettings } from "../../types/conversation";
+import { activeTurn, hiddenTimelineTurnIds, type ChatModel } from "../../types/conversation";
 
 const NO_MODELS: ChatModel[] = [];
 const NO_SESSIONS: ReadonlyMap<string, SubagentSession> = new Map();
 
 /** A section lists this many children, newest first; the rest fold behind Show more. */
 const ROWS_COLLAPSED = 10;
-const NO_SETTINGS: TurnSettings = {};
-const IGNORE_SETTINGS = () => {};
 
 /**
  * What a chat host gives the timeline so it can show subagents in the inspector.
@@ -369,6 +366,8 @@ function SubagentConversation({
 	}
 	// One working in its parent's folder links to files there.
 	const linkScope = subagentKind && !session?.workspacePublished ? undefined : childSession;
+	const ranModel = session?.model || childSnapshot?.turns.findLast((turn) => turn.model)?.model || agent.model;
+	const ranModelLabel = ranModel ? models.find((model) => model.id === ranModel)?.displayName ?? ranModel : undefined;
 
 	return (
 		<>
@@ -435,7 +434,7 @@ function SubagentConversation({
 			{subagentKind && childSession && childSnapshot && !session?.isTerminated && !source.viewOnly ? (
 				<SubagentComposer sessionId={childSession} hostId={hostId} snapshot={childSnapshot} />
 			) : (
-				<ReadOnlyComposer models={models} viewOnly={source.viewOnly} />
+				<ReadOnlyComposer model={ranModelLabel} viewOnly={source.viewOnly} />
 			)}
 		</>
 	);
@@ -444,16 +443,10 @@ function SubagentConversation({
 /**
  * Where a chat has its composer, a provider's own subagent shows the side chat's composer
  * switched off: why it takes no message, in place of "Message the agent…", over the same
- * tools, each disabled.
+ * tools, each disabled. The model is the one the child ran, as text: nothing here changes it.
  */
-function ReadOnlyComposer({ models, viewOnly }: { models: ChatModel[]; viewOnly?: boolean }) {
+function ReadOnlyComposer({ model, viewOnly }: { model?: string; viewOnly?: boolean }) {
 	const { t } = useTranslation();
-	// The control reads "Choose a model", never the catalog's default: which model the
-	// child ran is not recorded, and naming the parent's would claim it was that one.
-	const composerModels = useMemo(
-		() => (models.some((model) => model.default) ? models.map((model) => ({ ...model, default: false })) : models),
-		[models],
-	);
 	return (
 		<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
 			<div
@@ -476,13 +469,12 @@ function ReadOnlyComposer({ models, viewOnly }: { models: ChatModel[]; viewOnly?
 						>
 							<Plus aria-hidden="true" className="size-icon-sm" />
 						</Button>
-						<TurnSettingsBar
-							models={composerModels}
-							settings={NO_SETTINGS}
-							onChange={IGNORE_SETTINGS}
-							showApprovalMode={false}
-							disabled
-						/>
+						{model ? (
+							<span data-testid="subagent-read-only-model" className="min-w-0 truncate px-3 text-control text-passive">
+								<span className="sr-only">{t("agentSwitch.model")} </span>
+								{model}
+							</span>
+						) : null}
 					</div>
 					<Button type="button" variant="primary" size="icon-sm" shape="pill" disabled aria-label={t("sideChat.sendMessage")}>
 						<ArrowUp aria-hidden="true" className="size-icon-sm" />
