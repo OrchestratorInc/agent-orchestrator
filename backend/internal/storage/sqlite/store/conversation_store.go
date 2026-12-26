@@ -3936,6 +3936,10 @@ func holdQueueBehindUsageLimit(ctx context.Context, q *gen.Queries, turn gen.Con
 		domain.ParseConversationUsageLimit(errMessage, &now) == nil {
 		return nil
 	}
+	return holdQueueForTurn(ctx, q, turn, followers)
+}
+
+func holdQueueForTurn(ctx context.Context, q *gen.Queries, turn gen.ConversationTurn, followers []string) error {
 	if err := q.HoldConversationQueueForTurn(ctx, gen.HoldConversationQueueForTurnParams{
 		ConversationID: turn.ConversationID,
 		TurnID:         sql.NullString{String: turn.ID, Valid: true},
@@ -4583,15 +4587,21 @@ func (s *Store) TurnByID(ctx context.Context, turnID string) (domain.Conversatio
 func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID string, resetsAt *time.Time, enabled bool, resumeError string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	var turn gen.ConversationTurn
 	if enabled || resumeError != "" {
-		turn, err := s.qw.SelectConversationTurnByID(ctx, turnID)
+		var err error
+		if enabled {
+			turn, err = s.qw.SelectLatestAutoResumeConversationTurn(ctx, conversationID)
+		} else {
+			turn, err = s.qw.SelectConversationTurnByID(ctx, turnID)
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.ErrNoConversationTurn
 		}
 		if err != nil {
 			return errors.Errorf("read turn auto-resume consent: %w", err)
 		}
-		if turn.ConversationID != conversationID {
+		if turn.ConversationID != conversationID || turn.ID != turnID || (enabled && turn.State != domain.TurnStateFailed) {
 			return domain.ErrNoConversationTurn
 		}
 		// A manual retry or cancellation may have consumed the scanned intent.
@@ -4625,16 +4635,21 @@ func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID st
 	if resetsAt != nil {
 		reset = timeToNullTime(*resetsAt)
 	}
-	n, err := s.qw.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
-		ID: turnID, ConversationID: conversationID, ResetsAt: reset, Enabled: armed, ResumeError: resumeError,
+	return s.inTx(ctx, "set turn auto-resume", func(q *gen.Queries) error {
+		n, err := q.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
+			ID: turnID, ConversationID: conversationID, ResetsAt: reset, Enabled: armed, ResumeError: resumeError,
+		})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return domain.ErrNoConversationTurn
+		}
+		if enabled {
+			return holdQueueForTurn(ctx, q, turn, nil)
+		}
+		return nil
 	})
-	if err != nil {
-		return errors.Errorf("set turn auto-resume: %w", err)
-	}
-	if n == 0 {
-		return domain.ErrNoConversationTurn
-	}
-	return nil
 }
 
 // PostponeTurnAutoResume moves an armed deadline without restoring consumed consent.

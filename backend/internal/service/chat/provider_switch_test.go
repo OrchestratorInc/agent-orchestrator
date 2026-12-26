@@ -2735,26 +2735,38 @@ func TestModelSwitchAfterUsageLimitLetsAnAgentSendAgain(t *testing.T) {
 }
 
 func TestModelSwitchPreservesScheduledRetryAfterUsageLimit(t *testing.T) {
-	h := newHarness(t)
-	ctx := t.Context()
-	limited := failUsageLimitedTurn(t, h, timedUsageLimit)
-	if err := h.svc.SetTurnAutoResume(ctx, testSession, limited.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
-		TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.svc.RelayChatTurn(ctx, testSession, "follow-up"); err != nil {
-		t.Fatal(err)
-	}
-	h.advance(time.Minute)
-	if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := h.conv.sentTexts(); !slices.Equal(got, []string{"finish this task", "finish this task"}) {
-		t.Fatalf("provider received %q, want the scheduled retry before the follow-up", got)
+	for _, order := range []string{"schedule first", "switch first"} {
+		t.Run(order, func(t *testing.T) {
+			h := newHarness(t)
+			ctx := t.Context()
+			limited := failUsageLimitedTurn(t, h, timedUsageLimit)
+			schedule := func() {
+				if err := h.svc.SetTurnAutoResume(ctx, testSession, limited.ID, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if order == "schedule first" {
+				schedule()
+			}
+			if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+				TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if order == "switch first" {
+				schedule()
+			}
+			if _, err := h.svc.RelayChatTurn(ctx, testSession, "follow-up"); err != nil {
+				t.Fatal(err)
+			}
+			h.advance(time.Minute)
+			if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.conv.sentTexts(); !slices.Equal(got, []string{"finish this task", "finish this task"}) {
+				t.Fatalf("provider received %q, want the scheduled retry before the follow-up", got)
+			}
+		})
 	}
 }
 

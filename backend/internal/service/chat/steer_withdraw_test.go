@@ -49,6 +49,21 @@ func (w *waitingSteerer) WithdrawPendingSteers() func() {
 // A steer waiting on the agent holds the dispatch lock. Stop must withdraw it
 // rather than wait for it to time out.
 func TestInterruptWithdrawsASteerWaitingForTheAgent(t *testing.T) {
+	checkStopWithdrawsSteer(t, func(ctx context.Context, h *harness) error {
+		return h.svc.Interrupt(ctx, testSession)
+	})
+}
+
+func TestForcedModelSwitchWithdrawsASteerWaitingForTheAgent(t *testing.T) {
+	checkStopWithdrawsSteer(t, func(ctx context.Context, h *harness) error {
+		return h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+			TargetHarness: domain.HarnessClaudeCode, Model: "another-model", Force: true,
+		})
+	})
+}
+
+func checkStopWithdrawsSteer(t *testing.T, stop func(context.Context, *harness) error) {
+	t.Helper()
 	provider := &waitingSteerer{
 		steerRecorder: newSteerRecorder(),
 		parked:        make(chan struct{}),
@@ -77,7 +92,7 @@ func TestInterruptWithdrawsASteerWaitingForTheAgent(t *testing.T) {
 	}
 
 	interrupted := make(chan error, 1)
-	go func() { interrupted <- h.svc.Interrupt(ctx, testSession) }()
+	go func() { interrupted <- stop(ctx, h) }()
 	select {
 	case err := <-interrupted:
 		if err != nil {
