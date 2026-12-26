@@ -951,7 +951,7 @@ SET state = 'failed',
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
   AND state IN ('queued', 'running')
-  AND NOT (state = 'queued' AND EXISTS (
+  AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL AND EXISTS (
       SELECT 1 FROM conversation_activities AS steer
       WHERE steer.conversation_id = conversation_turns.conversation_id AND steer.kind = 'system'
         AND json_extract(steer.detail_json, '$.event') = 'steer_returned'
@@ -968,7 +968,7 @@ SET state = 'failed',
     error_message = 'controller ended before the turn completed',
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
-  AND NOT (state = 'queued' AND EXISTS (
+  AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL AND EXISTS (
       SELECT 1 FROM conversation_activities AS steer
       WHERE steer.conversation_id = conversation_turns.conversation_id AND steer.kind = 'system'
         AND json_extract(steer.detail_json, '$.event') = 'steer_returned'
