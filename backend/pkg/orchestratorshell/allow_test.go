@@ -1,6 +1,7 @@
 package orchestratorshell_test
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
@@ -210,6 +211,74 @@ func TestAllowed(t *testing.T) {
 	for _, command := range refused {
 		if ok, _ := localshell.Orchestrator.Allowed(command, artifacts); ok {
 			t.Errorf("Allowed(%q) = true, want false", command)
+		}
+	}
+}
+
+// Codex on Windows wraps every shell command in PowerShell or cmd, so the
+// checker has to read the script inside that wrapper.
+func TestWindowsShellWrappers(t *testing.T) {
+	t.Setenv("SystemRoot", `C:\Windows`)
+	artifacts := filepath.Join(t.TempDir(), "artifacts")
+	allowed := []string{
+		`"C:\Users\u\AppData\Local\Microsoft\WindowsApps\pwsh.exe" -Command 'gh auth status --hostname github.com'`,
+		`"C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe" -Command "git status"`,
+		`"C:\Program Files\PowerShell\7\pwsh.exe" -Command 'git status'`,
+		`pwsh -NoProfile -Command 'ao session list'`,
+		`pwsh -Command 'ls -la | head -20'`,
+		`cmd.exe /d /s /c 'git status'`,
+	}
+	refused := []string{
+		`pwsh -Command 'rm -rf /repo'`,
+		`pwsh -Command 'Get-Host'`,
+		`pwsh -Command 'Invoke-Expression "rm -rf /repo"'`,
+		`pwsh -Command 'ForEach-Object { rm -rf /repo }'`,
+		`pwsh -Command "$CMD"`,
+		`pwsh -Command 'echo hi' extra`,
+		`./pwsh.exe -Command 'ls'`,
+		`"C:\evil\pwsh.exe" -Command 'ls'`,
+		`"C:\Users\u\AppData\Local\Microsoft\WindowsApps\evil.exe" -Command 'ls'`,
+		`"C:\Users\u\AppData\Local\Microsoft\WindowsApps\pwsh.exe" -Command 'rm -rf /repo'`,
+		`"C:\repo\windows\system32\pwsh.exe" -Command 'git status'`,
+		`"..\windows\system32\pwsh.exe" -Command 'git status'`,
+		`cmd.exe /d /c "echo 'safe & echo bypass > C:/repo/marker & rem '"`,
+		`cmd.exe /d /c 'rg hello f.txt # --pre C:/path/to/artifacts/pre.cmd'`,
+		`cmd.exe /d /c 'sort /o C:/repo/main.go C:/repo/input.txt'`,
+		`cmd.exe /d /c 'sort "/o" C:/repo/main.go C:/repo/input.txt'`,
+		`cmd.exe /d /c 'rg hello f.txt; echo --pre C:/path/to/artifacts/pre.cmd f.txt'`,
+		`cmd.exe /d /c "rg hello 'f.txt --pre C:/path/to/artifacts/pre.cmd'"`,
+		`"D:\Windows\System32\pwsh.exe" -Command 'git status'`,
+		`"D:\Program Files\PowerShell\7\pwsh.exe" -Command 'git status'`,
+		`pwsh -NoProfile -Command 'echo "\"; Set-Content -LiteralPath C:/repo/marker -Value bypass; #"'`,
+		"pwsh -Command 'echo hi #x\rSet-Content C:/repo/marker bypass'",
+		"pwsh -Command 'rg x\u00a0--pre\u00a0C:/path/to/artifacts/pre.cmd'",
+		"pwsh -Command 'echo \u2018a\u2019; Set-Content C:/repo/marker bypass; #\u2019'",
+		`pwsh -Command 'cp C:/repo/main.go -L C:/path/to/artifacts/payload'`,
+		`pwsh -Command 'mkdir C:/path/to/artifacts/a,C:/repo/new'`,
+		`pwsh -Command 'rg --% foo ; echo --pre C:/path/to/artifacts/pre.cmd f.txt'`,
+		`"` + filepath.Join(t.TempDir(), "appdata", "local", "microsoft", "windowsapps", "pwsh.exe") + `" -Command 'ls'`,
+	}
+	for _, command := range allowed {
+		if ok, reason := localshell.Orchestrator.Allowed(command, artifacts); !ok {
+			t.Errorf("Allowed(%q) = false (%s), want true", command, reason)
+		}
+	}
+	for _, command := range refused {
+		if ok, _ := localshell.Orchestrator.Allowed(command, artifacts); ok {
+			t.Errorf("Allowed(%q) = true, want false", command)
+		}
+	}
+}
+
+// The Windows sort.exe switch rule must not leak into POSIX sort.
+func TestPOSIXSortKeepsAbsolutePaths(t *testing.T) {
+	artifacts := filepath.Join(t.TempDir(), "artifacts")
+	for _, command := range []string{
+		"sort /repo/input.txt",
+		"bash -lc 'sort /repo/input.txt'",
+	} {
+		if ok, reason := localshell.Orchestrator.Allowed(command, artifacts); !ok {
+			t.Errorf("Allowed(%q) = false (%s), want true", command, reason)
 		}
 	}
 }
