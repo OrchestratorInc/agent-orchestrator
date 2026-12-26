@@ -1,3 +1,4 @@
+import { reactionOf } from "./messageReactions";
 import { botReplyOf, replacedBotNotices } from "./botMentions";
 import type {
 	ActivityDetail,
@@ -69,7 +70,8 @@ export function queuedConversationMessages(snapshot: ConversationSnapshot, openi
 		item.role === "user" &&
 		item.origin === "human" &&
 		item.turnId &&
-		queued.has(item.turnId)
+		queued.has(item.turnId) &&
+		!reactionOf(item)
 			? [{ turnId: item.turnId, message: item }]
 			: [],
 	);

@@ -5461,22 +5461,26 @@ export function SteerMessage({
 					? "Steered: the agent took it before your delete could stop it"
 					: activity.detail?.pending ? t(deleting ? "deleteSession.deleting" : "chat.steer.pending") : "Steered"}
 				{deletableTurnId ? (
-					<Button
-						type="button"
-						variant="destructive-ghost"
-						size="icon-xs"
-						// The row keeps its height when the agent takes the steer.
-						className="-my-1"
-						disabled={deleting}
-						onClick={() => {
-							setDeleteError(undefined);
-							steerDelete?.onDelete(deletableTurnId).catch((error: unknown) => setDeleteError(apiErrorMessage(error, t("chat.steer.deleteFailed"))));
-						}}
-						aria-label={t("chat.steer.delete")}
-						title={t("chat.steer.delete")}
-					>
-						<Trash2 aria-hidden="true" className="size-icon-xs" />
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="destructive-ghost"
+								size="icon-xs"
+								// The row keeps its height when the agent takes the steer.
+								className="-my-1"
+								disabled={deleting}
+								onClick={() => {
+									setDeleteError(undefined);
+									steerDelete?.onDelete(deletableTurnId).catch((error: unknown) => setDeleteError(apiErrorMessage(error, t("chat.steer.deleteFailed"))));
+								}}
+								aria-label={t("chat.steer.delete")}
+							>
+								<Trash2 aria-hidden="true" className="size-icon-xs" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>{t("chat.steer.delete")}</TooltipContent>
+					</Tooltip>
 				) : null}
 			</span>
 			)}

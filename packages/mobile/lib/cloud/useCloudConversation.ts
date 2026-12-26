@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { shouldPoll } from "../appStatePoll";
-import type { ConversationSnapshot, InputResponse } from "../chat/types";
+import type { ChatExcerpt, ConversationSnapshot, InputResponse } from "../chat/types";
 import { isCloudAgent } from "./agents";
 import type { CloudClient } from "./client";
 import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
@@ -13,6 +13,7 @@ import { CloudError, cloudErrorMessage, isPlanRefusal, planRefusalMessage, planR
 import { FREE_HOUR_USED_CODE } from "./plan";
 import { userFacingError } from "../connectionError";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, isReleaseCatalog, namedCloudModels, chatCatalogModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
+import { cloudMessageReference } from "./messageReference";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
 import { ALREADY_DELIVERED, DELETE_UNCONFIRMED, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal, STEER_UNCONFIRMED } from "./queuedMessages";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
@@ -87,6 +88,8 @@ export function toSessionChatSettings(settings: CloudTurnSettings): CloudSession
 /** What a send or steer presents in a session someone else has open: the composer lease's grant. */
 export type CloudSendOptions = {
 	composerEpoch?: number;
+	/** The message it answers or reacts to. */
+	excerpt?: ChatExcerpt;
 	/**
 	 * Sent with an agent switch: the new agent answers it, starting on the model
 	 * and effort the switch named, so the old agent's picks (model, effort, Plan
@@ -737,7 +740,7 @@ export function useCloudConversation(input: {
 		setSending(true);
 		try {
 			await client.sendMessage(orgId, sessionId, {
-				text: body,
+				...(sendOptions.excerpt ? cloudMessageReference(body, sendOptions.excerpt) : { text: body }),
 				...(attachmentIds.length ? { attachmentIds: [...attachmentIds] } : {}),
 				// The model and effort the composer shows, so a woken worker does not run its own.
 				...(sendOptions.afterSwitch ? {} : cloudTurnSettings(models, session, settings)),

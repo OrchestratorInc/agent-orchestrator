@@ -36,7 +36,7 @@ describe("chat turn summary styling", () => {
 
 	it("folds a settled turn's work behind the Worked for row and keeps its state above the list", () => {
 		expect(source).toContain("partitionTurnItems(items, group.turn)");
-		expect(source).toContain("const rowState = useMemo(() => ({ openWorked, edits, editDraft, roomKey, room, roomItem, sentAt }), [editDraft, edits, openWorked, room, roomItem, roomKey, sentAt]);");
+		expect(source).toContain("const rowState = useMemo(() => ({ openWorked, edits, editDraft, firstNewId, roomKey, room, roomItem, sentAt }), [editDraft, edits, firstNewId, openWorked, room, roomItem, roomKey, sentAt]);");
 		expect(source).toContain("extraData={rowState}");
 		expect(turnSummarySource).toContain("accessibilityState={foldable ? { expanded: open } : undefined}");
 	});
@@ -87,7 +87,7 @@ describe("streaming response layout", () => {
 		// The quote source is memoized, so the selection handler and the memoized
 		// text and code blocks below it hold while the reply holds still.
 		expect(reply).toContain("const selectionSource = useMemo(() => quotable ?");
-		expect(source).toContain("<AssistantReply message={item} conversationId={conversationId} completed={completed} />");
+		expect(source).toContain("<AssistantReply message={item} conversationId={conversationId} completed={completed} above={above} below={below} />");
 	});
 
 	// A session switch reuses the timeline: the new conversation's pacing starts clean.
@@ -318,6 +318,13 @@ describe("jump to latest", () => {
 		expect(source).toContain("return floor === undefined ? padded : [padded, { minHeight: floor }];");
 		expect(source).toContain("contentHeight.current = height;\n\t\t\t\t\t\t\t\tonContentHeight(height);");
 	});
+	// An older page that lands for a quote's jump is held like a closed row, and letting go near the end took the list back there.
+	it("keeps the follow paused while a jump to a quoted message is under way", () => {
+		expect(source).toContain("heldHeightGone: () => {\n\t\t\tif (followsTail.current || dragging.current || Date.now() < leavesEndUntil.current) return;");
+		const onScroll = source.slice(source.indexOf("onScroll={(event) => {"));
+		expect(onScroll.indexOf("if (resting && Date.now() < leavesEndUntil.current) return notifyRenderViewport();")).toBeGreaterThan(0);
+		expect(onScroll.indexOf("Date.now() < leavesEndUntil.current")).toBeLessThan(onScroll.indexOf("const atEnd = "));
+	});
 	// Following the end past a tall row just opened unmounted it, and it came back folded.
 	it("stops following when the reader opens a row, unless the end hardly moved", () => {
 		expect(source).toContain("setFollowsTail(false);\n\t\t\topenedEnd.current = end;");
@@ -329,7 +336,7 @@ describe("jump to latest", () => {
 	});
 	// iOS reports each instant step of the jump as momentum ending.
 	it("lets the jump take the list from a fling still under way", () => {
-		expect(source).toContain("const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
+		expect(source).toContain("const jumpToLatest = () => { endSeek(); releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
 		expect(source).toContain("if (!personSettles(dragging.current, released, releasedAt.current)) {\n\t\t\tdragging.current = false;");
 	});
 	it("follows again only once the person comes to rest right at the end", () => {
@@ -340,7 +347,7 @@ describe("jump to latest", () => {
 	// followed. It must not count against coming to rest at the end, and a
 	// follow that resumes catches up on it.
 	it("keeps the release's verdict through Android's still momentum and catches up when the follow resumes", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollBeginDrag={() => { endSeek(); olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		// Only momentum after the person's drag is theirs: Android's for the list's
 		// own send scroll stopped the follow and offered the jump unasked.
@@ -379,7 +386,7 @@ describe("jump to latest", () => {
 	});
 	// Each platform's own floating control (see JumpToLatest), not a bordered pill.
 	it("floats the native control over the list", () => {
-		expect(source).toContain("const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
+		expect(source).toContain("const jumpToLatest = () => { endSeek(); releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
 	});
 	// Android's native follow (nativeFollow, modules/chat-scroll) moves the list
 	// while it follows; every follow JS would make asks it to, so a resume within
@@ -604,7 +611,7 @@ describe("state in words", () => {
 describe("message edit list identity", () => {
 	it("keeps the editable sets' identity while their contents are unchanged", () => {
 		expect(source).toContain("if (!sameEditableTurns(editsRef.current, nextEdits)) editsRef.current = nextEdits;");
-		expect(source).toContain("const rowState = useMemo(() => ({ openWorked, edits, editDraft, roomKey, room, roomItem, sentAt }), [editDraft, edits, openWorked, room, roomItem, roomKey, sentAt]);");
+		expect(source).toContain("const rowState = useMemo(() => ({ openWorked, edits, editDraft, firstNewId, roomKey, room, roomItem, sentAt }), [editDraft, edits, firstNewId, openWorked, room, roomItem, roomKey, sentAt]);");
 	});
 });
 
@@ -659,7 +666,7 @@ describe("following the newest message", () => {
 	});
 
 	it("stops following on the person's own drag and resumes only at rest at the end", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollBeginDrag={() => { endSeek(); olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		expect(source).toContain("onMomentumScrollEnd={settle}");
 		expect(source).toContain("const atEnd = resting && !followsTail.current && committedEnd() - scrollOffset.current < RESUME_SLOP;");
@@ -747,6 +754,16 @@ describe("conversation list row motion", () => {
 		const motion = readFileSync(new URL("./TurnFoldMotion.tsx", import.meta.url), "utf8");
 		expect(motion).toContain("entering={FadeIn.duration(CROSSFADE_MS)}");
 		expect(motion).not.toContain("exiting=");
+	});
+});
+
+describe("row taps", () => {
+	// On iOS a press measured against a stale scroll position is dropped at the finger's first tiny move.
+	it("keeps a press on every step row and the Worked for row while the finger is down", () => {
+		const rows = source.match(/hitSlop=\{STEP_ROW_SLOP\}[^\n]*/g) ?? [];
+		expect(rows.length).toBeGreaterThan(0);
+		for (const row of rows) expect(row).toContain("pressRetentionOffset={STEP_ROW_HOLD}");
+		expect(turnSummarySource).toContain("onPress={onToggle}\n\t\tpressRetentionOffset={STEP_ROW_HOLD}");
 	});
 });
 
