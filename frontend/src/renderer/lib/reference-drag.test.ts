@@ -98,7 +98,7 @@ describe("startReferenceDrag", () => {
 			open: vi.fn(),
 			showing: () => false,
 			focusedPaneSessionId: () => undefined,
-			dropAt: (id) => (id === "worker" ? { rect: { left: 0, top: 0, width: 10, height: 10 }, commit } : null),
+			dropAt: (id) => (id === "worker" ? { rect: { left: 0, top: 0, width: 10, height: 10 }, line: { target: messages, edge: "after", axis: "x" }, commit } : null),
 		}));
 		const worker: DraggedReference = { kind: "session", href: "ao://sessions/proj/worker", title: "Worker", provider: "codex" };
 		const row = source(worker);
@@ -106,7 +106,7 @@ describe("startReferenceDrag", () => {
 		fireEvent.dragStart(row, { dataTransfer });
 		fireEvent.dragOver(messages, { dataTransfer });
 		expect(target.setDragging).not.toHaveBeenLastCalledWith(true);
-		expect(document.querySelector(".pane-drop-preview[data-visible]")).not.toBeNull();
+		expect(document.querySelector(".drop-line")).not.toBeNull();
 		fireEvent.dragOver(target.element(), { dataTransfer });
 		expect(target.setDragging).toHaveBeenLastCalledWith(true);
 		fireEvent.dragOver(messages, { dataTransfer });

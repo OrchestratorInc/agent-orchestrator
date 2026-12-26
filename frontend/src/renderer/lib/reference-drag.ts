@@ -6,7 +6,8 @@
  * Nothing follows the pointer: the cursor alone says a drag is on, and the
  * chat under it lights its composer (data-dragging) where the drop would land.
  * With split panes, a session held over the center outside a composer box
- * lights the side of the pane it would open on instead (see dropTargetAt).
+ * shows the drop line on the edge of the pane it would open beside instead
+ * (see dropTargetAt).
  * Rows and chips start a native drag (startReferenceDrag). A sidebar session
  * row is a sortable list item whose pointer drag reorders the list, so it
  * lifts out of the list only once the pointer leaves the sidebar
@@ -14,12 +15,13 @@
  * session chip in a message, a pull request in the sidebar) drags its
  * reference without any wiring of its own (see dragFromLink).
  */
+import { hideDropLine, showDropLine } from "@aoagents/product-ui";
 import type { DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent } from "react";
 import { setSessionPreviewDragSuppressed } from "../hooks/useSessionPreviewHover";
 import type { ArtifactRow } from "./artifacts";
 import { composerReferenceTargetFor, type ComposerDropTarget } from "./composer-drop-targets";
 import { isPullRequestLink } from "./link-preload";
-import { createDropPreview, type PaneDropResolution } from "./pane-drag";
+import type { PaneDropResolution } from "./pane-drag";
 import { sessionPaneTargetFor } from "./session-pane-target";
 import { artifactLink, parseSessionLink, sessionLink } from "./session-links";
 
@@ -51,20 +53,9 @@ function highlight(target: ComposerDropTarget | undefined, reference?: DraggedRe
 	if (reference) target?.previewReference?.(reference);
 }
 
-let splitPreview: ReturnType<typeof createDropPreview> | undefined;
-
 function showSplit(resolution: PaneDropResolution | undefined): void {
-	if (!resolution) {
-		splitPreview?.show(null);
-		return;
-	}
-	splitPreview ??= createDropPreview();
-	splitPreview.show(resolution);
-}
-
-function endSplit(): void {
-	splitPreview?.remove();
-	splitPreview = undefined;
+	if (resolution?.line) showDropLine(resolution.line.target, resolution.line.edge, resolution.line.axis);
+	else hideDropLine();
 }
 
 type DropTarget = { composer?: ComposerDropTarget; split?: PaneDropResolution };
@@ -155,7 +146,7 @@ function routeNativeDrag(reference: DraggedReference): void {
 	const end = () => {
 		if (endRoutedDrag === end) endRoutedDrag = undefined;
 		highlight(undefined);
-		endSplit();
+		hideDropLine();
 		window.removeEventListener("dragenter", over, true);
 		window.removeEventListener("dragover", over, true);
 		window.removeEventListener("dragleave", leave, true);
@@ -239,7 +230,7 @@ export function liftReferenceFromColumn(
 		if (!lifted) return;
 		const target = release ? targetAt(release.clientX, release.clientY) : undefined;
 		highlight(undefined);
-		endSplit();
+		hideDropLine();
 		delete document.documentElement.dataset.referenceDrag;
 		// A release back over the row would click it open.
 		window.addEventListener("click", swallowClick, { capture: true, once: true });

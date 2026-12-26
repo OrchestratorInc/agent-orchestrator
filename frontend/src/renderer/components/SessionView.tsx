@@ -1,3 +1,4 @@
+import type { DropAxis, DropEdge } from "@aoagents/product-ui";
 import { WorkerLabelContext } from "./WorkerLabelContext";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -5092,6 +5093,17 @@ type SplitDropState = {
  * Over the strip: onto another tab to show both together, or off its group
  * to make it a tab of its own again.
  */
+const SIDE_DROP_LINE: Record<SplitSide, { edge: DropEdge; axis: DropAxis }> = {
+	left: { edge: "before", axis: "x" },
+	right: { edge: "after", axis: "x" },
+	top: { edge: "before", axis: "y" },
+	bottom: { edge: "after", axis: "y" },
+};
+
+function paneElement(screen: HTMLElement, key: string): HTMLElement | undefined {
+	return Array.from(screen.querySelectorAll<HTMLElement>("[data-split-pane]")).find((element) => element.dataset.splitPane === key);
+}
+
 function resolveSplitDrop(
 	state: SplitDropState,
 	screen: HTMLElement | null,
@@ -5122,7 +5134,7 @@ function resolveSplitDrop(
 		if (target === key || !state.splittableKeys.has(target)) return null;
 		const edge = edgeAt(rect, x, y);
 		if (!edge) return null;
-		return { rect: halfOf(rect, edge), label: state.labels.split, commit: place(target, edge) };
+		return { rect: halfOf(rect, edge), label: state.labels.split, line: incoming ? { target: screen, ...SIDE_DROP_LINE[edge] } : undefined, commit: place(target, edge) };
 	}
 	for (const [paneKey, box] of layoutBoxes(shown.root).leaves) {
 		const paneRect = toClientRect(rect, box);
@@ -5130,7 +5142,8 @@ function resolveSplitDrop(
 		if (paneKey === key) return null;
 		const edge = edgeAt(paneRect, x, y);
 		if (!edge) return null;
-		return { rect: halfOf(paneRect, edge), label: state.labels.split, commit: place(paneKey, edge) };
+		const line = incoming ? { target: paneElement(screen, paneKey) ?? screen, ...SIDE_DROP_LINE[edge] } : undefined;
+		return { rect: halfOf(paneRect, edge), label: state.labels.split, line, commit: place(paneKey, edge) };
 	}
 	return null;
 }
