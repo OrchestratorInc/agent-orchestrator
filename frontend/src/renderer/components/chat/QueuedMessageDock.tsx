@@ -31,7 +31,8 @@ import { mediaCrossOrigin } from "../../lib/file-media";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { withoutAnnotationPlaceholder } from "./ChatTimelineItems";
 import { markdownPreviewLines } from "./AsideMarker";
-import { AutomationMessage, automationOf, pullRequestBursts, pullRequestFeedbackOf } from "./AutomationMessage";
+import { AutomationMessage, automationOf, pullRequestBursts, pullRequestFeedbackOf, type PullRequestRef } from "./AutomationMessage";
+import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { AgentProse, relayedVia, workerUpdatesOf } from "./WorkerUpdates";
 import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationItem } from "../../../shared/browser-annotations";
 import { formatFileChatReference } from "../../../shared/file-annotations";
@@ -48,6 +49,7 @@ export type QueuedMessage = {
 export type QueuedRelay = { turnId: string; messages: ConversationMessage[] };
 
 const QUEUE_DOCK_VISIBLE_ROWS = 5;
+const QUEUE_DIGEST_SUBJECTS = 3;
 const REORDER_ACTIVATION_DISTANCE = 4;
 /** The most image thumbnails a row draws before it counts the rest. */
 const ROW_IMAGE_LIMIT = 4;
@@ -714,7 +716,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	steeringTurnIds?: ReadonlySet<string>;
 	steerErrors?: Readonly<Record<string, string>>;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	// Back-to-back feedback for one PR is one row, as it is one line in the chat.
 	const relayRows = useMemo(() => {
 		const bursts = pullRequestBursts(relays.flatMap((relay) => relay.messages));
@@ -724,6 +726,24 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		});
 	}, [relays]);
 	const count = messages.length + relayRows.length;
+	// Folded, the header names what others sent: the first three PRs or senders, how many rows each has, and how many more wait.
+	const digest = useMemo(() => {
+		const subjects: { pr?: PullRequestRef; name: string; rows: number }[] = [];
+		for (const { lead } of relayRows) {
+			const pr = pullRequestFeedbackOf(lead);
+			const name = pr ? `#${pr.number}` : relayParts(lead).name || t("composerMenu.automation");
+			const known = subjects.find((subject) => (pr && subject.pr ? samePullRequest(pr, subject.pr) : !pr && !subject.pr && subject.name === name));
+			if (known) known.rows += 1;
+			else subjects.push({ pr, name, rows: 1 });
+		}
+		const named = subjects.slice(0, QUEUE_DIGEST_SUBJECTS);
+		if (named.length === 0) return "";
+		const more = count - named.reduce((rows, subject) => rows + subject.rows, 0);
+		return new Intl.ListFormat(i18n.language, { type: "conjunction" }).format([
+			...named.map(({ name, rows }) => (rows > 1 ? `${name} (${rows})` : name)),
+			...(more > 0 ? [t("chat.queue.more", { count: more })] : []),
+		]);
+	}, [relayRows, count, t, i18n.language]);
 	// A long queue opens folded, so it does not stand between the reader and the chat.
 	const [expanded, setExpanded] = useState(() => count <= QUEUE_DOCK_VISIBLE_ROWS || Boolean(editingTurnId));
 	const [errors, setErrors] = useState<Record<string, string>>({});
@@ -985,7 +1005,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 						)}
 					/>
 				</span>
-				<span className="queue-dock-label text-xs font-medium text-muted-foreground">
+				<span className="queue-dock-label shrink-0 text-xs font-medium text-muted-foreground">
 					<span
 						className="inline-block w-fit"
 					>
@@ -993,6 +1013,9 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 					</span>
 					{editingTurnId ? " · editing" : ""}
 				</span>
+				{digest && !isOpen ? (
+					<span className="min-w-0 truncate text-xs text-muted-foreground" data-testid="queued-message-digest">{digest}</span>
+				) : null}
 			</Pressable>
 			{count > 0 ? (
 				<div

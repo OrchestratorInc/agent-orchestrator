@@ -333,6 +333,7 @@
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "Añade un mensaje mientras {{agent}} se prepara",
 	"chat.queue.resumePlaceholder": "Envía un mensaje para reanudar la cola",
+	"chat.queue.more": "{{count}} más",
 	"chat.queue.waiting": "{{count}} en espera",
 	"chat.accountSwitching": "Cambiando de cuenta…",
 	"chat.controller.openElsewhere": "Está abierto en otro lugar",

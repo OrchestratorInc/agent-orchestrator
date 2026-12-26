@@ -366,6 +366,7 @@
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "Queue a follow-up while {{agent}} gets ready",
 	"chat.queue.resumePlaceholder": "Send a message to resume the queue",
+	"chat.queue.more": "{{count}} more",
 	"chat.queue.waiting": "{{count}} waiting",
 	"chat.accountSwitching": "Switching account…",
 	"chat.controller.openElsewhere": "This is open elsewhere",

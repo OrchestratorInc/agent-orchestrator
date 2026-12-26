@@ -8115,6 +8115,39 @@ describe("automation reports", () => {
 		expect(lines[1]).toHaveTextContent("2 comments from coderabbitai on #42");
 	});
 
+	it("names in the folded queue's header what others sent, and counts the rest", () => {
+		const conflict = (number: number) => cloudPullRequestAutomation({
+			kind: "merge_conflict", pullRequest: { number, repository: "acme/app", url: `https://github.com/acme/app/pull/${number}` },
+		});
+		const waiting = [conflict(8717), "Hold the release.", conflict(8717), conflict(8718), "Report when green.", conflict(8719)];
+		const queued = waiting.map((sent, index): ConversationMessage => ({
+			kind: "message", id: `digest-${index}`, turnId: `digest-turn-${index}`, sequence: 15 + index, revision: 0,
+			role: "user", origin: "automation", streaming: false, createdAt: `2026-09-28T12:00:0${index}Z`,
+			...(typeof sent === "string"
+				? { senderSessionId: "orch-1", senderDisplayName: "Planner", text: sent }
+				: { senderLabel: "GitHub", text: "Cloud's own wording", pullRequestEvent: sent }),
+		}));
+		const own: ConversationMessage = {
+			kind: "message", id: "digest-own", turnId: "digest-turn-own", sequence: 30, revision: 0,
+			role: "user", origin: "human", text: "Then update the changelog.", streaming: false, createdAt: "2026-09-28T12:00:09Z",
+		};
+		const snapshot: ConversationSnapshot = {
+			...chatFixture,
+			turns: [
+				...chatFixture.turns,
+				...[...queued, own].map((message) => ({ id: message.turnId!, state: "queued" as const, requestedAt: message.createdAt })),
+			],
+			items: [...chatFixture.items, ...queued, own],
+		};
+		render(<ChatWorkspace snapshot={snapshot} />);
+		const toggle = screen.getByTestId("queued-message-toggle");
+		expect(toggle).toHaveTextContent("7 waiting");
+		expect(within(toggle).getByTestId("queued-message-digest")).toHaveTextContent("#8717 (2), Planner (2), #8718, and 2 more");
+		// Open, the rows say it themselves.
+		fireEvent.click(toggle);
+		expect(within(toggle).queryByTestId("queued-message-digest")).toBeNull();
+	});
+
 	it("draws AO Cloud's PR feedback as its event wherever it arrives", () => {
 		const event = cloudPullRequestAutomation({
 			kind: "merge_conflict", pullRequest: { number: 8717, repository: "acme/app", url: "https://github.com/acme/app/pull/8717" },
