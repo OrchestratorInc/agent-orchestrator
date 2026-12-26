@@ -9,7 +9,8 @@ Assume the reader knows the product and has never seen the issue.
 **Lead with one line of impact.** Who had what problem, what changes for
 them, and how much does it matter? Scale or severity helps people prioritize.
 
-Help readers answer two questions in 30 seconds.
+Help readers answer two questions in 30 seconds. Often 60–100 words
+up front will do. Give a harder decision the space it deserves.
 
 - **Would you merge now?** Give your honest confidence and the strongest
   reason against. Separate the judgment call from regression risk. Even an
@@ -17,8 +18,9 @@ Help readers answer two questions in 30 seconds.
   wait, name the question or check that would settle it.
 - **What proves it?** Give the decisive check and result in plain words,
   including failures and important gaps. Put uncertainty in the claim itself.
-  A class name can't prove a visual effect. A test in a diff hasn't necessarily
-  run. Missing proof means an incomplete draft.
+  “Visible effect unknown” is more useful than guessing from a class name.
+  The old rule may already be gone. A test in a diff hasn't necessarily run.
+  Missing proof means an incomplete draft.
 
 Choose the clearest form. Two sentences may cover a docs fix. A table,
 annotated image or measured comparison can replace paragraphs. Skip scores,
