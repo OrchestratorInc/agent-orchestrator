@@ -61,7 +61,7 @@ export function TurnEndAnnouncement({ quiet, turns, viewportRef }: {
 				const row = viewportRef.current?.querySelector(`[data-chat-turn="${CSS.escape(turn.key)}"]`);
 				const reply = turn.items.findLast((item) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "");
 				const shown = reply && (row ? row.querySelector(`[data-chat-focus-id="${CSS.escape(reply.id)}"]`) : !quiet);
-				const stopped = row?.querySelector<HTMLElement>("[data-turn-outcome]") ?? row?.querySelector<HTMLElement>("[data-compaction-failed]");
+				const stopped = row?.querySelector<HTMLElement>("[data-turn-outcome]") ?? row?.querySelector<HTMLElement>("[data-compaction-failed], [data-login-status]");
 				const text = turn.outcome.state !== "completed"
 					? stopped ? outcomeText(stopped) : quiet || turn.switchReplacesOutcome ? undefined : turnOutcomeLabel(turn.outcome)
 					: shown && reply.kind === "message" ? spokenText(reply.text) : undefined;
