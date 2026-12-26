@@ -35,6 +35,9 @@ type HandoffTurn struct {
 	// Unfinished marks a turn that ended before the agent finished it: it was
 	// interrupted, failed, or lost in a crash. Its request may still be open.
 	Unfinished bool `json:"unfinished,omitempty"`
+	// Failed marks an unfinished turn the provider ended with an error.
+	Failed       bool   `json:"failed,omitempty"`
+	ErrorMessage string `json:"errorMessage,omitempty"`
 }
 
 // HandoffNoteInput is everything a handoff note is rendered from. Turns holds

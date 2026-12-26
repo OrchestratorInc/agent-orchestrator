@@ -24,6 +24,7 @@ const (
 	maxWaitSeconds     = 110
 	defaultWaitSeconds = 50
 	sessionReadBudget  = 20_000
+	minReadErrorChars  = 500
 )
 
 var (
@@ -84,7 +85,7 @@ func callSessionRead(ctx context.Context, s *server, args map[string]any) (any, 
 	full := make([]map[string]string, len(history.Turns))
 	for i, turn := range history.Turns {
 		full[i] = map[string]string{}
-		for _, key := range []string{"userRequest", "agentResponse"} {
+		for _, key := range []string{"userRequest", "agentResponse", "errorMessage"} {
 			if text, ok := turn[key].(string); ok {
 				full[i][key] = text
 			}
@@ -94,18 +95,29 @@ func callSessionRead(ctx context.Context, s *server, args map[string]any) (any, 
 	if len(history.Turns) == 1 {
 		perText = maxToolResultChars
 	}
-	for ; ; perText /= 2 {
+	perError := min(maxTurnTextChars, perText)
+	for {
 		for i, turn := range history.Turns {
 			for key, text := range full[i] {
-				turn[key] = clip(text, perText)
+				if key == "errorMessage" {
+					turn[key] = clip(text, perError)
+				} else {
+					turn[key] = clip(text, perText)
+				}
 			}
 		}
 		encoded, err := encodeResult(history)
 		if err != nil {
 			return nil, err
 		}
-		if len(encoded) <= maxToolResultChars || perText < 64 {
+		if len(encoded) <= maxToolResultChars || perText <= 1 {
 			return history, nil
+		}
+		if perError > minReadErrorChars {
+			perError /= 2
+		} else {
+			perText /= 2
+			perError = min(perError, perText)
 		}
 	}
 }

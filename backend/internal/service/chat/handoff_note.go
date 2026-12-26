@@ -182,7 +182,10 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 		}
 		unfinished := pair.state == domain.TurnStateInterrupted || pair.state == domain.TurnStateFailed ||
 			(pair.state == domain.TurnStateRecovered && pair.assistant == nil)
-		out = append(out, domain.HandoffTurn{UserRequest: pair.user.Text, AgentResponse: response, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence), Unfinished: unfinished})
+		out = append(out, domain.HandoffTurn{
+			UserRequest: pair.user.Text, AgentResponse: response, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence),
+			Unfinished: unfinished, Failed: pair.state == domain.TurnStateFailed, ErrorMessage: pair.failure,
+		})
 	}
 	return out
 }
