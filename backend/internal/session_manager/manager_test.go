@@ -4780,9 +4780,10 @@ func TestKillMergedPreservesReplacementAndStartingWorkers(t *testing.T) {
 
 type mergeFenceChat struct {
 	ChatLauncher
-	busy     bool
-	stops    int
-	released int
+	busy      bool
+	stops     int
+	released  int
+	onRelease func()
 }
 
 func (c *mergeFenceChat) BeginMergeArchive(ctx context.Context, _ domain.SessionID, check func(context.Context) (bool, error)) (func(), bool, error) {
@@ -4795,7 +4796,12 @@ func (c *mergeFenceChat) BeginMergeArchive(ctx context.Context, _ domain.Session
 			return func() {}, false, err
 		}
 	}
-	return func() { c.released++ }, true, nil
+	return func() {
+		c.released++
+		if c.onRelease != nil {
+			c.onRelease()
+		}
+	}, true, nil
 }
 
 func (c *mergeFenceChat) StopChat(context.Context, domain.SessionID) error {
@@ -4842,6 +4848,39 @@ func TestKillMergedChecksUseHoldsAndFenceBeforeTeardown(t *testing.T) {
 			}
 		})
 	}
+	t.Run("releases fence after termination", func(t *testing.T) {
+		m, st, _, _ := newManager()
+		rec := mkLive("mer-1")
+		rec.Mode = domain.SessionModeChat
+		rec.Metadata.ControllerGeneration = "original"
+		rec.Activity.State = domain.ActivityIdle
+		st.sessions[rec.ID] = rec
+		terminatedAtRelease := false
+		chat := &mergeFenceChat{}
+		chat.onRelease = func() {
+			terminatedAtRelease = st.sessions[rec.ID].IsTerminated
+		}
+		m.chat = chat
+		terminated, err := m.KillMergedIf(ctx, rec.ID, rec.ControllerOwner(), func(context.Context, domain.SessionRecord) (bool, error) {
+			return true, nil
+		})
+		if err != nil || !terminated || chat.stops != 1 || chat.released != 1 || !terminatedAtRelease {
+			t.Fatalf("terminated=%v stops=%d released=%d terminatedAtRelease=%v err=%v",
+				terminated, chat.stops, chat.released, terminatedAtRelease, err)
+		}
+	})
+	t.Run("missing session skips teardown", func(t *testing.T) {
+		m, _, rt, ws := newManager()
+		preview := &fakePreviewLifecycle{}
+		browser := &fakeBrowserLifecycle{}
+		m.preview = preview
+		m.browser = browser
+		freed, err := m.Kill(ctx, "missing")
+		if err != nil || freed || len(preview.stopped) != 0 || len(browser.destroyed) != 0 || rt.destroyed != 0 || ws.destroyed != 0 {
+			t.Fatalf("unexpected missing-session teardown: freed=%v preview=%d browser=%d runtime=%d workspace=%d err=%v",
+				freed, len(preview.stopped), len(browser.destroyed), rt.destroyed, ws.destroyed, err)
+		}
+	})
 }
 
 func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {

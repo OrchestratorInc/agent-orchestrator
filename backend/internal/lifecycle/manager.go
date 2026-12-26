@@ -272,6 +272,7 @@ type Manager struct {
 	completionTerminator sessionTerminator
 	deferredWG           sync.WaitGroup
 	deferredRetryDelay   time.Duration
+	deferredMergeGrace   time.Duration
 	teardownAdmitted     map[domain.SessionID]*domain.SessionControllerOwner
 	desktopMerges        map[domain.SessionID]int
 	// heldFeedback is the last observation of each PR whose comment-only
@@ -581,7 +582,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 	}
 	if exitedWithMergePolicy {
 		if done, err := m.sessionComplete(ctx, id); err != nil || done {
-			m.scheduleDeferredMerge(ctx, id, mergeOwner)
+			m.scheduleDeferredMerge(ctx, id, mergeOwner, 0)
 		}
 	}
 	if !shouldTerminate {
@@ -1335,7 +1336,11 @@ retryProjection:
 	m.resolveNotifications(ctx, resolutions...)
 	if quiescedWithMergePolicy {
 		if done, err := m.sessionComplete(ctx, id); err != nil || done {
-			m.scheduleDeferredMerge(ctx, id, next.ControllerOwner())
+			var grace time.Duration
+			if next.Activity.State != domain.ActivityExited {
+				grace = m.mergeArchiveGrace()
+			}
+			m.scheduleDeferredMerge(ctx, id, next.ControllerOwner(), grace)
 		}
 	}
 	return nil
@@ -1356,9 +1361,18 @@ func (m *Manager) recordReply(ctx context.Context, id domain.SessionID, at time.
 	}
 }
 
-func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) {
+const defaultDeferredMergeGrace = 5 * time.Second
+
+func (m *Manager) mergeArchiveGrace() time.Duration {
+	if m.deferredMergeGrace > 0 {
+		return m.deferredMergeGrace
+	}
+	return defaultDeferredMergeGrace
+}
+
+func (m *Manager) scheduleDeferredMerge(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner, grace time.Duration) {
 	m.deferredWG.Add(1)
-	go m.terminateDeferredMerge(context.WithoutCancel(ctx), id, owner)
+	go m.terminateDeferredMerge(context.WithoutCancel(ctx), id, owner, grace)
 }
 
 func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (admitted, retry bool, err error) {
@@ -1495,10 +1509,19 @@ func (m *Manager) archiveMerged(ctx context.Context, id domain.SessionID, owner 
 	return false, m.terminateCompletedSession(ctx, id, owner)
 }
 
-func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) {
+func (m *Manager) terminateDeferredMerge(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner, grace time.Duration) {
 	defer m.deferredWG.Done()
-	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	checkCtx, cancel := context.WithTimeout(ctx, grace+30*time.Second)
 	defer cancel()
+	if grace > 0 {
+		timer := time.NewTimer(grace)
+		select {
+		case <-checkCtx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
 	retry, err := m.archiveMerged(checkCtx, id, owner)
 	if retry {
 		delay := m.deferredRetryDelay

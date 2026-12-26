@@ -4191,11 +4191,10 @@ func (m *Manager) kill(
 	if err != nil {
 		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
 	}
-	releaseChatFence := func() {}
+	if !ok {
+		return KillResult{}, nil
+	}
 	if expectedOwner != nil {
-		if !ok {
-			return KillResult{}, nil
-		}
 		mergeEligible := func(checkCtx context.Context, cur domain.SessionRecord) (bool, error) {
 			if cur.ControllerOwner() != *expectedOwner || cur.IsTerminated || cur.IsPinned || cur.MidTurnForMergeArchive() || m.chatStartPending(cur) {
 				return false, nil
@@ -4216,8 +4215,7 @@ func (m *Manager) kill(
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 			if freezer, ok := m.chat.(chatMergeArchiveFreezer); ok {
 				fencedRec := rec
-				var fenced bool
-				releaseChatFence, fenced, err = freezer.BeginMergeArchive(ctx, id, func(checkCtx context.Context) (bool, error) {
+				releaseChatFence, fenced, err := freezer.BeginMergeArchive(ctx, id, func(checkCtx context.Context) (bool, error) {
 					fresh, found, readErr := m.store.GetSession(checkCtx, id)
 					if readErr != nil || !found {
 						return false, readErr
@@ -4285,7 +4283,6 @@ func (m *Manager) kill(
 	if err := m.stopSessionController(ctx, rec); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: runtime: %w", id, err)
 	}
-	releaseChatFence()
 	if err := m.terminateReviewer(ctx, id, "cancelled by worker session termination"); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: reviewer: %w", id, err)
 	}
