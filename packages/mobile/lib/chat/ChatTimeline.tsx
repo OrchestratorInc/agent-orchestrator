@@ -1232,7 +1232,8 @@ function Timeline({
 								notifyRenderViewport();
 								if (readsLandedRows(event.nativeEvent)) loadOlderNear(scrollOffset.current);
 							}}
-							scrollEventThrottle={100}
+							// Android drops throttled events for good: the list missed where the held rows moved it, and unmounted them.
+							scrollEventThrottle={Platform.OS === "android" && floor !== undefined ? 16 : 100}
 							onLayout={(event) => {
 								const previous = viewportHeight.current;
 								const measured = !previous;
