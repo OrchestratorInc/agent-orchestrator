@@ -2431,3 +2431,20 @@ func TestOpenCodeV2VerifyFollowsChangedInputs(t *testing.T) {
 		}
 	})
 }
+
+func TestProbeLoginAuthenticationRefreshesWithoutSessionHistory(t *testing.T) {
+	status := ports.AgentAuthStatusUnauthorized
+	a := &readinessTestAgent{
+		resolve: func(context.Context) (string, error) { return "/fake/gemini", nil },
+		auth:    func(context.Context) (ports.AgentAuthStatus, error) { return status, nil },
+	}
+	svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness("gemini", "Gemini", a)})
+	svc.sessions = forbiddenCatalogSessionLookup{}
+	for i, want := range []domain.AgentAuthenticationState{domain.AgentAuthenticationUnauthorized, domain.AgentAuthenticationAuthorized} {
+		auth, err := svc.ProbeLoginAuthentication(t.Context(), "gemini")
+		if err != nil || auth.State != want || auth.Freshness != domain.AgentReadinessFresh || a.authCalls.Load() != int32(i+1) {
+			t.Fatalf("probe %d = %+v, %v, calls %d", i, auth, err, a.authCalls.Load())
+		}
+		status = ports.AgentAuthStatusAuthorized
+	}
+}

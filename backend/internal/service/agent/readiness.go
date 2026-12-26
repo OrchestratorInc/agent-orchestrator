@@ -61,21 +61,42 @@ func (s *Service) EnsureReadiness(ctx context.Context, agentIDs []string, purpos
 }
 
 func (s *Service) ensureReadiness(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose, requested readinessInvalidation) (Readiness, error) {
+	items, err := s.readinessSnapshots(ctx, agentIDs, purpose, requested)
+	if err != nil {
+		return Readiness{}, err
+	}
+	return s.withReadinessUsage(ctx, items)
+}
+
+// ProbeLoginAuthentication refreshes a single harness after login without reading session history.
+func (s *Service) ProbeLoginAuthentication(ctx context.Context, agentID string) (domain.AgentAuthenticationObservation, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.AgentAuthenticationObservation{}, err
+	}
+	s.InvalidateAgentAuthentication(agentID)
+	items, err := s.readinessSnapshots(ctx, []string{agentID}, domain.AgentReadinessPurposeLaunch, readinessInvalidateAll)
+	if err != nil {
+		return domain.AgentAuthenticationObservation{}, err
+	}
+	return items[0].Authentication, nil
+}
+
+func (s *Service) readinessSnapshots(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose, requested readinessInvalidation) ([]domain.AgentReadinessSnapshot, error) {
 	items, err := s.readiness.ensure(ctx, agentIDs, purpose, requested)
 	if err != nil {
 		var unsupported unsupportedAgentError
 		if errors.As(err, &unsupported) {
-			return Readiness{}, apierr.Invalid("UNKNOWN_AGENT_ID", "Unknown agent adapter: "+unsupported.id, map[string]any{"agentId": unsupported.id})
+			return nil, apierr.Invalid("UNKNOWN_AGENT_ID", "Unknown agent adapter: "+unsupported.id, map[string]any{"agentId": unsupported.id})
 		}
 		if !purpose.Valid() {
-			return Readiness{}, apierr.Invalid("INVALID_READINESS_PURPOSE", "Purpose must be display or launch", map[string]any{"purpose": purpose})
+			return nil, apierr.Invalid("INVALID_READINESS_PURPOSE", "Purpose must be display or launch", map[string]any{"purpose": purpose})
 		}
-		return Readiness{}, err
+		return nil, err
 	}
 	if purpose == domain.AgentReadinessPurposeLaunch && len(agentIDs) > 0 {
 		s.useInstalledOpenCode(ctx, items, requested)
 	}
-	return s.withReadinessUsage(ctx, items)
+	return items, nil
 }
 
 func (s *Service) useInstalledOpenCode(ctx context.Context, items []domain.AgentReadinessSnapshot, requested readinessInvalidation) {
