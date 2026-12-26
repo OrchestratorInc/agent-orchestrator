@@ -144,10 +144,11 @@ The layout is desktop-first. On constrained widths, preserve task content first,
 
 Sidebar and inspector share `ResizeHandle`. Do not regress:
 
-- On hover only, a 2px line is drawn over the **center-pane border** (sidebar: `.center-panel-surface` left; inspector: panel `border-l`), fading out at the top and bottom, with a short opacity fade in/out. No pill, nothing painted on click/drag, not always-visible.
+- On hover, and in the ring color on keyboard focus, a 2px line is drawn over the **center-pane border** (sidebar: `.center-panel-surface` left; inspector: panel `border-l`), fading out at the top and bottom, with a short opacity fade in/out. No pill, nothing painted on click/drag, not always-visible.
 - The line is pure CSS inside the hit strip (no JS positioning); `useResizable` stays the only width integrator.
 - While dragging, width **must stop at the same min/max as the panel**. Never follow raw `clientX` past limits. Inspector also clamps against computed CSS `max-width` (`--session-inspector-max-width`); prop/`rangeRef` max alone is insufficient.
 - Call sites must pass the same `minWidth`/`maxWidth` as `useResizable`.
+- The grip is a focusable `separator` named after its panel: arrow keys resize by 24px, Home and End go to the limits, and the width is its value.
 
 ### Brand → home
 

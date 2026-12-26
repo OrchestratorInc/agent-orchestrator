@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
+/** Same step as the sidebar's section divider. */
+const KEYBOARD_STEP_PX = 24;
+
 type ResizableConstraint = number | (() => number);
 
 interface UseResizableOptions {
@@ -287,6 +290,35 @@ export function useResizable({
 		[applyOnFrame, edge, expandDragThreshold, flushPending, minValue, onExpand, reclamp, storageKey],
 	);
 
+	const liveWidth = useCallback(() => {
+		const floor = minValue();
+		const ceiling = maxValue();
+		return { now: Math.min(ceiling, Math.max(floor, widthRef.current)), min: floor, max: ceiling };
+	}, [maxValue, minValue]);
+
+	const widthRange = useCallback(() => {
+		const { now, min: floor, max: ceiling } = liveWidth();
+		return { now: Math.round(now), min: Math.round(floor), max: Math.round(Number.isFinite(ceiling) ? ceiling : now) };
+	}, [liveWidth]);
+
+	const onKeyDown = useCallback(
+		(event: React.KeyboardEvent<HTMLElement>) => {
+			if (activeDragCleanupRef.current || event.altKey || event.ctrlKey || event.metaKey) return;
+			const { now, min: floor, max: ceiling } = liveWidth();
+			const towardWider = edge === "right" ? KEYBOARD_STEP_PX : -KEYBOARD_STEP_PX;
+			const targets: Record<string, number> = { ArrowLeft: now - towardWider, ArrowRight: now + towardWider, Home: floor, End: ceiling };
+			const next = targets[event.key];
+			if (next === undefined) return;
+			event.preventDefault();
+			// A key that cannot resize must not pin the panel at its narrow-window width.
+			if (Math.min(ceiling, Math.max(floor, next)) === now) return;
+			apply(next);
+			preferredWidthRef.current = widthRef.current;
+			window.localStorage.setItem(storageKey, String(widthRef.current));
+		},
+		[apply, edge, liveWidth, storageKey],
+	);
+
 	/** Double-click the handle to reset to the default width. */
 	const onDoubleClick = useCallback(() => {
 		preferredWidthRef.current = defaultWidth;
@@ -294,5 +326,5 @@ export function useResizable({
 		window.localStorage.setItem(storageKey, String(defaultWidth));
 	}, [apply, defaultWidth, storageKey]);
 
-	return { onPointerDown, onCollapsedPointerDown, onDoubleClick, reclamp };
+	return { onPointerDown, onCollapsedPointerDown, onDoubleClick, onKeyDown, reclamp, widthRange };
 }

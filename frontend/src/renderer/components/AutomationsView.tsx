@@ -722,7 +722,7 @@ function DetailsPanel({ label, closeRef, children }: { label: string; closeRef: 
 		if (!page || page.clientWidth <= 0) return DETAILS_MAX_WIDTH_PX;
 		return Math.max(DETAILS_MIN_WIDTH_PX, Math.min(DETAILS_MAX_WIDTH_PX, page.clientWidth - DETAILS_LIST_MIN_WIDTH_PX));
 	}, []);
-	const { onPointerDown, onDoubleClick } = useResizable({
+	const { onPointerDown, onDoubleClick, onKeyDown, widthRange } = useResizable({
 		cssVar: DETAILS_WIDTH_VAR,
 		getCssTargets: getResizeTargets,
 		storageKey: "ao.automations.detailsWidthPx",
@@ -739,7 +739,7 @@ function DetailsPanel({ label, closeRef, children }: { label: string; closeRef: 
 				<div className="flex flex-col gap-6 p-4">{children}</div>
 			</div>
 			{/* Outside the scroller so it spans the panel's full height; a narrow window has nothing beside it to resize against. */}
-			<ResizeHandle side="left" edge={() => asideRef.current} className="hidden @3xl/automations:block" data-testid="automation-details-resize-handle" onPointerDown={onPointerDown} onDoubleClick={onDoubleClick} />
+			<ResizeHandle aria-label={label} side="left" edge={() => asideRef.current} className="hidden @3xl/automations:block" data-testid="automation-details-resize-handle" onPointerDown={onPointerDown} onDoubleClick={onDoubleClick} onKeyDown={onKeyDown} widthRange={widthRange} />
 		</aside>
 	);
 }
