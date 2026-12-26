@@ -33,19 +33,22 @@ export type OpenMenu = {
 /** Opens the menu of one bubble. The chat holds a single menu, mounted only while it is open. */
 export const OpenMessageMenu = createContext<((menu: OpenMenu) => void) | undefined>(undefined);
 
-export function MessageMenuProvider({ on, children }: { on: boolean; children: ReactNode }) {
+export function MessageMenuProvider({ on, hold, children }: { on: boolean; hold(up: boolean): void; children: ReactNode }) {
 	const [menu, setMenu] = useState<OpenMenu>();
 	const [selecting, setSelecting] = useState<OpenMenu>();
+	const open = useCallback((next: OpenMenu) => { hold(true); setMenu(next); }, [hold]);
+	const select = useCallback((next: OpenMenu) => { hold(true); setSelecting(next); }, [hold]);
 	const closed = useCallback((then?: () => void) => {
 		setMenu(undefined);
+		setSelecting(undefined);
 		// The keyboard can't open under a page still on its way out.
-		if (then) setTimeout(then, Platform.OS === "ios" ? 60 : 0);
-	}, []);
+		setTimeout(() => { hold(false); then?.(); }, LEAVE_MS);
+	}, [hold]);
 	return (
-		<OpenMessageMenu.Provider value={on ? setMenu : undefined}>
+		<OpenMessageMenu.Provider value={on ? open : undefined}>
 			{children}
-			{menu ? <MessageMenu menu={menu} onClosed={closed} onSelectText={setSelecting} /> : null}
-			{selecting ? <SelectText menu={selecting} onClose={() => setSelecting(undefined)} /> : null}
+			{menu ? <MessageMenu menu={menu} onClosed={closed} onSelectText={select} /> : null}
+			{selecting ? <SelectText menu={selecting} onClose={closed} /> : null}
 		</OpenMessageMenu.Provider>
 	);
 }
@@ -57,6 +60,7 @@ const GAP = space.sm;
 const EDGE = space.md;
 const MENU_WIDTH = 220;
 const CLOSE_MS = 160;
+const LEAVE_MS = Platform.OS === "ios" ? 60 : 100;
 
 function MessageMenu({ menu, onClosed, onSelectText }: { menu: OpenMenu; onClosed(then?: () => void): void; onSelectText(menu: OpenMenu): void }) {
 	const t = useTheme();
@@ -172,11 +176,11 @@ function SelectText({ menu, onClose }: { menu: OpenMenu; onClose(): void }) {
 	const styles = useThemedStyles(makeStyles);
 	const insets = useSafeAreaInsets();
 	return (
-		<Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+		<Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => onClose()}>
 			<View style={[styles.page, Platform.OS === "android" && { paddingTop: insets.top }]}>
 				<View style={styles.bar}>
 					<Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.heading}>Select text</Text>
-					<Pressable accessibilityRole="button" hitSlop={space.sm} onPress={onClose} style={styles.done}><Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.doneText}>Done</Text></Pressable>
+					<Pressable accessibilityRole="button" hitSlop={space.sm} onPress={() => onClose()} style={styles.done}><Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.doneText}>Done</Text></Pressable>
 				</View>
 				<ScrollView contentContainerStyle={[styles.pageBody, { paddingBottom: insets.bottom + space.xl }]}>
 					<ChatMarkdown text={menu.copyText} continuousSelection />

@@ -456,6 +456,11 @@ function Timeline({
 	}, [roomLift]);
 	// The open keyboard's room, with the part of it a sent message's own room takes in.
 	const keyboardRoom = () => keyboardInset.current + roomLift.coveredBy(keyboardOffset ?? 0);
+	// A modal showing or hiding on Android reports a closed keyboard, which scrolls the list to the last position it told of.
+	const menuUp = useSharedValue(false);
+	const holdForMenu = useCallback((up: boolean) => {
+		if (Platform.OS === "android") menuUp.value = up && !roomLift.keyboardOpen();
+	}, [menuUp, roomLift]);
 	// keyboard-controller's chat scroll view moves the content with the keyboard
 	// on the UI thread; a list that shrank and chased its end from JS jittered.
 	// "always": "whenAtEnd" read a cached content size that could be stale.
@@ -469,6 +474,7 @@ function Timeline({
 			lift={roomLift}
 			keyboardMoving={keyboardMoving}
 			cardMoving={cardGlide?.moving}
+			held={menuUp}
 			onContentInsetChange={(insets) => {
 				scrollInset.current = insets.bottom;
 				keyboardInset.current = Math.max(0, insets.bottom - (composerGrowth ? composerGrowth.value : 0));
@@ -1349,7 +1355,7 @@ function Timeline({
 					<Animated.View style={[styles.timelineWrap, growthLift]}>
 						<OrchestratorQuestionContext.Provider value={openQuestion}>
 						<RevealFocusedField.Provider value={revealField}>
-						<MessageMenuProvider on={beforeOrchestrator !== undefined}>
+						<MessageMenuProvider on={beforeOrchestrator !== undefined} hold={holdForMenu}>
 						<ReaderOpens.Provider value={readerOpens}>
 						<FlatList<ConversationGroup>
 							ref={listRef}
