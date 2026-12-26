@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/bridgestate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -288,9 +289,49 @@ func (p *Plugin) NativeConversationID(
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
-	id := strings.TrimSpace(providerConversationID)
-	if currentMode != domain.SessionModeChat {
-		id = strings.TrimSpace(session.Metadata[ports.MetadataKeyAgentSessionID])
+	if currentMode == domain.SessionModeChat {
+		stateDir, err := chatStateDir(nil)
+		if err != nil {
+			return "", false, err
+		}
+		id, ok, err := bridgestate.NativeSessionID(stateDir, strings.TrimSpace(providerConversationID))
+		return id, ok, err
 	}
+	id := strings.TrimSpace(session.Metadata[ports.MetadataKeyAgentSessionID])
 	return id, id != "", nil
+}
+
+func (p *Plugin) PrepareInterfaceHandoffStorage(
+	ctx context.Context,
+	session ports.SessionRef,
+	from, to domain.SessionMode,
+	nativeConversationID string,
+	env map[string]string,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if from != domain.SessionModeTUI || to != domain.SessionModeChat {
+		return nil
+	}
+	stateDir, err := chatStateDir(env)
+	if err != nil {
+		return err
+	}
+	return bridgestate.PrepareNativeSession(stateDir, nativeConversationID, session.WorkspacePath)
+}
+
+func chatStateDir(env map[string]string) (string, error) {
+	dataDir := strings.TrimSpace(env["AO_DATA_DIR"])
+	if dataDir == "" {
+		dataDir = strings.TrimSpace(os.Getenv("AO_DATA_DIR"))
+	}
+	if dataDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dataDir = filepath.Join(home, ".ao")
+	}
+	return filepath.Join(dataDir, "chat-bridge", string(domain.HarnessPerplexity)), nil
 }

@@ -2,6 +2,7 @@ package perplexity
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/bridgestate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -160,6 +162,12 @@ func TestRestoreDistinguishesAMissingSessionFromAFailure(t *testing.T) {
 
 func TestNativeConversationIDBridgesBothInterfaces(t *testing.T) {
 	p := New()
+	dataDir := t.TempDir()
+	t.Setenv("AO_DATA_DIR", dataDir)
+	stateDir := filepath.Join(dataDir, "chat-bridge", "perplexity")
+	if err := bridgestate.PrepareNativeSession(stateDir, firstID, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
 	ref := ports.SessionRef{ID: "ao-session", WorkspacePath: t.TempDir(), Metadata: map[string]string{
 		ports.MetadataKeyAgentSessionID: firstID,
 	}}
@@ -179,12 +187,34 @@ func TestNativeConversationIDBridgesBothInterfaces(t *testing.T) {
 			}
 		})
 	}
-	if _, ok, err := p.NativeConversationID(context.Background(), ref, domain.SessionModeChat, " "); err != nil || ok {
+	if _, ok, err := p.NativeConversationID(context.Background(), ref, domain.SessionModeChat, "missing-bridge-id"); err != nil || ok {
 		t.Fatalf("missing Chat identity = %v, %v; want unavailable", ok, err)
 	}
 	ref.Metadata[ports.MetadataKeyAgentSessionID] = " "
 	if _, ok, err := p.NativeConversationID(context.Background(), ref, domain.SessionModeTUI, firstID); err != nil || ok {
 		t.Fatalf("missing Terminal identity = %v, %v; want unavailable", ok, err)
+	}
+}
+
+func TestPrepareTerminalHandoffCreatesChatResumeState(t *testing.T) {
+	p := New()
+	dataDir, workspace := t.TempDir(), t.TempDir()
+	ref := ports.SessionRef{ID: "ao-session", WorkspacePath: workspace}
+	if err := p.PrepareInterfaceHandoffStorage(context.Background(), ref, domain.SessionModeTUI, domain.SessionModeChat, firstID,
+		map[string]string{"AO_DATA_DIR": dataDir}); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Join(dataDir, "chat-bridge", "perplexity")
+	id, ok, err := bridgestate.NativeSessionID(stateDir, firstID)
+	if err != nil || !ok || id != firstID {
+		t.Fatalf("prepared Chat native identity = %q, %v, %v", id, ok, err)
+	}
+	data, err := os.ReadFile(filepath.Join(stateDir, "sessions", firstID, "session.json"))
+	var state struct {
+		Cwd string `json:"cwd"`
+	}
+	if err != nil || json.Unmarshal(data, &state) != nil || state.Cwd != workspace {
+		t.Fatalf("prepared Chat state cwd = %q, want %q, err=%v", state.Cwd, workspace, err)
 	}
 }
 
