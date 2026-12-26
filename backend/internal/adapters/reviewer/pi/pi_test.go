@@ -161,7 +161,11 @@ func TestReviewCommandIsInteractiveAndIsolated(t *testing.T) {
 }
 
 func TestReviewCommandRejectsUnavailableModelBeforeReplacingManifest(t *testing.T) {
-	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	t.Setenv("PI_CODING_AGENT_DIR", piHost(t, map[string]string{
+		authFile:     `{"old":{}}`,
+		modelsFile:   `{"providers":{"old":{}}}`,
+		settingsFile: `{"defaultModel":"old"}`,
+	}))
 	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
 	r := testReviewer("")
 	spec, err := r.ReviewCommand(t.Context(), inv)
@@ -170,28 +174,105 @@ func TestReviewCommandRejectsUnavailableModelBeforeReplacingManifest(t *testing.
 	}
 	inv.RunID = "run-2"
 	inv.Config.Model = "provider-b/unknown"
-	inv.ProjectEnv = map[string]string{"PI_CODING_AGENT_DIR": t.TempDir(), "PROJECT_SETTING": "example"}
+	live := spec.Env["PI_CODING_AGENT_DIR"]
+	signIns := spec.Env["AO_PI_REVIEW_SIGN_INS"]
+	if err := os.WriteFile(signIns, []byte(`{"signed-out":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := map[string]string{}
+	for _, path := range []string{
+		filepath.Join(live, authFile), filepath.Join(live, modelsFile), filepath.Join(live, settingsFile),
+		filepath.Join(filepath.Dir(live), seedMarkerFilename), signIns,
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[path] = contentHash(data)
+	}
+	host := piHost(t, map[string]string{
+		authFile:     `{"new":{}}`,
+		modelsFile:   `{"providers":{"new":{}}}`,
+		settingsFile: `{"defaultModel":"new"}`,
+	})
+	inv.ProjectEnv = map[string]string{"PI_CODING_AGENT_DIR": host, "PROJECT_SETTING": "example"}
 	for _, diagnostic := range []string{
 		`Warning: No models match pattern "provider-b/unknown"`,
 		`Error: Model "provider-b/unknown" not found. Use --list-models to see available models.`,
 		`Warning: Model "unknown" not found for provider "provider-b". Using custom model id.`,
 	} {
+		var probeHome string
 		r.runProbe = func(cmd *exec.Cmd) ([]byte, error) {
 			want := []string{"--models", inv.Config.Model, "--model", inv.Config.Model, "--list-models"}
 			if len(cmd.Args) < len(want) || !slices.Equal(cmd.Args[len(cmd.Args)-len(want):], want) || !slices.Contains(cmd.Args, "--offline") {
 				t.Fatalf("unexpected Pi model probe: %q", cmd.Args)
 			}
-			if !slices.Contains(cmd.Env, "PI_CODING_AGENT_DIR="+spec.Env["PI_CODING_AGENT_DIR"]) || !slices.Contains(cmd.Env, "PROJECT_SETTING=example") {
-				t.Fatal("probe did not use the reviewer profile and project environment")
+			for _, entry := range cmd.Env {
+				if home, ok := strings.CutPrefix(entry, "HOME="); ok {
+					probeHome = home
+				}
+			}
+			candidate := filepath.Join(probeHome, ".pi", "agent")
+			if probeHome == "" || candidate == live || candidate == host ||
+				!slices.Contains(cmd.Env, "PI_CODING_AGENT_DIR="+candidate) || !slices.Contains(cmd.Env, "PROJECT_SETTING=example") {
+				t.Fatal("expected an isolated Pi profile with the project environment")
+			}
+			if data, err := os.ReadFile(filepath.Join(candidate, settingsFile)); err != nil || string(data) != `{"defaultModel":"new"}` {
+				t.Fatal("probe did not see the proposed default")
 			}
 			return []byte(diagnostic + "\nprovider  model  context\nprovider-a  other  128K\n"), nil
 		}
 		if _, err := r.ReviewCommand(t.Context(), inv); err == nil || !strings.Contains(err.Error(), inv.Config.Model) {
 			t.Fatalf("expected unavailable model error for %q, got %v", diagnostic, err)
 		}
+		if _, err := os.Stat(probeHome); !os.IsNotExist(err) {
+			t.Fatal("probe profile not removed")
+		}
+		for path, hash := range before {
+			if data, err := os.ReadFile(path); err != nil || contentHash(data) != hash {
+				t.Errorf("rejection changed %s", filepath.Base(path))
+			}
+		}
 	}
 	if got := readActiveManifest(t, spec.Env["AO_PI_REVIEW_MANIFEST_POINTER"]).Tasks; len(got) != 1 || got[0].RunID != "run-1" {
 		t.Fatalf("rejected launch replaced the current review: %+v", got)
+	}
+}
+
+func TestReviewCommandPreservesChangesDuringModelProbe(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", piHost(t, map[string]string{settingsFile: `{"defaultModel":"old"}`}))
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	r := testReviewer("")
+	spec, err := r.ReviewCommand(t.Context(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], settingsFile)
+	inv.RunID = "run-2"
+	inv.Config.Model = "test/new"
+	inv.ProjectEnv = map[string]string{"PI_CODING_AGENT_DIR": piHost(t, map[string]string{settingsFile: `{"defaultModel":"new"}`})}
+	const catalog = "provider  model  context\ntest  new  128K\n"
+	const edited = `{"defaultModel":"old","theme":"local"}`
+	r.runProbe = func(*exec.Cmd) ([]byte, error) {
+		if err := os.WriteFile(settings, []byte(edited), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return []byte(catalog), nil
+	}
+	if _, _, err := r.ReviewRestoreCommand(t.Context(), inv); err == nil || !strings.Contains(err.Error(), "profile changed") {
+		t.Fatalf("expected a profile conflict, got %v", err)
+	}
+	if got := readActiveManifest(t, spec.Env["AO_PI_REVIEW_MANIFEST_POINTER"]).Tasks; len(got) != 1 || got[0].RunID != "run-1" {
+		t.Fatalf("stale probe replaced the current review: %+v", got)
+	}
+	if data, err := os.ReadFile(settings); err != nil || string(data) != edited {
+		t.Fatal("overwrote the reviewer's edit")
+	}
+	if _, err := testReviewer(catalog).ReviewCommand(t.Context(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(settings); err != nil || string(data) != `{"defaultModel":"new","theme":"local"}` {
+		t.Fatal("retry did not merge the new default with the local setting")
 	}
 }
 

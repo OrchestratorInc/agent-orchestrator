@@ -121,22 +121,16 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 
 	hostDir, hostOK := agentpi.ConfigDirFor(inv.ProjectEnv["PI_CODING_AGENT_DIR"])
-	if !hostOK {
+	if !hostOK || filepath.Clean(hostDir) == filepath.Join(reviewEnv.ConfigRoot, ".pi", "agent") {
 		hostDir = ""
+	}
+	if model := strings.TrimSpace(inv.Config.Model); model != "" {
+		if err := r.checkModel(ctx, inv, reviewEnv, binary, hostDir, model); err != nil {
+			return ports.ReviewCommandSpec{}, err
+		}
 	}
 	if err := seedHostConfig(ctx, reviewEnv.ConfigRoot, hostDir, hookutil.AtomicWriteFile); err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("seed Pi reviewer config: %w", err)
-	}
-	envVars := reviewEnv.TUIEnvironment()
-	// Pi prefers PI_CODING_AGENT_DIR over HOME.
-	envVars["PI_CODING_AGENT_DIR"] = filepath.Join(reviewEnv.ConfigRoot, ".pi", "agent")
-	if model := strings.TrimSpace(inv.Config.Model); model != "" {
-		env := agentlaunch.MergeEnv(inv.ProjectEnv, envVars)
-		env = providerkeys.HoldBack(ctx, env, inv.DataDir, string(r.Harness()))
-		agentbase.ApplyEnvOverrides(env, inv.EndpointEnv, runtime.GOOS == "windows")
-		if err := r.checkModel(ctx, binary, reviewEnv.WorkingDirectory, env, model); err != nil {
-			return ports.ReviewCommandSpec{}, err
-		}
 	}
 	manifestPointer, err := activateManifest(reviewEnv)
 	if err != nil {
@@ -165,6 +159,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if inv.Prompt != "" {
 		argv = append(argv, inv.Prompt)
 	}
+	envVars := piEnvironment(reviewEnv)
 	envVars["AO_PI_REVIEW_WORKSPACE"] = inv.WorkspacePath
 	envVars["AO_PI_REVIEW_PROMPT_ROOT"] = inv.TaskPromptRoot
 	envVars["AO_PI_REVIEW_SESSION"] = string(inv.WorkerSessionID)
@@ -173,7 +168,93 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	return ports.ReviewCommandSpec{Argv: argv, Env: envVars}, nil
 }
 
-func (r *Reviewer) checkModel(ctx context.Context, binary, dir string, env map[string]string, model string) error {
+func piEnvironment(env reviewgateway.Environment) map[string]string {
+	vars := env.TUIEnvironment()
+	vars["PI_CODING_AGENT_DIR"] = filepath.Join(env.ConfigRoot, ".pi", "agent")
+	return vars
+}
+
+func (r *Reviewer) checkModel(ctx context.Context, inv ports.ReviewInvocation, live reviewgateway.Environment, binary, hostDir, model string) (err error) {
+	tmp, err := os.MkdirTemp(live.TempRoot, "pi-probe-")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cleanupErr := os.RemoveAll(tmp); cleanupErr != nil {
+			err = errors.Join(err, cleanupErr)
+		}
+	}()
+	probe, err := reviewgateway.PrepareHostTrustedEnvironment(tmp, inv.ReviewerID)
+	if err != nil {
+		return err
+	}
+	before, err := snapshotModelInputs(live.ConfigRoot, hostDir, probe.ConfigRoot)
+	if err != nil {
+		return err
+	}
+	if err := seedHostConfig(ctx, probe.ConfigRoot, hostDir, hookutil.AtomicWriteFile); err != nil {
+		return errors.Errorf("seed Pi model check: %w", err)
+	}
+	env := agentlaunch.MergeEnv(inv.ProjectEnv, piEnvironment(probe))
+	env = providerkeys.HoldBack(ctx, env, inv.DataDir, string(r.Harness()))
+	agentbase.ApplyEnvOverrides(env, inv.EndpointEnv, runtime.GOOS == "windows")
+	if err := r.probeModel(ctx, binary, probe.WorkingDirectory, env, model); err != nil {
+		return err
+	}
+	after, err := snapshotModelInputs(live.ConfigRoot, hostDir, "")
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(before, after) {
+		return errors.New("Pi profile changed during model check; retry the review")
+	}
+	return nil
+}
+
+func snapshotModelInputs(configRoot, hostDir, probeRoot string) (map[string]string, error) {
+	root, err := os.OpenRoot(configRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	if probeRoot != "" {
+		if err := os.MkdirAll(filepath.Join(probeRoot, ".pi", "agent"), 0o700); err != nil {
+			return nil, err
+		}
+	}
+	hashes := map[string]string{}
+	for _, name := range []string{
+		seedMarkerFilename, signInsFilename, "agent/models-store.json",
+		"agent/" + authFile, "agent/" + modelsFile, "agent/" + settingsFile,
+	} {
+		rel := filepath.Join(".pi", name)
+		data, err := root.ReadFile(rel)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		hashes[rel] = contentHash(data)
+		if probeRoot != "" {
+			if err := hookutil.AtomicWriteFile(filepath.Join(probeRoot, rel), data, 0o600); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if hostDir != "" {
+		for _, name := range []string{authFile, modelsFile, settingsFile} {
+			data, err := readOptional(filepath.Join(hostDir, name))
+			if err != nil {
+				return nil, err
+			}
+			hashes[name] = optionalHash(data)
+		}
+	}
+	return hashes, nil
+}
+
+func (r *Reviewer) probeModel(ctx context.Context, binary, dir string, env map[string]string, model string) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	// Pi resolves --models against available models and --model against the full catalog.
