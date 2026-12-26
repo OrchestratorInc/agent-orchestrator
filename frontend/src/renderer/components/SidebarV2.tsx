@@ -1983,22 +1983,20 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 					{status}
 					{editing ? null : (
 						<DropdownMenu onOpenChange={setMenuOpen} open={menuOpen}>
-							<DropdownMenuTrigger asChild>
-								<Button
-									aria-label={t("remote.hostActions", { label })}
-									className={cn(
-										"size-5 opacity-0 group-hover/place-label:opacity-100 focus-visible:opacity-100",
-										menuOpen && "opacity-100",
-										ROW_ACTION_BUTTON_CLASS,
-									)}
-									data-orchestrator-place-menu=""
-									size="none"
-									type="button"
-									variant="quiet"
-								>
-									<MoreHorizontal aria-hidden="true" />
-								</Button>
-							</DropdownMenuTrigger>
+							<span className={cn("flex shrink-0 opacity-0 group-hover/place-label:opacity-100 has-[:focus-visible]:opacity-100", menuOpen && "opacity-100")}>
+								<DropdownMenuTrigger asChild>
+									<Button
+										aria-label={t("remote.hostActions", { label })}
+										className={`size-5 ${ROW_ACTION_BUTTON_CLASS}`}
+										data-orchestrator-place-menu=""
+										size="none"
+										type="button"
+										variant="quiet"
+									>
+										<MoreHorizontal aria-hidden="true" />
+									</Button>
+								</DropdownMenuTrigger>
+							</span>
 							<DropdownMenuContent align="end" className="min-w-44" onCloseAutoFocus={keepRenameFocus}>
 								<DropdownMenuItem onSelect={beginRename}>{t("shell.rename")}</DropdownMenuItem>
 							</DropdownMenuContent>
