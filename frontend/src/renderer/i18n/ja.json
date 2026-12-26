@@ -6345,6 +6345,7 @@
 	"bots.working.web": "ネットで調べています",
 	"bots.working.waiting": "ワーカーを待っています",
 	"bots.working.working": "作業しています",
+	"bots.working.typing": "入力中",
 	"chat.botYou": "あなた",
 	"chat.cancelReply": "返信をキャンセル",
 	"chat.botReply": "返信",

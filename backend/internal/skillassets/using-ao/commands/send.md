@@ -7,6 +7,9 @@ running turn, the message is queued and delivered as its own turn after the
 current turn ends; it does not reach the running turn. To correct or redirect
 an agent mid-turn, use `--steer`.
 
+A message the user sends to an orchestrator in Orchestrator V2 is the exception:
+it always reaches the running turn, or runs next.
+
 ## Syntax
 
 ```

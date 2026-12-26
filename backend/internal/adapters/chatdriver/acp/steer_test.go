@@ -163,8 +163,8 @@ func TestACPSteerDrainReportsInjectedOnlyAfterTheAgentCollects(t *testing.T) {
 	if got.err != nil {
 		t.Fatalf("Steer: %v", got.err)
 	}
-	if got.ref.ProviderTurnID != turn {
-		t.Fatalf("steered turn = %q, want %q", got.ref.ProviderTurnID, turn)
+	if got.ref.ProviderTurnID != turn || !got.ref.Taken {
+		t.Fatalf("steer = %+v, want it taken by %q", got.ref, turn)
 	}
 	select {
 	case texts := <-agent.collected:

@@ -6674,6 +6674,7 @@
 	"bots.working.web": "Ищу в интернете",
 	"bots.working.waiting": "Ожидание воркера",
 	"bots.working.working": "Работаю над этим",
+	"bots.working.typing": "Печатает",
 	"chat.botYou": "Вы",
 	"chat.cancelReply": "Отменить ответ",
 	"chat.botReply": "Ответить",

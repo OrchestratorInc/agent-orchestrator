@@ -6345,6 +6345,7 @@
 	"bots.working.web": "온라인에서 찾아보는 중",
 	"bots.working.waiting": "워커를 기다리는 중",
 	"bots.working.working": "작업 중",
+	"bots.working.typing": "입력 중",
 	"chat.botYou": "나",
 	"chat.cancelReply": "답장 취소",
 	"chat.botReply": "답장",
