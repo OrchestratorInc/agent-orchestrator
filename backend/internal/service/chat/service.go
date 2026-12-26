@@ -4001,10 +4001,6 @@ func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.Conv
 	if err != nil {
 		return domain.ConversationSettings{}, err
 	}
-	return s.setTurnSettings(ctx, controller, owner, settings)
-}
-
-func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
 	if err := controller.settingsGate.lock(ctx); err != nil {
 		return domain.ConversationSettings{}, err
 	}
@@ -4013,6 +4009,10 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 }
 
 func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
+	return s.applyTurnSettingsLocked(ctx, controller, owner, settings, false)
+}
+
+func (s *Service) applyTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings, switchModel bool) (domain.ConversationSettings, error) {
 	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
 	if settings.ApprovalMode == "" {
@@ -4056,7 +4056,7 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 			return domain.ConversationSettings{}, err
 		}
 	}
-	if err := controller.SetSettings(ctx, settings); err != nil {
+	if err := controller.setSettings(ctx, settings, switchModel); err != nil {
 		return domain.ConversationSettings{}, err
 	}
 	// Fast and Plan are not stored, so the settings trigger cannot announce them.

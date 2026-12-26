@@ -507,11 +507,12 @@ func (s *Service) applyPicksToActiveTarget(ctx context.Context, id domain.Sessio
 	if request.Model == "" && request.Effort == "" && request.PermissionMode == "" {
 		return false, nil
 	}
-	controller, release, err := s.workingController(ctx, id)
+	controller, release, err := s.admitController(ctx, id, wakeForSettings)
 	if err != nil {
 		return false, err
 	}
 	defer release()
+	defer controller.settingsGate.unlock()
 	if choices := liveModelChoices(ctx, controller); request.Model != "" && len(choices) > 0 {
 		i := slices.IndexFunc(choices, func(choice ports.ChatConfigOptionChoice) bool { return strings.EqualFold(choice.Value, request.Model) })
 		if i < 0 {
@@ -536,7 +537,8 @@ func (s *Service) applyPicksToActiveTarget(ctx context.Context, id domain.Sessio
 	unchanged := picked.Model == current.Model && picked.ReasoningEffort == current.ReasoningEffort &&
 		ports.NormalizePermissionMode(picked.ApprovalMode) == ports.NormalizePermissionMode(current.ApprovalMode)
 	if !unchanged {
-		if _, err := s.setTurnSettings(ctx, controller, domain.SessionConversationOwner(id), picked); err != nil {
+		switchModel := request.ResumeTurnID == "" && picked.Model != current.Model
+		if _, err := s.applyTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), picked, switchModel); err != nil {
 			return false, &domain.ProviderSwitchError{
 				Kind:   domain.ProviderSwitchRefusalUnsupported,
 				Detail: fmt.Sprintf("%s is already active and did not take the picked settings: %v", request.TargetHarness, err),
