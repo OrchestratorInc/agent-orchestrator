@@ -174,6 +174,7 @@ export function ProjectSettingsEditor({ initialValues, readAt, section, capabili
 	const [error, setError] = useState<string>();
 	const upstream = useRef(initialValues);
 	const saving = useRef(false);
+	const readWhileSaving = useRef(false);
 	const upstreamKey = JSON.stringify(initialValues);
 	const takeUpstream = () => {
 		const next = upstream.current;
@@ -192,7 +193,8 @@ export function ProjectSettingsEditor({ initialValues, readAt, section, capabili
 	useEffect(() => {
 		upstream.current = JSON.parse(upstreamKey) as ProjectSettingsDraft;
 		// A read during a save may be older or newer than what it stores: the next one tells.
-		if (!saving.current) takeUpstream();
+		if (saving.current) readWhileSaving.current = true;
+		else takeUpstream();
 	}, [upstreamKey, readAt]);
 	const [replacementError, setReplacementError] = useState<string>();
 	const [didSave, setDidSave] = useState(false);
@@ -200,7 +202,10 @@ export function ProjectSettingsEditor({ initialValues, readAt, section, capabili
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
 	const mutation = useMutation({
 		mutationFn: (values: ProjectSettingsDraft) => save(values, JSON.parse(saved.current) as ProjectSettingsDraft),
-		onMutate: () => { saving.current = true; },
+		onMutate: () => {
+			saving.current = true;
+			readWhileSaving.current = false;
+		},
 		onSuccess: (result, values) => {
 			const stored = result.values ?? values;
 			saved.current = JSON.stringify(stored);
@@ -212,7 +217,8 @@ export function ProjectSettingsEditor({ initialValues, readAt, section, capabili
 		onError: (cause, values) => {
 			failedKey.current = { draft: JSON.stringify(values), live: cause instanceof OrchestratorSwitchError };
 			setError(cause instanceof Error ? cause.message : t("settings.project.saveFailed"));
-			takeUpstream();
+			// An earlier read may predate the save before this one.
+			if (readWhileSaving.current) takeUpstream();
 		},
 		onSettled: () => { saving.current = false; },
 	});

@@ -472,6 +472,20 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		expect(worker).toHaveValue(want);
 	});
 
+	it("keeps a failed change back to the old choice unsaved while no read followed the save before it", async () => {
+		const save = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("offline"));
+		const onSaveState = vi.fn();
+		render(refreshedEditor(initialValues, save, onSaveState));
+		const worker = screen.getByLabelText("worker choice");
+		fireEvent.change(worker, { target: { value: "goose" } });
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "saved", dirty: false })));
+		fireEvent.change(worker, { target: { value: "codex" } });
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+		await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed", dirty: true, error: "offline" })));
+	});
+
 	it("takes what a save put back when another setting changed during it: a declined Chat model, a refused option", async () => {
 		let finish!: (result: { values: ProjectSettingsDraft }) => void;
 		const save = vi.fn().mockReturnValueOnce(new Promise<{}>((resolve) => { finish = resolve; })).mockResolvedValue({});
