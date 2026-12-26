@@ -239,3 +239,10 @@
 .pilot-drag-ghost { padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--background); box-shadow: 0 4px 12px #0002; font-size: var(--font-size-sm); font-weight: 500; }
 .pilot-pane-tab[data-dragging], [data-dragging] { opacity: .5; }
 .pilot-pane-tab[data-drop]::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; background: var(--pilot-accent); }
+.pilot-stranded { margin: 0 14px 8px; padding: 8px 9px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
+.pilot-stranded p { margin: 2px 0 6px; color: var(--muted-foreground); }
+.pilot-stranded ul { display: grid; gap: 4px; }
+.pilot-stranded li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pilot-stranded li span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.pilot-stranded li small { color: var(--muted-foreground); }
+.pilot-stranded button { flex-shrink: 0; padding: 4px 8px; border-radius: 6px; background: var(--muted); }

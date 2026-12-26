@@ -42,6 +42,10 @@ export function planArgs(change: PlanChange): string[] {
 			if (typeof change.approve !== "boolean" || typeof change.body !== "string" || !change.body.trim() ||
 				change.body.length > 12000 || change.body.includes("\0")) throw new Error("Invalid review");
 			return ["review", change.id, ...flags, change.approve ? "--approve" : "--return", "--body=" + change.body.trim()];
+		case "release":
+			if (typeof change.reason !== "string" || !change.reason.trim() || change.reason.length > 2000 ||
+				change.reason.includes("\0")) throw new Error("Invalid release reason");
+			return ["release", change.id, ...flags, "--reason=" + change.reason.trim()];
 		case "archive":
 		case "restore":
 			return [change.kind, change.id, ...flags];

@@ -18,6 +18,8 @@ import { ProjectDialog } from "./PilotProjects";
 import { DependencyGraph } from "./PilotDependencies";
 import { PilotAgentGroups } from "./PilotAgentGroups";
 import { useShellTerminals } from "../hooks/useShellTerminals";
+import { useQueueRoles } from "./PilotRoles";
+import { canRelease, ReleaseDialog, StrandedClaims } from "./PilotRelease";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { useRequestUpdateInstall } from "../hooks/useRequestUpdateInstall";
 import { SidebarUpdateRow } from "./SidebarUpdate";
@@ -60,6 +62,8 @@ function PilotUpdate() {
 const Machines = createContext<{ project: string; pc: boolean; remoteId: string; online: boolean } | null>(null);
 /** The pilot machines of the new-agent form, or null outside the pilot workspace. */
 export const usePilotMachines = () => useContext(Machines);
+/** True when the session of an agent is known to have stopped. False when it runs or when the machine cannot be read. */
+const SessionStopped = createContext<(host: string | null, session: string | null) => boolean>(() => false);
 
 function PilotAppearance() {
 	const { t } = useTranslation();
@@ -140,7 +144,7 @@ function TaskDependencies({ task }: { task: PilotTask }) {
 	</div>;
 }
 
-function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: PilotTask; actor: string; plan: (target: PlanTarget) => void; archive: (task: PilotTask) => void; busy: boolean; archiveAllowed: (id: string) => boolean }) {
+function TaskRow({ task, actor, plan, archive, busy, archiveAllowed, release, stranded }: { task: PilotTask; actor: string; plan: (target: PlanTarget) => void; archive: (task: PilotTask) => void; busy: boolean; archiveAllowed: (id: string) => boolean; release: (task: PilotTask) => void; stranded: (task: PilotTask) => boolean }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(Boolean(task.progress));
 	const { index, focus } = useContext(TreeLinks)!;
@@ -178,7 +182,7 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 			<Status width={16} className={done ? "pilot-green" : ""} />
 			<span>
 				<span className="pilot-title">{task.title}</span>
-				<small>{task.id} · {task.priority}{task.assessment?.risk === "high" && " · High risk"}{task.assessment?.scope === "large" && " · Large"}{task.archived_at && " · Archived"}{!task.progress && " · " + (host === "pc" ? "PC" : host)}</small>
+				<small>{task.id} · {task.priority}{task.assessment?.risk === "high" && " · High risk"}{task.assessment?.scope === "large" && " · Large"}{task.archived_at && " · Archived"}{!task.progress && " · " + (host === "pc" ? "PC" : host)}{stranded(task) && " · Owner stopped"}</small>
 			</span>
 			{task.progress ? <span className="pilot-count">{task.progress.done} / {task.progress.total}{task.state === "cancelled" && " · " + t("pilot.split.cancelled")}</span> :
 				<small className={done ? "pilot-green" : ""}>{task.state === "open" && task.feedback ? "Changes requested" : statusLabel(status)}</small>}
@@ -186,6 +190,7 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 		{!task.archived_at && task.summary && <button aria-label={"Add subtask to " + task.id} title="Add subtask" onClick={() => plan({ parent: task.id })}><Plus width={15} /></button>}
 		{task.state === "review" && task.reviewer === "principal" && actor === "principal" &&
 			<button aria-label={"Review " + task.id} onClick={() => plan({ edit: task })}>Review</button>}
+		{canRelease(task, actor) && <button aria-label={"Release " + task.id} title="Release the claim" onClick={() => release(task)}>Release</button>}
 		{actor === "principal" && archiveAllowed(task.id) && <button disabled={busy} aria-label={(task.archived_at ? "Restore " : "Archive ") + task.id} onClick={() => archive(task)}>{task.archived_at ? "Restore" : "Archive"}</button>}
 		{canPlan(task, actor) && <button aria-label={"Edit " + task.id} title="Edit task" onClick={() => plan({ edit: task })}><Pencil width={14} /></button>}
 		{canSplit(task, actor) && <button title={t("pilot.split.action")} aria-label={t("pilot.split.title", { id: task.id })} onClick={() => plan({ split: task })}>{t("pilot.split.split")}</button>}
@@ -195,7 +200,7 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 		{!task.summary && <TaskDependencies task={task} />}
 		{open && (task.split ? <details><summary>{t("pilot.split.parent")}</summary>{details}</details> : details)}
 		{open && task.progress && <ul>{task.children?.map(child =>
-			<TaskRow key={child.id} task={child} actor={actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul>}
+			<TaskRow key={child.id} task={child} actor={actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} release={release} stranded={stranded} />)}</ul>}
 	</li>;
 }
 
@@ -252,6 +257,7 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 	const [archiveError, setArchiveError] = useState("");
 	const pending = useRef(false);
 	const [target, plan] = useState<PlanTarget>();
+	const [releasing, setReleasing] = useState<PilotTask>();
 	const [saved, setSaved] = useState("");
 	const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
 	const index = useMemo(() => indexTasks(data?.tasks ?? []), [data]);
@@ -272,6 +278,14 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 		const timer = setTimeout(() => setFocus(null), 2500);
 		return () => clearTimeout(timer);
 	}, [focus]);
+	const sessionStopped = useContext(SessionStopped);
+	const agents = useQueueRoles(project).data?.agents;
+	// A claim is stranded when the session of its owner stopped. Only the Principal can release it.
+	const stranded = (task: PilotTask) => {
+		const owner = task.state === "running" && agents?.find(agent => agent.id === task.owner);
+		return !!owner && sessionStopped(owner.host, owner.session);
+	};
+	const strandedTasks = data?.actor === "principal" && !archived ? [...byId.values()].filter(task => canRelease(task, data.actor) && stranded(task)) : [];
 	const archiveAllowed = (id: string) => {
 		const task = byId.get(id);
 		if (!task) return false;
@@ -325,8 +339,11 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 		{isError && <p role="alert">Queue unavailable. {data && "Showing the last update. "}Check Tailscale and refresh.</p>}
 		{!data && !isError && <p>Loading shared tasks…</p>}
 		{data && !tasks.length && <p>{search || state || archived ? "No matching tasks." : "Use New task to start a plan."}</p>}
+		<StrandedClaims tasks={strandedTasks} release={setReleasing} />
 		{saved && <div className="pilot-saved" role="status">{saved}<button aria-label="Dismiss" onClick={() => setSaved("")}><X width={14} /></button></div>}
-		{graph && data ? <DependencyGraph tasks={tasks} actor={data.actor} plan={plan} tree={data.tasks} apply={apply} archive={archive} archiveAllowed={archiveAllowed} /> : <TreeLinks.Provider value={{ index, focus, goto }}><ul key={archived + "/" + state + "/" + search + "/" + saved}>{tasks.map(task => <TaskRow key={task.id} task={task} actor={data!.actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul></TreeLinks.Provider>}
+		{graph && data ? <DependencyGraph tasks={tasks} actor={data.actor} plan={plan} tree={data.tasks} apply={apply} archive={archive} archiveAllowed={archiveAllowed} /> : <TreeLinks.Provider value={{ index, focus, goto }}><ul key={archived + "/" + state + "/" + search + "/" + saved}>{tasks.map(task => <TaskRow key={task.id} task={task} actor={data!.actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} release={setReleasing} stranded={stranded} />)}</ul></TreeLinks.Provider>}
+		{releasing && <ReleaseDialog project={project} task={releasing} stopped={stranded(releasing)} close={() => setReleasing(undefined)}
+			released={task => { setSaved(task.id + " released"); void refetch(); }} />}
 		{target && data && ((target.split || target.cancel) ?
 			<SplitDialog project={project} actor={data.actor} task={(target.split ?? target.cancel)!} cancel={!!target.cancel}
 				close={() => plan(undefined)} saved={saveTask} /> :
@@ -411,7 +428,14 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 		const session = sessionsOn(tab.host)?.find(s => s.id === tab.session);
 		return { title: session?.title || tab.session, projectName, machine, session };
 	};
-	return <Machines.Provider value={{ remoteId, online, project, pc: !!pc }}><PilotDragProvider>
+	const sessionStopped = (host: string | null, session: string | null) => {
+		if (!host || !session) return false;
+		const list = host === "pc" ? sessionsOn() : connected && remoteReady ? sessionsOn(remoteId) : undefined;
+		if (!list) return false;
+		const found = list.find(item => item.id === session);
+		return !found || !!found.isTerminated;
+	};
+	return <SessionStopped.Provider value={sessionStopped}><Machines.Provider value={{ remoteId, online, project, pc: !!pc }}><PilotDragProvider>
 		<ResizablePanelGroup orientation="horizontal" className="pilot-workspace">
 			{sidebarOpen && <ResizablePanel id="agents" minSize="155px" defaultSize="212px" maxSize="330px">
 				<aside className="pilot-rail">
@@ -443,5 +467,5 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 					}} />
 			</ResizablePanel>
 		</ResizablePanelGroup></PilotDragProvider>
-	</Machines.Provider>;
+	</Machines.Provider></SessionStopped.Provider>;
 }

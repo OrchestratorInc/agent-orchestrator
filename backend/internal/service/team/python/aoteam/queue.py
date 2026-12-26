@@ -80,8 +80,9 @@ WRITES = {"create", "batch", "split", "edit", "move", "dep_add", "dep_remove", "
 # Queue roles of pilot agents. Each role is also the agent's authority tier.
 QUEUE_ROLES = ("worker", "planner", "orchestrator")
 # Actions that the Principal's desktop can take through its planner certificate.
+# "release" lets the Principal free a claim that a stopped session still holds.
 DESKTOP_ACTIONS = {"list", "show", "tree", "deps", "create", "split", "edit", "move", "dep_add", "dep_remove",
-                   "review", "cancel", "archive", "restore", "roles", "role_set", "role_approve", "role_deny"}
+                   "review", "cancel", "release", "archive", "restore", "roles", "role_set", "role_approve", "role_deny"}
 PRIORITIES = ("P0", "P1", "P2", "P3")
 # Assessment of a task. The levels are coarse on purpose: no points or numbers.
 LEVELS = ("low", "medium", "high")
