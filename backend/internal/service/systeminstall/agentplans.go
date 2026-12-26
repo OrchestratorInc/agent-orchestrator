@@ -65,6 +65,7 @@ var agentDocumentationURLs = map[Target]string{
 	TargetOpenInterpreter: "https://www.openinterpreter.com/docs/terminal/install",
 	TargetTau:             "https://github.com/huggingface/tau",
 	TargetFreebuff:        "https://www.npmjs.com/package/freebuff",
+	TargetStrands:         "https://github.com/strands-agents/harness-sdk/tree/e519d67021b9c009e56e9309edcd94ab87e7156e/strands-cli",
 }
 
 func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation) []Plan {
@@ -316,6 +317,12 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		} else {
 			plans = []Plan{manualPlan(target, "Orchestrator runs Docker Agent Chat on macOS and Linux only.", agentDocumentationURLs[target])}
 		}
+	case TargetStrands:
+		plan := s.planNPM(target, "@strands-agents/cli@0.2.0")
+		// Registry and installation ownership use the package name, while the
+		// install/reinstall command retains the experimentally qualified release.
+		plan.Package = "@strands-agents/cli"
+		plans = []Plan{plan}
 	case TargetMemcode:
 		if s.goos == "darwin" || s.goos == "linux" {
 			plans = []Plan{s.planShellInstaller(target, "https://memcode.ai/install.sh", "sh")}
@@ -424,6 +431,13 @@ func (s requestPlanner) planKiroInstall() Plan {
 }
 
 func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Plan {
+	if plan.Target == TargetStrands && operation == AgentOperationUpdate {
+		plan.Unsupported = true
+		plan.Command = nil
+		plan.Script = nil
+		plan.Reason = "This experimental adapter requires Strands CLI 0.2.0; newer releases need separate qualification."
+		return plan
+	}
 	if operation == AgentOperationUpdate && plan.Method == "npm" && (plan.daemonRuntimeRejected || plan.daemonPrefixRejected) {
 		// The installed copy may live under another prefix (nvm, fnm, ~/.local)
 		// with its own Node. The update validates that installation once the

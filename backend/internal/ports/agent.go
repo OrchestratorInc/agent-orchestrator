@@ -20,6 +20,8 @@ var (
 	// ErrAgentAuthRequired means a launch-fresh provider check rejected the
 	// credential selected by the session's cwd and environment.
 	ErrAgentAuthRequired = errors.New("agent requires authentication")
+	// ErrAgentSetupRequired means the CLI would open its first-run setup instead of the task.
+	ErrAgentSetupRequired = errors.New("agent setup is not complete")
 	// ErrNativeHistoryUnavailable means an interactive native restorer has no
 	// saved conversation yet; ordinary restore may launch fresh in its workspace.
 	ErrNativeHistoryUnavailable = errors.New("agent native history unavailable")
@@ -32,6 +34,14 @@ var (
 	// advertised reasoning levels (for example a harness without an ACP probe).
 	ErrModelEffortProbeUnavailable = errors.New("model effort probe unavailable")
 )
+
+// AgentConfigRefusedError reports that the agent's own saved configuration
+// cannot run under the session until the user changes it. Message is fixed
+// adapter text: never a private path, configured value or command output, so
+// it may be shown to the user.
+type AgentConfigRefusedError struct{ Message string }
+
+func (e *AgentConfigRefusedError) Error() string { return e.Message }
 
 // ErrAgentBinaryNotFound is returned by agent adapters when neither PATH nor
 // any well-known install location holds the agent's binary. The session

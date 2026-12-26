@@ -13,7 +13,7 @@ export function isConcreteModelID(id: string): boolean {
  * models and selects its native model by ID; other harnesses keep their catalog.
  */
 export function acceptsLocalModelID(agentId: string, catalog?: { customModelEntry?: string }): boolean {
-	return agentId === "mastra-code" && catalog?.customModelEntry === "direct";
+	return (agentId === "mastra-code" || agentId === "strands") && catalog?.customModelEntry === "direct";
 }
 
 /**

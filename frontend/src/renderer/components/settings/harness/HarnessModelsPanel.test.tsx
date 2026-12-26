@@ -80,11 +80,11 @@ describe("HarnessModelsPanel", () => {
 		expect(filter).toHaveValue("model-1");
 	});
 
-	it("explains Mastra Code model-ID entry when its native catalog is freeform", async () => {
+	it.each(["mastra-code", "strands"] as const)("explains %s model-ID entry when its native catalog is freeform", async (agentId) => {
 		h.catalog = { models: [], allowCustom: true, customModelEntry: "direct" };
 		render(
 			<QueryClientProvider client={new QueryClient()}>
-				<HarnessModelsPanel agentId="mastra-code" installed needsLogin={false} onOpenAccount={() => {}} />
+				<HarnessModelsPanel agentId={agentId} installed needsLogin={false} onOpenAccount={() => {}} />
 			</QueryClientProvider>,
 		);
 		expect(await screen.findByText(/Enter a model ID in New Task/)).toBeInTheDocument();

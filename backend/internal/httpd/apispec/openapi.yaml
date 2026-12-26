@@ -32519,6 +32519,7 @@ components:
           - tau
           - perplexity
           - freebuff
+          - strands
           - fake
           type: string
         approvalMode:
@@ -34052,6 +34053,7 @@ components:
           - tau
           - perplexity
           - freebuff
+          - strands
           - cloudflared
           - cua-driver
           type: string
@@ -40811,6 +40813,7 @@ components:
           - tau
           - perplexity
           - freebuff
+          - strands
           type: string
         isolation:
           enum:

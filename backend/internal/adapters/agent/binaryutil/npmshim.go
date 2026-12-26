@@ -1,25 +1,6 @@
-// Windows npm shim resolution: AO resolves the dsh binary to the `.cmd` batch
-// shim npm installs into its global bin directory. Windows cannot start a batch
-// file directly — CreateProcess hands it to cmd.exe, whose `/c` input line is
-// capped near 8,191 characters — so the standing-instructions prepend (which
-// puts the whole role prompt in argv) dies with "The command line is too long."
-// before the harness reads any instruction.
-//
-// resolveWindowsShimArgv parses that shim and rewrites the argv to start the
-// program the shim would have run: a Node runtime plus the package entry
-// point. That launch goes through CreateProcess directly, which allows 32,767
-// characters, and keeps prompts containing `<`, `>`, `&`, `|`, and newlines out
-// of cmd.exe's parser.
-//
-// The rewrite is conservative and mirrors the semantics of the generic
-// agentlaunch shim resolver (see PR #6239): argv is returned unchanged unless
-// the shim parses to a Node-backed npm invocation whose entry point exists and
-// a Node runtime can be located. An unrecognized or broken install therefore
-// still fails through the original cmd.exe path with its own error. Native
-// `.exe` binaries are never touched, and once the generic resolver ships at the
-// session-manager boundary this package-local rewrite stays a no-op there —
-// the resolver will find no batch file in an already-rewritten argv.
-package deepseekharness
+// Windows cannot start an npm .cmd shim directly: cmd.exe caps the line near
+// 8,191 characters and ends an argument at a newline, so rewrite to Node.
+package binaryutil
 
 import (
 	"os"
@@ -39,11 +20,11 @@ type npmShimProgram struct {
 	Target string
 }
 
-// resolveWindowsShimArgv rewrites a launch argv whose program is a Windows npm
+// ResolveWindowsShimArgv rewrites a launch argv whose program is a Windows npm
 // command shim so the shim's own target is started directly. It returns argv
 // unchanged when it is not a batch shim, when the shim cannot be parsed, or
 // when its target or a Node runtime is missing.
-func resolveWindowsShimArgv(argv []string, lookPath func(string) (string, error)) []string {
+func ResolveWindowsShimArgv(argv []string, lookPath func(string) (string, error)) []string {
 	if len(argv) == 0 || !isWindowsBatchFile(argv[0]) {
 		return argv
 	}
