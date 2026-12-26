@@ -1,3 +1,4 @@
+import { isWebApp } from "../../lib/web-app";
 import { BrowserIcon, type AppIcon } from "../icons";
 import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
@@ -104,6 +105,8 @@ export type SettingsCatalogItem = {
 	icon: AppIcon;
 	label: (t: TFunction) => string;
 	visible?: (context: CatalogContext) => boolean;
+	/** Settings of the computer the desktop app runs on; the web app has none. */
+	thisComputer?: boolean;
 	/** Left out of the single-page "all" view; it has its own page in the nav.
 	 * Diagnostics is a live monitor, not a preference: rendering it inside the
 	 * whole-settings page would sample the machine whenever settings opens. */
@@ -172,6 +175,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 	},
 	{
 		id: "browserProfiles",
+		thisComputer: true,
 		icon: BrowserIcon,
 		label: (t) => t("settings.browserProfiles"),
 		render: (_t, titleHidden) => (
@@ -186,6 +190,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 	},
 	{
 		id: "computerUse",
+		thisComputer: true,
 		icon: MousePointerClick,
 		label: (t) => t("settings.computerUse"),
 		render: (_t, titleHidden) => <ComputerUseSection titleHidden={titleHidden} />,
@@ -213,6 +218,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 	},
 	{
 		id: "mobile",
+		thisComputer: true,
 		icon: Smartphone,
 		label: (t) => t("settings.mobile"),
 		render: (t, titleHidden) => (
@@ -229,6 +235,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 	},
 	{
 		id: "dictation",
+		thisComputer: true,
 		icon: Mic,
 		label: (t) => t("settings.dictation"),
 		render: (_t, titleHidden) => <DictationSection titleHidden={titleHidden} />,
@@ -241,6 +248,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 	},
 	{
 		id: "diagnostics",
+		thisComputer: true,
 		icon: Activity,
 		label: (t) => t("settings.diagnostics"),
 		pageOnly: true,
@@ -253,6 +261,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 	},
 	{
 		id: "updates",
+		thisComputer: true,
 		icon: RefreshCw,
 		label: (t) => t("settings.updates"),
 		render: (_t, titleHidden) => <UpdatesSection titleHidden={titleHidden} />,
@@ -272,7 +281,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 ];
 
 export function visibleGlobalSettings(context: CatalogContext): SettingsCatalogItem[] {
-	return globalSettingsCatalog.filter((item) => item.visible?.(context) ?? true);
+	return globalSettingsCatalog.filter((item) => (item.visible?.(context) ?? true) && !(isWebApp && item.thisComputer));
 }
 
 export function globalSettingsItem(section: GlobalSettingsSection, context: CatalogContext): SettingsCatalogItem {

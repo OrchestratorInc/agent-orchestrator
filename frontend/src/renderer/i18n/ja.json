@@ -7800,5 +7800,13 @@
 	"sessionsMenu.search": "セッションを検索",
 	"newTabMenu.moreAgents": "その他のエージェント",
 	"newTabMenu.moreSessions": "その他のセッション",
-	"sessionsMenu.empty": "開ける他のセッションはありません"
+	"sessionsMenu.empty": "開ける他のセッションはありません",
+	"webApp.title": "ウェブ版 Orchestrator",
+	"webApp.description": "Cloud セッション、自分のマシン、共有されたすべての項目を、このブラウザーで利用できます。",
+	"webApp.signInFailed": "サインインが完了しませんでした。もう一度お試しください。",
+	"webApp.unavailable": "現在 Orchestrator Cloud に接続できません。しばらくしてからもう一度お試しください。",
+	"webApp.browserNeedsDesktop": "内蔵ブラウザーにはデスクトップアプリが必要です。",
+	"webApp.openPage": "ページを開く",
+	"webApp.startTitle": "Cloud または自分のマシンで始める",
+	"webApp.startDescription": "Cloud プロジェクトを作成するか、Orchestrator が動作しているマシンを追加してください。"
 }

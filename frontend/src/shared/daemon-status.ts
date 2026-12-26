@@ -20,6 +20,8 @@ export type DaemonFailureCode =
 export type DaemonStatus = {
 	state: "starting" | "ready" | "stopped" | "error";
 	port?: number;
+	/** Where the API answers when that is not http://127.0.0.1:port (the hosted web app). */
+	baseUrl?: string;
 	pid?: number;
 	executablePath?: string;
 	workingDirectory?: string;

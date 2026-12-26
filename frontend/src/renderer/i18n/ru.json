@@ -8342,5 +8342,13 @@
 	"sessionsMenu.search": "Поиск сеансов",
 	"newTabMenu.moreAgents": "Другие агенты",
 	"newTabMenu.moreSessions": "Другие сессии",
-	"sessionsMenu.empty": "Нет других сеансов для открытия"
+	"sessionsMenu.empty": "Нет других сеансов для открытия",
+	"webApp.title": "Orchestrator в браузере",
+	"webApp.description": "Ваши сессии Cloud, ваши компьютеры и всё, чем с вами поделились, — в этом браузере.",
+	"webApp.signInFailed": "Вход не завершён. Попробуйте ещё раз.",
+	"webApp.unavailable": "Сейчас не удаётся подключиться к Orchestrator Cloud. Попробуйте чуть позже.",
+	"webApp.browserNeedsDesktop": "Для встроенного браузера нужно настольное приложение.",
+	"webApp.openPage": "Открыть страницу",
+	"webApp.startTitle": "Начните в Cloud или на одном из своих компьютеров",
+	"webApp.startDescription": "Создайте проект Cloud или добавьте компьютер, на котором работает Orchestrator."
 }

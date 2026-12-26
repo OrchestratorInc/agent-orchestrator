@@ -39,6 +39,8 @@ import type { EditorId } from "../../../shared/editor-handoff";
 import type { SessionMode } from "../../types/workspace";
 import type { TerminalShellKind } from "../../../shared/ui-locale";
 import { isMacPlatform, isWindowsPlatform } from "../../lib/platform";
+import { isWebApp } from "../../lib/web-app";
+import { hasMacWindowChrome } from "../../lib/window-chrome";
 import type { TerminalClickMode } from "../../lib/terminal-mouse";
 
 /**
@@ -487,7 +489,7 @@ export function GeneralSettingsSection({
 						/>
 					</div>
 				</SettingsRow>
-				{isMacPlatform() && <WindowTranslucencyRow />}
+				{hasMacWindowChrome() && <WindowTranslucencyRow />}
 				<PointerCursorRow />
 				<LegacySidebarRow />
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
@@ -538,7 +540,7 @@ export function GeneralSettingsSection({
 			{/* Sessions */}
 			<SettingsSection title={t("settings.sessions")} grouped>
 				<SessionInterfaceRow />
-				<DefaultEditorRow />
+				{isWebApp ? null : <DefaultEditorRow />}
 				<SettingsRow label={t("settings.chatSendKey.label")}>
 					<SettingsOptionMenu
 						aria-label={t("settings.chatSendKey.label")}
@@ -558,11 +560,13 @@ export function GeneralSettingsSection({
 						onChange={setChatFollowUpMode}
 					/>
 				</SettingsRow>
-				<VersionRefreshRow />
-				<SkillSharingRow />
-				<ArchiveOnMergeRow />
-				<SessionRetentionRow />
-				<TerminalShellRows />
+				{isWebApp ? null : <>
+					<VersionRefreshRow />
+					<SkillSharingRow />
+					<ArchiveOnMergeRow />
+					<SessionRetentionRow />
+					<TerminalShellRows />
+				</>}
 				<SettingsRow label={t("settings.terminalCopyOnSelect")}>
 					<Switch
 						aria-label={t("settings.terminalCopyOnSelect")}
@@ -602,8 +606,7 @@ export function GeneralSettingsSection({
 					/>
 				</SettingsRow>
 				{developerMode && <DiagnosticsRow />}
-				<CliLinkSettings />
-				<CliShadowSettingsRow />
+				{isWebApp ? null : <><CliLinkSettings /><CliShadowSettingsRow /></>}
 				{developerMode && <SplitPanesRow />}
 				{developerMode && <CanvasRow />}
 				{developerMode && <NotificationsRevampRow />}

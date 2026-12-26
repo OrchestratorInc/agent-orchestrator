@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { aoBridge } from "./bridge";
-import { isMacPlatform } from "./platform";
+import { hasMacWindowChrome } from "./window-chrome";
 
 export const developerModeStorageKey = "ao.developerMode";
 export const windowTranslucencyStorageKey = "ao.windowTranslucency";
@@ -33,7 +33,7 @@ export function useWindowTranslucencyRestartRequired(): boolean {
 
 /** The saved Appearance preference, defaulting to on for macOS only. */
 export function readStoredWindowTranslucency(): boolean {
-	if (typeof window === "undefined" || !window.localStorage || !isMacPlatform()) return false;
+	if (typeof window === "undefined" || !window.localStorage || !hasMacWindowChrome()) return false;
 	return window.localStorage.getItem(windowTranslucencyStorageKey) !== "false";
 }
 

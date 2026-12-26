@@ -134,7 +134,7 @@ import { aoBridge } from "../../lib/bridge";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorageKey } from "../../lib/terminal-font-size";
 import { createTerminalMux, muxUrlFromApiBase } from "../../lib/terminal-mux";
-import { isLinuxPlatform, isMacPlatform } from "../../lib/platform";
+import { hasLinuxWindowChrome, hasMacWindowChrome } from "../../lib/window-chrome";
 import { handleTerminalTabListKeyDown } from "../../lib/terminal-tabs";
 import { agentLabel } from "../../lib/agent-options";
 import { labelForHost } from "../../lib/host-clients";
@@ -438,8 +438,8 @@ const ShellTerminalTabEntry = memo(function ShellTerminalTabEntry({
 	);
 });
 
-const isMac = isMacPlatform();
-const isLinux = isLinuxPlatform();
+const isMac = hasMacWindowChrome();
+const isLinux = hasLinuxWindowChrome();
 
 type MessageEditDraft = ChatDraftInlineEdit;
 

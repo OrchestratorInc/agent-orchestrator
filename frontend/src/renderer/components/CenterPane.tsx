@@ -25,7 +25,7 @@ import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorage
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import { getAgentActivityView } from "../lib/session-presentation";
 import { agentLabel } from "../lib/agent-options";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { hasLinuxWindowChrome, hasMacWindowChrome } from "../lib/window-chrome";
 import { aoBridge } from "../lib/bridge";
 import { handleTerminalTabListKeyDown } from "../lib/terminal-tabs";
 import { cn } from "../lib/utils";
@@ -100,8 +100,8 @@ type AuxiliaryTab =
 	| { key: string; kind: "shell"; terminal: ShellTerminal }
 	| { key: string; kind: "workspace"; tab: CenterPaneWorkspaceTab };
 
-const isMac = isMacPlatform();
-const isLinux = isLinuxPlatform();
+const isMac = hasMacWindowChrome();
+const isLinux = hasLinuxWindowChrome();
 
 const PANE_DRAG_IGNORE = "[data-terminal-tab-action],input,a";
 

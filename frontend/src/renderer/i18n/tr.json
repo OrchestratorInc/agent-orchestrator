@@ -7780,5 +7780,13 @@
 	"sessionsMenu.search": "Oturumlarda ara",
 	"newTabMenu.moreAgents": "Diğer ajanlar",
 	"newTabMenu.moreSessions": "Diğer oturumlar",
-	"sessionsMenu.empty": "Açılacak başka oturum yok"
+	"sessionsMenu.empty": "Açılacak başka oturum yok",
+	"webApp.title": "Web'de Orchestrator",
+	"webApp.description": "Cloud oturumların, makinelerin ve seninle paylaşılan her şey bu tarayıcıda.",
+	"webApp.signInFailed": "Oturum açma tamamlanmadı. Tekrar dene.",
+	"webApp.unavailable": "Orchestrator Cloud'a şu anda ulaşılamıyor. Birazdan tekrar dene.",
+	"webApp.browserNeedsDesktop": "Yerleşik tarayıcı için masaüstü uygulaması gerekir.",
+	"webApp.openPage": "Sayfayı aç",
+	"webApp.startTitle": "Cloud'da veya makinelerinden birinde başla",
+	"webApp.startDescription": "Bir Cloud projesi oluştur ya da Orchestrator çalışan bir makine ekle."
 }

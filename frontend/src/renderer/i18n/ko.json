@@ -7800,5 +7800,13 @@
 	"sessionsMenu.search": "세션 검색",
 	"newTabMenu.moreAgents": "에이전트 더 보기",
 	"newTabMenu.moreSessions": "세션 더 보기",
-	"sessionsMenu.empty": "열 수 있는 다른 세션이 없습니다"
+	"sessionsMenu.empty": "열 수 있는 다른 세션이 없습니다",
+	"webApp.title": "웹용 Orchestrator",
+	"webApp.description": "Cloud 세션, 내 컴퓨터, 나에게 공유된 모든 항목을 이 브라우저에서 사용하세요.",
+	"webApp.signInFailed": "로그인이 완료되지 않았습니다. 다시 시도하세요.",
+	"webApp.unavailable": "지금은 Orchestrator Cloud에 연결할 수 없습니다. 잠시 후 다시 시도하세요.",
+	"webApp.browserNeedsDesktop": "내장 브라우저를 사용하려면 데스크톱 앱이 필요합니다.",
+	"webApp.openPage": "페이지 열기",
+	"webApp.startTitle": "Cloud 또는 내 컴퓨터에서 시작",
+	"webApp.startDescription": "Cloud 프로젝트를 만들거나 Orchestrator가 실행 중인 컴퓨터를 추가하세요."
 }

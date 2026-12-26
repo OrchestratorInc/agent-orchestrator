@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { NewChatPage } from "../components/NewChatPage";
+import { WebNewChatStart } from "../components/WebNewChatStart";
+import { isWebApp } from "../lib/web-app";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 
@@ -21,6 +23,7 @@ export const Route = createFileRoute("/_shell/new")({
 function NewChatRoute() {
 	const { project, host, report } = Route.useSearch();
 	const pageKey = useUiStore((state) => state.newChatPageKey);
+	if (isWebApp && !project && !host) return <WebNewChatStart to="/new" />;
 	// Keyed by host: picks made for one machine never carry over to another.
 	return <NewChatPage key={`${host ?? "local"}:${pageKey}`} projectId={project ?? STANDALONE_WORKSPACE_ID} hostId={host} report={report} />;
 }

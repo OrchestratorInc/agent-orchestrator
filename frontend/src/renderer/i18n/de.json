@@ -7800,5 +7800,13 @@
 	"sessionsMenu.search": "Sitzungen durchsuchen",
 	"newTabMenu.moreAgents": "Weitere Agents",
 	"newTabMenu.moreSessions": "Weitere Sitzungen",
-	"sessionsMenu.empty": "Keine weiteren Sitzungen zum Öffnen"
+	"sessionsMenu.empty": "Keine weiteren Sitzungen zum Öffnen",
+	"webApp.title": "Orchestrator im Web",
+	"webApp.description": "Deine Cloud-Sitzungen, deine Rechner und alles, was mit dir geteilt wurde, in diesem Browser.",
+	"webApp.signInFailed": "Die Anmeldung wurde nicht abgeschlossen. Versuche es erneut.",
+	"webApp.unavailable": "Orchestrator Cloud ist gerade nicht erreichbar. Versuche es gleich noch einmal.",
+	"webApp.browserNeedsDesktop": "Der integrierte Browser benötigt die Desktop-App.",
+	"webApp.openPage": "Seite öffnen",
+	"webApp.startTitle": "In Cloud oder auf einem deiner Rechner starten",
+	"webApp.startDescription": "Erstelle ein Cloud-Projekt oder füge einen Rechner hinzu, auf dem Orchestrator läuft."
 }

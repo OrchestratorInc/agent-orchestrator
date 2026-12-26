@@ -25,7 +25,7 @@ const MAIN_PROCESS_TOKEN = "delegated-to-main-process";
 function bridgeRequest(): CloudCpBridgeRequest | undefined {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const w = window as any;
-	return (w.aoBridge?.cloudCp?.request ?? w.ao?.cloudCp?.request) as CloudCpBridgeRequest | undefined;
+	return (w.aoBridge?.cloudCp?.request ?? w.ao?.cloudCp?.request ?? window.aoWeb?.cloudCp?.request) as CloudCpBridgeRequest | undefined;
 }
 
 /** With `account`, the main process sends the request only while that account is signed in. */
