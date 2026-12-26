@@ -1399,7 +1399,7 @@
 	"daemon.details.heading": "Detalhes: {{details}}",
 	"daemon.details.message": "Mensagem: {{message}}",
 	"daemon.hideDetails": "Ocultar detalhes",
-	"daemon.message.identityMismatch": "Aguarde o encerramento da outra instância e tente novamente.",
+	"daemon.message.identityMismatch": "Aguarde o encerramento da outra instância. Se você a executa como serviço, pare esse serviço. Depois, tente novamente.",
 	"daemon.message.notReady": "O daemon não está pronto.",
 	"daemon.message.schemaNewer": "Uma versão mais recente do Orchestrator já atualizou seus dados. Instale a versão mais recente para abri-los.",
 	"daemon.message.starting": "O daemon do Orchestrator está iniciando.",

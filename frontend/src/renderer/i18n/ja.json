@@ -1370,7 +1370,7 @@
 	"daemon.details.heading": "詳細: {{details}}",
 	"daemon.details.message": "メッセージ: {{message}}",
 	"daemon.hideDetails": "詳細を隠す",
-	"daemon.message.identityMismatch": "もう一方の Orchestrator が終了してから、もう一度お試しください。",
+	"daemon.message.identityMismatch": "もう一方の Orchestrator が終了するまでお待ちください。サービスとして実行している場合は、そのサービスを停止してください。その後、もう一度お試しください。",
 	"daemon.message.notReady": "デーモンの準備ができていません。",
 	"daemon.message.schemaNewer": "新しいバージョンの Orchestrator がすでにデータを更新しています。開くには最新バージョンをインストールしてください。",
 	"daemon.message.starting": "Orchestrator デーモンを起動しています。",

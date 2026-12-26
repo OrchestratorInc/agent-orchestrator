@@ -180,10 +180,14 @@ Quit the dev app gracefully. Never `kill -9`, `pkill` or `killall` Electron, and
     npm run dev
   ```
 
-  Without the first four the instances still collide, on the profile lock, the run
-  file, the daemon's SQLite data, or the daemon port: with `AO_PORT` unset
-  every dev instance uses 3002, and the second one reports that another
-  Orchestrator is already running.
+  With separate profiles but the same checkout and default data and run
+  files, the second launch can replace the first daemon. A different checkout
+  or data directory on the same port (3002 by default) reports that another
+  Orchestrator is running.
+- On Windows, use a daemon from the same desktop build for
+  `AO_DAEMON_COMMAND` or `AO_DEV_DAEMON_BINARY`. Stop-on-exit supervision
+  starts when the log shows `supervisor-link: connected`. Older builds use
+  a shared pipe that the current desktop deliberately avoids.
 - After merging `main`, `npm run dev` re-syncs `node_modules` with `package-lock.json` on its own before building. If the window still shows a Vite `Failed to resolve import` overlay for a package the merge added, stop the app, run `npm ci` in `frontend/`, and relaunch.
 - An inherited `AO_DATA_DIR` changes dev mode from isolated data to real data. Always choose and report the mode instead of inheriting it accidentally.
 - Repeated `/healthz/` 404 entries from external probes can be noisy; readiness is determined by Electron's daemon status and successful API traffic, not by log volume.

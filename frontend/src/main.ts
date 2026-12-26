@@ -2965,14 +2965,19 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	const configuredPort = resolvedDaemonPort();
 	const orphanProbe = await startupProbe(configuredPort, "healthz");
 	if (startCancelled() || (autoRestartIntent && orphanProbe)) return daemonStatus;
-	if (orphanProbe && daemonIdentityError(launch, orphanProbe)) {
+	// The previous daemon's shutdown cannot authorize replacing a successor.
+	if (orphanProbe && (candidate || daemonIdentityError(launch, orphanProbe))) {
 		setDaemonStatus(daemonConflict());
 		return daemonStatus;
 	}
 	if (!orphanProbe && reportTimedOutProbe()) return daemonStatus;
 	const runFile = await readDaemonRunFile();
 	if (startCancelled()) return daemonStatus;
-	const holder = autoRestartIntent || (candidate && !orphanProbe && runFile?.pid === candidate.pid)
+	if (candidate && runFile && runFile.pid !== candidate.pid && processAlive(runFile.pid) && await dataDirRecordedPid(runFile.pid)) {
+		if (!startCancelled()) setDaemonStatus(daemonConflict());
+		return daemonStatus;
+	}
+	const holder = autoRestartIntent || candidate
 		? { pid: null, reason: autoRestartIntent ? "automatic recovery never signals a port holder" : "already requested graceful shutdown" }
 		: process.platform === "win32" && !orphanProbe && runFile && runFile.port !== configuredPort
 			? { pid: null, reason: `running.json names port ${runFile.port}, not configured port ${configuredPort}` }
@@ -3095,6 +3100,9 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	// any forced replacement has been honored and must not leak into a later
 	// startup in this process.
 	forceReplaceAdoptedRequested = false;
+	if (!keep && process.platform === "win32" && (launch.source === "configured" || (launch.source === "dev" && process.env.AO_DEV_DAEMON_BINARY))) {
+		console.warn("AO: Windows stop-on-exit requires a custom daemon from this desktop build. Supervision starts only when the supervisor pipe connects.");
+	}
 	let keepDaemonLogFd: number | undefined;
 	let stdio: "pipe" | "ignore" | ["pipe", number | "ignore", number | "ignore"] = "pipe";
 	if (keep) {
@@ -3191,17 +3199,19 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		fallbackTimer = undefined;
 	};
 
-	const reportBoundPort = (port: number) => {
+	let boundPid = child.pid;
+	const reportBoundPort = (port: number, pid = child.pid) => {
 		if (portConfirmed || childExited || daemonProcess !== child || daemonStoppingProcess === child) return;
 		portConfirmed = true;
+		boundPid = pid;
 		stopDiscovery();
-		lifecycleLog("daemon_ready", { daemonPid: child.pid ?? null, port, startupMs: Date.now() - spawnedAtMs });
-		setDaemonStatus({ state: "ready", port, pid: child.pid });
+		lifecycleLog("daemon_ready", { daemonPid: pid ?? null, port, startupMs: Date.now() - spawnedAtMs });
+		setDaemonStatus({ state: "ready", port, pid });
 		// The renderer opens event streams on a *.localhost name only while the
 		// daemon also serves [::1] at this port; its probe says whether it does.
 		void readDaemonProbe(port, "healthz").then((probe) => {
-			if (probe?.ipv6Loopback !== true || probe.pid !== child.pid) return;
-			if (daemonStatus.state !== "ready" || daemonStatus.port !== port || daemonStatus.pid !== child.pid) return;
+			if (probe?.ipv6Loopback !== true || probe.pid !== pid) return;
+			if (daemonStatus.state !== "ready" || daemonStatus.port !== port || daemonStatus.pid !== pid) return;
 			// The same attachment, so only the renderer's copy changes.
 			daemonStatus = { ...daemonStatus, ipv6Loopback: true };
 			getShellWebContents()?.send("daemon:status", daemonStatus);
@@ -3254,8 +3264,9 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 				.then((contents) => {
 					const info = parseRunFile(contents);
 					if (!info || info.startedAtMs < spawnedAtMs - RUN_FILE_FRESHNESS_SKEW_MS) return;
-					// A shell wrapper has a different PID from the daemon it launches.
-					if (launch.shell ? info.appRunId === appRunId : info.pid === child.pid) reportBoundPort(info.port);
+					// A shell or systemd-run can remain the parent of the daemon.
+					const wrapped = launch.shell || isolation.kind === "scope";
+					if (wrapped ? info.appRunId === appRunId : info.pid === child.pid) reportBoundPort(info.port, info.pid);
 				})
 				.catch(() => undefined); // absent until the daemon binds; keep polling
 		}, RUN_FILE_POLL_MS);
@@ -3365,7 +3376,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			signal,
 			exitReason: daemonExitReason(daemonOutput, code),
 		});
-		const exitedPid = child.pid ?? null;
+		const exitedPid = boundPid ?? null;
 		const generation = daemonAutoRestartGeneration;
 		void readRunFileState().then((runFile) => {
 			const observed = { daemonPid: exitedPid, code, signal, runFilePresent: runFile.present, runFilePid: runFile.pid };

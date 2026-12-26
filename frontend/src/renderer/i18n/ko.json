@@ -1370,7 +1370,7 @@
 	"daemon.details.heading": "세부 정보: {{details}}",
 	"daemon.details.message": "메시지: {{message}}",
 	"daemon.hideDetails": "세부 정보 숨기기",
-	"daemon.message.identityMismatch": "다른 Orchestrator가 종료될 때까지 기다린 후 다시 시도하세요.",
+	"daemon.message.identityMismatch": "다른 Orchestrator가 종료될 때까지 기다리세요. 서비스로 실행 중이라면 해당 서비스를 중지하세요. 그런 다음 다시 시도하세요.",
 	"daemon.message.notReady": "데몬이 준비되지 않았습니다.",
 	"daemon.message.schemaNewer": "더 새로운 버전의 Orchestrator가 이미 데이터를 업데이트했습니다. 데이터를 열려면 최신 버전을 설치하세요.",
 	"daemon.message.starting": "Orchestrator 데몬을 시작하는 중입니다.",

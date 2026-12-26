@@ -1370,7 +1370,7 @@
 	"daemon.details.heading": "详情：{{details}}",
 	"daemon.details.message": "消息：{{message}}",
 	"daemon.hideDetails": "隐藏详情",
-	"daemon.message.identityMismatch": "请等待另一个 Orchestrator 退出后再试。",
+	"daemon.message.identityMismatch": "请等待另一个 Orchestrator 退出。如果你将它作为服务运行，请停止该服务。然后重试。",
 	"daemon.message.notReady": "守护进程尚未就绪。",
 	"daemon.message.schemaNewer": "更新版本的 Orchestrator 已经更新了你的数据。请安装最新版本以打开数据。",
 	"daemon.message.starting": "Orchestrator 守护进程正在启动。",

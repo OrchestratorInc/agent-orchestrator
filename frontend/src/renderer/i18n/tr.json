@@ -1327,7 +1327,7 @@
 	"daemon.details.heading": "Ayrıntılar: {{details}}",
 	"daemon.details.message": "İleti: {{message}}",
 	"daemon.hideDetails": "Ayrıntıları gizle",
-	"daemon.message.identityMismatch": "Diğer Orchestrator kapanana kadar bekleyip tekrar deneyin.",
+	"daemon.message.identityMismatch": "Diğer Orchestrator kapanana kadar bekleyin. Hizmet olarak çalıştırıyorsanız ilgili hizmeti durdurun. Ardından tekrar deneyin.",
 	"daemon.message.notReady": "Arka plan hizmeti hazır değil.",
 	"daemon.message.schemaNewer": "Orchestrator'ın daha yeni bir sürümü verilerinizi zaten güncelledi. Açmak için en son sürümü yükleyin.",
 	"daemon.message.starting": "Orchestrator arka plan hizmeti başlatılıyor.",

@@ -1402,7 +1402,7 @@
 	"daemon.details.heading": "Details: {{details}}",
 	"daemon.details.message": "Message: {{message}}",
 	"daemon.hideDetails": "Hide details",
-	"daemon.message.identityMismatch": "Wait for the other copy to quit, then try again.",
+	"daemon.message.identityMismatch": "Wait for the other copy to quit. If you run it as a service, stop that service. Then try again.",
 	"daemon.message.notReady": "Daemon is not ready.",
 	"daemon.message.schemaNewer": "A newer version of Orchestrator already updated your data. Install the latest version to open it.",
 	"daemon.message.starting": "Orchestrator daemon is starting.",

@@ -1417,7 +1417,7 @@
 	"daemon.details.heading": "Подробности: {{details}}",
 	"daemon.details.message": "Сообщение: {{message}}",
 	"daemon.hideDetails": "Скрыть подробности",
-	"daemon.message.identityMismatch": "Дождитесь закрытия другого экземпляра и повторите попытку.",
+	"daemon.message.identityMismatch": "Дождитесь закрытия другого экземпляра. Если вы запустили его как службу, остановите эту службу. Затем повторите попытку.",
 	"daemon.message.notReady": "Демон не готов.",
 	"daemon.message.schemaNewer": "Более новая версия Orchestrator уже обновила ваши данные. Установите последнюю версию, чтобы открыть их.",
 	"daemon.message.starting": "Демон Orchestrator запускается.",
