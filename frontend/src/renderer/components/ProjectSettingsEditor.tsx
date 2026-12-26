@@ -110,9 +110,9 @@ function withFields(target: ProjectSettingsDraft, source: ProjectSettingsDraft, 
 
 const intakeRule: DraftField[] = ["intakeEnabled", "intakeRepo", "intakeAssignee", "intakeLabel"];
 
-/** Takes next into values, except over the user's edits: what differs from shown, the page without them. */
-export function rebased(values: ProjectSettingsDraft, shown: ProjectSettingsDraft, next: ProjectSettingsDraft): ProjectSettingsDraft {
-	const unedited = (field: DraftField) => values[field] === shown[field];
+/** Takes next into values, except over the user's edits: what differs from known. */
+export function rebased(values: ProjectSettingsDraft, known: ProjectSettingsDraft, next: ProjectSettingsDraft): ProjectSettingsDraft {
+	const unedited = (field: DraftField) => values[field] === known[field];
 	const taken = new Set((Object.keys(next) as DraftField[]).filter(unedited));
 	if (!intakeRule.every(unedited)) for (const field of intakeRule) taken.delete(field);
 	for (const { agent, model, mode, effort, permissions } of roles.map((role) => roleFields[role])) {
@@ -170,13 +170,10 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const { t } = useTranslation();
 	const [draft, setDraft] = useState(initialValues);
 	const saved = useRef(JSON.stringify(initialValues));
-	const upstreamOrchestrator = useRef({ agent: initialValues.orchestratorAgent, model: initialValues.orchestratorModel });
 	const orchestratorRefreshVersion = useRef(0);
 	const failedKey = useRef<{ draft: string; live?: boolean; validity?: string; section?: SettingsSection; field?: ValidationField } | undefined>(undefined);
 	const [error, setError] = useState<string>();
 	const upstream = useRef(initialValues);
-	// The page without the user's edits. It differs from saved where a save may have overwritten an outside change.
-	const shown = useRef(initialValues);
 	// What a running save sent, with the outside changes read since.
 	const submitted = useRef<ProjectSettingsDraft | undefined>(undefined);
 	const upstreamKey = JSON.stringify(initialValues);
@@ -184,21 +181,17 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		const previous = upstream.current;
 		const next = JSON.parse(upstreamKey) as ProjectSettingsDraft;
 		upstream.current = next;
-		upstreamOrchestrator.current = { agent: next.orchestratorAgent, model: next.orchestratorModel };
 		if (previous.orchestratorAgent !== next.orchestratorAgent || previous.orchestratorModel !== next.orchestratorModel) orchestratorRefreshVersion.current += 1;
-		// Reading back exactly what this page saved is no outside change, so it cannot cancel putting one back.
-		if (upstreamKey === saved.current) return;
+		const known = JSON.parse(saved.current) as ProjectSettingsDraft;
 		saved.current = upstreamKey;
-		const previouslyShown = shown.current;
-		shown.current = next;
-		if (submitted.current) submitted.current = rebased(submitted.current, previouslyShown, next);
+		if (submitted.current) submitted.current = rebased(submitted.current, known, next);
 		const failed = failedKey.current;
-		if (failed) failed.draft = JSON.stringify(rebased(JSON.parse(failed.draft) as ProjectSettingsDraft, previouslyShown, next));
+		if (failed) failed.draft = JSON.stringify(rebased(JSON.parse(failed.draft) as ProjectSettingsDraft, known, next));
 		if (failed?.draft === saved.current && failed.validity === undefined && !failed.live) {
 			failedKey.current = undefined;
 			setError(undefined);
 		}
-		setDraft((current) => rebased(current, previouslyShown, next));
+		setDraft((current) => rebased(current, known, next));
 	}, [upstreamKey]);
 	const [replacementError, setReplacementError] = useState<string>();
 	const [didSave, setDidSave] = useState(false);
@@ -212,22 +205,16 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		},
 		onSuccess: (result, values, startedAt) => {
 			const newerRefresh = refreshOrchestratorDefaults && startedAt !== undefined && startedAt.orchestratorVersion !== orchestratorRefreshVersion.current;
-			const latest = upstreamOrchestrator.current;
+			const stored = result.values ?? values;
+			const { agent, model, mode, effort, permissions } = roleFields.orchestrator;
+			const live = upstream.current;
 			const normalized = newerRefresh
-				? { ...(result.values ?? values), orchestratorAgent: latest.agent, orchestratorModel: latest.model }
-				: result.values ?? values;
+				? withFields(stored, live, live[agent] === stored[agent] ? [agent, model] : [agent, model, mode, effort, permissions])
+				: stored;
+			const sent = submitted.current ?? values;
 			saved.current = JSON.stringify(normalized);
-			const rebasedValues = submitted.current ?? values;
-			shown.current = withFields(normalized, rebasedValues, (Object.keys(values) as DraftField[]).filter((field) => rebasedValues[field] !== values[field]));
 			failedKey.current = undefined;
-			setDraft((current) => {
-				if (JSON.stringify(current) === JSON.stringify(values)) return normalized;
-				const orchestratorFields: DraftField[] = Object.values(roleFields.orchestrator);
-				const sameChoice = current.orchestratorAgent === values.orchestratorAgent && current.orchestratorModel === values.orchestratorModel;
-				const otherAgent = !newerRefresh && normalized.orchestratorAgent !== values.orchestratorAgent;
-				return withFields(current, normalized, (Object.keys(normalized) as DraftField[]).filter((field) => orchestratorFields.includes(field)
-					? sameChoice && (otherAgent || current[field] === values[field]) : current[field] === values[field]));
-			});
+			setDraft((current) => rebased(current, sent, normalized));
 			setReplacementError(result.replacementError ?? undefined);
 			setDidSave(true);
 		},
