@@ -489,6 +489,9 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 			return domain.SideConversation{}, errors.Errorf("%w: model catalog could not be read", ErrSideSettingsUnavailable)
 		}
 		if len(models) > 0 {
+			if ports.FoldsChatModelEffortVariants(string(cfg.Harness)) {
+				draft.Model, draft.Effort = ports.ChatModelEffort(models, draft.Model, draft.Effort)
+			}
 			valid := false
 			for _, model := range models {
 				if model.ID != draft.Model && (draft.Model != "" || !model.Default) {

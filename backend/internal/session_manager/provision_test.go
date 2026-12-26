@@ -527,6 +527,49 @@ func TestResolveAgentConfigWithoutCatalogNeverGuessesAnEffortsID(t *testing.T) {
 			t.Errorf("%q at %q = %#v, %v; want the id unchanged", tc[0], tc[1], resolved, err)
 		}
 	}
+	placeholder := tuningCatalog{catalog: ports.AgentModelCatalog{RefreshState: "refreshing"}}
+	for name, catalog := range map[string]tuningCatalog{"unreadable": {err: errors.New("catalog read failed")}, "still discovering": placeholder} {
+		m.modelCatalog = catalog
+		for _, model := range []string{"gpt-5.5", ""} {
+			if _, err := resolve(model, "low"); !errors.Is(err, ports.ErrModelCapabilitiesUnavailable) {
+				t.Errorf("%s: chosen effort on %q = %v; want ErrModelCapabilitiesUnavailable", name, model, err)
+			}
+		}
+		unattended, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessAgy, ParentSessionID: "orch-1",
+			AgentConfig: ports.AgentConfig{Model: "gemini-4-neon", Effort: "high"}, EffortOverride: true,
+		}, domain.ProjectConfig{})
+		if err != nil || unattended.Model != "gemini-4-neon" || unattended.Effort != "" {
+			t.Errorf("%s: unattended spawn = %#v, %v; want a start without the effort", name, unattended, err)
+		}
+		inherited, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessAgy, RequestedMode: domain.SessionModeTUI,
+		}, domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "gemini-4-neon", Effort: "low"}})
+		if err != nil || inherited.Effort != "" {
+			t.Errorf("%s: inherited effort = %#v, %v; want none recorded, as none reaches the CLI", name, inherited, err)
+		}
+	}
+}
+
+// TestResolveAgentConfigReadsPerEffortIDsFromTheFoldedCatalog asserts an id the
+// pickers save ("gemini-4-neon-high") is found in the folded catalog, so a spawn
+// starts no rediscovery, and keeps its own effort over an inherited one.
+func TestResolveAgentConfigReadsPerEffortIDsFromTheFoldedCatalog(t *testing.T) {
+	catalog := ports.CollapseModelEffortVariants(ports.AgentModelCatalog{SelectionMode: ports.ModelSelectionCatalog, Models: []ports.AgentModelInfo{
+		{ID: "gemini-4-neon-high", Label: "Gemini 4 Neon (High)", IsDefault: true},
+		{ID: "gemini-4-neon-low", Label: "Gemini 4 Neon (Low)"},
+	}})
+	if !savedCatalogCovers(catalog, "gemini-4-neon-high", "high") {
+		t.Fatal("a per-effort id is not covered by the folded catalog")
+	}
+	m := &Manager{modelCatalog: tuningCatalog{catalog: catalog}}
+	resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessAgy, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Model: "gemini-4-neon-high"},
+	}, domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "low"}})
+	if err != nil || resolved.Model != "gemini-4-neon-high" || resolved.Effort != "high" {
+		t.Fatalf("per-effort id over an inherited effort = %#v, %v; want the id's own effort", resolved, err)
+	}
 }
 
 // refreshRecordingCatalog serves a saved catalog and a rediscovered one. It

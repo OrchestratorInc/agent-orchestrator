@@ -2565,7 +2565,8 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 		cfg.AgentConfig.Model = ""
 		return m.resolveAgentConfigOnce(ctx, cfg, project)
 	}
-	if err != nil && unattendedSpawn(cfg) && errors.Is(err, ports.ErrUnsupportedEffort) {
+	unmappedEffort := ports.FoldsModelEffortVariants(string(cfg.Harness)) && errors.Is(err, ports.ErrModelCapabilitiesUnavailable)
+	if err != nil && unattendedSpawn(cfg) && (errors.Is(err, ports.ErrUnsupportedEffort) || unmappedEffort) {
 		// An agent, a schedule or tracker intake asked for (or inherited from
 		// the project or role) a level this harness or model does not offer.
 		// Nobody is there to pick another one, and every retry fails the same
@@ -2657,15 +2658,7 @@ func (m *Manager) effortVariantConfig(ctx context.Context, cfg ports.SpawnConfig
 	}
 	explicit := cfg.EffortOverride || strings.TrimSpace(cfg.AgentConfig.Effort) != ""
 	if err != nil {
-		// Only the catalog knows an effort's id, so a terminal's effort is refused, not guessed.
-		if explicit && effort != "" && !namesEffort(model, effort) && cfg.RequestedMode != domain.SessionModeChat {
-			if cfg.EffortFromSettings {
-				resolved.Effort = ""
-				return resolved, nil
-			}
-			return ports.AgentConfig{}, errors.Errorf("%w: model catalog is unavailable to find %q at effort %q", ports.ErrModelCapabilitiesUnavailable, model, effort)
-		}
-		return resolved, nil
+		return unmappedEffortConfig(cfg, resolved, explicit)
 	}
 	if model == "" {
 		for _, item := range catalog.Models {
@@ -2675,10 +2668,13 @@ func (m *Manager) effortVariantConfig(ctx context.Context, cfg ports.SpawnConfig
 			}
 		}
 		if model == "" {
-			return resolved, nil
+			return unmappedEffortConfig(cfg, resolved, explicit)
 		}
 	}
 	variant, used, ok := ports.ModelEffortVariant(catalog, model, effort)
+	if item := ports.ListedModel(catalog, model); ok && variant == model && used == effort && (item == nil || len(item.EffortVariants) == 0) {
+		return unmappedEffortConfig(cfg, resolved, explicit)
+	}
 	if !ok {
 		return resolved, nil
 	}
@@ -2689,10 +2685,19 @@ func (m *Manager) effortVariantConfig(ctx context.Context, cfg ports.SpawnConfig
 	return resolved, nil
 }
 
-// namesEffort reports a variant id that already names effort.
-func namesEffort(model, effort string) bool {
-	_, named, ok := modelvariants.Split(model)
-	return ok && named == effort
+// unmappedEffortConfig settles an effort the catalog has no id for: a terminal takes it only in the
+// model id, so a chosen effort is refused, not guessed, and any other gives way to the one the id names.
+func unmappedEffortConfig(cfg ports.SpawnConfig, resolved ports.AgentConfig, explicit bool) (ports.AgentConfig, error) {
+	effort := strings.TrimSpace(resolved.Effort)
+	_, named, _ := modelvariants.Split(strings.TrimSpace(resolved.Model))
+	if effort == "" || effort == named || cfg.RequestedMode == domain.SessionModeChat {
+		return resolved, nil
+	}
+	if explicit && !cfg.EffortFromSettings {
+		return ports.AgentConfig{}, errors.Errorf("%w: model catalog cannot confirm %q at effort %q", ports.ErrModelCapabilitiesUnavailable, resolved.Model, effort)
+	}
+	resolved.Effort = named
+	return resolved, nil
 }
 
 func (m *Manager) resolveAgentModelAndEffort(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
@@ -2814,13 +2819,8 @@ func (m *Manager) resolveAgentModelAndEffort(ctx context.Context, cfg ports.Spaw
 			}
 		}
 	}
-	var selected *ports.AgentModelInfo
-	for i := range catalog.Models {
-		if catalog.Models[i].ID == modelID {
-			selected = &catalog.Models[i]
-			break
-		}
-	}
+	selected := ports.ListedModel(catalog, modelID)
+	namesOwnEffort := selected != nil && selected.ID != modelID
 	NoteSpawnModel(ctx, modelID, selected != nil ||
 		containsString(claudeFamilyAliases, strings.ToLower(strings.TrimSuffix(modelID, "[1m]"))))
 	if selected != nil && selected.RequiresVersion != "" {
@@ -2837,7 +2837,7 @@ func (m *Manager) resolveAgentModelAndEffort(ctx context.Context, cfg ports.Spaw
 		}
 	}
 	if modelChangedWithoutExplicitEffort {
-		if selected == nil || !containsString(selected.Efforts, base.Effort) {
+		if selected == nil || namesOwnEffort || !containsString(selected.Efforts, base.Effort) {
 			resolved.Effort = ""
 		}
 	}
@@ -10536,8 +10536,9 @@ func savedCatalogCovers(catalog ports.AgentModelCatalog, modelID, effort string)
 	if catalog.Stale || len(catalog.Models) == 0 || (catalog.RefreshState != "" && catalog.RefreshState != "idle") {
 		return false
 	}
+	listed := ports.ListedModel(catalog, modelID)
 	for _, item := range catalog.Models {
-		if item.ID == modelID || (modelID == "" && item.IsDefault) {
+		if (listed != nil && item.ID == listed.ID) || (modelID == "" && item.IsDefault) {
 			if effort == "" || containsString(item.Efforts, effort) {
 				return true
 			}
