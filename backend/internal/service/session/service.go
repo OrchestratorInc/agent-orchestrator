@@ -2254,10 +2254,15 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	titles := s.storedTerminalTitles(ctx, ids)
 	turnErrors := s.failedLatestTurns(ctx, filtered)
 	subagents := s.subagentActivity(ctx)
+	projectConfigs := map[domain.ProjectID]domain.ProjectConfig{}
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
 		facts, found := cleanupBySession[rec.ID]
-		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found), subagents)
+		reviewers, err := s.sideBySideReviewers(ctx, rec, runsBySession[rec.ID], projectConfigs)
+		if err != nil {
+			return nil, err
+		}
+		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], reviewers, interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found), subagents)
 		if err != nil {
 			return nil, err
 		}
@@ -2378,7 +2383,7 @@ func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session,
 	return sess, nil
 }
 
-func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord, subagents map[domain.SessionID]domain.ActivityState) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
+func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, reviewers []domain.ReviewerHarness, interrupted bool, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord, subagents map[domain.SessionID]domain.ActivityState) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
 	// A row created before artifact_dir existed carries it as '' (the
 	// migration's default) even though session_manager always prompts the
 	// agent to write into the deterministic dataDir/artifacts/<id> path.
@@ -2426,10 +2431,10 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	}
 	runs = canonicalizeCurrentHeadReviewRuns(prs, runs)
 	prs = clearStaleChangesRequested(deduplicatePRFacts(prs), runs)
-	return s.buildSession(rec, prs, runs, interrupted, artifactFiles, cleanup, subagents), nil
+	return s.buildSession(rec, prs, runs, reviewers, interrupted, artifactFiles, cleanup, subagents), nil
 }
 
-func (s *Service) buildSession(rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactFiles []domain.SessionArtifactFile, cleanup domain.SessionCleanupRecord, subagents map[domain.SessionID]domain.ActivityState) domain.Session {
+func (s *Service) buildSession(rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, reviewers []domain.ReviewerHarness, interrupted bool, artifactFiles []domain.SessionArtifactFile, cleanup domain.SessionCleanupRecord, subagents map[domain.SessionID]domain.ActivityState) domain.Session {
 	workerIdle := rec.Activity.State == domain.ActivityIdle
 	rec = withSubagentActivity(rec, subagents)
 	onlySubagentsActive := workerIdle && rec.Activity.State == domain.ActivityActive
@@ -2441,7 +2446,7 @@ func (s *Service) buildSession(rec domain.SessionRecord, prs []domain.PRFacts, r
 	// ReconcileSessionOutputType is the sole writer); it is deliberately not
 	// recomputed here so the API and Kanban see the same durable
 	// classification rather than a value that can differ read to read.
-	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, onlySubagentsActive, now, s.harnessSignals(rec.Harness))
+	presentation := deriveKanbanPresentation(rec, prs, runs, reviewers, interrupted, onlySubagentsActive, now, s.harnessSignals(rec.Harness))
 	readiness := "ready"
 	if recovery, ok := s.manager.(interface {
 		SessionStatusReadiness(domain.SessionRecord) string
@@ -2475,7 +2480,7 @@ func (s *Service) toFreshSession(rec domain.SessionRecord) domain.Session {
 	if rec.Metadata.ArtifactDir == "" {
 		rec.Metadata.ArtifactDir = sessionartifacts.Dir(s.dataDir, rec.ID)
 	}
-	return s.buildSession(rec, nil, nil, false, nil, domain.SessionCleanupRecord{}, nil)
+	return s.buildSession(rec, nil, nil, nil, false, nil, domain.SessionCleanupRecord{}, nil)
 }
 
 // toAPIError maps the session engine's sentinel errors to their REST API
@@ -2910,7 +2915,11 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if err != nil {
 		return domain.Session{}, errors.Errorf("list session artifacts %s: %w", rec.ID, err)
 	}
-	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup, s.subagentActivity(ctx))
+	reviewers, err := s.sideBySideReviewers(ctx, rec, runs, map[domain.ProjectID]domain.ProjectConfig{})
+	if err != nil {
+		return domain.Session{}, err
+	}
+	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, reviewers, interrupted[rec.ID], artifacts[rec.ID], cleanup, s.subagentActivity(ctx))
 	if err != nil {
 		return domain.Session{}, err
 	}
@@ -3046,6 +3055,25 @@ func (s *Service) currentHeadReviewRuns(ctx context.Context, rec domain.SessionR
 		return nil, errors.Errorf("review runs %s: %w", rec.ID, err)
 	}
 	return runs, nil
+}
+
+// sideBySideReviewers names the reviewers that must each approve rec's PRs,
+// reading each project once per configs map. Without a pass there is nothing
+// to weigh, so the project is not read.
+func (s *Service) sideBySideReviewers(ctx context.Context, rec domain.SessionRecord, runs []domain.CurrentHeadReviewRun, configs map[domain.ProjectID]domain.ProjectConfig) ([]domain.ReviewerHarness, error) {
+	if len(runs) == 0 || rec.ProjectID == "" {
+		return nil, nil
+	}
+	config, ok := configs[rec.ProjectID]
+	if !ok {
+		project, _, err := s.store.GetProject(ctx, string(rec.ProjectID))
+		if err != nil {
+			return nil, errors.Errorf("get project %s: %w", rec.ProjectID, err)
+		}
+		config = project.Config
+		configs[rec.ProjectID] = config
+	}
+	return domain.SideBySideReviewers(rec, config), nil
 }
 
 // now tolerates a zero-value Service (tests construct the struct literally

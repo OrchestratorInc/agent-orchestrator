@@ -137,10 +137,16 @@ func (c *Coordinator) evaluatePolicy(ctx context.Context, id domain.SessionID) (
 		}
 		return policyEvaluation{}, err
 	}
-	harness := effectiveReviewerHarness(session, config)
-	if harness == "" {
+	harnesses := autoReviewerHarnesses(session, config)
+	if len(harnesses) == 0 {
 		nonRun := nonRunPolicyFingerprint(session, "", config, nil)
 		return policyEvaluation{reasonCode: "missing_reviewer_harness", fingerprint: nonRun, nonRunFingerprint: nonRun}, nil
+	}
+	// A single reviewer is named explicitly. Several configured reviewers name
+	// none, so the engine runs all of them.
+	var harness domain.ReviewerHarness
+	if len(harnesses) == 1 {
+		harness = harnesses[0]
 	}
 	prs, err := c.store.ListPRsBySession(ctx, id)
 	if err != nil {
@@ -152,35 +158,46 @@ func (c *Coordinator) evaluatePolicy(ctx context.Context, id domain.SessionID) (
 	}
 	nonRun := nonRunPolicyFingerprint(session, harness, config, prs)
 	fp := policyFingerprint(nonRun, runs)
-	harnessRuns := make([]domain.ReviewRun, 0, len(runs))
-	hasRunning := reviewcore.HasRunningRun(runs, harness)
-	for _, run := range runs {
-		if run.Harness == harness || run.Harness == "" {
-			harnessRuns = append(harnessRuns, run)
-		}
-	}
-	states := reviewcore.PlanAuto(prs, harnessRuns)
-	if len(states) == 0 {
+	if len(prs) == 0 {
 		return policyEvaluation{harness: harness, prs: prs, reasonCode: "no_pr", fingerprint: fp}, nil
 	}
+	// Every configured reviewer is gated on its own runs: one reviewer's
+	// approval or running pass never hides work another reviewer still owes.
+	hasRunning := false
 	eligible := false
 	reason := "planner_ineligible"
-	for _, state := range states {
-		switch state.Status {
-		case reviewcore.ReviewStateRunning:
+	for _, harness := range harnesses {
+		harnessRuns := runsForHarness(runs, harness, len(harnesses) == 1)
+		if reviewcore.HasRunningRun(harnessRuns, harness) {
+			hasRunning = true
 			reason = "review_running"
-		case reviewcore.ReviewStateUpToDate:
-			reason = "already_approved"
-		case reviewcore.ReviewStateChangesRequested:
-			reason = "changes_requested_same_sha"
-		case reviewcore.ReviewStateIneligible:
-			reason = ineligibleReason(prs, state.PRURL)
-		case reviewcore.ReviewStateNeedsReview:
-			if blocked := existingHeadReason(harnessRuns, state.PRURL, state.TargetSHA); blocked != "" {
-				reason = blocked
-				continue
+		}
+		for _, state := range reviewcore.PlanAuto(prs, harnessRuns) {
+			switch state.Status {
+			case reviewcore.ReviewStateRunning:
+				hasRunning = true
+				reason = "review_running"
+			case reviewcore.ReviewStateUpToDate:
+				if !hasRunning {
+					reason = "already_approved"
+				}
+			case reviewcore.ReviewStateChangesRequested:
+				if !hasRunning {
+					reason = "changes_requested_same_sha"
+				}
+			case reviewcore.ReviewStateIneligible:
+				if !hasRunning {
+					reason = ineligibleReason(prs, state.PRURL)
+				}
+			case reviewcore.ReviewStateNeedsReview:
+				if blocked := existingHeadReason(harnessRuns, state.PRURL, state.TargetSHA); blocked != "" {
+					if !hasRunning {
+						reason = blocked
+					}
+					continue
+				}
+				eligible = true
 			}
-			eligible = true
 		}
 	}
 	return policyEvaluation{
@@ -218,11 +235,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	}
 	result, err := c.reviews.TriggerAuto(ctx, id, eval.harness)
 	if err != nil {
-		fp := eval.fingerprint
-		if postEval, postErr := c.evaluatePolicy(ctx, id); postErr == nil && postEval.fingerprint != "" && postEval.nonRunFingerprint == eval.nonRunFingerprint {
-			fp = postEval.fingerprint
-		}
-		c.recordDecision(id, fp, Decision{
+		c.recordDecision(id, c.fingerprintAfterTrigger(ctx, id, eval), Decision{
 			Code:        "trigger_failed",
 			Reason:      "Automatic review failed to start: " + sanitizeTriggerError(err),
 			IsError:     true,
@@ -237,6 +250,18 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 			EvaluatedAt: c.clock(),
 		})
 		return Result{Reason: result.SkipReason}, nil
+	}
+	if len(result.ReviewerFailures) > 0 {
+		c.recordDecision(id, c.fingerprintAfterTrigger(ctx, id, eval), Decision{
+			Code:        "reviewer_failed",
+			Reason:      reviewerFailureReason(result.ReviewerFailures),
+			IsError:     true,
+			EvaluatedAt: c.clock(),
+		})
+		if result.Created {
+			return Result{Triggered: true, Reason: "triggered"}, nil
+		}
+		return Result{Reason: "reviewer_failed"}, nil
 	}
 	if !result.Created {
 		reason := triggerResultReason(eval.prs, result, eval.harness)
@@ -253,6 +278,29 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		EvaluatedAt: c.clock(),
 	})
 	return Result{Triggered: true, Reason: "triggered"}, nil
+}
+
+// fingerprintAfterTrigger is the policy fingerprint once a trigger has recorded
+// its failed runs, so the failure's decision still matches when it is read.
+func (c *Coordinator) fingerprintAfterTrigger(ctx context.Context, id domain.SessionID, eval policyEvaluation) string {
+	if after, err := c.evaluatePolicy(ctx, id); err == nil && after.fingerprint != "" && after.nonRunFingerprint == eval.nonRunFingerprint {
+		return after.fingerprint
+	}
+	return eval.fingerprint
+}
+
+func reviewerFailureReason(failures []reviewcore.ReviewerFailure) string {
+	parts := make([]string, 0, len(failures))
+	for _, failure := range failures {
+		parts = append(parts, string(failure.Harness)+": "+sanitizeTriggerError(errors.New(failure.Error)))
+	}
+	return humanDecisionReason("reviewer_failed") + " (" + strings.Join(parts, "; ") + ")"
+}
+
+// isTriggerFailure reports a decision only a trigger can make, which a later
+// read or skip of the same facts must not replace.
+func isTriggerFailure(code string) bool {
+	return code == "trigger_failed" || code == "reviewer_failed"
 }
 
 // InspectSession returns the most recent diagnostic auto-review decision for a
@@ -290,7 +338,7 @@ func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (
 			continue
 		}
 
-		if hasRec && rec.fingerprint == eval.fingerprint && (rec.decision.Code == "trigger_failed" || ((eval.eligible || eval.hasRunning) && rec.decision.Code == "triggered")) {
+		if hasRec && rec.fingerprint == eval.fingerprint && (isTriggerFailure(rec.decision.Code) || ((eval.eligible || eval.hasRunning) && rec.decision.Code == "triggered")) {
 			c.mu.Unlock()
 			return rec.decision, true, nil
 		}
@@ -338,7 +386,7 @@ func (c *Coordinator) recordSkipUnlessTriggerFailed(id domain.SessionID, fp stri
 	if c.decisions == nil {
 		c.decisions = make(map[domain.SessionID]recordedDecision)
 	}
-	if rec, ok := c.decisions[id]; ok && rec.fingerprint == fp && rec.decision.Code == "trigger_failed" {
+	if rec, ok := c.decisions[id]; ok && rec.fingerprint == fp && isTriggerFailure(rec.decision.Code) {
 		return
 	}
 	c.generation++
@@ -361,14 +409,12 @@ func triggerResultReason(prs []domain.PullRequest, result reviewcore.TriggerResu
 			return "review_running"
 		}
 	}
-	if reviewcore.HasRunningRun(result.Runs, harness) {
-		return "review_running"
-	}
-	runs := make([]domain.ReviewRun, 0, len(result.Runs))
-	for _, run := range result.Runs {
-		if run.Harness == harness || run.Harness == "" {
-			runs = append(runs, run)
+	runs := result.Runs
+	if harness != "" {
+		if reviewcore.HasRunningRun(result.Runs, harness) {
+			return "review_running"
 		}
+		runs = runsForHarness(result.Runs, harness, true)
 	}
 	for _, pr := range prs {
 		if blocked := existingHeadReason(runs, pr.URL, pr.HeadSHA); blocked != "" {
@@ -376,6 +422,32 @@ func triggerResultReason(prs []domain.PullRequest, result reviewcore.TriggerResu
 		}
 	}
 	return "planner_up_to_date"
+}
+
+// runsForHarness keeps one reviewer's runs. Legacy runs with no recorded
+// harness belong to the single reviewer only; with several reviewers their
+// owner is unknown, so they count for none.
+func runsForHarness(runs []domain.ReviewRun, harness domain.ReviewerHarness, includeLegacy bool) []domain.ReviewRun {
+	out := make([]domain.ReviewRun, 0, len(runs))
+	for _, run := range runs {
+		if run.Harness == harness || (includeLegacy && run.Harness == "") {
+			out = append(out, run)
+		}
+	}
+	return out
+}
+
+// autoReviewerHarnesses lists the reviewers an automatic pass must satisfy:
+// a session preference, else every distinct configured project reviewer,
+// else the inherited default.
+func autoReviewerHarnesses(session domain.SessionRecord, config domain.ProjectConfig) []domain.ReviewerHarness {
+	if several := domain.SideBySideReviewers(session, config); len(several) > 0 {
+		return several
+	}
+	if h := effectiveReviewerHarness(session, config); h != "" {
+		return []domain.ReviewerHarness{h}
+	}
+	return nil
 }
 
 func existingHeadReason(runs []domain.ReviewRun, prURL, targetSHA string) string {
@@ -590,7 +662,7 @@ func policyFingerprint(nonRun string, runs []domain.ReviewRun) string {
 }
 
 func isDecisionError(code string) bool {
-	return code == "missing_reviewer_harness" || code == "trigger_failed" || code == "error"
+	return code == "missing_reviewer_harness" || code == "trigger_failed" || code == "reviewer_failed" || code == "error"
 }
 
 func humanDecisionReason(code string) string {
@@ -621,6 +693,8 @@ func humanDecisionReason(code string) string {
 		return "Automatic review was cancelled for the current commit"
 	case "failed_not_retryable":
 		return "Last automatic review failed and requires manual retry"
+	case "reviewer_failed":
+		return "A configured reviewer failed to start"
 	case "failed_same_sha_retry_limit":
 		return "Automatic review retry limit reached for the current commit"
 	case "draft_pr":
