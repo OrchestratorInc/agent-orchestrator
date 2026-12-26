@@ -165,7 +165,6 @@ vi.mock("./ChatTimeline", async () => {
 });
 // The transcript's one-frame deferral is not under test here.
 vi.mock("../useAfterPush", () => ({ useAfterPush: () => true }));
-vi.mock("./McpServerNotice", async () => ({ McpServerNotice: await host("McpServerNotice") }));
 vi.mock("./ProviderSwitchMarker", async () => ({ ProviderSwitchLine: await host("ProviderSwitchLine") }));
 vi.mock("./useChatKeyboard", () => ({
 	useChatKeyboard: () => ({ keyboardVisible: false, rootStyle: {}, behavior: "padding", keyboardVerticalOffset: 0, composerLift: 0, restingInset: 0, dockRiseOverride: undefined }),
@@ -178,7 +177,6 @@ vi.mock("./autoResume", () => ({ shouldAutoResume: () => false }));
 vi.mock("./conversationBanners", () => ({
 	controllerStoppedBanner: () => ({ key: "stopped", title: "The agent stopped" }),
 	errorBanner: () => undefined,
-	mcpNoticeKey: () => "notice",
 	reauthBanner: () => undefined,
 	rolledBackBanner: () => undefined,
 	threadBanner: () => undefined,
@@ -188,7 +186,6 @@ vi.mock("./conversationErrors", () => ({ conversationActionError: () => undefine
 vi.mock("./types", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("./types")>();
 	return {
-		brokenMcpServers: () => [],
 		can: () => false,
 		queueHeldByFailure: actual.queueHeldByFailure,
 		sendWaitsInQueue: actual.sendWaitsInQueue,

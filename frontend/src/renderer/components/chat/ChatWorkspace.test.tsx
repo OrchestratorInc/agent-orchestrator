@@ -24,7 +24,6 @@ import {
 	chatFixture,
 	chatFixtureEmpty,
 	chatFixtureLongHistory,
-	chatFixtureMcpFailed,
 	chatFixtureSettled,
 	chatFixtureThreadError,
 } from "../../lib/chat-fixture";
@@ -6308,15 +6307,9 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByRole("combobox", { name: "Message the agent" })).toHaveAttribute("contenteditable", "false");
 	});
 
-	it("announces thread and tool-server failures", () => {
-		const { rerender } = render(<ChatWorkspace snapshot={chatFixtureThreadError} />);
+	it("announces thread failures", () => {
+		render(<ChatWorkspace snapshot={chatFixtureThreadError} />);
 		expect(screen.getByRole("alert")).toHaveTextContent("thread hit an internal error");
-
-		rerender(<ChatWorkspace snapshot={chatFixtureMcpFailed} />);
-		// The live turn's Working row is a status too, so pick out the tool-server note.
-		expect(
-			screen.getAllByRole("status").find((status) => /didn’t start/.test(status.textContent ?? "")),
-		).toBeInTheDocument();
 	});
 
 	it("reuses anchor measurements while scrolling and refreshes after content mutations", () => {

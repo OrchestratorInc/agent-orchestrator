@@ -69,7 +69,7 @@ import {
 import { registerChatSurface } from "../../lib/chat-context-bus";
 import { createPortal } from "react-dom";
 import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, ShieldCheck, TriangleAlert, Undo2, Wrench } from "@/components/app-icons";
-import { AnimatePresence, motion, Reorder, usePresence, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, usePresence, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { ChatSelectionActions } from "./ChatSelectionActions";
@@ -153,7 +153,7 @@ import {
 	type SessionProvisionStep,
 } from "../../types/workspace";
 import { AgentAvatar } from "../AgentAvatar";
-import { DraggableWorkspaceTab, SessionPaneTab, SessionTabSlot } from "../CenterPane";
+import { DraggableWorkspaceTab, SessionPaneTab, SessionTabSlot, WorkspaceTabGroup } from "../CenterPane";
 import { useSplitCloseFocused, useSplitHiddenTabKeys } from "../split-pane-context";
 import { TabContextMenu, type TabMenuSpec } from "../TabContextMenu";
 import { Button } from "../ui/button";
@@ -291,7 +291,7 @@ import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
-import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
+import { ImportedAgentBlocked, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
 import { HostAwayBanner } from "../HostOfflineStatus";
 import type { AgentBlock } from "../../lib/session-import";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
@@ -322,7 +322,6 @@ import { SessionOwnerCrumb } from "../SessionOwnerCrumb";
 import {
 	activeTurn,
 	activityPlan,
-	brokenMcpServers,
 	can,
 	isCompaction,
 	orchestratorModeMarker,
@@ -2481,7 +2480,6 @@ function ChatWorkspaceContent({
 			: undefined;
 	const discarded = snapshot.turns.filter((t) => t.rolledBack).length;
 
-	const brokenServers = useMemo(() => brokenMcpServers(snapshot), [snapshot]);
 	const editHumanMessage = onEditMessage;
 	const live = providerLive(snapshot);
 	const pendingApproval = useMemo(
@@ -3475,14 +3473,6 @@ function ChatWorkspaceContent({
 									) : null}
 									{connectorDock}
 									{goalDock}
-									<McpServerBanner
-										key={draftScopeKey}
-										sessionId={uiSessionId}
-										incarnation={draftScope.incarnation}
-										servers={brokenServers}
-										placement={conversationEmpty ? "below" : "above"}
-										active={!workspaceActiveTabKey && !reviewerActive && !shellActive}
-									/>
 									{importBlock && session ? (
 										<ImportedAgentBlocked agent={session.provider} block={importBlock} />
 									) : session?.mode === "tui" && session.needsResume ? (
@@ -4222,14 +4212,7 @@ function ChatHeader({
 										/>
 									)}
 								</SessionTabSlot>
-								<Reorder.Group
-									as="div"
-									axis="x"
-									className="flex items-stretch self-stretch"
-									data-tab-dock-items=""
-									onReorder={onReorderAuxiliaryTabs}
-									values={orderedAuxiliaryTabs.map((tab) => tab.key)}
-								>
+								<WorkspaceTabGroup onReorder={onReorderAuxiliaryTabs}>
 									{orderedAuxiliaryTabs.map((tab) => tab.kind === "shell" ? (
 										<ShellTerminalTabEntry
 											isActive={tab.terminal.handleId === shellActiveHandleId && !workspaceActiveTabKey}
@@ -4262,7 +4245,7 @@ function ChatHeader({
 											)}
 										</DraggableWorkspaceTab>
 									))}
-								</Reorder.Group>
+								</WorkspaceTabGroup>
 								{workspaceTabActions}
 								</div>
 							</motion.div>

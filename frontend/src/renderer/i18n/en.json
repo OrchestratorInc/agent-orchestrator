@@ -5004,8 +5004,6 @@
 	"chat.welcome.chip.refine": "Refine",
 	"chat.welcome.chip.bug": "Fix a bug",
 	"chat.welcome.chip.audit": "Audit code",
-	"chat.mcpNotice.unavailable_one": "{{names}} didn’t start. Continuing without it.",
-	"chat.mcpNotice.unavailable_other": "{{names}} didn’t start. Continuing without them.",
 	"home.newStandaloneAgent": "Start a standalone agent",
 	"createProject.standaloneDesc": "Explore or prototype without a project",
 	"executionContext.active": "active",

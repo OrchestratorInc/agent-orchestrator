@@ -4884,8 +4884,6 @@
 	"chat.welcome.chip.refine": "İyileştir",
 	"chat.welcome.chip.bug": "Bir hatayı düzelt",
 	"chat.welcome.chip.audit": "Kodu denetle",
-	"chat.mcpNotice.unavailable_one": "{{names}} başlamadı. Onsuz devam ediliyor.",
-	"chat.mcpNotice.unavailable_other": "{{names}} başlamadı. Onlar olmadan devam ediliyor.",
 	"home.newStandaloneAgent": "Bağımsız bir aracı başlatın",
 	"createProject.standaloneDesc": "Proje olmadan keşfedin veya prototip oluşturun",
 	"executionContext.active": "etkin",

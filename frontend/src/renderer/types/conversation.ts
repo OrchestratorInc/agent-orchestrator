@@ -1239,13 +1239,6 @@ export function can(snapshot: ConversationSnapshot, capability: string): boolean
 	return (snapshot.capabilities ?? []).includes(capability);
 }
 
-/** Tool servers that will not answer, so the agent silently lacks their tools. */
-export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
-	return (snapshot.mcpServers ?? []).filter(
-		(server) => server.status === "failed" || server.status === "cancelled",
-	);
-}
-
 /** Whether the provider is demanding credentials the daemon does not hold. */
 export function needsReauth(snapshot: ConversationSnapshot): boolean {
 	return snapshot.account?.authenticationState === "required" ||
