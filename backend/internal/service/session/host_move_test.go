@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
@@ -29,6 +30,9 @@ type moveFixture struct {
 	activity   domain.ActivityState
 	archive    string
 	prepareErr error
+
+	pending   *domain.SessionMovedTo // an earlier attempt of this move
+	liveThere bool                   // the other computer already runs the moved session
 
 	hostID   string // what the other computer answers as
 	signedIn bool
@@ -104,6 +108,12 @@ func (f *moveFixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = io.WriteString(w, `{"status":"ok"}`)
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/transfer/") && strings.HasSuffix(r.URL.Path, "/cancel"):
+		f.calls = append(f.calls, "destination cancel")
+		if f.liveThere {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"conflict","code":"TRANSFER_UNCONFIRMED","message":"the session runs there"}`)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case r.URL.Path == "/api/v1/sessions/transfer/receive":
 		var in struct {
@@ -156,6 +166,13 @@ func (f *moveFixture) PrepareTransfer(_ context.Context, id domain.SessionID, tr
 		f.note("prepare " + dest.HostID + " " + string(dest.ProjectID))
 	}
 	return domain.SessionTransfer{TransferID: transferID, Source: domain.SessionTransferSource{SessionID: id}, Branch: "ao/web-1", HeadSHA: "abc", Archive: &domain.SessionTransferArchive{Size: 23}}, nil
+}
+
+func (f *moveFixture) SessionMovedTo(context.Context, domain.SessionID) (domain.SessionMovedTo, bool, error) {
+	if f.pending == nil {
+		return domain.SessionMovedTo{}, false, nil
+	}
+	return *f.pending, true, nil
 }
 
 func (f *moveFixture) TransferArchivePath(domain.SessionID, string) (string, error) {
@@ -270,7 +287,7 @@ func TestHostMoveConflictingRetryKeepsSourceStopped(t *testing.T) {
 		t.Fatalf("expected unconfirmed receive, got %+v", st)
 	}
 	st := move("second")
-	if st.Code != "TRANSFER_PENDING" || st.SourceRunning || slices.Contains(f.calls, "cancel") || slices.Contains(f.calls, "resume") {
+	if st.Code != "TRANSFER_PENDING" || st.SourceRunning || slices.Contains(f.calls, "destination cancel") || slices.Contains(f.calls, "cancel") || slices.Contains(f.calls, "resume") {
 		t.Fatalf("retry code = %s, source running = %v, calls = %q", st.Code, st.SourceRunning, f.calls)
 	}
 }
@@ -316,7 +333,7 @@ func TestHostMoveResumesTheAgentHereWhenTheOtherComputerRefuses(t *testing.T) {
 	if st.State != "failed" || st.Code != "TRANSFER_BRANCH_DIVERGED" || !st.SourceRunning {
 		t.Fatalf("status = %+v", st)
 	}
-	if want := "prepare host-b web-b|cancel|resume"; strings.Join(f.calls, "|") != want {
+	if want := "prepare host-b web-b|destination cancel|cancel|resume"; strings.Join(f.calls, "|") != want {
 		t.Fatalf("calls = %q, want %q", f.calls, want)
 	}
 }
@@ -339,6 +356,33 @@ func TestHostMoveAsksAgainBeforeLeavingTheMovePending(t *testing.T) {
 	// The session may run there already, so nothing here is cancelled or resumed.
 	if st.State != "failed" || st.Code != "RECEIVE_UNCONFIRMED" || strings.Join(f.calls, "|") != "prepare host-b web-b" {
 		t.Fatalf("status = %+v, calls = %q", st, f.calls)
+	}
+}
+
+func TestHostMoveAsksTheOtherComputerBeforeResumingARepeatedMove(t *testing.T) {
+	unconfirmed := errors.Join(sessionmanager.ErrTransferUnconfirmed, errors.New("bundle failed"))
+	unread := errors.New("read transfer state")
+	for _, tc := range []struct {
+		name, host       string
+		project          domain.ProjectID
+		prepareErr       error
+		liveThere        bool
+		code, msg, calls string
+	}{
+		{"running there", "host-b", "web-b", unconfirmed, true, "RECEIVE_UNCONFIRMED", "the session runs there", "destination cancel"},
+		{"not running there", "host-b", "web-b", unconfirmed, false, "TRANSFER_UNCONFIRMED", "bundle failed", "destination cancel|cancel|resume"},
+		{"state unread, pending on a third computer", "host-c", "web-b", unread, false, "TRANSFER_FAILED", "read transfer state", ""},
+		{"state unread, pending for another project", "host-b", "web-c", unread, false, "TRANSFER_FAILED", "read transfer state", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMoveFixture(t)
+			f.pending = &domain.SessionMovedTo{TransferID: "tr0123456789", HostID: tc.host, ProjectID: tc.project}
+			f.prepareErr, f.liveThere = tc.prepareErr, tc.liveThere
+			st := f.run(HostMoveRequest{})
+			if st.State != "failed" || st.Code != tc.code || st.SourceRunning != strings.HasSuffix(tc.calls, "resume") || !strings.Contains(st.Error, tc.msg) || strings.Join(f.calls, "|") != tc.calls {
+				t.Fatalf("status = %+v, calls = %q, want %s %q after %q", st, f.calls, tc.code, tc.msg, tc.calls)
+			}
+		})
 	}
 }
 
