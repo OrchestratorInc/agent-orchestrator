@@ -523,7 +523,7 @@ export function FileContentPane({
 				commitSha={commitSha}
 				hostId={hostId}
 				source={source}
-				markdownEditing={editing && markdownAvailable}
+				markdownEditing={editing && canRenderMarkdown(path, { ...detail, contentTruncated: false })}
 				mediaKind={mediaKind}
 				version={detail.mediaVersion ?? (mediaKind === "image" ? query.dataUpdatedAt : detail.fileFingerprint || detail.size)}
 			/>
@@ -784,16 +784,16 @@ function artifactOriginOf(source: FilesSource): string | undefined {
 
 function CompleteFileView({ active = true, annotationReady = true, annotationRange, annotation, commitSha, detail: fileDetail, draftKeys, editing, markdownEditing = false, mediaKind, onContentReady, onEditChange, onRevealLineConsumed, revealLine, scope, sessionId, hostId, source, version }: { active?: boolean; annotationReady?: boolean; annotationRange?: FileAnnotationRange; annotation: FileAnnotationModel; commitSha?: string; detail: WorkspaceFileDetail; draftKeys?: readonly string[]; editing: boolean; markdownEditing?: boolean; mediaKind?: FileMediaKind; onContentReady?: () => void; onEditChange: (content: string) => void; onRevealLineConsumed?: (requestKey: number) => void; revealLine?: { line: number; requestKey: number }; scope: WorkspaceDiffScope; sessionId: string; hostId?: string; source: FilesSource; version: number | string }) {
 	const { t } = useTranslation();
-	// An open editor owns its text: a newer version of the file read behind it must not replace what is typed.
+	// An open editor owns its text: a newer version of the file read behind it, even one cut short at the read cap, must not replace what is typed.
 	const openedKey = editing ? JSON.stringify([hostId, sessionId, fileDetail.path]) : "";
-	const opened = useRef<{ key: string; text?: Pick<WorkspaceFileDetail, "content" | "fileFingerprint"> }>({ key: "" });
+	const opened = useRef<{ key: string; text?: Pick<WorkspaceFileDetail, "content" | "contentTruncated" | "fileFingerprint"> }>({ key: "" });
 	if (opened.current.key !== openedKey) {
 		const kept = artifactDraft(draftKeys);
 		opened.current = {
 			key: openedKey,
 			text: !editing ? undefined : kept
-				? { content: kept.content, fileFingerprint: `draft:${crypto.randomUUID()}` }
-				: { content: fileDetail.content, fileFingerprint: fileDetail.fileFingerprint },
+				? { content: kept.content, contentTruncated: false, fileFingerprint: `draft:${crypto.randomUUID()}` }
+				: { content: fileDetail.content, contentTruncated: fileDetail.contentTruncated, fileFingerprint: fileDetail.fileFingerprint },
 		};
 	}
 	const detail = { ...fileDetail, ...opened.current.text };
@@ -836,7 +836,7 @@ function CompleteFileView({ active = true, annotationReady = true, annotationRan
 			/>
 		);
 	}
-	if (markdownEditing) return <MarkdownEditor filePath={detail.path} onChange={onEditChange} value={detail.content} />;
+	if (markdownEditing && !detail.contentTruncated) return <MarkdownEditor filePath={detail.path} onChange={onEditChange} value={detail.content} />;
 	return <ReadOnlyFileView annotationRange={annotationRange} annotationReady={annotationReady} source={source} commitSha={commitSha} annotation={annotation} detail={detail} side={detail.deleted ? "before" : "after"} editing={editing} imageUrl={artifactImageUrl(source, version)} onContentReady={onContentReady} onEditChange={onEditChange} onRevealLineConsumed={onRevealLineConsumed} revealLine={revealLine} scope={scope} sessionId={sessionId} hostId={hostId} />;
 }
 

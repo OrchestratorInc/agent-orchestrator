@@ -1182,6 +1182,36 @@ describe("an unsaved edit", () => {
 		expect(await editor()).toHaveValue("original");
 	});
 
+	it("comes back to a kept draft when the file grew past the read cap while it was away", async () => {
+		const first = renderWithQuery(view("sess-1"));
+		await type("my draft");
+		first.unmount();
+		disk.set(rawUrl("sess-1", "notes.md"), "a".repeat(256 * 1024 + 1));
+		renderWithQuery(view("sess-1"));
+		expect(await editor()).toHaveValue("my draft");
+		expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+	});
+
+	it("keeps the open editor when the file grows past the read cap behind it", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderWithQuery(view("sess-1"), client);
+		await type("my draft");
+		const url = rawUrl("sess-1", "notes.md");
+		disk.set(url, "a".repeat(256 * 1024 + 1));
+		await act(() => client.refetchQueries());
+		await waitFor(() => expect(client.getQueryCache().getAll().some((query) => (query.state.data as { contentTruncated?: boolean } | undefined)?.contentTruncated)).toBe(true));
+		expect(await editor()).toBeInTheDocument();
+		expect(screen.queryByText(/too large to preview/)).not.toBeInTheDocument();
+		// A file read cut short has no fingerprint to save over, so Save says it changed and the edit stays.
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("File changed while it was being edited");
+		expect(await editor()).toBeInTheDocument();
+		expect(disk.get(url)).toHaveLength(256 * 1024 + 1);
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(screen.queryByRole("textbox", { name: "Markdown source" })).not.toBeInTheDocument();
+		expect(screen.getByTestId("artifact-truncated")).toHaveTextContent("true");
+	});
+
 	it("follows the file when it is renamed", async () => {
 		const first = renderWithQuery(view("sess-1"));
 		await type("my draft");
