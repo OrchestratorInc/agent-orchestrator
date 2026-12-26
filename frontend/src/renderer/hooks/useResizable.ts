@@ -303,7 +303,7 @@ export function useResizable({
 
 	const onKeyDown = useCallback(
 		(event: React.KeyboardEvent<HTMLElement>) => {
-			if (event.altKey || event.ctrlKey || event.metaKey) return;
+			if (activeDragCleanupRef.current || event.altKey || event.ctrlKey || event.metaKey) return;
 			const { now, min: floor, max: ceiling } = liveWidth();
 			const towardWider = edge === "right" ? KEYBOARD_STEP_PX : -KEYBOARD_STEP_PX;
 			const targets: Record<string, number> = { ArrowLeft: now - towardWider, ArrowRight: now + towardWider, Home: floor, End: ceiling };
