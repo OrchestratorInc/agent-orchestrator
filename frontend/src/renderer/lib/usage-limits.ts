@@ -3,7 +3,6 @@ import { agentAccountPerToken, withoutSameLogins, type AgentAccount, type AgentA
 export type ProviderAccounts = {
 	provider: AgentAccountProvider;
 	accounts: AgentAccount[];
-	checkedAt: string | null;
 };
 
 const PROVIDER_ORDER: AgentAccountProvider[] = ["codex", "claude", "agy", "opencode", "grok"];
@@ -16,8 +15,7 @@ export function groupAccounts(accounts: readonly AgentAccount[]): ProviderAccoun
 			.sort((a, b) => Number(b.default) - Number(a.default) || a.id.localeCompare(b.id));
 		const providerAccounts = withoutSameLogins(sorted, sorted.find((account) => account.default)?.id);
 		if (providerAccounts.length === 0) return [];
-		const checked = providerAccounts.map((account) => account.limits?.fetchedAt).filter((value): value is string => Boolean(value)).sort();
-		return [{ provider, accounts: providerAccounts, checkedAt: checked.at(-1) ?? null }];
+		return [{ provider, accounts: providerAccounts }];
 	});
 }
 
@@ -41,16 +39,17 @@ export function formatResetTime(resetsAt: string | null | undefined, now: Date, 
 	return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(at);
 }
 
-export function formatCountdown(resetsAt: string | null | undefined, now: Date): string | null {
+export function formatCountdown(resetsAt: string | null | undefined, now: Date, locale = "en"): string | null {
 	if (!resetsAt) return null;
 	const ms = new Date(resetsAt).getTime() - now.getTime();
 	if (!Number.isFinite(ms) || ms <= 0) return null;
 	const minutes = Math.ceil(ms / 60_000);
 	const days = Math.floor(minutes / 1440);
 	const hours = Math.floor((minutes % 1440) / 60);
-	if (days > 0) return `${days}d ${hours}h`;
-	if (hours > 0) return `${hours}h ${minutes % 60}m`;
-	return `${minutes}m`;
+	const unit = (value: number, unit: string) => new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "narrow" }).format(value);
+	if (days > 0) return `${unit(days, "day")} ${unit(hours, "hour")}`;
+	if (hours > 0) return `${unit(hours, "hour")} ${unit(minutes % 60, "minute")}`;
+	return unit(minutes, "minute");
 }
 
 export type LimitPace = {

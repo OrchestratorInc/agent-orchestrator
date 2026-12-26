@@ -16,13 +16,10 @@ describe("groupAccounts", () => {
 			account({ id: "device-opencode", provider: "opencode", device: true, limits: { fetchedAt: "2026-10-25T10:06:00Z", windows: [{ id: "rolling", label: "Session (5h)", usedPercent: 34, resetsAt: "2026-10-25T13:20:00Z" }] } }),
 		]);
 		expect(grouped.map((entry) => entry.provider)).toEqual(["codex", "claude", "agy", "opencode"]);
-		expect(grouped[0]).toEqual({ provider: "codex", accounts: [expect.objectContaining({ id: "codex-a" })], checkedAt: null });
+		expect(grouped[0]).toEqual({ provider: "codex", accounts: [expect.objectContaining({ id: "codex-a" })] });
 		expect(grouped[1].accounts.map((entry) => entry.id)).toEqual(["claude-a", "claude-b"]);
-		expect(grouped[1].checkedAt).toBe("2026-10-25T10:07:00Z");
 		expect(grouped[2].accounts.map((entry) => entry.id)).toEqual(["device-agy"]);
-		expect(grouped[2].checkedAt).toBe("2026-10-25T10:05:00Z");
 		expect(grouped[3].accounts.map((entry) => entry.id)).toEqual(["device-opencode"]);
-		expect(grouped[3].checkedAt).toBe("2026-10-25T10:06:00Z");
 	});
 
 	it("skips providers without accounts", () => {

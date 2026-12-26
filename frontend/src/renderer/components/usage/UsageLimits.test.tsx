@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { AgentAccount } from "../../hooks/useAgentAccounts";
 import { TooltipProvider } from "../ui/tooltip";
@@ -80,6 +80,55 @@ describe("UsageLimits", () => {
 		expect(screen.getByText("Monthly")).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: "Session (5h): 13% used" })).toHaveAttribute("aria-valuenow", "13");
 		expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Codex", "OpenCode"]);
+	});
+
+	it("keeps cached limits with their own age and suppresses projections during checks and failures", () => {
+		const now = new Date("2026-11-30T12:00:00Z");
+		const account: AgentAccount = {
+			id: "work", provider: "codex", email: "work@example.com", kind: "subscription", default: true,
+			device: false, signedIn: false, loggedIn: false, refreshing: true,
+		};
+		const limits = {
+			fetchedAt: "2026-11-30T11:55:00Z",
+			windows: [{ id: "session", label: "Session", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T14:55:00Z" }],
+		};
+		const view = (overrides: Partial<AgentAccount>) => (
+			<TooltipProvider><UsageLimits now={now} accounts={[
+				{ ...account, ...overrides },
+				{ ...account, id: "home", email: "home@example.com", default: false, refreshing: false, signedIn: true, loggedIn: true, limits: { ...limits, fetchedAt: "2026-11-30T10:55:00Z" } },
+			]} /></TooltipProvider>
+		);
+		const { rerender } = render(view({}));
+		const work = within(screen.getByRole("group", { name: "work@example.com" }));
+		expect(work.getByRole("status")).toHaveTextContent("Checking usage limits");
+		expect(work.queryByText(/Signed out|No limit windows/)).not.toBeInTheDocument();
+		expect(screen.getByRole("group", { name: "home@example.com" })).toHaveTextContent(/Checked 1 hour ago · May be out of date/);
+		rerender(view({ limits, signedIn: true, loggedIn: true }));
+		expect(work.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+		expect(screen.queryByText(/At this pace/)).not.toBeInTheDocument();
+		rerender(view({ limits, signedIn: true, loggedIn: true, refreshing: false, problemKind: "slow" }));
+		expect(work.getByText("Showing numbers from 5 minutes ago")).toBeInTheDocument();
+		expect(work.queryByText(/At this pace/)).not.toBeInTheDocument();
+		rerender(view({ limits, signedIn: true, loggedIn: true, refreshing: false }));
+		expect(work.getByText(/At this pace/)).toBeInTheDocument();
+		expect(work.queryByRole("status")).not.toBeInTheDocument();
+	});
+
+	it("distinguishes almost exhausted, reset, and newly observed zero use", () => {
+		const view = (time: string, usedPercent: number, resetsAt: string) => (
+			<UsageLimits now={new Date(time)} accounts={[{
+				id: "a", provider: "codex", kind: "subscription", device: false, default: true, signedIn: true, loggedIn: true,
+				limits: { fetchedAt: usedPercent === 0 ? time : "2026-11-30T11:59:00Z", windows: [{ id: "weekly", label: "Weekly", usedPercent, resetsAt }] },
+			}]} />
+		);
+		const reset = "2026-11-30T12:00:00Z";
+		const { rerender } = render(view("2026-11-30T11:59:00Z", 99.9, reset));
+		expect(screen.getByRole("progressbar", { name: "Weekly: 99.9% used" })).toHaveAccessibleDescription(/^0.1% remaining Resets in 1m/);
+		rerender(view(reset, 99.9, reset));
+		expect(screen.getByText("Reset since this reading")).toBeInTheDocument();
+		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+		rerender(view(reset, 0, "invalid"));
+		expect(screen.getByRole("progressbar", { name: "Weekly: 0% used" })).toHaveAccessibleDescription(/^100% remaining Reset time unknown/);
 	});
 
 	it("explains non-subscription API-key logins without marking them signed out", () => {

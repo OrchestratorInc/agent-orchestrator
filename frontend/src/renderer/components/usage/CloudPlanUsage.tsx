@@ -69,15 +69,18 @@ export function CloudPlanUsage({ now, className }: { now: Date; className?: stri
 	}
 	if (!plansApply(summary)) return null;
 	return (
-		<PlanUsage
-			summary={summary}
-			orgId={billing.orgId}
-			canManage={billing.offering.canManageBilling}
-			canChangeOverflow={billing.offering.org?.role === undefined || billing.offering.canManageBilling}
-			onCheckoutOpened={() => setPollUntil(Date.now() + CREDIT_POLL_WINDOW_MS)}
-			now={now}
-			className={className}
-		/>
+		<>
+			{billing.isError ? <p role="alert" className="mb-4 text-control text-destructive">{t("settings.billing.loadFailed")}</p> : null}
+			<PlanUsage
+				summary={summary}
+				orgId={billing.orgId}
+				canManage={billing.offering.canManageBilling}
+				canChangeOverflow={billing.offering.org?.role === undefined || billing.offering.canManageBilling}
+				onCheckoutOpened={() => setPollUntil(Date.now() + CREDIT_POLL_WINDOW_MS)}
+				now={now}
+				className={className}
+			/>
+		</>
 	);
 }
 
@@ -365,6 +368,7 @@ function DailyChart({ days, failed, range, onRange, budgetHours, t, locale }: {
 					))}
 				</div>
 			</div>
+			{failed ? <p role="alert" className="py-2 text-xs text-destructive">{t("usage.plan.chartFailed")}</p> : null}
 			{days ? (
 				<>
 					<div className="relative h-36" role="img" aria-label={t("usage.plan.chartTitle", { days: range })}>
@@ -402,9 +406,7 @@ function DailyChart({ days, failed, range, onRange, budgetHours, t, locale }: {
 						})}
 					</div>
 				</>
-			) : failed ? (
-				<p role="alert" className="py-12 text-center text-xs text-destructive">{t("usage.plan.chartFailed")}</p>
-			) : (
+			) : failed ? null : (
 				<div className="h-36 animate-pulse rounded-md bg-muted motion-reduce:animate-none" aria-hidden="true" />
 			)}
 		</div>

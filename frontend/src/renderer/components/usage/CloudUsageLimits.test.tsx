@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { CloudCpAgentAccount, CloudCpAgentAccountLimits } from "../../lib/cloud-cp";
 import { formatResetTime } from "../../lib/usage-limits";
@@ -32,8 +32,6 @@ function reading(overrides: Partial<CloudCpAgentAccountLimits>): CloudCpAgentAcc
 	};
 }
 
-const resets = (iso: string) => `Resets ${formatResetTime(iso, now, "en")}`;
-
 describe("CloudUsageLimits", () => {
 	it("shows each Claude and Codex account's windows with how much is used and when they reset", () => {
 		const codexId = "22222222-2222-4222-8222-222222222222";
@@ -58,12 +56,13 @@ describe("CloudUsageLimits", () => {
 		// Codex first, as the local Limits view orders them.
 		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Codex", "Claude Code"]);
 		expect(screen.getByText("claude@example.com")).toBeInTheDocument();
-		expect(screen.getByText(/^Max plan · Default for new tasks · Checked/)).toBeInTheDocument();
+		expect(screen.getByText("Max plan · Default for new tasks")).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: "5-hour: 42% used" })).toHaveAttribute("aria-valuenow", "42");
 		expect(screen.getByRole("progressbar", { name: "Weekly: 18% used" })).toHaveAttribute("aria-valuenow", "18");
-		expect(screen.getByText(resets("2026-11-30T15:10:00Z"))).toBeInTheDocument();
-		expect(screen.getByText(resets("2026-12-03T09:00:00Z"))).toBeInTheDocument();
+		expect(screen.getByText(/^Resets in 3h 10m/)).toHaveAttribute("datetime", "2026-11-30T15:10:00Z");
+		expect(screen.getByText(/^Resets in 2d 21h/)).toHaveAttribute("datetime", "2026-12-03T09:00:00Z");
 		const codexBar = screen.getByRole("progressbar", { name: "5-hour: 91% used" });
+		expect(codexBar).toHaveAccessibleDescription(/^9% remaining Resets in 1h 0m.*codex@example.com$/);
 		expect(codexBar.firstElementChild).toHaveClass("bg-warning");
 	});
 
@@ -87,7 +86,7 @@ describe("CloudUsageLimits", () => {
 
 		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Claude Code", "AGY"]);
 		expect(screen.getByText("agy@example.com")).toBeInTheDocument();
-		expect(screen.getByText(/^Google AI Pro plan · Checked/)).toBeInTheDocument();
+		expect(screen.getByText("Google AI Pro plan")).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: /Gemini 4 Hydrogen: 25% used/ })).toHaveAttribute("aria-valuenow", "25");
 		expect(screen.getByRole("progressbar", { name: /Gemini 4 Neon: 40% used/ })).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: /Gemini 4 Argon: 60% used/ })).toBeInTheDocument();
@@ -121,11 +120,13 @@ describe("CloudUsageLimits", () => {
 				{ id: "five_hour", label: "Session (5h)", usedPercent: 10, durationMinutes: 300, resetsAt: "2026-11-30T13:00:00Z" },
 			] })]}
 		/>);
-		expect(screen.getByText("No reading yet. It appears after this account's next Cloud session.")).toBeInTheDocument();
+		const missing = within(screen.getByRole("group", { name: "fresh@example.com" }));
+		expect(missing.getByText(/^No reading yet/)).toBeInTheDocument();
+		expect(missing.queryByText(/Checked/)).not.toBeInTheDocument();
 		expect(screen.getByText(/Checked 3 hours ago · May be out of date/)).toBeInTheDocument();
 	});
 
-	it("shows a window that has reset since its reading as empty", () => {
+	it("does not infer an empty window after a reset", () => {
 		render(<CloudUsageLimits
 			now={now}
 			accounts={[account({ email: "claude@example.com" })]}
@@ -133,7 +134,8 @@ describe("CloudUsageLimits", () => {
 				{ id: "five_hour", label: "Session (5h)", usedPercent: 80, durationMinutes: 300, resetsAt: "2026-11-30T11:30:00Z" },
 			] })]}
 		/>);
-		expect(screen.getByRole("progressbar", { name: "5-hour: 0% used" })).toHaveAttribute("aria-valuenow", "0");
+		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+		expect(screen.queryByText(/remaining/)).not.toBeInTheDocument();
 		expect(screen.getByText("Reset since this reading")).toBeInTheDocument();
 	});
 
@@ -161,7 +163,8 @@ describe("CloudUsageLimits", () => {
 				{ id: "seven_day", label: "Weekly", usedPercent: 30, durationMinutes: 10080, resetsAt: "2026-12-03T09:00:00Z" },
 			] })]}
 		/>);
-		expect(screen.getByText(/^Signed out · Showing numbers from/)).toBeInTheDocument();
+		expect(screen.getByText("Signed out")).toBeInTheDocument();
+		expect(screen.getByText(/^Showing numbers from/)).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: "Weekly: 30% used" })).toBeInTheDocument();
 	});
 
