@@ -25,7 +25,9 @@ export function MoveWarnings({ sessionId, host, warnings }: { sessionId: string;
 								: t(host ? "move.warnArtifactsOnHost" : "move.warnArtifacts", { count: warning.files, size: formatBytes(warning.bytes), host })
 							: warning.kind === "interface"
 								? t("move.warnInterface", { agent: agentLabel(warning.reason) })
-								: t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason })}
+								: warning.kind === "images"
+									? t("move.warnImages")
+									: t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason })}
 						{warning.kind === "artifacts" && warning.paths?.length ? (
 							<ul className="settings-thin-scrollbar mt-0.5 flex max-h-16 flex-wrap gap-x-2 overflow-y-auto text-caption text-settings-muted" aria-label={t("move.artifacts")}>
 								{warning.paths.slice(0, MAX_NAMED_FILES).map((file) => <li key={file} className="break-all">{file}</li>)}

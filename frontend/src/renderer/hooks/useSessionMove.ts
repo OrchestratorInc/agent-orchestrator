@@ -128,7 +128,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			// is sent). Its Cloud request gets a fresh key, as a refused create's
 			// retry does, since reusing that key with a new body is refused.
 			cloudRequest: saved
-				? { current: saved.request, key: saved.key, pushed: saved.pushed, artifacts: saved.artifacts, agentWasRunning: saved.agentWasRunning, createUnsettled: true }
+				? { current: saved.request, key: saved.key, pushed: saved.pushed, artifacts: saved.artifacts, imagesOmitted: saved.imagesOmitted, agentWasRunning: saved.agentWasRunning, createUnsettled: true }
 				: session.moveStarted
 					? { key: crypto.randomUUID() }
 					: {},
@@ -366,9 +366,10 @@ export function useSessionMove(session: WorkspaceSession) {
 					...(hostLabel ? { noAnswerText: t("move.hostNoAnswer", { host: hostLabel }) } : {}),
 					onCreate: ({ request, key, pushed, artifacts, agentWasRunning }) => {
 						useUnsettledMoveStore.getState().set(attemptKey, {
-							moveId, orgId: target.orgId, request, key, pushed, artifacts, agentWasRunning, projectId: createdProject.current, accountId: userId,
+							moveId, orgId: target.orgId, request, key, pushed, artifacts, agentWasRunning, imagesOmitted: cloudRequest.imagesOmitted, projectId: createdProject.current, accountId: userId,
 						});
 					},
+					transcriptUnavailable: offering.features.includes(CLOUD_TRANSCRIPT_FEATURE) ? transcript?.unavailable ?? "empty" : "cloud_unsupported",
 					...(copiesArtifacts
 						? { uploadArtifacts: artifactUploader({ daemon: clientForSessionHost(sourceHost), sessionId: session.id, baseUrl: cloudBaseUrl, orgId: target.orgId, account: userId, onProgress: setArtifactsProgress }) }
 						: {}),
@@ -384,7 +385,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			if (moved.completeError) {
 				// The session runs in Cloud; recording that here is retried until it lands.
 				useUnfinishedMoveStore.getState().add({
-					kind: "complete", host: session.hostId, sessionId: session.id, moveId, orgId: target.orgId, cloudSessionId: moved.sessionId, accountId: userId,
+					kind: "complete", imagesOmitted: cloudRequest.imagesOmitted, host: session.hostId, sessionId: session.id, moveId, orgId: target.orgId, cloudSessionId: moved.sessionId, accountId: userId,
 				});
 			}
 			setResult(moved);
@@ -395,7 +396,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			useUnsettledMoveStore.getState().set(
 				attemptKey,
 				cloudRequest.createUnsettled && cloudRequest.current
-					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, artifacts: cloudRequest.artifacts, agentWasRunning: cloudRequest.agentWasRunning, projectId: createdProject.current, accountId: userId }
+					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, artifacts: cloudRequest.artifacts, imagesOmitted: cloudRequest.imagesOmitted, agentWasRunning: cloudRequest.agentWasRunning, projectId: createdProject.current, accountId: userId }
 					: undefined,
 			);
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
