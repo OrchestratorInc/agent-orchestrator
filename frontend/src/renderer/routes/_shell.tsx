@@ -1470,7 +1470,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
 			const view = useSidebarViewStore.getState();
 			const layout = orchestratorSidebarLayout(sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...view, cloudUserId: cloudMeUserId }), view.pinnedOrchestratorIds, remoteHosts, view.placeOrder);
-			const bot = shownSidebarOrchestrators(layout, view)[index];
+			const bots = useUiStore.getState().isSidebarOpen ? shownSidebarOrchestrators(layout, view) : [...layout.pinned, ...layout.places.flatMap((place) => place.projects)];
+			const bot = bots[index];
 			if (bot) void navigate(projectBotTarget(bot));
 			return;
 		}
