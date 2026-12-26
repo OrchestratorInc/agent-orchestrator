@@ -196,13 +196,17 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const getSessionDraft = useCallback(() => draftMemory.get(draftKey) ?? null, [draftKey]);
 	const draftEntry = useSyncExternalStore(subscribeSessionDraft, getSessionDraft, () => null);
 	const draft = draftEntry?.anchor ?? null;
+	const createdDraftTokenRef = useRef<number | null>(null);
 	const setDraft = useCallback((anchor: CommentDraft | null) => {
 		if (!anchor) {
+			createdDraftTokenRef.current = null;
 			setStoredDraft(draftKey, null);
 			return;
 		}
 		if (draftMemory.get(draftKey)?.posting) return;
-		setStoredDraft(draftKey, { anchor, text: "", posting: false, token: ++nextDraftToken });
+		const token = ++nextDraftToken;
+		createdDraftTokenRef.current = token;
+		setStoredDraft(draftKey, { anchor, text: "", posting: false, token });
 	}, [draftKey]);
 	const updateDraftText = useCallback((token: number, text: string) => {
 		const current = draftMemory.get(draftKey);
@@ -983,6 +987,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 						})}
 						{draftEntry && draftFrame ? (
 							<CommentDraftCard
+								autoFocus={createdDraftTokenRef.current === draftEntry.token}
 								draft={draftEntry.anchor}
 								frame={draftFrame}
 								initialText={draftEntry.text}
@@ -1418,6 +1423,7 @@ function draftCardOffset(frame: CanvasFrame, draft: CommentDraft, camera: Camera
 
 /** The card a new comment is written in, beside its pin. Enter posts, Esc cancels. */
 function CommentDraftCard({
+	autoFocus,
 	draft,
 	frame,
 	initialText,
@@ -1428,6 +1434,7 @@ function CommentDraftCard({
 	onTextChange,
 	posting,
 }: {
+	autoFocus: boolean;
 	draft: CommentDraft;
 	frame: CanvasFrame;
 	initialText: string;
@@ -1458,7 +1465,7 @@ function CommentDraftCard({
 					{draft.element ? <p className="mb-1.5 truncate px-1 text-caption text-muted-foreground">{describeElement(draft.element)}</p> : null}
 					<textarea
 						aria-label={t("canvas.commentPlaceholder")}
-						autoFocus
+						autoFocus={autoFocus}
 						className="min-h-16 w-full resize-none rounded-md border border-transparent bg-input/50 px-2 py-1.5 text-sm leading-5 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
 						disabled={posting}
 						maxLength={4000}
