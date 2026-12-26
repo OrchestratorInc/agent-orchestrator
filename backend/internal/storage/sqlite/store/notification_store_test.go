@@ -757,6 +757,9 @@ func TestNotificationStore_TurnFinishedKeepsOneRowPerTurn(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
+	if err := s.SetNotificationsRevamp(ctx, true, now); err != nil {
+		t.Fatal(err)
+	}
 	reply := func(id, turnID string) bool {
 		t.Helper()
 		_, inserted, err := s.CreateNotification(ctx, domain.NotificationRecord{
@@ -792,6 +795,9 @@ func TestNotificationStore_RevampOffDismissesSessionReplies(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
+	if err := s.SetNotificationsRevamp(ctx, true, now); err != nil {
+		t.Fatal(err)
+	}
 	for _, rec := range []domain.NotificationRecord{
 		{ID: "ntf_reply", Type: domain.NotificationTurnFinished, SourceKey: "turn_finished:turn-1"},
 		{ID: "ntf_input", Type: domain.NotificationNeedsInput},
@@ -801,14 +807,19 @@ func TestNotificationStore_RevampOffDismissesSessionReplies(t *testing.T) {
 			t.Fatalf("CreateNotification %s: %v", rec.ID, err)
 		}
 	}
-	if err := s.SetNotificationsRevamp(ctx, true, now); err != nil {
-		t.Fatal(err)
-	}
 	if rows, err := s.ListNotifications(ctx, domain.NotificationListAll, time.Time{}, "", 10); err != nil || len(rows) != 2 {
 		t.Fatalf("with the revamp on: %d rows, %v; want both", len(rows), err)
 	}
 	if err := s.SetNotificationsRevamp(ctx, false, now); err != nil {
 		t.Fatal(err)
+	}
+	_, inserted, err := s.CreateNotification(ctx, domain.NotificationRecord{
+		ID: "ntf_late", SessionID: sess.ID, ProjectID: sess.ProjectID,
+		Type: domain.NotificationTurnFinished, Title: "Late reply",
+		Status: domain.NotificationUnread, CreatedAt: now, SourceKey: "turn_finished:turn-2",
+	})
+	if err != nil || inserted {
+		t.Fatalf("late reply: inserted=%v, err=%v; want false, nil", inserted, err)
 	}
 	rows, err := s.ListNotifications(ctx, domain.NotificationListAll, time.Time{}, "", 10)
 	if err != nil || len(rows) != 1 || rows[0].ID != "ntf_input" {
