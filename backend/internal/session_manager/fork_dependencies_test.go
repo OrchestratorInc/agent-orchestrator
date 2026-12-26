@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"runtime"
 )
 
 func writeTestFile(t *testing.T, path, body string) {
@@ -72,7 +73,12 @@ func TestForkSetupRunsWithAOFork(t *testing.T) {
 	m, _, _, _ := newManager()
 	ws := t.TempDir()
 	project := domain.ProjectRecord{ID: "mer", Path: t.TempDir()}
-	project.Config.PostCreate = []string{`printf '%s' "$AO_FORK" > fork-flag`}
+	// The step runs in cmd on Windows and in a POSIX shell elsewhere.
+	postCreate := `printf '%s' "$AO_FORK" > fork-flag`
+	if runtime.GOOS == "windows" {
+		postCreate = `if defined AO_FORK (echo %AO_FORK% > fork-flag) else (type nul > fork-flag)`
+	}
+	project.Config.PostCreate = []string{postCreate}
 	m.markForkWorkspace(ws)
 	if err := m.provisionWorkspace(context.Background(), project, ws); err != nil {
 		t.Fatal(err)

@@ -148,7 +148,7 @@ func updateWhileRunningService(t *testing.T, sessions []domain.SessionRecord) (*
 			return err
 		}
 		if len(argv) == 3 && argv[0] == "brew" && argv[1] == "--cellar" {
-			_, err := io.WriteString(out, "/opt/homebrew/Cellar/"+argv[2]+"\n")
+			_, err := io.WriteString(out, testenv.AbsPath("/opt/homebrew/Cellar/"+argv[2])+"\n")
 			return err
 		}
 		return baseCommands.Run(ctx, argv, out, stderr)

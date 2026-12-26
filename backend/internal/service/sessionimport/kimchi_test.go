@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -144,7 +145,7 @@ func TestKimchiScanSkipsAOResumeCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, cwd := range []string{repo, canonical(worktree)} {
-		writeFile(t, kimchiPath(root, "--"+folderDashes(cwd)+"--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","timestamp":"2026-08-09T04:43:21.669Z","cwd":"`+cwd+`"}
+		writeFile(t, kimchiPath(root, "--"+folderDashes(cwd)+"--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","timestamp":"2026-08-09T04:43:21.669Z","cwd":"`+strings.ReplaceAll(cwd, `\`, `\\`)+`"}
 `+kimchiMsg("u1", kimchiSession, "user", "hi")+`
 `)
 	}
@@ -209,7 +210,7 @@ func TestKimchiScanAndImportPreservesNativeContinuation(t *testing.T) {
 	}
 	svc.roots = map[domain.AgentHarness]string{domain.HarnessKimchi: root}
 	svc.now = func() time.Time { return time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC) }
-	header := `{"type":"session","version":3,"id":"` + kimchiSession + `","cwd":"` + cwd + `","timestamp":"` + time.Now().UTC().Format(time.RFC3339Nano) + `"}`
+	header := `{"type":"session","version":3,"id":"` + kimchiSession + `","cwd":"` + strings.ReplaceAll(cwd, `\`, `\\`) + `","timestamp":"` + time.Now().UTC().Format(time.RFC3339Nano) + `"}`
 	path := writeFile(t, kimchiPath(root, "--source--", kimchiSession), header+`
 {"type":"model_change","id":"m1","parentId":null,"provider":"kimchi-dev","modelId":"auto"}
 {"type":"thinking_level_change","id":"t1","parentId":"m1","thinkingLevel":"high"}

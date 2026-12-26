@@ -3,10 +3,13 @@ package sessionimport
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestGrokDiscoveryAndChunks(t *testing.T) {
@@ -16,7 +19,7 @@ func TestGrokDiscoveryAndChunks(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "summary.json"), []byte(`{"info":{"id":"`+id+`","cwd":"/work"}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "summary.json"), []byte(fmt.Sprintf(`{"info":{"id":%q,"cwd":%q}}`, id, testenv.AbsPath("/work"))), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	data := ""
@@ -55,7 +58,7 @@ func TestGrokRewindDropsDiscardedPrompts(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "summary.json"), []byte(`{"info":{"id":"`+id+`","cwd":"/work"}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "summary.json"), []byte(fmt.Sprintf(`{"info":{"id":%q,"cwd":%q}}`, id, testenv.AbsPath("/work"))), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var data []byte

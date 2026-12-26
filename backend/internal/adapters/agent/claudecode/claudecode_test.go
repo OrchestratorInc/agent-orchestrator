@@ -1498,7 +1498,8 @@ func TestPreLaunchMarksAutoDefaultNudgeSeenOnlyWhenOffered(t *testing.T) {
 				t.Fatalf("hasSeenAutoDefaultNudge = %v, want %v", root["hasSeenAutoDefaultNudge"], tt.wantSeen)
 			}
 			projects := root["projects"].(map[string]any)
-			if entry, _ := projects[workspace].(map[string]any); entry["hasTrustDialogAccepted"] != true {
+			// Claude Code keys its trust map with forward slashes, on Windows too.
+			if entry, _ := projects[filepath.ToSlash(workspace)].(map[string]any); entry["hasTrustDialogAccepted"] != true {
 				t.Fatalf("workspace not trusted: %v", projects)
 			}
 			if root["userID"] != "abc" || projects["/existing"] == nil {
@@ -1657,7 +1658,7 @@ func TestPreLaunchUsesTheLaunchClaudeConfigDir(t *testing.T) {
 	if root["hasSeenAutoDefaultNudge"] != true || root["userID"] != "project" {
 		t.Fatalf("project config = %v, want the nudge flag beside the existing keys", root)
 	}
-	if entry, _ := root["projects"].(map[string]any)[workspace].(map[string]any); entry["hasTrustDialogAccepted"] != true {
+	if entry, _ := root["projects"].(map[string]any)[filepath.ToSlash(workspace)].(map[string]any); entry["hasTrustDialogAccepted"] != true {
 		t.Fatalf("workspace not trusted in the project config: %v", root)
 	}
 	if data, err := os.ReadFile(filepath.Join(home, ".claude.json")); err != nil || string(data) != homeSeed {
@@ -1681,7 +1682,7 @@ func TestPreLaunchUsesTheLaunchClaudeConfigDir(t *testing.T) {
 	if _, seen := root["hasSeenAutoDefaultNudge"]; seen {
 		t.Fatalf("fresh profile got the nudge flag: %v", root)
 	}
-	if entry, _ := root["projects"].(map[string]any)[workspace].(map[string]any); entry["hasTrustDialogAccepted"] != true {
+	if entry, _ := root["projects"].(map[string]any)[filepath.ToSlash(workspace)].(map[string]any); entry["hasTrustDialogAccepted"] != true {
 		t.Fatalf("workspace not trusted in the fresh profile: %v", root)
 	}
 
@@ -1697,7 +1698,7 @@ func TestPreLaunchUsesTheLaunchClaudeConfigDir(t *testing.T) {
 	if _, seen := root["hasSeenAutoDefaultNudge"]; seen {
 		t.Fatalf("daemon config got the nudge flag although settings default to auto: %v", root)
 	}
-	if entry, _ := root["projects"].(map[string]any)[workspace].(map[string]any); entry["hasTrustDialogAccepted"] != true {
+	if entry, _ := root["projects"].(map[string]any)[filepath.ToSlash(workspace)].(map[string]any); entry["hasTrustDialogAccepted"] != true {
 		t.Fatalf("workspace not trusted in the daemon config: %v", root)
 	}
 }

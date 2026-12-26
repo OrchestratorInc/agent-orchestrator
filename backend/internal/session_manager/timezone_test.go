@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestResolveTimeZone(t *testing.T) {
@@ -28,7 +29,7 @@ func TestResolveTimeZone(t *testing.T) {
 	}{
 		{"TZ wins", "Europe/Berlin", link("/var/db/timezone/zoneinfo/Asia/Kolkata"), noFile, "Europe/Berlin"},
 		{"TZ colon prefix", ":America/New_York", noLink, noFile, "America/New_York"},
-		{"TZ zone file path", "/usr/share/zoneinfo/Asia/Tokyo", noLink, noFile, "Asia/Tokyo"},
+		{"TZ zone file path", testenv.AbsPath("/usr/share/zoneinfo/Asia/Tokyo"), noLink, noFile, "Asia/Tokyo"},
 		{"TZ non-zoneinfo path", "/etc/localtime", link("/usr/share/zoneinfo/UTC"), noFile, ""},
 		{"invalid TZ is not overridden by link", "Not/AZone", link("/usr/share/zoneinfo/UTC"), noFile, ""},
 		{"macOS link", "", link("/var/db/timezone/zoneinfo/Asia/Kolkata"), noFile, "Asia/Kolkata"},

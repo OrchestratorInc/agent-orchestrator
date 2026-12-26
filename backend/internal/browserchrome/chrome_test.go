@@ -97,6 +97,7 @@ func testInstaller(t *testing.T) (Installer, string, string) {
 	return Installer{
 		Paths:           NewPaths(filepath.Join(root, "data")),
 		Executable:      executable,
+		noRegistry:      true,
 		ExtensionSource: source,
 		Browsers: []Browser{
 			{Name: "Google Chrome", UserDataDir: chromeDir},

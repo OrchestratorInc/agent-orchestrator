@@ -115,6 +115,11 @@ func TestKeychainStillReadsItemFiledUnderAnotherAccount(t *testing.T) {
 // A signed-out account item is Claude Code's answer; another account's token
 // must not stand in for it.
 func TestKeychainDoesNotReplaceAccountItemWithAnotherAccounts(t *testing.T) {
+	// The lookup also reads ~/.claude/.credentials.json, so give it an empty home
+	// rather than the real one of the machine.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	_, found := ResolveLocal(context.Background(), ProviderFirstParty, ResolveOptions{
 		Env: envFrom(map[string]string{"USER": "someone"}), GOOS: "darwin", AllowKeychain: true,
 		Runner: fakeKeychain(
@@ -142,6 +147,11 @@ func TestKeychainAccountFollowsClaudeCodeRule(t *testing.T) {
 // Only a missing item may widen the lookup. Asking again after a read that
 // failed could prompt a second time or return the stale item.
 func TestKeychainDoesNotWidenLookupAfterAccountReadFails(t *testing.T) {
+	// The lookup also reads ~/.claude/.credentials.json, so give it an empty home
+	// rather than the real one of the machine.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	for _, tc := range []struct {
 		name string
 		err  error

@@ -36,6 +36,12 @@ func TestManifestReportsFakeHarness(t *testing.T) {
 	}
 }
 
+// isResolvedShell reports whether path is an absolute path to sh, which is
+// sh.exe on Windows.
+func isResolvedShell(path string) bool {
+	return filepath.IsAbs(path) && strings.HasSuffix(strings.TrimSuffix(strings.ToLower(filepath.Base(path)), ".exe"), "sh")
+}
+
 func TestGetLaunchCommandIsScriptedTimeline(t *testing.T) {
 	// Fixed speedup so the emitted sleep is deterministic in the assertions.
 	t.Setenv(SpeedupEnv, "4")
@@ -47,7 +53,7 @@ func TestGetLaunchCommandIsScriptedTimeline(t *testing.T) {
 	}
 	// argv[0] must be the RESOLVED shell path (what Manager.Spawn validates), not
 	// a bare "sh" — see ResolveBinary / #2692 review.
-	if len(cmd) != 3 || cmd[1] != "-lc" || !strings.HasSuffix(cmd[0], "sh") || !strings.Contains(cmd[0], "/") {
+	if len(cmd) != 3 || cmd[1] != "-lc" || !isResolvedShell(cmd[0]) {
 		t.Fatalf("launch command shape = %#v, want [<resolved sh path> -lc <script>]", cmd)
 	}
 
@@ -86,7 +92,7 @@ func TestResolveBinaryReturnsResolvedShellPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveBinary: unexpected error: %v", err)
 	}
-	if !strings.HasSuffix(got, "sh") || !strings.Contains(got, "/") {
+	if !isResolvedShell(got) {
 		t.Fatalf("ResolveBinary = %q, want an absolute resolved sh path", got)
 	}
 }

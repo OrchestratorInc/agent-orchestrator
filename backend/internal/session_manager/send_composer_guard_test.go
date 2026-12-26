@@ -482,7 +482,7 @@ func TestSend_NoEnterNudgeAfterTheOperatorTypes(t *testing.T) {
 	m.SetTerminalInputGate(gate)
 	msg.onSend = func(_ domain.SessionID, message string) {
 		if message != "" {
-			gate.lastInputAt = time.Now() // a keystroke right after AO's write
+			gate.lastInputAt = time.Now().Add(time.Second) // a keystroke after AO's write; the Windows clock is coarse
 		}
 	}
 

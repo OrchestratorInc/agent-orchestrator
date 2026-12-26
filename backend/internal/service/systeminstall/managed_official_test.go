@@ -183,7 +183,7 @@ func TestDroidDownloadsThePinnedReleaseWithoutItsScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "https://downloads.factory.ai/factory-cli/releases/0.244.0/darwin/arm64/droid"
-	if len(argv) != 7 || argv[0] != "/bin/sh" || argv[4] != want || argv[5] != want+".sha256" || argv[6] != "/rel/v2/bin/droid" {
+	if len(argv) != 7 || argv[0] != "/bin/sh" || argv[4] != want || argv[5] != want+".sha256" || argv[6] != filepath.Join("/rel/v2", "bin", "droid") {
 		t.Fatalf("argv = %q", argv)
 	}
 	if strings.Contains(argv[2], "kill") {

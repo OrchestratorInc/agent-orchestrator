@@ -17,6 +17,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
+	"runtime"
 )
 
 // Exercise production launch selection, lifecycle, Chat and SQLite together.
@@ -46,10 +48,15 @@ func TestInterfaceTransitionNativeHistoryOwnership(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte("test executable"), 0700); err != nil {
-						t.Fatal(err)
+					testenv.WriteScript(t, filepath.Join(binDir, "claude"), "test executable", "@echo off\n")
+					if runtime.GOOS == "windows" {
+						// The product looks for claude.exe on PATH before claude.cmd. A real
+						// Claude Code install on this PC would win over the fake one, so the
+						// test PATH holds only the fake folder and the system folder.
+						t.Setenv("PATH", binDir+string(os.PathListSeparator)+filepath.Join(os.Getenv("SystemRoot"), "System32"))
+					} else {
+						t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 					}
-					t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 					t.Setenv("CLAUDE_CONFIG_DIR", configDir)
 					st := sqlitetest.MustOpenAt(t, dir)
 					project := domain.ProjectRecord{ID: "history", Path: workspace, RegisteredAt: time.Now(), Config: testRoleAgents()}
