@@ -353,7 +353,7 @@ func (m *hostMover) waitForTurn(ctx context.Context) (bool, error) {
 		case <-m.run.cancel:
 			return false, nil
 		case <-m.runs.beforeStop.Done():
-			return false, nil
+			return false, errMoveStopped
 		case <-m.run.stopTurn:
 			m.in.StopTurn = true
 			return true, nil
