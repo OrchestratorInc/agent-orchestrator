@@ -64,6 +64,9 @@ describe("seekVideo", () => {
 		expect(sets).toEqual([70]);
 		vi.advanceTimersByTime(100);
 		expect(sets).toEqual([70, 4]);
+		seekVideo(video, 4.5);
+		video.dispatchEvent(new Event("seeked"));
+		expect(seekTarget(video)).toBe(4.5);
 		seekVideo(video, 5);
 		vi.advanceTimersByTime(200);
 		expect(sets).toEqual([70, 4]);
