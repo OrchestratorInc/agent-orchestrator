@@ -751,6 +751,7 @@ describe("optimistic message delivery", () => {
 		});
 		await screen.findByLabelText("Remove original.png");
 		await startSend(pending.onSend, "inspect this image");
+		expect(screen.queryByTestId("composer-attachments-and-annotations")).not.toBeInTheDocument();
 		await typeInLexicalEditor(field, "write a README");
 
 		await act(async () => pending.reject(error));

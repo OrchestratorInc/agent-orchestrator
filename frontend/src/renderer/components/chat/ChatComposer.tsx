@@ -1806,12 +1806,11 @@ export const ChatComposer = memo(function ChatComposer({
 	const sendConcealed = sendInFlight && !concealExpired;
 	const nextDraftHasChanged = Boolean(durableDelivery?.draft && composerRevision.current > durableDelivery.revision + 1);
 	const sentFilesLeft = sentFiles && (optimisticSend || nextDraftHasChanged);
-	const stripConcealed = (steerInFlight && sendConcealed) || (Boolean(steerOutcomes) && sentFilesLeft);
+	const stripConcealed = (steerInFlight && sendConcealed) || sentFilesLeft;
 	const assetOrigin = remoteHost ? assetBaseUrl : assetBaseUrl ?? getApiBaseUrl();
 	const previewSessionId = assetSessionId ?? boundarySessionId ?? "";
-	const hideStripAttachments = stripConcealed || sentFilesLeft;
 	const stripAttachments = useMemo(
-		() => (hideStripAttachments ? [] : [...visibleRetainedAttachments, ...fileAttachments.attachments]).map((file) => {
+		() => (stripConcealed ? [] : [...visibleRetainedAttachments, ...fileAttachments.attachments]).map((file) => {
 			const path = "stagedPath" in file ? file.stagedPath : "path" in file ? file.path : undefined;
 			// A cloud file's reference is no daemon path: it previews from its bytes
 			// while they are in memory, else as a file.
@@ -1822,7 +1821,7 @@ export const ChatComposer = memo(function ChatComposer({
 				? attachmentURL(assetOrigin, previewSessionId, path) : undefined;
 			return { file, path, preview, mediaUrl };
 		}),
-		[assetOrigin, fileAttachments.attachments, hideStripAttachments, previewSessionId, visibleRetainedAttachments],
+		[assetOrigin, fileAttachments.attachments, stripConcealed, previewSessionId, visibleRetainedAttachments],
 	);
 	// An attached artifact opens where the chat opens its own: in this session's panel,
 	// or, from another session, by its link, as an artifact link in a message does.
