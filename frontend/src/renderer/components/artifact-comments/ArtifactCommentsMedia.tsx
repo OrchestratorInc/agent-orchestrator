@@ -599,7 +599,11 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					autoPlay={mayAutoplay && shownNow}
 					crossOrigin={crossOrigin}
 					className="absolute inset-0 h-full w-full object-contain"
-					onCanPlay={(event) => showWhenReady(event.currentTarget)}
+					onCanPlay={(event) => {
+						const video = event.currentTarget;
+						showWhenReady(video);
+						if (video === videoRef.current && video.autoplay && video.paused && !started) void video.play()?.catch(() => undefined);
+					}}
 					onCanPlayThrough={() => setLoading(false)}
 					onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
 					onError={() => {
