@@ -2295,6 +2295,26 @@ func TestSpawn_ReviewPermissionPolicy(t *testing.T) {
 			harness:   domain.HarnessUnreal,
 			wantError: true,
 		},
+		{
+			name:      "amp harness cannot run reviews",
+			harness:   domain.HarnessAmp,
+			wantError: true,
+		},
+		{
+			name:      "pi harness cannot run reviews",
+			harness:   domain.HarnessPi,
+			wantError: true,
+		},
+		{
+			name:      "prime-agent harness cannot run reviews",
+			harness:   domain.HarnessPrimeAgent,
+			wantError: true,
+		},
+		{
+			name:      "tau harness cannot run reviews",
+			harness:   domain.HarnessTau,
+			wantError: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st, rt, _ := newManager()

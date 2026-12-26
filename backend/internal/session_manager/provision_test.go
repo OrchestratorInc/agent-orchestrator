@@ -1128,7 +1128,7 @@ func TestResolveReviewSpawnDefaultsAndInheritedEffort(t *testing.T) {
 	for harness, want := range map[domain.AgentHarness]ports.PermissionMode{
 		domain.HarnessClaudeCode:            ports.PermissionModeAuto,
 		domain.HarnessCodex:                 ports.PermissionModeAuto,
-		domain.HarnessOpenCode:              ports.PermissionModeAuto,
+		domain.HarnessOpenCode:              ports.PermissionModeDefault,
 		domain.HarnessCursor:                ports.PermissionModeDefault,
 		domain.HarnessCopilot:               ports.PermissionModeDefault,
 		domain.HarnessKilocode:              ports.PermissionModeDefault,
@@ -1148,6 +1148,18 @@ func TestResolveReviewSpawnDefaultsAndInheritedEffort(t *testing.T) {
 		if got := reviewPermissionMode(harness); got != want {
 			t.Errorf("reviewPermissionMode(%s) = %q, want %q", harness, got, want)
 		}
+	}
+	if got := reviewPermissionModeForMode(domain.HarnessAgy, domain.SessionModeChat); got != ports.PermissionModeDefault {
+		t.Errorf("reviewPermissionModeForMode(agy, chat) = %q, want default", got)
+	}
+	if got := stricterReviewPermission(domain.HarnessKimi, ports.PermissionModeAuto, "", []ports.PermissionMode{ports.PermissionModeDefault}); got != ports.PermissionModeDefault {
+		t.Errorf("stricterReviewPermission(kimi chat) = %q, want default", got)
+	}
+	if got := stricterReviewPermission(domain.HarnessGrok, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, []ports.PermissionMode{ports.PermissionModeDefault, ports.PermissionModeAuto}); got != ports.PermissionModeDefault {
+		t.Errorf("stricterReviewPermission(grok chat accept-edits) = %q, want default", got)
+	}
+	if got := stricterReviewPermission(domain.HarnessMemcode, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, nil); got != ports.PermissionModeDefault {
+		t.Errorf("stricterReviewPermission(memcode accept-edits) = %q, want default", got)
 	}
 }
 
