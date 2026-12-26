@@ -296,9 +296,9 @@ describe("Browser start setting", () => {
 });
 
 describe("orchestrator defaults refreshed from Chat", () => {
-	function refreshedEditor(values: ProjectSettingsDraft, save: (values: ProjectSettingsDraft) => Promise<{}>, onSaveState?: (state: { phase: string; dirty?: boolean }) => void, queryClient = new QueryClient()) {
+	function refreshedEditor(values: ProjectSettingsDraft, save: (values: ProjectSettingsDraft) => Promise<{}>, onSaveState?: (state: { phase: string; dirty?: boolean }) => void, queryClient = new QueryClient(), readAt = 0) {
 		return <QueryClientProvider client={queryClient}><TooltipProvider>
-			<ProjectSettingsEditor initialValues={values} refreshOrchestratorDefaults section="agents"
+			<ProjectSettingsEditor initialValues={values} readAt={readAt} section="agents"
 				capabilities={{ workflow: false, sessionPrefix: false, intake: false, reviewer: false, requiredAgents: true }}
 				details={[]} modelScope={() => ""} save={save} onSaveState={onSaveState}
 				renderAgent={({ role, value, onChange }) => <input aria-label={`${role} choice`} value={value} onChange={(event) => onChange(event.target.value)} />} />
@@ -331,7 +331,7 @@ describe("orchestrator defaults refreshed from Chat", () => {
 	});
 
 
-	it.each(["worker", "orchestrator"] as const)("keeps a newer Chat refresh when an older %s save completes", async (role) => {
+	it.each(["worker", "orchestrator"] as const)("takes a Chat refresh read during a %s save only once a read after it confirms it", async (role) => {
 		let finish!: (result: {}) => void;
 		const save = vi.fn().mockReturnValue(new Promise<{}>((resolve) => { finish = resolve; }));
 		const onSaveState = vi.fn();
@@ -340,9 +340,12 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		fireEvent.change(screen.getByLabelText(`${role} choice`), { target: { value: "goose" } });
 		fireEvent.submit(document.getElementById("project-settings-form")!);
 		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-		view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: "pi", orchestratorModel: "newer-chat-model" }, save, onSaveState, queryClient));
+		const read = { ...initialValues, ...(role === "worker" ? { workerAgent: "goose" } : {}), orchestratorAgent: "pi", orchestratorModel: "newer-chat-model" };
+		view.rerender(refreshedEditor(read, save, onSaveState, queryClient));
 		await act(async () => finish({}));
 		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "saved", dirty: false })));
+		expect(screen.getByLabelText("orchestrator choice")).toHaveValue(role === "worker" ? "claude-code" : "goose");
+		view.rerender(refreshedEditor(read, save, onSaveState, queryClient, 1));
 		expect(screen.getByLabelText("orchestrator choice")).toHaveValue("pi");
 		expect(screen.getByLabelText("worker choice")).toHaveValue(role === "worker" ? "goose" : "codex");
 		expect(save).toHaveBeenCalledTimes(1);
@@ -467,6 +470,23 @@ describe("orchestrator defaults refreshed from Chat", () => {
 			else view.rerender(refreshedEditor({ ...initialValues, workerAgent: step.read }, save, undefined, queryClient));
 		}
 		expect(worker).toHaveValue(want);
+	});
+
+	it.each([
+		["still owes the Chat a choice it did not take", "goose", "claude-code"],
+		["leaves the Chat alone once another choice came from outside", "pi", "pi"],
+	])("after the project names an orchestrator from outside, the next save %s", async (_name, outside, baseline) => {
+		const save = vi.fn().mockRejectedValueOnce(new OrchestratorSwitchError(new Error("failed"))).mockResolvedValue({});
+		const onSaveState = vi.fn();
+		const queryClient = new QueryClient();
+		const view = render(refreshedEditor(initialValues, save, onSaveState, queryClient));
+		fireEvent.change(screen.getByLabelText("orchestrator choice"), { target: { value: "goose" } });
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed" })));
+		fireEvent.change(screen.getByLabelText("orchestrator choice"), { target: { value: outside === "goose" ? "goose" : "claude-code" } });
+		view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: outside }, save, onSaveState, queryClient));
+		fireEvent.change(screen.getByLabelText("worker choice"), { target: { value: "goose" } });
+		await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ orchestratorAgent: outside, workerAgent: "goose" }), expect.objectContaining({ orchestratorAgent: baseline })));
 	});
 
 	it("takes what a save put back when another setting changed during it: a declined Chat model, a refused option", async () => {

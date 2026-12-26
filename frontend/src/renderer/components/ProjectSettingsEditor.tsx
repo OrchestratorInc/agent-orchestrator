@@ -126,7 +126,7 @@ export function rebased(values: ProjectSettingsDraft, known: ProjectSettingsDraf
 
 // Both persistence adapters render this page. Drafts, validation, autosave and
 // common controls live here so a UI change applies to local and Cloud projects.
-export function ProjectSettingsEditor({ initialValues, readAt, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, look, refreshOrchestratorDefaults = false }: {
+export function ProjectSettingsEditor({ initialValues, readAt, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, look }: {
 	initialValues: ProjectSettingsDraft;
 	/** When initialValues were read: the read after a save counts even if it says the same as the one before. */
 	readAt?: number;
@@ -154,8 +154,6 @@ export function ProjectSettingsEditor({ initialValues, readAt, section, capabili
 	save: (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => Promise<{ values?: ProjectSettingsDraft; replacementError?: string | null }>;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 	saveUnchanged?: boolean;
-	/** An orchestrator choice also changes the running Chat: keep one made there during a save. */
-	refreshOrchestratorDefaults?: boolean;
 	/** Read-only sections appended to the General page (e.g. a Cloud project's Coder template). */
 	generalExtra?: ReactNode;
 	/** The same for Orchestrator V2's General page. */
@@ -172,7 +170,6 @@ export function ProjectSettingsEditor({ initialValues, readAt, section, capabili
 	const { t } = useTranslation();
 	const [draft, setDraft] = useState(initialValues);
 	const saved = useRef(JSON.stringify(initialValues));
-	const orchestratorRefreshVersion = useRef(0);
 	const failedKey = useRef<{ draft: string; live?: boolean; validity?: string; section?: SettingsSection; field?: ValidationField } | undefined>(undefined);
 	const [error, setError] = useState<string>();
 	const upstream = useRef(initialValues);
@@ -193,10 +190,7 @@ export function ProjectSettingsEditor({ initialValues, readAt, section, capabili
 		setDraft((current) => rebased(current, known, next));
 	};
 	useEffect(() => {
-		const previous = upstream.current;
-		const next = JSON.parse(upstreamKey) as ProjectSettingsDraft;
-		upstream.current = next;
-		if (previous.orchestratorAgent !== next.orchestratorAgent || previous.orchestratorModel !== next.orchestratorModel) orchestratorRefreshVersion.current += 1;
+		upstream.current = JSON.parse(upstreamKey) as ProjectSettingsDraft;
 		// A read during a save may be older or newer than what it stores: the next one tells.
 		if (!saving.current) takeUpstream();
 	}, [upstreamKey, readAt]);
@@ -204,28 +198,30 @@ export function ProjectSettingsEditor({ initialValues, readAt, section, capabili
 	const [didSave, setDidSave] = useState(false);
 	const [showSaving, setShowSaving] = useState(false);
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
+	// The orchestrator choice the running Chat did not take, and what it had: saving that choice again still owes the switch.
+	const owedSwitch = useRef<{ chosen: ProjectSettingsDraft; had: ProjectSettingsDraft } | undefined>(undefined);
+	const baselineFor = (values: ProjectSettingsDraft) => {
+		const baseline = JSON.parse(saved.current) as ProjectSettingsDraft;
+		const owed = owedSwitch.current;
+		return owed && owed.chosen.orchestratorAgent === values.orchestratorAgent && owed.chosen.orchestratorModel === values.orchestratorModel
+			? withFields(baseline, owed.had, Object.values(roleFields.orchestrator)) : baseline;
+	};
 	const mutation = useMutation({
-		mutationFn: (values: ProjectSettingsDraft) => save(values, JSON.parse(saved.current) as ProjectSettingsDraft),
-		onMutate: () => {
-			saving.current = true;
-			return { orchestratorVersion: orchestratorRefreshVersion.current };
-		},
-		onSuccess: (result, values, startedAt) => {
-			const newerRefresh = refreshOrchestratorDefaults && startedAt !== undefined && startedAt.orchestratorVersion !== orchestratorRefreshVersion.current;
+		mutationFn: (values: ProjectSettingsDraft) => save(values, baselineFor(values)),
+		onMutate: () => { saving.current = true; },
+		onSuccess: (result, values) => {
 			const stored = result.values ?? values;
-			const { agent, model, mode, effort, permissions } = roleFields.orchestrator;
-			const live = upstream.current;
-			const normalized = newerRefresh
-				? withFields(stored, live, live[agent] === stored[agent] ? [agent, model] : [agent, model, mode, effort, permissions])
-				: stored;
-			saved.current = JSON.stringify(normalized);
+			saved.current = JSON.stringify(stored);
 			failedKey.current = undefined;
-			setDraft((current) => rebased(current, values, normalized));
+			owedSwitch.current = undefined;
+			setDraft((current) => rebased(current, values, stored));
 			setReplacementError(result.replacementError ?? undefined);
 			setDidSave(true);
 		},
 		onError: (cause, values) => {
-			failedKey.current = { draft: JSON.stringify(values), live: cause instanceof OrchestratorSwitchError };
+			const live = cause instanceof OrchestratorSwitchError;
+			if (live) owedSwitch.current = { chosen: values, had: baselineFor(values) };
+			failedKey.current = { draft: JSON.stringify(values), live };
 			setError(cause instanceof Error ? cause.message : t("settings.project.saveFailed"));
 			takeUpstream();
 		},
