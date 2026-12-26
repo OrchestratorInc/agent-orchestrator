@@ -45,6 +45,11 @@ var (
 	// must preserve the durable session and worktree rather than treating the
 	// failed attachment as proof that the provider died.
 	ErrChatRecoveryInconclusive = errors.New("chat conversation recovery is inconclusive")
+	// ErrChatHostUnreachable refines ErrChatRecoveryInconclusive: the OS proves
+	// the session's provider host process still runs, but it accepts no
+	// connection, so no controller can attach. Only an explicit user request
+	// may stop that process (sessionsvc ResumeAgent with StopUnreachableHost).
+	ErrChatHostUnreachable = errors.New("chat provider host is running but accepts no connections")
 	// ErrChatHostNotRunning is a definitive observation that no provider host exists.
 	ErrChatHostNotRunning = errors.New("chat provider host is not running")
 	// ErrChatProviderSessionLost means the provider process is still running
@@ -104,6 +109,17 @@ var (
 	// the next prompt would fail too.
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
 )
+
+// ChatHostUnreachableError is ErrChatHostUnreachable with the host process id,
+// so the user sees which process a stop request would end.
+type ChatHostUnreachableError struct{ PID int }
+
+func (e *ChatHostUnreachableError) Error() string {
+	return fmt.Sprintf("%s (pid %d)", ErrChatHostUnreachable, e.PID)
+}
+
+// Is matches ErrChatHostUnreachable.
+func (e *ChatHostUnreachableError) Is(target error) bool { return target == ErrChatHostUnreachable }
 
 // ChatHistoryMismatchDimension identifies the exact durable checkpoint fact a
 // provider replay has not reached. Callers may offer provider-history recovery

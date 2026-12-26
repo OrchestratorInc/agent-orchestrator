@@ -680,6 +680,9 @@ func Run(buildVersion string) (retErr error) {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
+	sessionSvc.SetChatHostStopper(func(ctx context.Context, id domain.SessionID) error {
+		return persistenthost.StopUnreachable(ctx, cfg.DataDir, string(id))
+	})
 	memoryReader := usagesvc.NewMemoryReader(usagesvc.MemoryReaderDeps{
 		Store: store, Runtime: runtimeAdapter, Reviewers: store, CacheTTL: 2 * time.Second,
 		ChatHostPID: func(id domain.SessionID) (int, bool) {

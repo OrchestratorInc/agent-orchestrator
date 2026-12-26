@@ -1321,6 +1321,15 @@ type ExitAgentResponse struct {
 }
 
 // ResumeAgentResponse is the body of POST /api/v1/sessions/{sessionId}/resume-agent.
+// ResumeAgentRequest is the optional body of POST
+// /api/v1/sessions/{sessionId}/resume-agent. An empty body is a normal resume.
+type ResumeAgentRequest struct {
+	// StopUnreachableHost first stops the session's old chat host process when
+	// the OS proves it runs but accepts no connection (a CHAT_RECOVERY_INCONCLUSIVE
+	// error with reason host_unreachable). The turn in progress can be lost.
+	StopUnreachableHost bool `json:"stopUnreachableHost,omitempty"`
+}
+
 type ResumeAgentResponse struct {
 	OK         bool                       `json:"ok"`
 	SessionID  domain.SessionID           `json:"sessionId"`

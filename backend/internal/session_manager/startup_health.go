@@ -50,7 +50,11 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 		_, err = m.resumeChatController(ctx, "check session", rec, project,
 			workspaceInfo(rec), false, true, "", domain.SessionInterfaceTransitionHistoryStrict)
 		if errors.Is(err, ports.ErrChatHostNotRunning) {
-			return m.recordAgentExited(ctx, rec)
+			if err := m.recordAgentExited(ctx, rec); err != nil {
+				return err
+			}
+			m.noteChatStoppedByReboot(rec.ID)
+			return nil
 		}
 		return err
 	}

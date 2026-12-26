@@ -385,6 +385,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersRenameSessionResponse":                    "RenameSessionResponse",
 	"ControllersRestoreSessionResponse":                   "RestoreSessionResponse",
 	"ControllersExitAgentResponse":                        "ExitAgentResponse",
+	"ControllersResumeAgentRequest":                       "ResumeAgentRequest",
 	"ControllersResumeAgentResponse":                      "ResumeAgentResponse",
 	"ControllersStartSessionInterfaceTransitionRequest":   "StartSessionInterfaceTransitionRequest",
 	"ControllersSessionInterfaceTransitionView":           "SessionInterfaceTransition",
@@ -4070,8 +4071,10 @@ func sessionOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/resume-agent", id: "resumeAgent", tag: "sessions",
-			summary:    "Resume an exited agent in its existing session",
-			pathParams: []any{controllers.SessionIDParam{}},
+			summary:         "Resume an exited agent in its existing session",
+			pathParams:      []any{controllers.SessionIDParam{}},
+			reqBody:         controllers.ResumeAgentRequest{},
+			optionalReqBody: true,
 			resps: []respUnit{
 				{http.StatusOK, controllers.ResumeAgentResponse{}},
 				{http.StatusNotFound, envelope.APIError{}},

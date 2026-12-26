@@ -29,7 +29,13 @@ import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
 import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, workspaceRecoveryEpoch } from "./useSessionWorkspaceFiles";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
-import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
+import {
+	resumeAgentError,
+	resumeAgentRequestBody,
+	resumeCanStopHost,
+	resumeOpenElsewhere,
+	type ResumeAgentRequestOptions,
+} from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 import type { ChatDraftExcerptReference } from "../lib/chat-drafts";
@@ -925,7 +931,7 @@ export function useConversationCommands(sessionId: string | undefined, hostId?: 
 	const resumingAgent = useIsMutating({ mutationKey: ["resume-agent", hostId ?? "local", sessionId] }) > 0;
 	const resume = useMutation({
 		mutationKey: ["resume-agent", hostId ?? "local", sessionId],
-		mutationFn: async () => {
+		mutationFn: async (options: ResumeAgentRequestOptions) => {
 			// The daemon refuses to resume a terminated session. Only a restore, which
 			// also brings its worktree back, can start it again.
 			if (terminated) {
@@ -941,6 +947,7 @@ export function useConversationCommands(sessionId: string | undefined, hostId?: 
 				"/api/v1/sessions/{sessionId}/resume-agent",
 				{
 					params: { path: { sessionId: sessionId as string } },
+					body: resumeAgentRequestBody(options),
 				},
 			);
 			if (error)
@@ -1349,10 +1356,13 @@ export function useConversationCommands(sessionId: string | undefined, hostId?: 
 			content?: Record<string, unknown>,
 		) => resolveInput.mutateAsync({ requestId, action, content }),
 		interrupt: () => interrupt.mutate({ targetSessionId: sessionId as string }),
-		resumeAgent: () => resume.mutateAsync(),
+		resumeAgent: () => resume.mutateAsync({}),
+		/** Stops the old chat process that accepts no connections, then resumes. The turn in progress can be lost. */
+		stopHostAndResume: () => resume.mutateAsync({ stopUnreachableHost: true }),
 		resumingAgent,
 		resumeError: resume.error ? apiErrorMessage(resume.error) : undefined,
 		resumeOpenElsewhere: resumeOpenElsewhere(resume.error),
+		resumeCanStopHost: resumeCanStopHost(resume.error),
 		compact: () => compact.mutateAsync(),
 		choosingSettings: chooseSettings.isPending && chooseSettings.variables?.targetSessionId === sessionId,
 		chooseSettings: (settings: TurnSettings) => chooseSettings.mutate({ targetSessionId: sessionId as string, settings }),
@@ -1364,7 +1374,7 @@ export function useConversationCommands(sessionId: string | undefined, hostId?: 
 				{ params: { path: { sessionId: sessionId as string } } },
 			);
 			if (error) throw apiErrorException(error);
-			await resume.mutateAsync();
+			await resume.mutateAsync({});
 		},
 		/** A compaction is in flight provider-side and takes seconds, so it reads as
 		 *  its own state rather than folding into the generic busy flag, which also

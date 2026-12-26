@@ -50,3 +50,17 @@ func TestExitedOnlyOnceTheProcessIsReaped(t *testing.T) {
 		t.Fatal("Exited returned true for pid 0")
 	}
 }
+
+func TestParsePSStartReadsCLocaleOutput(t *testing.T) {
+	got, err := parsePSStart("  Tue Dec 22 07:02:43 2026\n")
+	if err != nil {
+		t.Fatalf("parsePSStart: %v", err)
+	}
+	want := time.Date(2026, time.December, 22, 7, 2, 43, 0, time.Local)
+	if !got.Equal(want) {
+		t.Fatalf("parsePSStart = %s, want %s", got, want)
+	}
+	if _, err := parsePSStart("garbage"); err == nil {
+		t.Fatal("parsePSStart accepted garbage")
+	}
+}

@@ -8054,6 +8054,9 @@ export interface components {
             session: components["schemas"]["ControllersSessionView"];
             sessionId: string;
         };
+        ResumeAgentRequest: {
+            stopUnreachableHost?: boolean;
+        };
         ResumeAgentResponse: {
             ok: boolean;
             /** @enum {string} */
@@ -25603,7 +25606,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResumeAgentRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {

@@ -233,6 +233,10 @@ type Config struct {
 	// AgentBrowserToken is the agent browser's own credential
 	// (AO_AGENT_BROWSER_TOKEN). The daemon adds it; clients never see it.
 	AgentBrowserToken string
+	// ResumeChatAfterReboot resumes Chat sessions that an OS restart stopped
+	// when the daemon starts (AO_CHAT_RESUME_AFTER_REBOOT). It defaults to
+	// false: such sessions stay stopped until the principal resumes them.
+	ResumeChatAfterReboot bool
 }
 
 // Addr returns the host:port the HTTP server binds. It uses net.JoinHostPort so
@@ -533,6 +537,14 @@ func Load() (Config, error) {
 			return Config{}, err
 		}
 		cfg.CloudControlPlaneURL = u
+	}
+
+	if raw := os.Getenv("AO_CHAT_RESUME_AFTER_REBOOT"); strings.TrimSpace(raw) != "" {
+		v, err := parseToggleEnv("AO_CHAT_RESUME_AFTER_REBOOT", raw)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.ResumeChatAfterReboot = v
 	}
 
 	if raw := strings.TrimSpace(os.Getenv("AO_AGENT_BROWSER_URL")); raw != "" {

@@ -528,6 +528,10 @@ export interface ChatWorkspaceProps {
 	resumeError?: string;
 	/** resumeError says another app still holds this chat. */
 	resumeOpenElsewhere?: boolean;
+	/** resumeError says the old chat process runs but accepts no connections. */
+	resumeCanStopHost?: boolean;
+	/** Stops that old chat process, then resumes. Offered only with resumeCanStopHost. */
+	onStopHostAndResume?: () => void | Promise<unknown>;
 	onOpenShell?: () => void;
 	openingShell?: boolean;
 	shellError?: string;
@@ -883,6 +887,8 @@ function ChatWorkspaceContent({
 	resumingAgent,
 	resumeError,
 	resumeOpenElsewhere,
+	resumeCanStopHost,
+	onStopHostAndResume,
 	onOpenShell,
 	openingShell,
 	shellError,
@@ -2240,6 +2246,8 @@ function ChatWorkspaceContent({
 							resuming={resumingAgent}
 							resumeError={resumeError}
 							resumeOpenElsewhere={resumeOpenElsewhere}
+							resumeCanStopHost={resumeCanStopHost}
+							onStopHostAndResume={newWorkDisabled ? undefined : onStopHostAndResume}
 							harness={snapshot.harness}
 							onOpenShell={onOpenShell}
 							openingShell={openingShell}
@@ -3047,6 +3055,8 @@ function ControllerBanner({
 	resuming,
 	resumeError,
 	resumeOpenElsewhere,
+	resumeCanStopHost = false,
+	onStopHostAndResume,
 	harness,
 	onOpenShell,
 	openingShell,
@@ -3069,6 +3079,9 @@ function ControllerBanner({
 	resuming?: boolean;
 	resumeError?: string;
 	resumeOpenElsewhere?: boolean;
+	/** resumeError says the old chat process runs but accepts no connections. */
+	resumeCanStopHost?: boolean;
+	onStopHostAndResume?: () => void | Promise<unknown>;
 	harness?: string;
 	onOpenShell?: () => void;
 	openingShell?: boolean;
@@ -3101,6 +3114,12 @@ function ControllerBanner({
 	const restarting = Boolean(reconnecting && controller.state === "stopped" && !waking);
 	const resumeClick = () => {
 		void Promise.resolve().then(() => onResume?.()).catch(() => {});
+	};
+	// Only a failed resume that found an old process without connections offers
+	// to stop it; the principal must choose it, because a turn can be lost.
+	const offerStopHost = resumeCanStopHost && Boolean(onStopHostAndResume) && Boolean(resumeError) && !terminated && !openElsewhere;
+	const stopHostClick = () => {
+		void Promise.resolve().then(() => onStopHostAndResume?.()).catch(() => {});
 	};
 
 	// The transition coordinator intentionally stops one controller before it
@@ -3183,7 +3202,23 @@ function ControllerBanner({
 								{resumeError ?? shellError}
 							</span>
 						) : null}
+						{offerStopHost ? (
+							<span className="text-xs leading-snug text-muted-foreground">
+								{t("chat.controller.stopHostWarning")}
+							</span>
+						) : null}
 						<div className="mt-1.5 flex flex-wrap gap-2">
+							{offerStopHost ? (
+								<Button
+									type="button"
+									size="sm"
+									variant="secondary"
+									onClick={stopHostClick}
+									disabled={resuming}
+								>
+									{t("chat.controller.stopHostAndResume")}
+								</Button>
+							) : null}
 							{onResume ? (
 								<Button
 									type="button"

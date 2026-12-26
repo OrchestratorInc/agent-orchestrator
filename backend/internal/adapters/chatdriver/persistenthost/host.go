@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 )
@@ -404,7 +405,18 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		// process observation permits clearing the descriptor and falling back to
 		// native resume in a new host.
 		if hostProcessAlive(d.PID, d.StartedAt) {
-			return nil, fmt.Errorf("%w: %w", ErrOwnershipInconclusive, attachErr)
+			if !isConnRefused(attachErr) {
+				return nil, fmt.Errorf("%w: %w", ErrOwnershipInconclusive, attachErr)
+			}
+			// The host closed its listener, which it does only while it stops.
+			// Give its cleanup a moment before reporting it as unreachable.
+			alive, waitErr := waitForHostExit(ctx, d, unreachableGrace)
+			if waitErr != nil {
+				return nil, waitErr
+			}
+			if alive {
+				return nil, fmt.Errorf("%w: %w: %w", ErrOwnershipInconclusive, &ports.ChatHostUnreachableError{PID: d.PID}, attachErr)
+			}
 		}
 		// Do not remove stale ownership files here. Another starter may have
 		// already reclaimed the dead lock and published a replacement descriptor

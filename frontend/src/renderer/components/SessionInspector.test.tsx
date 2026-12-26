@@ -95,6 +95,14 @@ vi.mock("../lib/api-client", () => ({
   getApiBaseUrl: () => "http://127.0.0.1:3001",
   hasTrustedApiBaseUrl: () => false,
   subscribeApiBaseUrl: () => () => {},
+  apiErrorCode: (error: unknown) => {
+    const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+    return typeof code === "string" && code !== "" ? code : undefined;
+  },
+  apiErrorDetails: (error: unknown) => {
+    const details = typeof error === "object" && error !== null ? (error as { details?: unknown }).details : undefined;
+    return typeof details === "object" && details !== null ? (details as Record<string, unknown>) : undefined;
+  },
   apiErrorMessage: (error: unknown, fallback = "Request failed") => {
     if (error instanceof Error) return error.message;
     if (typeof error === "object" && error !== null && "message" in error) {

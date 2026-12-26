@@ -800,3 +800,28 @@ func TestLoadTelemetryRetention(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadChatResumeAfterReboot(t *testing.T) {
+	t.Setenv("AO_CHAT_RESUME_AFTER_REBOOT", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.ResumeChatAfterReboot {
+		t.Fatal("ResumeChatAfterReboot = true, want false by default")
+	}
+	for raw, want := range map[string]bool{"1": true, "true": true, "0": false, "false": false} {
+		t.Setenv("AO_CHAT_RESUME_AFTER_REBOOT", raw)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load(%q): %v", raw, err)
+		}
+		if cfg.ResumeChatAfterReboot != want {
+			t.Fatalf("ResumeChatAfterReboot for %q = %v, want %v", raw, cfg.ResumeChatAfterReboot, want)
+		}
+	}
+	t.Setenv("AO_CHAT_RESUME_AFTER_REBOOT", "sometimes")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load accepted a malformed AO_CHAT_RESUME_AFTER_REBOOT")
+	}
+}

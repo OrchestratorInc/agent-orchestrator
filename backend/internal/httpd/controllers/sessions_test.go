@@ -45,6 +45,7 @@ import (
 )
 
 type fakeSessionService struct {
+	resumeOptions         []sessionsvc.ResumeAgentOptions
 	artifactsRegistered   []string
 	artifactsUnregistered []string
 	registerArtifactsErr  error
@@ -430,6 +431,11 @@ func (f *fakeSessionService) ExitAgent(_ context.Context, id domain.SessionID) (
 	s.Status = domain.StatusExited
 	f.sessions[id] = s
 	return sessionsvc.ExitAgentOutcome{Session: s}, nil
+}
+
+func (f *fakeSessionService) ResumeAgentWith(ctx context.Context, id domain.SessionID, opts sessionsvc.ResumeAgentOptions) (sessionsvc.ResumeAgentOutcome, error) {
+	f.resumeOptions = append(f.resumeOptions, opts)
+	return f.ResumeAgent(ctx, id)
 }
 
 func (f *fakeSessionService) ResumeAgent(_ context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error) {
@@ -5559,5 +5565,30 @@ func TestSessionsAPI_DeleteSessionRefusal(t *testing.T) {
 	body, status, _ := doRequest(t, srv, http.MethodDelete, "/api/v1/sessions/ao-1", "")
 	if status != http.StatusConflict || !strings.Contains(string(body), "WORKSPACE_NOT_RELEASED") {
 		t.Fatalf("delete = %d %s, want 409 WORKSPACE_NOT_RELEASED", status, body)
+	}
+}
+
+func TestResumeAgentPassesTheStopUnreachableHostChoice(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{body: "", want: false},
+		{body: `{}`, want: false},
+		{body: `{"stopUnreachableHost":true}`, want: true},
+	} {
+		body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/resume-agent", tc.body)
+		if status != http.StatusOK {
+			t.Fatalf("resume agent with %q = %d, want 200; body=%s", tc.body, status, body)
+		}
+		last := svc.resumeOptions[len(svc.resumeOptions)-1]
+		if last.StopUnreachableHost != tc.want {
+			t.Fatalf("body %q: StopUnreachableHost = %v, want %v", tc.body, last.StopUnreachableHost, tc.want)
+		}
+	}
+	if _, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/resume-agent", `{"stopUnreachableHost":`); status != http.StatusBadRequest {
+		t.Fatalf("malformed body status = %d, want 400", status)
 	}
 }

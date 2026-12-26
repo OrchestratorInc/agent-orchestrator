@@ -115,6 +115,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	agentResuming,
 	controllerResumeError,
 	controllerResumeOpenElsewhere,
+	controllerResumeCanStopHost,
 	newWorkDisabled,
 	arriving,
 	onConversationWorkChange,
@@ -182,6 +183,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	controllerResumeError?: string;
 	/** controllerResumeError says another app still holds this chat. */
 	controllerResumeOpenElsewhere?: boolean;
+	/** controllerResumeError says the old chat process runs but accepts no connections. */
+	controllerResumeCanStopHost?: boolean;
 	/** An interface handoff fences new agent work while current-turn decisions remain available. */
 	newWorkDisabled?: boolean;
 	/** A switch from the terminal is under way and the conversation is not readable yet. */
@@ -861,6 +864,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				resumingAgent={commands.resumingAgent || (renderSnapshot.controller.state === "hibernated" && controllerBusy)}
 				resumeError={commands.resumeError ?? controllerResumeError}
 				resumeOpenElsewhere={commands.resumeError ? commands.resumeOpenElsewhere : controllerResumeOpenElsewhere}
+				resumeCanStopHost={commands.resumeError ? commands.resumeCanStopHost : controllerResumeCanStopHost}
+				onStopHostAndResume={() => {
+					void commands.stopHostAndResume().catch(() => {});
+				}}
 				onOpenShell={onOpenShell}
 				openingShell={openingShell}
 				shellError={shellError}

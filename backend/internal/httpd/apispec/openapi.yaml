@@ -12829,6 +12829,11 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeAgentRequest'
       responses:
         "200":
           content:
@@ -23158,6 +23163,11 @@ components:
       - sessionId
       - restoreMode
       - session
+      type: object
+    ResumeAgentRequest:
+      properties:
+        stopUnreachableHost:
+          type: boolean
       type: object
     ResumeAgentResponse:
       properties:

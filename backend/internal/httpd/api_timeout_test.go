@@ -83,6 +83,10 @@ func (s *timeoutProbeSessionService) recordBudget(t *testing.T) time.Duration {
 	}
 }
 
+func (s *timeoutProbeSessionService) ResumeAgentWith(ctx context.Context, id domain.SessionID, _ sessionsvc.ResumeAgentOptions) (sessionsvc.ResumeAgentOutcome, error) {
+	return s.ResumeAgent(ctx, id)
+}
+
 func (s *timeoutProbeSessionService) ResumeAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error) {
 	// An import's first open extends the budget by its Setup steps; with none
 	// the request keeps its base budget.
