@@ -6419,6 +6419,7 @@
 	"bots.working.web": "Looking it up online",
 	"bots.working.waiting": "Waiting for the worker",
 	"bots.working.working": "Working on it",
+	"bots.working.typing": "Typing",
 	"bots.working.you": "Waiting on you",
 	"chat.botYou": "You",
 	"chat.cancelReply": "Cancel reply",

@@ -6346,6 +6346,7 @@
 	"bots.working.web": "Sucht online danach",
 	"bots.working.waiting": "Warten auf den Worker",
 	"bots.working.working": "Arbeitet daran",
+	"bots.working.typing": "Schreibt",
 	"chat.botYou": "Du",
 	"chat.cancelReply": "Antwort abbrechen",
 	"chat.botReply": "Antworten",

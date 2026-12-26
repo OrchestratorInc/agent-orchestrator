@@ -7,12 +7,12 @@ import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 const NONE: ReadonlyMap<string, SubagentSession> = new Map();
 const hostsWithoutSubagents = new Set<string>();
 
-/** The subagents a session started, by session id. The workspace list leaves them out. */
+/** The subagents a session started, by session id, or undefined until they are first read. The workspace list leaves them out. */
 export function useSubagentSessions(
 	parentSessionId: string | undefined,
 	hostId?: string,
-): ReadonlyMap<string, SubagentSession> {
-	const { data } = useQuery({
+): ReadonlyMap<string, SubagentSession> | undefined {
+	const { data, isError } = useQuery({
 		queryKey: [...workspaceQueryKeyForHost(hostId), "subagents", parentSessionId],
 		queryFn: async ({ signal }) => {
 			if (hostsWithoutSubagents.has(hostId ?? "")) return [];
@@ -30,5 +30,5 @@ export function useSubagentSessions(
 		},
 		enabled: Boolean(parentSessionId),
 	});
-	return useMemo(() => (data ? new Map(data.map((session) => [session.id, session])) : NONE), [data]);
+	return useMemo(() => (data ? new Map(data.map((session) => [session.id, session])) : isError ? NONE : undefined), [data, isError]);
 }

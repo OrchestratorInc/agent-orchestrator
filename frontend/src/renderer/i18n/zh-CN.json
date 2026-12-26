@@ -6328,6 +6328,7 @@
 	"bots.working.web": "正在上网查找",
 	"bots.working.waiting": "正在等待工作代理",
 	"bots.working.working": "正在处理",
+	"bots.working.typing": "正在输入",
 	"chat.botYou": "你",
 	"chat.cancelReply": "取消回复",
 	"chat.botReply": "回复",
