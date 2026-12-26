@@ -18305,7 +18305,7 @@ components:
             format: uuid
         model:
           type: string
-          pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}(\[[A-Za-z0-9._=,-]{0,200}\])?$'
         reasoningEffort:
           type: string
           enum: [none, minimal, low, medium, high, xhigh, max, ultra]
@@ -23089,8 +23089,13 @@ components:
           maxLength: 80
         model:
           type: string
-          description: Empty resets to the session's model.
-          pattern: '^([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})?$'
+          description: Empty resets to the session's model. The entire ID, including any bracketed parameters, must fit in 200 characters.
+          anyOf:
+            - type: string
+              pattern: '^([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})?$'
+            - type: string
+              pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\[[A-Za-z0-9._=,-]*\]$'
+              maxLength: 200
         reasoningEffort:
           type: string
           description: Omitted alongside model, the side chat uses the model's default effort.
@@ -23487,7 +23492,7 @@ components:
       properties:
         model:
           type: string
-          pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}(\[[A-Za-z0-9._=,-]{0,200}\])?$'
           description: >-
             A model of the harness's own or, on a custom model connection,
             one of its models or manualModels. To return to the connection's
