@@ -354,6 +354,20 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "back on Claude", model: "sonnet", reasoningEffort: "low" });
 		});
 
+		it.each(["before", "after"])("never carries a picked agent into another session, sending %s returning", async (when) => {
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			const surface = (id: string) => <QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession, id }} /></QueryClientProvider>;
+			const view = render(surface(session.id));
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.agents.length).toBeGreaterThan(1));
+			act(() => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.onPendingChange({ harness: "claude-code", model: "sonnet" }));
+			view.rerender(surface("session-2"));
+			if (when === "after") view.rerender(surface(session.id));
+			expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.pending).toBeUndefined();
+			await act(async () => { await cloudMocks.chatProps.mock.lastCall?.[0].onSend("spawn a worker", undefined, "other-session"); });
+			expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
+			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(1);
+		});
+
 		it("keeps the draft and says why when the switch is refused", async () => {
 			cloudMocks.startInterfaceTransition.mockReset().mockRejectedValue(
 				new CloudCpError("The session's owner has no valid cursor login.", { status: 409, code: "AGENT_LOGIN_REQUIRED" }));

@@ -3258,13 +3258,15 @@ export function CloudSessionChatSurface({
 	}, [steerClock, steerDeadline]);
 	// Choosing another agent only records the choice; the switch runs with the next message.
 	const cloudSwitch = useCloudAgentSwitch(session);
-	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
+	const [sessionPick, setSessionPick] = useState<{ sessionId: string; pick: PendingAgentSwitch }>();
+	const chosenSwitch = sessionPick?.sessionId === session.id ? sessionPick.pick : undefined;
+	const setChosenSwitch = useCallback((pick: PendingAgentSwitch | undefined) => setSessionPick(pick && { sessionId: session.id, pick }), [session.id]);
 	const pendingSwitch = chosenSwitch?.harness !== session.provider ? chosenSwitch : undefined;
 	// A pick whose agent the session now runs is done; one is dropped when another tab
 	// comes forward, so a message typed on coming back cannot go to an agent no longer meant.
 	useEffect(() => {
-		if (chosenSwitch && (chosenSwitch.harness === session.provider || !chatInFront)) setChosenSwitch(undefined);
-	}, [chatInFront, chosenSwitch, session.provider]);
+		if (sessionPick && (sessionPick.sessionId !== session.id || sessionPick.pick.harness === session.provider || !chatInFront)) setSessionPick(undefined);
+	}, [chatInFront, session.id, session.provider, sessionPick]);
 	const [switchError, setSwitchError] = useState<unknown>();
 	useEffect(() => {
 		if (switchError) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
@@ -3760,7 +3762,7 @@ export function CloudSessionChatSurface({
 		harnessView: "cloud",
 		pendingPermissionModes: sessionApprovalModes,
 		account,
-	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId, sessionApprovalModes]);
+	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId, sessionApprovalModes, setChosenSwitch]);
 	const pickerModels = useMemo(() => [
 		...listedModels,
 		...(catalogQuery.data ? unavailableCloudModels(session.provider, catalogQuery.data) : [])
@@ -4455,9 +4457,10 @@ export function CloudSessionChatSurface({
 					// The switch starts first; the message, sent while it runs, waits for
 					// the new agent. Nothing was sent if the switch is refused, so the
 					// draft stays and the pick is dropped.
+					const dropSentPick = () => setSessionPick((current) => current?.pick === pendingSwitch ? undefined : current);
 					return cloudSwitch.start(pendingSwitch).then(
 						() => {
-							setChosenSwitch(undefined);
+							dropSentPick();
 							if (cloud) {
 								const targetKey = `cloud-chat-settings:${cloud.orgId}:${session.id}:${pendingSwitch.harness}`;
 								rememberAgentSwitchPick(targetKey, pendingSwitch);
@@ -4468,7 +4471,7 @@ export function CloudSessionChatSurface({
 							return sendMessage(true);
 						},
 						(error: unknown) => {
-							setChosenSwitch(undefined);
+							dropSentPick();
 							setSwitchError(error);
 							throw Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
 						},
