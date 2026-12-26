@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/text/encoding/unicode"
 )
 
 func TestParseHeadSkipsScriptBodies(t *testing.T) {
@@ -257,10 +259,27 @@ func TestPreviewJoinedCallerSurvivesFirstCallerLeaving(t *testing.T) {
 }
 
 func TestPreviewStopsReadingAtHeadClose(t *testing.T) {
+	const head = `<html><head><title>Café guide</title><meta name="description" content="Coffee in Zürich"></head><body>`
+	t.Run("UTF-8", func(t *testing.T) {
+		checkPreviewAtHeadClose(t, head)
+	})
+	for name, order := range map[string]unicode.Endianness{"UTF-16LE": unicode.LittleEndian, "UTF-16BE": unicode.BigEndian} {
+		t.Run(name, func(t *testing.T) {
+			encoded, err := unicode.UTF16(order, unicode.UseBOM).NewEncoder().String(head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkPreviewAtHeadClose(t, encoded)
+		})
+	}
+}
+
+func checkPreviewAtHeadClose(t *testing.T, head string) {
+	t.Helper()
 	bodyDone := make(chan struct{})
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = io.WriteString(w, `<html><head><title>Fast head</title></head><body>`)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, head)
 		w.(http.Flusher).Flush()
 		<-bodyDone
 	}))
@@ -275,8 +294,8 @@ func TestPreviewStopsReadingAtHeadClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Preview: %v", err)
 	}
-	if p.Title != "Fast head" {
-		t.Fatalf("title = %q", p.Title)
+	if p.Title != "Café guide" || p.Description != "Coffee in Zürich" {
+		t.Fatalf("title = %q, description = %q", p.Title, p.Description)
 	}
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("Preview waited %s for a body it does not need", elapsed)
