@@ -13,9 +13,11 @@ read the issue or opened the diff.
 line, tell them what will be different if they merge and why that matters.
 Use words they'd recognize from using or maintaining the product.
 
-Then help them decide whether to merge. What would you want to know
-before taking responsibility for this change? Give them the essentials
-in 30 seconds. Let the decision shape the [description](examples.md).
+**Assume they stop after the first few lines.** Could they explain to
+another teammate what was wrong, what this PR does about it, who it
+affects and what might give them pause? Give them that picture while
+they skim. Use the rest to back it up and help them decide whether to
+merge. The [examples](examples.md) show different ways to do this.
 
 - **Would you merge now?** Give your honest confidence and the strongest
   reason against. Separate the judgment call from regression risk. Even an
@@ -28,10 +30,6 @@ in 30 seconds. Let the decision shape the [description](examples.md).
 - **What proves it?** Give the decisive check and result in plain words,
   including failures and important gaps. Distinguish what you observed
   from what you expect. Missing proof means an incomplete draft.
-
-Read just the opening as that teammate. What would you think changed,
-and for whom? If you'd come away with the wrong idea, rewrite it. For
-example, where you ran a benchmark can sound like a limit on who benefits.
 
 Use counts when they explain review effort. Verify additions plus deletions
 with `git diff --numstat <base>...HEAD` or the final PR file list.

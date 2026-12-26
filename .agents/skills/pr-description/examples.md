@@ -16,30 +16,31 @@ decision. Type checks and the test suite were left to CI. Tests kept: none.
 
 ## A measured speedup
 
-**The memory window and `ao session top` can show memory use much faster
-when many chats are running.** With 50 live chats on Linux, the wait fell
-from about 1.3 seconds to under a tenth of a second.
+**The memory window and `ao session top` no longer start two processes
+per chat on every refresh on macOS and Linux.** With 50 live chats on Linux,
+the wait fell from 1.3 seconds to under a tenth of a second. A stopped
+chat can now stay visible for up to two seconds.
 
-The memory reader already filters out stopped chats. Removing a redundant
-check saves two process launches per chat on macOS and Linux. Windows
-already avoided that cost.
+One process list already tells us which chats are running, so we can drop
+the separate checks. Windows already avoided that cost.
 
 | Linux, two runs per build | Before | After |
 | --- | --- | --- |
 | Median response time | 1.34–1.35 s | 84–88 ms |
 | Chats listed | 50 | 50 |
 
-I'd merge. A stopped chat can stay visible for up to two seconds
-between refreshes. Killing a host dropped its row on the next
-fresh reading. No Mac or Windows timings. Five local suite failures also
+I'd merge. Killing a host dropped its row on the next fresh reading.
+No Mac or Windows timings. Five local suite failures also
 fail on main. Tests kept: none.
 
 [Source PR #12926](https://github.com/OrchestratorInc/agent-orchestrator/pull/12926)
 
 ## A product decision inside a small fix
 
-**The Windows installer now uses npm for OpenCode because winget dropped
-the package.** In 14 days the app recorded 63 attempts to install OpenCode
+**The Windows installer switches to npm for OpenCode because winget dropped
+the package.** Anyone without npm now has to install it first.
+
+In 14 days the app recorded 63 attempts to install OpenCode
 through winget on Windows. All failed, affecting 40 people. Removing the
 two-line override reuses the existing npm plan.
 
