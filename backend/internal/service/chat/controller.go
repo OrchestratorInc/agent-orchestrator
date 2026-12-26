@@ -3402,7 +3402,7 @@ var errQueuedSwitchMoved = errors.New("the queue changed before the switch for a
 
 func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMayStay bool, forQueuedTurn string) error {
 	if queueHoldMayStay && forQueuedTurn == "" {
-		if !c.sendMu.TryLock() {
+		if !lockWithin(ctx, &c.sendMu, 100*time.Millisecond) {
 			return ErrTurnRunning
 		}
 	} else {
