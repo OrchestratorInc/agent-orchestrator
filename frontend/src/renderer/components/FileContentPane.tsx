@@ -205,6 +205,7 @@ export function FileContentPane({
 	const singleView = source.kind === "artifact";
 	const [editing, setEditing] = useState(false);
 	useEffect(() => onEditingChange?.(editing), [editing, onEditingChange]);
+	useEffect(() => () => onEditingChange?.(false), [onEditingChange]);
 	const [draft, setDraft] = useState("");
 	const [draftFingerprint, setDraftFingerprint] = useState("");
 	const [saving, setSaving] = useState(false);

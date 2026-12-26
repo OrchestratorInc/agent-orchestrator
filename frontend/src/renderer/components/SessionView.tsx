@@ -3446,12 +3446,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			setFilesPoppedOut(false);
 			transitionInspectorView("artifacts");
 			setInspectorOpenForSession(uiSessionId, true);
+			setArtifactsUnseen(uiSessionId, false);
 			setArtifactRequestsBySession((current) => ({
 				...current,
 				[uiSessionId]: { feedback: target.feedback, path: target.path, key: nextArtifactRequestKey() },
 			}));
 		},
-		[openFullscreenArtifact, sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
+		[openFullscreenArtifact, sessionId, setArtifactsUnseen, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
 	);
 
 	const editingArtifactRef = useRef(false);

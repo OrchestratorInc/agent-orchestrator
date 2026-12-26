@@ -1035,6 +1035,10 @@ export function SessionArtifactsView({
 		onEditingChange?.(editingSelected);
 		return () => onEditingChange?.(false);
 	}, [editingSelected, onEditingChange]);
+	const listShown = active && !selected;
+	useEffect(() => {
+		if (listShown) useUiStore.getState().setArtifactsUnseen(uiKey, false);
+	}, [listShown, uiKey]);
 	const artifactRow = (artifact: SessionArtifact): ArtifactRow => {
 		const hostLink = hostId ? findHostShareLink(hostShareLinks, hostId, session.id, artifact) : undefined;
 		const shareUrl = artifact.shareUrl ?? hostLink?.url;
