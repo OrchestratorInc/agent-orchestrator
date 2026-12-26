@@ -183,6 +183,15 @@ describe("QueuedMessageDock order and steering", () => {
 		expect(texts).toEqual(["first queued", "second queued", "just sent"]);
 	});
 
+	it("says that queued messages wait for the turn to end, and says editing while one is edited", () => {
+		const { rerender } = render(<QueuedMessageDock messages={queuedMessages(["first queued"])} />);
+		const toggle = screen.getByTestId("queued-message-toggle");
+		expect(toggle).toHaveTextContent("1 Queued Message · Waiting for the turn to end");
+		rerender(<QueuedMessageDock messages={queuedMessages(["first queued"])} editingTurnId="queued-1" />);
+		expect(screen.getByTestId("queued-message-toggle")).toHaveTextContent("1 Queued Message · editing");
+		expect(screen.getByTestId("queued-message-toggle")).not.toHaveTextContent("Waiting for the turn to end");
+	});
+
 	it("keeps every row's actions and grip in place while a new message is sent", () => {
 		const props = {
 			canSteer: true,
