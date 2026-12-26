@@ -66,6 +66,8 @@ type ReviewerObserver interface {
 	ApplyReviewerObservations(ctx context.Context, pass ReviewerObservationPass) error
 }
 
+const ChatAccountSignedInEvent = "chat.account.signed-in"
+
 // ActivitySignal is pushed by the agent hooks. Only a Valid activity state is
 // authoritative; a stale/absent one is ignored rather than read as idleness.
 // AgentSessionID may be supplied independently by metadata-only hooks such as

@@ -1248,7 +1248,7 @@ retryProjection:
 	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
 	died := (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited &&
 		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
-	quiescedWithMergePolicy := prevState != domain.ActivityIdle && prevState != domain.ActivityExited &&
+	quiescedWithMergePolicy := s.Event != ports.ChatAccountSignedInEvent && prevState != domain.ActivityIdle && prevState != domain.ActivityExited &&
 		(next.Activity.State == domain.ActivityIdle || next.Activity.State == domain.ActivityExited) &&
 		!next.IsTerminated && canAutoArchiveOnPRMerge(next) && m.completionTerminator != nil
 	// Recorded under the lock, so turn starts and ends land in activity-commit order.

@@ -9,21 +9,22 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-const SignedInEvent = "chat.account.signed-in"
+const SignedInEvent = ports.ChatAccountSignedInEvent
 
 func (s *Service) ReleaseLoginHold(ctx context.Context, id domain.SessionID, confirmedAt time.Time) error {
 	if s.sessions == nil || s.activity == nil {
 		return nil
 	}
 	controller, _ := s.Controller(id)
-	if controller != nil {
-		controller.sendMu.Lock()
-		defer controller.sendMu.Unlock()
-		controller.loginHoldMu.Lock()
-		defer controller.loginHoldMu.Unlock()
-		if controller.busy() {
-			return nil
-		}
+	if controller == nil {
+		return nil
+	}
+	controller.sendMu.Lock()
+	defer controller.sendMu.Unlock()
+	controller.loginHoldMu.Lock()
+	defer controller.loginHoldMu.Unlock()
+	if controller.busy() {
+		return nil
 	}
 	rec, ok, err := s.sessions.GetSession(ctx, id)
 	if err != nil || !ok {
@@ -35,7 +36,7 @@ func (s *Service) ReleaseLoginHold(ctx context.Context, id domain.SessionID, con
 	if rec.Activity.State != domain.ActivityWaitingInput || rec.Metadata.ControllerGeneration == "" {
 		return nil
 	}
-	if controller != nil && rec.Metadata.ControllerGeneration != controller.generation {
+	if rec.Metadata.ControllerGeneration != controller.generation {
 		return nil
 	}
 	conversation, err := s.store.ConversationForSession(ctx, id)
