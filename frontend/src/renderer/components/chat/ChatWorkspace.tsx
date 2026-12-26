@@ -9552,10 +9552,25 @@ const QUEUED_DELETE_PRESS_GUARD_RADIUS = 4;
 function useQueuedDeleteGuard() {
 	const pressPoint = useRef<{ x: number; y: number } | undefined>(undefined);
 	const guardedPoint = useRef<{ x: number; y: number; until: number } | undefined>(undefined);
-	const swallowedPointers = useRef(new Set<number>());
+	// Pointers whose pointerdown was swallowed. Tracked so the matching click is
+	// swallowed too, even if the button is held until the guard window expires.
+	const suppressedPointers = useRef(new Set<number>());
 	const swallow = (event: { preventDefault: () => void; stopPropagation: () => void }) => {
 		event.preventDefault();
 		event.stopPropagation();
+	};
+	const activeAt = (x: number, y: number): boolean => {
+		const point = guardedPoint.current;
+		if (!point) return false;
+		if (performance.now() >= point.until) {
+			guardedPoint.current = undefined;
+			return false;
+		}
+		if (Math.hypot(x - point.x, y - point.y) > QUEUED_DELETE_PRESS_GUARD_RADIUS) {
+			guardedPoint.current = undefined;
+			return false;
+		}
+		return true;
 	};
 	const arm = useCallback(() => {
 		const point = pressPoint.current;
@@ -9565,16 +9580,23 @@ function useQueuedDeleteGuard() {
 	const guardProps = useMemo(
 		() => ({
 			onPointerDownCapture: (event: ReactPointerEvent<HTMLElement>) => {
-				swallowedPointers.current.delete(event.pointerId);
-				const point = guardedPoint.current;
-				if (!point || performance.now() >= point.until) return;
-				if (Math.hypot(event.clientX - point.x, event.clientY - point.y) > QUEUED_DELETE_PRESS_GUARD_RADIUS) return;
-				swallowedPointers.current.add(event.pointerId);
+				suppressedPointers.current.delete(event.pointerId);
+				if (!activeAt(event.clientX, event.clientY)) return;
+				suppressedPointers.current.add(event.pointerId);
 				swallow(event);
 			},
+			onPointerCancelCapture: (event: ReactPointerEvent<HTMLElement>) => {
+				suppressedPointers.current.delete(event.pointerId);
+			},
 			onClickCapture: (event: ReactMouseEvent<HTMLElement>) => {
-				const pointerId = (event.nativeEvent as PointerEvent).pointerId;
-				if (pointerId !== undefined && swallowedPointers.current.delete(pointerId)) {
+				const nativePointerId = (event.nativeEvent as Partial<PointerEvent>).pointerId;
+				if (typeof nativePointerId === "number" && suppressedPointers.current.delete(nativePointerId)) {
+					swallow(event);
+					return;
+				}
+				// Keyboard activation has no pointer position. Do not let a guard
+				// from an earlier mouse press swallow it.
+				if (event.detail > 0 && activeAt(event.clientX, event.clientY)) {
 					swallow(event);
 					return;
 				}
