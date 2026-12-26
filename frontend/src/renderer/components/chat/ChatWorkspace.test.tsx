@@ -657,20 +657,27 @@ describe("Chat message timestamps", () => {
 });
 
 describe("ChatWorkspace timeline", () => {
-	it("brings the reader to their prompt when they send after scrolling away", () => {
-		const snapshot = chatFixtureLongHistory(8);
-		const view = render(<ChatWorkspace snapshot={snapshot} />);
-		const log = screen.getByRole("log");
-		stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 1000 });
-		// Reading older turns: the upward wheel holds the follow, and the scroll it causes releases it.
-		fireEvent.wheel(log, { deltaY: -120 });
-		fireEvent.scroll(log);
-		expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+	it("lands on the sent prompt without gliding after scrolling away", () => {
+		vi.stubEnv("MODE", "production");
+		try {
+			const snapshot = chatFixtureLongHistory(8);
+			const view = render(<ChatWorkspace snapshot={snapshot} />);
+			const log = screen.getByRole("log");
+			log.scrollTo = vi.fn();
+			stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 1000 });
+			// Reading older turns: the upward wheel holds the follow, and the scroll it causes releases it.
+			fireEvent.wheel(log, { deltaY: -120 });
+			fireEvent.scroll(log);
+			expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
 
-		const localEchos = [{ clientMessageId: "send-after-reading", text: "New question", createdAt: "2026-09-09T00:00:00Z" }];
-		view.rerender(<ChatWorkspace snapshot={snapshot} localEchos={localEchos} />);
-		expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
-		expect(log.scrollTop).toBe(4000);
+			const localEchos = [{ clientMessageId: "send-after-reading", text: "New question", createdAt: "2026-09-09T00:00:00Z" }];
+			view.rerender(<ChatWorkspace snapshot={snapshot} localEchos={localEchos} />);
+			expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+			expect(log.scrollTop).toBe(4000);
+			expect(log.scrollTo).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	// A Cloud chat shows a send only once the control plane has it, so no local echo appears.
@@ -7490,30 +7497,19 @@ describe("ChatWorkspace timeline", () => {
 		}
 	});
 
-	it("fades the welcome heading out in place on the first send instead of popping it off", () => {
-		vi.useFakeTimers();
-		try {
-			const snapshot = idleSnapshot(chatFixtureEmpty);
-			const view = render(<ChatWorkspace snapshot={snapshot} />);
-			const headingText = screen.getByRole("heading", { name: chatWelcomeHeadingPattern() }).textContent!;
-			expect(screen.getAllByText(headingText)).toHaveLength(1);
+	it("docks the composer and replaces the welcome heading with the first message immediately", () => {
+		const snapshot = idleSnapshot(chatFixtureEmpty);
+		const view = render(<ChatWorkspace snapshot={snapshot} />);
+		const headingText = screen.getByRole("heading", { name: chatWelcomeHeadingPattern() }).textContent!;
+		expect(screen.getAllByText(headingText)).toHaveLength(1);
 
-			const localEchos = [{ clientMessageId: "first", text: "hello", createdAt: "2026-09-09T00:00:00Z" }];
-			view.rerender(<ChatWorkspace snapshot={snapshot} localEchos={localEchos} />);
+		const localEchos = [{ clientMessageId: "first", text: "hello", createdAt: "2026-09-09T00:00:00Z" }];
+		view.rerender(<ChatWorkspace snapshot={snapshot} localEchos={localEchos} />);
 
-			// The real heading is gone, a hidden copy fades where it stood, and then it is removed.
-			expect(screen.queryByRole("heading", { name: headingText })).not.toBeInTheDocument();
-			const leaving = screen.getByText(headingText);
-			expect(leaving).toHaveAttribute("aria-hidden", "true");
-			expect(leaving).toHaveClass("chat-welcome-leaving");
-
-			act(() => {
-				vi.advanceTimersByTime(200);
-			});
-			expect(screen.queryByText(headingText)).not.toBeInTheDocument();
-		} finally {
-			vi.useRealTimers();
-		}
+		expect(screen.queryByText(headingText)).not.toBeInTheDocument();
+		expect(screen.getByRole("log")).toHaveTextContent("hello");
+		expect(screen.getByTestId("chat-conversation-panel").querySelector("[data-composer-placement='dock']")).not.toBeNull();
+		expect(document.querySelector("[data-composer-motion]")).toBeNull();
 	});
 
 	it("centers an empty-chat welcome heading above the shortcut hint", () => {
