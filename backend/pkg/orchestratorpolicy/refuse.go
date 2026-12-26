@@ -46,7 +46,7 @@ func (s *scan) refuse(node syntax.Node) {
 			break
 		}
 		args := s.values(n.Args)
-		at := s.runs(args)
+		at := s.runs(args, true)
 		program := programName(args[at])
 		programs = append([]string{program}, s.finds(program, args[at+1:])...)
 		if !args[at].known { // "$@" runs what it was given, and any word of that may be the program
@@ -118,9 +118,10 @@ func programName(arg value) string { return filepath.Base(strings.TrimPrefix(arg
 var shellPrefixes = []string{"nocorrect", "noglob", "repeat"}
 
 // runs is the index of the program args run, past the wrappers before it. A
-// function with a wrapper's name is no wrapper, where the shell looks for one.
-func (s *scan) runs(args []value) int {
-	at, functions := 0, true
+// function with a wrapper's name is no wrapper where the shell looks for one:
+// functions is false for a command that another program runs, such as find.
+func (s *scan) runs(args []value, functions bool) int {
+	at := 0
 	for {
 		name := programName(args[at])
 		options, ok := wrappers[name]
@@ -142,7 +143,7 @@ func (s *scan) finds(program string, args []value) []string {
 	for i, a := range args {
 		if program == "find" && slices.Contains([]string{"-exec", "-execdir", "-ok", "-okdir"}, a.text) && i+1 < len(args) {
 			command := args[i+1:]
-			programs = append(programs, programName(command[s.runs(command)]))
+			programs = append(programs, programName(command[s.runs(command, false)]))
 		}
 	}
 	return programs
