@@ -5,20 +5,22 @@ import {
 	KeyboardSensor,
 	PointerSensor,
 	closestCenter,
+	type Active,
 	type DragEndEvent,
 	type DragStartEvent,
 	type Modifier,
+	type Over,
 	useSensor,
 	useSensors,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { ChevronDown, Circle, CornerDownLeft, GripVertical, Pencil, Trash2 } from "@/components/app-icons";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { SortableDropLine } from "../SortableDropLine";
 import type { ConversationContentSummary, ConversationMessage } from "../../types/conversation";
 import { useTranslation } from "react-i18next";
 import { attachmentName, attachmentURL, IMAGE_ATTACHMENT_PATH, labelInlineImages, stagedAttachmentParts } from "./messageAttachments";
@@ -122,23 +124,6 @@ function reorderById(ids: string[], activeId: string, overId: string): string[] 
 	const [moved] = next.splice(from, 1);
 	next.splice(to, 0, moved);
 	return next;
-}
-
-function sortableRowStyle({
-	transform,
-	transition,
-	isDragging,
-	isReordering,
-}: {
-	transform: { x: number; y: number; scaleX: number; scaleY: number } | null;
-	transition: string | undefined;
-	isDragging: boolean;
-	isReordering: boolean;
-}): CSSProperties {
-	return {
-		transform: transform ? CSS.Transform.toString({ ...transform, x: 0, scaleX: 1, scaleY: 1 }) : undefined,
-		transition: isDragging || isReordering ? "none" : transition,
-	};
 }
 
 function QueuedMessageRowContent({
@@ -475,7 +460,7 @@ function SortableQueuedMessageRow({
 	dragSnapshot?: DragRowSnapshot | null;
 	onRowHoverChange?: (turnId: string | null) => void;
 }) {
-	const { attributes, listeners, setActivatorNodeRef, setNodeRef, transform, transition, isDragging } =
+	const { attributes, listeners, setActivatorNodeRef, setNodeRef, isDragging } =
 		useSortable({
 			id: turnId,
 			disabled: !reorderEnabled,
@@ -488,14 +473,8 @@ function SortableQueuedMessageRow({
 			ref={setNodeRef}
 			className={cn(
 				"queue-dock-row group/queued-row w-full min-w-0 max-w-full overflow-hidden",
-				isDragging && "relative cursor-grabbing opacity-60",
+				isDragging && "opacity-60",
 			)}
-			style={sortableRowStyle({
-				transform,
-				transition,
-				isDragging,
-				isReordering: Boolean(isReordering),
-			})}
 			data-dragging={isDragging ? "true" : undefined}
 			data-testid={`queued-message-${turnId}`}
 			aria-hidden={hiddenFromView ? true : undefined}
@@ -776,6 +755,11 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		[canSteer, hoveredTurnId, suppressHoverSteer],
 	);
 
+	const dropOrder = useCallback(
+		(active: Active, over: Over) => ({ ids: displayTurnIds, next: reorderById(displayTurnIds, String(active.id), String(over.id)) }),
+		[displayTurnIds],
+	);
+
 	const onDragEnd = useCallback(
 		({ active, over }: DragEndEvent) => {
 			setIsReordering(false);
@@ -783,7 +767,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 			setHoveredTurnId(null);
 			suppressHoverSteer();
 			if (!over || !onReorderQueuedTurns) return;
-			const nextDisplay = reorderById(displayTurnIds, String(active.id), String(over.id));
+			const nextDisplay = dropOrder(active, over).next;
 			if (!nextDisplay) return;
 			setReorderError(undefined);
 			flushSync(() => setDisplayOrder(nextDisplay));
@@ -794,7 +778,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 				);
 			});
 		},
-		[displayTurnIds, onReorderQueuedTurns, suppressHoverSteer],
+		[dropOrder, onReorderQueuedTurns, suppressHoverSteer],
 	);
 
 	const rowProps = {
@@ -868,6 +852,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 						onDragStart={onDragStart}
 						sensors={reorderSensors}
 					>
+						<SortableDropLine order={dropOrder} />
 						<SortableContext items={displayTurnIds} strategy={verticalListSortingStrategy}>
 							<div
 								ref={scrollRef}

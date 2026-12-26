@@ -134,3 +134,28 @@ it.each([true, false])("lays the focused member's close over its name's end, sho
 	// The member keeps its icon on hover.
 	expect(focused.querySelector("svg")?.parentElement).not.toHaveClass("group-hover:opacity-0");
 });
+
+it("folds other sessions' panes into a count once there are two or more", () => {
+	const onSelect = vi.fn();
+	const member = (key: string, label: string) => ({ key, label, icon: null, onSelect: key === "session:b" ? onSelect : vi.fn(), onClose: vi.fn() });
+	const { container, getByRole, queryByText } = render(
+		<TooltipProvider>
+			<SplitGroupTab
+				active
+				focusedKey="session:a"
+				members={[member("session", "Greeting"), member("session:a", "Plan"), member("session:b", "Write"), member("session:c", "Review")]}
+				menu={{ kind: "group", onUngroup: vi.fn() }}
+			/>
+		</TooltipProvider>,
+	);
+	// This session's tab keeps its name; the other sessions are a count, the
+	// focused one too, so the tab keeps its width as focus moves.
+	expect([...container.querySelectorAll("[data-split-member]")].map((node) => node.getAttribute("data-split-member"))).toEqual(["session"]);
+	expect(queryByText("Write")).toBeNull();
+	const folded = getByRole("tab", { name: "Plan, Write, Review" });
+	expect(folded).toHaveTextContent("+3");
+	expect(folded).toHaveAttribute("aria-selected", "true");
+	// A press moves on to the pane after the focused one.
+	fireEvent.click(folded);
+	expect(onSelect).toHaveBeenCalled();
+});
