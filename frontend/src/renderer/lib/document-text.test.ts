@@ -22,7 +22,7 @@ const book = (extra: Record<string, string> = {}) => zip({
 });
 
 const odt = (content: string, manifest = "<manifest/>") => zip({
-	"content.xml": `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><office:body><office:text>${content}</office:text></office:body></office:document-content>`,
+	"content.xml": `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:form="urn:oasis:names:tc:opendocument:xmlns:form:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:body><office:text>${content}</office:text></office:body></office:document-content>`,
 	"META-INF/manifest.xml": manifest,
 });
 
@@ -85,6 +85,23 @@ describe("ODT", () => {
 		expect(await readDocumentText(file, "odt", 36)).toEqual({ text: "a [see here]b\nc [see here]\td e\tf tai", more: true });
 	});
 
+	it("shows what list and combo boxes hold now, and never a hidden or password control", async () => {
+		const list = (id: string, ...options: string[]) => `<form:listbox xml:id="${id}">${options.map((option) => `<form:option ${option}/>`).join("")}</form:listbox>`;
+		const draft = 'form:label="Draft" form:selected="true"';
+		const forms = [
+			list("changed", draft, 'form:label="Approved" form:current-selected="true"'),
+			list("cleared", draft),
+			list("several", 'form:label="A" form:current-selected="true"', 'form:label="B"', 'form:label="C" form:current-selected="true"'),
+			'<form:combobox form:id="combo" form:value="Low" form:current-value="High"/><form:combobox form:id="emptied" form:value="Low"/>',
+			'<form:combobox form:id="invisible" form:current-value="SECRET"><form:properties><form:property form:property-name="EnableVisible" office:boolean-value="false"/></form:properties></form:combobox>',
+			'<form:password form:id="password" form:value="SECRET" form:current-value="SECRET"/><form:hidden form:id="hidden" form:value="SECRET"/>',
+		].join("");
+		const shown = ["changed", "cleared", "several", "combo", "emptied", "invisible", "password", "hidden"].map((id) => `<text:p>${id}:<draw:control text:anchor-type="as-char" draw:control="${id}"/>.</text:p>`).join("");
+		const file = await odt(`<office:forms><form:form>${forms}</form:form></office:forms>${shown}`);
+		expect((await readDocumentText(file, "odt", LIMIT)).text).toBe("changed:Approved.\ncleared:.\nseveral:A, C.\ncombo:High.\nemptied:.\ninvisible:.\npassword:.\nhidden:.");
+		expect(await readDocumentText(file, "odt", 12)).toEqual({ text: "changed:Appr", more: true });
+	});
+
 	it("refuses password-protected, entity-declaring and damaged files", async () => {
 		await expect(readDocumentText(await odt("", "<manifest><m:encryption-data/></manifest>"), "odt", LIMIT)).rejects.toThrow(DocumentUnreadableError);
 		await expect(readDocumentText(await zip({ "content.xml": '<!DOCTYPE a [<!ENTITY b "c">]><a>&b;</a>' }), "odt", LIMIT)).rejects.toThrow(DocumentUnreadableError);
@@ -108,5 +125,40 @@ describe("EPUB", () => {
 		const locked = (path: string) => ({ "META-INF/encryption.xml": `<encryption><CipherReference URI="${path}"/></encryption>` });
 		expect((await readDocumentText(await book(locked("OEBPS/font.otf")), "epub", LIMIT)).text).toContain("Two");
 		await expect(readDocumentText(await book(locked("OEBPS/text/two.xhtml")), "epub", LIMIT)).rejects.toThrow(DocumentUnreadableError);
+	});
+
+	const page = (text: string) => `<html><body><p>${text}</p></body></html>`;
+	const chapters = (hrefs: string[], extra: Record<string, string>) => book({
+		"OEBPS/book.opf": `<package><manifest>${hrefs.map((href, index) => `<item id="c${index}" href="${href}"/>`).join("")}</manifest><spine>${hrefs.map((_, index) => `<itemref idref="c${index}"/>`).join("")}</spine></package>`,
+		...extra,
+	});
+
+	it("reads chapters whose names hold a literal percent sign, preferring the decoded name", async () => {
+		const file = await chapters(["text/100%.xhtml#start", "text/100%20done.xhtml", "text/both%20a.xhtml"], {
+			"OEBPS/text/100%.xhtml": page("Bare"),
+			"OEBPS/text/100%20done.xhtml": page("Literal"),
+			"OEBPS/text/both a.xhtml": page("Decoded"),
+			"OEBPS/text/both%20a.xhtml": page("Wrong"),
+		});
+		expect((await readDocumentText(file, "epub", LIMIT)).text).toBe("Bare\n\nLiteral\n\nDecoded");
+	});
+
+	it("refuses protected chapters whose names hold a literal percent sign", async () => {
+		for (const name of ["text/100%.xhtml", "text/100%20done.xhtml"]) {
+			const file = await chapters(["text/two.xhtml", name], {
+				[`OEBPS/${name}`]: page("Locked"),
+				"META-INF/encryption.xml": `<encryption><CipherReference URI="OEBPS/${name}"/></encryption>`,
+			});
+			await expect(readDocumentText(file, "epub", LIMIT)).rejects.toThrow(DocumentUnreadableError);
+		}
+	});
+
+	it("keeps literal names inside the archive", async () => {
+		const file = await chapters(["http://evil/100%25.xhtml", "%2e%2e/%2e%2e/up%.xhtml", "%252e%252e%252fout.xhtml", "text/two.xhtml"], {
+			"100%25.xhtml": page("Host"),
+			"out.xhtml": page("Out"),
+			"up%.xhtml": page("Up"),
+		});
+		expect((await readDocumentText(file, "epub", LIMIT)).text).toBe("Unclosed \u00a0\n\nTwo");
 	});
 });
