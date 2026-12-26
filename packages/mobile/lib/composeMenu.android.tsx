@@ -97,12 +97,26 @@ function closedByThisTap(closedAt: number, touchedAt: number | undefined): boole
 	return Math.abs(touchedAt - closedAt) < SAME_TOUCH_MS;
 }
 
-/** A menu that does not take focus never hears back, so the screen closes it. */
+/** How long, in ms, after an outside touch closed a menu an edge swipe by that finger can still arrive as Back. */
+const BACK_SWIPE_MS = 600;
+
+/**
+ * A menu that does not take focus never hears back, so the screen closes it.
+ * A back swipe is an outside touch first: it closes the menu as it lands, and
+ * its Back, as it lifts, would leave the screen.
+ */
 export function useCloseMenuOnBack(open: boolean, close: () => void) {
 	useEffect(() => {
 		if (!open) return;
-		const subscription = BackHandler.addEventListener("hardwareBackPress", () => { close(); return true; });
-		return () => subscription.remove();
+		const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+			subscription.remove();
+			close();
+			return true;
+		});
+		return () => {
+			if (closedMenu && Date.now() - closedMenu.at < SAME_TOUCH_MS) setTimeout(() => subscription.remove(), BACK_SWIPE_MS);
+			else subscription.remove();
+		};
 	}, [open]);
 }
 
