@@ -3,7 +3,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { markdown } from "@codemirror/lang-markdown";
 import { indentUnit, syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
 import { searchKeymap } from "@codemirror/search";
-import { EditorState } from "@codemirror/state";
+import { EditorState, Transaction } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { Bold, Heading1, Heading2, Heading3, Heading4, Heading5, Image, Italic, Link, List, ListChecks, ListOrdered, MoreHorizontal, Pilcrow, Quote, Strikethrough } from "@/components/app-icons";
 import { useCallback, useEffect, useRef } from "react";
@@ -91,7 +91,10 @@ export function MarkdownEditor({ value, onChange, filePath }: { value: string; o
 		bomRef.current = bom;
 		if (view.state.sliceDoc() === body) return;
 		applyingExternalValueRef.current = true;
-		view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: body } });
+		view.dispatch({
+			changes: { from: 0, to: view.state.doc.length, insert: body },
+			annotations: Transaction.addToHistory.of(false),
+		});
 		applyingExternalValueRef.current = false;
 	}, [value]);
 
