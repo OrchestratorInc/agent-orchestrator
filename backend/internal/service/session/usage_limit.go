@@ -29,6 +29,7 @@ const usageLimitAdviceBudget = 5 * time.Second
 // leaving the rest for the cached fallback and the account lookup.
 const usageLimitRefreshBudget = 3 * time.Second
 
+// MapRelaunchError classifies a lifecycle failure for an API response.
 func MapRelaunchError(err error) error { return toAPIError(err) }
 
 // relaunchAPIError maps a failed restore (terminated) or resume, naming the

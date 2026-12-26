@@ -12,7 +12,8 @@ const (
 	// initialize, and the load that replays a resumed conversation.
 	ChatStartHandshakeLimit = 5 * time.Minute
 	// ChatStartLimit bounds a whole chat start: launching the agent, then its handshake.
-	ChatStartLimit           = ChatStartHandshakeLimit + 45*time.Second
+	ChatStartLimit = ChatStartHandshakeLimit + 45*time.Second
+	// AgentResumeRequestBudget is the minimum budget for native resume and chat retry.
 	AgentResumeRequestBudget = max(10*time.Minute, 3*ChatStartLimit+time.Minute)
 )
 
