@@ -177,6 +177,44 @@ func TestConfigureKeepsTheUsersOwnInlineConfig(t *testing.T) {
 	}
 }
 
+func TestConfigureAcceptsCommentedInlineConfig(t *testing.T) {
+	_, env, err := configure(context.Background(), acpdriver.LaunchConfig{
+		SessionID: "worker-3", Permissions: ports.PermissionModeDefault,
+		Env: map[string]string{"OPENCODE_CONFIG_CONTENT": `{
+			// a local provider
+			"provider": {"local": {"name": "Local", "options": {"baseURL": "http://localhost:1234//v1 /* kept */"},},},
+			/* user rules */
+			"permission": {"bash": "deny",},
+		}`},
+	})
+	if err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+	var config struct {
+		Provider   map[string]map[string]any `json:"provider"`
+		Permission map[string]any            `json:"permission"`
+		Agent      map[string]any            `json:"agent"`
+	}
+	if err := json.Unmarshal([]byte(env["OPENCODE_CONFIG_CONTENT"]), &config); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	options, _ := config.Provider["local"]["options"].(map[string]any)
+	if options["baseURL"] != "http://localhost:1234//v1 /* kept */" || config.Permission["bash"] != "deny" || config.Agent["ao-default"] == nil {
+		t.Fatalf("commented config was not preserved: %#v", config)
+	}
+}
+
+func TestConfigureRejectsMalformedInlineConfig(t *testing.T) {
+	for _, content := range []string{`{"provider": {}`, `{"provider": {}} /* unterminated`, `["provider"]`, `null`, `{"agent": [,]}`} {
+		_, _, err := configure(context.Background(), acpdriver.LaunchConfig{
+			SessionID: "worker-4", Env: map[string]string{"OPENCODE_CONFIG_CONTENT": content},
+		})
+		if err == nil || !strings.Contains(err.Error(), "OPENCODE_CONFIG_CONTENT") {
+			t.Fatalf("configure(%q) error = %v", content, err)
+		}
+	}
+}
+
 func TestPermissionPolicyAnswersRequestsTheWayAutoDoes(t *testing.T) {
 	edit, execute, fetch := acpsdk.ToolKindEdit, acpsdk.ToolKindExecute, acpsdk.ToolKindFetch
 	options := []acpsdk.PermissionOption{
