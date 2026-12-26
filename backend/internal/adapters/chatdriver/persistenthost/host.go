@@ -338,11 +338,30 @@ func writeDescriptor(dataDir string, d Descriptor) error {
 		return err
 	}
 	path := filepath.Join(dir, "host.json")
-	if err := os.Rename(tmp, path); err != nil {
+	if err := replaceDescriptor(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
 	return os.Chmod(path, 0o600)
+}
+
+// descriptorReplaceLimit bounds the wait for readers of an old host.json.
+// Tests shorten it.
+var descriptorReplaceLimit = time.Second
+
+// replaceDescriptor renames tmp over path. On Windows the rename fails while
+// another process has the old host.json open. A starter reads a stale record
+// every few milliseconds while it waits for the new host, so retry for a short
+// time on those sharing errors only.
+func replaceDescriptor(tmp, path string) error {
+	deadline := time.Now().Add(descriptorReplaceLimit)
+	for {
+		err := os.Rename(tmp, path)
+		if err == nil || !isDescriptorReplaceBusy(err) || !time.Now().Before(deadline) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func randomToken() (string, error) {
