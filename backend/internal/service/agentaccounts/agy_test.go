@@ -103,3 +103,53 @@ func TestAgyComputerLoginLifecycle(t *testing.T) {
 		t.Fatalf("SessionLimits = %q, %+v, %v", accountID, limits, err)
 	}
 }
+
+// TestAgySavedAccountRejectedSignInNeedsSignIn: a saved agy account whose
+// file sign-in agy rejected lists signed out under its own email and is
+// refused for new work, while a check that only failed keeps it usable (#10322).
+func TestAgySavedAccountRejectedSignInNeedsSignIn(t *testing.T) {
+	ctx := context.Background()
+	store := &memStore{
+		accounts: []domain.AgentAccount{{ID: "work", Provider: domain.AgentAccountProviderAgy, Home: "/accounts/work", Email: "work@example.com"}},
+		defaults: map[domain.AgentAccountProvider]string{},
+		bindings: map[domain.SessionID]string{},
+	}
+	signedIn := domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true, Email: "work@example.com"}
+	probes := map[string]ports.AgentAccountProbe{
+		"rejected": {Identity: domain.AgentAccountIdentityCheck{Email: "work@example.com"}, LimitsErr: ports.ErrAgentAccountSignedOut},
+		"offline":  {Identity: signedIn, LimitsErr: errors.New("agy could not reach Google to renew its sign-in: no such host")},
+	}
+	current := "rejected"
+	agyCLI := &fakeAgyCombined{probe: func() ports.AgentAccountProbe { return probes[current] }}
+	svc := New(store, []ports.AgentAccountProviderCLI{agyCLI}, t.TempDir(), fakeTerminals{}, nil)
+
+	work := func() AccountView {
+		t.Helper()
+		views, err := svc.List(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range views {
+			if v.Account.ID == "work" {
+				return v
+			}
+		}
+		t.Fatalf("views = %+v, want the saved account", views)
+		return AccountView{}
+	}
+
+	if v := work(); v.SignedIn || v.LoggedIn || v.Account.Email != "work@example.com" || v.IdentityErr != "" {
+		t.Fatalf("rejected sign-in view = %+v, want signed out as work@example.com", v)
+	}
+	if err := svc.BindSession(ctx, "sess-1", domain.HarnessAgy, "work"); !errors.Is(err, ports.ErrAgentAccountSignedOut) {
+		t.Fatalf("BindSession on a rejected sign-in = %v, want ErrAgentAccountSignedOut", err)
+	}
+
+	current = "offline"
+	if v := work(); !v.SignedIn || !v.LoggedIn || v.LimitsErr == "" {
+		t.Fatalf("offline view = %+v, want signed in with only its limits failing", v)
+	}
+	if err := svc.BindSession(ctx, "sess-1", domain.HarnessAgy, "work"); err != nil {
+		t.Fatalf("BindSession while offline = %v, want the account", err)
+	}
+}
