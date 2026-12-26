@@ -470,7 +470,8 @@ Move a session to another machine on your Orchestrator account, with its
 branch, uncommitted work and conversation. `--to` takes a name or ID from
 `ao hosts` (needs `ao login`). The destination's project with the same
 repository is used; `-p` picks one when there are several. This machine runs
-the move, so it finishes even if the command stops.
+the move, so it finishes even if the command stops. It is not available in a
+Cloud session.
 
 Moving the session you run in waits for your turn to end and returns at once:
 end your turn after the command. The session continues on the other machine
