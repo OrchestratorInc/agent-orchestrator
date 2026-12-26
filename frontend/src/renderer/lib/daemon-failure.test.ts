@@ -8,7 +8,7 @@ describe("daemonFailureTitle", () => {
 		{ code: "port_unconfirmed" as const, title: "Orchestrator daemon is not ready yet" },
 		{ code: "not_configured" as const, title: "Orchestrator daemon is not configured" },
 		{ code: "daemon_unreachable" as const, title: "Orchestrator daemon is unreachable" },
-		{ code: "identity_mismatch" as const, title: "Orchestrator daemon identity check failed" },
+		{ code: "identity_mismatch" as const, title: "Another Orchestrator is already running" },
 		{ code: "binary_missing" as const, title: "Orchestrator daemon binary is missing" },
 		{ code: "spawn_failed" as const, title: "Orchestrator daemon failed to start" },
 		{ code: "exited" as const, title: "Orchestrator daemon failed to start" },

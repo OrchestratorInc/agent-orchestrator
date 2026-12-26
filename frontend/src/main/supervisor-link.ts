@@ -1,4 +1,10 @@
+import { createHash } from "node:crypto";
 import net from "node:net";
+
+// Keep in sync with backend/internal/daemon/supervisor/listen_windows.go.
+export function supervisorPipeFromRunFile(runFilePath: string): string {
+	return `\\\\.\\pipe\\ao-supervise-${createHash("sha256").update(runFilePath).digest("hex")}`;
+}
 
 // ponytail: no heartbeat. The open socket IS the liveness signal. When the
 // Electron process dies the kernel closes the fd and the daemon detects EOF
