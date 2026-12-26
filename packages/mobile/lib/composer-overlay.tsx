@@ -91,13 +91,13 @@ const KEYS_RISE = 160;
 const CARD_SHADOW = "#000000";
 
 /** Android's back gesture starts as a touch at the edge and must find the picker open, so there it waits for the lift. */
-function dismissOnTouch(onDismiss: (() => void) | undefined): Pick<PressableProps, "onTouchStart" | "onPressIn" | "onPress"> {
+function dismissOnTouch(onDismiss: (() => void) | undefined): Pick<PressableProps, "onTouchStart" | "onPressIn" | "onTouchEnd"> {
 	if (Platform.OS !== "android") return { onPressIn: onDismiss };
 	const atEdge = ({ nativeEvent: { pageX } }: GestureResponderEvent) => pageX < BACK_EDGE || pageX > Dimensions.get("window").width - BACK_EDGE;
 	return {
 		onTouchStart: (event) => { if (atEdge(event)) markTouchInside(); },
 		onPressIn: (event) => { if (!atEdge(event)) onDismiss?.(); },
-		onPress: (event) => { if (atEdge(event)) onDismiss?.(); },
+		onTouchEnd: onDismiss,
 	};
 }
 

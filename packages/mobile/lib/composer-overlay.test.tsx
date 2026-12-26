@@ -76,7 +76,7 @@ describe("composer overlay over the keyboard", () => {
 		const touch = (pageX: number) => ({ nativeEvent: { pageX } });
 		for (const pageX of [3, 397]) act(() => band.props.onPressIn(touch(pageX)));
 		expect(onDismiss).not.toHaveBeenCalled();
-		act(() => band.props.onPress(touch(3)));
+		act(() => band.props.onTouchEnd(touch(41)));
 		expect(onDismiss).toHaveBeenCalledOnce();
 		act(() => band.props.onPressIn(touch(200)));
 		expect(onDismiss).toHaveBeenCalledTimes(2);
