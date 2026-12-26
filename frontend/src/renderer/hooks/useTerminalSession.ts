@@ -15,6 +15,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getApiBaseUrl } from "../lib/api-client";
+import { cloudSessionStopped } from "../lib/cloud-lifecycle";
 import { consumeFreshTerminalHandle } from "../lib/fresh-terminal-handles";
 import { captureRendererEvent } from "../lib/telemetry";
 import { LOCAL_ECHO_ENABLED, withLineBufferedLocalInput } from "../lib/terminal-local-echo";
@@ -129,6 +130,11 @@ const CLOUD_CONNECT_RETRY_MS = 1_000;
 // connect breaker below), the flat 1s poll applies unchanged.
 const CLOUD_STARTUP_RETRY_MS = 250;
 const CLOUD_STARTUP_WINDOW_MS = 15_000;
+// A cloud session that is paused, or that AO stopped trying to start, has no
+// worker coming, so asking every second only loads the control plane. It is
+// asked for now and then, in case the session list is behind, and at once when
+// the session starts again.
+const CLOUD_STOPPED_RETRY_MS = 15_000;
 // Stop retrying and surface a real error after this many consecutive genuine
 // socket failures for a cloud session that has never successfully attached.
 // Only post-mint socket failures count; "worker still provisioning" (mint 409,
@@ -450,11 +456,10 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		// flat (see CLOUD_CONNECT_RETRY_MS). After a real attachment, drops back
 		// to exponential backoff like every other reconnect.
 		const cloudStartup = !r.hasAttachedOnce && sessionRef.current?.cloud;
-		const delay = !cloudStartup
-			? Math.min(RETRY_BASE_MS * 2 ** r.attempts, RETRY_MAX_MS)
-			: !countAsCloudFailure && Date.now() - r.connectStartedAt < CLOUD_STARTUP_WINDOW_MS
-				? CLOUD_STARTUP_RETRY_MS
-				: CLOUD_CONNECT_RETRY_MS;
+		let delay = CLOUD_CONNECT_RETRY_MS;
+		if (cloudSessionStopped(sessionRef.current)) delay = CLOUD_STOPPED_RETRY_MS;
+		else if (!cloudStartup) delay = Math.min(RETRY_BASE_MS * 2 ** r.attempts, RETRY_MAX_MS);
+		else if (!countAsCloudFailure && Date.now() - r.connectStartedAt < CLOUD_STARTUP_WINDOW_MS) delay = CLOUD_STARTUP_RETRY_MS;
 		r.attempts += 1;
 		r.retryTimer = setTimeout(() => {
 			r.retryTimer = null;
@@ -1280,6 +1285,22 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		r.attempts = 0;
 		connect();
 	}, [daemonReady, connect]);
+
+	// A stopped cloud session is starting again: ask for its terminal now, at
+	// the pace of a session that starts.
+	const cloudStopped = cloudSessionStopped(session);
+	const wasCloudStopped = useRef(cloudStopped);
+	useEffect(() => {
+		const started = wasCloudStopped.current && !cloudStopped;
+		wasCloudStopped.current = cloudStopped;
+		const r = runtime.current;
+		if (!started || r.detached || stateRef.current !== "reattaching" || !r.retryTimer) return;
+		clearTimeout(r.retryTimer);
+		r.retryTimer = null;
+		r.attempts = 0;
+		r.connectStartedAt = Date.now();
+		connect();
+	}, [cloudStopped, connect]);
 
 	// A parked cache entry keeps parsing output, but it must be inert as a PTY
 	// client. A hidden local refit cannot be forwarded. useLayoutEffect runs

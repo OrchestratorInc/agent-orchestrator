@@ -7,6 +7,7 @@ import {
 	cloudSessionStartRequestInFlight,
 	cloudStartupProblem,
 	cloudWaitingOnProvider,
+	cloudSessionStopped,
 	cloudWorkerAnswering,
 	isCloudPausedStage,
 	PROVIDER_UNAVAILABLE_CODE,
@@ -319,6 +320,23 @@ describe("one start request per session", () => {
 		await card;
 		expect(cloudSessionStartRequestInFlight("org", "parked")).toBe(false);
 		expect(resumeSession).not.toHaveBeenCalled();
+	});
+});
+
+describe("cloudSessionStopped", () => {
+	it("is a session no worker is coming to until someone wakes or retries it", () => {
+		const failed = (code: string, runtimeState: string, observedState = "terminated"): WorkspaceSession => {
+			const value = session("running", observedState);
+			return { ...value, cloud: { ...value.cloud!, runtimeState, startupError: { code, message: "It failed.", at: "2026-12-26T00:00:00Z" } } };
+		};
+		expect(cloudSessionStopped(session("paused", "stopped"))).toBe(true);
+		expect(cloudSessionStopped(failed("resume_failed", "terminated"))).toBe(true);
+		// Still tried, starting, up, or failed in a workspace whose worker answers.
+		expect(cloudSessionStopped(failed("provider_unavailable", "provisioning", "provisioning"))).toBe(false);
+		expect(cloudSessionStopped(session("running", "provisioning"))).toBe(false);
+		expect(cloudSessionStopped(session("running", "running", true))).toBe(false);
+		expect(cloudSessionStopped(failed("project_setup_failed", "running", "running"))).toBe(false);
+		expect(cloudSessionStopped(undefined)).toBe(false);
 	});
 });
 

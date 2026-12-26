@@ -215,6 +215,7 @@ type SetupProps = {
 	inputDisabled?: boolean;
 	shellTerminalHandleId?: string;
 	awaitingHandle?: boolean;
+	attachedSession?: WorkspaceSession;
 };
 
 function setup({
@@ -249,8 +250,9 @@ function setup({
 			inputDisabled: blocked = false,
 			shellTerminalHandleId: shellHandle = shellTerminalHandleId,
 			awaitingHandle: awaiting = awaitingHandle,
+			attachedSession: shown = attachedSession,
 		}: SetupProps) =>
-			useTerminalSession(attachedSession, {
+			useTerminalSession(shown, {
 				coverInitialReplay,
 				waitForInitialOutput,
 				exitNotice,
@@ -1817,6 +1819,28 @@ describe("cloud connect breaker (issue #4668)", () => {
 		expect(muxes).toHaveLength(1);
 		act(() => void vi.advanceTimersByTime(1));
 		expect(muxes).toHaveLength(2);
+	});
+
+	it("asks a stopped session only now and then, and at once when it starts again", () => {
+		const cloud = { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "running" };
+		const stopped: WorkspaceSession = {
+			...session, runtimeConnected: false,
+			cloud: { ...cloud, observedState: "terminated", runtimeState: "terminated", startupError: { code: "resume_failed", message: "AO stopped trying.", at: "2026-12-26T00:00:00Z" } },
+		};
+		const starting: WorkspaceSession = { ...session, runtimeConnected: false, cloud: { ...cloud, observedState: "provisioning", runtimeState: "provisioning" } };
+		const { view, muxes } = setup({ attachedSession: stopped, coverInitialReplay: false });
+		act(() => latest(muxes).emitConnection("waiting"));
+		act(() => void vi.advanceTimersByTime(14_999));
+		expect(muxes).toHaveLength(1);
+		act(() => void vi.advanceTimersByTime(1));
+		expect(muxes).toHaveLength(2);
+		// Someone retried it: the terminal asks right away, then at a start's pace.
+		act(() => latest(muxes).emitConnection("waiting"));
+		view.rerender({ daemonReady: true, attachedSession: starting });
+		expect(muxes).toHaveLength(3);
+		act(() => latest(muxes).emitConnection("waiting"));
+		act(() => void vi.advanceTimersByTime(250));
+		expect(muxes).toHaveLength(4);
 	});
 
 	it("resets the failure count after a successful attach", () => {

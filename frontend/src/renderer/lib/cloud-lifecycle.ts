@@ -161,6 +161,17 @@ export function cloudWaitingOnProvider(session?: WorkspaceSession): boolean {
 }
 
 /**
+ * Whether the session has no worker and none is coming until someone wakes or
+ * retries it: it is paused, or AO stopped trying to start it.
+ */
+export function cloudSessionStopped(session?: WorkspaceSession): boolean {
+	if (!session?.cloud || session.runtimeConnected) return false;
+	if (isCloudPausedStage(cloudLifecycleStage(session))) return true;
+	const problem = cloudStartupProblem(session);
+	return problem?.phase === "unavailable" || (problem?.phase === "failed" && !isWorkspaceFailure(problem));
+}
+
+/**
  * Whether the session's worker can answer workspace reads: it is connected and
  * its sandbox runs. A worker that has just connected can still be preparing
  * its workspace; cloud-worker-starting holds its reads back until it answers.
@@ -261,9 +272,9 @@ export function requestCloudWorkspaceCheckout(client: Pick<CloudCpClient, "reque
 
 /**
  * Retries a cloud session's failed startup, sharing a request already in
- * flight for it. A session AO parked after its start failed (or after its
- * sandbox stopped responding) is started again only by this: a resume leaves
- * it parked.
+ * flight for it. The control plane also starts a session AO stopped trying to
+ * start again when the person opens it (a resume), if the failure was not
+ * theirs to fix; any other, and one that kept failing, waits for this.
  */
 export function retryCloudSessionStartup(client: Pick<CloudCpClient, "retrySessionStartup">, orgId: string, sessionId: string): Promise<unknown> {
 	return shareStartRequest("retry", orgId, sessionId, () => client.retrySessionStartup(orgId, sessionId));
