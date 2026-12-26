@@ -258,7 +258,7 @@ func (c *Controller) stopForSwitchLocked(ctx context.Context, turnID, providerTu
 }
 
 // continueSwitchedLocked sends the stopped work again, behind any message of the user's that still waits.
-func (c *Controller) continueSwitchedLocked(ctx context.Context, stoppedTurnID, clientMessageID string, sender string) (domain.ConversationTurn, error) {
+func (c *Controller) continueSwitchedLocked(ctx context.Context, stoppedTurnID, clientMessageID, sender string) (domain.ConversationTurn, error) {
 	userFirst := c.putsUserFirst(ctx)
 	waits := userFirst && c.nextTypedTurn(ctx) != ""
 	msg := ports.ChatUserMessage{
