@@ -237,6 +237,7 @@ func TestCleanupRefusalForClassifiesTeardownErrors(t *testing.T) {
 		reason string
 	}{
 		{wrap(ports.ErrWorkspaceDirty), domain.CleanupSkipDirty, "workspace has uncommitted changes"},
+		{&ports.WorkspaceDirtyError{Reason: `submodule "sm" has unpushed commits`, Err: wrap(ports.ErrWorkspaceDirty)}, domain.CleanupSkipDirty, `submodule "sm" has unpushed commits`},
 		{wrap(ports.ErrWorkspaceLocked), domain.CleanupSkipLockedWorktree, "worktree is locked by git; run `git worktree unlock` on it, then retry cleanup"},
 		{wrap(ports.ErrWorkspaceRepoUnavailable), domain.CleanupSkipMissingRepo, "project repository is missing; remove worktree manually"},
 		{wrap(ErrProjectNotResolvable), domain.CleanupSkipProjectUnresolvable, "project is archived or unregistered — remove worktree manually"},

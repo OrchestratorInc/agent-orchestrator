@@ -155,12 +155,25 @@ func (w *Workspace) worktreeRegistration(ctx context.Context, repo, path string)
 // worktreeRegistration: an unreadable status is not a clean status. It takes a
 // path rather than the worktree's registered location because the fast path
 // asks about the directory after it has been moved aside.
-func (w *Workspace) worktreeDirty(ctx context.Context, path string) (dirty, conclusive bool) {
-	dirty, err := w.isDirty(ctx, path)
-	if err != nil {
-		return false, false
+func (w *Workspace) worktreeDirty(ctx context.Context, path string, submodules []submoduleCheckout) (reason string, dirty, conclusive bool) {
+	if len(submodules) == 0 {
+		dirty, err := w.isDirtyWithSubmodules(ctx, path)
+		if err != nil {
+			return "", false, false
+		}
+		if dirty {
+			return "worktree has uncommitted changes", true, true
+		}
+		return "", false, true
 	}
-	return dirty, true
+	dirty, err := w.isDirtyIgnoringSubmodules(ctx, path)
+	if err != nil {
+		return "", false, false
+	}
+	if dirty {
+		return "worktree has uncommitted changes", true, true
+	}
+	return w.submodulesDirty(ctx, path, submodules)
 }
 
 // discardWorktree is Destroy's fast path: it applies the same checks git would
@@ -174,6 +187,15 @@ func (w *Workspace) worktreeDirty(ctx context.Context, path string) (dirty, conc
 func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (bool, error) {
 	registered, locked, conclusive := w.worktreeRegistration(ctx, repo, path)
 	if !conclusive || locked {
+		return false, nil
+	}
+	// Require a clean worktree only after the registration probe ruled out an
+	// operator lock: a locked worktree must stay exactly as it was when Destroy
+	// refuses it.
+	if err := w.preflightSubmodules(ctx, path); err != nil {
+		if errors.Is(err, ports.ErrWorkspaceDirty) {
+			return true, err
+		}
 		return false, nil
 	}
 	discarded, moved := w.discard(path)
@@ -190,14 +212,22 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	// worktree stays registered until the prune below, which is what keeps
 	// `git status` answerable at the new location.
 	if registered {
-		dirty, conclusive := w.worktreeDirty(ctx, discarded)
+		submodules, err := w.populatedSubmodules(ctx, discarded, path)
+		if err != nil {
+			w.undiscard(discarded, path)
+			return false, nil //nolint:nilerr // inconclusive submodule discovery falls back to git worktree remove
+		}
+		reason, dirty, conclusive := w.worktreeDirty(ctx, discarded, submodules)
 		if !conclusive {
 			w.undiscard(discarded, path)
 			return false, nil
 		}
 		if dirty {
 			w.undiscard(discarded, path)
-			return true, errors.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
+			return true, &ports.WorkspaceDirtyError{
+				Reason: reason,
+				Err:    errors.Errorf("gitworktree: refusing to remove %q: %w (%s)", path, ports.ErrWorkspaceDirty, reason),
+			}
 		}
 	}
 	if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {

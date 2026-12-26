@@ -42,6 +42,7 @@ func TestCommandArgs(t *testing.T) {
 		{"prune", worktreePruneArgs(repo), []string{"-C", repo, "worktree", "prune"}},
 		{"list", worktreeListPorcelainArgs(repo), []string{"-C", repo, "worktree", "list", "--porcelain"}},
 		{"status", statusPorcelainArgs(path), []string{"-C", path, "status", "--porcelain"}},
+		{"status with submodules", statusPorcelainWithSubmodulesArgs(path), []string{"-C", path, "status", "--porcelain", "--ignore-submodules=none"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1243,4 +1244,220 @@ func TestGitWorktreeExitStatusOneHelper(t *testing.T) {
 		return
 	}
 	os.Exit(1)
+}
+
+func TestPopulatedSubmodulesDiscoversNestedAndNewCheckouts(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, ".gitmodules"), "[submodule \"sm\"]\n\tpath = sm\n[submodule \"unpopulated\"]\n\tpath = unpopulated\n")
+	write(filepath.Join(root, "sm", ".gitmodules"), "[submodule \"nested\"]\n\tpath = nested\n")
+	if err := os.MkdirAll(filepath.Join(root, "sm", ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(root, "sm", "nested", ".git"), "gitdir: /git/sm/modules/nested\n")
+
+	ws := &Workspace{
+		binary: "git",
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			switch {
+			case strings.Contains(joined, "config --file") && strings.Contains(joined, filepath.Join(root, ".gitmodules")):
+				return []byte("submodule.sm.path\nsm\x00submodule.unpopulated.path\nunpopulated\x00"), nil
+			case strings.Contains(joined, "config --file") && strings.Contains(joined, filepath.Join(root, "sm", ".gitmodules")):
+				return []byte("submodule.nested.path\nnested\x00"), nil
+			default:
+				return nil, nil
+			}
+		},
+	}
+
+	got, err := ws.populatedSubmodules(context.Background(), root, root)
+	if err != nil {
+		t.Fatalf("populatedSubmodules: %v", err)
+	}
+	want := []submoduleCheckout{
+		{displayPath: "sm", parent: "", path: "sm", gitdir: filepath.Join(root, "sm", ".git")},
+		{displayPath: "sm/nested", parent: "sm", path: "nested", gitdir: "/git/sm/modules/nested"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("populatedSubmodules = %#v, want %#v", got, want)
+	}
+}
+
+func TestIsDirtyIgnoringSubmodulesDetectsStagedPointerChange(t *testing.T) {
+	ws := &Workspace{
+		binary: "git",
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if strings.Contains(strings.Join(args, " "), "diff-index") {
+				return []byte("sm\n"), nil
+			}
+			return nil, nil
+		},
+	}
+	dirty, err := ws.isDirtyIgnoringSubmodules(context.Background(), "/wt")
+	if err != nil {
+		t.Fatalf("isDirtyIgnoringSubmodules: %v", err)
+	}
+	if !dirty {
+		t.Fatal("staged submodule pointer change was not reported dirty")
+	}
+}
+
+func TestSubmodulesDirtyDetectsContentAndCommitChanges(t *testing.T) {
+	const gitdir = "/repo/.git/worktrees/wt/modules/sm"
+	tests := []struct {
+		name           string
+		status         string
+		unpushed       string
+		stash          string
+		head           string
+		indexed        string
+		headErr        bool
+		wantReason     string
+		wantDirty      bool
+		wantConclusive bool
+	}{
+		{name: "clean", head: "abc", indexed: "160000 abc 0\tsm\n", wantConclusive: true},
+		{name: "content", status: " M f\n", head: "abc", indexed: "160000 abc 0\tsm\n", wantReason: `submodule "sm" has uncommitted changes`, wantDirty: true, wantConclusive: true},
+		{name: "unpushed", unpushed: "deadbeef\n", head: "abc", indexed: "160000 abc 0\tsm\n", wantReason: `submodule "sm" has unpushed commits`, wantDirty: true, wantConclusive: true},
+		{name: "stash", stash: "deadbeef commit\trefs/stash\n", head: "abc", indexed: "160000 abc 0\tsm\n", wantReason: `submodule "sm" has stashed changes`, wantDirty: true, wantConclusive: true},
+		{name: "commit", head: "def", indexed: "160000 abc 0\tsm\n", wantReason: `submodule "sm" HEAD differs from superproject index`, wantDirty: true, wantConclusive: true},
+		{name: "unmerged", head: "abc", indexed: "160000 abc 1\tsm\n160000 def 2\tsm\n", wantReason: `submodule "sm" has unmerged changes`, wantDirty: true, wantConclusive: true},
+		{name: "probe error", head: "abc", indexed: "160000 abc 0\tsm\n", headErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var lsArgs []string
+			ws := &Workspace{
+				binary: "git",
+				run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+					joined := strings.Join(args, " ")
+					switch {
+					case strings.Contains(joined, "status --porcelain"):
+						return []byte(tt.status), nil
+					case strings.Contains(joined, "rev-list --branches HEAD --reflog --not --remotes"):
+						return []byte(tt.unpushed), nil
+					case strings.Contains(joined, "for-each-ref refs/stash"):
+						return []byte(tt.stash), nil
+					case strings.Contains(joined, "rev-parse HEAD"):
+						if tt.headErr {
+							return nil, errors.New("probe failed")
+						}
+						return []byte(tt.head), nil
+					case strings.Contains(joined, "ls-files"):
+						lsArgs = append([]string(nil), args...)
+						return []byte(tt.indexed), nil
+					default:
+						return nil, nil
+					}
+				},
+			}
+			reason, dirty, conclusive := ws.submodulesDirty(context.Background(), "/moved", []submoduleCheckout{{displayPath: "sm", path: "sm", gitdir: gitdir}})
+			if reason != tt.wantReason || dirty != tt.wantDirty || conclusive != tt.wantConclusive {
+				t.Fatalf("submodulesDirty = reason %q, dirty %v, conclusive %v; want %q, %v, %v", reason, dirty, conclusive, tt.wantReason, tt.wantDirty, tt.wantConclusive)
+			}
+			if len(lsArgs) > 0 {
+				if got := lsArgs[len(lsArgs)-1]; got != ":(literal)sm" {
+					t.Fatalf("ls-files pathspec = %q, want :(literal)sm", got)
+				}
+			}
+		})
+	}
+}
+
+func TestSubmodulesDirtyUsesNestedParentIndex(t *testing.T) {
+	const parentGitdir = "/repo/.git/worktrees/wt/modules/sm"
+	const nestedGitdir = "/repo/.git/worktrees/wt/modules/sm/modules/nested"
+	var lsArgs []string
+	ws := &Workspace{
+		binary: "git",
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			switch {
+			case strings.Contains(joined, "status --porcelain"):
+				return nil, nil
+			case strings.Contains(joined, "rev-parse HEAD"):
+				return []byte("abc"), nil
+			case strings.Contains(joined, "ls-files"):
+				lsArgs = append([]string(nil), args...)
+				return []byte("160000 abc 0\tnested\n"), nil
+			default:
+				return nil, nil
+			}
+		},
+	}
+	reason, dirty, conclusive := ws.submodulesDirty(context.Background(), "/moved", []submoduleCheckout{
+		{displayPath: "sm", path: "sm", gitdir: parentGitdir},
+		{displayPath: "sm/nested", parent: "sm", path: "nested", gitdir: nestedGitdir},
+	})
+	if reason != "" || dirty || !conclusive {
+		t.Fatalf("submodulesDirty = reason %q, dirty %v, conclusive %v; want clean, conclusive", reason, dirty, conclusive)
+	}
+	if !strings.Contains(strings.Join(lsArgs, " "), "--git-dir "+parentGitdir) {
+		t.Fatalf("ls-files args = %#v, want parent gitdir %s", lsArgs, parentGitdir)
+	}
+	if got := lsArgs[len(lsArgs)-1]; got != ":(literal)nested" {
+		t.Fatalf("ls-files pathspec = %q, want :(literal)nested", got)
+	}
+}
+
+func TestPopulatedSubmodulesDiscoversUndeclaredGitlinks(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "embedded", ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	ws := &Workspace{
+		binary: "git",
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			if strings.Contains(joined, "-C "+root+" ls-files --stage -z") {
+				return []byte("100644 aaa 0\tREADME.md\x00160000 bbb 0\tembedded\x00"), nil
+			}
+			return nil, nil
+		},
+	}
+	got, err := ws.populatedSubmodules(context.Background(), root, root)
+	if err != nil {
+		t.Fatalf("populatedSubmodules: %v", err)
+	}
+	want := []submoduleCheckout{
+		{displayPath: "embedded", parent: "", path: "embedded", gitdir: filepath.Join(root, "embedded", ".git")},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("populatedSubmodules = %#v, want %#v", got, want)
+	}
+}
+
+func TestSubmoduleGitdirResolvesRelativeTargetAgainstOriginalPath(t *testing.T) {
+	tmp := t.TempDir()
+	origRoot := filepath.Join(tmp, "managed", "proj", "orchestrator", "ao-orchestrator")
+	movedRoot := filepath.Join(tmp, "managed", ".discarded", "ao-orchestrator-1")
+	movedSub := filepath.Join(movedRoot, "sm")
+	origSub := filepath.Join(origRoot, "sm")
+	if err := os.MkdirAll(movedSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Relative gitdir written for 5-level orchestrator depth pointing to repo/.git/worktrees/...
+	if err := os.WriteFile(filepath.Join(movedSub, ".git"), []byte("gitdir: ../../../../../repo/.git/worktrees/ao-orchestrator/modules/sm\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, populated, err := submoduleGitdir(movedRoot, origRoot, movedSub, origSub)
+	if err != nil {
+		t.Fatalf("submoduleGitdir: %v", err)
+	}
+	if !populated {
+		t.Fatal("populated = false, want true")
+	}
+	want := filepath.Join(tmp, "repo", ".git", "worktrees", "ao-orchestrator", "modules", "sm")
+	if got != want {
+		t.Fatalf("submoduleGitdir = %q, want %q", got, want)
+	}
 }
