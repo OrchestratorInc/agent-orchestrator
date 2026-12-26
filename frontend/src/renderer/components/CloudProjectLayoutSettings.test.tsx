@@ -240,6 +240,26 @@ it("adopts untouched instructions returned by a save before the next edit", asyn
 	expect(mocks.patch.mock.calls[1][2]).toEqual({ config: { orchestratorRules: "Next orchestrator." } });
 });
 
+it("keeps saved Cloud instructions when an older refresh finishes after the save", async () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	mocks.get.mockResolvedValue({ project: project({ agentRules: "Saved worker." }) });
+	render(<QueryClientProvider client={client}><CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" /></QueryClientProvider>);
+	const worker = await screen.findByLabelText("Worker instructions");
+	fireEvent.change(worker, { target: { value: "New worker." } });
+	let finishRefresh!: (value: unknown) => void;
+	mocks.get.mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
+	const refresh = client.invalidateQueries({ queryKey: ["cloud-project-settings"] });
+	await waitFor(() => expect(finishRefresh).toBeDefined());
+	await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
+	await act(async () => {
+		finishRefresh({ project: project({ agentRules: "Stale worker." }) });
+		await refresh;
+	});
+	expect(worker).toHaveValue("New worker.");
+	expect(client.getQueryData(["cloud-project-settings", "https://cloud.test", "org-1", "p"])).toMatchObject({ config: { agentRules: "New worker." } });
+});
+
 it("describes the working folder as the workspace user's until the control plane checks ao-worker sessions out there", async () => {
 	mocks.orgCoderConfig = { baseUrl: "https://coder.test", workerUser: "ao-worker" };
 	mocks.get.mockResolvedValue({ project: project({ workingDirectory: "~/work/{repo}" }) });

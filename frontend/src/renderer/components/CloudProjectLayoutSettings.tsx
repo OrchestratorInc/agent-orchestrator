@@ -547,7 +547,9 @@ function InstructionsForm({ project, readOnly, onSaveState, refreshError, onRetr
 		if (values.agentRules !== baseline.agentRules) config.agentRules = values.agentRules;
 		if (values.orchestratorRules !== baseline.orchestratorRules) config.orchestratorRules = values.orchestratorRules;
 		const response = await client.updateProjectSettings(project.orgId, project.id, { config });
-		queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), response.project);
+		const queryKey = cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id);
+		await queryClient.cancelQueries({ queryKey, exact: true });
+		queryClient.setQueryData(queryKey, response.project);
 		return draft(response.project);
 	};
 	return <InstructionsEditor initial={draft(project)} persist={save} onSaveState={onSaveState}

@@ -91,6 +91,7 @@ export function ProjectInstructionsSettings({ projectId, onSaveState, asOrchestr
 				...(body.orchestratorRules !== undefined ? { orchestratorRules: body.orchestratorRules || undefined } : {}),
 			},
 		};
+		await queryClient.cancelQueries({ queryKey: ["project", projectId], exact: true });
 		queryClient.setQueryData(["project", projectId], nextProject);
 		return draftFromProject(nextProject);
 	};
