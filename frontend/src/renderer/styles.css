@@ -5169,7 +5169,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	& del,
 	& li::marker,
 	& [data-pr-chip] > span.text-muted-foreground,
-	& .bg-chat-file > code {
+	& .bg-chat-file > code,
+	& .chat-human-fold + button {
 		color: inherit;
 	}
 
