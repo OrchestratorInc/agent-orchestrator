@@ -71,6 +71,8 @@ type Phase =
 		grants?: CloudShareGrants;
 		/** Reading who the link is shared with failed: say so and offer to try again. */
 		grantsError?: boolean;
+		checkingGrants?: boolean;
+		inviting?: boolean;
 		/** The file changed while it was being republished: say so, and offer its newest version. */
 		changed?: boolean;
 		unpublishing?: "confirm" | "busy";
@@ -769,25 +771,26 @@ function SharePanel({
 	const startAction = () => {
 		actions.current += 1;
 	};
-	const loadGrants = (share: CloudShareLink) => {
+	const loadGrants = (shareId: string) => {
 		const changes = grantChanges.current;
-		if (changes.shareId !== share.id) return;
+		if (changes.shareId !== shareId) return;
 		const revision = ++changes.revision;
-		setPhase((current) => current.kind === "published" && current.share.id === share.id ? { ...current, grantsError: undefined } : current);
-		void aoBridge.cloudShare.grants(baseUrl, share.id)
-			.then((grants) => setPhase((current) => current.kind === "published" && current.share.id === share.id && revision === changes.revision
-				? { ...current, grants, grantsError: undefined } : current))
-			.catch(() => setPhase((current) => current.kind === "published" && current.share.id === share.id && revision === changes.revision
-				? { ...current, grantsError: true } : current));
+		setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, checkingGrants: true, grantsError: undefined } : current);
+		void aoBridge.cloudShare.grants(baseUrl, shareId)
+			.then((grants) => setPhase((current) => current.kind === "published" && current.share.id === shareId && revision === changes.revision
+				? { ...current, grants, checkingGrants: false, grantsError: undefined } : current))
+			.catch(() => setPhase((current) => current.kind === "published" && current.share.id === shareId && revision === changes.revision
+				? { ...current, checkingGrants: false, grantsError: true } : current));
 	};
 	const showPublished = (share: CloudShareLink, extra: Partial<Extract<Phase, { kind: "published" }>> = {}) => {
 		if (grantChanges.current.shareId !== share.id) {
+			setRemoving(undefined);
 			grantChanges.current = { shareId: share.id, revision: 0, tail: Promise.resolve(true) };
 		}
 		setPhase({ kind: "published", share, ...extra });
 		// Who it is shared with; listed when it answers.
 		// A team workspace's link can be shared with its teams even when public.
-		if (isPrivateShare(share) || share.grantCount || teamWorkspace) loadGrants(share);
+		if (isPrivateShare(share) || share.grantCount || teamWorkspace) loadGrants(share.id);
 	};
 
 	// Shows how a publish ended. Its own refusal is shown as it came, not
@@ -1021,7 +1024,7 @@ function SharePanel({
 		setChangingAccess(true);
 		try {
 			const share = await aoBridge.cloudShare.setAccess(baseUrl, shown.share.id, access);
-			if (isPrivateShare(share) && !shown.grants) loadGrants(share);
+			if (isPrivateShare(share) && !shown.grants) loadGrants(share.id);
 			setPhase((current) => current.kind === "published" && current.share.id === share.id
 				? { ...current, share: { ...current.share, ...share }, narrowed: !isPrivateShare(current.share) && access === "restricted", error: undefined }
 				: current);
@@ -1064,29 +1067,34 @@ function SharePanel({
 		if (next !== access) await changeAccess(shown, next);
 	};
 
-	const enqueueGrantChange = (shareId: string, change: () => Promise<boolean>) => {
+	const addSubjects = (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
 		const changes = grantChanges.current;
-		const result = changes.tail.then(() => changes === grantChanges.current && changes.shareId === shareId && change());
-		changes.tail = result;
-		return result;
+		const sent = changes.tail.then(() => changes === grantChanges.current && changes.shareId === shareId && sendSubjects(shareId, input, failed));
+		changes.tail = sent;
+		return sent;
 	};
-	const addSubjects = (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> =>
-		enqueueGrantChange(shareId, () => sendSubjects(shareId, input, failed));
 	const sendSubjects = async (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
 		startAction();
 		const changes = grantChanges.current;
 		const revision = changes.revision;
+		setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, inviting: true } : current);
 		try {
 			const grants = await aoBridge.cloudShare.invite(baseUrl, shareId, input);
-			if (changes !== grantChanges.current || revision !== changes.revision) return true;
+			if (changes !== grantChanges.current) return true;
+			if (revision !== changes.revision) {
+				loadGrants(shareId);
+				return true;
+			}
 			++changes.revision;
 			setPhase((current) => current.kind === "published" && current.share.id === shareId
-				? { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, grantsError: undefined, error: undefined }
+				? { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, checkingGrants: false, grantsError: undefined, error: undefined }
 				: current);
 			return true;
 		} catch (error) {
 			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
 			return false;
+		} finally {
+			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, inviting: false } : current);
 		}
 	};
 	const invite = (shown: Extract<Phase, { kind: "published" }>, { emails, teams }: ArtifactRecipients): Promise<boolean> =>
@@ -1096,15 +1104,17 @@ function SharePanel({
 		}, "artifacts.share.people.inviteFailed");
 
 	// Stops the link being shared with one person, team or workspace.
-	const removeGrant = (shown: Extract<Phase, { kind: "published" }>, grantId: string, removingKey: string, failed: GrantFailure = "artifacts.share.people.removeFailed"): Promise<boolean> => {
+	const removeGrant = async (shown: Extract<Phase, { kind: "published" }>, grantId: string, removingKey: string, failed: GrantFailure = "artifacts.share.people.removeFailed"): Promise<boolean> => {
 		startAction();
 		setRemoving(removingKey);
-		return enqueueGrantChange(shown.share.id, () => sendRemoval(shown.share.id, grantId, failed));
-	};
-	const sendRemoval = async (shareId: string, grantId: string, failed: GrantFailure): Promise<boolean> => {
-		++grantChanges.current.revision;
+		const shareId = shown.share.id;
+		const changes = grantChanges.current;
+		const revision = changes.revision;
 		try {
 			await aoBridge.cloudShare.removeGrant(baseUrl, shareId, grantId);
+			if (changes !== grantChanges.current) return true;
+			if (revision !== changes.revision || shown.checkingGrants) loadGrants(shareId);
+			else ++changes.revision;
 			setPhase((current) => {
 				if (current.kind !== "published" || current.share.id !== shareId) return current;
 				const before = current.grants ?? { people: [], teams: [], workspaces: [] };
@@ -1120,7 +1130,7 @@ function SharePanel({
 			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
 			return false;
 		} finally {
-			setRemoving(undefined);
+			if (changes === grantChanges.current) setRemoving((key) => key === removingKey ? undefined : key);
 		}
 	};
 	const removePerson = (shown: Extract<Phase, { kind: "published" }>, person: ArtifactPerson) => {
@@ -1329,7 +1339,7 @@ function SharePanel({
 			const link = artifactShareUrl(share);
 			const access: CloudShareAccess = isPrivateShare(share) ? "restricted" : "anyone";
 			const invited = grants ? grants.people.length + grants.teams.length : share.grantCount ?? 0;
-			const checkingRecipients = access === "restricted" && !grants && !phase.grantsError;
+			const checkingRecipients = access === "restricted" && phase.checkingGrants;
 			const sharedWithWorkspace = Boolean(teamWorkspace && grants?.workspaces.some((workspace) => workspace.orgId === teamWorkspace.id));
 			const audience: ArtifactAudience = access === "restricted" && sharedWithWorkspace ? "workspace" : access;
 			if (phase.unpublishing === "confirm" || phase.unpublishing === "busy") {
@@ -1377,7 +1387,7 @@ function SharePanel({
 										<p className="text-caption leading-4 text-error">{t("artifacts.share.people.loadFailed")}</p>
 										<Button onClick={() => {
 											recipientInput.current?.focus();
-											loadGrants(share);
+											loadGrants(share.id);
 										}} size="xs" type="button" variant="secondary">{t("artifacts.share.retry")}</Button>
 									</div>
 								) : null}
@@ -1394,7 +1404,7 @@ function SharePanel({
 						) : null}
 						<ArtifactGeneralAccess
 							access={audience}
-							recipientsUnknown={audience === "restricted" && (!grants || grants.workspaces.length > 0)}
+							recipientsUnknown={audience === "restricted" && (!grants || grants.workspaces.length > 0 || phase.grantsError || checkingRecipients || (phase.inviting && invited === 0))}
 							choosable={privateLinks || access === "restricted"}
 							disabled={changingAccess}
 							invited={invited}
