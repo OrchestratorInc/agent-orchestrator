@@ -21,7 +21,7 @@ import { describe, expect, it } from "vitest";
 const css = readFileSync(resolve(process.cwd(), "src/renderer/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
 /** Splits at top-level commas or combinators, ignoring those inside parentheses and brackets. */
-function splitTopLevel(text: string, at: (char: string) => boolean): string[] {
+function splitTopLevel(text: string, at: (char: string) => boolean, keepEmpty = false): string[] {
 	const parts: string[] = [];
 	let depth = 0;
 	let start = 0;
@@ -35,7 +35,7 @@ function splitTopLevel(text: string, at: (char: string) => boolean): string[] {
 		}
 	}
 	parts.push(text.slice(start));
-	return parts.map((part) => part.trim()).filter(Boolean);
+	return parts.map((part) => part.trim()).filter((part) => keepEmpty || part);
 }
 
 /** Takes the named pseudo-classes out of `text`, at any nesting depth, returning what is left and their arguments. */
@@ -73,10 +73,13 @@ function hasSpecificKey(compound: string): boolean {
 	return branches.length > 0 && branches.every((branch) => splitTopLevel(branch, (char) => char === ",").every(keyed));
 }
 
+const compoundsOf = (selector: string) => splitTopLevel(selector.replace(/\s*([>+~])\s*/g, "$1"), (char) => /[\s>+~]/.test(char));
+
+/** Whether a compound names a class, an id or an attribute other than a bare `[data-slot]`, in itself or in the last compound of every `:is()`/`:where()` branch. */
 function hasAnchorKey(compound: string): boolean {
-	const { rest: outside, args: branches } = extractPseudo(extractPseudo(compound, ["not", "has"]).rest, ["is", "where"]);
-	const keyed = (text: string) => /[.#]-?[_a-zA-Z\\]|\[[a-zA-Z-]+/.test(text);
-	return keyed(outside) || (branches.length > 0 && branches.every((branch) => splitTopLevel(branch, (char) => char === ",").every(keyed)));
+	const { rest: outside, args: lists } = extractPseudo(extractPseudo(compound, ["not", "has"]).rest, ["is", "where"]);
+	if (/[.#]-?[_a-zA-Z\\]|\[(?!data-slot\])[a-zA-Z-]+/.test(outside)) return true;
+	return lists.length > 0 && lists.every((list) => splitTopLevel(list, (char) => char === ",", true).every((branch) => hasAnchorKey(compoundsOf(branch).at(-1) ?? "")));
 }
 
 function hasAnchors(): { selector: string; anchor: string }[] {
@@ -85,8 +88,7 @@ function hasAnchors(): { selector: string; anchor: string }[] {
 		const prelude = match[1]!.trim();
 		if (prelude.startsWith("@") || !prelude.includes(":has(")) continue;
 		for (const selector of splitTopLevel(prelude, (char) => char === ",")) {
-			const compounds = splitTopLevel(selector.replace(/\s*([>+~])\s*/g, "$1"), (char) => /[\s>+~]/.test(char));
-			for (const anchor of compounds) if (anchor.includes(":has(")) found.push({ selector, anchor });
+			for (const anchor of compoundsOf(selector)) if (anchor.includes(":has(")) found.push({ selector, anchor });
 		}
 	}
 	return found;
@@ -98,7 +100,7 @@ function ancestorHasTargets(): { selector: string; target: string }[] {
 		const prelude = match[1]!.trim();
 		if (prelude.startsWith("@") || !prelude.includes(":has(")) continue;
 		for (const selector of splitTopLevel(prelude, (char) => char === ",")) {
-			const compounds = splitTopLevel(selector.replace(/\s*([>+~])\s*/g, "$1"), (char) => /[\s>+~]/.test(char));
+			const compounds = compoundsOf(selector);
 			const target = compounds.at(-1)!;
 			// The target's own `:has()` does not key it; hasSpecificKey looks past it.
 			if (!compounds.slice(0, -1).some((compound) => compound.includes(":has("))) continue;
@@ -129,6 +131,11 @@ describe("styles.css :has() rules", () => {
 		expect(hasAnchorKey("div:has(>input)")).toBe(false);
 		expect(hasAnchorKey(":where(.browser-panel__tab, section):has(+*)")).toBe(false);
 		expect(hasAnchorKey(":not(.safe):has([data-open])")).toBe(false);
+		expect(hasAnchorKey(":where([data-bubble-stack]>*):has(>.chat-question-card)")).toBe(false);
+		expect(hasAnchorKey(":is(:has(.b), .c)")).toBe(false);
+		expect(hasAnchorKey(":where(:has(>.x))")).toBe(false);
+		expect(hasAnchorKey("[data-slot]:has(.x)")).toBe(false);
+		expect(hasAnchorKey(":where(.strip .tab, [data-dock]>[data-tab]):has(+*)")).toBe(true);
 		expect(hasAnchorKey(":where([data-bubble-row]):has(>.chat-question-card)")).toBe(true);
 		expect(hasAnchorKey(":where([data-bot-question], [data-answered-questions]):has(>[data-bubble-row]>.chat-question-card)")).toBe(true);
 		expect(hasAnchorKey('[data-slot="inspector-container"]:has(.browser-panel)')).toBe(true);
