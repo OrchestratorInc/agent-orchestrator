@@ -5,6 +5,7 @@ import { cloudMeQueryKey } from "../cloud-offering";
 import { freeCloudRefused, resetFreeCloudForTest } from "../cloud-free";
 import { takeUpgradeSource } from "../cloud-telemetry";
 import { queryClient } from "../query-client";
+import { createCloudCpClient } from "./client";
 import { cloudCpFetch, handlePlanRefusal, openUpgradeAfterPlanRefusal } from "./renderer-client";
 
 function seedBillingMode(billingMode: "self_serve" | "contract" | "off") {
@@ -94,6 +95,22 @@ describe("handlePlanRefusal", () => {
 });
 
 describe("cloudCpFetch", () => {
+	// A conditional read crosses the main process with its If-None-Match, and a
+	// 304 comes back with no body, so the client reports the list unchanged.
+	it("carries the shared projects list's If-None-Match out and its 304 back", async () => {
+		const w = window as unknown as { ao?: { cloudCp?: { request: (init: { headers?: Record<string, string> }) => Promise<unknown> } } };
+		const before = w.ao;
+		const request = vi.fn(async () => ({ status: 304, headers: { etag: 'W/"s7"' }, body: "" }));
+		w.ao = { ...before, cloudCp: { request } };
+		try {
+			const client = createCloudCpClient({ baseUrl: "https://cp.test", getToken: async () => "token", fetchImpl: cloudCpFetch });
+			await expect(client.listSharedProjectsIfChanged({ etag: 'W/"s7"' })).resolves.toEqual({ notModified: true, etag: 'W/"s7"' });
+			expect(request).toHaveBeenCalledWith(expect.objectContaining({ method: "GET", path: "/api/cloud/v1/shared/projects", headers: expect.objectContaining({ "if-none-match": 'W/"s7"' }) }));
+		} finally {
+			w.ao = before;
+		}
+	});
+
 	// The main process cannot be told to stop, but the caller stops waiting
 	// when its signal fires, as with fetch.
 	it("gives up when the caller's signal fires", async () => {
