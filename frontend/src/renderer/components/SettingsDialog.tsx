@@ -605,9 +605,8 @@ function restoreSettingsOpenerFocus(opener: HTMLElement | null) {
 	requestAnimationFrame(() => {
 		if (document.activeElement !== document.body) return;
 		const id = opener?.dataset.telemetryId;
-		const target = id
-			? document.querySelector<HTMLElement>(`[data-telemetry-id="${id}"]:not([tabindex="-1"])`)
-			: queryShown<HTMLElement>(COMPOSER_SELECTOR);
+		const replacements = id ? document.querySelectorAll<HTMLElement>(`[data-telemetry-id="${id}"]:not([tabindex="-1"])`) : [];
+		const target = Array.from(replacements).find((element) => !element.closest("[inert]")) ?? queryShown<HTMLElement>(COMPOSER_SELECTOR);
 		target?.focus({ preventScroll: true });
 	});
 }
