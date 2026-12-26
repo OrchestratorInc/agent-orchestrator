@@ -9,6 +9,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
 import { Button } from "./ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { ProjectSettingsSection } from "@aoagents/product-ui";
 
 type Row = { name: string; value: string; visible: boolean };
@@ -242,8 +243,18 @@ function VariablesEditor({ initial, description, note, readOnly = false, persist
 			{rows.map((row, index) => <div className="settings-row-bar gap-2" key={index}>
 				<input aria-label={`${t("settings.project.envName")} ${index + 1}`} className="settings-field-control h-(--size-settings-action-height) min-w-0 flex-1 rounded-[var(--field-radius,var(--radius-md))]!" placeholder={t("settings.project.envName")} value={row.name} onChange={(event) => update(rows.map((item, i) => i === index ? { ...item, name: event.target.value } : item))} />
 				<input aria-label={`${t("settings.project.envValue")} ${index + 1}`} autoComplete="off" className="settings-field-control h-(--size-settings-action-height) min-w-0 flex-1 rounded-[var(--field-radius,var(--radius-md))]!" placeholder={t("settings.project.envValue")} type={row.visible ? "text" : "password"} value={row.value} onChange={(event) => update(rows.map((item, i) => i === index ? { ...item, value: event.target.value } : item))} />
-				<Button aria-label={row.visible ? t("settings.project.hideVariable") : t("settings.project.showVariable")} className="shrink-0" onClick={() => update(rows.map((item, i) => i === index ? { ...item, visible: !item.visible } : item))} size="icon-sm" title={row.visible ? t("settings.project.hideVariable") : t("settings.project.showVariable")} type="button" variant="quiet">{row.visible ? <EyeOff className="size-icon-sm" aria-hidden="true" /> : <Eye className="size-icon-sm" aria-hidden="true" />}</Button>
-				<Button aria-label={t("settings.project.removeVariable", { name: row.name || index + 1 })} className="shrink-0" onClick={() => update(rows.filter((_, i) => i !== index))} size="icon-sm" title={t("settings.project.removeVariable", { name: row.name || index + 1 })} type="button" variant="destructive-ghost"><Trash2 className="size-icon-sm" aria-hidden="true" /></Button>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button aria-label={row.visible ? t("settings.project.hideVariable") : t("settings.project.showVariable")} className="shrink-0" onClick={() => update(rows.map((item, i) => i === index ? { ...item, visible: !item.visible } : item))} size="icon-sm" type="button" variant="quiet">{row.visible ? <EyeOff className="size-icon-sm" aria-hidden="true" /> : <Eye className="size-icon-sm" aria-hidden="true" />}</Button>
+					</TooltipTrigger>
+					<TooltipContent>{row.visible ? t("settings.project.hideVariable") : t("settings.project.showVariable")}</TooltipContent>
+				</Tooltip>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button aria-label={t("settings.project.removeVariable", { name: row.name || index + 1 })} className="shrink-0" onClick={() => update(rows.filter((_, i) => i !== index))} size="icon-sm" type="button" variant="destructive-ghost"><Trash2 className="size-icon-sm" aria-hidden="true" /></Button>
+					</TooltipTrigger>
+					<TooltipContent>{t("settings.project.removeVariable", { name: row.name || index + 1 })}</TooltipContent>
+				</Tooltip>
 			</div>)}
 		</ProjectSettingsSection>
 		<div className="flex items-center justify-end gap-2">

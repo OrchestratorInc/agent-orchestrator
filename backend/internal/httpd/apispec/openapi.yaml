@@ -33929,6 +33929,9 @@ components:
           - timeout
           - not_found_after_install
           - verify_failed
+          - version_unreadable
+          - version_unsupported
+          - login_rejected
           - node_missing
           - npm_missing
           - brew_missing

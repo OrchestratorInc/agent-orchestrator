@@ -14,6 +14,7 @@ import { inspectorMaxWidthCss } from "../../lib/inspector-width";
 import { noDragStyle, PageTopbar, PageTopbarTrailingAction } from "../PageTopbar";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { STALLED_SETUP_MS } from "../chat/ChatTimelineItems";
 import { TimelineStartTime } from "../chat/chatTimeStamps";
 import { BotChatReader } from "./BotChatReader";
@@ -252,16 +253,20 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 				{inspector.enabled ? inspector.trigger : null}
 				{/* Hidden, with the composer, while the setup questions are open. */}
 				{setupActive ? null : (
-					<Button
-						variant="quiet"
-						size="icon-sm"
-						aria-label={t("orchestratorView.details")}
-						title={t("orchestratorView.details")}
-						aria-pressed={panelOpen}
-						onClick={() => onPanelOpenChange(!panelOpen)}
-					>
-						<PanelRight aria-hidden="true" />
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								variant="quiet"
+								size="icon-sm"
+								aria-label={t("orchestratorView.details")}
+								aria-pressed={panelOpen}
+								onClick={() => onPanelOpenChange(!panelOpen)}
+							>
+								<PanelRight aria-hidden="true" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent side="bottom">{t("orchestratorView.details")}</TooltipContent>
+					</Tooltip>
 				)}
 			</PageTopbarTrailingAction>
 		</div>
