@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { baseUrlForHost, clientForHost, connectedHosts, labelForHost, subscribeConnectedHosts } from "../lib/host-clients";
 import { probeRemoteSse } from "../lib/remote-sse-probe";
 import { useConnectedHosts } from "./useHostConnection";
-import { NOTIFICATION_PAGE_SIZE, type NotificationListStatus, type NotificationsPage } from "../lib/notifications";
+import { NOTIFICATION_PAGE_SIZE, type NotificationListStatus, type NotificationsPage, type RemovedNotification } from "../lib/notifications";
 
 export const remoteNotificationsQueryKey = (hostId: string, status: NotificationListStatus) =>
 	["remote-notifications", hostId, status] as const;
@@ -22,8 +22,19 @@ function setStreaming(hostId: string, streaming: boolean) {
 	for (const listener of streamListeners) listener();
 }
 
+function deletedNotificationId(event: Event): string | undefined {
+	const data = (event as MessageEvent<string>).data;
+	if (typeof data !== "string" || data === "") return undefined;
+	try {
+		const id = (JSON.parse(data) as { id?: unknown }).id;
+		return typeof id === "string" && id ? id : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** One stream per connected host; the existing REST query polls until a frame arrives. */
-export function connectRemoteNotificationStreams(queryClient: QueryClient): () => void {
+export function connectRemoteNotificationStreams(queryClient: QueryClient, onRemoved?: (hostId: string, removed: RemovedNotification) => void): () => void {
 	const connections = new Map<string, { base: string; close: () => void }>();
 	const invalidate = (hostId: string) => {
 		void queryClient.invalidateQueries({ queryKey: remoteNotificationsQueryKey(hostId, "unread") });
@@ -43,7 +54,12 @@ export function connectRemoteNotificationStreams(queryClient: QueryClient): () =
 			const close = probeRemoteSse(
 				`${base.replace(/\/+$/, "")}/api/v1/notifications/stream`,
 				["notification_created", "notification_resolved", "notification_deleted", "notification_cleared", "notification_read_changed"],
-				() => invalidate(hostId),
+				(event) => {
+					invalidate(hostId);
+					if (event.type === "notification_cleared") onRemoved?.(hostId, { kind: "cleared" });
+					const deleted = event.type === "notification_deleted" ? deletedNotificationId(event) : undefined;
+					if (deleted) onRemoved?.(hostId, { kind: "deleted", id: deleted });
+				},
 				() => { setStreaming(hostId, true); invalidate(hostId); },
 				() => { setStreaming(hostId, false); invalidate(hostId); },
 			);

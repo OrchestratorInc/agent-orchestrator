@@ -1471,6 +1471,9 @@ SELECT conversation_turns.id,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
        conversation_messages.sender_display_name,
+       conversation_messages.sender_host_id,
+       conversation_messages.sender_host_session_id,
+       conversation_messages.sender_host_project_id,
        conversation_messages.authored_by_user,
        conversation_turns.provider_switch_json
 FROM conversation_turns
@@ -1576,6 +1579,9 @@ SELECT conversation_turns.id,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
        conversation_messages.sender_display_name,
+       conversation_messages.sender_host_id,
+       conversation_messages.sender_host_session_id,
+       conversation_messages.sender_host_project_id,
        conversation_turns.provider_switch_json,
        conversation_messages.authored_by_user
 FROM conversation_turns
@@ -1643,7 +1649,10 @@ SELECT conversation_turns.id,
        conversation_messages.origin,
        conversation_messages.authored_by_user,
        conversation_messages.delivery_content_json,
-       conversation_messages.sender_display_name
+       conversation_messages.sender_display_name,
+       conversation_messages.sender_host_id,
+       conversation_messages.sender_host_session_id,
+       conversation_messages.sender_host_project_id
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -1833,8 +1842,9 @@ INSERT INTO conversation_messages (
     id, conversation_id, turn_id, sequence, revision, role, origin,
     text, streaming, provider_item_id, client_message_id, client_payload_hash,
     delivery_content_json, continuation, authored_by_user, sender_session_id, sender_project_id, sender_display_name,
+    sender_host_id, sender_host_session_id, sender_host_project_id,
     created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: IncrementUsageMessageSummary :exec
 -- Adds one human message: a direct Chat message (pending_count), a steer, or

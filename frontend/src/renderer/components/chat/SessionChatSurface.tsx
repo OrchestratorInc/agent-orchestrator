@@ -32,11 +32,12 @@ import { daemonTurnIds, isHumanSteer } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
-import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { relayToRemoteBots, remoteRelay, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
-import { apiClient, apiErrorCode, apiErrorMessage } from "../../lib/api-client";
+import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { forgetLaunchSettings, forgetOpeningStart, LaunchSettingsBar, launchSettingsFor, openingStartFor } from "./LaunchSettingsBar";
 import { readChatSkills, rememberChatSettingsTemplate, rememberChatSkills } from "../../lib/chat-settings-template";
 import {
@@ -192,6 +193,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	timelineStartWithOlder,
 	openDocked,
 	hideComposer,
+	hideHeader,
 }: {
 	/**
 	 * Keeps only the timeline items this returns, such as a bot's chat hiding
@@ -204,6 +206,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	welcomeLead?: ReactNode;
 	/** Off to show no sample prompts in the empty chat. */
 	welcomePrompts?: boolean;
+	/**
+	 * A chat shown beside the one in use, such as a split pane: no header or
+	 * page heading, and the window's tab shortcuts stay with the main chat.
+	 */
+	hideHeader?: boolean;
 	/** A tray tucked under the composer while the chat is empty, such as a bot's repos. */
 	composerTray?: ReactNode;
 	/** Shown before the first message, such as a bot's setup answers. */
@@ -260,7 +267,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	/** Opens a chat file path in the OS default app on local desktop (e.g. Cmd/Ctrl-click). */
 	onOpenFileDefault?: (path: string) => void | Promise<void>;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;
 	/** Opens a chat link in the active blank tab or a new tab in this session's AO Browser. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
@@ -336,20 +343,20 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const queryClient = useQueryClient();
 	const orchestratorMode = useOrchestratorMode(session.kind === "orchestrator");
 	// Whether the project has a setup script, so a start lists that step only when it
-	// runs something. Remote and cloud projects are not read here and keep the step.
+	// runs something. Cloud projects are not read here and keep the step.
 	const plansSetup = Boolean(session.provisionSteps?.some((step) => step.id === "setup"));
 	const projectScripts = useQuery({
-		queryKey: ["project", session.workspaceId],
-		enabled: plansSetup && !hostId && !session.cloud,
+		queryKey: hostId ? ["project", hostId, session.workspaceId] : ["project", session.workspaceId],
+		enabled: plansSetup && !session.cloud,
 		staleTime: 30_000,
 		queryFn: async () => {
-			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: session.workspaceId } } });
+			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}", { params: { path: { id: session.workspaceId } } });
 			if (error) throw apiErrorException(error);
 			return data?.status === "ok" ? data.project : undefined;
 		},
 	});
 	const projectConfig = projectScripts.data && "config" in projectScripts.data ? projectScripts.data.config : undefined;
-	const showSetupStep = Boolean(hostId || session.cloud) || !projectScripts.isSuccess ||
+	const showSetupStep = Boolean(session.cloud) || !projectScripts.isSuccess ||
 		(projectConfig?.postCreate ?? []).some((command: string) => command.trim() !== "");
 	const launchSettings = launchSettingsFor(queryClient, session.id, hostId);
 	const openingStartedAt = openingStartFor(queryClient, session.id, hostId);
@@ -1415,6 +1422,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				timelineStart={timelineStart}
 				timelineStartWithOlder={timelineStartWithOlder}
 				hideComposer={hideComposer}
+				hideHeader={hideHeader}
 				sessionRole={session.kind}
 				orchestratorV2={orchestratorMode === "v2"}
 				permissionsFixed={permissionsFixed}
@@ -1459,7 +1467,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
 				freshSessionEnabled
 				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, mentions, resetContext) => {
-					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name }));
+					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name, ...(mention.hostId ? { host: mention.host || mention.hostId } : {}) }));
+					const remoteBots = (mentions ?? []).flatMap((mention): RemoteBotTarget[] => {
+						if (mention.kind !== "bot" || !mention.hostId) return [];
+						const host = mention.host || mention.hostId;
+						const sessionId = cachedRemoteOrchestrator(queryClient, mention.hostId, mention.id)?.id;
+						if (!sessionId) throw new AoError("BOT_UNAVAILABLE", t("mention.bot.remoteUnavailable", { name: mention.name, host }));
+						return [{ hostId: mention.hostId, sessionId, name: mention.name, host }];
+					});
 					// Only claim /btw where side chats can open. Elsewhere the
 					// text goes to the agent as typed (it may be the harness's own skill),
 					// so a failed side launch can never strand the main draft.
@@ -1506,7 +1521,16 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
 					if (botMentions.length && (resetContext || displayedSwitch)) throw new AoError("BOT_MENTION_UNSUPPORTED", t("mention.bot.notHere"));
-					return sendThroughPick(message);
+					const remoteBot = remoteBots[0];
+					const relay = remoteBot ? await remoteRelay(text, { name: orchestratorProject?.identity?.name || session.workspaceId, sessionId: session.id, projectId: session.workspaceId }) : undefined;
+					if (remoteBot && !relay) throw new AoError("BOT_MESSAGE_TOO_LONG", t("mention.bot.remoteTooLong", { name: remoteBot.name, host: remoteBot.host }));
+					const sent = await sendThroughPick(message);
+					if (relay) {
+						void relayToRemoteBots(remoteBots, relay, clientMessageId).then((missed) => {
+							for (const bot of missed) useUiStore.getState().showGlobalToast(t("mention.bot.remoteNotDelivered", { name: bot.name, host: bot.host }), undefined, "error");
+						});
+					}
+					return sent;
 				}}
 				commandError={commands.error}
 				agentSwitch={agentSwitchWithActive}

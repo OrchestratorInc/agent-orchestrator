@@ -1380,7 +1380,7 @@ above.
   `settings_agents`, `settings_teams`, `settings_billing`, `settings_browser`,
   `settings_computer_use`, `settings_coder`, `settings_compute`, `settings_remote_hosts`,
   `settings_mobile`, `settings_shortcuts`, `settings_diagnostics`,
-  `settings_updates`, `settings_help`, or `settings_project`. A settings page
+  `settings_storage`, `settings_updates`, `settings_help`, or `settings_project`. A settings page
   added later reports as `settings_general` until it is listed.
 - `opened_by` is `click`, `keyboard` (Enter, Space, Escape, Tab or an arrow key
   on a focused control), `shortcut` (a key chord or a swipe gesture), `cmdk`
@@ -1437,7 +1437,8 @@ above.
   `BOT_MENTION_NEEDS_MESSAGE_ID`, `BOT_MENTIONS_ORCHESTRATOR_ONLY`,
   `TOO_MANY_BOT_MENTIONS`, `BOT_MENTION_SELF`, `BOT_REMOVED`, `BOT_PAUSED`,
   `BOT_UNAVAILABLE`, `BOT_MENTIONS_UNSUPPORTED`, `BOT_MENTIONS_USER_ONLY`,
-  `BOT_MENTION_ATTACHMENTS`, `BOT_MENTION_UNSUPPORTED`). Any other code is dropped, and it is
+  `BOT_MENTION_ATTACHMENTS`, `BOT_MENTION_UNSUPPORTED`,
+  `BOT_MESSAGE_TOO_LONG`). Any other code is dropped, and it is
   omitted when there is none or no pattern matches.
 - A failed agent switch shows in its own notice above the composer, not as a
   send error, and reports `composer_send_failed` with `AGENT_SWITCH_FAILED`
@@ -2258,6 +2259,12 @@ install (`sample_rate` `1`); the daily caps above still apply.
     resolve it).
   - `verify_failed`: the program was found but did not start or report the
     expected version.
+  - `version_unreadable`: an update finished, but what now runs did not
+    report a version of this agent.
+  - `version_unsupported`: the installed version is one Orchestrator does not
+    support yet.
+  - `login_rejected`: the vendor's update service rejected the agent's saved
+    login.
   - `node_missing`, `npm_missing`, `brew_missing`: Node.js, npm or Homebrew
     is not installed or not on PATH.
   - `tool_missing`: another program the installer runs (`curl`, `bash`,
@@ -2275,6 +2282,8 @@ install (`sample_rate` `1`); the daily caps above still apply.
   - `other`: anything else, including a cause this build does not know.
 
   A daemon too old to report a cause sends none, so the property is absent.
+- The daemon's `ao.harnesses.updated` carries the same `failure_cause` when
+  its `result` is `failed`, and never on any other result.
 
 `ao.renderer.cloud_signed_in` also carries `source` `onboarding` when the
 sign-in finished within 30 minutes of clicking Sign in on onboarding's account

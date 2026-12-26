@@ -30,7 +30,7 @@ import { useChatArtifactFiles, useChatRemoteHost, useChatSessionId } from "./cha
 import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { splitTurnArtifacts, type TurnArtifact } from "../../lib/turn-artifacts";
 import type { ArtifactRow } from "../../lib/artifacts";
-import { useChatEntrance, useRequestedEntrance } from "./chat-entrance";
+import { useChatEntrance } from "./chat-entrance";
 import { pageHidden } from "../../lib/page-hidden";
 import { fetchActivityOutput } from "../../hooks/useConversation";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -146,6 +146,7 @@ const activityIcon: Record<ActivityKind, typeof SquareTerminal> = {
 	user_input: Keyboard,
 	ao_action: Bot,
 };
+import { opensInMainView } from "../../lib/session-panel";
 import { cn } from "../../lib/utils";
 import { caretNotation, stripAnsi } from "../../lib/ansi";
 import { apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
@@ -1893,8 +1894,6 @@ export function HumanMessage({
 	sessionId,
 	apiBaseUrl = getApiBaseUrl(),
 	queued,
-	animateIn: animateInRequested = false,
-	entranceKey,
 	onEdit,
 	editing = false,
 	editText,
@@ -1923,10 +1922,6 @@ export function HumanMessage({
 	apiBaseUrl?: string | null;
 	/** Typed while the agent was busy, and not sent yet. */
 	queued?: boolean;
-	/** True only for a human message added after the timeline first mounted. */
-	animateIn?: boolean;
-	/** The timeline's key for this prompt, shared by its local echo and durable row; the entrance plays once per key. */
-	entranceKey?: string;
 	onEdit?: (turnId: string, text: string) => Promise<unknown> | void;
 	editing?: boolean;
 	editText?: string;
@@ -1952,7 +1947,6 @@ export function HumanMessage({
 	 */
 	status?: ReactNode;
 }) {
-	const animateIn = useRequestedEntrance(entranceKey ?? message.id, animateInRequested);
 	// A cloud message's files are listed by the message itself; the references
 	// its local echo carries until the server's copy arrives are not prose.
 	// Artifact comments sent with the message are drawn as their own line, above it.
@@ -2036,7 +2030,7 @@ export function HumanMessage({
 			data-chat-message-revision={!queued && !editing ? message.revision : undefined}
 			data-chat-message-role={!queued && !editing ? message.role : undefined}
 		>
-			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} className={cn(animateIn && "chat-bot-row-enter")} /> : null}
+			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 						{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />) : null}
 			{message.authorName && !aside ? (
 				<span className="max-w-full truncate px-1 text-xs text-muted-foreground" data-chat-message-author>
@@ -2074,9 +2068,9 @@ export function HumanMessage({
 			) : (
 				<>
 					{/* Attachments sit above the text they came with, outside its bubble and fold. */}
-					<SentQuote annotations={annotations} onSelect={onSelectAnnotation} className={cn(animateIn && "chat-human-message-enter")} />
+					<SentQuote annotations={annotations} onSelect={onSelectAnnotation} />
 					{stripAttachments ? (
-						<AttachmentStrip className={cn(animateIn && "chat-human-message-enter")}>
+						<AttachmentStrip>
 							<StagedAttachmentItems
 								paths={attachments}
 								sessionId={sessionId}
@@ -2095,9 +2089,9 @@ export function HumanMessage({
 						</AttachmentStrip>
 					) : null}
 					{message.fromAside ? (
-						<FromCommentThreadCard thread={message.fromAside} className={cn(animateIn && "chat-human-message-enter")} />
+						<FromCommentThreadCard thread={message.fromAside} />
 					) : aside ? (
-						<div className={cn("flex max-w-[min(78%,560px)] flex-col items-start gap-1", animateIn && "chat-human-message-enter")} data-chat-aside={aside}>
+						<div className="flex max-w-[min(78%,560px)] flex-col items-start gap-1" data-chat-aside={aside}>
 							<div className={asideBoxClass(queued)} data-chat-aside-box="" data-queued={queued ? "" : undefined}>
 								<MentionTintContext.Provider value={NO_MENTION_TINT}>
 									<CollapsibleHumanBody stateKey={visibleMessageText}>
@@ -2122,7 +2116,7 @@ export function HumanMessage({
 							/* Themes draw sent and queued differently; light theme needs to tell them
 							   apart in CSS because it paints an enclosure only around a sent one. */
 							data-queued={queued ? "" : undefined}
-							className={cn(humanBubbleClass(queued), animateIn && "chat-human-message-enter")}
+							className={humanBubbleClass(queued)}
 							ref={besideBubble ? tightBubbleRef : undefined}
 						>
 							<CollapsibleHumanBody stateKey={visibleMessageText}>
@@ -5468,22 +5462,26 @@ export function SteerMessage({
 					? "Steered: the agent took it before your delete could stop it"
 					: activity.detail?.pending ? t(deleting ? "deleteSession.deleting" : "chat.steer.pending") : "Steered"}
 				{deletableTurnId ? (
-					<Button
-						type="button"
-						variant="destructive-ghost"
-						size="icon-xs"
-						// The row keeps its height when the agent takes the steer.
-						className="-my-1"
-						disabled={deleting}
-						onClick={() => {
-							setDeleteError(undefined);
-							steerDelete?.onDelete(deletableTurnId).catch((error: unknown) => setDeleteError(apiErrorMessage(error, t("chat.steer.deleteFailed"))));
-						}}
-						aria-label={t("chat.steer.delete")}
-						title={t("chat.steer.delete")}
-					>
-						<Trash2 aria-hidden="true" className="size-icon-xs" />
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="destructive-ghost"
+								size="icon-xs"
+								// The row keeps its height when the agent takes the steer.
+								className="-my-1"
+								disabled={deleting}
+								onClick={() => {
+									setDeleteError(undefined);
+									steerDelete?.onDelete(deletableTurnId).catch((error: unknown) => setDeleteError(apiErrorMessage(error, t("chat.steer.deleteFailed"))));
+								}}
+								aria-label={t("chat.steer.delete")}
+							>
+								<Trash2 aria-hidden="true" className="size-icon-xs" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>{t("chat.steer.delete")}</TooltipContent>
+					</Tooltip>
 				) : null}
 			</span>
 			)}
@@ -5971,7 +5969,7 @@ export function TurnResults({
 	onReview?: () => void;
 	onOpenFile?: (path: string, line?: number) => void;
 	/** Opens an artifact in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 }) {
 	const source = useChatArtifactFiles();
 	const hideChanges = useContext(HideTurnChanges);
@@ -6010,7 +6008,7 @@ export function TurnArtifacts({
 	 * cloud chat resolves that against workspace files, which never holds the
 	 * artifact, so a card would open the wrong file or none.
 	 */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 }) {
 	return (
 		<section aria-label={artifacts.length === 1 ? "Artifact" : `${artifacts.length} Artifacts`} className="flex min-w-0 flex-col gap-2">
@@ -6039,7 +6037,12 @@ export function TurnArtifacts({
 								<Pressable
 									aria-label={`Open ${artifact.name}, ${verb.toLowerCase()} in this turn`}
 									className={tileClass}
-									onClick={() => onOpenArtifact({ path: artifact.path })}
+									onClick={(event) => onOpenArtifact(opensInMainView(event) ? { fullscreen: true, path: artifact.path } : { path: artifact.path })}
+									onKeyDown={(event) => {
+										if (event.key !== "Enter" || !opensInMainView(event)) return;
+										event.preventDefault();
+										onOpenArtifact({ fullscreen: true, path: artifact.path });
+									}}
 									title={artifact.path}
 									{...artifactDragProps(row)}
 								>

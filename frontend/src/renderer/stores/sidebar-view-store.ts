@@ -19,6 +19,10 @@ export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrator
 
 const EXPANDED_BOTS_KEY = "ao.sidebar.expanded-orchestrators";
 const SESSIONS_OPEN_KEY = "ao.sidebar.sessions-open";
+const PINNED_OPEN_KEY = "ao.sidebar.pinned-open";
+const COLLAPSED_PLACES_KEY = "ao.sidebar.collapsed-places";
+const LEGACY_COLLAPSED_HOSTS_KEY = "ao.sidebar.collapsed-hosts";
+const PLACE_ORDER_KEY = "ao.sidebar.place-order";
 
 const DENSITY_VALUES: readonly SidebarDensity[] = ["compact", "detailed"];
 const ORCHESTRATOR_SORT_VALUES: readonly SidebarOrchestratorSort[] = ["recent", "name", "manual"];
@@ -45,6 +49,13 @@ function readChoice<T extends string>(key: string, values: readonly T[], fallbac
 function readStringSet(key: string): string[] {
 	const saved = read(key);
 	return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
+}
+
+function readCollapsedPlaces(): string[] {
+	const saved = read(COLLAPSED_PLACES_KEY) === null
+		? readStringSet(LEGACY_COLLAPSED_HOSTS_KEY).map((hostId) => `host:${hostId}`)
+		: readStringSet(COLLAPSED_PLACES_KEY);
+	return [...new Set(saved)];
 }
 
 function readExpandedBots() {
@@ -86,6 +97,12 @@ type SidebarViewState = {
 	setWorkersExpanded: (key: string, expanded: boolean | undefined) => void;
 	sessionsOpen: boolean;
 	setSessionsOpen: (open: boolean) => void;
+	/** Place groups (local, cloud, host:<id>) whose orchestrators the Orchestrators list folds under their heading. */
+	collapsedPlaces: string[];
+	setPlaceCollapsed: (placeKey: string, collapsed: boolean) => void;
+	/** The order of the Orchestrators list's place groups (This computer, Cloud, each machine), by place key. */
+	placeOrder: string[];
+	setPlaceOrder: (order: readonly string[]) => void;
 	density: SidebarDensity;
 	orchestratorDensity: SidebarDensity;
 	/**
@@ -101,6 +118,8 @@ type SidebarViewState = {
 	pinnedOrchestratorIds: string[];
 	setOrchestratorPinned: (projectId: string, pinned: boolean) => void;
 	setPinnedOrchestratorOrder: (order: readonly string[]) => void;
+	pinnedOpen: boolean;
+	setPinnedOpen: (open: boolean) => void;
 	setOrchestratorDensity: (density: SidebarDensity) => void;
 	setOrchestratorSort: (sort: SidebarOrchestratorSort) => void;
 	setOrchestratorOrder: (order: readonly string[]) => void;
@@ -147,6 +166,20 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 		write(SESSIONS_OPEN_KEY, sessionsOpen);
 		set({ sessionsOpen });
 	},
+	collapsedPlaces: readCollapsedPlaces(),
+	placeOrder: readStringSet(PLACE_ORDER_KEY),
+	setPlaceOrder: (order) => {
+		const next = [...order];
+		write(PLACE_ORDER_KEY, next);
+		set({ placeOrder: next });
+	},
+	setPlaceCollapsed: (placeKey, collapsed) => {
+		const current = get().collapsedPlaces;
+		if (current.includes(placeKey) === collapsed) return;
+		const next = collapsed ? [...current, placeKey] : current.filter((key) => key !== placeKey);
+		write(COLLAPSED_PLACES_KEY, next);
+		set({ collapsedPlaces: next });
+	},
 	density: readChoice(SIDEBAR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "compact"),
 	orchestratorProjectIds: read(SIDEBAR_ORCHESTRATORS_STORAGE_KEY) === null ? null : readStringSet(SIDEBAR_ORCHESTRATORS_STORAGE_KEY),
 	orchestratorOrder: readStringSet(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY),
@@ -165,6 +198,11 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 		const next = [...new Set(order)];
 		write(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY, next);
 		set({ pinnedOrchestratorIds: next });
+	},
+	pinnedOpen: read(PINNED_OPEN_KEY) !== false,
+	setPinnedOpen: (pinnedOpen) => {
+		write(PINNED_OPEN_KEY, pinnedOpen);
+		set({ pinnedOpen });
 	},
 	setOrchestratorDensity: (orchestratorDensity) => {
 		write(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, orchestratorDensity);

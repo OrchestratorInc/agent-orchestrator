@@ -42,6 +42,8 @@ export interface BotMascotProps {
 	sidebar?: boolean;
 	working?: boolean;
 	animation?: MascotAnimation;
+	/** Holds this pose instead of the face's own idle, pointer and working moves. */
+	pose?: Pose;
 	className?: string;
 	/** An accessible name. Without one the mascot is decorative. */
 	label?: string;
@@ -281,6 +283,7 @@ export function BotMascot({
 	sidebar = false,
 	working = false,
 	animation,
+	pose: held,
 	size = "md",
 	className,
 	label,
@@ -294,7 +297,8 @@ export function BotMascot({
 		[base],
 	);
 	const top = `color-mix(in oklch, ${base} 84%, white)`;
-	const { ref, pose } = useMascotPose(sidebar, size !== "xs" && size !== "sm", working, animation);
+	const { ref, pose: own } = useMascotPose(sidebar, !held && size !== "xs" && size !== "sm", working, animation);
+	const pose = held ?? own;
 	const motion = useRef<Motion | null>(null);
 	if (motion.current?.figure !== figure) motion.current = createMotion(figure, pose);
 	// Drawn once where the face starts. From then on frames are painted straight

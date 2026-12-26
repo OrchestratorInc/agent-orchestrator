@@ -2806,11 +2806,12 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	}
 	message := domain.SanitizeControlChars(in.Message)
 	name := senderName(r, in.SenderName, in.SenderSessionID)
+	host := senderHost(r, in.SenderHost, in.SenderSessionID)
 	var err error
 	var delivery ports.MessageDeliveryState
-	if in.UserAuthored || in.SenderSessionID != "" || name != "" {
+	if in.UserAuthored || in.SenderSessionID != "" || name != "" || host.HostID != "" {
 		// A message someone sends wakes a chat agent that is not running.
-		options := ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, WakeIfExited: true}
+		options := ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, SenderHost: host, WakeIfExited: true}
 		switch sender := c.Svc.(type) {
 		case sessionMessageDeliveryStateSender:
 			delivery, err = sender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)

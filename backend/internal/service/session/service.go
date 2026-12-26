@@ -301,6 +301,10 @@ type Service struct {
 	// was not local at the last reconcile, so an idle pass rechecks it.
 	// Guarded by branchStateMu.
 	branchMissingBases map[domain.SessionID]string
+	// branchUnknownMerges holds when a session's conflict merge last could not
+	// decide, such as objects a partial clone has not fetched, so an idle pass
+	// retries it. Guarded by branchStateMu.
+	branchUnknownMerges map[domain.SessionID]time.Time
 	// conflicts remembers the conflicting files of a PR's head against its base.
 	conflicts conflictCache
 	// createdPRClaims holds the session and URL of each created PR being

@@ -219,9 +219,14 @@ function CopyVariableButton({ text, label }: { text: string; label: string }) {
 		const timer = setTimeout(() => setCopied(false), 1400);
 		return () => clearTimeout(timer);
 	}, [copied]);
-	return <Button aria-label={label} onClick={() => { void aoBridge.clipboard.writeText(text).then(() => setCopied(true), () => {}); }} title={label} type="button" size="icon-xs" variant="quiet">
-		{copied ? <Check aria-hidden="true" className="size-icon-xs text-success" /> : <Copy aria-hidden="true" className="size-icon-xs" />}
-	</Button>;
+	return <Tooltip>
+		<TooltipTrigger asChild>
+			<Button aria-label={label} onClick={() => { void aoBridge.clipboard.writeText(text).then(() => setCopied(true), () => {}); }} type="button" size="icon-xs" variant="quiet">
+				{copied ? <Check aria-hidden="true" className="size-icon-xs text-success" /> : <Copy aria-hidden="true" className="size-icon-xs" />}
+			</Button>
+		</TooltipTrigger>
+		<TooltipContent>{label}</TooltipContent>
+	</Tooltip>;
 }
 
 function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories = [], cloud, save, onSaveState, onSaved }: {

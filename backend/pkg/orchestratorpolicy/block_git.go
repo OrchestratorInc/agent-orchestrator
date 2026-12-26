@@ -1,6 +1,7 @@
-package localshell
+package orchestratorpolicy
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
@@ -191,7 +192,7 @@ func (s *scan) forge(name string, args []value) {
 	if slices.Contains(actions, action.text) {
 		reason := name + " " + group.text + " " + action.text + " changes or publishes a repo, which an orchestrator can't do" + useWorker
 		if name == "gh" && group.text == "pr" && action.text == "merge" {
-			reason = "merge pull requests with ao pr merge"
+			reason = cmp.Or(s.policy.Merge, "an orchestrator can't merge pull requests")
 		}
 		s.block(reason)
 		return

@@ -63,7 +63,7 @@ describe("startup harness update notice", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		localStorage.clear();
-		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
+		useUiStore.setState({ settingsModal: null, archiveOnMergeNoticeOpen: false });
 		useHarnessAutoUpdateStore.setState({ enabled: false });
 		autoAttemptedReleases.clear();
 		refusedHarnessStarts.clear();
@@ -86,17 +86,6 @@ describe("startup harness update notice", () => {
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
 		expect(notice).not.toHaveAttribute("data-browser-native-overlay");
 		expect(notice).toHaveClass("absolute", "top-3", "right-3");
-	});
-
-	it("stays hidden while the one-time project-click notice modal is open and appears after it closes", async () => {
-		useUiStore.setState({ projectClickOrchestratorNoticeOpen: true });
-		mountNotice();
-		// Let all readiness and advisory queries settle while the modal is open.
-		await waitFor(() => expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/update-advisory", expect.anything()));
-		expect(screen.queryByRole("region", { name: "Agent updates available" })).toBeNull();
-
-		act(() => useUiStore.setState({ projectClickOrchestratorNoticeOpen: false }));
-		expect(await screen.findByRole("region", { name: "Agent updates available" })).toBeInTheDocument();
 	});
 
 	it("stays hidden while the one-time archive-on-merge notice modal is open and appears after it closes", async () => {
@@ -654,7 +643,7 @@ describe("harness updates while sessions run", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		localStorage.clear();
-		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
+		useUiStore.setState({ settingsModal: null, archiveOnMergeNoticeOpen: false });
 		useHarnessAutoUpdateStore.setState({ enabled: false });
 		autoAttemptedReleases.clear();
 		refusedHarnessStarts.clear();

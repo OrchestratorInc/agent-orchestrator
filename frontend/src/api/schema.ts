@@ -3016,7 +3016,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days (V2) */
+        /** List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days, without the orchestrator's own (V2) */
         get: operations["listProjectFollowUps"];
         put?: never;
         post?: never;
@@ -7670,7 +7670,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List what simulators, emulators and session packages take on this computer's disk */
+        /** List what simulators, emulators, session packages and saved app builds take on this computer's disk */
         get: operations["getStorage"];
         put?: never;
         post?: never;
@@ -7689,7 +7689,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete one simulator, emulator, or session's installed packages and app builds */
+        /** Delete one simulator, emulator, saved app build, or session's installed packages and app builds */
         post: operations["deleteStorageItem"];
         delete?: never;
         options?: never;
@@ -10682,6 +10682,7 @@ export interface components {
             turnId?: string;
         };
         ConversationBotMentionRequest: {
+            host?: string;
             name?: string;
             projectId: string;
         };
@@ -10840,6 +10841,7 @@ export interface components {
             /** @enum {string} */
             role: "user" | "assistant";
             senderDisplayName?: string;
+            senderHost?: components["schemas"]["MessageSenderHost"];
             senderProjectId?: string;
             senderSessionId?: string;
             /** Format: int64 */
@@ -11098,6 +11100,11 @@ export interface components {
             pr?: string;
             /** @description The notification, question or digest item a user follow-up is about. */
             relatedRef?: string;
+            /**
+             * @description Whose idea it is: user when the user asked for this reminder or watch, orchestrator for the orchestrator's own check, which the user is not shown. Shown when omitted.
+             * @enum {string}
+             */
+            requestedBy?: "user" | "orchestrator";
             /**
              * @description Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for; with pr, the PR event to watch for.
              * @enum {string}
@@ -11542,6 +11549,11 @@ export interface components {
             outcome?: string;
             /** @description What a user follow-up is about, or the watched PR as owner/repo#12. */
             relatedRef?: string;
+            /**
+             * @description Whose idea it was. Empty when it was not recorded.
+             * @enum {string}
+             */
+            requestedBy?: "user" | "orchestrator";
             state?: string;
             /** @enum {string} */
             status: "open" | "fired" | "canceled" | "timed_out" | "satisfied";
@@ -11708,7 +11720,7 @@ export interface components {
              * @description Set only when status is failed: why, from a closed list read from the error and output.
              * @enum {string}
              */
-            failureCause?: "timeout" | "not_found_after_install" | "verify_failed" | "node_missing" | "npm_missing" | "brew_missing" | "tool_missing" | "xcode_tools_missing" | "disk_full" | "permission_denied" | "network" | "locked" | "exit_nonzero" | "other";
+            failureCause?: "timeout" | "not_found_after_install" | "verify_failed" | "version_unreadable" | "version_unsupported" | "login_rejected" | "node_missing" | "npm_missing" | "brew_missing" | "tool_missing" | "xcode_tools_missing" | "disk_full" | "permission_denied" | "network" | "locked" | "exit_nonzero" | "other";
             /**
              * Format: date-time
              * @description Absent until the job finishes.
@@ -12051,6 +12063,11 @@ export interface components {
             stateChangedAt: string;
             /** @enum {string} */
             status: "merged" | "enqueued" | "pending";
+        };
+        MessageSenderHost: {
+            hostId: string;
+            projectId?: string;
+            sessionId: string;
         };
         MobileDeviceResponse: {
             /** Format: date-time */
@@ -13230,6 +13247,7 @@ export interface components {
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
             message: string;
+            senderHost?: components["schemas"]["MessageSenderHost"];
             senderName?: string;
             senderSessionId?: string;
             userAuthored?: boolean;
@@ -14515,6 +14533,7 @@ export interface components {
             clientMessageId?: string;
             excerpts?: components["schemas"]["ConversationExcerptReferenceRequest"][];
             recoverOnly?: boolean;
+            senderHost?: components["schemas"]["MessageSenderHost"];
             senderName?: string;
             senderSessionId?: string;
             text: string;
@@ -14536,7 +14555,7 @@ export interface components {
         StorageDeleteRequest: {
             id: string;
             /** @enum {string} */
-            kind: "simulator" | "emulator" | "session";
+            kind: "simulator" | "emulator" | "session" | "build";
         };
         StorageItem: {
             /** @description What deleting it frees. Absent until measured. */
@@ -14546,16 +14565,16 @@ export interface components {
              * @description When Orchestrator deletes a device it made for a session that ended.
              */
             deletesAt?: null | string;
-            /** @description A device's OS version, or the id of a session's project. */
+            /** @description A device's OS version, or the id of a session's or build's project. */
             detail?: string;
             /** @description The files of a session that ended. */
             ended?: boolean;
             id: string;
             /**
-             * @description session is the installed packages and app builds in a session's folder.
+             * @description session is the installed packages and app builds in a session's folder. build is a debug app saved for a project's sessions, named by its platform.
              * @enum {string}
              */
-            kind: "simulator" | "emulator" | "session";
+            kind: "simulator" | "emulator" | "session" | "build";
             name: string;
             /** @description The session that holds the device, else the one it was made for. */
             sessionId?: string;

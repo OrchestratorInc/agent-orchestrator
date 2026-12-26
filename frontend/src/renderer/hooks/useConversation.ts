@@ -884,6 +884,9 @@ function sameConversationItem(a: ConversationItem, b: ConversationItem): boolean
 			a.senderSessionId !== b.senderSessionId ||
 			a.senderProjectId !== b.senderProjectId ||
 			a.senderDisplayName !== b.senderDisplayName ||
+			a.senderHost?.hostId !== b.senderHost?.hostId ||
+			a.senderHost?.sessionId !== b.senderHost?.sessionId ||
+			a.senderHost?.projectId !== b.senderHost?.projectId ||
 			a.clientMessageId !== b.clientMessageId ||
 			aContent.length !== bContent.length
 		) {
@@ -4522,6 +4525,7 @@ function toMessage(wire: WireMessage): ConversationMessage {
 		senderSessionId: wire.senderSessionId,
 		senderProjectId: wire.senderProjectId,
 		senderDisplayName: wire.senderDisplayName,
+		senderHost: wire.senderHost,
 		clientMessageId: wire.clientMessageId,
 		createdAt: wire.createdAt,
 	};

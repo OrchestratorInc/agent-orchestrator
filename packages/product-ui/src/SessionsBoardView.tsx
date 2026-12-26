@@ -483,7 +483,7 @@ export function SessionCardView({
 			{interactive && onOpen ? (
 				<button
 					aria-label={session.title}
-					className="pointer-events-none absolute inset-0 outline-none"
+					className="pointer-events-none absolute inset-0 rounded-[inherit] outline-none"
 					type="button"
 				/>
 			) : null}
