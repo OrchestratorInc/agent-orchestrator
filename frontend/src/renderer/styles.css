@@ -4471,7 +4471,7 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 			linear-gradient(black, black) top / 100% calc(100% - 1.625em) no-repeat;
 	}
 
-	[data-composer-placeholder] > * {
+	[data-composer-placeholder] > :not([data-testid="prompt-suggestion"]) {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;

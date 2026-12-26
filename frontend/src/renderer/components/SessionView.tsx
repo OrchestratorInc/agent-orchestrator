@@ -1587,7 +1587,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		new PaneCommandError("UNSAVED_DRAFT", `The chat in pane "${key}" has a draft that is not safely saved. Leave that pane for the user to close.`);
 	/** The session panes with an unsafe draft that going from this layout to `next` unmounts. */
 	const departingUnsafePanes = (next: readonly TabGroup[]): string[] => {
-		const staying = new Set(next.flatMap((group) => leafKeys(group.root)));
+		// Reconciling drops a group left with one pane or only other sessions' panes, so those leave too.
+		const kept = next.filter((group) => group.root.type !== "leaf" && !leafKeys(group.root).every((key) => sessionPaneId(key)));
+		const staying = new Set(kept.flatMap((group) => leafKeys(group.root)));
 		return groups.flatMap((group) => leafKeys(group.root)).filter((key) => !staying.has(key) && paneDraftRisks(key).length > 0);
 	};
 	/** Runs `proceed` now, or once the person agrees to drop the unsafe drafts the change to `next` takes away. */
@@ -2967,6 +2969,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// already in a split of this session is brought on screen there instead.
 	const openSessionPaneRef = useRef<(id: string, side: SplitSide) => void>(() => undefined);
 	openSessionPaneRef.current = (id, side) => {
+		if (id === sessionId) {
+			selectTab(selectedTabKey);
+			focusPaneInput(selectedTabKey);
+			return;
+		}
 		if (!canShowSessionPane(id)) return;
 		const key = sessionPaneKey(id);
 		if (groupContaining(groups, key)) {

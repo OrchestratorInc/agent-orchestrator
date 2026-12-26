@@ -12,7 +12,7 @@ export type SessionPaneTarget = {
 	sessionId: string;
 	/** Whether this session can be shown in a pane here. */
 	canOpen: (sessionId: string) => boolean;
-	/** Shows the session beside the pane in focus, or focuses it where it already is. */
+	/** Shows the session beside the pane in focus, or focuses it where it already is; its own id focuses its own pane again. */
 	open: (sessionId: string, side: SplitSide) => void;
 	/** Whether the session is a pane of the split on screen now. */
 	showing: (sessionId: string) => boolean;
@@ -72,6 +72,11 @@ export function sessionPaneTargetFor(sessionId: string): SessionPaneTarget | nul
 /** A click on a session already in the split on screen focuses its pane; true when it did. */
 export function focusShownSessionPane(session: { id: string; hostId?: string; cloud?: unknown }): boolean {
 	if (session.hostId || session.cloud) return false;
+	if (current?.sessionId === session.id) {
+		if (!current.focusedPaneSessionId()) return false;
+		current.open(session.id, "right");
+		return true;
+	}
 	const target = sessionPaneTargetFor(session.id);
 	if (!target?.showing(session.id)) return false;
 	target.open(session.id, "right");

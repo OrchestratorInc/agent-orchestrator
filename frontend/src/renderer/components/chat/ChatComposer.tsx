@@ -2053,7 +2053,8 @@ export const ChatComposer = memo(function ChatComposer({
 		hasQueuedDock &&
 		!hadQueuedDockRef.current &&
 		typeof document !== "undefined" &&
-		document.activeElement?.getAttribute("aria-label") === "Message the agent";
+		document.activeElement?.getAttribute("aria-label") === "Message the agent" &&
+		Boolean(formRef.current?.contains(document.activeElement));
 	useLayoutEffect(() => {
 		hadQueuedDockRef.current = hasQueuedDock;
 		if (restoreFocusAfterQueueAppears) editor.current?.focus();
