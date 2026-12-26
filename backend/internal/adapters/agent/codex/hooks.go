@@ -37,11 +37,13 @@ const (
 	// legacy-file cleanup and uninstall recognize AO entries by prefix
 	// without an embedded template to diff against.
 	codexHookCommandPrefix = "ao hooks codex "
-	// codexHookTimeout caps how long Codex waits on one AO hook callback. The
-	// callback is a loopback POST that normally returns in milliseconds; a
-	// tight cap keeps a hung daemon from stalling the agent's turn.
-	codexHookTimeout = 5
 )
+
+// HookTimeoutSeconds caps how long Codex waits on one AO hook callback. The
+// callback is a loopback POST that normally returns in milliseconds; a tight
+// cap keeps a hung daemon from stalling the agent's turn. `ao hooks codex`
+// gives up before it, so it can log why a delivery failed.
+const HookTimeoutSeconds = 5
 
 // codexHookFile is the on-disk shape of .codex/hooks.json. It is used by tests
 // to decode the written file.
@@ -111,7 +113,7 @@ func appendSessionHookFlagsForExecutable(cmd *[]string, executable string) {
 			matcher = "matcher=" + codexTOMLBasicString(spec.Matcher) + ","
 		}
 		flag := fmt.Sprintf(`hooks.%s=[{%shooks=[{type="command",command=%s,timeout=%d}]}]`,
-			spec.Event, matcher, codexTOMLBasicString(prefix+action), codexHookTimeout)
+			spec.Event, matcher, codexTOMLBasicString(prefix+action), HookTimeoutSeconds)
 		*cmd = append(*cmd, "-c", flag)
 	}
 }
