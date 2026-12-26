@@ -1703,6 +1703,7 @@ function ChatWorkspaceContent({
 	);
 	const stablePromoteQueuedTurn = useStableCallback(onPromoteQueuedTurn);
 	const stableCancelQueuedTurn = useStableCallback(onCancelQueuedTurn);
+	const { guardProps: queuedDeleteGuardProps, arm: armQueuedDeleteGuard } = useQueuedDeleteGuard();
 	const [queueEdit, setQueueEdit] = useState<ChatDraftQueuedEdit | undefined>(
 		() => (draftPersistenceAvailable ? readChatSessionDraft(draftScope).queuedEdit : undefined),
 	);
@@ -1765,11 +1766,12 @@ function ChatWorkspaceContent({
 		async (turnId: string) => {
 			if (!onCancelQueuedTurn) return;
 			if (queueEditRef.current?.turnId === turnId && queueEditRef.current.clientMessageId) return;
+			armQueuedDeleteGuard();
 			await stableCancelQueuedTurn(turnId);
 			const current = queueEditRef.current;
 			if (current?.turnId === turnId && !current.clientMessageId) updateQueueDraft(undefined, current.revision);
 		},
-		[onCancelQueuedTurn, queueEdit, stableCancelQueuedTurn, updateQueueDraft],
+		[armQueuedDeleteGuard, onCancelQueuedTurn, queueEdit, stableCancelQueuedTurn, updateQueueDraft],
 	);
 	// Messages and steers this composer sent that the onboarding funnel waits to see
 	// arrive (FirstTaskFunnel): the chat holding one is what counts as delivered.
@@ -3112,6 +3114,7 @@ function ChatWorkspaceContent({
 			data-chat-find-scope=""
 			onKeyDown={handleChatKeyDown}
 			onClick={handleChatSurfaceClick}
+			{...queuedDeleteGuardProps}
 			aria-label="Chat"
 			className="cursor-chat-surface flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden [font-size:var(--chat-font-size)]"
 			data-session-mode={snapshot.mode}
@@ -9524,6 +9527,68 @@ function steerEchoArrived(item: ConversationItem, echo: SteerEcho): boolean {
 	return item.detail.clientMessageId
 		? item.detail.clientMessageId === echo.clientMessageId
 		: item.sequence > echo.sentAfterSequence && (item.detail.text ?? item.summary) === echo.text;
+}
+
+const QUEUED_DELETE_PRESS_GUARD_MS = 500;
+const QUEUED_DELETE_PRESS_GUARD_RADIUS = 4;
+
+function useQueuedDeleteGuard() {
+	const pressPoint = useRef<{ x: number; y: number } | undefined>(undefined);
+	const guardedPoint = useRef<{ x: number; y: number; until: number } | undefined>(undefined);
+	// Pointers whose pointerdown was swallowed. Tracked so the matching click is
+	// swallowed too, even if the button is held until the guard window expires.
+	const suppressedPointers = useRef(new Set<number>());
+	const swallow = (event: { preventDefault: () => void; stopPropagation: () => void }) => {
+		event.preventDefault();
+		event.stopPropagation();
+	};
+	const activeAt = (x: number, y: number): boolean => {
+		const point = guardedPoint.current;
+		if (!point) return false;
+		if (performance.now() >= point.until) {
+			guardedPoint.current = undefined;
+			return false;
+		}
+		if (Math.hypot(x - point.x, y - point.y) > QUEUED_DELETE_PRESS_GUARD_RADIUS) {
+			guardedPoint.current = undefined;
+			return false;
+		}
+		return true;
+	};
+	const arm = useCallback(() => {
+		const point = pressPoint.current;
+		if (!point) return;
+		guardedPoint.current = { ...point, until: performance.now() + QUEUED_DELETE_PRESS_GUARD_MS };
+	}, []);
+	const guardProps = useMemo(
+		() => ({
+			onPointerDownCapture: (event: ReactPointerEvent<HTMLElement>) => {
+				suppressedPointers.current.delete(event.pointerId);
+				if (!activeAt(event.clientX, event.clientY)) return;
+				suppressedPointers.current.add(event.pointerId);
+				swallow(event);
+			},
+			onPointerCancelCapture: (event: ReactPointerEvent<HTMLElement>) => {
+				suppressedPointers.current.delete(event.pointerId);
+			},
+			onClickCapture: (event: ReactMouseEvent<HTMLElement>) => {
+				const nativePointerId = (event.nativeEvent as Partial<PointerEvent>).pointerId;
+				if (typeof nativePointerId === "number" && suppressedPointers.current.delete(nativePointerId)) {
+					swallow(event);
+					return;
+				}
+				// Keyboard activation has no pointer position. Do not let a guard
+				// from an earlier mouse press swallow it.
+				if (event.detail > 0 && activeAt(event.clientX, event.clientY)) {
+					swallow(event);
+					return;
+				}
+				pressPoint.current = event.detail > 0 ? { x: event.clientX, y: event.clientY } : undefined;
+			},
+		}),
+		[],
+	);
+	return { guardProps, arm };
 }
 
 /**

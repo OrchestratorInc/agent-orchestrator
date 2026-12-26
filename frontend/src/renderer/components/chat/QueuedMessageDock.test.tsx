@@ -90,6 +90,58 @@ function simulateDrag(activeId: string, overId: string) {
 	});
 }
 
+function dispatchPointerEvent(
+	target: Element,
+	type: "pointerdown" | "click",
+	point: { pointerId?: number; x: number; y: number; detail: number },
+) {
+	const event = new MouseEvent(type, {
+		bubbles: true,
+		cancelable: true,
+		clientX: point.x,
+		clientY: point.y,
+		detail: point.detail,
+	});
+	if (point.pointerId !== undefined) Object.defineProperty(event, "pointerId", { value: point.pointerId });
+	fireEvent(target, event);
+}
+
+function setupTwoQueuedMessages() {
+	const onCancelQueuedTurn = vi.fn().mockResolvedValue(undefined);
+	type Entry = { id: string; sequence: number; text: string };
+	const queuedPrompt = (turnId: string, sequence: number, origin: "human" | "automation", text: string) => ({
+		kind: "message" as const,
+		id: `${turnId}-message`,
+		turnId,
+		sequence,
+		revision: 0,
+		role: "user" as const,
+		origin,
+		text,
+		streaming: false,
+		createdAt: `2026-08-11T10:0${sequence - 99}:00Z`,
+	});
+	const queue = (entries: Entry[]) => ({
+		...chatFixture,
+		turns: [
+			...chatFixture.turns,
+			...entries.map((entry) => ({ id: entry.id, state: "queued" as const, requestedAt: `2026-08-11T10:0${entry.sequence - 99}:00Z` })),
+		],
+		items: [
+			...chatFixture.items,
+			...entries.map((entry) => queuedPrompt(entry.id, entry.sequence, "human", entry.text)),
+		],
+	});
+	const chat = (entries: Entry[]) => (
+		<ChatWorkspace snapshot={queue(entries)} onSteer={vi.fn()} onCancelQueuedTurn={onCancelQueuedTurn} />
+	);
+	const first: Entry = { id: "queued-first", sequence: 100, text: "first prompt" };
+	const second: Entry = { id: "queued-second", sequence: 101, text: "second prompt" };
+	const { rerender } = renderChat(chat([first, second]));
+	const deleteSecond = within(screen.getByTestId("queued-message-queued-second")).getByRole("button", { name: "Delete queued message" });
+	return { onCancelQueuedTurn, rerender, chat, first, deleteSecond };
+}
+
 describe("QueuedMessageDock reorder", () => {
 	it("submits FIFO order when dragging the last row to the top", async () => {
 		const onReorderQueuedTurns = vi.fn().mockResolvedValue(undefined);
@@ -363,6 +415,139 @@ describe("ChatWorkspace queue reorder", () => {
 		expect(
 			within(screen.getByTestId("queued-message-queued-second")).getByRole("button", { name: "Send this queued message now" }),
 		).toBeInTheDocument();
+	});
+
+	it("ignores a second press on the queued delete after the next row slides under the pointer", async () => {
+		const onCancelQueuedTurn = vi.fn().mockResolvedValue(undefined);
+		const queue = (entries: Array<{ id: string; sequence: number; text: string }>) => ({
+			...chatFixture,
+			turns: [
+				...chatFixture.turns,
+				...entries.map((entry) => ({ id: entry.id, state: "queued" as const, requestedAt: `2026-08-11T10:0${entry.sequence - 99}:00Z` })),
+			],
+			items: [
+				...chatFixture.items,
+				...entries.map((entry) => queuedPrompt(entry.id, entry.sequence, "human", entry.text)),
+			],
+		});
+		const chat = (entries: Array<{ id: string; sequence: number; text: string }>) => (
+			<ChatWorkspace snapshot={queue(entries)} onSteer={vi.fn()} onCancelQueuedTurn={onCancelQueuedTurn} />
+		);
+		const first = { id: "queued-first", sequence: 100, text: "first prompt" };
+		const second = { id: "queued-second", sequence: 101, text: "second prompt" };
+		const { rerender } = renderChat(chat([first, second]));
+		const deleteSecond = within(screen.getByTestId("queued-message-queued-second")).getByRole("button", { name: "Delete queued message" });
+		const point = { pointerId: 1, x: 240, y: 80 };
+		// Freeze the clock for the whole press window so a slow rerender cannot
+		// let the real 500 ms guard expire before the second press.
+		const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+		try {
+			dispatchPointerEvent(deleteSecond, "pointerdown", { ...point, detail: 0 });
+			dispatchPointerEvent(deleteSecond, "click", { ...point, detail: 1 });
+			expect(onCancelQueuedTurn).toHaveBeenCalledWith("queued-second");
+
+			rerender(chat([first]));
+			const deleteFirst = within(screen.getByTestId("queued-message-queued-first")).getByRole("button", { name: "Delete queued message" });
+			dispatchPointerEvent(deleteFirst, "pointerdown", { ...point, detail: 0 });
+			dispatchPointerEvent(deleteFirst, "click", { ...point, detail: 2 });
+
+			expect(onCancelQueuedTurn).toHaveBeenCalledTimes(1);
+			expect(onCancelQueuedTurn).toHaveBeenCalledWith("queued-second");
+			await act(async () => {});
+		} finally {
+			now.mockRestore();
+		}
+	});
+});
+
+describe("ChatWorkspace queued delete guard", () => {
+	const point = { x: 240, y: 80 };
+
+	it("ignores a second press when the browser click has no pointerId", async () => {
+		const { onCancelQueuedTurn, rerender, chat, first, deleteSecond } = setupTwoQueuedMessages();
+		const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+		try {
+			dispatchPointerEvent(deleteSecond, "pointerdown", { ...point, pointerId: 1, detail: 0 });
+			dispatchPointerEvent(deleteSecond, "click", { ...point, pointerId: 1, detail: 1 });
+			expect(onCancelQueuedTurn).toHaveBeenCalledWith("queued-second");
+
+			rerender(chat([first]));
+			const deleteFirst = within(screen.getByTestId("queued-message-queued-first")).getByRole("button", { name: "Delete queued message" });
+			dispatchPointerEvent(deleteFirst, "pointerdown", { ...point, pointerId: 1, detail: 0 });
+			// Some browsers send click as a plain MouseEvent with no pointerId.
+			dispatchPointerEvent(deleteFirst, "click", { ...point, detail: 2 });
+
+			expect(onCancelQueuedTurn).toHaveBeenCalledTimes(1);
+			expect(onCancelQueuedTurn).toHaveBeenCalledWith("queued-second");
+			await act(async () => {});
+		} finally {
+			now.mockRestore();
+		}
+	});
+
+	it("ignores the click of a swallowed press after the guard window ends", async () => {
+		const { onCancelQueuedTurn, rerender, chat, first, deleteSecond } = setupTwoQueuedMessages();
+		let clock = 1000;
+		const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+		try {
+			dispatchPointerEvent(deleteSecond, "pointerdown", { ...point, pointerId: 1, detail: 0 });
+			dispatchPointerEvent(deleteSecond, "click", { ...point, pointerId: 1, detail: 1 });
+			rerender(chat([first]));
+			const deleteFirst = within(screen.getByTestId("queued-message-queued-first")).getByRole("button", { name: "Delete queued message" });
+
+			dispatchPointerEvent(deleteFirst, "pointerdown", { ...point, pointerId: 1, detail: 0 });
+			clock = 1500;
+			dispatchPointerEvent(deleteFirst, "click", { ...point, pointerId: 1, detail: 2 });
+			expect(onCancelQueuedTurn).toHaveBeenCalledTimes(1);
+			expect(onCancelQueuedTurn).toHaveBeenCalledWith("queued-second");
+
+			// A later press must work normally again.
+			clock = 2000;
+			dispatchPointerEvent(deleteFirst, "pointerdown", { x: 300, y: 200, pointerId: 1, detail: 0 });
+			dispatchPointerEvent(deleteFirst, "click", { x: 300, y: 200, pointerId: 1, detail: 3 });
+			expect(onCancelQueuedTurn).toHaveBeenCalledTimes(2);
+			expect(onCancelQueuedTurn).toHaveBeenLastCalledWith("queued-first");
+			await act(async () => {});
+		} finally {
+			now.mockRestore();
+		}
+	});
+
+	it("still allows keyboard activation right after a queued delete", async () => {
+		const { onCancelQueuedTurn, rerender, chat, first, deleteSecond } = setupTwoQueuedMessages();
+		const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+		try {
+			dispatchPointerEvent(deleteSecond, "pointerdown", { ...point, pointerId: 1, detail: 0 });
+			dispatchPointerEvent(deleteSecond, "click", { ...point, pointerId: 1, detail: 1 });
+			rerender(chat([first]));
+			const deleteFirst = within(screen.getByTestId("queued-message-queued-first")).getByRole("button", { name: "Delete queued message" });
+
+			dispatchPointerEvent(deleteFirst, "click", { x: 0, y: 0, detail: 0 });
+			expect(onCancelQueuedTurn).toHaveBeenCalledTimes(2);
+			expect(onCancelQueuedTurn).toHaveBeenLastCalledWith("queued-first");
+			await act(async () => {});
+		} finally {
+			now.mockRestore();
+		}
+	});
+
+	it("lets a press far from the delete point through and ends the guard", async () => {
+		const { onCancelQueuedTurn, rerender, chat, first, deleteSecond } = setupTwoQueuedMessages();
+		const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+		try {
+			dispatchPointerEvent(deleteSecond, "pointerdown", { ...point, pointerId: 1, detail: 0 });
+			dispatchPointerEvent(deleteSecond, "click", { ...point, pointerId: 1, detail: 1 });
+			rerender(chat([first]));
+			const deleteFirst = within(screen.getByTestId("queued-message-queued-first")).getByRole("button", { name: "Delete queued message" });
+
+			dispatchPointerEvent(deleteFirst, "pointerdown", { x: 400, y: 300, pointerId: 1, detail: 0 });
+			dispatchPointerEvent(deleteFirst, "click", { x: 400, y: 300, pointerId: 1, detail: 2 });
+			expect(onCancelQueuedTurn).toHaveBeenCalledTimes(2);
+			expect(onCancelQueuedTurn).toHaveBeenLastCalledWith("queued-first");
+			await act(async () => {});
+		} finally {
+			now.mockRestore();
+		}
 	});
 });
 
