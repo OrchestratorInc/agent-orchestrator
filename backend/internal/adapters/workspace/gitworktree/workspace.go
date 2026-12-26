@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -789,9 +790,19 @@ func (w *Workspace) repairWorkspaceRootDefault(ctx context.Context, repo string)
 // uncommitted changes even when a start is cancelled after publication.
 func (w *Workspace) DestroyWorkspaceProject(ctx context.Context, info ports.WorkspaceProjectInfo) error {
 	var firstErr error
-	for i := len(info.Worktrees) - 1; i >= 0; i-- {
-		wt := info.Worktrees[i]
+	var kept []string
+	worktrees := slices.Clone(info.Worktrees)
+	// Last to first must visit a repo nested in another child before that child.
+	slices.SortFunc(worktrees, func(a, b ports.WorkspaceRepoInfo) int { return strings.Compare(a.Path, b.Path) })
+	for i := len(worktrees) - 1; i >= 0; i-- {
+		wt := worktrees[i]
 		if wt.Path == "" {
+			continue
+		}
+		// The parent repo ignores its child repos, so it looks clean and would be removed with a kept child inside.
+		if slices.ContainsFunc(kept, func(child string) bool {
+			return strings.HasPrefix(child, wt.Path+string(filepath.Separator))
+		}) {
 			continue
 		}
 		repoPath := wt.RepoPath
@@ -799,6 +810,7 @@ func (w *Workspace) DestroyWorkspaceProject(ctx context.Context, info ports.Work
 			if firstErr == nil {
 				firstErr = errors.Errorf("gitworktree: missing repo path for worktree %q", wt.Path)
 			}
+			kept = append(kept, wt.Path)
 			continue
 		}
 		baseSHA := wt.CreationSHA
@@ -808,6 +820,9 @@ func (w *Workspace) DestroyWorkspaceProject(ctx context.Context, info ports.Work
 		err := w.Destroy(ctx, ports.WorkspaceInfo{Path: wt.Path, Branch: wt.Branch, BaseSHA: baseSHA, SessionID: wt.SessionID, ProjectID: wt.ProjectID, RepoPath: repoPath})
 		if errors.Is(err, ports.ErrWorkspaceDirty) {
 			return err
+		}
+		if err != nil && !errors.Is(err, ports.ErrWorkspaceDeferred) {
+			kept = append(kept, wt.Path)
 		}
 		if err != nil && firstErr == nil {
 			firstErr = err
