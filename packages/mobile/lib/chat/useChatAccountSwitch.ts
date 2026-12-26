@@ -41,7 +41,7 @@ export function useAccountMoveRestarting(move: AccountMove | undefined, moving: 
 }
 
 /** The account a chat's agent runs on, and the move to another one. */
-export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move, moving, turnActive, turnWaiting, adopt, refresh }: {
+export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move, moving, turnActive, turnWaiting, messagesQueued, adopt, refresh }: {
 	cfg: ServerConfig | null;
 	sessionId: string;
 	harness: string;
@@ -51,6 +51,7 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 	moving: boolean;
 	turnActive: boolean;
 	turnWaiting: boolean;
+	messagesQueued: boolean;
 	adopt: (transition: SessionInterfaceTransition) => void;
 	refresh: () => Promise<unknown>;
 }) {
@@ -85,6 +86,8 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 			await refresh();
 		} catch (cause) {
 			Alert.alert("Couldn't switch account", userFacingError(cause));
+			// Only the answer may be lost, with the move running.
+			if (latestScope.current === scope) void refresh();
 		} finally {
 			answered();
 		}
@@ -101,8 +104,8 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 		Alert.alert(
 			turnWaiting ? `${agent} is waiting for you` : `${agent} is still working`,
 			turnWaiting
-				? `Switching to ${account} after this turn waits for your answer. Stopping cancels the turn.`
-				: `Switch to ${account}?`,
+				? `Switching to ${account} after this turn waits for your answer. Stopping cancels the turn${messagesQueued ? " and your queued messages" : ""}.`
+				: `Switch to ${account}?${messagesQueued ? " Stopping also cancels your queued messages." : ""}`,
 			[
 				{ text: "Cancel", style: "cancel" },
 				{ text: "Switch after this turn", onPress: () => void start(accountId, false) },

@@ -816,7 +816,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const canAnswer = Boolean(orchestratorFace && conversation.snapshot?.supportsExcerpts && !conversation.saved && !terminated && !failedStart && !interfaceTransitionActive);
 	const reactTo = useCallback(async (emoji: string, excerpt: ChatExcerpt) => {
 		try {
-			if (wakesOnSend && latestSnapshot.current?.controller.state === "stopped") {
+			if (wakesOnSend && !accountRestarting && latestSnapshot.current?.controller.state === "stopped") {
 				if (!config) throw new Error(RECONNECTING_ACTION_COPY);
 				await resumeSessionAgent(config, session.id);
 			}
@@ -826,7 +826,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			throw cause;
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [config, conversation.react, session.id, wakesOnSend]);
+	}, [accountRestarting, config, conversation.react, session.id, wakesOnSend]);
 	const replyTo = useCallback(({ text, ...source }: ChatExcerpt) => addResponseToChat(text, source), [addResponseToChat]);
 	const messageActions = useMessageActions({ on: Boolean(orchestratorFace), items: conversation.snapshot?.items, storageKey: composerKey, newId: clientMessageId, onReact: canAnswer ? reactTo : undefined, onReply: canAnswer ? replyTo : undefined });
 	useSwipeToReply(canAnswer);
@@ -1062,6 +1062,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		moving: accountMoving,
 		turnActive,
 		turnWaiting,
+		messagesQueued: Boolean(conversation.snapshot?.turns.some((turn) => turn.state === "queued")),
 		adopt: interfaceSwitch.adopt,
 		refresh: interfaceSwitch.refresh,
 	});

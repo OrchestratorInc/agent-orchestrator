@@ -158,7 +158,11 @@ vi.mock("./ConnectorRequestCard", async () => ({ ConnectorRequestCard: await hos
 vi.mock("./ChatComposer", async () => ({ ChatComposer: await host("ChatComposer") }));
 vi.mock("./KeyboardFollower", async () => ({ KeyboardFollower: await host("KeyboardFollower") }));
 vi.mock("./ChatMarkdown", async () => ({ ChatLinkProvider: await host("ChatLinkProvider") }));
-vi.mock("./ChatTimeline", async () => ({ ChatTimeline: await host("ChatTimeline") }));
+vi.mock("./ChatTimeline", async () => {
+	const { createElement, useContext } = await import("react");
+	const { MessageActionsContext } = await import("./messageActions");
+	return { ChatTimeline: (props: object) => createElement("ChatTimeline", { ...props, messageActions: useContext(MessageActionsContext) }) };
+});
 // The transcript's one-frame deferral is not under test here.
 vi.mock("../useAfterPush", () => ({ useAfterPush: () => true }));
 vi.mock("./McpServerNotice", async () => ({ McpServerNotice: await host("McpServerNotice") }));
@@ -756,6 +760,21 @@ describe("A new V2 orchestrator's chat", () => {
 		expect(fixtures.conversation.send).toHaveBeenCalledTimes(1);
 	});
 
+	it("reacts after an account move without waking the agent, until the chat is read again", async () => {
+		vi.mocked(resumeSessionAgent).mockReset();
+		const react = vi.fn(async () => {});
+		Object.assign(fixtures.conversation, { react });
+		Object.assign(fixtures.conversation.snapshot, { supportsExcerpts: true });
+		fixtures.conversation.refresh.mockReturnValue(new Promise(() => {}));
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "target_starting", targetMode: "chat", sourceAccountId: "a", targetAccountId: "w" };
+		await show("stopped", [], [greeting, hello]);
+		fixtures.interfaceSwitch.transition = { ...fixtures.interfaceSwitch.transition, phase: "completed" };
+		await show("stopped", [], [greeting, hello]);
+		await act(async () => { find("ChatTimeline")[0].props.messageActions.react({ conversationId: "c-1", messageId: "hi", revision: 1, role: "assistant", text: "Hi, I'm QA.", start: 0 }, "👍"); });
+		expect(react).toHaveBeenCalledOnce();
+		expect(resumeSessionAgent).not.toHaveBeenCalled();
+	});
+
 	it("gives a message back with the reason when its agent does not wake", async () => {
 		vi.mocked(resumeSessionAgent).mockReset().mockRejectedValueOnce(new Error("The worktree is gone"));
 		await show("stopped", [], [greeting, hello]);
@@ -834,7 +853,7 @@ describe("Chat never opened on this phone, whose machine does not answer", () =>
 		let retried!: Promise<void>;
 		await act(async () => { retried = retry.props.onPress(); });
 		// A new route gives the conversation a new refresh.
-		const after = vi.fn(async () => {});
+		const after = vi.fn(async () => true);
 		fixtures.conversation = { ...fixtures.conversation, refresh: after };
 		await rerender();
 		// The reconnect effect reads once on its own; only Retry's read is counted.
@@ -1039,6 +1058,11 @@ describe("Chat while it switches account", () => {
 		await pick("w");
 		await answer("Stop and switch now");
 		expect(fixtures.moveAccount).toHaveBeenLastCalledWith(expect.anything(), "worker-1", "w", true);
+		expect(question()[1]).not.toContain("queued");
+		fixtures.conversation.snapshot.turns = [{ id: "turn-1", state: "running" }, { id: "turn-2", state: "queued" }];
+		await rerender();
+		await pick("w");
+		expect(question()[1]).toContain("Stopping also cancels your queued messages.");
 	});
 
 	it("says a refused move, and lets the chat go on", async () => {
@@ -1046,6 +1070,8 @@ describe("Chat while it switches account", () => {
 		await mount();
 		await pick("w");
 		expect(question()[0]).toBe("Couldn't switch account");
+		// The answer may only have been lost: the move can still be running.
+		expect(fixtures.interfaceSwitch.refresh).toHaveBeenCalledOnce();
 		expect(composer().props).toMatchObject({ switchingAccount: undefined, disabled: false });
 	});
 
