@@ -1,4 +1,5 @@
-const focusedFold = new WeakMap<HTMLElement, string>();
+const focused = new WeakMap<HTMLElement, { button: HTMLElement; fold: string }>();
+const FILE_ROW = "[data-review-item-id] button";
 
 const foldOf = (button: HTMLElement) => button.closest<HTMLElement>("[data-separator]")?.dataset.expandIndex ?? "";
 
@@ -15,20 +16,21 @@ export function prepareFoldedLineButtons(host: HTMLElement, label: string): void
 		if (!button.hasAttribute("data-expand-all-button")) button.setAttribute("aria-label", label);
 		if (button.tabIndex === 0) continue;
 		button.tabIndex = 0;
-		button.addEventListener("focus", () => focusedFold.set(host, foldOf(button)));
+		button.addEventListener("focus", () => focused.set(host, { button, fold: foldOf(button) }));
 		// A redraw can blur the button too, but only as it leaves the page.
-		button.addEventListener("blur", () => queueMicrotask(() => { if (button.isConnected) focusedFold.delete(host); }));
+		button.addEventListener("blur", () => queueMicrotask(() => { if (button.isConnected && focused.get(host)?.button === button) focused.delete(host); }));
 		button.addEventListener("keydown", (event) => {
 			if (event.key !== "Enter" && event.key !== " ") return;
 			event.preventDefault();
 			button.click();
 		});
 	}
-	const fold = focusedFold.get(host);
+	const fold = focused.get(host)?.fold;
 	if (fold === undefined || root.activeElement) return;
-	focusedFold.delete(host);
+	focused.delete(host);
 	if (document.activeElement !== document.body) return;
 	const visible = buttons.filter((button) => button.getClientRects().length > 0);
 	const next = visible.find((button) => foldOf(button) === fold) ?? visible.find((button) => Number(foldOf(button)) > Number(fold));
-	(next ?? host.querySelector<HTMLElement>("[data-review-item-id] button"))?.focus({ preventScroll: true });
+	const row = host.querySelector<HTMLElement>(FILE_ROW) ?? host.closest("section")?.querySelector<HTMLElement>(FILE_ROW);
+	(next ?? row)?.focus({ preventScroll: true });
 }

@@ -823,7 +823,7 @@ function FileFeedbackComposer({ annotation, autoFocus, returnFocus, target }: Fe
 	const sent = status === "sent";
 	const holdsFocus = () => Boolean(formRef.current?.contains(document.activeElement));
 	const cancel = () => {
-		if (holdsFocus()) returnFocus?.();
+		if (annotation.status !== "sending" && holdsFocus()) returnFocus?.();
 		annotation.cancel(target);
 	};
 	// Sending disables the box's controls, so the box itself keeps the focus until it closes or fails.
@@ -849,7 +849,7 @@ function FileFeedbackComposer({ annotation, autoFocus, returnFocus, target }: Fe
 	const submitAll = () => {
 		if (sending || sent) return;
 		annotation.setDraft(target, text);
-		keepFocus();
+		if (writtenCount > 0) keepFocus();
 		void annotation.submit();
 	};
 

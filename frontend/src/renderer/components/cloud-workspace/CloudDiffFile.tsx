@@ -164,7 +164,7 @@ export function CloudDiffFile({
 			}}
 			renderAnnotation={(line) => {
 				const target = activeTargets.find((open) => open.line === line.lineNumber && (open.side === "old" ? "deletions" : "additions") === line.side);
-				return target ? <FileAnnotationComposer annotation={annotation} returnFocus={() => focusReviewFile(file.path)} target={target} /> : null;
+				return target ? <FileAnnotationComposer annotation={annotation} returnFocus={surface === "review" ? () => focusReviewFile(file.path) : undefined} target={target} /> : null;
 			}}
 			renderGutterUtility={(getHoveredLine) => <LineFeedbackButtonControl gutter label={t("files.addFeedback")} onClick={() => {
 				const line = getHoveredLine();
