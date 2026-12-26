@@ -100,6 +100,30 @@ it("signs an OAuth connector in through the browser and finishes from a pasted a
 	expect(latest.model).toMatchObject({ kind: "ready" });
 });
 
+it("keeps the reason a sign-in failed on the sign-in step until an edit or a new attempt", async () => {
+	await mount();
+	api.approveConnectorProposal.mockResolvedValue(connector({ auth: "oauth", status: "needs_signin" }));
+	let failStart = (_cause: Error) => {};
+	api.startConnectorSignIn.mockReturnValueOnce(new Promise((_, reject) => { failStart = reject; }));
+	api.listConnectorProposals.mockResolvedValue([]);
+	let approving: Promise<void> | undefined;
+	await act(async () => { approving = latest.actions.approve({}, "ao"); });
+	expect(latest.model).toEqual({ kind: "signIn", key: "stripe", name: "stripe", opening: true });
+	await act(async () => { failStart(new Error("The server did not answer")); await expect(approving).rejects.toThrow("The server did not answer"); });
+	expect(latest.model).toEqual({ kind: "signIn", key: "stripe", name: "stripe", error: "The server did not answer" });
+	act(() => latest.actions.clearSignInError());
+	expect(latest.model).toEqual({ kind: "signIn", key: "stripe", name: "stripe" });
+	api.startConnectorSignIn.mockRejectedValueOnce(new Error("Still no answer"));
+	await act(async () => { await expect(latest.actions.openSignIn()).rejects.toThrow("Still no answer"); });
+	expect(latest.model).toMatchObject({ kind: "signIn", error: "Still no answer" });
+	api.startConnectorSignIn.mockResolvedValueOnce({ authorizationUrl: "https://stripe.test/auth", connector: connector({ auth: "oauth" }) });
+	api.getConnector.mockResolvedValue(connector({ auth: "oauth" }));
+	await act(async () => latest.actions.openSignIn());
+	expect(browser.openBrowserAsync).toHaveBeenCalledWith("https://stripe.test/auth");
+	expect(latest.model).toEqual({ kind: "signIn", key: "stripe", name: "stripe" });
+	expect(api.approveConnectorProposal).toHaveBeenCalledTimes(1);
+});
+
 it("restarts the agent before it tells it to continue", async () => {
 	await mount();
 	api.approveConnectorProposal.mockResolvedValue(connector());
