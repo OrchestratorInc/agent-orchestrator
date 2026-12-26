@@ -42,6 +42,7 @@ const (
 	itemFileChange       = codexproto.ThreadItemTypeFileChange
 	itemMcpToolCall      = codexproto.ThreadItemTypeMcpToolCall
 	itemWebSearch        = codexproto.ThreadItemTypeWebSearch
+	itemImageView        = codexproto.ThreadItemTypeImageView
 	// itemCollabAgentToolCall is a call to one of Codex's multi-agent tools. Only
 	// spawnAgent becomes an activity: it is the launch a subagent's work hangs from
 	// (see subagents.go). Wait, send-input and close calls stay out of the timeline.
@@ -1110,6 +1111,13 @@ func activityFor(it threadItem) (domain.ActivityKind, string, bool) {
 			return domain.ActivityKindCommand, "Searched the web for " + truncateLabel(query), true
 		}
 		return domain.ActivityKindCommand, "Searched the web", true
+	case itemImageView:
+		if it.Path != nil {
+			if path := strings.TrimSpace(string(*it.Path)); path != "" {
+				return domain.ActivityKindMCPTool, "Read " + truncateLabel(path), true
+			}
+		}
+		return domain.ActivityKindMCPTool, "Read image", true
 	case itemError:
 		return domain.ActivityKindError, firstNonEmpty(it.Message, "Provider error"), true
 	case itemCollabAgentToolCall:
@@ -1254,6 +1262,13 @@ func activityDetail(it threadItem) []byte {
 		// so passing it through left a client with nothing it could read as a status,
 		// and it was a provider DTO on AO's wire besides.
 		detail["files"] = fileChanges(it.Changes)
+	}
+	if it.Type == itemImageView {
+		detail["toolKind"] = "read"
+		detail["providerToolName"] = "imageView"
+		if it.Path != nil && strings.TrimSpace(string(*it.Path)) != "" {
+			detail["input"] = map[string]any{"path": string(*it.Path)}
+		}
 	}
 	if tool := deref(it.Tool); tool != "" {
 		detail["toolName"] = tool

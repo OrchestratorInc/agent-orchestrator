@@ -6,7 +6,7 @@ import { ChatImageSourceProvider } from "./chat-image-source";
 
 const cloudCp = vi.hoisted(() => ({ getWorkspaceReviewRevision: vi.fn() }));
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloudCp, ready: true, baseUrl: "https://cloud.test" }) }));
-import { ToolImageThumbsRow, toolImagePath } from "./ToolImageThumbs";
+import { ToolImageThumbsRow, toolImagePath, toolReadImage } from "./ToolImageThumbs";
 
 function ToolImageThumbs({ activities, onToggle }: { activities: ConversationActivity[]; onToggle?: () => void }) {
 	return (
@@ -71,6 +71,14 @@ describe("toolImagePath", () => {
 		expect(toolImagePath(read("/tmp/elsewhere.png"), "shop-1")).toBeUndefined();
 		expect(toolImagePath({ ...read(`${WT}/a.png`), status: "running" } as ConversationActivity, "shop-1")).toBeUndefined();
 	});
+
+	it("recognizes Antigravity capitalized Path, Codex imageView, and outside-workspace absolute paths", () => {
+		expect(toolImagePath(read("ignored", { input: { Path: `${WT}/shots/home.png` } }), "shop-1")).toBe("shots/home.png");
+		expect(toolImagePath(read("ignored", { providerToolName: "imageView", input: { path: `${WT}/ui.png` }, content: undefined }), "shop-1")).toBe("ui.png");
+		expect(toolReadImage(read("/tmp/shot.png"), "shop-1")).toMatchObject({ path: "/tmp/shot.png", name: "shot.png", workspacePath: undefined, bytes: 100 });
+		expect(toolReadImage(read("~/Desktop/shot.png"), "shop-1")).toMatchObject({ path: "~/Desktop/shot.png", name: "shot.png", workspacePath: undefined });
+		expect(toolReadImage(read("/tmp/icon.svg"), "shop-1")).toBeUndefined();
+	});
 });
 
 describe("ToolImageThumbsRow", () => {
@@ -126,6 +134,31 @@ describe("ToolImageThumbsRow", () => {
 
 		const plain = render(<ToolImageThumbs activities={[read(`${WT}/a.png`)]} />);
 		expect(plain.container.firstElementChild).toHaveAttribute("data-with-thumbs", "false");
+	});
+
+	it("preserves literal # characters in workspace filenames and loads outside-workspace desktop images via localFile", async () => {
+		const inspect = vi.spyOn(window.ao!.localFile, "inspect").mockResolvedValue({
+			kind: "media",
+			path: "/tmp/outside.png",
+			mediaKind: "image",
+			mediaUrl: "ao-local-file://media/tok123456789012345/outside.png",
+			size: 100,
+			mtimeMs: 1,
+		});
+		try {
+			const { container } = render(
+				<ChatImageSourceProvider sessionId="shop-1" assetBaseUrl="http://daemon.test">
+					<ToolImageThumbs activities={[read(`${WT}/docs/logo#dark.png`), read("/tmp/outside.png")]} />
+				</ChatImageSourceProvider>,
+			);
+			await vi.waitFor(() => expect(container.querySelectorAll("img")).toHaveLength(2));
+			const imgs = [...container.querySelectorAll("img")];
+			expect(new URL(imgs[0]!.getAttribute("src")!).searchParams.get("path")).toBe("docs/logo#dark.png");
+			expect(imgs[1]).toHaveAttribute("src", "ao-local-file://media/tok123456789012345/outside.png");
+			expect(inspect).toHaveBeenCalledWith({ sessionId: "shop-1", path: "/tmp/outside.png" });
+		} finally {
+			inspect.mockRestore();
+		}
 	});
 });
 

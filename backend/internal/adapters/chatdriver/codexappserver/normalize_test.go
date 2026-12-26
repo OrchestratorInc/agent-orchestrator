@@ -492,3 +492,25 @@ func TestContextPositionReadsLastNotTotal(t *testing.T) {
 		t.Error("a non-usage notification was read as a context position")
 	}
 }
+
+func TestNormalizeImageViewActivity(t *testing.T) {
+	ev := normalizeOne(t, "item/completed",
+		`{"item":{"type":"imageView","id":"img-1","path":"/tmp/diagram.png"},"threadId":"th1","turnId":"t1"}`)
+	if ev.Kind != ports.ChatEventActivityCompleted || ev.ActivityKind != domain.ActivityKindMCPTool || ev.ActivityStatus != domain.ActivityStatusCompleted {
+		t.Fatalf("event = %q/%q/%q, want completed mcp_tool", ev.Kind, ev.ActivityKind, ev.ActivityStatus)
+	}
+	if ev.Summary != "Read /tmp/diagram.png" {
+		t.Fatalf("summary = %q, want %q", ev.Summary, "Read /tmp/diagram.png")
+	}
+	var detail struct {
+		ToolKind         string         `json:"toolKind"`
+		ProviderToolName string         `json:"providerToolName"`
+		Input            map[string]any `json:"input"`
+	}
+	if err := json.Unmarshal(ev.Detail, &detail); err != nil {
+		t.Fatalf("unmarshal detail: %v", err)
+	}
+	if detail.ToolKind != "read" || detail.ProviderToolName != "imageView" || detail.Input["path"] != "/tmp/diagram.png" {
+		t.Fatalf("detail = %+v", detail)
+	}
+}
