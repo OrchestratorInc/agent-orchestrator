@@ -769,7 +769,7 @@ export const ChatComposer = memo(function ChatComposer({
 	/** Called when the draft turns empty or non-empty, including after a restore. */
 	onDraftEmptyChange?: (empty: boolean) => void;
 	/** Every edit of the draft text or move of its caret, with the text and caret after it. */
-	onDraftInput?: (text: string, caret?: number) => void;
+	onDraftInput?: (text: string, caret?: number, textEdited?: boolean) => void;
 	queuedDraftScope?: ChatDraftScope;
 	onQueuedAttachmentsChange?: (attachments: ChatDraftAttachment[]) => void;
 	onQueuedRetainedAttachmentsChange?: (attachments: ChatDraftRetainedAttachment[]) => void;
@@ -2779,7 +2779,7 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		draftWorthDiscarding.current = false;
 	}, [draftScope]);
-	const onEditorChange = useCallback((snapshot: ComposerEditorSnapshot) => {
+	const onEditorChange = useCallback((snapshot: ComposerEditorSnapshot, recalled = false) => {
 		const chips = snapshot.mentionChips ?? snapshot.mentions ?? EMPTY_MENTIONS;
 		const chipKey = chips.map((chip) => `${chip.kind}:${chip.id}:${chip.at ?? ""}`).join();
 		// Picking a mention can turn typed text into a chip without changing the text.
@@ -2822,7 +2822,7 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 		if (snapshot.text !== previousText || snapshot.caret !== draftCaretRef.current) {
 			draftCaretRef.current = snapshot.caret;
-			onDraftInput?.(snapshot.text, snapshot.caret);
+			onDraftInput?.(snapshot.text, snapshot.caret, !recalled && snapshot.text !== previousText);
 		}
 		if (hasTextRef.current !== snapshot.hasText) {
 			hasTextRef.current = snapshot.hasText;
@@ -2859,7 +2859,7 @@ export const ChatComposer = memo(function ChatComposer({
 		historyBrowse.current = null;
 		editor.current?.setText(browse.draft, "start", browse.draftMentions);
 		const snapshot = editor.current?.getSnapshot();
-		if (snapshot) onEditorChange(snapshot);
+		if (snapshot) onEditorChange(snapshot, true);
 	}, [onEditorChange, sentMessagesScope]);
 	useImperativeHandle(
 		focusRef,
@@ -3890,7 +3890,7 @@ export const ChatComposer = memo(function ChatComposer({
 		historyBrowse.current = index < 0 || !snapshot ? null : { ...browse, index, shown: snapshot.text };
 		// Stepping back to the saved draft is not erasing anything.
 		draftWorthDiscarding.current = false;
-		if (snapshot) onEditorChange(snapshot);
+		if (snapshot) onEditorChange(snapshot, true);
 		return true;
 	}
 

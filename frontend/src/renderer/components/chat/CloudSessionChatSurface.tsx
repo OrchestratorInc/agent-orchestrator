@@ -2,7 +2,7 @@ import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, isExcerptSnapshot, formatSn
 import type { SessionOpenOptions } from "../../lib/session-panel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudSubagents, useCloudSubagentStarts } from "../../hooks/useCloudSubagents";
@@ -746,6 +746,7 @@ export function appendCloudEvents(existing: CloudCpClientEvent[], incoming: Clou
 // How long the stream gathers events before the chat redraws: one frame's
 // worth, so a burst of deltas is one snapshot rebuild, not one per token.
 const STREAM_FLUSH_MS = 32;
+const STALE_CONNECTED_EDIT_MS = 15_000;
 /** How often the chat's events are read while its stream is up: a safety net. */
 export const CHAT_EVENTS_SAFETY_POLL_MS = 10_000;
 /** How often they are read while the stream is down or still opening. */
@@ -2807,33 +2808,47 @@ export function CloudSessionChatSurface({
 		() => modelApprovalModes(sessionApprovalModes, selectedModelApprovalModes ? { approvalModes: selectedModelApprovalModes } : undefined),
 		[sessionApprovalModes, selectedModelApprovalModes],
 	);
-	// Opening Chat wakes an idle-paused session once, the way opening its
-	// terminal does. It is not repeated while Chat stays open, so an open tab
-	// does not keep an idle session from pausing.
 	const [wakeError, setWakeError] = useState<CloudCpError>();
 	// A wake the plan refused for its usage window or week (an older control
 	// plane says so only here): the limit nudge shows it, with its reset.
 	const [wakePlanPause, setWakePlanPause] = useState<{ sessionId: string; pause: CloudPlanPause }>();
 	// The control plane already says the plan holds the session paused (a wake
 	// would only be refused), or its auto-resume is off (the person resumes it
-	// from the limit nudge): opening Chat does not wake it.
+	// from the limit nudge): typing does not wake it.
 	const planHeld = planHoldsOpenWake(cloud);
-	useEffect(() => {
-		setWakeError(undefined);
-		if (!cloud || !ready || planHeld || liveRef.current.connected || liveRef.current.terminated) return;
-		let active = true;
-		// Shared with the session view's own resume, so opening sends one request.
-		resumeCloudSession(client, cloud.orgId, session.id).catch((error: unknown) => {
-			if (!active || !(error instanceof CloudCpError)) return;
+	useEffect(() => setWakeError(undefined), [session.id]);
+	const preWokePausesRef = useRef(new Map<string, string>());
+	const shownSessionRef = useRef(session.id);
+	useLayoutEffect(() => {
+		shownSessionRef.current = session.id;
+	}, [session.id]);
+	// Typing (not opening) wakes a paused session, once per pause: a pause is the session plus its latest worker connection.
+	const pauseKey = `${session.id}:${cloud?.workerEpoch ?? ""}`;
+	const connectedEditRef = useRef<{ sessionId: string; text: string; at: number } | undefined>(undefined);
+	const preWake = useCallback((text: string) => {
+		if (!cloud || !ready || planHeld || text.trim() === "" || liveRef.current.terminated || preWokePausesRef.current.get(session.id) === pauseKey) return;
+		if (liveRef.current.connected) {
+			connectedEditRef.current = { sessionId: session.id, text, at: Date.now() };
+			return;
+		}
+		preWokePausesRef.current.set(session.id, pauseKey);
+		const wakingId = session.id;
+		resumeCloudSession(client, cloud.orgId, wakingId).catch((error: unknown) => {
+			if (!(error instanceof CloudCpError)) return;
 			// A session deleted under this view says so, and a plan's usage limit
-			// shows in the limit nudge; any other refusal leaves the session's own
-			// lifecycle state to explain itself.
-			if (error.code === "SESSION_TERMINATED") setWakeError(error);
+			// shows in the limit nudge.
+			if (error.code === "SESSION_TERMINATED" && shownSessionRef.current === wakingId) setWakeError(error);
 			const pause = planPauseFromRefusal(error);
-			if (pause) setWakePlanPause({ sessionId: session.id, pause });
+			if (pause) setWakePlanPause({ sessionId: wakingId, pause });
 		});
-		return () => { active = false; };
-	}, [client, cloud?.orgId, ready, session.id, planHeld]);
+	}, [client, cloud, planHeld, pauseKey, ready, session.id]);
+	// The list can call a worker connected for a few seconds after a pause: an edit made then still pre-wakes once it settles.
+	useEffect(() => {
+		if (workerConnected) return;
+		const edit = connectedEditRef.current;
+		connectedEditRef.current = undefined;
+		if (edit?.sessionId === session.id && Date.now() - edit.at < STALE_CONNECTED_EDIT_MS) preWake(edit.text);
+	}, [preWake, session.id, workerConnected]);
 	// The refusal was this pause's: once the session is seen running again, a
 	// later pause (idle, say) is not the plan's.
 	const seenNotPaused = Boolean(cloud) && cloud?.desiredState !== "paused";
@@ -2951,6 +2966,11 @@ export function CloudSessionChatSurface({
 	const readOnly = myRole === "viewer" || (myRole === undefined && cloud?.shared === true);
 	const [sideWork, setSideWork] = useState(false);
 	const lease = useComposerLease({ client, orgId: cloud?.orgId, sessionId: session.id, userId: me, live, canWrite: !readOnly });
+	const noteLeaseDraft = lease.noteDraft;
+	const onComposerInput = useCallback((text: string, caret?: number, textEdited?: boolean) => {
+		noteLeaseDraft(text, caret);
+		if (textEdited && !readOnly) preWake(text);
+	}, [noteLeaseDraft, preWake, readOnly]);
 	const leaseRef = useRef(lease);
 	leaseRef.current = lease;
 	const attachmentSource = useMemo(
@@ -4315,7 +4335,7 @@ export function CloudSessionChatSurface({
 				// The attached notice already names the writer and the place in line.
 				// An empty placeholder keeps the input locked without repeating it.
 				: lease.locked ? "" : undefined}
-			onComposerInput={lease.noteDraft}
+			onComposerInput={onComposerInput}
 			settingsLocked={settingsLocked}
 			onOpenFiles={onOpenFiles}
 			onOpenFile={openFileFromChat}
