@@ -360,8 +360,30 @@ func TestADaemonThatDiesWhileStoppingAWakeDoesNotCountTheUsersMessageAsAnswered(
 	}
 
 	settled, err := r.st.TurnByID(context.Background(), message.ID)
-	if err != nil || settled.State != domain.TurnStateFailed {
-		t.Fatalf("the user's message ended %q (%v), want it shown as not delivered", settled.State, err)
+	if err != nil || settled.State != domain.TurnStateQueued {
+		t.Fatalf("the user's message ended %q (%v), want it queued for the next start", settled.State, err)
+	}
+}
+
+func TestAStopQueuesTheUsersMessageOnlyWhenTheAgentHasNotReadIt(t *testing.T) {
+	for want, read := range map[domain.TurnState]bool{domain.TurnStateQueued: false, domain.TurnStateCompleted: true} {
+		t.Run(string(want), func(t *testing.T) {
+			r := newUserFirstRig(t, true)
+			r.awaitTool(t, 1, domain.ActivityStatusRunning)
+			message := r.send(t, questionText, domain.MessageOriginHuman)
+			if read {
+				r.awaitTool(t, 1, domain.ActivityStatusCompleted)
+			}
+
+			if err := errors.Join(r.svc.StopChat(context.Background(), testSession), r.st.SettleOrphanedTurns(context.Background(), testSession, "", time.Now())); err != nil {
+				t.Fatal(err)
+			}
+
+			settled, err := r.st.TurnByID(context.Background(), message.ID)
+			if err != nil || settled.State != want {
+				t.Fatalf("the user's message ended %q (%v), want %q", settled.State, err, want)
+			}
+		})
 	}
 }
 

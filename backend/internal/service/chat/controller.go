@@ -4343,6 +4343,7 @@ func (c *Controller) Terminate(ctx context.Context) error {
 		if c.bgCancel != nil {
 			c.bgCancel()
 		}
+		c.holdUnreadMessages(ctx)
 		if terminator, ok := c.conv.(ports.ChatProviderTerminator); ok {
 			c.closeErr = terminator.Terminate()
 		} else {
@@ -4357,6 +4358,23 @@ func (c *Controller) Terminate(ctx context.Context) error {
 			return errors.Join(c.closeErr, ctx.Err())
 		}
 		return ctx.Err()
+	}
+}
+
+// holdUnreadMessages runs before the agent stops, since its cancelled tool calls then make a message look read.
+func (c *Controller) holdUnreadMessages(ctx context.Context) {
+	c.mu.Lock()
+	running, handoff := c.pendingTurnID, c.suppressStoppedActivity
+	c.mu.Unlock()
+	if running == "" || handoff {
+		return
+	}
+	turn, found, err := c.store.TurnStart(ctx, c.conversation.ID, running)
+	if err == nil && found {
+		err = c.store.HoldUntakenSteers(ctx, c.conversation.ID, turn.TurnID, c.now())
+	}
+	if err != nil {
+		c.log.Error("chat: hold the user's unread messages", "session", c.sessionID, "error", err)
 	}
 }
 

@@ -6990,8 +6990,13 @@ SET state = 'failed',
     completed_at = ?1
 WHERE handled_by_session_id = ?2
   AND state IN ('queued', 'running')
+  AND NOT (state = 'queued' AND EXISTS (
+      SELECT 1 FROM conversation_activities AS steer
+      WHERE steer.conversation_id = conversation_turns.conversation_id AND steer.kind = 'system'
+        AND json_extract(steer.detail_json, '$.event') = 'steer_returned'
+        AND json_extract(steer.detail_json, '$.sourceTurnId') = conversation_turns.id))
   AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
-           AND conversation_id = ?3
+           AND conversation_turns.conversation_id = ?3
            AND EXISTS (SELECT 1 FROM conversations
                        WHERE id = conversation_turns.conversation_id
                          AND current_session_id = conversation_turns.handled_by_session_id))
@@ -7066,10 +7071,15 @@ SET state = 'failed',
     completed_at = ?1
 WHERE handled_by_session_id = ?2
   AND NOT (state = 'queued' AND EXISTS (
+      SELECT 1 FROM conversation_activities AS steer
+      WHERE steer.conversation_id = conversation_turns.conversation_id AND steer.kind = 'system'
+        AND json_extract(steer.detail_json, '$.event') = 'steer_returned'
+        AND json_extract(steer.detail_json, '$.sourceTurnId') = conversation_turns.id))
+  AND NOT (state = 'queued' AND EXISTS (
       SELECT 1 FROM sessions AS starting
       WHERE starting.id = conversation_turns.handled_by_session_id AND starting.provision_state = 'provisioning'))
   AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
-           AND conversation_id = ?3)
+           AND conversation_turns.conversation_id = ?3)
   AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
       SELECT 1 FROM conversations
       JOIN session_interface_transitions AS move
