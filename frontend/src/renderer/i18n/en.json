@@ -1902,7 +1902,6 @@
 	"newTask.restoreBrief": "Restore message",
 	"newTask.restoreNeedsEmptyBox": "Send or clear the message box, then restore this one.",
 	"newTask.noReadyAgent": "No agent is ready. Set one up in Settings.",
-	"newTask.checkingAgents": "Checking your agents…",
 	"standalone.workspaceName": "Sessions",
 	"standalone.cloudWorkspaceName": "Cloud session",
 	"standalone.sessionOption": "Standalone session",

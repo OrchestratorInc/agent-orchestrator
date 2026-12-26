@@ -1875,7 +1875,6 @@
 	"newTask.restoreBrief": "Nachricht wiederherstellen",
 	"newTask.restoreNeedsEmptyBox": "Sende oder leere das Nachrichtenfeld und stelle diese dann wieder her.",
 	"newTask.noReadyAgent": "Kein Agent ist bereit. Richte einen in den Einstellungen ein.",
-	"newTask.checkingAgents": "Deine Agenten werden geprüft…",
 	"standalone.workspaceName": "Sitzungen",
 	"standalone.cloudWorkspaceName": "Cloud-Sitzung",
 	"standalone.sessionOption": "Eigenständige Sitzung",

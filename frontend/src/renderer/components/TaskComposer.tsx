@@ -2042,7 +2042,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		isSubmitting,
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
 		error,
-		status: status ?? (!isCloudProject && selectedAgent === "" && agentsUnchecked ? t("newTask.checkingAgents") : undefined),
+		status,
 		errorAction: errorAction === "update-agent" && agentUpdate ? {
 			label: agentUpdate.starting ? t("newTask.updatingAgent") : t("newTask.updateAgent"),
 			onClick: () => void startAgentUpdate(agentUpdate.agent),

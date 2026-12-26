@@ -5475,7 +5475,7 @@ describe("useTaskLaunch on the new chat page", () => {
 		const firstRun = render(<Wrap><Launcher /></Wrap>);
 		expect(task.remoteLoadError).toBeUndefined();
 		expect(task.agent.value).toBe("");
-		expect(task.status).toBe("Checking your agents…");
+		expect(task.status).toBeUndefined();
 		firstRun.unmount();
 
 		h.agentCatalog = { agents: [agentReadiness("codex", "Codex"), agentReadiness("goose", "Goose", { authentication: "unauthorized" })] };

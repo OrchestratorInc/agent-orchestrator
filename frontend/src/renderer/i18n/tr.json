@@ -1816,7 +1816,6 @@
 	"newTask.restoreBrief": "Mesajı geri yükle",
 	"newTask.restoreNeedsEmptyBox": "Mesaj kutusunu gönderin ya da temizleyin, ardından bunu geri yükleyin.",
 	"newTask.noReadyAgent": "Hazır aracı yok. Ayarlar'dan bir aracı kurun.",
-	"newTask.checkingAgents": "Aracılarınız denetleniyor…",
 	"standalone.workspaceName": "Oturumlar",
 	"standalone.cloudWorkspaceName": "Cloud oturumu",
 	"standalone.sessionOption": "Bağımsız oturum",
