@@ -1,31 +1,60 @@
-// Like most macOS apps, ⌘Q asks before quitting: the shell shows a "Quit AO?"
-// dialog and reports the answer back. A second ⌘Q while that dialog is up quits,
-// and choosing Quit from the menu with the mouse never asks.
+import type { QuitRisk } from "../shared/quit-risk";
+import type { QuitConfirmRequest } from "../shared/shortcuts";
+
 export function createQuitConfirmController(options: {
-	/** False when there is no visible shell to show the dialog in. */
 	canConfirm(): boolean;
-	requestConfirm(): void;
+	requestConfirm(work?: QuitConfirmRequest["work"]): void;
 	quit(): void;
+	cancelStop?(): void;
 }) {
-	let pending = false;
+	let pending: "menu" | "checking" | "approved" | { requestId: number } | undefined;
+	let nextId = 0;
+
+	function proceed() {
+		pending = "approved";
+		options.quit();
+	}
 
 	return {
 		menuQuit(fromShortcut: boolean): void {
+			if (pending && pending !== "menu") return;
 			if (!fromShortcut || pending || !options.canConfirm()) {
-				pending = false;
+				pending = undefined;
 				options.quit();
 				return;
 			}
-			pending = true;
+			pending = "menu";
 			options.requestConfirm();
 		},
-		resolve(confirmed: boolean): void {
-			pending = false;
-			if (confirmed) options.quit();
+		interceptStop(read: () => Promise<QuitRisk>): boolean {
+			if (pending === "approved") {
+				pending = undefined;
+				return false;
+			}
+			if (pending === "checking" || typeof pending === "object") return true;
+			pending = "checking";
+			const requestId = ++nextId;
+			void read().catch(() => ({ sessions: [], incomplete: true })).then((risk) => {
+				if (pending !== "checking" || requestId !== nextId) return;
+				if (!risk.sessions.length && !risk.incomplete) return proceed();
+				pending = { requestId };
+				options.requestConfirm({ ...risk, requestId });
+			});
+			return true;
 		},
-		/** The shell reloaded, so any dialog it was showing is gone. */
+		resolve(confirmed: boolean, requestId?: number): void {
+			if (typeof pending === "object" && requestId === pending.requestId) {
+				pending = undefined;
+				if (confirmed) proceed();
+				else options.cancelStop?.();
+			} else if (pending === "menu" && requestId === undefined) {
+				pending = undefined;
+				if (confirmed) options.quit();
+			}
+		},
 		reset(): void {
-			pending = false;
+			if (typeof pending === "object" || pending === "checking") options.cancelStop?.();
+			pending = undefined;
 		},
 	};
 }

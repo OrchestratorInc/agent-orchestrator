@@ -6,6 +6,8 @@ import vm from "node:vm";
 import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { daemonExitWasUngraceful, planDaemonAutoRestart } from "./daemon-auto-restart";
+import { createQuitConfirmController } from "./quit-confirm";
+import { readQuitRisk } from "./desktop-shutdown";
 import { keepDaemonAlive } from "./daemon-owner";
 import { createListenPortScanner, parseRunFile } from "../shared/daemon-discovery";
 import { resolveDaemonFromPort, type DaemonProbe, type DaemonProber } from "../shared/daemon-attach";
@@ -19,7 +21,7 @@ const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts",
 const functions = new Set([
 	"startDaemon", "startDaemonInner", "killDaemon", "readRunFileState", "cancelDaemonAutoRestart",
 	"scheduleDaemonAutoRestart", "daemonAutoRestartMarkerMatches", "stopDaemon", "reportDaemonRestartFailure", "startDaemonForRestart", "restartDaemon",
-	"refreshDaemonStatus", "handleBrowserRuntimeRejection", "flushDaemonUsage", "retireSideChatsOnQuit", "shouldPreserveAgentsOnQuit",
+	"refreshDaemonStatus", "handleBrowserRuntimeRejection", "flushDaemonUsage", "retireSideChatsOnQuit", "shouldPreserveAgentsOnQuit", "desktopDaemonForQuit",
 ]);
 const controllerSource = source.statements.filter((node) => {
 	if (ts.isFunctionDeclaration(node)) return functions.has(node.name?.text ?? "");
@@ -91,7 +93,12 @@ function setup(platform: "linux" | "win32" = "linux") {
 	let quitEventHeld = Promise.resolve();
 	const quitTelemetry = { begin: vi.fn(), finish: vi.fn((_result: string) => quitEventHeld) };
 	const shutdownDaemonForDesktopQuit = vi.fn(async () => undefined);
+	const showQuit = vi.fn();
+	const quitConfirm = createQuitConfirmController({
+		canConfirm: () => false, requestConfirm: showQuit, quit: () => app.emit("before-quit", { preventDefault: vi.fn() }),
+	});
 	const context = vm.createContext({
+		quitConfirm, readQuitRisk,
 		lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
 		console, Date, AbortSignal, fetch, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
 		openSync, closeSync: vi.fn(),
@@ -130,7 +137,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
 	return {
 		read, unlink, spawn, children, replace, lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj, openSync, inspect, direct, probe, readProcessStartMs, kill, supervisorDisposed, establishSupervisorLink, daemonEnv, env,
-		fetch, app,
+		fetch, app, quitConfirm, showQuit,
 		enableQuitCleanup() {
 			vm.runInContext('browserCleanupComplete = false; daemonStatus = { state: "ready", port: 3001 };', context);
 		},
@@ -223,6 +230,44 @@ describe("main.ts daemon HTTP probe", () => {
 });
 
 describe("main.ts desktop quit daemon cleanup", () => {
+	it("holds repeated full quits until the user approves stopping local turns and background tasks", async () => {
+		const h = setup();
+		h.enableQuitCleanup();
+		h.setMarker(JSON.stringify({ pid: 42, port: 3001, owner: "app", appRunId: "test-app" }));
+		h.fetch.mockImplementation(async (url) => {
+			if (url.endsWith("/sessions?active=true")) return Response.json({ sessions: [
+				{ id: "turn", displayName: "Checkout", status: "working", chatProviderPreserved: true },
+				{ id: "job", displayName: "Preview", status: "idle" },
+				{ id: "done", status: "idle" },
+			] });
+			if (url.endsWith("/sessions/background-tasks")) return Response.json({ sessions: [
+				{ sessionId: "job", tasks: [{ description: "Dev server", state: "running" }] },
+				{ sessionId: "done", tasks: [{ description: "Build", state: "completed" }] },
+			] });
+			return Response.json({ sessions: [] });
+		});
+
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
+		expect(h.showQuit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			sessions: [
+				{ id: "turn", title: "Checkout", tasks: [] },
+				{ id: "job", title: "Preview", tasks: ["Dev server"] },
+			],
+		}));
+		h.quitConfirm.resolve(false, h.showQuit.mock.calls[0][0].requestId);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		h.quitConfirm.resolve(true, h.showQuit.mock.calls[1][0].requestId);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+	});
+
 	it("holds shutdown for the quit event and runs both daemon requests in parallel", async () => {
 		const h = setup();
 		h.enableQuitCleanup();

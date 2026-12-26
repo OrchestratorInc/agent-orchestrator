@@ -1,12 +1,5 @@
+import { TURN_MAY_BE_IN_FLIGHT } from "../../shared/quit-risk";
 import type { AgentProvider } from "../types/workspace";
-
-/**
- * TUI runtimes and established persistent Chat hosts outlive daemon replacement.
- * The daemon reports the actual controller lifetime; do not duplicate provider
- * registrations here. Missing/unknown ownership remains conservatively at risk
- * while a turn may be active, including one parked for approval or user input.
- */
-const TURN_MAY_BE_IN_FLIGHT: ReadonlySet<string> = new Set(["working", "no_signal", "needs_input"]);
 
 export type UpdateRiskSession = {
 	id: string;
@@ -22,7 +15,12 @@ export type UpdateRiskSession = {
 	cloud?: object;
 };
 
-/** The sessions a restart-to-update would cost an in-flight turn. */
+/**
+ * TUI runtimes and established persistent Chat hosts outlive daemon replacement.
+ * The daemon reports the actual controller lifetime; do not duplicate provider
+ * registrations here. Missing/unknown ownership remains conservatively at risk
+ * while a turn may be active, including one parked for approval or user input.
+ */
 export function sessionsAtRiskFromInstall<T extends UpdateRiskSession>(sessions: readonly T[]): T[] {
 	return sessions.filter(
 		(session) =>
