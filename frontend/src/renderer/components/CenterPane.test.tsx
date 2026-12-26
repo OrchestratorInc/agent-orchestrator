@@ -134,7 +134,7 @@ describe("CenterPane toolbar session label", () => {
 
 	it("shows the session display name while naming the harness accessibly", () => {
 		renderCenterPane({ session: worker });
-		expect(screen.getByText("do the thing")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: /^do the thing/ })).toBeInTheDocument();
 		expect(screen.queryByText("Claude Code")).not.toBeInTheDocument();
 		expect(screen.queryByText("sess-1")).not.toBeInTheDocument();
 		expect(screen.getByTestId("terminal-interaction-surface")).not.toHaveAttribute("inert");
@@ -502,7 +502,7 @@ describe("CenterPane toolbar session label", () => {
 
 	it("shows 'No session' when there is no session", () => {
 		renderCenterPane();
-		expect(screen.getByText("No session")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: /^No session/ })).toBeInTheDocument();
 	});
 
 	it("uses the shared toolbar height for the terminal header", () => {
