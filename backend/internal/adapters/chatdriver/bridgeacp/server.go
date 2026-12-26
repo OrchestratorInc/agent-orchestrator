@@ -19,6 +19,7 @@ import (
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/bridgestate"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -106,6 +107,7 @@ type sessionState struct {
 	ID       string `json:"id"`
 	Cwd      string `json:"cwd"`
 	NativeID string `json:"nativeId,omitempty"`
+	StateDir string `json:"-"`
 	// NativeModel is the model the provider session was started with.
 	NativeModel string `json:"nativeModel,omitempty"`
 	// NativeEffort is the reasoning effort the provider session was started with.
@@ -237,7 +239,11 @@ func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionReques
 	s := a.sessions[params.SessionId]
 	if s == nil {
 		// A reload of a session this process already serves keeps its object, so a running turn's save is not overwritten.
-		s = &session{state: state, cwd: cwd, mode: a.cfg.Mode, model: firstNonEmpty(a.cfg.Model, state.NativeModel), effort: state.NativeEffort, models: models}
+		model := firstNonEmpty(a.cfg.Model, state.NativeModel)
+		if a.cfg.Recipe.Harness == domain.HarnessPerplexity && state.NativeID != "" {
+			model = state.NativeModel
+		}
+		s = &session{state: state, cwd: cwd, mode: a.cfg.Mode, model: model, effort: state.NativeEffort, models: models}
 		a.sessions[params.SessionId] = s
 	}
 	a.mu.Unlock()
@@ -471,7 +477,7 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	turn := Turn{
 		Prompt: text, NativeID: s.state.NativeID, NativeModel: s.state.NativeModel, NativeEffort: s.state.NativeEffort,
 		Model: s.model, Effort: s.turnEffort(), Mode: s.mode,
-		Cwd: s.cwd, StateDir: a.sessionDir(s.state.ID), Env: environMap(),
+		Cwd: s.cwd, StateDir: a.sessionStateDir(s.state), Env: environMap(),
 	}
 	turn.PromptFile = filepath.Join(turn.StateDir, "prompt.md")
 	s.mu.Unlock()
@@ -713,12 +719,19 @@ func (a *agent) sessionDir(id string) string {
 	return dir
 }
 
+func (a *agent) sessionStateDir(state sessionState) string {
+	if state.StateDir != "" {
+		return state.StateDir
+	}
+	return a.sessionDir(state.ID)
+}
+
 func (a *agent) statePath(id string) string {
 	return filepath.Join(a.sessionDir(id), "session.json")
 }
 
 func (a *agent) save(s *session) error {
-	dir := a.sessionDir(s.state.ID)
+	dir := a.sessionStateDir(s.state)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return errors.Errorf("create bridge session directory: %w", err)
 	}
@@ -726,11 +739,12 @@ func (a *agent) save(s *session) error {
 	if err != nil {
 		return err
 	}
-	temp := a.statePath(s.state.ID) + ".tmp"
+	path := filepath.Join(dir, "session.json")
+	temp := path + ".tmp"
 	if err := os.WriteFile(temp, data, 0o600); err != nil {
 		return errors.Errorf("write bridge session: %w", err)
 	}
-	return os.Rename(temp, a.statePath(s.state.ID))
+	return os.Rename(temp, path)
 }
 
 func (a *agent) load(id string) (sessionState, error) {
@@ -738,8 +752,9 @@ func (a *agent) load(id string) (sessionState, error) {
 		return sessionState{}, resourceNotFound(id)
 	}
 	data, err := os.ReadFile(a.statePath(id))
+	stateDir := a.sessionDir(id)
 	if os.IsNotExist(err) {
-		data, err = a.loadLegacyState(id)
+		data, stateDir, err = a.loadLegacyState(id)
 	}
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -754,21 +769,24 @@ func (a *agent) load(id string) (sessionState, error) {
 	if state.ID != id {
 		return sessionState{}, resourceNotFound(id)
 	}
+	state.StateDir = stateDir
 	return state, nil
 }
 
-func (a *agent) loadLegacyState(id string) ([]byte, error) {
+func (a *agent) loadLegacyState(id string) ([]byte, string, error) {
 	sessionsDir := filepath.Join(a.cfg.StateDir, "sessions")
 	entries, err := os.ReadDir(sessionsDir)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	for _, entry := range entries {
 		if entry.Name() == id && entry.IsDir() {
-			return os.ReadFile(filepath.Join(sessionsDir, entry.Name(), "session.json"))
+			dir := filepath.Join(sessionsDir, entry.Name())
+			data, err := os.ReadFile(filepath.Join(dir, "session.json"))
+			return data, dir, err
 		}
 	}
-	return nil, os.ErrNotExist
+	return nil, "", os.ErrNotExist
 }
 
 // promptText flattens an ACP prompt into the text a headless CLI accepts.

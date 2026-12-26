@@ -232,6 +232,17 @@ func TestPrepareTerminalHandoffCreatesChatResumeState(t *testing.T) {
 	}
 }
 
+func TestPrepareTerminalHandoffRejectsMissingReplayCheckpoint(t *testing.T) {
+	p := New()
+	dataDir := t.TempDir()
+	err := p.PrepareInterfaceHandoffStorage(context.Background(), ports.SessionRef{
+		ID: "ao-session", WorkspacePath: t.TempDir(),
+	}, domain.SessionModeTUI, domain.SessionModeChat, firstID, map[string]string{"AO_DATA_DIR": dataDir})
+	if err == nil || !strings.Contains(err.Error(), "no settled Terminal checkpoint") {
+		t.Fatalf("missing checkpoint error = %v, want explicit history limitation", err)
+	}
+}
+
 func TestChatHandoffCopiesBridgeStateForSourceRecovery(t *testing.T) {
 	p := New()
 	dataDir, workspace := t.TempDir(), t.TempDir()
@@ -275,6 +286,30 @@ func TestNativeConversationIDUsesResolvedDataDir(t *testing.T) {
 	}, domain.SessionModeChat, bridgeID)
 	if err != nil || !ok || id != firstID {
 		t.Fatalf("resolved native conversation = %q, %v, %v", id, ok, err)
+	}
+}
+
+func TestNativeConversationIDReadsLegacyBridgeBinding(t *testing.T) {
+	p := New()
+	dataDir, workspace := t.TempDir(), t.TempDir()
+	bridgeID := "019fc430-1234-7abc-8def-0123456789ab"
+	legacyDir := filepath.Join(dataDir, "chat-bridge", "perplexity", "sessions", bridgeID)
+	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state, err := json.Marshal(bridgestate.NativeSessionState{ID: bridgeID, Cwd: workspace, NativeID: firstID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "session.json"), state, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id, ok, err := p.NativeConversationID(context.Background(), ports.SessionRef{
+		ID: "ao-session", WorkspacePath: workspace,
+		Metadata: map[string]string{metadataKeyDataDir: dataDir},
+	}, domain.SessionModeChat, bridgeID)
+	if err != nil || !ok || id != firstID {
+		t.Fatalf("legacy native conversation = %q, %v, %v", id, ok, err)
 	}
 }
 

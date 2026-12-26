@@ -564,8 +564,7 @@ func (m *Manager) runInterfaceTransition(
 	// fresh (fresh Chat for TUI→Chat; native terminal or fresh TUI for
 	// Chat→TUI), and the gate would only re-refuse the switch it admitted.
 	degradedIdentityReset := transition.DegradedKind == domain.SessionInterfaceTransitionDegradedIdentityReset
-	if !degradedIdentityReset &&
-		(transition.SourceMode == domain.SessionModeTUI || transition.NativeConversationID == "") {
+	if !degradedIdentityReset {
 		current, found, refreshErr := m.store.GetSession(ctx, rec.ID)
 		if refreshErr != nil || !found {
 			if refreshErr == nil {
@@ -595,6 +594,7 @@ func (m *Manager) runInterfaceTransition(
 			fail(interfaceTransitionErrorCode(recoveryErr), recoveryErr)
 			return
 		}
+		rec = current
 		transition.NativeConversationID = resolvedID
 	}
 	if err := m.moveInterfaceTransitionWithNativeID(

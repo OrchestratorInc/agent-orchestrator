@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// NativeSessionState is the durable bridge state for one provider session.
 type NativeSessionState struct {
 	ID           string          `json:"id"`
 	Cwd          string          `json:"cwd"`
@@ -20,23 +21,34 @@ type NativeSessionState struct {
 	Transcript   []TranscriptRow `json:"transcript,omitempty"`
 }
 
+// TranscriptRow is one stored conversation row.
 type TranscriptRow struct {
 	Role string `json:"role"`
 	Text string `json:"text"`
 }
 
+func validSessionID(id string) bool {
+	_, err := uuid.Parse(id)
+	return err == nil
+}
+
 // SessionDir maps a valid session UUID to a fixed-size directory key.
 func SessionDir(stateDir, id string) (string, bool) {
-	if _, err := uuid.Parse(id); err != nil {
+	if !validSessionID(id) {
 		return "", false
 	}
 	digest := sha256.Sum256([]byte(id))
-	return filepath.Join(stateDir, "sessions", hex.EncodeToString(digest[:])), true
+	root := filepath.Join(stateDir, "sessions")
+	dir := filepath.Join(root, hex.EncodeToString(digest[:]))
+	if !strings.HasPrefix(dir, root+string(filepath.Separator)) {
+		return "", false
+	}
+	return dir, true
 }
 
 // NativeSessionID returns the provider identity stored for a bridge session.
 func NativeSessionID(stateDir, bridgeID string) (string, bool, error) {
-	if _, err := uuid.Parse(bridgeID); err != nil {
+	if !validSessionID(bridgeID) {
 		return "", false, nil
 	}
 	state, err := readHandoffState(stateDir, bridgeID)
@@ -58,22 +70,30 @@ func PrepareNativeSession(stateDir, nativeID, cwd string) error {
 // PrepareNativeSessionState writes resumable bridge state for a native session.
 func PrepareNativeSessionState(stateDir string, state NativeSessionState) error {
 	nativeID := state.NativeID
-	if _, err := uuid.Parse(nativeID); err != nil {
+	if !validSessionID(nativeID) {
 		return os.ErrInvalid
 	}
 	state.ID = nativeID
 	return PrepareSessionState(stateDir, state)
 }
 
+// PrepareSessionState writes resumable bridge state for one session id.
 func PrepareSessionState(stateDir string, state NativeSessionState) error {
-	if _, err := uuid.Parse(state.ID); err != nil || strings.TrimSpace(state.Cwd) == "" {
+	if !validSessionID(state.ID) || strings.TrimSpace(state.Cwd) == "" {
 		return os.ErrInvalid
 	}
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err
 	}
-	dir, _ := SessionDir(stateDir, state.ID)
+	dir, ok := SessionDir(stateDir, state.ID)
+	root := filepath.Join(stateDir, "sessions")
+	if !ok {
+		return os.ErrInvalid
+	}
+	if !strings.HasPrefix(dir, root+string(filepath.Separator)) {
+		return os.ErrInvalid
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -111,11 +131,30 @@ func CloneNativeSession(stateDir, bridgeID, nativeID, cwd string) error {
 }
 
 func readHandoffState(stateDir, id string) (NativeSessionState, error) {
-	if _, err := uuid.Parse(id); err != nil {
+	if !validSessionID(id) {
 		return NativeSessionState{}, os.ErrNotExist
 	}
-	dir, _ := SessionDir(stateDir, id)
+	root := filepath.Join(stateDir, "sessions")
+	dir, ok := SessionDir(stateDir, id)
+	if !ok {
+		return NativeSessionState{}, os.ErrNotExist
+	}
+	if !strings.HasPrefix(dir, root+string(filepath.Separator)) {
+		return NativeSessionState{}, os.ErrNotExist
+	}
 	data, err := os.ReadFile(filepath.Join(dir, "session.json"))
+	if os.IsNotExist(err) {
+		legacyDir := filepath.Join(root, id)
+		if strings.HasPrefix(legacyDir, root+string(filepath.Separator)) {
+			info, statErr := os.Lstat(legacyDir)
+			if statErr == nil && info.IsDir() {
+				dir = legacyDir
+				data, err = os.ReadFile(filepath.Join(dir, "session.json"))
+			} else if statErr != nil && !os.IsNotExist(statErr) {
+				return NativeSessionState{}, statErr
+			}
+		}
+	}
 	if err != nil {
 		return NativeSessionState{}, err
 	}

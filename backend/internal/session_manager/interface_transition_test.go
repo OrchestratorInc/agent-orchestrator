@@ -582,6 +582,7 @@ type transitionChat struct {
 	startErr         error
 	preflightStarted chan struct{}
 	preflightRelease chan struct{}
+	onPrepare        func()
 	relayMessages    []string
 	relayIDs         []string
 	supportsChat     bool
@@ -827,6 +828,9 @@ func (c *transitionChat) RecordInterfaceTransitionBoundary(ctx context.Context, 
 func (c *transitionChat) PrepareChatHandoff(_ context.Context, _ domain.SessionID, policy domain.SessionInterfaceTransitionPolicy) error {
 	c.preparedPolicy = policy
 	*c.log = append(*c.log, "prepare:chat:"+string(policy))
+	if c.onPrepare != nil {
+		c.onPrepare()
+	}
 	return nil
 }
 func (c *transitionChat) AbortChatHandoff(domain.SessionID) {
@@ -2669,6 +2673,27 @@ func TestInterfaceTransitionChatToTUIInterruptsThenStopsBeforeStarting(t *testin
 	}
 	if got := fmt.Sprint(*log); got != "[prepare:chat:interrupt stop:chat start:tui]" {
 		t.Fatalf("controller order = %s", got)
+	}
+}
+
+func TestInterfaceTransitionChatToTUIRefreshesNativeIdentityAfterDrain(t *testing.T) {
+	manager, store, runtime, chat, _ := newTransitionManager(t, domain.SessionModeChat)
+	chat.onPrepare = func() {
+		rec := store.sessions["session-1"]
+		rec.Metadata.ProviderConversationID = "native-after-drain"
+		store.sessions[rec.ID] = rec
+	}
+	transition, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeTUI,
+		domain.SessionInterfaceTransitionInterrupt, domain.SessionInterfaceTransitionHistoryStrict)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settled := awaitTransition(t, store, transition.ID)
+	if settled.Phase != domain.SessionInterfaceTransitionCompleted || settled.NativeConversationID != "native-after-drain" {
+		t.Fatalf("transition = %+v, want drained provider identity", settled)
+	}
+	if got := fmt.Sprint(runtime.lastCfg.Argv); !strings.Contains(got, "native-after-drain") {
+		t.Fatalf("target terminal argv = %s, want refreshed native id", got)
 	}
 }
 

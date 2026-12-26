@@ -97,10 +97,20 @@ func TestLoadSessionKeepsLegacyStateDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(legacyDir, "session.json"), []byte(state), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	providerState := filepath.Join(legacyDir, "provider-history.md")
+	if err := os.WriteFile(providerState, []byte("provider-owned history"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	a := newTestAgent(t, "perplexity", stateDir, &recordingUpdater{})
 	loaded, err := a.load(id)
-	if err != nil || loaded.ID != id || loaded.NativeID != "native-session" || loaded.Cwd != "/workspace" {
+	if err != nil || loaded.ID != id || loaded.NativeID != "native-session" || loaded.Cwd != "/workspace" || loaded.StateDir != legacyDir {
 		t.Fatalf("legacy state = %+v, err=%v", loaded, err)
+	}
+	if err := a.save(&session{state: loaded}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(providerState); err != nil || string(data) != "provider-owned history" {
+		t.Fatalf("provider-owned legacy state changed: %q, %v", data, err)
 	}
 }
 
@@ -199,6 +209,7 @@ func TestPerplexityHandoffReplaysCheckpointAndResumesNativeSession(t *testing.T)
 		t.Fatal(err)
 	}
 	a := newAgent(ServeConfig{Recipe: recipe, Provider: "perplexity", StateDir: stateDir, Mode: ports.PermissionModeDefault})
+	a.cfg.Model = "different-project-default"
 	a.conn = updates
 	if _, err := a.LoadSession(context.Background(), acpsdk.LoadSessionRequest{SessionId: acpsdk.SessionId(nativeID), Cwd: workspace}); err != nil {
 		t.Fatal(err)
