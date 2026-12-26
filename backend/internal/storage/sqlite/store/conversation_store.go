@@ -2513,6 +2513,15 @@ func (s *Store) SetConversationSettings(
 	settings domain.ConversationSettings,
 	now time.Time,
 ) error {
+	return s.setConversationSettings(ctx, conversationID, settings, now, false)
+}
+
+// SwitchConversationModel saves an explicit switch and releases the previous model's unscheduled hold.
+func (s *Store) SwitchConversationModel(ctx context.Context, conversationID string, settings domain.ConversationSettings, now time.Time) error {
+	return s.setConversationSettings(ctx, conversationID, settings, now, true)
+}
+
+func (s *Store) setConversationSettings(ctx context.Context, conversationID string, settings domain.ConversationSettings, now time.Time, switchModel bool) error {
 	_, unlock := s.conversationWriter(ctx)
 	defer unlock()
 	return s.inTx(ctx, "set conversation settings", func(q *gen.Queries) error {
@@ -2534,6 +2543,17 @@ func (s *Store) SetConversationSettings(
 		}
 		if err != nil {
 			return err
+		}
+		if switchModel && conversation.QueueHeldTurnID.Valid {
+			held, err := q.SelectConversationQueueHoldTurn(ctx, conversationID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return errors.Errorf("read held turn before model switch: %w", err)
+			}
+			if err == nil && held.UsageLimitAutoResume == 0 && held.Model != settings.Model {
+				if err := q.ReleaseConversationQueue(ctx, conversationID); err != nil {
+					return errors.Errorf("release queue after model switch: %w", err)
+				}
+			}
 		}
 		if conversation.CurrentSessionID == nil {
 			return nil
