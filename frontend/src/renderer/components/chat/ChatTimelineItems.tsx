@@ -943,6 +943,21 @@ export function sessionEndedLabel(endedBy: SessionEndedBy): string {
 	}
 }
 
+export type TurnEnding = {
+	state: "completed" | keyof typeof TURN_OUTCOME_COPY;
+	sentAgain?: boolean;
+	sessionEnded?: SessionEndedBy;
+	stoppedBy?: TurnStoppedBy;
+};
+
+/** How a turn stopped, for when its row is scrolled out of the page. */
+export function turnOutcomeLabel({ state, sentAgain, sessionEnded, stoppedBy }: TurnEnding): string | undefined {
+	if (state === "completed" || sentAgain) return undefined;
+	if (state === "interrupted" && sessionEnded) return sessionEndedLabel(sessionEnded);
+	if (state === "interrupted" && stoppedBy) return turnStoppedLabel(stoppedBy);
+	return TURN_OUTCOME_COPY[state].label;
+}
+
 const ACP_ERROR_PREFIX = /^ACP(?:\s+[^:\n]+)?:\s*/;
 const NODE_RUNTIME_NOISE = /^\(node:\d+\)|^\(Use `node --trace-/;
 
