@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { chatDraftScopeSessionId } from "../lib/chat-drafts";
 import { INLINE_ATTACHMENT_BYTES, type OutgoingAttachment } from "../lib/attachment-uploads";
 import { isCloudAttachmentReference } from "../lib/cloud-attachment-reference";
+import { attachmentMimeType } from "../components/chat/messageAttachments";
 
 // Client-side mirror of the backend count cap (maxAttachments in
 // backend/internal/httpd/controllers/sessions.go), so the user hears at
@@ -500,7 +501,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 			// The file keeps its pending id, which its chip and cancellation use.
 			fresh.push({
 				id: pendingIds.get(file) ?? crypto.randomUUID(),
-				mimeType: file.type || "application/octet-stream",
+				mimeType: attachmentMimeType(file),
 				bytes: file.size,
 				name: file.name,
 				dataUrl: isImage ? result?.dataUrl ?? fileObjectUrl(file) : undefined,

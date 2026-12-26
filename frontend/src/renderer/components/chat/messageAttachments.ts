@@ -75,6 +75,8 @@ const SPAWN_ATTACHMENT_EXTENSIONS: Record<string, string> = {
 	"application/gzip": ".gz",
 	"application/x-gzip": ".gz",
 	"application/x-tar": ".tar",
+	"application/x-powershell": ".ps1",
+	"application/x-bat": ".bat",
 };
 
 function spawnAttachmentExtension(mimeType: string): string {
@@ -99,6 +101,15 @@ export function withSpawnAttachmentReferences(text: string, paths: readonly stri
 	if (paths.length === 0) return text;
 	const lead = text.trim() === "" ? text : `${text}\n\n`;
 	return `${lead}Attached files (read these files in the workspace for context):${paths.map((path) => `\n- ${path}`).join("")}`;
+}
+
+// Browsers report no type for these scripts, which the daemon would stage as .bin.
+const SCRIPT_MIME_TYPES = new Map([["ps1", "application/x-powershell"], ["bat", "application/x-bat"], ["cmd", "application/x-bat"]]);
+
+/** The type a file is staged with, which names the extension the daemon gives it. */
+export function attachmentMimeType(file: { name: string; type: string }): string {
+	const extension = /\.([A-Za-z0-9]+)$/.exec(file.name)?.[1]?.toLowerCase();
+	return (extension && SCRIPT_MIME_TYPES.get(extension)) || file.type || "application/octet-stream";
 }
 
 export function attachmentName(path: string): string {
@@ -145,7 +156,7 @@ export function textDocumentKind(path: string): TextDocumentKind | undefined {
 }
 
 const TEXT_PREVIEW_PATH = /\.(?:txt|md|mdx|json|jsonl|yaml|yml|toml|ini|conf|log|xml|css|js|jsx|ts|tsx|sql|sh|py|go|rs|diff|patch|csv|tsv)$/i;
-const SOURCE_PREVIEW_PATH = /\.(?:html?|xhtml|scss|sass|less|mjs|cjs|mts|cts|vue|svelte|c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|cs|java|kt|kts|scala|gradle|swift|dart|php|lua|pl|r|bash|zsh|fish|ps1|bat|graphql|proto|tf|env|properties|cfg|jsonc|json5|ndjson|geojson|rst|tex|srt|vtt)$|(?:^|\/)(?:\.env\.[\w.-]+|Dockerfile|Makefile)$/i;
+const SOURCE_PREVIEW_PATH = /\.(?:html?|xhtml|scss|sass|less|mjs|cjs|mts|cts|vue|svelte|c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|cs|java|kt|kts|scala|gradle|swift|dart|php|lua|pl|r|bash|zsh|fish|ps1|bat|cmd|graphql|proto|tf|env|properties|cfg|jsonc|json5|ndjson|geojson|rst|tex|srt|vtt)$|(?:^|\/)(?:\.env\.[\w.-]+|Dockerfile|Makefile)$/i;
 
 /** How the app can show this file, if it can. HTML shows as source: rendering it needs an isolated origin. */
 export function attachmentPreviewKind(path: string): AttachmentPreviewKind | undefined {
@@ -159,6 +170,12 @@ const SECRET_FILE = /\.env$|(?:^|\/)(?:\.env|credentials|secrets?)\.[^/]+$/i;
 /** Whether a tile may show how a document begins. A file that usually holds secrets is read only when it is opened. */
 export function showsContentsOnTile(path: string): boolean {
 	return !SECRET_FILE.test(path);
+}
+
+// A UTF-16 byte order mark (Windows PowerShell's default) selects UTF-16.
+export function decodeTextBytes(bytes: Uint8Array, stream = false): string {
+	const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
+	return new TextDecoder(encoding).decode(bytes, { stream });
 }
 
 export function attachmentURL(apiBaseUrl: string, sessionId: string, path: string): string {
