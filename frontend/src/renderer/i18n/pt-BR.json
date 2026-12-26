@@ -402,6 +402,7 @@
 	"chat.usageLimit.resetsAt": "Redefine às {{time}}.",
 	"chat.usageLimit.waiting": "A retomada automática está aguardando uma nova tentativa.",
 	"chat.usageLimit.resume": "Retomar",
+	"chat.usageLimit.resumeOn": "Retomar com {{name}}",
 	"chat.usageLimit.cancelAutoResume": "Cancelar retomada automática",
 	"chat.usageLimit.autoResume": "Retomar automaticamente após a redefinição",
 	"chat.usageLimit.switchAgent": "Para continuar agora, escolha outro agente abaixo.",
