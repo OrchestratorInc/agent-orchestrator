@@ -5469,7 +5469,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
    one keeps its dashed outline. */
 /* A message sent while the agent worked is drawn by its own bubble, the last selector. */
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]),
-:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]),
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised {
 	background: var(--color-chat-user-bubble);
 	border-color: transparent;
@@ -5479,7 +5478,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 /* Skills, files, mentions and pull requests inside that bubble take its text colour, on a
    faint tint of it: the chips' page colours do not read on the bubble's fill. */
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip], [data-pr-chip]),
-:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip], [data-pr-chip]),
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised :is([data-message-token], [data-mention-chip], [data-pr-chip]) {
 	background: color-mix(in oklch, currentColor 10%, transparent);
 	color: inherit;
@@ -5488,7 +5486,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 /* A pull request's state colour is made for the page: on the bubble it leans
    toward the bubble's text, so open, merged and closed still read. */
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) [data-pr-chip] > svg,
-:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]) [data-pr-chip] > svg,
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised [data-pr-chip] > svg {
 	stroke: color-mix(in oklch, currentColor 60%, var(--color-chat-user-bubble-foreground));
 }
@@ -10624,11 +10621,6 @@ html[data-new-desktop-ui] [data-dialog-layout="confirm"] {
 /* A confirm that carries reading material (release notes) gets more room. */
 html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="wide"] {
 	width: min(700px, calc(100vw - 24px));
-}
-
-/* A confirm with a picture of the page beside its words (the Orchestrator V2 pop-up). */
-html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="split"] {
-	width: min(940px, calc(100vw - 24px));
 }
 
 html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-header"] {

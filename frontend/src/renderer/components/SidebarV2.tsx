@@ -156,7 +156,7 @@ import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-n
 import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
-import { liftSidebarSession } from "../lib/reference-drag";
+import { liftSidebarBot, liftSidebarSession } from "../lib/reference-drag";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
 // sidebar toggle + history arrows above this surface. Windows hangs the sidebar
@@ -2226,6 +2226,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								onPointerDown={(event) => {
 									reorder?.listeners?.onPointerDown?.(event);
 									readChat();
+									if (!cloud) liftSidebarBot(event, { projectId: project.id, hostId: project.hostId });
 								}}
 								onMouseEnter={readChatWhenResting}
 								onMouseMove={readChatWhenResting}
