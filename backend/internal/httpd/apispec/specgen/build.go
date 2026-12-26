@@ -251,6 +251,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersLocalSkillsResponse":                       "LocalSkillsResponse",
 	"ControllersPackSkillRequest":                          "PackSkillRequest",
 	"ControllersUnreadableLocalSkill":                      "UnreadableLocalSkill",
+	"ControllersUpdateAgentOrderRequest":                   "UpdateAgentOrderRequest",
 	"ControllersUpdateCanvasRequest":                       "UpdateCanvasRequest",
 	"ControllersUpdateNotificationsRevampRequest":          "UpdateNotificationsRevampRequest",
 	"ControllersUpdateOrchestratorNotificationsRequest":    "UpdateOrchestratorNotificationsRequest",
@@ -2394,6 +2395,18 @@ func shellTerminalOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/agent-order", id: "updateAgentOrder", tag: "settings",
+			summary: "Choose the agent order; the first agent is the default fallback",
+			reqBody: controllers.UpdateAgentOrderRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},

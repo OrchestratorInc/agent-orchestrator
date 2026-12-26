@@ -7152,6 +7152,23 @@ export interface paths {
         patch: operations["updateAccountHandoff"];
         trace?: never;
     };
+    "/api/v1/settings/agent-order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Choose the agent order; the first agent is the default fallback */
+        patch: operations["updateAgentOrder"];
+        trace?: never;
+    };
     "/api/v1/settings/archive-on-merge": {
         parameters: {
             query?: never;
@@ -14038,6 +14055,8 @@ export interface components {
         SettingsResponse: {
             /** @description A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts). */
             accountHandoff: boolean;
+            /** @description The user's agent order, first agent first. Agents not listed keep their automatic relative order after the listed ones. An empty list is the automatic order. */
+            agentOrder: string[];
             /** @description A worker session is archived once all its pull requests merge. Off keeps sessions open after merge. Applies to open and future worker sessions. */
             archiveOnMerge: boolean;
             /** @description Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab. */
@@ -14750,6 +14769,10 @@ export interface components {
             /** @enum {null|string} */
             color?: "" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | null;
             name?: null | string;
+        };
+        UpdateAgentOrderRequest: {
+            /** @description Harness ids, first agent first. Unknown ids are rejected; repeated ids are de-duplicated by the daemon. */
+            agentOrder: null | string[];
         };
         UpdateArchiveOnMergeRequest: {
             enabled: null | boolean;
@@ -43249,6 +43272,66 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateAgentOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAgentOrderRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

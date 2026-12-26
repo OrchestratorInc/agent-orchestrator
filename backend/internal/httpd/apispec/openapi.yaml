@@ -22733,6 +22733,49 @@ paths:
         and retries its prompt
       tags:
       - settings
+  /api/v1/settings/agent-order:
+    patch:
+      operationId: updateAgentOrder
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAgentOrderRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Choose the agent order; the first agent is the default fallback
+      tags:
+      - settings
   /api/v1/settings/archive-on-merge:
     patch:
       operationId: updateArchiveOnMerge
@@ -39980,6 +40023,13 @@ components:
             another signed-in account of the same agent with room, and the prompt
             is retried there once (Settings, Agent accounts).
           type: boolean
+        agentOrder:
+          description: The user's agent order, first agent first. Agents not listed
+            keep their automatic relative order after the listed ones. An empty list
+            is the automatic order.
+          items:
+            type: string
+          type: array
         archiveOnMerge:
           description: A worker session is archived once all its pull requests merge.
             Off keeps sessions open after merge. Applies to open and future worker
@@ -40087,6 +40137,7 @@ components:
       - orchestratorNotifications
       - archiveOnMerge
       - sessionRetentionDays
+      - agentOrder
       - cloudEnabled
       - cloudControlPlaneUrl
       - trackerIntakeEnabled
@@ -41748,6 +41799,19 @@ components:
           type:
           - "null"
           - string
+      type: object
+    UpdateAgentOrderRequest:
+      properties:
+        agentOrder:
+          description: Harness ids, first agent first. Unknown ids are rejected; repeated
+            ids are de-duplicated by the daemon.
+          items:
+            type: string
+          type:
+          - "null"
+          - array
+      required:
+      - agentOrder
       type: object
     UpdateArchiveOnMergeRequest:
       properties:

@@ -94,9 +94,10 @@ function catalogWithInstalled(...installed: string[]) {
 			{ id: "codewhale", label: "Codewhale" },
 		].map((agent) => ({
 			...agent,
-			installation: { state: installed.includes(agent.id) ? "installed" : "not_installed", freshness: "fresh", reason: "", reasonCode: "", attemptedAt: null, checkedAt: null },
-			authentication: { state: "unknown", freshness: "fresh", reason: "", reasonCode: "", attemptedAt: null, checkedAt: null },
+			installation: { state: installed.includes(agent.id) ? "installed" : "not_installed", freshness: "fresh", reason: "", reasonCode: "", attemptedAt: null as string | null, checkedAt: null as string | null },
+			authentication: { state: "unknown", freshness: "fresh", reason: "", reasonCode: "", attemptedAt: null as string | null, checkedAt: null as string | null },
 			effectiveReadiness: installed.includes(agent.id) ? "ready" : "not_ready",
+			builtIn: false,
 			usageCount: 0,
 		})),
 	};
@@ -2793,6 +2794,63 @@ describe("HarnessSettingsSection", () => {
 			const agentIds = Array.from(document.querySelectorAll<HTMLElement>("[data-agent]"))
 				.map((row) => row.dataset.agent);
 			expect(agentIds.slice(0, 4)).toEqual(["codex", "goose", "cursor", "claude-code"]);
+		});
+	});
+
+	it("sorts an unused built-in harness after configured and checked harnesses", async () => {
+		const readiness = catalogWithInstalled("claude-code", "codex", "cursor", "goose");
+		readiness.agents[0].authentication.state = "configured";
+		readiness.agents[1].authentication.state = "authorized";
+		readiness.agents[2].authentication.state = "configured";
+		readiness.agents[3].authentication.state = "unknown";
+		const unrealAgent = {
+			...agentReadiness("unreal-agent", "Unreal Agent", { authentication: "unauthorized" }),
+			builtIn: true,
+		};
+		readiness.agents.push(unrealAgent);
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: readiness } as never;
+			if (path === "/api/v1/agents/installers") return { data: plans } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			return { data: undefined } as never;
+		});
+
+		renderSection();
+
+		await waitFor(() => {
+			const agentIds = Array.from(document.querySelectorAll<HTMLElement>('button[data-agent]'))
+				.map((row) => row.dataset.agent);
+			expect(agentIds[0]).toBe("codex");
+			expect(agentIds.indexOf("cursor")).toBeLessThan(agentIds.indexOf("unreal-agent"));
+			expect(agentIds.indexOf("goose")).toBeLessThan(agentIds.indexOf("unreal-agent"));
+			expect(agentIds.at(-1)).toBe("unreal-agent");
+		});
+	});
+
+	it("lets a saved agent order lead while keeping unused built-in harnesses last", async () => {
+		const readiness = catalogWithInstalled("claude-code", "codex", "cursor", "goose");
+		readiness.agents[1].authentication.state = "authorized";
+		readiness.agents[2].authentication.state = "authorized";
+		const unrealAgent = {
+			...agentReadiness("unreal-agent", "Unreal Agent", { authentication: "unauthorized" }),
+			builtIn: true,
+		};
+		readiness.agents.push(unrealAgent);
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: readiness } as never;
+			if (path === "/api/v1/agents/installers") return { data: plans } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			if (path === "/api/v1/settings") return { data: { agentOrder: ["cursor", "goose"] } } as never;
+			return { data: undefined } as never;
+		});
+
+		renderSection();
+
+		await waitFor(() => {
+			const agentIds = Array.from(document.querySelectorAll<HTMLElement>('button[data-agent]'))
+				.map((row) => row.dataset.agent);
+			expect(agentIds.slice(0, 2)).toEqual(["cursor", "goose"]);
+			expect(agentIds.at(-1)).toBe("unreal-agent");
 		});
 	});
 

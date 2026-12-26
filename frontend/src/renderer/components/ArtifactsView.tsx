@@ -704,6 +704,7 @@ export function ArtifactsView() {
 									label="new"
 									align="end"
 									localDisabledReason={createArtifact.agentReady ? undefined : t("artifacts.noAgent.description")}
+									localLoading={createArtifact.settingsLoading}
 								/>}
 							</>
 						)}
@@ -1097,7 +1098,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 function EmptyArtifacts({ workspaces, illustration = true, className }: { workspaces: readonly WorkspaceSummary[]; illustration?: boolean; className?: string }) {
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const { agentReady, create, pending } = useCreateArtifactSession();
+	const { agentReady, create, pending, settingsLoading } = useCreateArtifactSession();
 	const hasCloudProject = workspaces.some((workspace) => workspace.kind === CLOUD_PROJECT_KIND && Boolean(workspace.cloudOrgId));
 
 	// Without a local agent a cloud project, which runs its own, can still start one.
@@ -1120,6 +1121,7 @@ function EmptyArtifacts({ workspaces, illustration = true, className }: { worksp
 					pending={pending}
 					align="center"
 					localDisabledReason={agentReady ? undefined : t("artifacts.noAgent.description")}
+					localLoading={settingsLoading}
 				/>
 			)}
 			className={className}
@@ -1142,6 +1144,7 @@ function CreateArtifactMenu({
 	align,
 	className,
 	localDisabledReason,
+	localLoading = false,
 }: {
 	workspaces: readonly WorkspaceSummary[];
 	create: (projectId?: string, cloudOrgId?: string) => Promise<void>;
@@ -1151,6 +1154,8 @@ function CreateArtifactMenu({
 	className?: string;
 	/** Why Scratchpad and local projects cannot start a session; cloud projects run their own agent. */
 	localDisabledReason?: string;
+	/** Settings still loading: Scratchpad waits for the saved order, projects resolve their agent on create. */
+	localLoading?: boolean;
 }) {
 	const { t } = useTranslation();
 	const projectAvatars = useProjectAvatars(workspaces);
@@ -1207,8 +1212,8 @@ function CreateArtifactMenu({
 			)}
 			<DropdownMenuContent align={align} className="min-w-56">
 				{/* Says why Scratchpad and local projects are disabled while cloud ones are not. */}
-				{localBlocked ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">{localDisabledReason}</DropdownMenuLabel> : null}
-				<DropdownMenuItem disabled={localBlocked} onSelect={() => void create()}>
+				{localBlocked ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">{localDisabledReason}</DropdownMenuLabel> : localLoading ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">{t("dictation.loading")}</DropdownMenuLabel> : null}
+				<DropdownMenuItem disabled={localBlocked || localLoading} onSelect={() => void create()}>
 					<File aria-hidden="true" className="size-icon-sm" />
 					{t("standalone.workspaceName")}
 				</DropdownMenuItem>

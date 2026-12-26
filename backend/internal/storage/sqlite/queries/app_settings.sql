@@ -61,6 +61,9 @@ UPDATE app_settings SET standalone_default = ?, updated_at = ? WHERE id = 1;
 -- name: SetNotificationsRevamp :exec
 UPDATE app_settings SET notifications_revamp = ?, updated_at = ? WHERE id = 1;
 
+-- name: SetAgentOrder :exec
+UPDATE app_settings SET agent_order = ?, updated_at = ? WHERE id = 1;
+
 -- name: SetOrchestratorNotifications :exec
 UPDATE app_settings
 SET orchestrator_needs_you_notifications = ?, orchestrator_routine_notifications = ?, updated_at = ?

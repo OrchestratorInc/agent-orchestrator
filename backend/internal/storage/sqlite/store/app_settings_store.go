@@ -57,7 +57,9 @@ type AppSettings struct {
 	// StandaloneDefault is what a session without a project starts with when
 	// its spawn names no agent or model.
 	StandaloneDefault domain.StandaloneDefault
-	UpdatedAt         time.Time
+	// AgentOrder is the user's harness order by id; empty is the automatic order.
+	AgentOrder []string
+	UpdatedAt  time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -73,6 +75,10 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 	var standalone domain.StandaloneDefault
 	if err := json.Unmarshal([]byte(row.StandaloneDefault), &standalone); err != nil {
 		return AppSettings{}, errors.Errorf("read standalone default: %w", err)
+	}
+	agentOrder := []string{}
+	if err := json.Unmarshal([]byte(row.AgentOrder), &agentOrder); err != nil {
+		return AppSettings{}, errors.Errorf("read agent order: %w", err)
 	}
 	return AppSettings{
 		HarnessDefaults: defaults,
@@ -95,6 +101,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		AccountHandoff:       row.AccountHandoff,
 		ArchiveOnMerge:       row.ArchiveOnMerge,
 		StandaloneDefault:    standalone,
+		AgentOrder:           agentOrder,
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
 }
@@ -286,6 +293,23 @@ func (s *Store) SetAccountHandoff(ctx context.Context, enabled bool, now time.Ti
 		UpdatedAt:      now,
 	}); err != nil {
 		return errors.Errorf("set account handoff: %w", err)
+	}
+	return nil
+}
+
+// SetAgentOrder persists the user's harness order by id.
+func (s *Store) SetAgentOrder(ctx context.Context, order []string, now time.Time) error {
+	if order == nil {
+		order = []string{}
+	}
+	data, err := json.Marshal(order)
+	if err != nil {
+		return err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetAgentOrder(ctx, gen.SetAgentOrderParams{AgentOrder: string(data), UpdatedAt: now}); err != nil {
+		return errors.Errorf("set agent order: %w", err)
 	}
 	return nil
 }

@@ -11,7 +11,7 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { useUiStore } from "../stores/ui-store";
 import { useAgentReadinessQuery } from "./useAgentReadinessQuery";
 import { useCloudCp } from "./useCloudCp";
-import { useSettings } from "./useSettings";
+import { settingsQueryOptions, useSettings } from "./useSettings";
 import { cloudSessionsQueryKey, workspaceQueryKey } from "./useWorkspaceQuery";
 
 type Harness = components["schemas"]["SpawnSessionRequest"]["harness"];
@@ -29,18 +29,34 @@ export function useCreateArtifactSession() {
 	const queryClient = useQueryClient();
 	const { client: cloudClient } = useCloudCp();
 	const navigateToSession = useNavigateToSession();
-	const agentsQuery = useAgentReadinessQuery();
-	const { settings } = useSettings();
+	const { data: agentsData, refetch: refetchAgents } = useAgentReadinessQuery();
+	const { settings, isLoading: settingsLoading, error: settingsError } = useSettings();
 	const [pending, setPending] = useState(false);
-	const readyAgent = useMemo(
+	const rankedReadyAgent = useMemo(
 		() =>
 			buildRankedAgentOptions({
-				agents: agentsQuery.data?.agents,
+				agents: agentsData?.agents,
 				priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
+				agentOrder: settingsError ? undefined : settings?.agentOrder,
 				fallbackAgents: [],
 			}).find(isReadyAgent)?.id ?? "",
-		[agentsQuery.data],
+		[agentsData, settings?.agentOrder, settingsError],
 	);
+	// Creation re-resolves against settled settings and readiness, so the
+	// saved order is never skipped just because one loaded first.
+	const resolveReadyAgent = useCallback(async () => {
+		const agents = agentsData?.agents ?? (await refetchAgents().then((result) => result.data?.agents).catch(() => undefined));
+		const rank = (agentOrder?: string[]) =>
+			buildRankedAgentOptions({
+				agents,
+				priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
+				agentOrder,
+				fallbackAgents: [],
+			}).find(isReadyAgent)?.id ?? "";
+		if (!settingsLoading) return rank(settingsError ? undefined : settings?.agentOrder);
+		const fetched = await queryClient.fetchQuery(settingsQueryOptions()).catch(() => undefined);
+		return rank(fetched?.agentOrder);
+	}, [agentsData, refetchAgents, queryClient, settings?.agentOrder, settingsError, settingsLoading]);
 
 	const create = useCallback(
 		async (projectId?: string, cloudOrgId?: string) => {
@@ -68,7 +84,8 @@ export function useCreateArtifactSession() {
 					navigateToSession(projectId, session.id);
 					return;
 				}
-				const harness = projectId ? (await projectWorkerAgent(queryClient, projectId)) || readyAgent : readyAgent;
+				const harness = projectId ? (await projectWorkerAgent(queryClient, projectId)) || (await resolveReadyAgent()) : await resolveReadyAgent();
+				if (!harness) throw new Error(t("artifacts.createError"));
 				const { data, error, response } = await apiClient.POST("/api/v1/sessions", {
 					body: {
 						kind: "worker",
@@ -95,14 +112,16 @@ export function useCreateArtifactSession() {
 				setPending(false);
 			}
 		},
-		[cloudClient, navigateToSession, queryClient, readyAgent, settings, t],
+		[cloudClient, navigateToSession, queryClient, resolveReadyAgent, settings, t],
 	);
 
 	return {
 		create,
 		pending,
 		/** False once readiness has loaded and no agent can launch. */
-		agentReady: agentsQuery.data === undefined || readyAgent !== "",
+		agentReady: agentsData === undefined || rankedReadyAgent !== "",
+		/** True while settings load; local creation waits so the saved order is not skipped. */
+		settingsLoading,
 	};
 }
 

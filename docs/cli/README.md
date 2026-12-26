@@ -695,6 +695,9 @@ the report. Re-running skips rows that already exist.
 | `ao project rm <id>`                | `DELETE /api/v1/projects/{id}`                 |
 | `ao agent ls`                       | `POST /api/v1/agents/readiness/ensure` (`display`) |
 | `ao agent ls --refresh`             | `POST /api/v1/agents/refresh` (forced checks) |
+| `ao agent order`                    | `GET /api/v1/settings` (saved agent order) |
+| `ao agent order set <agent>...`     | `PATCH /api/v1/settings/agent-order` |
+| `ao agent order clear`              | `PATCH /api/v1/settings/agent-order` (empty order) |
 | `ao account ls`                     | `GET /api/v1/agents/accounts`                  |
 | `ao account default <account-id>`   | `POST /api/v1/agents/accounts/{id}/default`    |
 | `ao account show [<session-id>]`    | `GET /api/v1/agents/accounts/sessions/{id}`    |
