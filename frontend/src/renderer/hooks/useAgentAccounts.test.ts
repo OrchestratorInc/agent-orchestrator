@@ -1,11 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { act, createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agentAccountLabel, agentAccountName, agentAccountProviderFor, agentAccountProviderHarness, agentAccountProviderNames, oneRowPerLogin, useAgentAccounts, withoutSameLogins } from "./useAgentAccounts";
+import { agentAccountLabel, agentAccountName, agentAccountProviderFor, agentAccountProviderHarness, agentAccountProviderNames, agentAccountsQueryKeyFor, oneRowPerLogin, useAgentAccountActions, useAgentAccounts, withoutSameLogins } from "./useAgentAccounts";
 
-const GET = vi.hoisted(() => vi.fn());
-vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET }) }));
+import { agentReadiness } from "../test/agent-readiness-fixtures";
+import { agentReadinessQueryKeyForHost } from "./useAgentReadinessQuery";
+
+const { GET, POST, ensure } = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), ensure: vi.fn() }));
+vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET, POST }), clientForHost: () => ({ POST: ensure }) }));
+vi.mock("../lib/api-client", () => ({ apiClient: { POST: ensure } }));
 
 afterEach(() => vi.useRealTimers());
 
@@ -155,4 +159,82 @@ describe("useAgentAccounts", () => {
 		await act(() => vi.advanceTimersByTimeAsync(10_000));
 		expect(GET).toHaveBeenCalledTimes(3);
 	});
+});
+
+function accountView(client: QueryClient, hostId?: string) {
+	return renderHook(() => ({ accounts: useAgentAccounts(true, hostId), actions: useAgentAccountActions(hostId) }), {
+		wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),
+	});
+}
+
+it.each([undefined, "box"])("keeps a default change ahead of an old poll and updates only its host's login (%s)", async (hostId) => {
+	const old = Promise.withResolvers<unknown>();
+	GET.mockReset().mockReturnValueOnce(old.promise);
+	const saved = { id: "saved", provider: "codex", default: true };
+	POST.mockResolvedValueOnce({ data: { accounts: [saved] } });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const key = agentReadinessQueryKeyForHost(hostId);
+	const other = agentReadinessQueryKeyForHost(hostId ? undefined : "box");
+	const before = agentReadiness("codex", "Codex", { authentication: "unauthorized" });
+	const after = agentReadiness("codex", "Codex");
+	const untouched = agentReadiness("agy");
+	client.setQueryData(key, { agents: [untouched, before] });
+	client.setQueryData(other, { agents: [before] });
+	ensure.mockReset().mockResolvedValueOnce({ data: { agents: [after] } });
+	const { result } = accountView(client, hostId);
+	const signal = GET.mock.calls[0][1].signal;
+	await act(async () => {
+		await result.current.actions.makeDefault(saved.id);
+		old.resolve({ data: { accounts: [] } });
+	});
+	await waitFor(() => expect(client.getQueryData(agentAccountsQueryKeyFor(hostId))).toEqual([saved]));
+	expect(signal.aborted).toBe(true);
+	expect(client.getQueryData(key)).toEqual({ agents: [untouched, after] });
+	expect(client.getQueryData(other)).toEqual({ agents: [before] });
+	expect(GET).toHaveBeenCalledTimes(1);
+	expect(ensure).toHaveBeenCalledExactlyOnceWith("/api/v1/agents/readiness/ensure", { body: { purpose: "display", agentIds: ["codex"] } });
+});
+
+it("keeps a late forced account refresh from restoring the login before a default change", async () => {
+	const old = Promise.withResolvers<unknown>();
+	const before = { id: "a", provider: "claude", default: true };
+	const after = { ...before, id: "b" };
+	GET.mockReset().mockResolvedValueOnce({ data: { accounts: [before] } }).mockReturnValueOnce(old.promise);
+	POST.mockResolvedValueOnce({ data: { accounts: [after] } });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { result } = accountView(client);
+	await waitFor(() => expect(result.current.accounts.data).toEqual([before]));
+	const refresh = result.current.actions.refresh();
+	await waitFor(() => expect(GET).toHaveBeenCalledTimes(2));
+	await act(async () => {
+		await result.current.actions.makeDefault(after.id);
+		old.resolve({ data: { accounts: [before] } });
+		await refresh;
+	});
+	expect(client.getQueryData(agentAccountsQueryKeyFor())).toEqual([after]);
+});
+
+it("keeps the latest login after quick A-B-A changes and a late readiness result", async () => {
+	const first = Promise.withResolvers<unknown>();
+	const a = { id: "a", provider: "codex", default: true };
+	const b = { ...a, id: "b" };
+	GET.mockReset().mockResolvedValue({ data: { accounts: [a] } });
+	POST.mockReset().mockResolvedValueOnce({ data: { accounts: [b] } }).mockResolvedValueOnce({ data: { accounts: [a] } });
+	const before = agentReadiness("codex", "Codex", { authentication: "unauthorized" });
+	const after = agentReadiness("codex", "Codex");
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const key = agentReadinessQueryKeyForHost();
+	client.setQueryData(key, { agents: [before] });
+	ensure.mockReset().mockReturnValueOnce(first.promise).mockResolvedValueOnce({ data: { agents: [after] } });
+	const { result } = accountView(client);
+	await waitFor(() => expect(result.current.accounts.data).toEqual([a]));
+	await act(async () => {
+		await result.current.actions.makeDefault(b.id);
+		await result.current.actions.makeDefault(a.id);
+	});
+	expect(client.getQueryData(key)).toEqual({ agents: [after] });
+	await act(async () => first.resolve({ data: { agents: [before] } }));
+	expect(client.getQueryData(key)).toEqual({ agents: [after] });
+	expect(client.getQueryData(agentAccountsQueryKeyFor())).toEqual([a]);
+	expect(GET).toHaveBeenCalledTimes(1);
 });

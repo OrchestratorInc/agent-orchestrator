@@ -3,6 +3,8 @@ import { act, render, renderHook, screen, waitFor } from "@testing-library/react
 import { Suspense, startTransition, useState, type ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { apiClient } from "../lib/api-client";
+import { QuickAccountRow } from "./SessionQuickAccount";
 import { appI18n } from "../i18n";
 import type { WorkspaceSession } from "../types/workspace";
 import { SessionAccountSummary, useCloudSessionAccountSwitch } from "./SessionAccountSummary";
@@ -17,10 +19,14 @@ const cloud = vi.hoisted(() => ({
 }));
 const setup = vi.hoisted(() => ({ agentAccounts: true, meUserId: "user-1" }));
 
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+	...await importOriginal<typeof import("@tanstack/react-router")>(),
+	useNavigate: () => vi.fn(),
+}));
 vi.mock("../lib/preview-mode", () => ({ usesPreviewWorkspaceData: false }));
 vi.mock("../hooks/useCloudCp", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useCloudCp")>(),
-	useCloudCp: () => ({ client: cloud, ready: true, baseUrl: "https://cloud.example.test" }),
+	useCloudCp: () => ({ client: cloud, ready: true, baseUrl: "https://cloud.example.test", userId: setup.meUserId }),
 }));
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ agentAccounts: setup.agentAccounts }) }));
 vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => setup.meUserId }));
@@ -196,7 +202,7 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		const first = session({ activity: { state: "active", lastActivityAt: "2026-12-01T00:00:00Z" } });
 		const { result, rerender } = renderHook(({ value }) => useCloudSessionAccountSwitch(value), { initialProps: { value: first }, wrapper });
 		await waitFor(() => expect(result.current.choice?.value).toBe("a-1"));
-		act(() => result.current.choice!.onPick("a-2"));
+		await act(async () => result.current.choice!.onPick("a-2"));
 		const oldDialog = result.current.dialog!;
 		expect(oldDialog).not.toBeNull();
 		rerender({ value: { ...first } });
@@ -218,7 +224,7 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		const first = session();
 		const { result, rerender } = renderHook(({ value }) => useCloudSessionAccountSwitch(value), { initialProps: { value: first }, wrapper });
 		await waitFor(() => expect(result.current.choice?.value).toBe("a-1"));
-		act(() => result.current.choice!.onPick("a-2"));
+		await act(async () => result.current.choice!.onPick("a-2"));
 		await waitFor(() => expect(result.current.error).toBe("Session A failed"));
 		rerender({ value: { ...first, id: "s-2" } });
 		expect(result.current.error).toBe("");
@@ -232,11 +238,202 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		const first = session();
 		const { result, rerender } = renderHook(({ value }) => useCloudSessionAccountSwitch(value), { initialProps: { value: first }, wrapper });
 		await waitFor(() => expect(result.current.choice?.value).toBe("a-1"));
-		act(() => result.current.choice!.onPick("a-2"));
+		await act(async () => result.current.choice!.onPick("a-2"));
 		expect(cloud.switchSessionAgentAccount).toHaveBeenCalled();
 		rerender({ value: { ...first, id: "s-2" } });
 		await act(async () => { rejectMove(new Error("Session A failed late")); });
 		expect(result.current.error).toBe("");
+	});
+
+	it("reads the committed Cloud account when the switch has already finished at the first poll", async () => {
+		cloud.switchSessionAgentAccount.mockResolvedValue({ transition: {
+			id: "fast", phase: "requested", targetMode: "chat", sourceAccountId: "a-1", targetAccountId: "a-2",
+		} });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result } = renderHook(() => useCloudSessionAccountSwitch(session()), {
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		await waitFor(() => expect(result.current.choice?.value).toBe("a-1"));
+		cloud.getSessionAgentAccount.mockResolvedValue({ agent: "codex", accountId: "a-2" });
+		await act(async () => result.current.choice!.onPick("a-2"));
+		await waitFor(() => expect(result.current.choice?.value).toBe("a-2"));
+		await waitFor(() => expect(cloud.getSessionAgentAccount).toHaveBeenCalledTimes(2));
+		expect(result.current.moving).toBe(false);
+	});
+
+	it.each(["cancelled", "unavailable"])("does not claim the move succeeded when Cloud omits it and the binding is %s", async (outcome) => {
+		const next = Promise.withResolvers<unknown>();
+		cloud.switchSessionAgentAccount.mockResolvedValue({ transition: {
+			id: "ended", phase: "requested", targetMode: "chat", sourceAccountId: "a-1", targetAccountId: "a-2",
+		} });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result } = renderHook(() => useCloudSessionAccountSwitch(session()), {
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		await waitFor(() => expect(result.current.choice?.value).toBe("a-1"));
+		cloud.getSessionAgentAccount.mockReturnValueOnce(next.promise);
+		await act(async () => result.current.choice!.onPick("a-2"));
+		await waitFor(() => expect(cloud.getSessionAgentAccount).toHaveBeenCalledTimes(2));
+		expect(result.current.status).toBe("");
+		expect(result.current.choice?.value).toBe("a-1");
+		await act(async () => {
+			if (outcome === "cancelled") next.resolve({ agent: "codex", accountId: "a-1" });
+			else next.reject(new Error("offline"));
+		});
+		await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+		await waitFor(() => expect(result.current.choice?.disabled).toBe(false));
+		expect(result.current.choice?.value).toBe("a-1");
+		expect(result.current.status).toBe("");
+		if (outcome === "unavailable") {
+			cloud.getSessionAgentAccount.mockResolvedValue({ agent: "codex", accountId: "a-2" });
+			await act(async () => { await queryClient.invalidateQueries({ queryKey: ["cloud-agent-accounts", "session"] }); });
+			await waitFor(() => expect(result.current.choice?.value).toBe("a-2"));
+		}
+	});
+
+	it("abandons a terminal preflight if its Cloud login changes and returns before the read completes", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result, rerender } = renderHook(() => useCloudSessionAccountSwitch(session({ mode: "tui" })), {
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		await waitFor(() => expect(result.current.choice?.value).toBe("a-1"));
+		const pending = Promise.withResolvers<unknown>();
+		cloud.getSession.mockReturnValueOnce(pending.promise);
+		await act(async () => result.current.choice!.onPick("a-2"));
+		setup.meUserId = "user-2";
+		rerender();
+		expect(result.current.shown).toBe(false);
+		setup.meUserId = "user-1";
+		rerender();
+		await act(async () => pending.resolve({ session: { activityState: "idle", status: "idle" } }));
+		expect(cloud.switchSessionAgentAccount).not.toHaveBeenCalled();
+	});
+
+	it("reads the new harness binding and ignores the old answer after switching agents", async () => {
+		const old = Promise.withResolvers<unknown>();
+		cloud.getSessionAgentAccount.mockReturnValueOnce(old.promise).mockResolvedValue({ agent: "claude-code", accountId: "claude" });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result, rerender } = renderHook((provider: WorkspaceSession["provider"]) => useCloudSessionAccountSwitch(session({ provider })), {
+			initialProps: "codex",
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		rerender("claude-code");
+		await act(async () => old.resolve({ agent: "codex", accountId: "a-1" }));
+		await waitFor(() => expect(result.current.choice?.value).toBe("claude"));
+		expect(cloud.getSessionAgentAccount).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps the card and inspector on the same binding across local, Cloud and back with matching IDs", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const local = session({ cloud: undefined });
+		const get = vi.spyOn(apiClient, "GET").mockImplementation(async (path: string) => ({
+			data: path === "/api/v1/agents/accounts" ? { accounts: ["a-1", "a-2"].map((id) => ({
+				id, provider: "codex", name: "Local " + id, signedIn: true,
+			})) } : { codex: "a-2" },
+		}) as never);
+		const view = (value: WorkspaceSession) => <QueryClientProvider client={queryClient}>
+			<QuickAccountRow session={value} />
+			<SessionAccountSummary session={value} />
+		</QueryClientProvider>;
+		const check = (name: string) => waitFor(() => {
+			expect(screen.getByTestId("quick-details-account-row")).toHaveTextContent(name);
+			expect(screen.getByRole("combobox")).toHaveTextContent(name);
+		});
+		try {
+			const { rerender } = render(view(local));
+			await check("Local a-2");
+			expect(cloud.getSessionAgentAccount).not.toHaveBeenCalled();
+			rerender(view(session()));
+			expect(screen.queryByText("Local a-2")).toBeNull();
+			await check("work@example.com");
+			rerender(view(local));
+			await check("Local a-2");
+			expect(cloud.getSessionAgentAccount).toHaveBeenCalledTimes(1);
+			expect(get.mock.calls.filter((call) => call[0] === "/api/v1/agents/accounts/sessions/{sessionId}")).toHaveLength(1);
+		} finally {
+			get.mockRestore();
+		}
+	});
+
+	it.each(["local", "cloud"])("ignores a delayed %s account list after switching environments with identical IDs", async (from) => {
+		const pending = Promise.withResolvers<void>();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const local = session({ cloud: undefined });
+		const fromCloud = from === "cloud";
+		const localList = vi.fn(async () => {
+			if (!fromCloud) await pending.promise;
+			return { accounts: [{ id: "a-1", provider: "codex", name: "Device", signedIn: true }] };
+		});
+		const get = vi.spyOn(apiClient, "GET").mockImplementation(async (path: string) => ({
+			data: path === "/api/v1/agents/accounts" ? await localList() : { codex: "a-1" },
+		}) as never);
+		if (fromCloud) cloud.listAgentAccounts.mockImplementationOnce(async () => {
+			await pending.promise;
+			return { agentAccounts: [account("a-1", "work@example.com")] };
+		});
+		const view = (value: WorkspaceSession) => <QueryClientProvider client={client}>
+			<QuickAccountRow session={value} />
+			<SessionAccountSummary session={value} />
+		</QueryClientProvider>;
+		try {
+			const { rerender } = render(view(fromCloud ? session() : local));
+			await waitFor(() => expect(fromCloud ? cloud.listAgentAccounts : localList).toHaveBeenCalledOnce());
+			rerender(view(fromCloud ? local : session()));
+			const expected = fromCloud ? "Device" : "work@example.com";
+			await waitFor(() => expect(screen.getByTestId("quick-details-account-row")).toHaveTextContent(expected));
+			await act(async () => pending.resolve());
+			await waitFor(() => expect(client.isFetching()).toBe(0));
+			expect(screen.getByTestId("quick-details-account-row")).toHaveTextContent(expected);
+			expect(screen.getByTestId("session-account-summary")).toHaveTextContent(expected);
+			expect(screen.queryByText(fromCloud ? "work@example.com" : "Device")).toBeNull();
+		} finally {
+			get.mockRestore();
+		}
+	});
+
+	it.each([false, true])("keeps a newer Cloud move ahead of an older switch acceptance (round trip %s)", async (roundTrip) => {
+		const reply = Promise.withResolvers<unknown>();
+		cloud.switchSessionAgentAccount.mockReturnValueOnce(reply.promise);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const { result, rerender } = renderHook((id: string) => useCloudSessionAccountSwitch(session({ id })), {
+			initialProps: "s-1",
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		await waitFor(() => expect(result.current.choice?.value).toBe("a-1"));
+		await act(async () => result.current.choice!.onPick("a-2"));
+		if (roundTrip) {
+			rerender("s-2");
+			await waitFor(() => expect(result.current.choice?.value).toBe("a-1"));
+			rerender("s-1");
+		}
+		const transition = { id: "first", phase: "requested", sourceAccountId: "a-1", targetAccountId: "a-2" };
+		cloud.getInterfaceTransition.mockResolvedValueOnce({ supported: true, transition: {
+			...transition, id: "next", phase: "draining", sourceAccountId: "a-2", targetAccountId: "a-1",
+		} });
+		await act(async () => { await queryClient.invalidateQueries({ queryKey: ["session-interface-transition"] }); });
+		await waitFor(() => expect(result.current.status).toContain("work@example.com"));
+		await act(async () => reply.resolve({ transition }));
+		expect(cloud.getInterfaceTransition).toHaveBeenCalledTimes(roundTrip ? 3 : 2);
+		expect(result.current.status).toContain("work@example.com");
+		expect(result.current.choice?.disabled).toBe(true);
+	});
+
+	it("does not recreate a cleared Cloud transition when a switch answers after sign-out", async () => {
+		const request = Promise.withResolvers<unknown>();
+		cloud.switchSessionAgentAccount.mockReturnValueOnce(request.promise);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result, unmount } = renderHook(() => useCloudSessionAccountSwitch(session()), {
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		await waitFor(() => expect(result.current.choice?.value).toBe("a-1"));
+		await act(async () => result.current.choice!.onPick("a-2"));
+		expect(cloud.switchSessionAgentAccount).toHaveBeenCalledOnce();
+		unmount();
+		queryClient.clear();
+		await act(async () => request.resolve({ transition: {
+			id: "late", phase: "requested", targetMode: "chat", sourceAccountId: "a-1", targetAccountId: "a-2",
+		} }));
+		expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
 	});
 
 	it("stays hidden for anyone but the creator, and without accounts", () => {

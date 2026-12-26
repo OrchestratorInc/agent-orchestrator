@@ -8,6 +8,7 @@
  * work, sends it again.
  */
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -68,7 +69,7 @@ const band = () => screen.getByTestId("login-band");
 const statusLines = () => screen.getAllByTestId("login-status");
 
 afterEach(() => {
-	act(() => useUiStore.setState({ settingsModal: null, loginReturn: null }));
+	act(() => useUiStore.setState({ settingsModal: null, loginReturn: null, accountLogin: null }));
 });
 
 describe("ChatWorkspace refused login", () => {
@@ -343,17 +344,91 @@ describe("ChatWorkspace refused login", () => {
 		}
 	});
 
+	it("follows a local account switch while a refused message is still on screen", async () => {
+		const snapshot = signedOutSnapshot({ didWork: false });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const key = ["agent-accounts", "session", snapshot.sessionId];
+		client.setQueryData(key, { claude: "first" });
+		const get = vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { claude: "first" } } as never);
+		try {
+			render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn() }} /></QueryClientProvider>);
+			await act(async () => { client.setQueryData(key, { claude: "second" }); });
+			await userEvent.click(within(band()).getByRole("button", { name: "Log in" }));
+			expect(useUiStore.getState().loginReturn?.accountId).toBe("second");
+			expect(useUiStore.getState().accountLogin).toBe("second");
+			expect(get.mock.calls.filter((call) => call[0] === "/api/v1/agents/accounts/sessions/{sessionId}")).toHaveLength(0);
+		} finally {
+			get.mockRestore();
+			act(() => useUiStore.setState({ accountLogin: null }));
+		}
+	});
+
 	/** The session's account lookup, answered when the test says so. */
 	function slowAccountLookup() {
 		let answer: (accounts: Record<string, string>) => void = () => {};
+		let fail = () => {};
 		const get = vi.spyOn(apiClient, "GET").mockImplementation(((path: string) =>
 			path === "/api/v1/agents/accounts/sessions/{sessionId}"
-				? new Promise((resolve) => {
+				? new Promise((resolve, reject) => {
 					answer = (data) => resolve({ data });
+					fail = () => reject(new Error("offline"));
 				})
 				: Promise.resolve({ data: undefined })) as never);
-		return { get, answer: (accounts: Record<string, string>) => answer(accounts) };
+		return { get, answer: (accounts: Record<string, string>) => answer(accounts), fail: () => fail() };
 	}
+
+	it.each(["first", "second", "offline"])("holds a refused turn while refreshing the session login (%s)", async (result) => {
+		const snapshot = signedOutSnapshot({ didWork: false });
+		const retry = vi.fn();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const key = ["agent-accounts", "session", snapshot.sessionId];
+		client.setQueryData(key, { claude: "first" });
+		const lookup = slowAccountLookup();
+		try {
+			render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} retryControl={{ retry }} /></QueryClientProvider>);
+			await userEvent.click(within(band()).getByRole("button", { name: "Log in" }));
+			expect(useUiStore.getState().accountLogin).toBe("first");
+			act(() => { void client.invalidateQueries({ queryKey: key }); });
+			await waitFor(() => expect(client.isFetching({ queryKey: key })).toBe(1));
+			act(() => useUiStore.getState().completeLoginReturn("claude-code", undefined, "first"));
+			expect(retry).not.toHaveBeenCalled();
+			if (result === "offline") {
+				await act(async () => lookup.fail());
+				await waitFor(() => expect(client.getQueryState(key)?.status).toBe("error"));
+				expect(retry).not.toHaveBeenCalled();
+				act(() => { client.setQueryData(key, { claude: "first" }); });
+			} else {
+				await act(async () => lookup.answer({ claude: result }));
+			}
+			if (result === "second") {
+				await waitFor(() => expect(useUiStore.getState().loginReturn).toBeNull());
+				expect(retry).not.toHaveBeenCalled();
+			} else {
+				await waitFor(() => expect(retry).toHaveBeenCalledOnce());
+			}
+		} finally {
+			lookup.get.mockRestore();
+			act(() => useUiStore.setState({ accountLogin: null }));
+		}
+	});
+
+	it("waits for a stale binding to refresh before targeting a local login", async () => {
+		const snapshot = signedOutSnapshot({ didWork: false });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryData(["agent-accounts", "session", snapshot.sessionId], { claude: "first" });
+		const lookup = slowAccountLookup();
+		try {
+			render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn() }} /></QueryClientProvider>);
+			await userEvent.click(within(band()).getByRole("button", { name: "Log in" }));
+			expect(useUiStore.getState().loginReturn?.accountPending).toBe(true);
+			expect(useUiStore.getState().accountLogin).not.toBe("first");
+			await act(async () => lookup.answer({ claude: "second" }));
+			await waitFor(() => expect(useUiStore.getState().accountLogin).toBe("second"));
+		} finally {
+			lookup.get.mockRestore();
+			act(() => useUiStore.setState({ accountLogin: null }));
+		}
+	});
 
 	it("counts no login for another account while it reads the account the session runs on", async () => {
 		const lookup = slowAccountLookup();
@@ -362,6 +437,7 @@ describe("ChatWorkspace refused login", () => {
 			render(<ChatWorkspace snapshot={signedOutSnapshot({ didWork: false })} retryControl={{ retry }} />);
 			await userEvent.click(within(band()).getByRole("button", { name: "Log in" }));
 			expect(useUiStore.getState().loginReturn?.accountPending).toBe(true);
+			expect(useUiStore.getState().settingsModal).not.toHaveProperty("startLogin", true);
 
 			// A login that takes before the account is known could be another account's.
 			act(() => useUiStore.getState().completeLoginReturn("claude-code", undefined, "device"));
@@ -371,7 +447,9 @@ describe("ChatWorkspace refused login", () => {
 
 			// It was: the session runs on another account, so it stays signed out.
 			await act(async () => lookup.answer({ claude: "acct-a" }));
-			expect(useUiStore.getState().loginReturn).toMatchObject({ accountPending: false, accountId: "acct-a" });
+			await waitFor(() => expect(useUiStore.getState().loginReturn).toMatchObject({ accountPending: false, accountId: "acct-a" }));
+			expect(useUiStore.getState().accountLogin).toBe("acct-a");
+			expect(lookup.get.mock.calls.filter((call) => call[0] === "/api/v1/agents/accounts/sessions/{sessionId}")).toHaveLength(1);
 			expect(useUiStore.getState().loginReturn?.loggedInAt).toBeUndefined();
 			expect(retry).not.toHaveBeenCalled();
 			act(() => useUiStore.getState().completeLoginReturn("claude-code", undefined, "acct-a"));
@@ -393,7 +471,7 @@ describe("ChatWorkspace refused login", () => {
 			expect(retry).not.toHaveBeenCalled();
 
 			await act(async () => lookup.answer({ claude: "acct-a" }));
-			expect(useUiStore.getState().settingsModal).toBeNull();
+			await waitFor(() => expect(useUiStore.getState().settingsModal).toBeNull());
 			expect(retry).toHaveBeenCalledWith("turn-1");
 		} finally {
 			lookup.get.mockRestore();
@@ -411,6 +489,7 @@ describe("ChatWorkspace refused login", () => {
 			await userEvent.click(within(band()).getByRole("button", { name: "Log in" }));
 			await waitFor(() => expect(useUiStore.getState().loginReturn?.accountPending).toBe(false));
 			expect(useUiStore.getState().loginReturn?.accountId).toBeUndefined();
+			expect(useUiStore.getState().settingsModal).toMatchObject({ startLogin: true });
 
 			act(() => useUiStore.getState().completeLoginReturn("claude-code", undefined, "device"));
 			expect(retry).toHaveBeenCalledWith("turn-1");
@@ -640,12 +719,29 @@ describe("ChatWorkspace refused login", () => {
 			activity: { state: "active", lastActivityAt: "2026-08-15T00:00:00Z" }, prs: [], runtimeConnected: true,
 			cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "running", observedState: "running" },
 		} satisfies WorkspaceSession;
-		render(<ChatWorkspace snapshot={signedOutSnapshot({ didWork: false })} session={session} retryControl={{ retry: vi.fn() }} />);
+		const snapshot = signedOutSnapshot({ didWork: false });
+		const retry = vi.fn();
+		const local = <ChatWorkspace snapshot={snapshot} retryControl={{ retry }} />;
+		const cloud = <ChatWorkspace snapshot={snapshot} session={session} retryControl={{ retry }} />;
+		const { rerender } = render(local);
+		await userEvent.click(within(band()).getByRole("button", { name: "Log in" }));
+		act(() => useUiStore.getState().closeSettings());
+		rerender(cloud);
+		expect(band()).toHaveAttribute("data-login-state", "signedOut");
 
 		expect(band()).toHaveTextContent("Claude Code is signed out · send your message again once you’re in");
 		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("aria-readonly", "true");
 		await userEvent.click(within(band()).getByRole("button", { name: "Log in" }));
 		expect(useUiStore.getState().settingsModal).toMatchObject({ harnessView: "cloud", focusAgentId: "claude-code" });
+		expect(useUiStore.getState().settingsModal).not.toHaveProperty("startLogin", true);
+		act(() => useUiStore.getState().completeLoginReturn("claude-code", undefined, "local"));
+		expect(band()).toHaveAttribute("data-login-state", "waiting");
+		expect(useUiStore.getState().settingsModal).toMatchObject({ harnessView: "cloud" });
+		rerender(local);
+		expect(band()).toHaveAttribute("data-login-state", "signedOut");
+		expect(retry).not.toHaveBeenCalled();
+		rerender(cloud);
+		expect(band()).toHaveAttribute("data-login-state", "waiting");
 	});
 
 	it("waits for the login on the session's own host", async () => {
