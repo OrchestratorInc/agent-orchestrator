@@ -197,7 +197,7 @@ test("renderer: hovering a Chat session fetches its conversation once, and openi
 		await route.fulfill({ json: conversation(sessionB) });
 	});
 	await page.goto(`/#/projects/${projectId}/sessions/${sessionA}`);
-	await expect(page.getByText(`Existing conversation in ${sessionA}`)).toBeVisible();
+	await expect(page.getByTestId("chat-timeline").getByText(`Existing conversation in ${sessionA}`)).toBeVisible();
 
 	const row = page.getByRole("button", { name: /Open Session B/ }).first();
 	await row.hover();
@@ -205,7 +205,7 @@ test("renderer: hovering a Chat session fetches its conversation once, and openi
 	const viewRegistered = page.waitForResponse((response) =>
 		response.request().method() === "POST" && response.url().endsWith(`/sessions/${sessionB}/chat-view`));
 	await row.click();
-	await expect(page.getByText(`Existing conversation in ${sessionB}`)).toBeVisible();
+	await expect(page.getByTestId("chat-timeline").getByText(`Existing conversation in ${sessionB}`)).toBeVisible();
 	// A ready chat changes only through events, so neither mounting it nor
 	// registering its Chat view downloads the prefetched history again.
 	await viewRegistered;
