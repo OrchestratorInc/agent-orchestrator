@@ -1,4 +1,8 @@
-package localshell
+// Package orchestratorpolicy decides what an Orchestrator V2 orchestrator may
+// do: everything but changing a repo and publishing. The desktop daemon and AO
+// Cloud both decide with it, so a rule changed here changes for both; what
+// differs between them is in the Policy each one builds.
+package orchestratorpolicy
 
 import (
 	"os"
@@ -9,9 +13,11 @@ import (
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
 )
 
-// Policy blocks what a local V2 orchestrator leaves to its workers: changing
+// Policy blocks what a V2 orchestrator leaves to its workers: changing
 // files in a repo, git commands that change one, and publishing (gh, package
 // registries). Everything else runs, and nothing is put to the user.
 //
@@ -23,6 +29,26 @@ type Policy struct {
 	WorkDir string
 	// Artifacts is the orchestrator's own folder, always writable.
 	Artifacts string
+	// AO holds the host's ao commands an orchestrator may run; the zero Shell
+	// allows none.
+	AO orchestratorshell.Shell
+	// Merge is the reason gh pr merge is refused with, since hosts merge differently.
+	Merge string
+	// Protected are more folders whose files it may not change, such as the
+	// host's own tools and the agent's settings.
+	Protected []string
+	// Refused are texts a command may not contain, such as the name of a
+	// credential only the host's own programs use.
+	Refused []Refusal
+}
+
+// Refusal refuses a command that contains Text. The arguments of ao, gh and glab
+// are not read, since they are mostly prose for people and workers. With Programs,
+// only the arguments of those programs are read.
+type Refusal struct {
+	Text     string
+	Programs []string
+	Reason   string
 }
 
 const useWorker = "; if the task needs it, start a worker with ao spawn (or message the one that owns the task) without asking the user"
@@ -38,6 +64,9 @@ func (p Policy) Edit(path string) string {
 	if p.protected(path) {
 		return "an orchestrator can't change files in a repo (" + path + ")" + useWorker
 	}
+	if p.hosts(path) {
+		return "an orchestrator can't change Orchestrator's own files or the agent's settings (" + path + ")"
+	}
 	return ""
 }
 
@@ -51,6 +80,17 @@ func (p Policy) Command(command, dir string) string {
 	s.source(command)
 	s.finish()
 	return s.reason
+}
+
+// hosts reports a path in one of the Protected folders.
+func (p Policy) hosts(path string) bool {
+	resolved := resolveLinks(path)
+	if p.Artifacts != "" && inside(resolveLinks(p.Artifacts), resolved) {
+		return false
+	}
+	return slices.ContainsFunc(p.Protected, func(dir string) bool {
+		return dir != "" && (inside(dir, filepath.Clean(path)) || inside(resolveLinks(dir), resolved))
+	})
 }
 
 // protected reports a path in the workspace or in any git repo or worktree,
@@ -148,6 +188,11 @@ func (p Policy) holdsRepo(path string, depth int, whole bool) string {
 	}
 	if work := resolveLinks(p.WorkDir); p.WorkDir != "" && inside(root, work) && (levels(work) < depth || (levels(work) == depth && emptyFolder(work))) {
 		return holds + work + ")" + useWorker
+	}
+	for _, dir := range p.Protected {
+		if at := resolveLinks(dir); dir != "" && inside(root, at) && levels(at) <= depth {
+			return "an orchestrator can't change a folder that holds Orchestrator's own files (" + at + ")"
+		}
 	}
 	reason, seen := "", 0
 	_ = filepath.WalkDir(root, func(at string, entry os.DirEntry, err error) error {
@@ -727,7 +772,7 @@ func (s *scan) cd(name string, args []value) (failed state, sure bool) {
 }
 
 // ao keeps out the ao commands that run a program, change this machine or grant
-// access (aoCommands), and --run, which types into the user's terminal.
+// access (Policy.AO), and --run, which types into the user's terminal.
 func (s *scan) ao(args []value) {
 	var path []string
 	for _, a := range args {
@@ -742,7 +787,7 @@ func (s *scan) ao(args []value) {
 			path = append(path, a.text)
 		}
 	}
-	if !Orchestrator.AOCommandAllowed(path...) {
+	if !s.policy.AO.AOCommandAllowed(path...) {
 		s.block("ao " + strings.Join(path, " ") + " is not available to an orchestrator")
 		return
 	}

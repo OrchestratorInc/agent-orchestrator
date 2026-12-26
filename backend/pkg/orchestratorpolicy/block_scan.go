@@ -1,4 +1,4 @@
-package localshell
+package orchestratorpolicy
 
 import (
 	"maps"
@@ -306,6 +306,7 @@ func (s *scan) redirected(n *syntax.Stmt) (failed state, sure bool) {
 	before, opens := s.at.clone(), true
 	defer func(input string) { s.input = input }(s.input)
 	for _, r := range n.Redirs {
+		s.refuse(r)
 		s.substitutions(r)
 		s.redirect(r)
 		s.reads(r)
@@ -349,6 +350,7 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 	switch n := cmd.(type) {
 	case nil:
 	case *syntax.CallExpr:
+		s.refuse(n)
 		s.substitutions(n)
 		if len(n.Args) == 0 {
 			s.assign(n.Assigns)
@@ -400,6 +402,7 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 	case *syntax.CaseClause:
 		s.caseClause(n)
 	case *syntax.DeclClause:
+		s.refuse(n)
 		s.substitutions(n)
 		s.assign(n.Args)
 	default:
