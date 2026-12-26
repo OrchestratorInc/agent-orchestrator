@@ -3,9 +3,10 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { useSlackOrchestrators, type SlackOrchestrator } from "../../hooks/useSlackOrchestrators";
 import { aoBridge } from "../../lib/bridge";
-import type { CloudCpSlackBotResponse, CloudCpSlackConnectionResponse, CloudCpUpdateSlackBotRequest } from "../../lib/cloud-cp";
-import { slackBotQueryKey, slackConnectionQueryKey, slackErrorMessage, slackKeepsApp, startSlackAttempt } from "../../lib/slack-connect";
+import type { CloudCpSlackBot, CloudCpSlackBotList, CloudCpSlackBotPlace, CloudCpSlackConnectionResponse, CloudCpUpdateSlackBotRequest } from "../../lib/cloud-cp";
+import { slackBotsQueryKey, slackConnectionQueryKey, slackErrorMessage, slackKeepsApp, startSlackAttempt } from "../../lib/slack-connect";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -27,20 +28,22 @@ function useSlack(orgId: string) {
 		refetchOnWindowFocus: true,
 		queryFn: ({ signal }) => client.getSlackConnection(orgId, { signal }),
 	});
+	const botsKey = slackBotsQueryKey(scope);
+	const botsQuery = useQuery<CloudCpSlackBotList>({
+		queryKey: botsKey,
+		enabled: ready && orgId !== "",
+		retry: false,
+		refetchInterval: (query) => query.state.data?.bots.some((bot) => bot.state !== "active") ? BOT_POLL_MS : false,
+		queryFn: ({ signal }) => client.listSlackBots(orgId, { signal }),
+	});
 	const errorOf = (error: unknown) => (error ? slackErrorMessage(error, t, t("settings.slack.tryAgain")) : undefined);
-	return { client, ready, scope, connectionKey, connectionQuery, errorOf };
+	return { client, ready, scope, connectionKey, connectionQuery, botsKey, botsQuery, errorOf };
 }
 
 function LoadState({ ready, error }: { ready: boolean; error: string | undefined }) {
 	const { t } = useTranslation();
 	if (error) return <div className="settings-row-bar text-xs text-destructive" role="alert">{error}</div>;
 	return <div className="settings-row-bar text-sm text-muted-foreground">{ready ? t("common.loading") : t("settings.slack.signInFirst")}</div>;
-}
-
-/** The person's own Slack workspace, in the organization they are using. */
-export function PersonalSlackSection({ title, titleHidden }: { title: string; titleHidden?: boolean }) {
-	const orgId = useCloudOrg().org?.id ?? "";
-	return <SlackWorkspaceSection orgId={orgId} title={title} titleHidden={titleHidden} />;
 }
 
 function SlackWorkspaceSection({ orgId, title, titleHidden }: { orgId: string; title: string; titleHidden?: boolean }) {
@@ -104,95 +107,162 @@ function SlackWorkspaceSection({ orgId, title, titleHidden }: { orgId: string; t
 	);
 }
 
-/** The person's Slack workspace, and the bot this orchestrator has in it. */
-export function SlackSection({ orgId, projectId, orchestratorName }: { orgId: string; projectId: string; orchestratorName: string }) {
+function samePlace(a: CloudCpSlackBotPlace, b: CloudCpSlackBotPlace) {
+	return a.projectId === b.projectId && a.hostId === b.hostId;
+}
+
+function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
+	orgId: string;
+	orchestrator: SlackOrchestrator;
+	bot: CloudCpSlackBot | undefined;
+	/** Names the computer or Cloud, for a list of orchestrators in several places. */
+	showWhere?: boolean;
+	showRules?: boolean;
+}) {
 	const { t } = useTranslation();
-	const { client, ready, scope, connectionKey, connectionQuery, errorOf } = useSlack(orgId);
+	const { client, connectionKey, connectionQuery, botsKey, errorOf } = useSlack(orgId);
 	const queryClient = useQueryClient();
-	const botKey = slackBotQueryKey(scope, projectId);
 	const [removing, setRemoving] = useState(false);
-	const botQuery = useQuery<CloudCpSlackBotResponse>({
-		queryKey: botKey,
-		enabled: ready,
-		retry: false,
-		refetchInterval: (query) => {
-			const state = query.state.data?.bot?.state;
-			return state === "creating" || state === "deleting" ? BOT_POLL_MS : false;
-		},
-		queryFn: ({ signal }) => client.getSlackBot(orgId, projectId, { signal }),
-	});
+	const { computer, place } = orchestrator;
 	const connection = connectionQuery.data?.connection;
 	const team = connection?.teamName ?? "Slack";
-	const bot = botQuery.data?.bot;
-	const name = bot?.name ?? orchestratorName;
-	const setBot = (response: CloudCpSlackBotResponse) => queryClient.setQueryData(botKey, response);
+	const name = bot?.name ?? orchestrator.name;
+	const setBot = (at: CloudCpSlackBotPlace, next: CloudCpSlackBot | null) =>
+		queryClient.setQueryData<CloudCpSlackBotList>(botsKey, (list) => ({ bots: [...(list?.bots ?? []).filter((one) => !samePlace(one, at)), ...(next ? [next] : [])] }));
 	// A failed change may have reached Slack, and a refused connection shows as one to renew.
-	const reread = () => Promise.all([botKey, connectionKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+	const reread = () => Promise.all([botsKey, connectionKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 
-	const add = useMutation({ mutationFn: () => client.createSlackBot(orgId, projectId), onSuccess: setBot, onError: reread });
+	const add = useMutation({
+		mutationFn: (at: CloudCpSlackBotPlace) => client.createSlackBot(orgId, at),
+		onSuccess: ({ bot: made }, at) => setBot(at, made),
+		onError: reread,
+	});
 	const change = useMutation({
-		mutationFn: (rules: CloudCpUpdateSlackBotRequest) => client.updateSlackBot(orgId, projectId, rules),
-		onSuccess: setBot,
+		mutationFn: ({ at, rules }: { at: CloudCpSlackBotPlace; rules: CloudCpUpdateSlackBotRequest }) => client.updateSlackBot(orgId, at, rules),
+		onSuccess: ({ bot: changed }, { at }) => setBot(at, changed),
 		onError: reread,
 	});
 	const remove = useMutation({
-		mutationFn: (forget: boolean) => client.deleteSlackBot(orgId, projectId, { forget }),
-		onSuccess: () => {
-			setBot({ bot: null });
+		mutationFn: ({ at, forget }: { at: CloudCpSlackBotPlace; forget: boolean }) => client.deleteSlackBot(orgId, at, { forget }),
+		onSuccess: (_gone, { at }) => {
+			setBot(at, null);
 			add.reset();
 			change.reset();
 			setRemoving(false);
 		},
 		onError: reread,
 	});
-	const forget = remove.variables === true || slackKeepsApp(remove.error);
-	const rules = { teammates: bot?.teammates ?? false, channels: bot?.channels ?? true, ...(change.isPending ? change.variables : {}) };
+	const forget = remove.variables?.forget === true || slackKeepsApp(remove.error);
+	const rules = { teammates: bot?.teammates ?? false, channels: bot?.channels ?? true, ...(change.isPending ? change.variables.rules : {}) };
+	const linkFirst = computer && !computer.linked
+		? t(computer.here ? "settings.slack.linkThisComputer" : "settings.slack.linkOtherComputer", { computer: computer.label, page: t("settings.remoteHosts"), setting: t("remote.shareThisComputer") })
+		: undefined;
 
 	const note = (): ReactNode => {
 		if (bot?.state === "creating" || (!bot && add.isPending)) return <span role="status">{t("settings.slack.creating")}</span>;
 		if (bot?.state === "deleting") return <span role="status">{t("settings.slack.deleting")}</span>;
 		if (bot) return t(rules.channels ? "settings.slack.active" : "settings.slack.activeDirect", { team });
 		if (add.error) return <span className="text-error" role="alert">{errorOf(add.error)}</span>;
-		return connection ? t("settings.slack.addDescription", { name: orchestratorName, team }) : t("settings.slack.connectFirst");
+		if (linkFirst) return linkFirst;
+		return connection ? t("settings.slack.addDescription", { name, team }) : t("settings.slack.connectFirst");
 	};
 
 	return (
 		<>
-			<SlackWorkspaceSection orgId={orgId} title={t("settings.slack.workspace")} />
-			<SettingsSection title={t("settings.slack.bot")} sectionId="slack-bot" grouped>
-				{!botQuery.data ? <LoadState ready={ready} error={errorOf(botQuery.error)} /> : (
-					<SettingsRow activatesControl={!bot} label={name} description={note()}>
-						{!bot ? (
-							<Button disabled={!connection || connection.reconnect} loading={add.isPending} onClick={() => add.mutate()} size="sm" type="button" variant="secondary">{t("settings.slack.add")}</Button>
-						) : bot.state !== "creating" ? (
-							<Button onClick={() => { remove.reset(); setRemoving(true); }} size="sm" type="button" variant="destructive-ghost">{t("settings.slack.remove")}</Button>
-						) : null}
-					</SettingsRow>
-				)}
-				{bot?.state === "active" ? (
-					<>
-						<SettingsRow label={t("settings.slack.teammates")} description={t("settings.slack.teammatesDescription")}>
-							<Switch aria-label={t("settings.slack.teammates")} checked={rules.teammates} disabled={change.isPending} onCheckedChange={(teammates) => change.mutate({ teammates })} />
-						</SettingsRow>
-						<SettingsRow label={t("settings.slack.channels")} description={t("settings.slack.channelsDescription")}>
-							<Switch aria-label={t("settings.slack.channels")} checked={rules.channels} disabled={change.isPending} onCheckedChange={(channels) => change.mutate({ channels })} />
-						</SettingsRow>
-						{change.error ? <div className="settings-row-bar text-xs text-destructive" role="alert">{errorOf(change.error)}</div> : null}
-					</>
+			<SettingsRow activatesControl={!bot} label={name} description={showWhere ? <>{computer?.label ?? t("settings.cloud")}{" · "}{note()}</> : note()}>
+				{!bot ? (
+					linkFirst || !place ? null : (
+						<Button aria-label={showWhere ? `${t("settings.slack.add")}: ${name}` : undefined} disabled={!connection || connection.reconnect} loading={add.isPending} onClick={() => add.mutate(place)} size="sm" type="button" variant="secondary">{t("settings.slack.add")}</Button>
+					)
+				) : bot.state !== "creating" ? (
+					<Button aria-label={showWhere ? `${t("settings.slack.remove")}: ${name}` : undefined} onClick={() => { remove.reset(); setRemoving(true); }} size="sm" type="button" variant="destructive-ghost">{t("settings.slack.remove")}</Button>
 				) : null}
+			</SettingsRow>
+			{showRules && bot?.state === "active" ? (
+				<>
+					{bot.hostId === undefined ? (
+						<SettingsRow label={t("settings.slack.teammates")} description={t("settings.slack.teammatesDescription")}>
+							<Switch aria-label={t("settings.slack.teammates")} checked={rules.teammates} disabled={change.isPending} onCheckedChange={(teammates) => change.mutate({ at: bot, rules: { teammates } })} />
+						</SettingsRow>
+					) : null}
+					<SettingsRow label={t("settings.slack.channels")} description={t("settings.slack.channelsDescription")}>
+						<Switch aria-label={t("settings.slack.channels")} checked={rules.channels} disabled={change.isPending} onCheckedChange={(channels) => change.mutate({ at: bot, rules: { channels } })} />
+					</SettingsRow>
+					{change.error ? <div className="settings-row-bar text-xs text-destructive" role="alert">{errorOf(change.error)}</div> : null}
+				</>
+			) : null}
+			{bot ? (
+				<ConfirmDialog
+					open={removing}
+					title={t(forget ? "settings.slack.forgetTitle" : "settings.slack.removeTitle", { name })}
+					description={t(forget ? "settings.slack.forgetDescription" : "settings.slack.removeDescription")}
+					confirmLabel={t(forget ? "settings.slack.forget" : "settings.slack.remove")}
+					initialFocus="cancel"
+					destructive
+					busy={remove.isPending}
+					error={errorOf(remove.error)}
+					onConfirm={() => remove.mutate({ at: bot, forget })}
+					onOpenChange={setRemoving}
+				/>
+			) : null}
+		</>
+	);
+}
+
+/** One orchestrator's Slack page: the person's workspace, and the bot the orchestrator has in it. */
+export function SlackSection({ orgId, orchestrator }: { orgId: string; orchestrator: SlackOrchestrator }) {
+	const { t } = useTranslation();
+	const { ready, botsQuery, errorOf } = useSlack(orgId);
+	const { place, computer } = orchestrator;
+	return (
+		<>
+			<SlackWorkspaceSection orgId={orgId} title={t("settings.slack.workspace")} />
+			<SettingsSection title={t("settings.slack.bot")} description={computer ? t("settings.slack.computerOff") : undefined} sectionId="slack-bot" grouped>
+				{botsQuery.data
+					? <SlackBotRow orgId={orgId} orchestrator={orchestrator} bot={place && botsQuery.data.bots.find((bot) => samePlace(bot, place))} showRules />
+					: <LoadState ready={ready} error={errorOf(botsQuery.error)} />}
 			</SettingsSection>
-			<ConfirmDialog
-				open={removing}
-				title={t(forget ? "settings.slack.forgetTitle" : "settings.slack.removeTitle", { name })}
-				description={t(forget ? "settings.slack.forgetDescription" : "settings.slack.removeDescription")}
-				confirmLabel={t(forget ? "settings.slack.forget" : "settings.slack.remove")}
-				initialFocus="cancel"
-				destructive
-				busy={remove.isPending}
-				error={errorOf(remove.error)}
-				onConfirm={() => remove.mutate(forget)}
-				onOpenChange={setRemoving}
-			/>
+		</>
+	);
+}
+
+/** The Slack page of an orchestrator on this computer, or with hostId on another machine. */
+export function ComputerSlackSection({ orgId, projectId, hostId }: { orgId: string; projectId: string; hostId?: string }) {
+	const { t } = useTranslation();
+	const { orchestrators, loading, error } = useSlackOrchestrators(orgId);
+	const orchestrator = orchestrators.find((one) => one.computer && one.projectId === projectId && one.remoteHostId === hostId);
+	if (orchestrator && !loading && !error) return <SlackSection orgId={orgId} orchestrator={orchestrator} />;
+	return (
+		<SettingsSection title={t("settings.slack.title")} titleHidden sectionId="slack-bot" grouped>
+			<LoadState ready error={error ? slackErrorMessage(error, t, error.message) : loading ? undefined : t("settings.slack.computerAway")} />
+		</SettingsSection>
+	);
+}
+
+/** Settings › Slack: the person's own workspace, and every orchestrator of theirs that is or can be in it. */
+export function SlackSettings({ titleHidden }: { titleHidden?: boolean }) {
+	const { t } = useTranslation();
+	const orgId = useCloudOrg().org?.id ?? "";
+	const { ready, botsQuery, errorOf } = useSlack(orgId);
+	const { orchestrators, computer, loading, error } = useSlackOrchestrators(orgId);
+	const bots = botsQuery.data?.bots;
+	const rows = [
+		...orchestrators.map((orchestrator) => ({ orchestrator: orchestrator as SlackOrchestrator, bot: bots?.find((bot) => orchestrator.place && samePlace(bot, orchestrator.place)) })),
+		...(bots ?? [])
+			.filter((bot) => !orchestrators.some(({ place }) => place && samePlace(bot, place)))
+			.map((bot) => ({ orchestrator: { name: bot.name, place: bot, computer: bot.hostId === undefined ? undefined : computer(bot.hostId) }, bot })),
+	];
+	const loadError = errorOf(botsQuery.error) ?? (error ? slackErrorMessage(error, t, error.message) : undefined);
+	return (
+		<>
+			<SlackWorkspaceSection orgId={orgId} title={t("settings.slack.title")} titleHidden={titleHidden} />
+			{ready && (!bots || loading || rows.length > 0) ? (
+				<SettingsSection title={t("shell.orchestrators")} description={rows.some((row) => row.orchestrator.computer) ? t("settings.slack.computerOff") : undefined} sectionId="slack-orchestrators" grouped>
+					{!bots || loading ? <LoadState ready={ready} error={loadError} /> : rows.map(({ orchestrator, bot }) => (
+						<SlackBotRow key={`${orchestrator.place?.hostId ?? orchestrator.computer?.label ?? ""}/${orchestrator.place?.projectId ?? orchestrator.name}`} orgId={orgId} orchestrator={orchestrator} bot={bot} showWhere />
+					))}
+				</SettingsSection>
+			) : null}
 		</>
 	);
 }
