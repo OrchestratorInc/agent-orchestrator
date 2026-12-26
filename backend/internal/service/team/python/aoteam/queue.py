@@ -542,7 +542,15 @@ class TaskQueue:
                     fields.get("brief"), fields.get("acceptance"), fields.get("source"), encoded, checked, stacked_on))
         for dep in after or ():
             add_edge(db, task, dep)
-        return self.record(db, decision, "created", task, parent=parent, after=after or [])
+        return self.record(db, decision, "created", task, parent=parent, after=after or []) | self.suggest(task, checked)
+
+    @staticmethod
+    def suggest(task, assessment):
+        """A large task needs a split before an agent claims it. Only a hint."""
+        if assessment and json.loads(assessment).get("scope") == "large":
+            return {"suggestions": [dict(task=task, action="split",
+                                         message="The scope is large. Split the task before an agent claims it.")]}
+        return {}
 
     def batch(self, db, tasks):
         return self.create_batch(db, tasks)
@@ -570,6 +578,7 @@ class TaskQueue:
             return ref
 
         edges = {}
+        suggestions = []
         earlier = set()
         for row in tasks:
             item = dict(row)
@@ -595,17 +604,18 @@ class TaskQueue:
             if stacked_on and stacked_on not in edges[task]:
                 edges[task].append(stacked_on)
             if split_parent is None:
-                self.create(db, **item)
+                result = self.create(db, **item)
             else:
                 if "split_parent" in item:
                     raise ContractError("The split sets the parent")
-                self.create_task(db, **item, split_parent=split_parent["id"], stacked_on=stacked_on)
+                result = self.create_task(db, **item, split_parent=split_parent["id"], stacked_on=stacked_on)
+            suggestions += result.get("suggestions", [])
             earlier.add(task)
         for task, deps in edges.items():
             for dep in deps:
                 add_edge(db, task, dep)
         self.store.record(db, self.permit(db, "create"), "queue.planned", {"ids": ids, "after": edges})
-        return {"ids": ids}
+        return {"ids": ids} | ({"suggestions": suggestions} if suggestions else {})
 
     def split(self, db, task, revision, tasks):
         item, decision = self.plan(db, task, revision)
