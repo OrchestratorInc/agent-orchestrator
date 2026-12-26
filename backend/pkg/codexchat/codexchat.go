@@ -71,8 +71,8 @@ func ParseAsyncForm(method string, params json.RawMessage) (Form, bool) {
 	return codexreader.ParseAsyncForm(codexreader.Notification{Method: method, Params: params})
 }
 
-// Reply is a person's answer as Codex takes it. With a question left out it
-// returns the others and an error.
+// Reply is a person's answer as Codex takes it. An answer the form does not
+// allow is still in it, next to an error.
 func Reply(form Form, action string, content map[string]any) (any, error) {
 	return form.Reply(ports.ChatInputResponse{Action: ports.ChatInputAction(action), Content: content})
 }

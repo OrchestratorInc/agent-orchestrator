@@ -97,8 +97,8 @@ func ParseForm(raw json.RawMessage) (Form, error) {
 	return form, nil
 }
 
-// Reply encodes a person's answers, refusing any the form did not offer. With a
-// question left out it returns the others and an error.
+// Reply encodes a person's answers. An answer the form does not allow is still
+// in the reply, next to an error, so a host that already stored it can send it.
 func (f Form) Reply(response ports.ChatInputResponse) (FormReply, error) {
 	reply := FormReply{Answers: make(map[string]FormAnswer)}
 	switch response.Action {
@@ -111,6 +111,7 @@ func (f Form) Reply(response ports.ChatInputResponse) (FormReply, error) {
 	default:
 		return reply, errors.New("unsupported input action")
 	}
+	problem := ""
 	known := make(map[string]bool)
 	unanswered := false
 	for _, question := range f.Params.Questions {
@@ -119,18 +120,17 @@ func (f Form) Reply(response ports.ChatInputResponse) (FormReply, error) {
 		if value, present := response.Content[question.ID]; present {
 			text, ok := value.(string)
 			if !ok {
-				return reply, errors.New("answers must be strings")
+				problem = cmp.Or(problem, "answers must be strings")
 			}
 			if strings.TrimSpace(text) != "" {
-				if len(question.Options) > 0 {
-					offered := false
-					for _, option := range question.Options {
-						offered = offered || text == option.Label
+				offered := false
+				for _, option := range question.Options {
+					offered = offered || text == option.Label
+				}
+				if !offered {
+					if len(question.Options) > 0 {
+						problem = cmp.Or(problem, "answer is not an offered option")
 					}
-					if !offered {
-						return reply, errors.New("answer is not an offered option")
-					}
-				} else {
 					text = "user_note: " + text
 				}
 				answer.Answers = append(answer.Answers, text)
@@ -141,7 +141,7 @@ func (f Form) Reply(response ports.ChatInputResponse) (FormReply, error) {
 			if value, present := response.Content[customID]; present {
 				text, ok := value.(string)
 				if !ok {
-					return reply, errors.New("other answers must be strings")
+					problem = cmp.Or(problem, "other answers must be strings")
 				}
 				if strings.TrimSpace(text) != "" {
 					answer.Answers = append(answer.Answers, "user_note: "+text)
@@ -153,11 +153,14 @@ func (f Form) Reply(response ports.ChatInputResponse) (FormReply, error) {
 	}
 	for name := range response.Content {
 		if !known[name] {
-			return reply, errors.New("answer contains an unknown question")
+			problem = cmp.Or(problem, "answer contains an unknown question")
 		}
 	}
 	if unanswered {
-		return reply, errors.New("each question requires an answer")
+		problem = cmp.Or(problem, "each question requires an answer")
+	}
+	if problem != "" {
+		return reply, errors.New(problem)
 	}
 	return reply, nil
 }
