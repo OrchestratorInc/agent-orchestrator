@@ -87,7 +87,12 @@ function SessionDeviceContent() {
 		const controller = new AbortController();
 		pollReads.current = controller;
 		const stop = startSerialPoll(() => getSessionDevices(config, sessionID, { signal: controller.signal })
-			.then((next) => { if (controller.signal.aborted) return; setHeld(next); setError(undefined); })
+			.then((next) => {
+				if (controller.signal.aborted) return;
+				// A current daemon omits the list when there are no leases.
+				setHeld((current) => !next.lease && current?.platformAware ? { ...next, platformAware: true } : next);
+				setError(undefined);
+			})
 			.catch((cause) => { if (!controller.signal.aborted) setError(userFacingError(cause)); }), LEASE_POLL_MS);
 		return () => { controller.abort(); stop(); };
 	}, [config, foreground, hostMatches, pollEpoch, sessionID]);
@@ -125,12 +130,13 @@ function SessionDeviceContent() {
 		lease={lease}
 		leaseError={error}
 		leases={held?.leases ?? [lease]}
+		platformAware={held?.platformAware ?? false}
 		onReleased={(platform) => {
 			releases.released(platform);
 			restartPoll();
 			setHeld((current) => {
 				const left = (current?.leases ?? []).filter((l) => l.device.platform !== platform);
-				return { lease: left.at(-1) ?? null, leases: left };
+				return { lease: left.at(-1) ?? null, leases: left, platformAware: current?.platformAware ?? false };
 			});
 		}}
 		onOpened={onOpened}
@@ -269,7 +275,7 @@ function DevicePicker({ config, sessionID, onOpened, releases }: {
 const hiddenStatusBar = (statusBarHidden: boolean) =>
 	Platform.OS === "ios" ? { statusBarHidden, statusBarAnimation: "fade" as const } : {};
 
-function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, onReleased, onShow, releases, sessionID }: {
+function DeviceLive({ config, foreground, lease, leaseError, leases, platformAware, onOpened, onReleased, onShow, releases, sessionID }: {
 	config: NonNullable<ReturnType<typeof useApp>["config"]>;
 	/** In the background the stream and touch socket close, and reopen on return. */
 	foreground: boolean;
@@ -278,6 +284,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 	leaseError?: string;
 	/** Every device the session holds; with one of each platform, a switch picks which is shown. */
 	leases: SessionDeviceLease[];
+	platformAware: boolean;
 	/** A start (a wake) succeeded with this lease. */
 	onOpened: (lease: SessionDeviceLease) => void;
 	onReleased: (platform: "ios" | "android") => void;
@@ -290,11 +297,10 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 	const styles = useThemedStyles(makeStyles);
 	const insets = useSafeAreaInsets();
 	const { device } = lease;
-	// With a device of each platform every request names this one's. With one it
-	// names none, so a daemon from before two devices per session (an OTA ahead of
-	// the desktop) gets the requests it knows.
-	const named = leases.length > 1;
-	const target = named ? device.platform : undefined;
+	const canSwitchPlatform = leases.length > 1;
+	// Another platform may be opened between polls, so name the shown device
+	// even when it's the only one listed. Leave older daemons unqualified.
+	const target = platformAware ? device.platform : undefined;
 	// The latest frame stays up until the next has loaded behind it (see
 	// FrameLayers), so polling never flashes an empty screen. Frames are pulled one after another: a slow
 	// network slows the picture rather than piling up requests.
@@ -366,7 +372,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 		let retry: ReturnType<typeof setTimeout> | undefined;
 		let failures = 0;
 		const connect = () => {
-			const ws = openDeviceInput(config, deviceInputURL(config, sessionID, device.platform, device.id, named));
+			const ws = openDeviceInput(config, deviceInputURL(config, sessionID, device.platform, device.id, platformAware));
 			socket.current = ws;
 			ws.onopen = () => { failures = 0; setLive(true); };
 			ws.onclose = () => {
@@ -385,7 +391,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 			socket.current = null;
 			ws?.close();
 		};
-	}, [config, device.id, device.platform, foreground, named, off, sessionID]);
+	}, [config, device.id, device.platform, foreground, off, platformAware, sessionID]);
 
 	const send = useCallback((payload: ArrayBuffer | string | null) => {
 		const ws = socket.current;
@@ -535,7 +541,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 					onStats={(event) => reportStream(event.nativeEvent)}
 					pointerEvents="none"
 					style={StyleSheet.absoluteFill}
-					url={off || !foreground ? "" : streamMode === "h264" ? deviceVideoURL(config, sessionID, device.id, named) : streamMode === "avcc" ? deviceAvccURL(config, sessionID, device.id, named) : deviceMjpegURL(config, sessionID, device.id, named)}
+					url={off || !foreground ? "" : streamMode === "h264" ? deviceVideoURL(config, sessionID, device.id, platformAware) : streamMode === "avcc" ? deviceAvccURL(config, sessionID, device.id, platformAware) : deviceMjpegURL(config, sessionID, device.id, platformAware)}
 				/> : null}
 				{/* Over the screen while it shows nothing live: Ruto at work while AO
 				    boots the device or its stream connects (no touch target there: a
@@ -614,7 +620,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 		    logos) so the row fits a small phone, and the device keeps the height
 		    a row of its own would take. */}
 		<View style={[styles.bottomRow, { bottom: Math.max(insets.bottom, space.md) }]}>
-			{named ? (
+			{canSwitchPlatform ? (
 				<View style={styles.capsule} testID="device-platform">
 					{(["ios", "android"] as const).filter((key) => leases.some((l) => l.device.platform === key)).map((key) => {
 						const selected = key === device.platform;
@@ -628,10 +634,10 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 			) : null}
 			{/* Three slots wide whichever platform is shown (iOS has no Back, so its
 			    two share them), so switching moves nothing in the row. */}
-			<View style={[styles.capsule, named && styles.capsuleIcons]}>
-				{buttons.map(({ button, icon, label }, index) => <Pressable key={button} accessibilityRole="button" accessibilityLabel={label} disabled={!live} onPress={() => press(button)} style={({ pressed }) => [styles.capsuleButton, named && styles.capsuleIconButton, index > 0 && styles.capsuleDivider, (!live || pressed) && styles.dimmed]}>
+			<View style={[styles.capsule, canSwitchPlatform && styles.capsuleIcons]}>
+				{buttons.map(({ button, icon, label }, index) => <Pressable key={button} accessibilityRole="button" accessibilityLabel={label} disabled={!live} onPress={() => press(button)} style={({ pressed }) => [styles.capsuleButton, canSwitchPlatform && styles.capsuleIconButton, index > 0 && styles.capsuleDivider, (!live || pressed) && styles.dimmed]}>
 					<Feather name={icon} size={iconSize.sm} color={t.textPrimary} />
-					{named ? null : <Text style={styles.capsuleLabel}>{label}</Text>}
+					{canSwitchPlatform ? null : <Text style={styles.capsuleLabel}>{label}</Text>}
 				</Pressable>)}
 			</View>
 		</View>

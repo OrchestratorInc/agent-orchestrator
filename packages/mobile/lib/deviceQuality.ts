@@ -139,6 +139,8 @@ export function useDeviceQuality(config: ServerConfig, sessionID: string, platfo
 		if (network === undefined && quality === "high") return;
 		void setSessionDeviceQuality(config, sessionID, quality, platform).catch(() => {});
 	}, [config, network, platform, quality, sessionID]);
-	useEffect(() => () => { void setSessionDeviceQuality(config, sessionID, "high", platform).catch(() => {}); }, [config, platform, sessionID]);
+	const shownPlatform = useRef(platform);
+	useEffect(() => () => { void setSessionDeviceQuality(config, sessionID, "high", shownPlatform.current).catch(() => {}); }, [config, sessionID]);
+	useEffect(() => { shownPlatform.current = platform; }, [platform]);
 	return { quality, report };
 }
