@@ -32,6 +32,21 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
 
+// AccountSQLiteDir stores the databases of a saved login separately from legacy links.
+const AccountSQLiteDir = ".ao-sqlite"
+
+// CheckAccountSQLiteDir rejects linked stores and lets Codex create a missing directory.
+func CheckAccountSQLiteDir(home string) error {
+	info, err := os.Lstat(filepath.Join(home, AccountSQLiteDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return ports.ErrCodexSQLiteHome
+	}
+	return nil
+}
+
 // Plugin is the Codex agent adapter. It is safe for concurrent use; the binary
 // path is resolved once and cached under binaryMu.
 type Plugin struct {

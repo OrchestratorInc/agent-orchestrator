@@ -22,7 +22,6 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 	clientReads, serverWrites := io.Pipe()
 	var gotArgs []string
 	var gotEnv []string
-	t.Setenv("CODEX_SQLITE_HOME", "")
 	sqliteHome := t.TempDir()
 	factory := NewAccountFactoryWithResolver(fakePlugin{bin: "codex"}.ResolveBinary, sqliteHome, slog.New(slog.DiscardHandler))
 	factory.spawn = func(_ context.Context, _, _ string, env, args []string) (*process, error) {
@@ -42,6 +41,8 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	protectManagedHomeForTest(t, home)
+	t.Setenv("CODEX_SQLITE_HOME", t.TempDir())
+	store := filepath.Join(home, ".ao-sqlite")
 	client, err := factory.Open(context.Background(), ports.CodexAccountContext{Home: home, Managed: true})
 	if err != nil {
 		t.Fatal(err)
@@ -54,17 +55,35 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 	if !slices.Equal(gotArgs, []string{"-c", `cli_auth_credentials_store="file"`, "app-server"}) {
 		t.Fatalf("args = %#v", gotArgs)
 	}
-	if !slices.Contains(gotEnv, "CODEX_HOME="+home) {
-		t.Fatal("expected the saved login home in CODEX_HOME")
-	}
-	if !slices.Contains(gotEnv, "CODEX_SQLITE_HOME="+sqliteHome) {
-		t.Fatal("expected the shared directory in CODEX_SQLITE_HOME")
+	if !slices.Contains(gotEnv, "CODEX_HOME="+home) || !slices.Contains(gotEnv, "CODEX_SQLITE_HOME="+store) {
+		t.Fatal("account client did not use the requested login and SQLite directories")
 	}
 	if account.Authentication != domain.AgentAuthenticationAuthorized || account.Method != domain.CodexAuthMethodChatGPT || account.Email == nil || *account.Email != "person@example.com" {
 		t.Fatalf("account = %#v", account)
 	}
 	if account.WorkspaceID != "ws-1" || account.WorkspaceName != "Acme" {
 		t.Fatalf("workspace = %q %q, want ws-1 Acme", account.WorkspaceID, account.WorkspaceName)
+	}
+}
+
+func TestAccountFactoryRejectsLinkedSQLiteStore(t *testing.T) {
+	home := t.TempDir()
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	protectManagedHomeForTest(t, home)
+	if err := os.Symlink(t.TempDir(), filepath.Join(home, ".ao-sqlite")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	factory := NewAccountFactory(fakePlugin{bin: "codex"}, nil)
+	factory.spawn = func(context.Context, string, string, []string, []string) (*process, error) {
+		t.Fatal("started a probe with a linked SQLite store")
+		return nil, nil
+	}
+	for _, account := range []ports.CodexAccountContext{{Home: home, Managed: true}, {Home: home, PrivateSQLite: true}} {
+		if _, err := factory.Open(t.Context(), account); !errors.Is(err, ports.ErrCodexSQLiteHome) {
+			t.Fatalf("linked store accepted: %v", err)
+		}
 	}
 }
 

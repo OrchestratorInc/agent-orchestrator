@@ -1042,6 +1042,11 @@ func (s *Service) DefaultLaunchEnv(ctx context.Context, harness domain.AgentHarn
 	if err != nil {
 		return nil, err
 	}
+	if p == domain.AgentAccountProviderCodex && !account.Device() {
+		if err := codexagent.CheckAccountSQLiteDir(account.Home); err != nil {
+			return nil, err
+		}
+	}
 	return s.accountLaunchEnv(s.providers[p], account)
 }
 
@@ -1610,6 +1615,11 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	if account.Device() {
 		return ports.ErrAgentAccountDeviceFixed
 	}
+	if account.Provider == domain.AgentAccountProviderCodex && !account.APIKey() {
+		if err := codexagent.CheckAccountSQLiteDir(account.Home); err != nil {
+			return err
+		}
+	}
 	// From here no launch resolves to the account; then its agents stop, so
 	// none runs on a login AO deletes. An agent that cannot be stopped keeps the
 	// account, usable again.
@@ -1635,6 +1645,9 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	// An API key account has no sign-in; removing its folder removes its key.
 	if !account.APIKey() {
 		if err := s.providers[account.Provider].Logout(ctx, account.Home); err != nil {
+			if errors.Is(err, ports.ErrCodexSQLiteHome) {
+				return err
+			}
 			s.log.Warn("sign out removed account", "account", accountID, "error", err)
 		}
 	}
@@ -2065,14 +2078,22 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness do
 		if account.Device() {
 			continue
 		}
-		// ponytail: a later link failure is only logged here, as this path cannot
-		// refuse the launch; binding and moves already refused it.
-		if err := s.prepare(provider, account.Home); err != nil {
-			errs = append(errs, err)
+		prepareErr := s.prepare(provider, account.Home)
+		unsafeStore := errors.Is(prepareErr, ports.ErrCodexSQLiteHome)
+		if unsafeStore && harness == domain.HarnessCodex {
+			return nil, prepareErr
+		}
+		if prepareErr != nil && !unsafeStore {
+			errs = append(errs, prepareErr)
 		}
 		accountEnv, err := s.accountLaunchEnv(provider, account)
 		if err != nil {
 			errs = append(errs, err)
+		}
+		if unsafeStore {
+			// Keep nested CLI identity without letting Codex open the rejected store.
+			accountEnv["CODEX_SQLITE_HOME"] = os.DevNull
+			s.log.Warn("unsafe Codex SQLite store unavailable to nested commands", "session", id, "error", prepareErr)
 		}
 		for key, value := range accountEnv {
 			env[key] = value

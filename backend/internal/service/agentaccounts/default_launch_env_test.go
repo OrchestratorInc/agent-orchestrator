@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -93,5 +95,77 @@ func TestCustomCodexModelProviderStartsOnSignedOutDefault(t *testing.T) {
 	device := domain.DeviceAgentAccountID(domain.AgentAccountProviderCodex)
 	if err := svc.BindSession(ctx, "litellm", domain.HarnessCodex, ""); err != nil || store.bindings["litellm"] != device {
 		t.Fatalf("bind with a custom provider = %q, %v; want %q", store.bindings["litellm"], err, device)
+	}
+}
+
+func TestCodexLinkedSQLiteHomeRefusesDiscoveryAndSessionLaunch(t *testing.T) {
+	device, home := t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_HOME", device)
+	if err := os.Symlink(device, filepath.Join(home, ".ao-sqlite")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	store := &memStore{
+		accounts: []domain.AgentAccount{{ID: "saved", Provider: domain.AgentAccountProviderCodex, Home: home}},
+		defaults: map[domain.AgentAccountProvider]string{domain.AgentAccountProviderCodex: "saved"},
+		bindings: map[domain.SessionID]string{"s": "saved"},
+	}
+	svc := New(store, []ports.AgentAccountProviderCLI{&agentaccount.Codex{DeviceHome: device}}, t.TempDir(), nil, nil)
+	if env, err := svc.DefaultLaunchEnv(t.Context(), domain.HarnessCodex); !errors.Is(err, ports.ErrCodexSQLiteHome) || env != nil {
+		t.Fatalf("discovery returned env %v, error %v", env, err)
+	}
+	if env, err := svc.SessionLaunchEnv(t.Context(), "s", domain.HarnessCodex); !errors.Is(err, ports.ErrCodexSQLiteHome) || env != nil {
+		t.Fatalf("session returned env %v, error %v", env, err)
+	}
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, ""} {
+		env, err := svc.SessionLaunchEnv(t.Context(), "s", harness)
+		if err != nil || env["CODEX_HOME"] != home || env["CODEX_SQLITE_HOME"] != os.DevNull {
+			t.Fatalf("harness %q should omit the unsafe store, got %v, %v", harness, env, err)
+		}
+	}
+}
+
+func TestUnsafeCodexStoreAllowsClaudeMoveAndKeepsLoginForLogoutRetry(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "codex", "saved")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".ao-sqlite"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_API_KEY", "device-test-key")
+	target := t.TempDir()
+	store := &memStore{
+		accounts: []domain.AgentAccount{
+			{ID: "saved", Provider: domain.AgentAccountProviderCodex, Home: home},
+			{ID: "target", Provider: domain.AgentAccountProviderClaude, Home: target},
+		},
+		bindings: map[domain.SessionID]string{"s": "saved"},
+	}
+	factory := codexappserver.NewAccountFactoryWithResolver(func(context.Context) (string, error) {
+		t.Fatal("attempted to start Codex with an unsafe store")
+		return "", nil
+	}, "", nil)
+	providers := []ports.AgentAccountProviderCLI{&fakeClaude{}, &agentaccount.Codex{Accounts: factory, DeviceHome: t.TempDir()}}
+	svc := New(store, providers, root, nil, nil)
+	env, err := svc.SessionLaunchEnvWith(t.Context(), "s", domain.HarnessClaudeCode, "target")
+	if err != nil || env["CLAUDE_CONFIG_DIR"] != target || env["CODEX_HOME"] != home || env["CODEX_SQLITE_HOME"] != os.DevNull {
+		t.Errorf("Claude move lost a bound login or selected unsafe storage: %v", err)
+	}
+	if key, ok := env["CODEX_API_KEY"]; !ok || key != "" {
+		t.Error("nested Codex command could inherit device credentials")
+	}
+	svc.SetAgentStopper(func(context.Context, string) error {
+		t.Error("stopped running agents before refusing removal")
+		return nil
+	})
+	if err := svc.Remove(t.Context(), "saved"); !errors.Is(err, ports.ErrCodexSQLiteHome) {
+		t.Errorf("removal after blocked logout returned %v", err)
+	}
+	if _, err := svc.find(t.Context(), "saved"); err != nil {
+		t.Errorf("removed login after blocked logout: %v", err)
+	}
+	if _, err := os.Stat(home); err != nil {
+		t.Errorf("removed account folder after blocked logout: %v", err)
 	}
 }
