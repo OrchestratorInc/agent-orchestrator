@@ -2348,7 +2348,8 @@ export interface paths {
         /** List the subdirectories of a directory on the daemon host */
         get: operations["listDirs"];
         put?: never;
-        post?: never;
+        /** Create one directory on the daemon host */
+        post: operations["createDir"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8414,6 +8415,7 @@ export interface components {
         AgentLoginSnapshot: {
             acceptsCode?: boolean;
             agentId: string;
+            callbackUrl?: string;
             deviceCode?: string;
             /** Format: date-time */
             expiresAt: string;
@@ -11059,6 +11061,16 @@ export interface components {
         };
         CreateConversationSideChatResponse: {
             side: components["schemas"]["SideConversation"];
+        };
+        CreateDirRequest: {
+            /** @description Name of the folder to create there: one path segment without a leading dot. */
+            name: string;
+            /** @description Absolute path of an existing directory on the daemon host. */
+            parent: string;
+        };
+        CreateDirResponse: {
+            /** @description Absolute path of the created folder. */
+            path: string;
         };
         CreateFollowUpRequest: {
             /**
@@ -24285,6 +24297,75 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    createDir: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDirRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateDirResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

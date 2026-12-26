@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
 import { disconnectHost } from "../../lib/host-clients";
+import { useConnectedHosts } from "../../hooks/useHostConnection";
 import { requestRemoteHostsRefresh } from "../../hooks/useRemoteHosts";
 import { compareVersions, hostUpdateAction, hostUpdateError, startHostUpdate, useHostUpdateStore } from "../../hooks/useHostUpdates";
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
@@ -14,9 +15,11 @@ import { useSettings } from "../../hooks/useSettings";
 import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { GitHubIcon } from "../GitHubIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
+import { HostGitHubDialog } from "./HostGitHubDialog";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { ThisComputerAccess } from "./ThisComputerAccess";
@@ -48,6 +51,8 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const [confirmingRemoval, setConfirmingRemoval] = useState<SavedHost | null>(null);
 	const [confirmingUpdate, setConfirmingUpdate] = useState<(SavedHost & { version: string }) | null>(null);
 	const [askingUpdate, setAskingUpdate] = useState("");
+	const [gitHubHost, setGitHubHost] = useState<SavedHost | null>(null);
+	const connected = useConnectedHosts();
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState("");
 	const formRef = useRef<HTMLFormElement>(null);
@@ -218,6 +223,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 								{update.kind === "failed" ? t("notify.retry") : t("shell.update")}
 							</Button>
 						) : null}
+						{connected.includes(host.hostId) ? <Button aria-label={t("remote.github.setUp", { label: host.label })} onClick={() => setGitHubHost(host)} size="icon-sm" type="button" variant="quiet"><GitHubIcon className="size-icon-md" /></Button> : null}
 						<Button aria-label={t("remote.editHost", { label: host.label })} disabled={busy || removeBusy} onClick={() => {
 							setEditing(host);
 							setLabel(host.label);
@@ -257,6 +263,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			</SettingsSection>
 		</form>
 
+		{gitHubHost ? <HostGitHubDialog hostId={gitHubHost.hostId} label={gitHubHost.label} onClose={() => setGitHubHost(null)} /> : null}
 		<ConfirmDialog
 			confirmLabel={t("shell.update")}
 			description={t("remote.updateAppDescription")}

@@ -35,14 +35,18 @@ func (a Adapter) InstallManagedBinary(ctx context.Context, download ports.Manage
 	if download.Name == "" || filepath.Base(download.Name) != download.Name {
 		return "", errors.Errorf("invalid managed binary name %q", download.Name)
 	}
+	if download.Dir != "" && !filepath.IsLocal(download.Dir) {
+		return "", errors.Errorf("invalid managed binary folder %q", download.Dir)
+	}
+	binDir := filepath.Join(a.binDir, download.Dir)
 	want, err := hex.DecodeString(download.SHA256)
 	if err != nil || len(want) != sha256.Size {
 		return "", errors.Errorf("invalid pinned sha256 for %s", download.Name)
 	}
-	if err := os.MkdirAll(a.binDir, 0o750); err != nil {
+	if err := os.MkdirAll(binDir, 0o750); err != nil {
 		return "", errors.Errorf("create managed bin directory: %w", err)
 	}
-	tmp, err := os.CreateTemp(a.binDir, "."+download.Name+".download-*")
+	tmp, err := os.CreateTemp(binDir, "."+download.Name+".download-*")
 	if err != nil {
 		return "", errors.Errorf("create download file: %w", err)
 	}
@@ -86,7 +90,7 @@ func (a Adapter) InstallManagedBinary(ctx context.Context, download ports.Manage
 
 	verified := tmp.Name()
 	if download.ArchiveMember != "" {
-		extracted, err := extractTarGzMember(ctx, verified, download.ArchiveMember, a.binDir, download.Name)
+		extracted, err := extractTarGzMember(ctx, verified, download.ArchiveMember, binDir, download.Name)
 		if err != nil {
 			return "", err
 		}
@@ -96,7 +100,7 @@ func (a Adapter) InstallManagedBinary(ctx context.Context, download ports.Manage
 	if err := os.Chmod(verified, 0o755); err != nil { //nolint:gosec // The managed binary must be executable.
 		return "", errors.Errorf("make %s executable: %w", download.Name, err)
 	}
-	dest := filepath.Join(a.binDir, download.Name)
+	dest := filepath.Join(binDir, download.Name)
 	if err := os.Rename(verified, dest); err != nil {
 		return "", errors.Errorf("install %s: %w", download.Name, err)
 	}

@@ -1,7 +1,7 @@
 import { DialogDescription, DialogTitle } from "./ui/dialog";
 import { ChevronLeft, FolderClosed, MessageSquarePlus } from "@/components/app-icons";
 import { motion, useReducedMotion } from "motion/react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import aoMascot from "../../../assets/ao-mascot.svg";
@@ -19,6 +19,8 @@ import {
 	useOnboardingStep,
 } from "../lib/onboarding-telemetry";
 import { agentLabel } from "../lib/agent-options";
+import { aoBridge } from "../lib/bridge";
+import { createHostTerminalMux } from "../lib/host-terminal-mux";
 import { type ImportCandidate, sessionImportPreviewQuery, useImportableAgents, useImportOfferShown } from "../lib/session-import";
 import { useShellMaybe } from "../lib/shell-context";
 import { useResolvedTheme } from "../stores/ui-store";
@@ -84,9 +86,9 @@ export type GitHubState = {
 export const NO_GITHUB_STATE: GitHubState = { known: true, hasGitHub: false, needsSetup: false };
 
 /** Reads the GitHub CLI state for first-run children; the checks run only while this is mounted. */
-export function WithGitHubState({ children }: { children: (state: GitHubState) => ReactNode }) {
-	const { query, requirements } = useSystemRequirementsGate();
-	const auth = useGitHubAuthRequirement();
+export function WithGitHubState({ hostId, children }: { hostId?: string; children: (state: GitHubState) => ReactNode }) {
+	const { query, requirements } = useSystemRequirementsGate(hostId);
+	const auth = useGitHubAuthRequirement(false, hostId);
 	// A probe that errors, never starts (preview builds) or hangs must not leave
 	// the source step on its placeholder: after a short wait, treat GitHub as unavailable.
 	const [gaveUp, setGaveUp] = useState(false);
@@ -99,24 +101,26 @@ export function WithGitHubState({ children }: { children: (state: GitHubState) =
 	const installed = requirements.find((requirement) => requirement.id === "gh")?.satisfied !== false;
 	const hasGitHub = known && installed && auth.data?.satisfied === true;
 	useEffect(() => {
-		if (hasGitHub) completeOnboardingStepIfViewed("github_auth");
-	}, [hasGitHub]);
+		if (hasGitHub && !hostId) completeOnboardingStepIfViewed("github_auth");
+	}, [hasGitHub, hostId]);
 	const needsSetup = !installed || auth.data?.satisfied === false;
 	return <>{children({ known, hasGitHub, needsSetup })}</>;
 }
 
-/** Install the GitHub CLI if it is missing, then sign in. Calls `onReady` once both are done. */
-export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onSkip?: () => void }) {
+/** Install the GitHub CLI if it is missing, then sign in, on a remote host when given one. Calls `onReady` once both are done. */
+export function GitHubSetupPanel({ hostId, onReady, onSkip }: { hostId?: string; onReady: () => void; onSkip?: () => void }) {
 	const { t } = useTranslation();
-	const { query, requirements } = useSystemRequirementsGate();
+	const { query, requirements } = useSystemRequirementsGate(hostId);
 	const cliMissing = requirements.find((requirement) => requirement.id === "gh")?.satisfied === false;
 	const [terminalState, setTerminalState] = useState<TerminalSessionState>("idle");
 	const loginRunning = terminalState === "connecting" || terminalState === "attached" || terminalState === "reattaching";
-	const auth = useGitHubAuthRequirement(loginRunning);
-	const startLogin = useStartGitHubAuthTerminal();
-	const terminalQuery = useGitHubAuthTerminal();
+	const auth = useGitHubAuthRequirement(loginRunning, hostId);
+	const startLogin = useStartGitHubAuthTerminal(hostId);
+	const terminalQuery = useGitHubAuthTerminal(hostId);
 	const terminal = terminalQuery.data;
-	const { mutate: closeTerminal } = useCloseShellTerminal();
+	const { mutate: closeTerminal } = useCloseShellTerminal(hostId);
+	const createMux = useCallback(() => createHostTerminalMux(hostId), [hostId]);
+	const openRemoteLoginLink = useCallback((url: string) => void aoBridge.app.openExternal(url).catch(() => undefined), []);
 	const theme = useResolvedTheme();
 	const shell = useShellMaybe();
 	const authRefetch = useRef(auth.refetch);
@@ -131,7 +135,7 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 			.then((result) => {
 				if (result.data?.satisfied) readyRef.current();
 			});
-	}, () => (onboardingInProgress() ? { action: "gh_install", step: "github_auth" } : undefined));
+	}, () => (!hostId && onboardingInProgress() ? { action: "gh_install", step: "github_auth" } : undefined), hostId);
 	const { inspect } = install;
 	useEffect(() => {
 		if (cliMissing) void inspect("gh");
@@ -141,22 +145,24 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 	// needed, abandoned if the window goes away first, completed once signed in.
 	const needsSetup = cliMissing || auth.data?.satisfied === false;
 	useEffect(() => {
-		if (!needsSetup || !onboardingInProgress()) return;
+		if (hostId || !needsSetup || !onboardingInProgress()) return;
 		reportOnboardingStep("github_auth", "viewed");
 		const onHide = () => reportOnboardingStep("github_auth", "abandoned");
 		window.addEventListener("pagehide", onHide);
 		return () => window.removeEventListener("pagehide", onHide);
-	}, [needsSetup]);
+	}, [hostId, needsSetup]);
 
 	// Signed in, from the login terminal or from outside the app: nothing left to do.
 	const signedIn = auth.data?.satisfied === true;
 	useEffect(() => {
 		if (!signedIn) return;
-		finishOnboardingAction("gh_sign_in", "succeeded", { target: "gh" });
-		completeOnboardingStepIfViewed("github_auth");
+		if (!hostId) {
+			finishOnboardingAction("gh_sign_in", "succeeded", { target: "gh" });
+			completeOnboardingStepIfViewed("github_auth");
+		}
 		if (terminal) closeTerminal(terminal.handleId, { onSuccess: terminalQuery.clear });
 		readyRef.current();
-	}, [signedIn, terminal, closeTerminal, terminalQuery.clear]);
+	}, [hostId, signedIn, terminal, closeTerminal, terminalQuery.clear]);
 	// The onboarding attempt this panel's own Sign in started, if any. Its
 	// login failing ends only that one: an attempt started elsewhere (the
 	// Tools page's login, before Skip setup) is not this panel's to end.
@@ -174,7 +180,7 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 		});
 	}, [terminalState]);
 	const signIn = () => {
-		if (onboardingInProgress()) {
+		if (!hostId && onboardingInProgress()) {
 			startOnboardingAction("gh_sign_in", { target: "gh", step: "github_auth" });
 			ownAttempt.current = onboardingActionAttempt("gh_sign_in", "gh");
 		} else {
@@ -216,7 +222,7 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 					{terminal ? (
 						<div className="overflow-hidden rounded-lg border border-[var(--color-border-import-modal)] bg-terminal" data-testid="github-auth-terminal">
 							<div className="h-[220px] min-h-0">
-								<TerminalPane daemonReady={shell ? shell.daemonStatus.state === "ready" : true} focusRequested={terminalState === "attached"} fontSize={12} onTerminalStateChange={setTerminalState} terminalTarget={{ kind: "shell", handleId: terminal.handleId, generation: terminal.createdAt, title: terminal.title }} theme={theme} />
+								<TerminalPane createMux={hostId ? createMux : undefined} onLinkOpen={hostId ? openRemoteLoginLink : undefined} daemonReady={hostId || !shell ? true : shell.daemonStatus.state === "ready"} focusRequested={terminalState === "attached"} fontSize={12} onTerminalStateChange={setTerminalState} terminalTarget={{ kind: "shell", handleId: terminal.handleId, generation: terminal.createdAt, title: terminal.title }} theme={theme} />
 							</div>
 						</div>
 					) : null}

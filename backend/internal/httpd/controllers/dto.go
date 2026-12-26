@@ -3592,6 +3592,17 @@ type ListDirsResponse struct {
 	Truncated bool      `json:"truncated,omitempty" description:"True when the listing hit the entry cap and more subdirectories exist."`
 }
 
+// CreateDirRequest is the body of POST /api/v1/fs/dirs.
+type CreateDirRequest struct {
+	Parent string `json:"parent" minLength:"1" description:"Absolute path of an existing directory on the daemon host."`
+	Name   string `json:"name" minLength:"1" description:"Name of the folder to create there: one path segment without a leading dot."`
+}
+
+// CreateDirResponse is the body of a successful POST /api/v1/fs/dirs.
+type CreateDirResponse struct {
+	Path string `json:"path" description:"Absolute path of the created folder."`
+}
+
 // DevImportProjectsRequest is the body of POST /api/v1/dev/import-projects.
 type DevImportProjectsRequest struct {
 	SourceDataDir string `json:"sourceDataDir" minLength:"1"`

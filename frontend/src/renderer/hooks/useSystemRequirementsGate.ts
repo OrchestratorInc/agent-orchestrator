@@ -4,10 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useSyncExternalStore } from "react";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
 import type { components } from "../../api/schema";
-import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "../lib/api-client";
+import { getApiBaseUrl, subscribeApiBaseUrl } from "../lib/api-client";
 import { freshMachineSimActive } from "../lib/fresh-machine-sim";
+import { clientForSessionHost } from "../lib/host-clients";
+import type { HostId } from "../lib/hosts";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
-import { shellTerminalsQueryKey, shellTerminalsQueryOptions, type ShellTerminal } from "./useShellTerminals";
+import { shellTerminalsQueryKeyForHost, shellTerminalsQueryOptionsForHost, type ShellTerminal } from "./useShellTerminals";
 
 export type SystemRequirement = components["schemas"]["SystemRequirement"];
 
@@ -16,21 +18,24 @@ export const githubAuthTerminalQueryKey = ["github-auth-terminal"] as const;
 export const githubAuthAutoLoginOfferedQueryKey = ["github-auth-auto-login-offered"] as const;
 const GITHUB_AUTH_POLL_INTERVAL_MS = 2_500;
 
-async function fetchSystemRequirements(): Promise<components["schemas"]["SystemRequirementsResponse"]> {
-	const { data, error } = await apiClient.GET("/api/v1/system/requirements");
+/** A key for one remote host's copy of a query, or the key itself for this computer. */
+const keyForHost = (key: readonly string[], hostId?: HostId): readonly string[] => (hostId ? [...key, "host", hostId] : key);
+
+async function fetchSystemRequirements(hostId?: HostId): Promise<components["schemas"]["SystemRequirementsResponse"]> {
+	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/system/requirements");
 	if (error || !data) throw new Error("Could not check local requirements.");
 	return data;
 }
 
-async function fetchGitHubAuthRequirement(): Promise<components["schemas"]["SystemRequirement"]> {
-	const { data, error } = await apiClient.GET("/api/v1/system/github-auth");
+async function fetchGitHubAuthRequirement(hostId?: HostId): Promise<components["schemas"]["SystemRequirement"]> {
+	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/system/github-auth");
 	if (error || !data) throw new Error("Could not check GitHub authentication.");
 	return data;
 }
 
 export const systemRequirementsQueryOptions = {
 	queryKey: systemRequirementsQueryKey,
-	queryFn: fetchSystemRequirements,
+	queryFn: () => fetchSystemRequirements(),
 	refetchOnWindowFocus: false,
 	// The preview build (VITE_NO_ELECTRON) has no real daemon behind it, so
 	// there is nothing to probe — mirrors isDaemonReady's short-circuit for
@@ -41,16 +46,17 @@ export const systemRequirementsQueryOptions = {
 
 export const githubAuthRequirementQueryOptions = {
 	queryKey: ["github-auth-requirement"] as const,
-	queryFn: fetchGitHubAuthRequirement,
+	queryFn: () => fetchGitHubAuthRequirement(),
 	refetchOnWindowFocus: false,
 	enabled: () => !usesPreviewWorkspaceData || freshMachineSimActive(),
 };
 
 /** Advisory authentication probe. Kept separate from the startup gate because
  * credential-store access can be slow or interactive on some machines. */
-export function useGitHubAuthRequirement(loginActive = false) {
+export function useGitHubAuthRequirement(loginActive = false, hostId?: HostId) {
 	return useQuery({
 		...githubAuthRequirementQueryOptions,
+		...(hostId ? { queryKey: keyForHost(githubAuthRequirementQueryOptions.queryKey, hostId), queryFn: () => fetchGitHubAuthRequirement(hostId), enabled: true } : {}),
 		// The browser/device flow can finish before its PTY exit reaches the
 		// renderer. Probe only while AO owns an active login terminal so the card
 		// closes promptly after authorization without permanent background polling.
@@ -58,27 +64,27 @@ export function useGitHubAuthRequirement(loginActive = false) {
 	});
 }
 
-export function useStartGitHubAuthTerminal() {
+export function useStartGitHubAuthTerminal(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: async (): Promise<ShellTerminal> => {
 			// Renderer state is lost on reload, while daemon-owned login PTYs survive.
 			// Reconcile before every start and fail without spawning if the list fails.
-			const terminals = await queryClient.fetchQuery({ ...shellTerminalsQueryOptions, staleTime: 0 });
+			const terminals = await queryClient.fetchQuery({ ...shellTerminalsQueryOptionsForHost(hostId), staleTime: 0 });
 			const existing = terminals.find((terminal) => terminal.title === "Connect GitHub" && !terminal.sessionId && !terminal.projectId);
 			if (existing) return existing;
-			const { data, error } = await apiClient.POST("/api/v1/system/github-auth/terminal");
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/system/github-auth/terminal");
 			if (error || !data) throw apiErrorException(error, "Could not start GitHub sign-in.");
 			markTerminalHandleFresh(data.shellTerminal.handleId);
 			return data.shellTerminal;
 		},
 		onSuccess: (terminal) => {
-			queryClient.setQueryData<ShellTerminal | null>(githubAuthTerminalQueryKey, terminal);
-			queryClient.setQueryData<ShellTerminal[]>(shellTerminalsQueryKey, (current = []) => [
+			queryClient.setQueryData<ShellTerminal | null>(keyForHost(githubAuthTerminalQueryKey, hostId), terminal);
+			queryClient.setQueryData<ShellTerminal[]>(shellTerminalsQueryKeyForHost(hostId), (current = []) => [
 				...current.filter((item) => item.handleId !== terminal.handleId),
 				terminal,
 			]);
-			void queryClient.invalidateQueries({ queryKey: shellTerminalsQueryKey });
+			void queryClient.invalidateQueries({ queryKey: shellTerminalsQueryKeyForHost(hostId) });
 		},
 	});
 }
@@ -86,10 +92,10 @@ export function useStartGitHubAuthTerminal() {
 /** The login PTY is intentionally app-owned rather than notice-owned. Keeping
  * its handle in query state lets the inline panel reattach after navigation
  * while the browser-based device flow is still in progress. */
-export function useGitHubAuthTerminal() {
+export function useGitHubAuthTerminal(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	const query = useQuery<ShellTerminal | null>({
-		queryKey: githubAuthTerminalQueryKey,
+		queryKey: keyForHost(githubAuthTerminalQueryKey, hostId),
 		queryFn: async () => null,
 		enabled: false,
 		initialData: null,
@@ -101,8 +107,8 @@ export function useGitHubAuthTerminal() {
 		gcTime: Number.POSITIVE_INFINITY,
 	});
 	const clear = useCallback(() => {
-		queryClient.setQueryData<ShellTerminal | null>(githubAuthTerminalQueryKey, null);
-	}, [queryClient]);
+		queryClient.setQueryData<ShellTerminal | null>(keyForHost(githubAuthTerminalQueryKey, hostId), null);
+	}, [hostId, queryClient]);
 	return withQueryFields(query, { clear });
 }
 
@@ -127,7 +133,7 @@ export function useGitHubAuthAutoLoginOffered() {
  *  requirements. Shared by SessionsBoard (which must keep the startup screen
  *  mounted while blocked) and DaemonStartupLoader (which renders the gate) so
  *  both read the same react-query cache entry and never disagree. */
-export function useSystemRequirementsGate() {
+export function useSystemRequirementsGate(hostId?: HostId) {
 	const baseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
 	const query = useQuery({
 		...systemRequirementsQueryOptions,
@@ -136,6 +142,7 @@ export function useSystemRequirementsGate() {
 		// answers there instead), and the desktop must wait for its trusted URL
 		// before making the first requirements request.
 		enabled: usesPreviewWorkspaceData ? freshMachineSimActive() : Boolean(baseUrl),
+		...(hostId ? { queryKey: keyForHost(systemRequirementsQueryKey, hostId), queryFn: () => fetchSystemRequirements(hostId), enabled: true } : {}),
 	});
 	const requirements = query.data?.requirements ?? [];
 	const requirementsBlocked =

@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 )
 
@@ -183,6 +184,15 @@ func (c *AgentAuthController) submitUILoginCode(w http.ResponseWriter, r *http.R
 	envelope.WriteJSON(w, http.StatusAccepted, result)
 }
 
+// signInContext marks a sign-in started from another computer, whose browser is
+// the one that must open the login page.
+func signInContext(r *http.Request) context.Context {
+	if requestscope.IsLAN(r.Context()) {
+		return agentauth.WithRemoteBrowser(r.Context())
+	}
+	return r.Context()
+}
+
 func (c *AgentAuthController) startUILogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	svc, ok := c.Svc.(AgentUILoginService)
@@ -201,6 +211,7 @@ func (c *AgentAuthController) startUILogin(w http.ResponseWriter, r *http.Reques
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_JSON", "Expected one login request.", nil))
 		return
 	}
+	r = r.WithContext(signInContext(r))
 	var result agentauth.LoginSnapshot
 	var err error
 	if req.Model != "" || req.Device != nil || req.Provider != "" {

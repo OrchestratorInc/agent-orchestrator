@@ -268,6 +268,12 @@ export const shellTerminalsQueryOptions = {
 	retry: 1,
 };
 
+export const shellTerminalsQueryOptionsForHost = (hostId?: HostId) => ({
+	...shellTerminalsQueryOptions,
+	queryKey: shellTerminalsQueryKeyForHost(hostId),
+	queryFn: () => fetchShellTerminals(hostId),
+});
+
 export function useShellTerminals(hostId?: HostId) {
 	const query = useQuery(hostId && hostId !== LOCAL_HOST ? {
 		...shellTerminalsQueryOptions,

@@ -423,8 +423,9 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/browser/status",
 		"/api/v1/desktop/sessions/ao-1/workspace",
 		"/api/v1/desktop/sessions/ao-1/artifacts",
-		"/api/v1/system/install/gh",
 		"/api/v1/system/install/cua-driver",
+		"/api/v1/system/install/gh/",
+		"/api/v1/system/install/gh/other",
 		"/api/v1/computer-use/status",
 		"/api/v1/dictation/other",
 		"/api/v1/dictation/stream",
@@ -451,6 +452,18 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		}
 		if resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("%s: got %d want 404 (Host-spoof + valid auth must not reach control routes)", path, resp.StatusCode)
+		}
+	}
+	for password, want := range map[string]int{"secret12": http.StatusOK, "wrong": http.StatusUnauthorized} {
+		req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/v1/system/install/gh", port), nil)
+		req.Header.Set("Authorization", "Bearer "+password)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("GitHub CLI install with %q = %d, want %d", password, resp.StatusCode, want)
 		}
 	}
 	for _, method := range []string{http.MethodPost, http.MethodDelete} {

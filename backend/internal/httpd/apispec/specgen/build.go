@@ -431,6 +431,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListSessionsQuery":                        "ListSessionsQuery",
 	"ControllersListDirsQuery":                            "ListDirsQuery",
 	"ControllersListDirsResponse":                         "ListDirsResponse",
+	"ControllersCreateDirRequest":                         "CreateDirRequest",
+	"ControllersCreateDirResponse":                        "CreateDirResponse",
 	"ControllersFSEntry":                                  "FSEntry",
 	"ControllersCleanupSessionsQuery":                     "CleanupSessionsQuery",
 	"ControllersListSessionsResponse":                     "ListSessionsResponse",
@@ -4336,7 +4338,7 @@ func importOperations() []operation {
 	}
 }
 
-// fsOperations declares the read-only filesystem-browsing operations. Must stay
+// fsOperations declares the filesystem-browsing operations. Must stay
 // 1:1 with the routes FSController.Register mounts (enforced by the parity test).
 func fsOperations() []operation {
 	return []operation{
@@ -4349,6 +4351,19 @@ func fsOperations() []operation {
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/fs/dirs", id: "createDir", tag: "fs",
+			summary: "Create one directory on the daemon host",
+			reqBody: controllers.CreateDirRequest{},
+			resps: []respUnit{
+				{http.StatusCreated, controllers.CreateDirResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},
