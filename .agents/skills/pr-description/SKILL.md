@@ -9,10 +9,10 @@ Picture a teammate scanning a long queue of PRs. They know the product,
 but they missed the conversation that led to this change. They haven't
 read the issue or opened the diff.
 
-**Their first decision is whether this deserves attention now.** Paint a
-before-and-after picture in terms they recognize. A natural way to start
-is “After this PR, …” followed by what people will experience differently
-and why it matters. Use your own phrasing if the contrast is just as clear.
+**Their first decision is whether this deserves attention now.** Start
+the description with “After this PR, …” by default. In one line, contrast
+what people experience today with what will change for them and why it
+matters. Use the words they'd use to describe the product.
 
 **Assume they stop after the first few lines.** Could they explain to
 another teammate what was wrong, what this PR does about it, who it
