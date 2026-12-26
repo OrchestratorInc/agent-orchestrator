@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useContext, type ReactElement, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as appLinks from "../AppLink";
 import { captureExcerptSnapshot } from "../../lib/chat-excerpt-snapshot";
 import { aoBridge } from "../../lib/bridge";
@@ -1839,6 +1839,9 @@ describe("ActivityTitle", () => {
 
 
 describe("ChatMarkdown math", () => {
+	beforeAll(async () => {
+		await import("../../lib/katex");
+	});
 	afterEach(() => useUiStore.setState({ renderMath: false }));
 
 	it("stops repairing a paused stream's prose once math turns it into a formula", async () => {
