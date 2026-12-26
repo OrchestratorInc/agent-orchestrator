@@ -7051,7 +7051,7 @@
 	"secret.nameInvalid": "Use letras, dígitos e sublinhados, começando com uma letra ou sublinhado.",
 	"settings.apiKeys.linked": "Do 1Password",
 	"settings.apiKeys.linkedUnreadable": "Não foi possível ler do 1Password",
-	"settings.onePassword.description": "Dê aos agentes segredos e chaves de API direto do 1Password, sem salvar o valor no Orchestrator.",
+	"settings.onePassword.description": "Dê aos agentes segredos e chaves de API direto do 1Password.",
 	"settings.onePassword.readWith": "O Orchestrator lê os segredos com o op, a ferramenta de linha de comando do 1Password. Instale o op no mesmo computador e ative a integração no app do 1Password, em Configurações › Desenvolvedor.",
 	"settings.onePassword.add": "Adicionar conta",
 	"settings.onePassword.empty": "Nenhuma conta do 1Password ainda. Adicione uma e escolha-a onde você informa um segredo ou uma chave de API.",

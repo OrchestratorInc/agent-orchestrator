@@ -28,10 +28,10 @@ func (s *Service) ReadLinkedKeys(ctx context.Context) {
 		return
 	}
 	wanted := make([]domain.SecretReference, 0, len(references))
-	harnesses := []string{}
+	harnesses := make(map[string][]string, len(references))
 	for name, reference := range references {
 		wanted = append(wanted, reference)
-		harnesses = append(harnesses, providerKeyCatalog[name].agents...)
+		harnesses[name] = providerKeyCatalog[name].agents
 	}
 	done := providerkeys.BeginLinkedRead(s.dataDir, harnesses)
 	go func() {
@@ -54,7 +54,9 @@ func (s *Service) activateLinkedKey(name string, reference domain.SecretReferenc
 	if err != nil || references[name] != reference {
 		return
 	}
-	providerkeys.SetLinkedValue(s.dataDir, name, value)
+	if !providerkeys.SetLinkedValue(s.dataDir, name, value) {
+		return
+	}
 	_ = providerkeys.ExportForProbes(name, value)
 	if invalidator, ok := s.agents.(authenticationInvalidator); ok {
 		for _, agentID := range providerKeyCatalog[name].agents {

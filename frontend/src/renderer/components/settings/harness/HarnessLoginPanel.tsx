@@ -310,7 +310,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, secr
 				// The device choice is sent only where it is shown; otherwise the
 				// key keeps its current setting.
 				const next = account
-					? await account.start(target.id, secret.trim(), accountName.trim(), account.colorMethod === target.id ? accountColor : undefined)
+					? await account.start(target.id, target.secret ? secret.trim() : "", accountName.trim(), account.colorMethod === target.id ? accountColor : undefined)
 					: targetCatalog
 					? await startCatalogKeyLogin(agentId, catalogProvider, secret.trim(), hostId)
 					: targetKey?.deviceAvailable && !source

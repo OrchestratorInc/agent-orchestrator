@@ -249,7 +249,10 @@ func questionContent(detail pendingDetail, answers []string) (map[string]any, er
 	}
 	content := map[string]any{}
 	for i, name := range names {
-		field, answer := detail.Schema.Properties[name], strings.TrimSpace(answers[i])
+		field, answer := detail.Schema.Properties[name], answers[i]
+		if detail.Schema.SecretRequest == nil {
+			answer = strings.TrimSpace(answer)
+		}
 		switch {
 		case field.Type == "array":
 			var chosen []any

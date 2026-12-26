@@ -6829,7 +6829,7 @@
 	"secret.nameInvalid": "영문자, 숫자, 밑줄을 사용하고 문자나 밑줄로 시작하세요.",
 	"settings.apiKeys.linked": "1Password에서 가져옴",
 	"settings.apiKeys.linkedUnreadable": "1Password에서 읽지 못했습니다",
-	"settings.onePassword.description": "값을 Orchestrator에 저장하지 않고 1Password에서 바로 에이전트에 시크릿과 API 키를 전달합니다.",
+	"settings.onePassword.description": "1Password에서 바로 에이전트에 시크릿과 API 키를 전달합니다.",
 	"settings.onePassword.readWith": "Orchestrator는 1Password의 명령줄 도구인 op로 시크릿을 읽습니다. 같은 컴퓨터에 op를 설치한 다음 1Password 앱의 설정 › 개발자에서 연동을 켜세요.",
 	"settings.onePassword.add": "계정 추가",
 	"settings.onePassword.empty": "아직 1Password 계정이 없습니다. 계정을 추가한 다음 시크릿이나 API 키를 입력하는 곳에서 선택하세요.",

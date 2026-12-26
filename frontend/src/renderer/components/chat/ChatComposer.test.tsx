@@ -150,6 +150,25 @@ it("saves what follows /secret in a private file and never sends it", async () =
 	expect(onSend).not.toHaveBeenCalled();
 });
 
+it("keeps a long paste after /secret out of the attachments", async () => {
+	const onStageAttachments = vi.fn().mockResolvedValue([".ao/attachments/attachment-a.txt"]);
+	const { field } = renderComposer({ secretHostId: "local", draftSessionId: "secret-paste", onStageAttachments });
+	await typeInLexicalEditor(field, "/Secret ");
+	fireEvent.paste(field, { clipboardData: textClipboard("k".repeat(6000)) });
+	expect(onStageAttachments).not.toHaveBeenCalled();
+	await waitFor(() => expect(composerWireText(field)).toContain("kkkk"));
+	await typeAndPressInLexicalEditor(field, "", "Enter");
+	expect(within(await screen.findByRole("dialog")).getByLabelText("Value")).toHaveValue("k".repeat(6000));
+});
+
+it("shows a secret's chip again when its draft is restored", async () => {
+	const wire = 'API_KEY (saved in "/private/secret-1"; read it inside commands and never print it)';
+	writeChatComposerText("secret-restored", `Use ${wire} now`);
+	const { field } = renderComposer({ secretHostId: "local", draftSessionId: "secret-restored" });
+	await waitFor(() => expect(field).toHaveTextContent("Use API_KEY now"));
+	expect(composerWireText(field)).toBe(`Use ${wire} now`);
+});
+
 it("never saves what follows /secret in the draft", async () => {
 	const { field } = renderComposer({ secretHostId: "local", draftSessionId: "secret-draft" });
 	await typeInLexicalEditor(field, "/secret sk-live-1");

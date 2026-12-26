@@ -6754,7 +6754,7 @@
 	"secret.nameInvalid": "Harf, rakam ve alt çizgi kullanın; bir harf veya alt çizgiyle başlayın.",
 	"settings.apiKeys.linked": "1Password'den",
 	"settings.apiKeys.linkedUnreadable": "1Password'den okunamadı",
-	"settings.onePassword.description": "Değeri Orchestrator'da saklamadan ajanlara gizli anahtarları ve API anahtarlarını doğrudan 1Password'den verin.",
+	"settings.onePassword.description": "Ajanlara gizli anahtarları ve API anahtarlarını doğrudan 1Password'den verin.",
 	"settings.onePassword.readWith": "Orchestrator, gizli anahtarları 1Password'ün komut satırı aracı op ile okur. op'u aynı bilgisayara kurun, ardından 1Password uygulamasında Ayarlar › Geliştirici altından entegrasyonu açın.",
 	"settings.onePassword.add": "Hesap ekle",
 	"settings.onePassword.empty": "Henüz 1Password hesabı yok. Bir hesap ekleyin, ardından gizli anahtar veya API anahtarı girdiğiniz yerde seçin.",

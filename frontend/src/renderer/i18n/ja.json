@@ -6829,7 +6829,7 @@
 	"secret.nameInvalid": "英字、数字、アンダースコアを使い、英字かアンダースコアで始めてください。",
 	"settings.apiKeys.linked": "1Password から取得",
 	"settings.apiKeys.linkedUnreadable": "1Password から読み取れませんでした",
-	"settings.onePassword.description": "値を Orchestrator に保存せずに、1Password からエージェントへシークレットや API キーを直接渡します。",
+	"settings.onePassword.description": "1Password からエージェントへシークレットや API キーを直接渡します。",
 	"settings.onePassword.readWith": "Orchestrator は 1Password のコマンドラインツール op でシークレットを読み取ります。同じコンピューターに op をインストールし、1Password アプリの「設定」›「開発者」で連携を有効にしてください。",
 	"settings.onePassword.add": "アカウントを追加",
 	"settings.onePassword.empty": "1Password アカウントはまだありません。追加すると、シークレットや API キーの入力欄で選べます。",

@@ -112,6 +112,15 @@ describe("HarnessLoginPanel", () => {
 		await user.click(screen.getByRole("button", { name: "Save and verify" }));
 		expect(startAgentUILogin).toHaveBeenCalledWith("goose", "env_OPENAI_API_KEY", { accountId: "personal", reference: "op://Private/OpenAI/new" }, undefined);
 	});
+	it("never sends a typed key along with an account's browser sign-in", async () => {
+		const user = userEvent.setup();
+		const start = vi.fn().mockResolvedValue({ ...snapshot, method: "browser" });
+		render(<HarnessLoginPanel agentId="codex" methods={methods} account={{ start, named: false }} onVerify={vi.fn()} onClose={vi.fn()} />);
+		await user.click(screen.getByRole("button", { name: "OpenAI API key" }));
+		await user.type(screen.getByLabelText("API key"), "typed-key");
+		await user.click(screen.getByRole("button", { name: "ChatGPT in browser" }));
+		expect(start).toHaveBeenCalledWith("browser", "", "", undefined);
+	});
 	it("reuses a saved provider key and keeps it in the device environment", async () => {
 		const user = userEvent.setup();
 		vi.mocked(startAgentUILogin).mockResolvedValue({ ...snapshot, agentId: "goose", method: "env_OPENAI_API_KEY", status: "succeeded", loginUrl: undefined, deviceCode: undefined });

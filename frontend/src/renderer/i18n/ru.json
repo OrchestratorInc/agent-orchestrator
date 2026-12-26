@@ -7182,7 +7182,7 @@
 	"secret.nameInvalid": "Используйте латинские буквы, цифры и подчёркивания; начинайте с буквы или подчёркивания.",
 	"settings.apiKeys.linked": "Из 1Password",
 	"settings.apiKeys.linkedUnreadable": "Не удалось прочитать из 1Password",
-	"settings.onePassword.description": "Передавайте агентам секреты и API-ключи прямо из 1Password, не сохраняя значение в Orchestrator.",
+	"settings.onePassword.description": "Передавайте агентам секреты и API-ключи прямо из 1Password.",
 	"settings.onePassword.readWith": "Orchestrator читает секреты с помощью op — программы командной строки 1Password. Установите op на том же компьютере, затем включите интеграцию в приложении 1Password: «Настройки» › «Разработчик».",
 	"settings.onePassword.add": "Добавить аккаунт",
 	"settings.onePassword.empty": "Аккаунтов 1Password пока нет. Добавьте аккаунт и выбирайте его там, где вводите секрет или API-ключ.",

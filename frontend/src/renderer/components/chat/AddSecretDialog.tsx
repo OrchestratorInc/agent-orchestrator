@@ -12,14 +12,10 @@ import {
 	DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { secretMention } from "./composerSuggest";
 
 const NAME_PLACEHOLDER = "API_KEY";
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-
-/** What the agent reads in place of the secret. */
-const secretMention = (name: string, path: string) => `${name} (saved in "${path.replaceAll("\\", "/")}"; read it inside commands and never print it)`;
-
-export const mentionedSecretNames = (text: string) => [...text.matchAll(/([A-Za-z_][A-Za-z0-9_]*) \(saved in "/g)].map((match) => match[1]);
 
 export function AddSecretDialog({ hostId, initialValue, takenNames, onAdd, onClose }: {
 	hostId: string;

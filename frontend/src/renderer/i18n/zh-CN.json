@@ -6811,7 +6811,7 @@
 	"secret.nameInvalid": "请使用字母、数字和下划线，并以字母或下划线开头。",
 	"settings.apiKeys.linked": "来自 1Password",
 	"settings.apiKeys.linkedUnreadable": "无法从 1Password 读取",
-	"settings.onePassword.description": "直接从 1Password 向代理提供密钥和 API 密钥，而不把值保存在 Orchestrator 中。",
+	"settings.onePassword.description": "直接从 1Password 向代理提供密钥和 API 密钥。",
 	"settings.onePassword.readWith": "Orchestrator 使用 1Password 的命令行工具 op 读取密钥。请在同一台电脑上安装 op，然后在 1Password 应用的“设置”›“开发者”中开启集成。",
 	"settings.onePassword.add": "添加账户",
 	"settings.onePassword.empty": "还没有 1Password 账户。添加后，即可在输入密钥或 API 密钥的地方选择它。",

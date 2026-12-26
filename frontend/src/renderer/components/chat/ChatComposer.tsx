@@ -84,7 +84,7 @@ import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
 import { chatDraftAnnotations, writeChatFileReferences } from "../../lib/chat-drafts";
-import { AddSecretDialog, mentionedSecretNames } from "./AddSecretDialog";
+import { AddSecretDialog } from "./AddSecretDialog";
 import { BotReplyPreview, REPLY_PREFIX } from "./BotMessageActions";
 import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
 import { UnsentMessageStrip } from "./UnsentMessageStrip";
@@ -107,7 +107,7 @@ import {
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { messageTokenScope, recordSentComposerTokens, sessionTokenScope } from "./sentComposerTokens";
 import { composerModelPicker, openComposerModelPicker } from "../../lib/composer-shortcuts";
-import { MAX_SUGGESTIONS, moveHighlight, rankFiles, withReferences, type ComposerReferenceSource, type MenuLevel, type Suggestion } from "./composerSuggest";
+import { MAX_SUGGESTIONS, mentionedSecretNames, moveHighlight, rankFiles, withReferences, type ComposerReferenceSource, type MenuLevel, type Suggestion } from "./composerSuggest";
 import { composerFeatures } from "./composerFeatures";
 import {
 	FILES_GROUP,
@@ -1236,7 +1236,7 @@ export const ChatComposer = memo(function ChatComposer({
 		pendingDraftPersist.current = {
 			scope: draftScope,
 			scopeKey: draftScopeKey,
-			text: secretHostId ? text.replace(/^(\s*\/secret\s)[\s\S]+$/, "$1") : text,
+			text: secretHostId ? text.replace(/^(\s*\/secret\s)[\s\S]+$/i, "$1") : text,
 			mentions: mentions.length > 0 ? [...mentions] : EMPTY_MENTIONS,
 		};
 		if (!mountedRef.current || draftScopeKey !== activeDraftScopeKeyRef.current) {
@@ -3123,7 +3123,7 @@ export const ChatComposer = memo(function ChatComposer({
 			return Promise.resolve();
 		}
 		// `/secret sk-…` moves what was typed into the dialog, so it is never sent.
-		const typedSecret = offersSecretCommand ? /^\/secret(?:\s+([\s\S]*))?$/.exec(textRef.current.trim()) : null;
+		const typedSecret = offersSecretCommand ? /^\/secret(?:\s+([\s\S]*))?$/i.exec(textRef.current.trim()) : null;
 		if (typedSecret) {
 			clearEditorView();
 			persistComposerText("");
@@ -4057,7 +4057,8 @@ export const ChatComposer = memo(function ChatComposer({
 		const files = clipboardFiles(clipboard);
 		const text = typeof clipboard?.getData === "function" ? clipboard.getData("text/plain") : "";
 		const taken = [...visibleRetainedAttachments, ...fileAttachments.attachments, ...pendingAttachments, ...files].map((file) => file.name);
-		const textAsFile = !asText && !holdAttachments && !historyBrowse.current && !heldSubmitRef.current && !heldDuringSubmit.current && text.length >= PASTED_TEXT_ATTACHMENT_CHARS && taken.length < MAX_ATTACHMENTS;
+		const typesSecret = offersSecretCommand && /^\s*\/secret\s/i.test(textRef.current);
+		const textAsFile = !asText && !typesSecret && !holdAttachments && !historyBrowse.current && !heldSubmitRef.current && !heldDuringSubmit.current && text.length >= PASTED_TEXT_ATTACHMENT_CHARS && taken.length < MAX_ATTACHMENTS;
 		if (textAsFile) files.push(new globalThis.File([text], pastedTextFileName(text, taken), { type: "text/plain" }));
 		else if (files.length === 0) return;
 		// A copy carrying both an image and text still pastes its text, unless that

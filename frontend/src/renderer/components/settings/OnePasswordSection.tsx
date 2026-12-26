@@ -38,8 +38,8 @@ export function OnePasswordSection() {
 	const hostId = connected.includes(pickedHostId) ? pickedHostId : LOCAL_HOST;
 	const accounts = useSecretAccounts(hostId);
 	const invalidate = useInvalidateSecretAccounts(hostId);
-	const [editing, setEditing] = useState<{ account?: SecretAccount }>();
-	const [removing, setRemoving] = useState<SecretAccount>();
+	const [editing, setEditing] = useState<{ hostId: string; account?: SecretAccount }>();
+	const [removing, setRemoving] = useState<{ hostId: string; account: SecretAccount }>();
 
 	return (
 		<SettingsSection
@@ -61,7 +61,7 @@ export function OnePasswordSection() {
 				</div>
 			) : undefined}
 			action={(
-				<Button onClick={() => setEditing({})} size="sm" type="button" variant="quiet">
+				<Button onClick={() => setEditing({ hostId })} size="sm" type="button" variant="quiet">
 					<Plus aria-hidden="true" className="size-icon-md" />
 					{t("settings.onePassword.add")}
 				</Button>
@@ -76,17 +76,17 @@ export function OnePasswordSection() {
 			) : accounts.data.map((account) => (
 				<SettingsRow key={account.id} label={account.name} description={account.account}>
 					<div className="flex items-center gap-1">
-						<Button aria-label={t("settings.secrets.editLabel", { name: account.name })} onClick={() => setEditing({ account })} size="icon-sm" title={t("settings.secrets.editLabel", { name: account.name })} type="button" variant="quiet">
+						<Button aria-label={t("settings.secrets.editLabel", { name: account.name })} onClick={() => setEditing({ hostId, account })} size="icon-sm" title={t("settings.secrets.editLabel", { name: account.name })} type="button" variant="quiet">
 							<Pencil aria-hidden="true" className="size-icon-sm" />
 						</Button>
-						<Button aria-label={t("settings.secrets.removeLabel", { name: account.name })} onClick={() => setRemoving(account)} size="icon-sm" title={t("settings.secrets.removeLabel", { name: account.name })} type="button" variant="destructive-ghost">
+						<Button aria-label={t("settings.secrets.removeLabel", { name: account.name })} onClick={() => setRemoving({ hostId, account })} size="icon-sm" title={t("settings.secrets.removeLabel", { name: account.name })} type="button" variant="destructive-ghost">
 							<Trash2 aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					</div>
 				</SettingsRow>
 			))}
-			{editing ? <AccountDialog hostId={hostId} account={editing.account} onClose={() => setEditing(undefined)} onSaved={invalidate} /> : null}
-			{removing ? <RemoveAccountDialog hostId={hostId} account={removing} onClose={() => setRemoving(undefined)} onRemoved={invalidate} /> : null}
+			{editing ? <AccountDialog {...editing} onClose={() => setEditing(undefined)} onSaved={invalidate} /> : null}
+			{removing ? <RemoveAccountDialog {...removing} onClose={() => setRemoving(undefined)} onRemoved={invalidate} /> : null}
 		</SettingsSection>
 	);
 }

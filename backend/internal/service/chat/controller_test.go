@@ -8182,7 +8182,7 @@ func TestRequestSecretKeepsTheValueOutOfTheChat(t *testing.T) {
 			t.Fatalf("a %s filled in the card: %v", kind, err)
 		}
 	}
-	if err := accept(shown.Activities[0].RequestID, map[string]any{"secret_0": "ada@example.com", "secret_1": "hunter2"}); err != nil {
+	if err := accept(shown.Activities[0].RequestID, map[string]any{"secret_0": "ada@example.com", "secret_1": " hunter2 "}); err != nil {
 		t.Fatal(err)
 	}
 	if got := <-answered; got.Status != secretrequest.StatusSaved || !slices.Equal(got.Files, []secretrequest.File{{Name: "email", Path: "/private/1"}, {Name: "password", Path: "/private/2"}}) {
@@ -8203,7 +8203,7 @@ func TestRequestSecretKeepsTheValueOutOfTheChat(t *testing.T) {
 	if err := accept(late.RequestID, fromVault); !errors.As(err, &asMessage) || !strings.Contains(asMessage.Text, "/private/3") {
 		t.Fatalf("late answer = %v, want the file as the next message", err)
 	}
-	if !slices.Equal(files.saved, []string{"ada@example.com", "hunter2", "vault-token"}) {
+	if !slices.Equal(files.saved, []string{"ada@example.com", " hunter2 ", "vault-token"}) {
 		t.Fatalf("saved = %v", files.saved)
 	}
 	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {

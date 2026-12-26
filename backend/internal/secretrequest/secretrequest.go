@@ -205,8 +205,10 @@ func Values(request Request, content map[string]any) ([]Value, error) {
 	out := []Value{}
 	for index, input := range request.inputs() {
 		text, _ := content[inputID(index)].(string)
-		text = strings.TrimSpace(text)
-		if text == "" {
+		if input.Secret != nil && !*input.Secret {
+			text = strings.TrimSpace(text)
+		}
+		if strings.TrimSpace(text) == "" {
 			if input.Optional {
 				continue
 			}

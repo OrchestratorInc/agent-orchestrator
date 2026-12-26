@@ -6902,7 +6902,7 @@
 	"secret.nameInvalid": "Use letters, digits and underscores, starting with a letter or underscore.",
 	"settings.apiKeys.linked": "From 1Password",
 	"settings.apiKeys.linkedUnreadable": "Couldn't read it from 1Password",
-	"settings.onePassword.description": "Give agents secrets and API keys straight from 1Password, without saving the value in Orchestrator.",
+	"settings.onePassword.description": "Give agents secrets and API keys straight from 1Password.",
 	"settings.onePassword.readWith": "Orchestrator reads secrets with op, 1Password's command-line tool. Install op on the same computer, then turn on its integration in the 1Password app under Settings › Developer.",
 	"settings.onePassword.add": "Add account",
 	"settings.onePassword.empty": "No 1Password accounts yet. Add one, then pick it where you enter a secret or an API key.",

@@ -7051,7 +7051,7 @@
 	"secret.nameInvalid": "Usa letras, dígitos y guiones bajos, empezando por una letra o un guion bajo.",
 	"settings.apiKeys.linked": "Desde 1Password",
 	"settings.apiKeys.linkedUnreadable": "No se pudo leer desde 1Password",
-	"settings.onePassword.description": "Da a los agentes secretos y claves API directamente desde 1Password, sin guardar el valor en Orchestrator.",
+	"settings.onePassword.description": "Da a los agentes secretos y claves API directamente desde 1Password.",
 	"settings.onePassword.readWith": "Orchestrator lee los secretos con op, la herramienta de línea de comandos de 1Password. Instala op en el mismo ordenador y activa su integración en la app de 1Password, en Ajustes › Desarrollador.",
 	"settings.onePassword.add": "Añadir cuenta",
 	"settings.onePassword.empty": "Aún no hay cuentas de 1Password. Añade una y elígela donde introduzcas un secreto o una clave API.",

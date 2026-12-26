@@ -6829,7 +6829,7 @@
 	"secret.nameInvalid": "Verwende Buchstaben, Ziffern und Unterstriche, beginnend mit einem Buchstaben oder Unterstrich.",
 	"settings.apiKeys.linked": "Aus 1Password",
 	"settings.apiKeys.linkedUnreadable": "Konnte nicht aus 1Password gelesen werden",
-	"settings.onePassword.description": "Gib Agenten Geheimnisse und API-Schlüssel direkt aus 1Password, ohne den Wert in Orchestrator zu speichern.",
+	"settings.onePassword.description": "Gib Agenten Geheimnisse und API-Schlüssel direkt aus 1Password.",
 	"settings.onePassword.readWith": "Orchestrator liest Geheimnisse mit op, dem Befehlszeilenprogramm von 1Password. Installiere op auf demselben Computer und aktiviere dann die Integration in der 1Password-App unter Einstellungen › Entwickler.",
 	"settings.onePassword.add": "Konto hinzufügen",
 	"settings.onePassword.empty": "Noch keine 1Password-Konten. Füge eines hinzu und wähle es dort aus, wo du ein Geheimnis oder einen API-Schlüssel eingibst.",

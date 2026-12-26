@@ -152,7 +152,7 @@ func ForSession(dataDir, harness string) (inject map[string]string, withhold []s
 	}
 	inject = make(map[string]string, len(keys))
 	for name, value := range keys {
-		if owner, ok := subscriptionKeys[name]; ok && harness != "" && owner == harness && !claimed(claims[name], harness) {
+		if yieldsToSignIn(claims, name, harness) {
 			withhold = append(withhold, name)
 			continue
 		}
@@ -272,6 +272,12 @@ func SubscriptionKeys(harness string) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// yieldsToSignIn reports whether harness's own sign-in wins over a saved name.
+func yieldsToSignIn(claims map[string][]string, name, harness string) bool {
+	owner, ok := subscriptionKeys[name]
+	return ok && harness != "" && owner == harness && !claimed(claims[name], harness)
 }
 
 func claimed(harnesses []string, harness string) bool {

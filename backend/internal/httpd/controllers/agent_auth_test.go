@@ -134,6 +134,24 @@ func TestAgentUILoginPassesModelWithoutReturningCredential(t *testing.T) {
 	}
 }
 
+type fakeOptionsLoginService struct {
+	fakeAgentAuthService
+	options agentauth.LoginOptions
+}
+
+func (f *fakeOptionsLoginService) StartLoginWithOptions(ctx context.Context, agentID, method, secret string, options agentauth.LoginOptions) (agentauth.LoginSnapshot, error) {
+	f.options = options
+	return f.StartLogin(ctx, agentID, method, secret)
+}
+
+func TestAgentUILoginPassesAOnePasswordReference(t *testing.T) {
+	svc := &fakeOptionsLoginService{}
+	body, status, _ := doRequest(t, newAgentAuthTestServer(t, svc), http.MethodPost, "/api/v1/agents/goose/auth/operations", `{"method":"env_OPENAI_API_KEY","reference":{"accountId":"work","reference":"op://Work/OpenAI/key"}}`)
+	if status != http.StatusAccepted || svc.options.Reference == nil || svc.options.Reference.Reference != "op://Work/OpenAI/key" {
+		t.Fatalf("status=%d options=%+v body=%s", status, svc.options, body)
+	}
+}
+
 func TestAgentUILoginActionsAreFixedAndScoped(t *testing.T) {
 	svc := &fakeAgentAuthService{uiResult: agentauth.LoginSnapshot{ID: "login-1", AgentID: "goose", Method: "native", Status: "running", NativePrompt: "menu"}}
 	server := newAgentAuthTestServer(t, svc)

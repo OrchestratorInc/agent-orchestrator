@@ -179,6 +179,26 @@ export type ComposerReference =
 	| { kind: "session"; href: string; title: string; provider: string }
 	| { kind: "secret"; name: string; wire: string };
 
+const SECRET_MENTION = /([A-Za-z_][A-Za-z0-9_]*) \(saved in "[^"\n]*"; read it inside commands and never print it\)/g;
+
+/** What the agent reads in place of a secret. */
+export const secretMention = (name: string, path: string) => `${name} (saved in "${path.replaceAll("\\", "/")}"; read it inside commands and never print it)`;
+
+/** Text with each secret mention picked out, so a restored draft shows its chips again. */
+export function splitSecretMentions(text: string): Array<string | Extract<ComposerReference, { kind: "secret" }>> {
+	const parts: ReturnType<typeof splitSecretMentions> = [];
+	let from = 0;
+	for (const match of text.matchAll(SECRET_MENTION)) {
+		if (match.index > from) parts.push(text.slice(from, match.index));
+		parts.push({ kind: "secret", name: match[1], wire: match[0] });
+		from = match.index + match[0].length;
+	}
+	if (from < text.length || parts.length === 0) parts.push(text.slice(from));
+	return parts;
+}
+
+export const mentionedSecretNames = (text: string) => [...text.matchAll(SECRET_MENTION)].map((match) => match[1]);
+
 export interface ComposerSessionCandidate {
 	/** The session's `ao://sessions/...` link. */
 	href: string;

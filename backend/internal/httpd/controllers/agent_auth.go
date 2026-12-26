@@ -204,14 +204,14 @@ func (c *AgentAuthController) startUILogin(w http.ResponseWriter, r *http.Reques
 	}
 	var result agentauth.LoginSnapshot
 	var err error
-	if req.Model != "" || req.Device != nil || req.Provider != "" {
+	if req.Model != "" || req.Device != nil || req.Provider != "" || req.Reference != nil {
 		if withOptions, ok := c.Svc.(interface {
 			StartLoginWithOptions(context.Context, string, string, string, agentauth.LoginOptions) (agentauth.LoginSnapshot, error)
 		}); ok {
 			result, err = withOptions.StartLoginWithOptions(r.Context(), chi.URLParam(r, "agent"), req.Method, req.Secret, agentauth.LoginOptions{Model: req.Model, Device: req.Device, Provider: req.Provider, Reference: req.Reference})
 		} else if withModel, ok := c.Svc.(interface {
 			StartLoginWithModel(context.Context, string, string, string, string) (agentauth.LoginSnapshot, error)
-		}); ok && (req.Device == nil || !*req.Device) && req.Provider == "" {
+		}); ok && (req.Device == nil || !*req.Device) && req.Provider == "" && req.Reference == nil {
 			result, err = withModel.StartLoginWithModel(r.Context(), chi.URLParam(r, "agent"), req.Method, req.Secret, req.Model)
 		} else {
 			err = apierr.Invalid("AGENT_AUTH_MODEL_INVALID", "This login method does not accept these options.", nil)

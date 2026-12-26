@@ -24,8 +24,8 @@ var (
 )
 
 type linkedRead struct {
-	done      chan struct{}
-	harnesses []string
+	done chan struct{}
+	keys map[string][]string
 }
 
 // References returns the 1Password reference of each linked variable.
@@ -66,17 +66,19 @@ func SaveReference(ctx context.Context, dataDir, name string, reference domain.S
 }
 
 // SetLinkedValue keeps the value read for a linked variable; "" forgets it.
-func SetLinkedValue(dataDir, name, value string) {
+// It reports whether the variable has a value now.
+func SetLinkedValue(dataDir, name, value string) bool {
 	linkedMu.Lock()
 	defer linkedMu.Unlock()
 	if value == "" || !validValue(value) {
 		delete(linked[dataDir], name)
-		return
+		return false
 	}
 	if linked[dataDir] == nil {
 		linked[dataDir] = map[string]string{}
 	}
 	linked[dataDir][name] = value
+	return true
 }
 
 func linkedValues(dataDir string) map[string]string {
@@ -85,9 +87,10 @@ func linkedValues(dataDir string) map[string]string {
 	return maps.Clone(linked[dataDir])
 }
 
-// BeginLinkedRead makes AwaitLinked hold harnesses until done is called.
-func BeginLinkedRead(dataDir string, harnesses []string) (done func()) {
-	read := linkedRead{done: make(chan struct{}), harnesses: harnesses}
+// BeginLinkedRead makes AwaitLinked hold the harnesses that use keys, a list
+// of harnesses by variable, until done is called.
+func BeginLinkedRead(dataDir string, keys map[string][]string) (done func()) {
+	read := linkedRead{done: make(chan struct{}), keys: keys}
 	linkedMu.Lock()
 	reading[dataDir] = read
 	linkedMu.Unlock()
@@ -99,13 +102,25 @@ func AwaitLinked(ctx context.Context, dataDir, harness string) {
 	linkedMu.Lock()
 	read := reading[dataDir]
 	linkedMu.Unlock()
-	if !slices.Contains(read.harnesses, harness) {
+	if !read.feeds(dataDir, harness) {
 		return
 	}
 	select {
 	case <-read.done:
 	case <-ctx.Done():
 	}
+}
+
+func (r linkedRead) feeds(dataDir, harness string) bool {
+	mu.Lock()
+	claims, err := loadClaims(dataDir)
+	mu.Unlock()
+	for name, harnesses := range r.keys {
+		if slices.Contains(harnesses, harness) && (err != nil || !yieldsToSignIn(claims, name, harness)) {
+			return true
+		}
+	}
+	return false
 }
 
 func dropReferenceLocked(ctx context.Context, dataDir, name string) error {
