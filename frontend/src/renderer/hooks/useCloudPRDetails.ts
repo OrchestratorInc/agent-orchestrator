@@ -64,7 +64,7 @@ export function useCloudPRDetails(pr: SessionPRSummary | undefined, session: Wor
 		staleTime: 30_000,
 		retry: 2,
 		queryFn: () => client.getPullRequestDetails(orgId!, session!.id, pr!.number, pr!.url),
-		placeholderData: (previous) => previous,
+		placeholderData: (previous, previousQuery) => previousQuery?.queryKey[3] === pr?.url ? previous : undefined,
 	});
 	const merged = useMemo(() => (pr && query.data ? mergeCloudPRDetails(pr, query.data) : pr), [pr, query.data]);
 	return { pr: merged, failed: query.isError && !query.data };
