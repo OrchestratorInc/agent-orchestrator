@@ -78,6 +78,12 @@ const moves = vi.hoisted(() => ({
 }));
 vi.mock("./cloud-suggestions/ContinueInCloudButton", () => ({ useContinueInCloud: () => moves.toCloud }));
 vi.mock("./cloud-suggestions/ContinueHereButton", () => ({ useContinueHere: () => moves.toHere }));
+// Computer moves: each test lists the computers with a project for the session's repository.
+const computerMoves = vi.hoisted(() => ({ targets: [] as { hostId: string; projectId: string; label: string; projectName: string; orchestrator: boolean }[], choose: vi.fn() }));
+vi.mock("../hooks/useMoveSession", () => ({
+	useMoveTargets: (session: unknown) => ({ targets: session ? computerMoves.targets : [] }),
+	useMoveSession: (session: unknown) => (session ? { choose: computerMoves.choose } : undefined),
+}));
 
 function makeSession(overrides: Partial<WorkspaceSession> = {}): WorkspaceSession {
 	return {
@@ -174,6 +180,8 @@ beforeEach(() => {
 	openExternalMock.mockClear();
 	moves.toCloud = { available: false, signingIn: false, busy: false, start: vi.fn() };
 	moves.toHere = { available: false, busy: false, start: vi.fn() };
+	computerMoves.targets = [];
+	computerMoves.choose = vi.fn();
 	writeTextMock.mockClear();
 	postMock.mockReset();
 	getMock.mockReset();
@@ -254,18 +262,47 @@ describe("SessionQuickDetailsPanel", () => {
 			expect(useCloudTriedStore.getState().tried["proj-1"]).toBeUndefined();
 		});
 
-		it("shows no move menu when no move is offered, for an orchestrator, or on a remote host", () => {
+		it("shows no move menu when no move is offered or for an orchestrator", () => {
 			const { unmount } = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
 			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
 			unmount();
 
-			moves.toCloud.available = true;
-			const orchestrator = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator session={makeSession({ kind: "orchestrator" })} subagentsAvailable />);
+			const remote = renderWithProviders(<SessionQuickDetailsPanel hostId="remote-host-1" onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
 			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
-			orchestrator.unmount();
+			remote.unmount();
 
-			renderWithProviders(<SessionQuickDetailsPanel hostId="remote-host-1" onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+			moves.toCloud.available = true;
+			computerMoves.targets = [{ hostId: "ao-akl-10", projectId: "proj-9", label: "ao-akl-10", projectName: "agent-orchestrator", orchestrator: false }];
+			renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator session={makeSession({ kind: "orchestrator" })} subagentsAvailable />);
 			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
+		});
+
+		it("lists the other computers with the project and moves the session there, from this computer or a remote one", () => {
+			computerMoves.targets = [
+				{ hostId: "ao-akl-10", projectId: "proj-9", label: "ao-akl-10", projectName: "agent-orchestrator", orchestrator: false },
+				{ hostId: "ao-akl-10", projectId: "proj-10", label: "ao-akl-10", projectName: "agent-orchestrator copy", orchestrator: false },
+			];
+			const local = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+			const row = screen.getByTestId("quick-details-move-row");
+			expect(within(row).getByText("This computer")).toBeInTheDocument();
+			expect(row.querySelector("[data-cloud-invite-badge]")).toBeNull();
+			fireEvent.pointerDown(row, { button: 0, ctrlKey: false });
+			expect(screen.queryByTestId("quick-details-move-cloud")).not.toBeInTheDocument();
+			expect(screen.getAllByTestId("quick-details-move-host-ao-akl-10")).toHaveLength(1);
+			fireEvent.click(screen.getByTestId("quick-details-move-host-ao-akl-10"));
+			expect(computerMoves.choose).toHaveBeenCalledWith(expect.objectContaining({ hostId: "ao-akl-10", projectId: "proj-9" }));
+			expect(useUiStore.getState().moveSessionTarget).toBeNull();
+			local.unmount();
+
+			computerMoves.choose = vi.fn();
+			computerMoves.targets = [{ hostId: "local", projectId: "proj-1", label: "This computer", projectName: "agent-orchestrator", orchestrator: false }];
+			renderWithProviders(<SessionQuickDetailsPanel hostId="ao-akl-10" onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+			const remoteRow = screen.getByTestId("quick-details-move-row");
+			expect(within(remoteRow).getByText("ao-akl-10")).toBeInTheDocument();
+			fireEvent.pointerDown(remoteRow, { button: 0, ctrlKey: false });
+			expect(screen.getByTestId("quick-details-move-host-ao-akl-10")).toHaveAttribute("aria-checked", "true");
+			fireEvent.click(screen.getByTestId("quick-details-move-local"));
+			expect(computerMoves.choose).toHaveBeenCalledWith(expect.objectContaining({ hostId: "local", projectId: "proj-1" }));
 		});
 	});
 
