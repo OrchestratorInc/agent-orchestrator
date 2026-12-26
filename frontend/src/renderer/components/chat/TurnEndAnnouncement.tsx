@@ -51,8 +51,9 @@ export function TurnEndAnnouncement({ quiet, turns, viewportRef }: {
 	viewportRef: RefObject<HTMLElement | null>;
 }) {
 	const running = useRef(new Set<string>());
-	const [ended, setEnded] = useState<{ count: number; text: string }>();
+	const [ended, setEnded] = useState<{ count: number; texts: string[] }>();
 	useEffect(() => {
+		const texts = new Set<string>();
 		for (const turn of turns) {
 			// A sent message keeps its key when the daemon gives its turn an id; a steered turn keeps its id.
 			const ids = turn.turnId ? [turn.key, turn.turnId] : [turn.key];
@@ -67,18 +68,19 @@ export function TurnEndAnnouncement({ quiet, turns, viewportRef }: {
 				const text = turn.outcome.state !== "completed"
 					? stopped ? outcomeText(stopped) : quiet || turn.switchReplacesOutcome ? undefined : turnOutcomeLabel(turn.outcome)
 					: shown && reply.kind === "message" ? spokenText(reply.text) : undefined;
-				if (text?.trim()) setEnded((current) => ({ count: (current?.count ?? 0) + 1, text: text.trim() }));
+				if (text?.trim()) texts.add(text.trim());
 			}
 		}
+		if (texts.size > 0) setEnded((current) => ({ count: (current?.count ?? 0) + 1, texts: [...texts] }));
 	}, [quiet, turns, viewportRef]);
 	useEffect(() => {
-		if (!ended?.text) return;
-		const clear = window.setTimeout(() => setEnded({ ...ended, text: "" }), CLEAR_AFTER_MS);
+		if (!ended?.texts.length) return;
+		const clear = window.setTimeout(() => setEnded({ ...ended, texts: [] }), CLEAR_AFTER_MS);
 		return () => window.clearTimeout(clear);
 	}, [ended]);
 	useEffect(() => {
 		const seen = running.current;
 		return () => seen.clear();
 	}, []);
-	return <div className="sr-only" role="status">{ended?.text ? <p key={ended.count}>{ended.text}</p> : null}</div>;
+	return <div className="sr-only" role="status">{ended?.texts.map((text) => <p key={`${ended.count}:${text}`}>{text}</p>)}</div>;
 }
