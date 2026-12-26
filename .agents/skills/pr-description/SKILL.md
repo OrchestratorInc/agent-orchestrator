@@ -26,8 +26,8 @@ will do. Give a harder decision the space it deserves.
   The old rule may already be gone. A test in a diff hasn't necessarily run.
   Missing proof means an incomplete draft.
 
-Use counts when they explain review effort. Count additions plus deletions
-in the final PR diff against its merge base. For example, in
+Use counts when they explain review effort. Verify additions plus deletions
+with `git diff --numstat <base>...HEAD` or the final PR file list. For example, in
 [#12990](https://github.com/OrchestratorInc/agent-orchestrator/pull/12990),
 “Why 15 files for a change to replies? The quote has to reach the running
 agent and still appear in chat. Tests account for 103 of 269 changed
