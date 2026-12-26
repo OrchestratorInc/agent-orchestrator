@@ -732,6 +732,16 @@ describe("conversation list row motion", () => {
 	});
 });
 
+describe("row taps", () => {
+	// On iOS a press measured against a stale scroll position is dropped at the finger's first tiny move.
+	it("keeps a press on every step row and the Worked for row while the finger is down", () => {
+		const rows = source.match(/hitSlop=\{STEP_ROW_SLOP\}[^\n]*/g) ?? [];
+		expect(rows.length).toBeGreaterThan(0);
+		for (const row of rows) expect(row).toContain("pressRetentionOffset={STEP_ROW_HOLD}");
+		expect(turnSummarySource).toContain("onPress={onToggle}\n\t\tpressRetentionOffset={STEP_ROW_HOLD}");
+	});
+});
+
 describe("rendered pages", () => {
 	// A cloud session's chat frames its control plane's pages; a machine's chat never does.
 	it("reads a cloud render route only inside a cloud session's chat", () => {
