@@ -3049,16 +3049,19 @@ function SessionReorderList({
 	const dragClickGuard = usePostDragClickGuard();
 	const ids = useMemo(() => entries.map((entry) => entry.key), [entries]);
 	const pinned = useMemo(() => new Set(entries.filter((entry) => isPinnedWorker(entry.session)).map((entry) => entry.key)), [entries]);
+	const listRef = useRef<HTMLUListElement>(null);
 	const draggingRef = useRef(false);
 	const endDrag = useCallback(() => {
 		if (!draggingRef.current) return;
 		draggingRef.current = false;
 		setSessionPreviewDragSuppressed(false);
+		delete listRef.current?.dataset.listDragging;
 	}, []);
 	useEffect(() => endDrag, [endDrag]);
 	const onDragStart = useCallback(() => {
 		draggingRef.current = true;
 		setSessionPreviewDragSuppressed(true);
+		if (listRef.current) listRef.current.dataset.listDragging = "true";
 	}, []);
 	const dropOrder = useCallback<SortableDropOrder>((active, over) => {
 		const activeId = String(active.id);
@@ -3086,7 +3089,7 @@ function SessionReorderList({
 		>
 			<SortableDropLine order={dropOrder} />
 			<SortableContext items={ids} strategy={verticalListSortingStrategy}>
-				<SidebarMenuSub className={className} data-testid={testId}>
+				<SidebarMenuSub className={className} data-testid={testId} ref={listRef}>
 					{entries.map((entry) => renderRow(entry, dragClickGuard.consumeClick))}
 				</SidebarMenuSub>
 			</SortableContext>
