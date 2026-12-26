@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import type { CloudCpProject } from "../lib/cloud-cp/types";
+import { isWebApp } from "../lib/web-app";
 import { useUiStore } from "../stores/ui-store";
 import { useCloudCp } from "./useCloudCp";
 import type { OrchestratorMode } from "./useOrchestratorMode";
@@ -63,7 +64,7 @@ export function useSwitchMyCloudProjects(): (mode: OrchestratorMode) => void {
  * Switches one Cloud project to V2 as its creator opens it there, for everyone
  * in it. It waits its turn behind a switch made in Settings and does nothing once
  * this desktop is back on V1. Anyone else's opening leaves it alone: their own
- * V2 only changes what they see. A switch says so, since it
+ * V2 only changes what they see, and so does the web app's. A switch says so, since it
  * changes the project for everyone in it. Any other failure shows as a toast,
  * and the next opening tries again.
  */
@@ -76,7 +77,7 @@ export function useSwitchOpenedCloudProjectToV2(): (orgId: string, projectId: st
 		scope: MODE_SCOPE,
 		networkMode: "always",
 		mutationFn: async ({ orgId, projectId }: { orgId: string; projectId: string }): Promise<boolean> => {
-			if (queryClient.getQueryData<Settings>(settingsQueryKey)?.orchestratorMode !== "v2") return false;
+			if (isWebApp || queryClient.getQueryData<Settings>(settingsQueryKey)?.orchestratorMode !== "v2") return false;
 			// Only its creator's opening switches it: an organization admin may switch
 			// someone else's project too, but only by choosing to.
 			const [{ user }, { project }] = await Promise.all([client.me(), client.getProject(orgId, projectId)]);

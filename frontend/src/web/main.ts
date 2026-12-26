@@ -35,6 +35,7 @@ async function showSignIn(problem?: "failed" | "unavailable"): Promise<void> {
 }
 
 async function start(): Promise<void> {
+	document.documentElement.classList.add("web-app");
 	const failed = new URLSearchParams(location.search).get("sign_in") === "failed";
 	if (failed) history.replaceState(null, "", `/${location.hash}`);
 	openAddressLink();

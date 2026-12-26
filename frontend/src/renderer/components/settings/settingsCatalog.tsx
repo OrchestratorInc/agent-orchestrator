@@ -4,6 +4,7 @@ import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, Mic, KeyRou
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
+import { AccountMachinesSettings } from "./AccountMachinesSettings";
 import { ApiKeysSection } from "./ApiKeysSection";
 import { BillingSection } from "./BillingSection";
 import { BrowserChromeSection } from "./BrowserChromeSection";
@@ -214,7 +215,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "remoteHosts",
 		icon: Server,
 		label: (t) => t("settings.remoteHosts"),
-		render: (_t, titleHidden) => <RemoteHostsSettings titleHidden={titleHidden} />,
+		render: (_t, titleHidden) => isWebApp ? <AccountMachinesSettings titleHidden={titleHidden} /> : <RemoteHostsSettings titleHidden={titleHidden} />,
 	},
 	{
 		id: "mobile",

@@ -7789,5 +7789,8 @@
 	"webApp.browserNeedsDesktop": "The built-in browser needs the desktop app.",
 	"webApp.openPage": "Open page",
 	"webApp.startTitle": "Start in Cloud or on one of your machines",
-	"webApp.startDescription": "Create a Cloud project, or add a machine that runs Orchestrator."
+	"webApp.startDescription": "Create a Cloud project. Machines on your account show up here on their own.",
+	"webApp.noMachines": "No machines on your account yet.",
+	"webApp.machinesHint": "This list comes from your account. To add a computer, open Orchestrator on it and turn on “{{setting}}” in Settings.",
+	"webApp.machineRefused": "This machine no longer accepts your account. Open Orchestrator on it and sign in again."
 }

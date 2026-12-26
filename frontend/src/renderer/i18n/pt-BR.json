@@ -8084,5 +8084,8 @@
 	"webApp.browserNeedsDesktop": "O navegador integrado precisa do app para desktop.",
 	"webApp.openPage": "Abrir página",
 	"webApp.startTitle": "Comece no Cloud ou em uma das suas máquinas",
-	"webApp.startDescription": "Crie um projeto do Cloud ou adicione uma máquina que execute o Orchestrator."
+	"webApp.startDescription": "Crie um projeto do Cloud. As máquinas da sua conta aparecem aqui sozinhas.",
+	"webApp.noMachines": "Ainda não há máquinas na sua conta.",
+	"webApp.machinesHint": "Esta lista vem da sua conta. Para adicionar um computador, abra o Orchestrator nele e ative “{{setting}}” nas Configurações.",
+	"webApp.machineRefused": "Esta máquina não aceita mais a sua conta. Abra o Orchestrator nela e entre novamente."
 }

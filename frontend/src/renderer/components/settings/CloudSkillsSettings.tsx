@@ -11,6 +11,7 @@ import { cn } from "../../lib/utils";
 import { Pressable } from "../ui/pressable";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
+import { isWebApp } from "../../lib/web-app";
 
 /**
  * Turns Cloud skills off: removes the skills this computer uploaded, then
@@ -71,7 +72,7 @@ export function CloudSkillsRows() {
 
 	return (
 		<>
-			<SettingsRow
+			{isWebApp ? null : <SettingsRow
 				label={t("settings.cloudSkills.label")}
 				description={
 					<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
@@ -80,7 +81,7 @@ export function CloudSkillsRows() {
 				}
 			>
 				<Switch aria-label={t("settings.cloudSkills.label")} checked={current.enabled} disabled={saving} onCheckedChange={(on) => void setEnabled(on)} />
-			</SettingsRow>
+			</SettingsRow>}
 			{current.enabled && teamOrg ? (
 				<SettingsRow label={t("settings.cloudSkills.teamOrg", { org: teamOrg.displayName })} description={t("settings.cloudSkills.teamOrgDescription")}>
 					<Switch

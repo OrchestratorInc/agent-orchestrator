@@ -15,7 +15,7 @@ part. The pages it serves are the desktop renderer, built by
 | `/`, `/s/<code>`, `/app/share#…`, `/open/session/…`, `/open/project/…` | The app. Links the desktop app opens also open here |
 | `/auth/*` | WorkOS sign-in (PKCE), the current account, sign-out |
 | `/api/cloud/v1/*` | AO Cloud, with the account's token added: HTTP, event streams and WebSockets |
-| `/machines*` | The account's machines: list, add, rename, connect |
+| `/machines*` | The account's machines: list, rename, connect |
 | `/host/<hostId>/*` | One machine's daemon API and terminal socket, with that machine's credential added |
 | `/preview/<capability>/*` | One session's artifact files, for sandboxed frames |
 
@@ -47,8 +47,21 @@ editor, and running agents on the computer in front of you. The web app hides
 these or says so. Browsers also keep some shortcuts for themselves (⌘T, ⌘N and
 ⌘W), so use the buttons for those.
 
-A machine must be reachable from the internet: run `ao remote on` there. One
-that is on `--lan-only` cannot be opened from the web.
+## What it shows
+
+Only what is on the signed-in account: Cloud projects, sessions shared with the
+person, and the machines on the account. There is no "this computer" and no way
+to add a machine by address. A machine joins the account from itself (`ao login`
+and `ao remote on`, or the desktop app's Settings) and then appears here. One on
+`--lan-only` cannot be opened from the web.
+
+The interface is always the newest one: Orchestrator V2 and the notifications
+revamp. That is only a view. Opening a project or a machine here never changes
+the mode it runs in, and never sends the browser's defaults to the account; the
+desktop app does both. Opening an orchestrator does start it, or move it from a
+terminal to Chat, as Orchestrator V2 does on the desktop. Appearance and
+shortcuts are kept in the browser, because the account has nowhere to store them
+yet.
 
 ## Develop
 

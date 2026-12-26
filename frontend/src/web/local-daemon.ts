@@ -11,6 +11,11 @@ const EMPTY_READS: Record<string, unknown> = {
 	"/api/v1/sessions": { sessions: [] },
 	"/api/v1/notifications": { notifications: [] },
 	"/api/v1/standalone-terminals": { terminals: [] },
+	"/api/v1/conversations/search": { results: [] },
+	"/api/v1/search/sessions": {
+		coverage: { state: "ready", indexedDocs: 0, indexedSources: 0, pendingSources: 0, unavailableSources: 0, unsupportedSources: 0 },
+		group: "message", limit: 0, offset: 0, query: "", results: [], sort: "relevance", total: 0,
+	},
 };
 
 function answer(status: number, body: unknown): Response {
@@ -28,6 +33,8 @@ export function answerLocalDaemon(method: string, url: URL, controlPlaneUrl: str
 			cloudEnabled: true,
 			cloudControlPlaneUrl: controlPlaneUrl,
 			trackerIntakeEnabled: false,
+			orchestratorMode: "v2",
+			notificationsRevamp: true,
 		});
 	}
 	if (method === "GET" && Object.hasOwn(EMPTY_READS, pathname)) return answer(200, EMPTY_READS[pathname]);

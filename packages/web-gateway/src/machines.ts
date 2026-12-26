@@ -7,8 +7,6 @@ export type MachineHealth = "online" | "unauthorized" | "offline" | "not-a-daemo
 
 const PROBE_TIMEOUT_MS = 8_000;
 const HOST_ID = /^[A-Za-z0-9_-]{1,128}$/;
-const ACCOUNT_TOKEN = /^[0-9a-f]{64}$/;
-const HOST_KEY = /^[A-Za-z0-9_-]{43}$/;
 const DAEMON_SERVICE = "agent-orchestrator-daemon";
 
 export function isMachineId(value: unknown): value is string {
@@ -95,61 +93,5 @@ export async function probeMachine(machine: Machine, allowInsecure: boolean, fet
 		return isRecord(body) && body.service === DAEMON_SERVICE ? "online" : "not-a-daemon";
 	} catch {
 		return "offline";
-	}
-}
-
-export type Registration = { label: string; url: string; token: string; hostKey?: string };
-export type PairResult = { status: "paired"; hostId: string; registration: Registration } | { status: Exclude<MachineHealth, "online"> };
-
-async function askForAccountToken(origin: string, hostId: string, secret: string, userId: string, fetchImpl: typeof fetch): Promise<Response> {
-	return fetchImpl(`${origin}/api/v1/remote-host/account-token`, {
-		method: "POST",
-		redirect: "manual",
-		headers: { ...machineHeaders({ hostId, token: secret }), "x-ao-account-id": userId },
-		signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-	});
-}
-
-/** Spends a one-time pairing code (`ao remote pair`) on a device token; null when the machine refuses it. */
-async function redeemPairingCode(origin: string, hostId: string, code: string, fetchImpl: typeof fetch): Promise<string | null> {
-	const response = await fetchImpl(`${origin}/api/v1/remote-host/devices`, {
-		method: "POST",
-		redirect: "manual",
-		headers: { ...machineHeaders({ hostId, token: code }), "content-type": "application/json" },
-		body: JSON.stringify({ name: "Orchestrator on the web", platform: "web" }),
-		signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-	});
-	const body: unknown = await response.json().catch(() => null);
-	return response.ok && isRecord(body) && body.hostId === hostId && typeof body.token === "string" && body.token !== "" ? body.token : null;
-}
-
-/** Trades a machine's connection password or pairing code for the credential the account keeps; the secret goes no further. */
-export async function pairMachine(
-	input: { label: string; url: string; password: string; expectedHostId?: string },
-	account: { userId: string; takesHostKeys: boolean },
-	allowInsecure: boolean,
-	fetchImpl: typeof fetch,
-): Promise<PairResult> {
-	const origin = machineOrigin(input.url, allowInsecure);
-	if (!origin) return { status: "private" };
-	const identity = await identify(origin, fetchImpl);
-	if ("failure" in identity) return { status: identity.failure === "online" ? "offline" : identity.failure };
-	if (input.expectedHostId && input.expectedHostId !== identity.hostId) return { status: "identity-changed" };
-	try {
-		let response = await askForAccountToken(origin, identity.hostId, input.password, account.userId, fetchImpl);
-		if (response.status === 401) {
-			await response.body?.cancel();
-			const deviceToken = await redeemPairingCode(origin, identity.hostId, input.password, fetchImpl);
-			if (!deviceToken) return { status: "unauthorized" };
-			response = await askForAccountToken(origin, identity.hostId, deviceToken, account.userId, fetchImpl);
-		}
-		const body: unknown = await response.json().catch(() => null);
-		if (response.status === 401 || response.status === 403) return { status: "unauthorized" };
-		if (!response.ok) return { status: "offline" };
-		if (!isRecord(body) || body.hostId !== identity.hostId || typeof body.token !== "string" || !ACCOUNT_TOKEN.test(body.token)) return { status: "not-a-daemon" };
-		const hostKey = account.takesHostKeys && typeof body.hostKey === "string" && HOST_KEY.test(body.hostKey) ? body.hostKey : undefined;
-		return { status: "paired", hostId: identity.hostId, registration: { label: input.label, url: origin, token: body.token, ...(hostKey ? { hostKey } : {}) } };
-	} catch {
-		return { status: "offline" };
 	}
 }

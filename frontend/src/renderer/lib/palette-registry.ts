@@ -8,6 +8,7 @@ import { APP_LOCALES, type AppLocale } from "../i18n/locales";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
 import { captureRendererEvent } from "./telemetry";
+import { isWebApp } from "./web-app";
 import { useUiStore, type ChatFollowUpMode, type ChatSendKeyMode } from "../stores/ui-store";
 import type { ThemePreference, ThemeStyle } from "./theme";
 import { THEMES } from "./theme-palettes";
@@ -157,6 +158,13 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "diagnostics", section: "diagnostics", label: "settings.diagnostics", keywords: ["performance", "cpu", "memory", "monitor"] },
 ];
 
+/** Pages and rows about the computer the desktop app runs on, which the web app's settings leave out. */
+const THIS_COMPUTER_SECTIONS = new Set<GlobalSettingsSection>(["mobile", "browserProfiles", "computerUse", "updates", "diagnostics"]);
+const THIS_COMPUTER_ENTRIES = new Set([
+	"transparency", "session-interface", "default-editor", "version-refresh", "session-retention", "terminal-shell", "privacy", "analytics",
+	"error-events", "developer-mode", "cli-link", "split-panes", "remote-enable", "saved-hosts", "connection-password",
+]);
+
 /** Settings whose values the palette shows and changes in place. */
 export type PalettePreferences = {
 	themePreference: ThemePreference;
@@ -249,6 +257,7 @@ type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; mac?: 
 
 /** Mirrors the settings catalog's and General page's visibility rules for the entries here. */
 function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, mac = false, windows = false, notificationsEnabled = true }: SettingsVisibility): boolean {
+	if (isWebApp && (THIS_COMPUTER_SECTIONS.has(entry.section) || THIS_COMPUTER_ENTRIES.has(entry.id))) return false;
 	if (entry.section === "diagnostics" && !(developerMode && diagnostics)) return false;
 	if (entry.when === "developerMode") return developerMode;
 	if (entry.when === "mac") return mac;

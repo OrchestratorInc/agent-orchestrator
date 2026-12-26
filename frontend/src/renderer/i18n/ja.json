@@ -7809,5 +7809,8 @@
 	"webApp.browserNeedsDesktop": "内蔵ブラウザーにはデスクトップアプリが必要です。",
 	"webApp.openPage": "ページを開く",
 	"webApp.startTitle": "Cloud または自分のマシンで始める",
-	"webApp.startDescription": "Cloud プロジェクトを作成するか、Orchestrator が動作しているマシンを追加してください。"
+	"webApp.startDescription": "Cloud プロジェクトを作成してください。アカウントのマシンは自動的にここに表示されます。",
+	"webApp.noMachines": "アカウントにはまだマシンがありません。",
+	"webApp.machinesHint": "この一覧はアカウントから取得されます。コンピューターを追加するには、そのコンピューターで Orchestrator を開き、設定で「{{setting}}」をオンにしてください。",
+	"webApp.machineRefused": "このマシンはアカウントを受け付けなくなりました。そのマシンで Orchestrator を開き、もう一度サインインしてください。"
 }

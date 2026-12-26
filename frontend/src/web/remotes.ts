@@ -23,7 +23,7 @@ function connectionError(label: string, status: Exclude<ConnectionStatus, "onlin
 		case "private":
 			return new AoError("REMOTE_HOST_PRIVATE_ADDRESS", `${label} has an address that only works on its own network. Turn on remote access on that machine to reach it from the web.`);
 		case "identity-changed":
-			return new AoError("REMOTE_HOST_IDENTITY_CHANGED", `Another machine now answers at the address saved for ${label}. Add it again with its password.`);
+			return new AoError("REMOTE_HOST_IDENTITY_CHANGED", `Another machine now answers at the address saved for ${label}. Open Orchestrator on that machine to put it back on your account.`);
 		case "unknown":
 			return new AoError("REMOTE_HOST_UNKNOWN", `${label} is no longer on your account.`);
 		default:
@@ -57,13 +57,6 @@ export function createRemotesBridge(): Partial<AoBridge["remotes"]> {
 	};
 	const machineUrl = (hostId: string) => `${location.origin}/host/${encodeURIComponent(hostId)}`;
 	const updateUrl = (url: string) => `${machineUrl(byUrl(url).hostId)}/api/v1/remote-host/update`;
-
-	async function pair(input: { label: string; url: string; password: string; expectedHostId?: string }): Promise<RemoteHealth> {
-		const result = await gatewayRequest<Connection>("/machines", { method: "POST", body: input });
-		reading = undefined;
-		if (result.status === "online" || result.status === "offline" || result.status === "unauthorized" || result.status === "not-a-daemon" || result.status === "incompatible") return result.status;
-		throw connectionError(input.label, result.status);
-	}
 
 	async function rename(url: string, label: string): Promise<boolean> {
 		await gatewayRequest(`/machines/${encodeURIComponent(byUrl(url).hostId)}`, { method: "PATCH", body: { label } });
@@ -116,15 +109,6 @@ export function createRemotesBridge(): Partial<AoBridge["remotes"]> {
 		syncAccountHosts: async () => undefined,
 		linkAccountHost: async () => undefined,
 		rename,
-		add: pair,
-		update: async (url, changes) => {
-			const host = byUrl(url);
-			const label = changes.label ?? host.label;
-			if (changes.password) return pair({ label, url: changes.url ?? host.url, password: changes.password, expectedHostId: host.hostId });
-			if (changes.url !== undefined && changes.url !== host.url) throw new AoError("REMOTE_HOST_PASSWORD_REQUIRED", "Enter the machine's password to change its address.");
-			await rename(url, label);
-			return "online";
-		},
 		remove: async () => {
 			reading = undefined;
 		},

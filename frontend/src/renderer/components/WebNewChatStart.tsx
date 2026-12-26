@@ -25,7 +25,6 @@ export function WebNewChatStart({ to }: { to: "/" | "/new" }) {
 	const connecting = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts).some((host) => host.status === "connecting");
 	const listing = useCloudProjectsQuery().isLoading;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
-	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const latest = [...cloudWorkspaces, ...machineWorkspaces]
 		.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && !workspace.shared && !isScratchpadWorkspace(workspace))
 		.reduce<WorkspaceSummary | undefined>((best, workspace) => (best && lastActiveAt(best) >= lastActiveAt(workspace) ? best : workspace), undefined);
@@ -44,10 +43,7 @@ export function WebNewChatStart({ to }: { to: "/" | "/new" }) {
 				scene="board"
 				title={t("webApp.startTitle")}
 				description={t("webApp.startDescription")}
-				actions={<>
-					<Button onClick={requestCreateProject} type="button" variant="primary">{t("shell.newProject")}</Button>
-					<Button onClick={() => openGlobalSettings("remoteHosts")} type="button" variant="secondary">{t("remote.addHost")}</Button>
-				</>}
+				actions={<Button onClick={requestCreateProject} type="button" variant="primary">{t("shell.newProject")}</Button>}
 			/>
 		</div>
 	);

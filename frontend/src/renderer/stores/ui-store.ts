@@ -5,6 +5,7 @@ import type { ToastArt } from "../components/ui/toast-art";
 import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
+import { isWebApp } from "../lib/web-app";
 import { applyPointerCursor, pointerCursorStorageKey, readStoredPointerCursor } from "../lib/pointer-cursor";
 import { sessionUiKey } from "../lib/hosts";
 import { markCloudTried } from "../lib/cloud-tried";
@@ -686,6 +687,8 @@ function initialSidebarOpen() {
 }
 
 function initialQuickDetailsOpen() {
+	// On a phone-sized web page the card would cover the chat.
+	if (isWebApp && window.innerWidth < 768) return false;
 	return getLocalStorage()?.getItem(quickDetailsStorageKey) !== "false";
 }
 
@@ -1744,7 +1747,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			// With the Notifications revamp, a toast with the key of one still showing
 			// replaces it where it is, so work it reports on updates in place instead
 			// of jumping to the front.
-			const index = toast.dedupeKey && state.developerMode && state.notificationsRevamp
+			const index = toast.dedupeKey && (isWebApp || (state.developerMode && state.notificationsRevamp))
 				? state.globalToasts.findIndex((existing) => existing.dedupeKey === toast.dedupeKey)
 				: -1;
 			const globalToasts = index !== -1

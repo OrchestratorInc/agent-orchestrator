@@ -23,6 +23,7 @@ import { useNewOrchestratorAgent } from "./NewOrchestratorAgent";
 import { NewOrchestratorRepos, type PickedRepo, type RepoDraft } from "./NewOrchestratorRepos";
 import { OnboardingBack, OnboardingDialog, OnboardingPreviewMotion, type OnboardingStep, PreviewMascot } from "./OnboardingDialog";
 import { ORCHESTRATOR_OBJECTIVES, type OrchestratorObjective, type OrchestratorObjectiveId } from "./orchestrator-objectives";
+import { isWebApp } from "../../lib/web-app";
 
 /** The order the daemon hands default colours out in (domain.ProjectBotDefaultColors), so new orchestrators continue it. */
 const DEFAULT_COLOR_ORDER: readonly BotColor[] = ["blue", "green", "violet", "amber", "teal", "pink", "orange", "red"];
@@ -170,7 +171,7 @@ export function NewOrchestratorOnboarding() {
 	const localProjects = useWorkspaceQuery().data ?? [];
 	const remoteProjects = useRemoteWorkspaces().data ?? [];
 	const projects = [...localProjects, ...remoteProjects];
-	const [repos, setRepos] = useState<RepoDraft>({ cloud: false, cloudPicked: [] });
+	const [repos, setRepos] = useState<RepoDraft>({ cloud: isWebApp, cloudPicked: [] });
 	// The self-hosted machine it is made on; unset for this computer and Cloud.
 	const hostId = repos.cloud ? undefined : repos.hostId;
 	const offering = useCloudOffering();

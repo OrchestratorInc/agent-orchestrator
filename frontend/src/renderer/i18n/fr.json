@@ -8084,5 +8084,8 @@
 	"webApp.browserNeedsDesktop": "Le navigateur intégré nécessite l'application de bureau.",
 	"webApp.openPage": "Ouvrir la page",
 	"webApp.startTitle": "Commencez dans Cloud ou sur l'une de vos machines",
-	"webApp.startDescription": "Créez un projet Cloud ou ajoutez une machine qui exécute Orchestrator."
+	"webApp.startDescription": "Créez un projet Cloud. Les machines de votre compte apparaissent ici d'elles-mêmes.",
+	"webApp.noMachines": "Aucune machine sur votre compte pour l'instant.",
+	"webApp.machinesHint": "Cette liste provient de votre compte. Pour ajouter un ordinateur, ouvrez-y Orchestrator et activez « {{setting}} » dans les réglages.",
+	"webApp.machineRefused": "Cette machine n'accepte plus votre compte. Ouvrez-y Orchestrator et reconnectez-vous."
 }

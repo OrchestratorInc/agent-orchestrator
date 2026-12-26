@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
+import { isWebApp } from "./web-app";
 
 /**
  * A connect that fails at once (a dead tunnel answers in tens of
@@ -10,6 +11,7 @@ export const RETRY_FEEDBACK_MS = 700;
 
 /** Why an offline host could not be reached, in words the UI can show. */
 export function offlineReason(host: RemoteHost | undefined, t: TFunction): string {
+	if (isWebApp && host?.failureReason === "unauthorized") return t("webApp.machineRefused");
 	if (host?.failureReason === "unauthorized") return t("remote.hostUnauthorized");
 	if (host?.failureReason === "incompatible") return t("remote.hostIncompatible");
 	if (host?.unreachable || host?.missedCheck) return t("remote.notAnswering");

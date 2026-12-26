@@ -1343,6 +1343,26 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	padding-left: var(--size-titlebar-content-offset-mac-panel);
 }
 
+/* The web app on a phone: the page fills the screen, under one row of controls. */
+@media (max-width: 767px) {
+	.web-app {
+		--size-center-panel-inline-inset: 0px;
+		--size-center-panel-bottom-inset: 0px;
+		--size-titlebar-cluster-left-linux-panel: var(--space-2);
+		--size-titlebar-content-offset-linux: calc(var(--space-2) + var(--size-control-md) + var(--space-2));
+	}
+	.web-app .center-panel-surface {
+		border-width: 0;
+		border-radius: 0;
+	}
+	.web-app [data-slot="titlebar-nav"] {
+		top: 0;
+	}
+	.web-app [data-slot="titlebar-history"] {
+		display: none;
+	}
+}
+
 /* Linux: same cluster clearance without the traffic-light reserve. Keep the
  * framed inset in the subtract so Board/title text clears the arrows. */
 .center-panel-shell--titlebar-clearance-linux .center-panel-titlebar {

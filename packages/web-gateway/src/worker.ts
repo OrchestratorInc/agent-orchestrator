@@ -23,7 +23,6 @@ export class Session extends DurableObject<Env> implements Vault {
 	connectMachine(hostId: string) { return this.vault.connectMachine(hostId); }
 	machineTarget(hostId: string) { return this.vault.machineTarget(hostId); }
 	distrustMachine(hostId: string) { return this.vault.distrustMachine(hostId); }
-	pairMachine(input: Parameters<Vault["pairMachine"]>[0]) { return this.vault.pairMachine(input); }
 	renameMachine(hostId: string, label: string) { return this.vault.renameMachine(hostId, label); }
 	createPreviews(hostId: string, sessionIds: string[]) { return this.vault.createPreviews(hostId, sessionIds); }
 	preview(id: string) { return this.vault.preview(id); }

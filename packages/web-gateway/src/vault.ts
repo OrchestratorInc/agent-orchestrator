@@ -1,6 +1,5 @@
 import type { GatewayConfig } from "./config";
-import { isRecord } from "./http";
-import { isMachineId, machineOrigin, machineView, pairMachine, probeMachine, readMachines, verifyMachine, type Machine, type MachineHealth, type MachineView } from "./machines";
+import { isMachineId, machineOrigin, machineView, probeMachine, readMachines, verifyMachine, type Machine, type MachineHealth, type MachineView } from "./machines";
 import { authenticate, jwtClaim, randomToken, type AccountUser, type Grant } from "./workos";
 import { fitHostLabel } from "../../shared/hosts/host-label";
 
@@ -31,7 +30,7 @@ const DIRECTORY_TIMEOUT_MS = 15_000;
 const PREVIEW_MS = 12 * 60 * 60 * 1000;
 const PREVIEW_ID = /^[\w-]{1,128}$/;
 
-type DirectoryRead = { status: "ok"; machines: Machine[]; hostKeys: boolean } | { status: "signed-out" | "unavailable" };
+type DirectoryRead = { status: "ok"; machines: Machine[] } | { status: "signed-out" | "unavailable" };
 
 /**
  * One browser session's secrets: its Orchestrator Cloud tokens and its
@@ -41,7 +40,7 @@ type DirectoryRead = { status: "ok"; machines: Machine[]; hostKeys: boolean } | 
 export class SessionVault {
 	private refreshing: Promise<Credential> | null = null;
 	private reading: Promise<DirectoryRead> | null = null;
-	private directory: { at: number; machines: Machine[]; hostKeys: boolean } | null = null;
+	private directory: { at: number; machines: Machine[] } | null = null;
 	private readonly verified = new Map<string, { url: string; at: number }>();
 
 	constructor(
@@ -130,18 +129,6 @@ export class SessionVault {
 		this.directory = null;
 	}
 
-	async pairMachine(input: { label: string; url: string; password: string; expectedHostId?: string }): Promise<MachineConnection> {
-		const directory = await this.readDirectory(true);
-		if (directory.status !== "ok") return directory;
-		const credential = await this.credential();
-		if (credential.status !== "ok") return credential;
-		const label = fitHostLabel(input.label);
-		const paired = await pairMachine({ ...input, label }, { userId: credential.userId, takesHostKeys: directory.hostKeys }, this.config.allowInsecureHosts, this.fetchImpl);
-		if (paired.status !== "paired") return paired;
-		if (!await this.writeMachine(paired.hostId, paired.registration)) return { status: "unavailable" };
-		return { status: "online", host: { hostId: paired.hostId, label, url: paired.registration.url } };
-	}
-
 	async renameMachine(hostId: string, label: string): Promise<boolean> {
 		const found = await this.machine(hostId);
 		if (found.status !== "ok") return false;
@@ -214,13 +201,13 @@ export class SessionVault {
 
 	private async readDirectory(fresh: boolean): Promise<DirectoryRead> {
 		const cached = this.directory;
-		if (cached && this.now() - cached.at < (fresh ? 0 : DIRECTORY_FRESH_MS)) return { status: "ok", machines: cached.machines, hostKeys: cached.hostKeys };
+		if (cached && this.now() - cached.at < (fresh ? 0 : DIRECTORY_FRESH_MS)) return { status: "ok", machines: cached.machines };
 		this.reading ??= this.fetchDirectory().finally(() => {
 			this.reading = null;
 		});
 		const read = await this.reading;
 		// A Cloud outage must not cut off machines whose credentials are already known.
-		if (read.status === "unavailable" && !fresh && cached && await this.session()) return { status: "ok", machines: cached.machines, hostKeys: cached.hostKeys };
+		if (read.status === "unavailable" && !fresh && cached && await this.session()) return { status: "ok", machines: cached.machines };
 		return read;
 	}
 
@@ -239,15 +226,14 @@ export class SessionVault {
 			}
 			const body: unknown = await response.json();
 			const machines = readMachines(body);
-			const hostKeys = isRecord(body) && body.hostKeys === true;
-			if (await this.session()) this.directory = { at: this.now(), machines, hostKeys };
-			return { status: "ok", machines, hostKeys };
+			if (await this.session()) this.directory = { at: this.now(), machines };
+			return { status: "ok", machines };
 		} catch {
 			return { status: "unavailable" };
 		}
 	}
 
-	private async writeMachine(hostId: string, registration: { label: string; url: string; token: string; hostKey?: string }): Promise<boolean> {
+	private async writeMachine(hostId: string, registration: { label: string; url: string; token: string }): Promise<boolean> {
 		const credential = await this.credential();
 		if (credential.status !== "ok") return false;
 		try {

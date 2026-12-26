@@ -8351,5 +8351,8 @@
 	"webApp.browserNeedsDesktop": "Для встроенного браузера нужно настольное приложение.",
 	"webApp.openPage": "Открыть страницу",
 	"webApp.startTitle": "Начните в Cloud или на одном из своих компьютеров",
-	"webApp.startDescription": "Создайте проект Cloud или добавьте компьютер, на котором работает Orchestrator."
+	"webApp.startDescription": "Создайте проект Cloud. Компьютеры вашего аккаунта появятся здесь сами.",
+	"webApp.noMachines": "В вашем аккаунте пока нет компьютеров.",
+	"webApp.machinesHint": "Этот список берётся из вашего аккаунта. Чтобы добавить компьютер, откройте на нём Orchestrator и включите «{{setting}}» в настройках.",
+	"webApp.machineRefused": "Этот компьютер больше не принимает ваш аккаунт. Откройте на нём Orchestrator и войдите снова."
 }

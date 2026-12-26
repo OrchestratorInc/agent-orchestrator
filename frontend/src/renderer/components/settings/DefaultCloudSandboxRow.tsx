@@ -10,6 +10,7 @@ import { CloudCpError, type CloudCpComputeConnection } from "../../lib/cloud-cp"
 import { cloudMeQueryKey } from "../../lib/cloud-offering";
 import { computeConnectionReady, computeProviderLabel } from "../../lib/compute";
 import { cn } from "../../lib/utils";
+import { isWebApp } from "../../lib/web-app";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -73,7 +74,7 @@ function DefaultCloudSandboxSectionInner() {
 	return (
 		<SettingsSection title={t("settings.cloud")} sectionId="cloudSandbox" grouped>
 			{sandboxChoice ? <DefaultCloudSandboxRowInner /> : null}
-			<CloudSuggestionsSettingRow />
+			{isWebApp ? null : <CloudSuggestionsSettingRow />}
 			<NudgeTipsSettingRow />
 			<CloudSkillsRows />
 		</SettingsSection>

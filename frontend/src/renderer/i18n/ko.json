@@ -7809,5 +7809,8 @@
 	"webApp.browserNeedsDesktop": "내장 브라우저를 사용하려면 데스크톱 앱이 필요합니다.",
 	"webApp.openPage": "페이지 열기",
 	"webApp.startTitle": "Cloud 또는 내 컴퓨터에서 시작",
-	"webApp.startDescription": "Cloud 프로젝트를 만들거나 Orchestrator가 실행 중인 컴퓨터를 추가하세요."
+	"webApp.startDescription": "Cloud 프로젝트를 만드세요. 계정의 컴퓨터는 여기에 자동으로 표시됩니다.",
+	"webApp.noMachines": "아직 계정에 컴퓨터가 없습니다.",
+	"webApp.machinesHint": "이 목록은 계정에서 가져옵니다. 컴퓨터를 추가하려면 해당 컴퓨터에서 Orchestrator를 열고 설정에서 '{{setting}}'을(를) 켜세요.",
+	"webApp.machineRefused": "이 컴퓨터가 더 이상 계정을 허용하지 않습니다. 해당 컴퓨터에서 Orchestrator를 열고 다시 로그인하세요."
 }

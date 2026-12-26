@@ -301,54 +301,22 @@ describe("machine requests", () => {
 	});
 });
 
-describe("adding a machine", () => {
-	it("trades the password for the account's credential", async () => {
+describe("the account's machine list", () => {
+	it("can be renamed here, but a machine joins it only from that machine", async () => {
 		const saved = vi.fn();
-		const { call, signIn } = setup(({ url, method, headers }, body) => {
-			if (url === `${BOX}/api/v1/remote-host/account-token`) {
-				return headers.get("authorization") === "Bearer secret" ? Response.json({ hostId: "box", token: HOST_TOKEN, hostKey: "k".repeat(43) }) : new Response(null, { status: 401 });
-			}
-			if (url === `${CLOUD}/api/cloud/v1/me/hosts/box` && method === "PUT") {
-				saved(JSON.parse(body));
-				return new Response(null, { status: 204 });
-			}
-			return undefined;
+		const { call, signIn } = setup(({ url, method }, body) => {
+			if (url !== `${CLOUD}/api/cloud/v1/me/hosts/box` || method !== "PUT") return undefined;
+			saved(JSON.parse(body));
+			return new Response(null, { status: 204 });
 		});
 		const { cookie } = await signIn();
-		const add = (password: string) => call("/machines", { method: "POST", headers: own(cookie), body: JSON.stringify({ label: " Box ", url: BOX, password }) });
-		expect(await (await add("wrong")).json()).toEqual({ status: "unauthorized" });
+		const send = (path: string, method: string, body: unknown) => call(path, { method, headers: own(cookie), body: JSON.stringify(body) });
+		expect((await send("/machines", "POST", { label: "Mine", url: "https://evil.example", password: "secret" })).status).toBe(404);
+		expect((await send("/api/cloud/v1/me/hosts/box", "PUT", { label: "Mine", url: "https://evil.example", token: HOST_TOKEN })).status).toBe(403);
+		expect((await send("/machines/other", "PATCH", { label: "Mine" })).ok).toBe(false);
 		expect(saved).not.toHaveBeenCalled();
-		const text = await (await add("secret")).text();
-		expect(JSON.parse(text)).toEqual({ status: "online", host: { hostId: "box", label: "Box", url: BOX } });
-		expect(text).not.toContain(HOST_TOKEN);
-		expect(saved).toHaveBeenCalledWith({ label: "Box", url: BOX, token: HOST_TOKEN, hostKey: "k".repeat(43) });
-	});
-
-	it("spends a one-time pairing code once and keeps only the account's credential", async () => {
-		const saved = vi.fn();
-		const spent = vi.fn();
-		const { call, signIn } = setup(({ url, method, headers }, body) => {
-			const bearer = headers.get("authorization");
-			if (url === `${BOX}/api/v1/remote-host/devices`) {
-				if (bearer !== "Bearer code") return new Response(null, { status: 401 });
-				spent();
-				return Response.json({ hostId: "box", token: "device-token", credential: "pairing-code" });
-			}
-			if (url === `${BOX}/api/v1/remote-host/account-token`) {
-				return bearer === "Bearer device-token" ? Response.json({ hostId: "box", token: HOST_TOKEN }) : new Response(null, { status: 401 });
-			}
-			if (url === `${CLOUD}/api/cloud/v1/me/hosts/box` && method === "PUT") {
-				saved(JSON.parse(body));
-				return new Response(null, { status: 204 });
-			}
-			return undefined;
-		});
-		const { cookie } = await signIn();
-		const text = await (await call("/machines", { method: "POST", headers: own(cookie), body: JSON.stringify({ label: "Box", url: BOX, password: "code" }) })).text();
-		expect(JSON.parse(text)).toMatchObject({ status: "online" });
-		expect(text).not.toContain("device-token");
-		expect(spent).toHaveBeenCalledTimes(1);
-		expect(saved).toHaveBeenCalledWith({ label: "Box", url: BOX, token: HOST_TOKEN });
+		expect((await send("/machines/box", "PATCH", { label: " Studio " })).status).toBe(200);
+		expect(saved).toHaveBeenCalledWith({ label: "Studio", url: BOX, token: HOST_TOKEN });
 	});
 });
 

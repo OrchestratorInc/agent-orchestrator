@@ -5,7 +5,7 @@ import { clearSessionCookie, clearSignInCookie, readSessionId, readSignIn, safeR
 import type { MachineFailure, SessionVault } from "./vault";
 import { authenticate, authorizeUrl, logoutUrl, randomToken, sha256 } from "./workos";
 
-type VaultMethods = "open" | "account" | "close" | "credential" | "listMachines" | "connectMachine" | "machineTarget" | "distrustMachine" | "pairMachine" | "renameMachine" | "createPreviews" | "preview";
+type VaultMethods = "open" | "account" | "close" | "credential" | "listMachines" | "connectMachine" | "machineTarget" | "distrustMachine" | "renameMachine" | "createPreviews" | "preview";
 export type Vault = Pick<SessionVault, VaultMethods>;
 
 export type GatewayDeps = {
@@ -123,7 +123,7 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
 			return failure(403, "desktop_required", "Artifact links are published and changed in the Orchestrator desktop app.");
 		}
 		if (request.method === "PUT" && MACHINE_LISTING.test(route)) {
-			return failure(403, "forbidden", "Machines are added and renamed through /machines.");
+			return failure(403, "forbidden", "Machines are renamed through /machines and added on the machine itself.");
 		}
 		const headers = relayedRequestHeaders(request);
 		const session = await vaultFor(request);
@@ -226,14 +226,6 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
 		if (pathname === "/machines" && request.method === "GET") {
 			const list = await vault.listMachines();
 			return list.status === "ok" ? json(200, { hosts: list.hosts }) : machineFailure(request, list.status);
-		}
-		if (pathname === "/machines" && request.method === "POST") {
-			const body = await controlBody(request);
-			const { label, url, password, expectedHostId } = body ?? {};
-			if (typeof label !== "string" || !label.trim() || typeof url !== "string" || typeof password !== "string" || !/^[\x21-\x7e]{1,512}$/.test(password)) {
-				return failure(400, "invalid_request", "A machine needs a name, an address and its password.");
-			}
-			return json(200, await vault.pairMachine({ label, url, password, ...(typeof expectedHostId === "string" ? { expectedHostId } : {}) }));
 		}
 		const [, hostId = "", action = ""] = /^\/machines\/([^/]+)(?:\/(connect|preview))?$/.exec(pathname) ?? [];
 		if (hostId && action === "connect" && request.method === "POST") return json(200, await vault.connectMachine(hostId));
