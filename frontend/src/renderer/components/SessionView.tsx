@@ -2970,8 +2970,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const openSessionPaneRef = useRef<(id: string, side: SplitSide) => void>(() => undefined);
 	openSessionPaneRef.current = (id, side) => {
 		if (id === sessionId) {
-			selectTab(selectedTabKey);
-			focusPaneInput(selectedTabKey);
+			selectTab(SESSION_TAB_KEY);
+			focusPaneInput(SESSION_TAB_KEY);
 			return;
 		}
 		if (!canShowSessionPane(id)) return;
