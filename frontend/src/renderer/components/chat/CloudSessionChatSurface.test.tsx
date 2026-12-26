@@ -545,7 +545,7 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.resumeSessionAgentUsageLimit).not.toHaveBeenCalled();
 		});
 
-		it("saves the model Resume names when only a queued message named it", async () => {
+		it("does not take a queued message's model for a pick", async () => {
 			cloudLive.current = {
 				type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "user-1",
 				chatSettings: {}, canConfigure: true,
@@ -556,9 +556,10 @@ describe("CloudSessionChatSurface", () => {
 			], hasMore: false, nextAfter: 4 });
 			cloudMocks.listChatModels.mockReturnValue(new Promise(() => {}));
 			await renderHeld();
-			await waitFor(() => expect(chat().retryControl.resumeOn).toBe("claude-opus-5-6"));
+			await waitFor(() => expect(chat().snapshot.settings.model).toBe("claude-opus-5-6"));
+			expect(chat().retryControl.resumeOn).toBeUndefined();
 			await act(async () => { await chat().retryControl.resumeOnPick("turn-1"); });
-			expect(cloudMocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, expect.objectContaining({ model: "claude-opus-5-6" }));
+			expect(cloudMocks.setSessionChatSettings).not.toHaveBeenCalled();
 			expect(cloudMocks.resumeSessionAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org-1", session.id, "turn-1");
 		});
 
@@ -575,6 +576,7 @@ describe("CloudSessionChatSurface", () => {
 			expect(chat().retryControl.resumeOn).toBeUndefined();
 			cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "tui" });
 			await act(async () => { await resumed; });
+			expect(cloudMocks.resumeSessionAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org-1", session.id, "turn-1");
 		});
 
 		it("ends the wait when the switch needs a restart to finish", async () => {

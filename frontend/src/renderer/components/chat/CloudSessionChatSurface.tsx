@@ -3503,9 +3503,9 @@ export function CloudSessionChatSurface({
 	});
 	const heldLimit = session.cloud?.agentUsageLimit;
 	const heldModel = useMemo(() => heldLimit ? turnModel(log.events, heldLimit.turnId) : undefined, [heldLimit, log.events]);
-	const movedModel = shownSettings.model && (heldModel ? !sameCloudModel(listedModels, heldModel, shownSettings.model)
-		: handPickedModel.current?.key === settingsKey && handPickedModel.current.model === shownSettings.model);
-	const pickedModel = live?.canConfigure && movedModel ? shownSettings.model : undefined;
+	const movedModel = settings.model && (heldModel ? !sameCloudModel(listedModels, heldModel, settings.model)
+		: handPickedModel.current?.key === settingsKey && handPickedModel.current.model === settings.model);
+	const pickedModel = live?.canConfigure && movedModel ? settings.model : undefined;
 	const resumingHeld = resumeHeldLimit.isPending && resumeHeldLimit.variables.turnId === heldLimit?.turnId;
 	const resumeOn = resumingHeld ? resumeHeldLimit.variables.on
 		: pendingSwitch ? agentLabel(pendingSwitch.harness)
@@ -3513,9 +3513,8 @@ export function CloudSessionChatSurface({
 	const resumeHeld = (turnId: string) => {
 		setSwitchError(undefined);
 		// Also when the pick is the held turn's own model: another may be what was saved last.
-		const model = pickedModel ?? settingsRef.current.settings.model;
 		return resumeHeldLimit.mutateAsync({ turnId, pick: pendingSwitch, on: resumeOn,
-			settings: live?.canConfigure && model ? { ...settingsRef.current.settings, model } : undefined });
+			settings: live?.canConfigure && settings.model ? settings : undefined });
 	};
 	const heldLimitControl: ChatRetryControl | undefined = heldLimit && !readOnly && session.isTerminated !== true ? {
 		retry: resumeHeld,
