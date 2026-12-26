@@ -10,8 +10,11 @@ import { agentName } from "./useChatModelWheel";
 
 type AccountMove = { id: string; targetAccountId?: string };
 
+/** How long until the chat is read again after a move, when the machine did not answer. */
+export const MOVE_READ_RETRY_MS = 3_000;
+
 /** Whether a move is restarting the agent. A finished one counts until the chat is read again: the copy on screen can still say the old agent stopped. */
-export function useAccountMoveRestarting(move: AccountMove | undefined, moving: boolean, readChat: () => Promise<unknown>): boolean {
+export function useAccountMoveRestarting(move: AccountMove | undefined, moving: boolean, readChat: () => Promise<boolean>): boolean {
 	const movingId = moving ? move?.id : undefined;
 	const [watchedId, setWatchedId] = useState<string>();
 	useEffect(() => { if (movingId) setWatchedId(movingId); }, [movingId]);
@@ -21,8 +24,18 @@ export function useAccountMoveRestarting(move: AccountMove | undefined, moving: 
 	useEffect(() => {
 		if (!finished) return;
 		let current = true;
-		void latestRead.current().catch(() => undefined).finally(() => { if (current) setWatchedId(undefined); });
-		return () => { current = false; };
+		let retry: ReturnType<typeof setTimeout> | undefined;
+		const read = async () => {
+			const answered = await latestRead.current().catch(() => false);
+			if (!current) return;
+			if (answered) setWatchedId(undefined);
+			else retry = setTimeout(() => void read(), MOVE_READ_RETRY_MS);
+		};
+		void read();
+		return () => {
+			current = false;
+			clearTimeout(retry);
+		};
 	}, [finished]);
 	return moving || finished;
 }

@@ -40,7 +40,7 @@ const fixtures = vi.hoisted(() => {
 		skills: [],
 		configOptions: [],
 		models: [],
-		refresh: vi.fn(async () => {}),
+		refresh: vi.fn(async () => true),
 		send: vi.fn(async (..._args: unknown[]) => "sent-id"),
 		loadTurnOptions: vi.fn(async () => {}),
 		syncTurnSettings: vi.fn(),
@@ -228,6 +228,7 @@ vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) })
 import { Alert } from "react-native";
 import { ChatSessionScreen, UNANSWERED_LOAD_RETRY_MS } from "./ChatSessionScreen";
 import { resumeSessionAgent } from "../api";
+import { MOVE_READ_RETRY_MS } from "./useChatAccountSwitch";
 import { INTERFACE_HANDOFF_WAIT_MS } from "../session/useInterfaceHandoff";
 
 const session = { id: "worker-1", projectId: "project-1", displayName: "Fix the bug", status: "working", activity: "idle", mode: "chat" } as never;
@@ -955,8 +956,9 @@ describe("Chat while it switches account", () => {
 	});
 
 	it("shows no stopped agent when the move is seen done before the chat is read again", async () => {
-		const read = Promise.withResolvers<void>();
-		fixtures.conversation.refresh.mockReturnValueOnce(read.promise);
+		vi.useFakeTimers();
+		const read = Promise.withResolvers<boolean>();
+		fixtures.conversation.refresh.mockResolvedValueOnce(false).mockReturnValueOnce(read.promise);
 		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "target_starting", targetMode: "chat", sourceAccountId: "a", targetAccountId: "w" };
 		fixtures.conversation.snapshot.controller = { state: "stopped" };
 		await mount();
@@ -964,8 +966,12 @@ describe("Chat while it switches account", () => {
 		await rerender();
 		expect(bannerTitles()).toEqual([]);
 		expect(composer().props.snapshot.controller.state).toBe("ready");
+		// The machine did not answer the first read, so it is read again.
+		await act(async () => { vi.advanceTimersByTime(MOVE_READ_RETRY_MS); });
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(2);
+		expect(bannerTitles()).toEqual([]);
 		// Still stopped in the read made after the move: the agent really is.
-		await act(async () => { read.resolve(); });
+		await act(async () => { read.resolve(true); });
 		expect(bannerTitles()).toEqual(["The agent stopped"]);
 	});
 
@@ -1042,6 +1048,14 @@ describe("Chat while it switches account", () => {
 		await rerender();
 		expect(composer().props).toMatchObject({ disabled: false, pending: false, settingsLocked: true });
 		expect(composer().props.accounts.current.id).toBe("w");
+	});
+
+	it("steers no message into the turn the move stopped, so it waits for the new account", async () => {
+		await mount();
+		expect(composer().props.steerUnavailable).toBe(false);
+		fixtures.interfaceSwitch.transition = move("target_starting");
+		await rerender();
+		expect(composer().props.steerUnavailable).toBe(true);
 	});
 
 	it("still covers the chat when the move needs Orchestrator restarted", async () => {

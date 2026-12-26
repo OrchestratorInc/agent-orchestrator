@@ -185,7 +185,8 @@ export type MobileConversation = {
 	actionError?: string;
 	actionErrors: Partial<Record<ConversationAction, string>>;
 	actionCodes: Partial<Record<ConversationAction, string>>;
-	refresh(): Promise<void>;
+	/** Reads the conversation again. False when the machine did not answer. */
+	refresh(): Promise<boolean>;
 	loadOlder(): Promise<void>;
 	/**
 	 * `ifMissing` loads only when this chat has no catalog of its own yet: the
@@ -396,7 +397,8 @@ export function useMobileConversation(
 	const boardReplyAtRef = useRef(options?.boardReplyAt);
 	boardReplyAtRef.current = options?.boardReplyAt;
 	// The newest `refresh`, for reads scheduled outside it.
-	const refreshRef = useRef<() => Promise<void>>(async () => {});
+	const refreshRef = useRef<() => Promise<boolean>>(async () => false);
+	const lastReadAnswered = useRef(false);
 	const scheduleQuietRetry = useCallback(() => {
 		if (quietRetryTimer.current) return;
 		quietRetryTimer.current = setTimeout(() => {
@@ -461,17 +463,19 @@ export function useMobileConversation(
 	}, [cacheKey, snapshotHarness]);
 
 	const refresh = useCallback(async () => {
-		if (!cfg) return;
+		if (!cfg) return false;
 		// One read at a time, at most one more queued (see refreshQueue): every
 		// answer is shown, where a newer request used to discard the older one's.
 		// On a slow link that left the transcript still for the whole reply.
 		await refreshQueue.run(async (isCurrent) => {
 			const replyAtSent = boardReplyAtRef.current ?? undefined;
+			lastReadAnswered.current = false;
 			try {
 				const live = options?.reviewId
 					? await getReviewerConversationPage(cfg, options.reviewId)
 					: await getConversationPage(cfg, sessionId);
 				if (!mounted.current || !isCurrent()) return;
+				lastReadAnswered.current = true;
 				const old = newestPages.current;
 				const next = withLivePage(old, live);
 				cacheConversationPages(conversationPageCache, cacheKey, old, next);
@@ -511,6 +515,7 @@ export function useMobileConversation(
 				// a host that did not answer. A send waiting to go again says so in its
 				// own bubble. A first load still reports it: the offline states need it.
 				const unanswered = isUnreachableError(cause);
+				lastReadAnswered.current = !unanswered;
 				const quiet = quietRef.current;
 				// The saved page counts as shown from when it is read, before it renders.
 				const shown = newestPages.current.length > 0 || savedPage.current !== undefined;
@@ -543,6 +548,7 @@ export function useMobileConversation(
 				if (mounted.current && isCurrent()) setLoading(false);
 			}
 		});
+		return lastReadAnswered.current;
 	}, [cacheKey, cfg, options?.reviewId, refreshQueue, scheduleQuietRetry, sessionId]);
 	refreshRef.current = refresh;
 

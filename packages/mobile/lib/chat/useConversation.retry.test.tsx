@@ -407,13 +407,14 @@ it("reads a shown conversation again on its own after a quiet failure, until one
 	await mountThenLoseMachine();
 	vi.useFakeTimers();
 	const reads = () => request.mock.calls.filter((call) => call[2]?.method !== "POST" && /\/conversation(\?|$)/.test(String(call[1]))).length;
-	await act(async () => { await conversation.refresh(); });
+	await act(async () => { expect(await conversation.refresh()).toBe(false); });
 	const afterFailure = reads();
 	request.mockImplementation(async () => ({ json: async () => ({ controller: "ready", capabilities: [], messages: [] }) }));
 	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
 	expect(reads()).toBe(afterFailure + 1);
 	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * 3); });
 	expect(reads()).toBe(afterFailure + 1);
+	await act(async () => { expect(await conversation.refresh()).toBe(true); });
 	expect(conversation.error).toBeUndefined();
 });
 
