@@ -320,6 +320,23 @@ func TestAccountHandoffOffClaimsNothing(t *testing.T) {
 	}
 }
 
+func TestAccountHandoffIgnoresCodexEventAfterManualMove(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	hh.enabled.Store(false)
+	failUsageLimitedEvent(t, hh.harness, "CI is failing", usageLimitMessage(domain.HarnessCodex, false, hh.now()))
+	hh.tick(t)
+	hh.advance(time.Minute)
+	if err := hh.st.BindSessionAgentAccount(context.Background(), testSession, hh.provider, handoffTarget, hh.now()); err != nil {
+		t.Fatal(err)
+	}
+	hh.accounts.target = "acct-c"
+	hh.enabled.Store(true)
+	hh.tick(t)
+	if hh.accounts.calls != 0 || len(hh.mover.moves()) != 0 || len(hh.conv.sentMessages()) != 1 {
+		t.Fatalf("stale event after manual move: lookups=%d moves=%d dispatches=%d", hh.accounts.calls, len(hh.mover.moves()), len(hh.conv.sentMessages()))
+	}
+}
+
 func TestAccountHandoffTurnedOffDuringSelectionDoesNotMove(t *testing.T) {
 	hh := newHandoffHarness(t, domain.HarnessCodex)
 	hh.accounts.onTarget = func() { hh.enabled.Store(false) }
@@ -359,9 +376,19 @@ func TestAccountHandoffDoesNotPingPong(t *testing.T) {
 }
 
 func TestAccountHandoffWithdrawsRetryForNewerPrompt(t *testing.T) {
-	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	t.Run("human", func(t *testing.T) {
+		hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+		assertHandoffRetryWithdrawn(t, hh, failUsageLimitedTurn(t, hh.harness, timedUsageLimit))
+	})
+	t.Run("Codex event", func(t *testing.T) {
+		hh := newHandoffHarness(t, domain.HarnessCodex)
+		assertHandoffRetryWithdrawn(t, hh, failUsageLimitedEvent(t, hh.harness, "CI is failing", usageLimitMessage(domain.HarnessCodex, true, hh.now())))
+	})
+}
+
+func assertHandoffRetryWithdrawn(t *testing.T, hh *handoffHarness, source domain.ConversationTurn) {
+	t.Helper()
 	ctx := context.Background()
-	source := failUsageLimitedTurn(t, hh.harness, timedUsageLimit)
 	hh.tick(t)
 	if _, err := hh.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "never mind", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman}); err != nil {
 		t.Fatal(err)
@@ -437,6 +464,77 @@ func TestAccountHandoffSkipsRetryWhenTheSessionLeftTheTarget(t *testing.T) {
 	}
 }
 
+func (hh *handoffHarness) startAccountMove(t *testing.T, target string) domain.SessionInterfaceTransition {
+	t.Helper()
+	ctx := context.Background()
+	next, err := hh.mover.StartAccountTransition(ctx, testSession, target, domain.SessionInterfaceTransitionDrain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, err := hh.st.AdvanceSessionInterfaceTransition(ctx, next.ID, next.Phase, domain.SessionInterfaceTransitionTargetStarting, "", "", "", hh.now())
+	if err != nil || !ok || hh.boundAccount(t) != next.SourceAccountID {
+		t.Fatalf("start successor before binding: %v %v", ok, err)
+	}
+	return next
+}
+
+func (hh *handoffHarness) commitAccountMove(t *testing.T, next domain.SessionInterfaceTransition) {
+	t.Helper()
+	ctx := context.Background()
+	hh.advance(time.Second)
+	if err := hh.st.BindSessionAgentAccount(ctx, testSession, hh.provider, next.TargetAccountID, hh.now()); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := hh.st.AdvanceSessionInterfaceTransition(ctx, next.ID, domain.SessionInterfaceTransitionTargetStarting, domain.SessionInterfaceTransitionCompleted, "", "", "", hh.now())
+	if err != nil || !ok {
+		t.Fatalf("commit successor: %v %v", ok, err)
+	}
+}
+
+func TestAccountHandoffUsesAccountThatStartedQueuedPrompt(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	ctx := context.Background()
+	move := hh.startAccountMove(t, handoffTarget)
+	queued, err := hh.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "continue the task", Origin: domain.MessageOriginHuman, ClientMessageID: uuid.NewString(), Parked: true,
+	})
+	if err != nil || queued.State != domain.TurnStateQueued || len(hh.conv.sentMessages()) != 0 {
+		t.Fatalf("queue during account move: %s %v", queued.State, err)
+	}
+	hh.commitAccountMove(t, move)
+	committed := hh.now()
+	hh.advance(time.Second)
+	if err := hh.svc.DrainQueued(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	running, err := hh.st.TurnByID(ctx, queued.ID)
+	if err != nil || !running.RequestedAt.Before(committed) || running.StartedAt == nil || !running.StartedAt.After(committed) {
+		t.Fatalf("requested=%v committed=%v started=%v err=%v", running.RequestedAt, committed, running.StartedAt, err)
+	}
+	hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: running.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(usageLimitMessage(domain.HarnessCodex, false, hh.now()))})
+	failedTurnSnapshot(t, hh.harness, running.ID)
+	hh.accounts.target = "acct-c"
+	hh.tick(t)
+	if moves := hh.mover.moves(); len(moves) != 2 || moves[1].SourceAccountID != handoffTarget || moves[1].TargetAccountID != "acct-c" {
+		t.Fatalf("moves=%d, want a handoff from the account that ran the queued prompt", len(moves))
+	}
+}
+
+func TestAccountHandoffSkipsRetryWhileAnotherAccountStarts(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	source := failUsageLimitedEvent(t, hh.harness, "CI is failing", usageLimitMessage(domain.HarnessCodex, false, hh.now()))
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	next := hh.startAccountMove(t, "acct-c")
+	hh.tick(t)
+	hh.commitAccountMove(t, next)
+	hh.tick(t)
+	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "skipped" || len(hh.conv.sentMessages()) != 1 {
+		t.Fatalf("retry=%q dispatches=%d while another account starts", retry, len(hh.conv.sentMessages()))
+	}
+}
+
 func TestAccountHandoffDeferredRetrySkipsAfterTheSessionLeftTheTarget(t *testing.T) {
 	h, _ := hibernationHarnessWith(t, "", func(opts *chatsvc.Options) { opts.HibernationEnabled = func() bool { return true } })
 	hh := handoffHarnessFor(t, h, domain.HarnessCodex)
@@ -469,6 +567,12 @@ func TestAccountHandoffDeferredRetrySkipsAfterTheSessionLeftTheTarget(t *testing
 }
 
 func TestAccountHandoffPendingRetrySurvivesHibernation(t *testing.T) {
+	t.Run("same account", func(t *testing.T) { checkHandoffWake(t, false) })
+	t.Run("account changed during wake", func(t *testing.T) { checkHandoffWake(t, true) })
+}
+
+func checkHandoffWake(t *testing.T, switchDuringWake bool) {
+	t.Helper()
 	resumed := newFakeConversation()
 	resumed.turnSeq = 100
 	h, old := hibernationHarnessWith(t, "", func(opts *chatsvc.Options) {
@@ -479,7 +583,13 @@ func TestAccountHandoffPendingRetrySurvivesHibernation(t *testing.T) {
 	})
 	hh := handoffHarnessFor(t, h, domain.HarnessCodex)
 	ctx := context.Background()
-	source := failUsageLimitedTurn(t, h, usageLimitMessage(domain.HarnessCodex, true, h.now()))
+	limit := usageLimitMessage(domain.HarnessCodex, true, h.now())
+	var source domain.ConversationTurn
+	if switchDuringWake {
+		source = failUsageLimitedEvent(t, h, "CI is failing", limit)
+	} else {
+		source = failUsageLimitedTurn(t, h, limit)
+	}
 	hh.tick(t)
 	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
 	if slept, err := h.svc.HibernateChat(ctx, testSession); err != nil || !slept {
@@ -489,6 +599,11 @@ func TestAccountHandoffPendingRetrySurvivesHibernation(t *testing.T) {
 	h.svc.SetWakeCallback(func(ctx context.Context, id domain.SessionID) error {
 		if wakes.Add(1) == 1 {
 			return errors.New("native resume refused")
+		}
+		if switchDuringWake {
+			if err := hh.st.BindSessionAgentAccount(ctx, id, hh.provider, "acct-c", h.now()); err != nil {
+				return err
+			}
 		}
 		record, _, err := hh.st.GetSession(ctx, id)
 		if err != nil {
@@ -515,6 +630,12 @@ func TestAccountHandoffPendingRetrySurvivesHibernation(t *testing.T) {
 	h.advance(time.Minute)
 	hh.tick(t)
 	hh.tick(t)
+	if switchDuringWake {
+		if _, retry := handoffNotes(t, h, source.ID); retry != "skipped" || len(resumed.sentMessages()) != 0 {
+			t.Fatalf("retry=%q sends=%d, want no continuation on the successor account", retry, len(resumed.sentMessages()))
+		}
+		return
+	}
 	if wakes.Load() != 2 || len(resumed.sentMessages()) != 1 {
 		t.Fatalf("wakes=%d sends=%d, want one retry after the second wake", wakes.Load(), len(resumed.sentMessages()))
 	}
@@ -776,6 +897,53 @@ func TestAccountHandoffCancelledMoveKeepsTheQueueHeld(t *testing.T) {
 	assertTurnStaysQueued(t, hh.harness, "queued note")
 	if got := hh.conv.sentTexts(); len(got) != 1 {
 		t.Fatalf("provider received %v, want nothing more on the limited account", got)
+	}
+}
+
+func TestAccountHandoffContinuesCodexEventOnce(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	ctx := context.Background()
+	const event = "CI is failing on PR 12"
+	source := failUsageLimitedEvent(t, hh.harness, event, usageLimitMessage(domain.HarnessCodex, false, hh.now()))
+	hh.tick(t)
+	if moves := len(hh.mover.moves()); moves != 1 || len(hh.conv.sentMessages()) != 1 {
+		t.Fatalf("before commit: moves=%d dispatches=%d, want one each", moves, len(hh.conv.sentMessages()))
+	}
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	hh.tick(t)
+	hh.tick(t)
+	sent := hh.conv.sentMessages()
+	if hh.boundAccount(t) != handoffTarget || len(sent) != 2 {
+		t.Fatalf("account=%s dispatches=%d, want the event and one continuation", hh.boundAccount(t), len(sent))
+	}
+	assertContinuedEvent(t, sent[1], event)
+
+	retryID, found, err := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID)
+	if err != nil || !found {
+		t.Fatalf("retry link: %v %v", found, err)
+	}
+	retry, err := hh.st.TurnByID(ctx, retryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: retry.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(usageLimitMessage(domain.HarnessCodex, true, hh.now()))})
+	failedTurnSnapshot(t, hh.harness, retryID)
+	hh.accounts.target = handoffSource
+	hh.tick(t)
+	after, err := hh.st.TurnByID(ctx, retryID)
+	if err != nil || after.UsageLimit.AutoResume || len(hh.mover.moves()) != 1 || len(hh.conv.sentMessages()) != 2 {
+		t.Fatalf("refused continuation: limit=%+v moves=%d dispatches=%d err=%v", after.UsageLimit, len(hh.mover.moves()), len(hh.conv.sentMessages()), err)
+	}
+}
+
+func TestAccountHandoffCodexEventWithoutRoomDoesNotArmReset(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	hh.accounts.target = ""
+	source := failUsageLimitedEvent(t, hh.harness, "CI is failing", usageLimitMessage(domain.HarnessCodex, true, hh.now()))
+	hh.tick(t)
+	if after, err := hh.st.TurnByID(context.Background(), source.ID); err != nil || after.UsageLimit.AutoResume {
+		t.Fatalf("source limit = %+v, %v, want no automatic reset", after.UsageLimit, err)
 	}
 }
 
