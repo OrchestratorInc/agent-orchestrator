@@ -1,7 +1,7 @@
 import { sessionPreviewUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
 import { BrowserSiteBlockRow, continueLabel, useUserBrowser } from "./BrowserContinueElsewhere";
-import { BrowserImportStart } from "./BrowserImportStart";
+import { BrowserImportStart, CloudSigninsStart, noteCloudSignins } from "./BrowserImportStart";
 import { RutoIllustration } from "./illustrations/RutoIllustration";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import {
@@ -54,6 +54,7 @@ import {
 	Download,
 	Eye,
 	ExternalLink,
+	History,
 	Loader2,
 	Maximize2,
 	Minimize2,
@@ -90,6 +91,7 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuSwitchItem,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { SETTINGS_MENU_ROW, SETTINGS_MENU_SURFACE } from "./settings/SettingsMenuTrigger";
@@ -109,7 +111,7 @@ import { useBrowserDownloads } from "../hooks/useBrowserDownloads";
 import { BrowserDownloadsList } from "./BrowserDownloadsList";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { aoBridge } from "../lib/bridge";
-import { bridgeErrorMessage, CloudSigninsDialog } from "./CloudSigninsDialog";
+import { bridgeErrorMessage, CloudSigninsDialog, type CloudSigninsSent } from "./CloudSigninsDialog";
 import { uiUsage } from "../lib/ui-usage-telemetry";
 import { hostLoopbackUrl, isHostLocalWebLink } from "../lib/loopback";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -761,28 +763,91 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const canUseDevTools = hasNativeBrowser && Boolean(viewId) && Boolean(navState.url || devtoolsState.open);
 	const canTakeScreenshot = hasNativeBrowser && Boolean(viewId) && Boolean(navState.url);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const signinsTarget = session?.cloud && !session.cloud.shared && session.workspaceId
-		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
-		: null;
+	const signinsOrgId = session?.cloud && !session.cloud.shared ? session.cloud.orgId : undefined;
+	const signinsProjectId = session?.workspaceId;
+	const signinsTarget = useMemo(
+		() => (signinsOrgId && signinsProjectId ? { orgId: signinsOrgId, projectId: signinsProjectId } : null),
+		[signinsOrgId, signinsProjectId],
+	);
+	const announceSigninsSent = (saved: CloudSigninsSent) => {
+		if (signinsTarget) noteCloudSignins(signinsTarget, true);
+		refreshSignins();
+		const notes = [
+			t("browser.signins.sent", { count: saved.sites, project: session?.workspaceName }),
+			...(saved.siteDataRefused ? [t("browser.signins.siteDataRefused")] : []),
+			...(saved.partitionedDropped ? [t("browser.signins.partitionedDropped")] : []),
+			...(saved.skippedOrigins > 0 ? [t("browser.signins.siteDataTooBig")] : []),
+			...(saved.failed > 0 ? [t("browser.signins.notReloaded", { count: saved.failed })] : []),
+		];
+		showGlobalToast(notes.join(" "), undefined, "top-center");
+	};
 	const [signinsOpen, setSigninsOpen] = useState(false);
 	const queryClient = useQueryClient();
 	const refreshSignins = useCallback(() => {
 		const queryKey = ["cloud-browser-signins"];
 		void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));
 	}, [queryClient]);
-	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
+	useEffect(() => setSigninsOpen(false), [signinsTarget]);
+	const [keepSignins, setKeepSignins] = useState<boolean | null>(null);
+	const [keepConfirmOpen, setKeepConfirmOpen] = useState(false);
+	const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+	const keepGeneration = useRef(0);
+	const readKeepSignins = useCallback((target: { orgId: string; projectId: string }) => {
+		const generation = ++keepGeneration.current;
+		aoBridge.cloud.browserSigninsStatus(target).then(
+			(status) => {
+				if (keepGeneration.current === generation) setKeepSignins(status.keepFromSessions);
+			},
+			() => undefined,
+		);
+	}, []);
 	const clearSignins = useCallback(async () => {
 		if (!signinsTarget) return;
 		const project = session?.workspaceName;
+		const generation = ++keepGeneration.current;
 		try {
 			const cleared = await aoBridge.cloud.clearBrowserSignins(signinsTarget);
 			refreshSignins();
-			const done = t("browser.signins.cleared", { project });
-			showGlobalToast(cleared.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: cleared.failed })}` : done, undefined, "top-center");
+			noteCloudSignins(signinsTarget, false);
+			const notes = [
+				t("browser.signins.cleared", { project }),
+				...(keepSignins ? [t("browser.signins.keepOff", { project })] : []),
+				...(cleared.failed > 0 ? [t("browser.signins.notReloaded", { count: cleared.failed })] : []),
+			];
+			if (keepGeneration.current === generation) {
+				setKeepSignins((current) => (current === null ? null : false));
+				readKeepSignins(signinsTarget);
+			}
+			showGlobalToast(notes.join(" "), undefined, "top-center");
 		} catch (reason) {
+			if (keepGeneration.current === generation) readKeepSignins(signinsTarget);
 			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
 		}
-	}, [session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
+	}, [keepSignins, readKeepSignins, refreshSignins, session?.workspaceName, showGlobalToast, signinsTarget, t]);
+	useEffect(() => {
+		setKeepSignins(null);
+		setKeepConfirmOpen(false);
+		setClearConfirmOpen(false);
+		if (!signinsTarget) return;
+		readKeepSignins(signinsTarget);
+		return () => {
+			keepGeneration.current += 1;
+		};
+	}, [readKeepSignins, signinsTarget]);
+	const changeKeepSignins = useCallback(async (keep: boolean) => {
+		if (!signinsTarget) return;
+		const project = session?.workspaceName;
+		const generation = ++keepGeneration.current;
+		try {
+			const kept = await aoBridge.cloud.keepBrowserSignins({ ...signinsTarget, keep });
+			if (keepGeneration.current === generation) setKeepSignins(kept.keepFromSessions);
+			const done = t(keep ? "browser.signins.keepOn" : "browser.signins.keepOff", { project });
+			showGlobalToast(kept.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: kept.failed })}` : done, undefined, "top-center");
+		} catch (reason) {
+			if (keepGeneration.current === generation) readKeepSignins(signinsTarget);
+			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
+		}
+	}, [readKeepSignins, session?.workspaceName, showGlobalToast, signinsTarget, t]);
 	const browserDownloads = useBrowserDownloads();
 	const [downloadsOpen, setDownloadsOpen] = useState(false);
 	const knownDownloadIds = useRef<Set<string> | null>(null);
@@ -1812,10 +1877,20 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 											<Cookie aria-hidden="true" />
 											<span className="flex-1">{t("browser.signins.menuSend")}</span>
 										</DropdownMenuItem>
-										<DropdownMenuItem className="gap-2" onSelect={() => void clearSignins()}>
+										<DropdownMenuItem className="gap-2" onSelect={() => setClearConfirmOpen(true)}>
 											<CircleMinus aria-hidden="true" />
 											<span className="flex-1">{t("browser.signins.menuClear")}</span>
 										</DropdownMenuItem>
+										{keepSignins !== null ? (
+											<DropdownMenuSwitchItem
+												checked={keepSignins}
+												className="gap-2"
+												onSelect={() => (keepSignins ? void changeKeepSignins(false) : setKeepConfirmOpen(true))}
+											>
+												<History aria-hidden="true" />
+												<span className="flex-1">{t("browser.signins.menuKeep")}</span>
+											</DropdownMenuSwitchItem>
+										) : null}
 									</>
 								) : null}
 								{closedTabs.length > 0 ? (
@@ -1831,11 +1906,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				{signinsTarget ? (
 					<CloudSigninsDialog
 						onOpenChange={setSigninsOpen}
-						onSent={(sites, failed) => {
-							refreshSignins();
-							const done = t("browser.signins.sent", { count: sites, project: session?.workspaceName });
-							showGlobalToast(failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: failed })}` : done, undefined, "top-center");
-						}}
+						onSent={announceSigninsSent}
 						open={signinsOpen}
 						orgId={signinsTarget.orgId}
 						projectId={signinsTarget.projectId}
@@ -1858,6 +1929,19 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			{browserAddressBar}
 			<div className="flex shrink-0 items-center gap-0.5">{browserToolbarActions}</div>
 		</div>
+	);
+	const localImportStart = (
+		<BrowserImportStart
+			blank={navState.url === "" && !isBlankTabLoading}
+			fallback={
+				<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-xs text-muted-foreground">
+					{navState.error ? null : <RutoIllustration className="mb-3" scene="browser" size="panel" />}
+					<p>{t("browser.emptyUrl")}</p>
+				</div>
+			}
+			onUseProfile={switchToImportedProfile}
+			profileId={hasNativeBrowser ? profileState.profileId : null}
+		/>
 	);
 	return (
 		<div
@@ -2042,17 +2126,18 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						/>
 					</div>
 					{showStaticPreview ? <StaticPreview url={navState.url} /> : null}
-					<BrowserImportStart
-						blank={navState.url === "" && !isBlankTabLoading}
-						fallback={
-							<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-xs text-muted-foreground">
-								{navState.error ? null : <RutoIllustration className="mb-3" scene="browser" size="panel" />}
-								<p>{t("browser.emptyUrl")}</p>
-							</div>
-						}
-						onUseProfile={switchToImportedProfile}
-						profileId={hasNativeBrowser ? profileState.profileId : null}
-					/>
+					{signinsTarget && hasNativeBrowser ? (
+						<CloudSigninsStart
+							blank={navState.url === "" && !isBlankTabLoading}
+							fallback={localImportStart}
+							onSent={announceSigninsSent}
+							orgId={signinsTarget.orgId}
+							projectId={signinsTarget.projectId}
+							projectName={session?.workspaceName}
+						/>
+					) : (
+						localImportStart
+					)}
 					{isBlankTabLoading ? (
 						<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
 							<div
@@ -2083,6 +2168,35 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					) : null}
 				</div>
 			</div>
+			<ConfirmDialog
+				open={keepConfirmOpen}
+				title={t("browser.signins.keepTitle")}
+				description={
+					<>
+						<p>{t("browser.signins.keepBody", { project: session?.workspaceName })}</p>
+						<p className="mt-1">{t("browser.signins.keepShared")}</p>
+					</>
+				}
+				confirmLabel={t("browser.signins.keepConfirm")}
+				onConfirm={() => {
+					setKeepConfirmOpen(false);
+					void changeKeepSignins(true);
+				}}
+				onOpenChange={setKeepConfirmOpen}
+			/>
+			<ConfirmDialog
+				open={clearConfirmOpen}
+				title={t("browser.signins.clearTitle", { project: session?.workspaceName })}
+				description={t("browser.signins.clearBody", { project: session?.workspaceName })}
+				confirmLabel={t("browser.signins.clearConfirm")}
+				destructive
+				initialFocus="cancel"
+				onConfirm={() => {
+					setClearConfirmOpen(false);
+					void clearSignins();
+				}}
+				onOpenChange={setClearConfirmOpen}
+			/>
 			<ConfirmDialog
 				open={pendingProfileSwitch !== null}
 				title={t("browser.profile.switchTitle")}

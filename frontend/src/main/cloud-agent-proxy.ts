@@ -25,8 +25,8 @@ import { previewCertificate } from "./preview-certificate";
 // The agent browser can drive the person's logged-in pages: a socket or an
 // upload is taken only from the viewer's own origin.
 export type CloudAgentProxy = {
-	/** The session's agent browser for its agent tab; "" when the sandbox has none. With startBrowser, also one the agent has not used yet, and "forbidden" when the person may only view the session. */
-	agentBrowserUrl: (baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser?: unknown) => Promise<string>;
+	/** The session's agent browser for its agent tab; "" when the sandbox has none. With startBrowser, also one the agent has not used yet, and "forbidden" when the person may only view the session. With withPage, "" while its browser shows no page. */
+	agentBrowserUrl: (baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser?: unknown, withPage?: unknown) => Promise<string>;
 	/** Whether a URL is one of the agent-browser viewers this proxy serves now. */
 	isAgentBrowserUrl: (url: string) => boolean;
 	close: () => Promise<void>;
@@ -247,7 +247,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 	};
 
 	return {
-		agentBrowserUrl: async (baseUrl, orgId, sessionId, startBrowser) => {
+		agentBrowserUrl: async (baseUrl, orgId, sessionId, startBrowser, withPage) => {
 			const base = parseCloudBaseUrl(baseUrl);
 			if (typeof orgId !== "string" || typeof sessionId !== "string" || !ID.test(orgId) || !ID.test(sessionId)) {
 				throw new Error("invalid cloud agent browser session");
@@ -280,7 +280,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 				return "forbidden";
 			}
 			if (startBrowser === true && probe?.ok) await probe.body?.cancel().catch(() => undefined);
-			else if (!(await agentBrowserRunning(probe))) return "";
+			else if (!(await agentBrowserRunning(probe, withPage === true))) return "";
 			const key = await loadKey();
 			const { port, hosts } = await running(key);
 			// Its own origin per session, unguessable without the secret.

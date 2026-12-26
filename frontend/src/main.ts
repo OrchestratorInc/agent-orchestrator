@@ -5422,9 +5422,9 @@ registerCloudFolderPushIpc(ipcMain, {
 	chosenFolder: isChosenFolder,
 });
 registerCloudSigninsIpc(ipcMain, {
-	readCookies: (sourceId, profileIds, signal) => {
+	readSignins: (sourceId, profileIds, signal) => {
 		if (!browserProfileImporter) throw new AoError("BROWSER_IMPORT_UNAVAILABLE", "Browser import is unavailable.");
-		return browserProfileImporter.readCookies(sourceId, profileIds, signal);
+		return browserProfileImporter.readSignins(sourceId, profileIds, signal);
 	},
 	controlPlaneUrl: cloudControlPlaneUrl,
 	getToken: () => getCloudAccessToken(cloudDataDir()),
@@ -5444,8 +5444,8 @@ registerCloudMoveArtifactsIpc(ipcMain, {
 		return trustedShellWebContents.get(contents?.id) === contents;
 	},
 });
-ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser: unknown) =>
-	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId, startBrowser));
+ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser: unknown, withPage: unknown) =>
+	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId, startBrowser, withPage));
 ipcMain.handle("cloudCp:desktopEndpoint", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
 	cloudDesktopProxy.desktopEndpoint(baseUrl, orgId, sessionId));
 

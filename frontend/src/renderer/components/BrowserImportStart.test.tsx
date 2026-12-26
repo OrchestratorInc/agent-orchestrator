@@ -1,15 +1,28 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AoBridge } from "../../preload";
 import type { BrowserImportResult, BrowserImportSource } from "../../shared/browser-profile-import";
-import { BROWSER_IMPORT_START_DISMISSED_KEY, BrowserImportStart, resetBrowserImportStartCache } from "./BrowserImportStart";
+import { aoBridge } from "../lib/bridge";
+import {
+	BROWSER_IMPORT_START_DISMISSED_KEY,
+	BrowserImportStart,
+	CLOUD_SIGNINS_START_DISMISSED_KEY,
+	CloudSigninsStart,
+	noteCloudSignins,
+	resetBrowserImportStartCache,
+} from "./BrowserImportStart";
 
 let importResult: BrowserImportResult | undefined;
 
 vi.mock("./settings/BrowserImportDialog", () => ({
 	BrowserImportDialog: ({ open, initialSourceId, onImported }: { open: boolean; initialSourceId?: string; onImported: (result?: BrowserImportResult) => void }) =>
 		open ? <button onClick={() => onImported(importResult)} type="button">{`finish import from ${initialSourceId}`}</button> : null,
+}));
+
+vi.mock("./CloudSigninsDialog", () => ({
+	CloudSigninsDialog: ({ open, initialSourceId, onSent }: { open: boolean; initialSourceId?: string; onSent: (saved: { sites: number }) => void }) =>
+		open ? <button onClick={() => onSent({ sites: 2 })} type="button">{`send from ${initialSourceId}`}</button> : null,
 }));
 
 const PROFILE = "11111111-1111-4111-8111-111111111111";
@@ -149,5 +162,64 @@ describe("BrowserImportStart", () => {
 		expect(screen.getByRole("button", { name: /Firefox/ })).toBeTruthy();
 		await waitFor(() => expect(hasSiteData).toHaveBeenCalledTimes(2));
 		expect(discover).toHaveBeenCalledTimes(1);
+	});
+
+	describe("in a Cloud session", () => {
+		beforeEach(() => window.localStorage.removeItem(CLOUD_SIGNINS_START_DISMISSED_KEY));
+
+		function renderCloud(onSent = vi.fn()) {
+			render(<CloudSigninsStart blank fallback={<p>Local start</p>} onSent={onSent} orgId="org-1" projectId="ws-1" projectName="Shop" />);
+			return onSent;
+		}
+
+		it("offers a project with no Cloud sign-ins the browsers to send from, and hides once they are sent", async () => {
+			const status = vi.spyOn(aoBridge.cloud, "browserSigninsStatus").mockResolvedValue({ keepFromSessions: false, saved: false });
+			const onSent = renderCloud();
+
+			expect(await screen.findByRole("heading", { name: "Bring your sign-ins to Cloud" })).toBeTruthy();
+			expect(screen.getByText(/agent's browser in Shop/)).toBeTruthy();
+			expect(screen.queryByRole("button", { name: /Google Chrome/ })).toBeNull();
+			expect(status).toHaveBeenCalledWith({ orgId: "org-1", projectId: "ws-1" });
+			await userEvent.click(screen.getByRole("button", { name: /Firefox/ }));
+			await userEvent.click(screen.getByRole("button", { name: "send from firefox" }));
+
+			expect(onSent).toHaveBeenCalledWith({ sites: 2 });
+			expect(screen.queryByTestId("browser-import-start")).toBeNull();
+			expect(screen.getByText("Local start")).toBeTruthy();
+		});
+
+		it.each([
+			{ answer: { keepFromSessions: false, saved: true }, why: "has sign-ins" },
+			{ answer: { keepFromSessions: true, saved: false }, why: "keeps its sessions' sign-ins" },
+			{ answer: { keepFromSessions: null }, why: "cannot say" },
+		])("falls back to the local start when the project $why", async ({ answer }) => {
+			vi.spyOn(aoBridge.cloud, "browserSigninsStatus").mockResolvedValue(answer);
+			renderCloud();
+
+			expect(await screen.findByText("Local start")).toBeTruthy();
+			expect(screen.queryByTestId("browser-import-start")).toBeNull();
+		});
+
+		it("hides when sign-ins are sent another way, and offers again once they are cleared", async () => {
+			vi.spyOn(aoBridge.cloud, "browserSigninsStatus").mockResolvedValue({ keepFromSessions: false, saved: false });
+			renderCloud();
+			expect(await screen.findByRole("heading", { name: "Bring your sign-ins to Cloud" })).toBeTruthy();
+
+			act(() => noteCloudSignins({ orgId: "org-1", projectId: "ws-1" }, true));
+			expect(screen.queryByTestId("browser-import-start")).toBeNull();
+			expect(screen.getByText("Local start")).toBeTruthy();
+
+			act(() => noteCloudSignins({ orgId: "org-1", projectId: "ws-1" }, false));
+			expect(await screen.findByRole("heading", { name: "Bring your sign-ins to Cloud" })).toBeTruthy();
+		});
+
+		it("falls back to the local start for good on Skip", async () => {
+			vi.spyOn(aoBridge.cloud, "browserSigninsStatus").mockResolvedValue({ keepFromSessions: false, saved: false });
+			renderCloud();
+			await userEvent.click(await screen.findByRole("button", { name: "Skip, start fresh" }));
+
+			expect(screen.getByText("Local start")).toBeTruthy();
+			expect(window.localStorage.getItem(CLOUD_SIGNINS_START_DISMISSED_KEY)).toBe("1");
+		});
 	});
 });

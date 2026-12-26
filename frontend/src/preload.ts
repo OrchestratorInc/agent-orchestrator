@@ -94,7 +94,7 @@ import {
 import type { MoveArtifactsDownload, MoveArtifactsDownloaded, MoveArtifactsProgress, MoveArtifactsUpload, MoveArtifactsUploaded } from "./shared/cloud-move-artifacts";
 import type { LocalLoginInput, LocalRegisterInput } from "./main/cloud-auth-local";
 import type { PushFolderInput, PushFolderPreview, PushFolderResult } from "./main/cloud-folder-push";
-import type { CloudSigninsPrepared, CloudSigninsSaved } from "./main/cloud-browser-signins";
+import type { CloudSigninsKept, CloudSigninsPrepared, CloudSigninsSaved, CloudSigninsStatus } from "./main/cloud-browser-signins";
 export type { PushFolderInput, PushFolderPreview, PushFolderResult };
 import type {
 	CloudCpProxyRequestInit,
@@ -1356,6 +1356,10 @@ const api = {
 		discardBrowserSignins: () => ipcRenderer.invoke("cloudSignins:discard") as Promise<void>,
 		clearBrowserSignins: (input: { orgId: string; projectId: string }) =>
 			ipcRenderer.invoke("cloudSignins:clear", input) as Promise<CloudSigninsSaved>,
+		browserSigninsStatus: (input: { orgId: string; projectId: string }) =>
+			ipcRenderer.invoke("cloudSignins:status", input) as Promise<CloudSigninsStatus>,
+		keepBrowserSignins: (input: { orgId: string; projectId: string; keep: boolean }) =>
+			ipcRenderer.invoke("cloudSignins:keep", input) as Promise<CloudSigninsKept>,
 		// The context a sign-in that just completed added (CloudSignInContext),
 		// with its account, taken once; null when there is none.
 		takePendingSignIn: () => ipcRenderer.invoke("cloud:takePendingSignIn") as Promise<CloudPendingSignIn | null>,
@@ -1390,8 +1394,8 @@ const api = {
 			ipcRenderer.send("cloudCp:closeStream", streamId);
 		},
 		/** A cloud session's agent browser for its agent tab; "" when its sandbox has none. */
-		agentBrowserUrl: (baseUrl: string, orgId: string, sessionId: string, startBrowser?: boolean) =>
-			ipcRenderer.invoke("cloudCp:agentBrowserUrl", baseUrl, orgId, sessionId, startBrowser === true) as Promise<string>,
+		agentBrowserUrl: (baseUrl: string, orgId: string, sessionId: string, startBrowser?: boolean, withPage?: boolean) =>
+			ipcRenderer.invoke("cloudCp:agentBrowserUrl", baseUrl, orgId, sessionId, startBrowser === true, withPage === true) as Promise<string>,
 		/** Loopback HTTP/WS endpoints for a cloud session's isolated virtual desktop. */
 		desktopEndpoint: (baseUrl: string, orgId: string, sessionId: string) =>
 			ipcRenderer.invoke("cloudCp:desktopEndpoint", baseUrl, orgId, sessionId) as Promise<{ httpUrl: string; wsUrl: string } | null>,
