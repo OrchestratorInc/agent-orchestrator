@@ -8432,7 +8432,7 @@
 	"settings.slack.tryAgain": "Повторите попытку.",
 	"settings.slack.connectFailed": "Не удалось подключить Slack",
 	"settings.slack.signInFirst": "Войдите в Orchestrator Cloud и снова подключите Slack.",
-	"settings.slack.notStartedHere": "Ссылка устарела или была открыта не отсюда. Снова подключите Slack в настройках.",
+	"settings.slack.notStartedHere": "Время на подключение истекло, или оно было начато не здесь. Снова подключите Slack в настройках.",
 	"settings.slack.canceled": "Вы отменили подключение в Slack.",
 	"settings.slack.slackRefused": "Slack не одобрил подключение. Повторите попытку.",
 	"settings.slack.connectedToast": "Подключено к {{team}}",

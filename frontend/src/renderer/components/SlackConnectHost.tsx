@@ -16,24 +16,30 @@ import { useUiStore } from "../stores/ui-store";
  */
 export function SlackConnectHost() {
 	const { t } = useTranslation();
-	const { client, ready, loading, baseUrl, userId } = useCloudCp();
+	const { client, ready, loading, baseUrl, userId } = useCloudCp(true, { forAccount: true });
 	const { loading: gateLoading } = useCloudGate();
 	const { status } = useCloudSession();
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const [answer, setAnswer] = useState<SlackReturn | null>(null);
+	const [answers, setAnswers] = useState<SlackReturn[]>([]);
+	const answer = answers[0];
 
 	useEffect(() => {
-		const take = () => void aoBridge.cloud.takePendingSlackReturn().then((next) => { if (next) setAnswer(next); });
-		const stop = aoBridge.cloud.onSlackReturn(take);
-		take();
+		const take = async () => {
+			for (let next = await aoBridge.cloud.takePendingSlackReturn(); next; next = await aoBridge.cloud.takePendingSlackReturn()) {
+				const taken = next;
+				setAnswers((waiting) => [...waiting, taken]);
+			}
+		};
+		const stop = aoBridge.cloud.onSlackReturn(() => void take());
+		void take();
 		return stop;
 	}, []);
 
 	const settled = !gateLoading && !loading && status !== "loading";
 	useEffect(() => {
 		if (!answer || !settled) return;
-		setAnswer(null);
+		setAnswers((waiting) => waiting.slice(1));
 		const failed = (body: string) => showGlobalToast(t("settings.slack.connectFailed"), body, "error");
 		if (!ready) {
 			failed(t("settings.slack.signInFirst"));
@@ -48,8 +54,10 @@ export function SlackConnectHost() {
 			failed(t(answer.error === "access_denied" ? "settings.slack.canceled" : "settings.slack.slackRefused"));
 			return;
 		}
-		void client.connectSlack(attempt.orgId, { state: answer.state, code: answer.code }).then((response) => {
-			queryClient.setQueryData(slackConnectionQueryKey(attempt), response);
+		void client.connectSlack(attempt.orgId, { state: answer.state, code: answer.code }).then(async (response) => {
+			const queryKey = slackConnectionQueryKey(attempt);
+			await queryClient.cancelQueries({ queryKey });
+			queryClient.setQueryData(queryKey, response);
 			showGlobalToast(t("settings.slack.connectedToast", { team: response.connection?.teamName ?? "Slack" }), undefined, "success");
 		}, (error: unknown) => failed(slackErrorMessage(error, t, t("settings.slack.tryAgain"))));
 	}, [answer, settled, ready, client, baseUrl, userId, queryClient, showGlobalToast, t]);

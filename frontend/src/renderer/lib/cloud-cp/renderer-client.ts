@@ -52,13 +52,14 @@ export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit,
 	return new Response(body, { status: result.status, headers: result.headers });
 };
 
-export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
+/** With `account`, its requests are sent only while that account is signed in. */
+export function createRendererCloudCpClient(baseUrl: string, account?: string): CloudCpClient {
 	// Funnel telemetry (cloud-telemetry.ts) wraps the client; it passes results
 	// and errors through unchanged.
 	const client = createCloudCpClient({
 		baseUrl,
 		getToken: async () => MAIN_PROCESS_TOKEN,
-		fetchImpl: cloudCpFetch,
+		fetchImpl: (input, init) => cloudCpFetch(input, init, account),
 		onForbidden: () => {
 			void queryClient.invalidateQueries({ queryKey: ["cloud-org"] });
 			void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });

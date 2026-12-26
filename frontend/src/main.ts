@@ -5484,14 +5484,12 @@ ipcMain.handle("cloud:openSharedArtifactWindow", (_event, viewerUrl: unknown) =>
 });
 
 // Slack's answer to connecting a workspace (ao-app://slack), held until the
-// renderer takes it. Only the newest: an earlier one was given up.
-let pendingSlackReturn: SlackReturn | undefined;
+// renderer takes it. Any page can open that link, so one does not replace
+// another, and only the renderer knows which was asked for.
+const MAX_PENDING_SLACK_RETURNS = 5;
+const pendingSlackReturns: SlackReturn[] = [];
 
-ipcMain.handle("cloud:takePendingSlackReturn", () => {
-	const answer = pendingSlackReturn;
-	pendingSlackReturn = undefined;
-	return answer ?? null;
-});
+ipcMain.handle("cloud:takePendingSlackReturn", () => pendingSlackReturns.shift() ?? null);
 
 function isShareDeepLink(raw: string): boolean {
 	try {
@@ -5582,9 +5580,10 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	if (isSlackDeepLink(url)) {
 		const answer = parseSlackReturnLink(url);
 		if (!answer) return;
-		pendingSlackReturn = answer;
+		pendingSlackReturns.push(answer);
+		if (pendingSlackReturns.length > MAX_PENDING_SLACK_RETURNS) pendingSlackReturns.shift();
 		const contents = getShellWebContents();
-		if (contents && !contents.isDestroyed() && !contents.isLoading()) contents.send("cloud:slackReturn");
+		if (contents && !contents.isDestroyed()) contents.send("cloud:slackReturn");
 		return;
 	}
 	// Stripe Checkout and the Customer Portal return here (via the control

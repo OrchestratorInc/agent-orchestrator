@@ -83,7 +83,7 @@ export function parseSlackReturnLink(raw: string): SlackReturn | null {
 		return values.length === 1 && pattern.test(values[0]) ? values[0] : undefined;
 	};
 	const state = only("state", /^[\w-]{20,200}$/);
-	if (!state) return null;
+	if (!state || (params.has("code") && params.has("error"))) return null;
 	const error = only("error", /^\w{1,64}$/);
 	if (error) return { state, error };
 	const code = only("code", /^[\w.-]{1,512}$/);

@@ -923,6 +923,7 @@ export function toCloudWorkspace(project: CloudCpProject, sessions: CloudCpSessi
 		...(project.identity && !project.standaloneAgent ? { identity: project.identity } : {}),
 		...(project.orchestratorMode ? { cloudOrchestratorMode: project.orchestratorMode } : {}),
 		...(project.createdByUserId ? { cloudCreatedByUserId: project.createdByUserId } : {}),
+		...(project.privateOrchestrator ? { cloudPrivateOrchestrator: true } : {}),
 		...(project.repositoryUrl && !project.standaloneAgent ? { repo: project.repositoryUrl } : {}),
 		// Cloud projects run in control-plane sandboxes; there is no local folder.
 		path: "",

@@ -111,6 +111,7 @@ describe("parseSlackReturnLink", () => {
 		`ao-app://slack?state=${"s".repeat(43)}&state=${"t".repeat(43)}&code=12.34`,
 		`ao-app://slack?state=${"s".repeat(43)}&code=1&code=2`,
 		`ao-app://slack?state=${"s".repeat(43)}&code=%3Cscript%3E`,
+		`ao-app://slack?state=${"s".repeat(43)}&code=12.34&error=access_denied`,
 		`https://slack?state=${"s".repeat(43)}&code=12.34`,
 	])("refuses %s", (raw) => {
 		expect(parseSlackReturnLink(raw)).toBeNull();
