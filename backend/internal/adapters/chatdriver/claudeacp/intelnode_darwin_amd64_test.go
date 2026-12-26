@@ -15,7 +15,7 @@ import (
 // checks that V8 really crashes, and checks that the repair yields a Node that
 // runs JIT-compiled code. AO_TEST_BROKEN_NODE runs it against a shipped
 // binary (such as a release's acp-runtime Node) instead. It needs an Intel Mac that enforces the entitlement
-// (the reports are on macOS 15) and node on PATH; elsewhere it skips.
+// (macOS 15 in the reports, macOS 26.6.2 on a physical Intel MacBook Pro) and node on PATH; elsewhere it skips.
 func TestJITCapableNodeRepairsRealIntelNode(t *testing.T) {
 	broken := os.Getenv("AO_TEST_BROKEN_NODE")
 	if broken == "" {
@@ -28,9 +28,7 @@ func TestJITCapableNodeRepairsRealIntelNode(t *testing.T) {
 		t.Fatalf("smoke test broken Node: %v", err)
 	}
 	if !crashed {
-		// Not every Intel Mac enforces it: macOS 26 runners run this Node
-		// fine, while the #6621 reports are on macOS 15. Without the crash
-		// there is nothing to repair, and jitCapableNode keeps the Node.
+		// A macOS 26 CI runner did not enforce it; a physical Intel Mac on 26.6.2 does.
 		if os.Getenv("AO_REQUIRE_NODE_JIT_REPRO") == "1" {
 			t.Fatal("Node signed without allow-unsigned-executable-memory did not crash, but AO_REQUIRE_NODE_JIT_REPRO=1 requires the #6621 crash")
 		}

@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -33,8 +35,8 @@ import (
 // entitlements it needs, and launches the adapter with the copy. The app
 // bundle itself is never modified, so its signature stays intact.
 
-// jitSmokeScript runs long enough for V8 to tier the loop up to optimized code.
-const jitSmokeScript = `let s=0;for(let i=0;i<1e8;i++)s+=i;console.log("ok")`
+// jitSmokeScript runs about ten times the iterations V8 needs to enter TurboFan OSR code.
+const jitSmokeScript = `let s=0;for(let i=0;i<1e7;i++)s+=i;console.log("ok")`
 
 const jitSmokeTimeout = 60 * time.Second
 
@@ -70,6 +72,7 @@ var (
 var (
 	jitNodesMu sync.Mutex
 	jitNodes   = map[string]string{}
+	jitCheck   *jitCheckRun
 )
 
 // jitCapableNode returns the Node executable the adapter should run in place
@@ -78,16 +81,66 @@ func jitCapableNode(ctx context.Context, node string) (string, error) {
 	if jitRepairGOOS != "darwin" || jitRepairGOARCH != "amd64" {
 		return node, nil
 	}
-	jitNodesMu.Lock()
-	defer jitNodesMu.Unlock()
-	if cached, ok := jitNodes[node]; ok {
-		return cached, nil
+	for {
+		jitNodesMu.Lock()
+		if cached, ok := jitNodes[node]; ok {
+			jitNodesMu.Unlock()
+			return cached, nil
+		}
+		run, started := jitCheck, false
+		if run == nil {
+			run, started = &jitCheckRun{done: make(chan struct{})}, true
+			jitCheck = run
+			// WithoutCancel: a canceled caller must not abort a shared re-sign.
+			go run.check(context.WithoutCancel(ctx), node)
+		}
+		jitNodesMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-run.done:
+		}
+		if started {
+			return run.resolved, run.err
+		}
 	}
-	resolved, settled, err := resolveJITCapableNode(ctx, node)
-	if err == nil && settled {
-		jitNodes[node] = resolved
+}
+
+// jitCheckTimeout stops a hung codesign, since no caller can cancel the check.
+const jitCheckTimeout = 5 * time.Minute
+
+type jitCheckRun struct {
+	done     chan struct{}
+	resolved string
+	err      error
+}
+
+func (r *jitCheckRun) check(ctx context.Context, node string) {
+	ctx, cancel := context.WithTimeout(ctx, jitCheckTimeout)
+	defer cancel()
+	var settled bool
+	defer func() {
+		jitNodesMu.Lock()
+		if r.err == nil && settled {
+			jitNodes[node] = r.resolved
+		}
+		jitCheck = nil
+		jitNodesMu.Unlock()
+		close(r.done)
+	}()
+	r.resolved, settled, r.err = resolveJITCapableNode(ctx, node)
+}
+
+// WarmIntelNode runs the Intel Mac Node check at daemon start.
+func WarmIntelNode(ctx context.Context, log *slog.Logger) {
+	if jitRepairGOOS != "darwin" || jitRepairGOARCH != "amd64" {
+		return
 	}
-	return resolved, err
+	started := time.Now()
+	_, err := resolveRuntime(ctx)
+	if log != nil {
+		log.Info("claude chat: packaged Node checked at startup", "duration", time.Since(started), "error", err)
+	}
 }
 
 // resolveJITCapableNode picks the Node to launch. settled is false when the
@@ -159,6 +212,7 @@ func repairNodeJIT(ctx context.Context, node string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	removeStaleJITStages(root)
 	// Keyed by the source binary's digest, so an AO update with a new Node
 	// gets a fresh copy instead of reusing a stale one.
 	finalDir := filepath.Join(root, sum[:16])
@@ -200,9 +254,28 @@ func repairNodeJIT(ctx context.Context, node string) (string, error) {
 		return "", errors.Errorf("re-signed Node does not run JavaScript: %w", err)
 	}
 	if err := os.Rename(stage, finalDir); err != nil {
+		// Another daemon sharing this root installed its copy first.
+		if nodeRunsJIT(ctx, finalNode) == nil {
+			return finalNode, nil
+		}
 		return "", errors.Errorf("install re-signed Node: %w", err)
 	}
 	return finalNode, nil
+}
+
+// Far past jitCheckTimeout: no live repair in any daemon owns an older stage.
+const staleJITStageAge = time.Hour
+
+func removeStaleJITStages(root string) {
+	entries, _ := os.ReadDir(root)
+	for _, entry := range entries {
+		if !strings.Contains(entry.Name(), ".tmp-") {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > staleJITStageAge {
+			_ = os.RemoveAll(filepath.Join(root, entry.Name()))
+		}
+	}
 }
 
 func fileSHA256(path string) (string, error) {
@@ -257,9 +330,9 @@ func defaultRunNodeSmoke(ctx context.Context, node string) (int, string, error) 
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		code := exitErr.ExitCode()
-		if code < 0 && strings.Contains(exitErr.String(), "trap") {
-			// Killed by SIGTRAP without a shell to translate it into 133.
-			code = 133
+		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			// Match the signal number: darwin also names SIGABRT "abort trap".
+			code = 128 + int(ws.Signal())
 		}
 		return code, stderr.String(), nil
 	}
