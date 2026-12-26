@@ -1988,8 +1988,8 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 								<DropdownMenuTrigger asChild>
 									<Button
 										aria-label={t("remote.hostActions", { label })}
-										// oxlint-disable-next-line shadcn/no-restyle -- the sidebar's shared row-action class, as on this heading's Retry and every orchestrator row's ⋯ button
-										className={`size-5 ${ROW_ACTION_BUTTON_CLASS}`}
+										// oxlint-disable-next-line shadcn/no-restyle -- the sidebar's row-action classes (ROW_ACTION_BUTTON_CLASS), as on this heading's Retry and every orchestrator row's ⋯ button
+										className="size-5 sidebar-icon-action [&_svg]:size-icon-sm"
 										data-orchestrator-place-menu=""
 										onBlur={() => setMenuFocused(false)}
 										onFocus={(event) => setMenuFocused(event.currentTarget.matches(":focus-visible"))}
