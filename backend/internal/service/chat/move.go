@@ -245,12 +245,12 @@ func keepQueueForMove(ctx context.Context, store Store, conversationID string, m
 	if err := keep(messages); err != nil {
 		return err
 	}
-	if err := store.FailPendingInputs(ctx, conversationID, "", now); err != nil {
-		return err
+	if len(queued) > 0 {
+		if _, err := store.CancelAllQueuedTurns(ctx, conversationID, now); err != nil {
+			return err
+		}
 	}
-	if len(queued) == 0 {
-		return nil
-	}
-	_, err = store.CancelAllQueuedTurns(ctx, conversationID, now)
-	return err
+	// An error here would drop the saved queue; a question left open can still be answered.
+	_ = store.FailPendingInputs(ctx, conversationID, "", now)
+	return nil
 }
