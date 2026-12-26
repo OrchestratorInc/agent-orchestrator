@@ -1,7 +1,10 @@
 package session
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/jpeg"
 	"runtime"
 	"testing"
 
@@ -146,7 +149,11 @@ func TestGetWorkspaceFileBlobPreviewsImageWithTrailingSpace(t *testing.T) {
 }
 
 func TestWorkspaceImageRecognizesJFIFCaseInsensitively(t *testing.T) {
-	jpegBytes := "\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 1, 1)), nil); err != nil {
+		t.Fatal(err)
+	}
+	jpegBytes := encoded.String()
 	repo := newWorkspaceRepo(t)
 	writeWorkspaceFile(t, repo, "image.JFIF", jpegBytes)
 	st := newFakeStore()

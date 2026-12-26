@@ -1,6 +1,7 @@
 package controllers_test
 
 import (
+	"bytes"
 	"compress/gzip"
 	"compress/zlib"
 	"context"
@@ -9,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"net/http"
@@ -734,7 +737,11 @@ func TestUpdateArtifactFileLeavesTheOriginalIntactWhenTheWriteFails(t *testing.T
 }
 
 func TestArtifactFileServesJFIFAsJPEGCaseInsensitively(t *testing.T) {
-	jpegBytes := "\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 1, 1)), nil); err != nil {
+		t.Fatal(err)
+	}
+	jpegBytes := encoded.String()
 	srv, _ := artifactFileServer(t, map[string]string{"image.JFIF": jpegBytes})
 	res, body := getArtifactFile(t, srv, "image.JFIF", "")
 	if res.StatusCode != http.StatusOK {
