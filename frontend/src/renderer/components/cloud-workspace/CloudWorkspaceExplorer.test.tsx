@@ -279,7 +279,7 @@ describe("CloudWorkspaceExplorer", () => {
 			cloud: { orgId: "org-1", sandboxProvider: "freestyle", runtimeState: "stopped", startupError: { code: "repository_checkout_failed", message: "The repository checkout failed.", at: "2026-10-31T00:00:00Z" } },
 		});
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-		expect(resumeSession).toHaveBeenCalledWith("org-1", "session-1");
+		expect(resumeSession).toHaveBeenCalledWith("org-1", "session-1", { reason: "restart" });
 		expect(retrySessionStartup).not.toHaveBeenCalled();
 	});
 
@@ -288,7 +288,7 @@ describe("CloudWorkspaceExplorer", () => {
 		retrySessionStartup.mockReset().mockResolvedValue({});
 		renderExplorer({ ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", runtimeState: "terminated" } });
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-		expect(resumeSession).toHaveBeenCalledWith("org-1", "session-1");
+		expect(resumeSession).toHaveBeenCalledWith("org-1", "session-1", { reason: "restart" });
 		expect(retrySessionStartup).not.toHaveBeenCalled();
 	});
 

@@ -2824,7 +2824,7 @@ export function CloudSessionChatSurface({
 		if (!cloud || !ready || planHeld || liveRef.current.connected || liveRef.current.terminated) return;
 		let active = true;
 		// Shared with the session view's own resume, so opening sends one request.
-		resumeCloudSession(client, cloud.orgId, session.id).catch((error: unknown) => {
+		resumeCloudSession(client, cloud.orgId, session.id, "open").catch((error: unknown) => {
 			if (!active || !(error instanceof CloudCpError)) return;
 			// A session deleted under this view says so, and a plan's usage limit
 			// shows in the limit nudge; any other refusal leaves the session's own

@@ -251,6 +251,27 @@ describe("resumeCloudSession", () => {
 		await expect(resumeCloudSession(client, "org", "s")).resolves.toEqual({});
 		expect(resumeSession).toHaveBeenCalledTimes(2);
 	});
+
+	it("sends what asked for the resume with it, the first caller's when others join its request", async () => {
+		const answers: ((value: unknown) => void)[] = [];
+		const resumeSession = vi.fn(() => new Promise((resolve, reject) => { answers.push((value) => (value instanceof Error ? reject(value) : resolve(value))); }));
+		const client = { resumeSession } as unknown as Parameters<typeof resumeCloudSession>[0];
+		const opened = resumeCloudSession(client, "org", "s", "open");
+		const shell = resumeCloudSession(client, "org", "s", "shell");
+		expect(shell).toBe(opened);
+		expect(resumeSession).toHaveBeenCalledOnce();
+		expect(resumeSession).toHaveBeenLastCalledWith("org", "s", { reason: "open" });
+		// A refusal reaches every caller as before, and the next ask sends its own reason.
+		answers[0]?.(new Error("terminated"));
+		await expect(Promise.all([opened, shell])).rejects.toThrow("terminated");
+		const again = resumeCloudSession(client, "org", "s", "shell");
+		expect(resumeSession).toHaveBeenLastCalledWith("org", "s", { reason: "shell" });
+		answers[1]?.({});
+		await expect(again).resolves.toEqual({});
+		// Without a reason the call is the one it always was.
+		void resumeCloudSession(client, "org", "other");
+		expect(resumeSession).toHaveBeenLastCalledWith("org", "other");
+	});
 });
 
 describe("one start request per session", () => {

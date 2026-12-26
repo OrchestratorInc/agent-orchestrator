@@ -182,6 +182,7 @@ import type { CloudCpCreditLedger,
 	CloudCpHarnessVersionsResponse,
 	CloudCpSessionDeletedResponse,
 	CloudCpSessionListResponse,
+	CloudCpResumeReason,
 	CloudCpResumeSessionResponse,
 	CloudCpRestoreSessionResponse,
 	CloudCpForkSessionResponse,
@@ -700,7 +701,8 @@ export interface CloudCpClient {
 	resumeSession(
 		orgId: string,
 		sessionId: string,
-		options?: CloudCpRequestOptions,
+		/** reason is sent as `?reason=`: what asked for the resume. */
+		options?: CloudCpRequestOptions & { reason?: CloudCpResumeReason },
 	): Promise<CloudCpResumeSessionResponse>;
 	/**
 	 * Turns on or off whether a session paused for the plan's usage window or
@@ -1730,6 +1732,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		resumeSession: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/resume`, {
+				query: { reason: o?.reason },
 				signal: o?.signal,
 			}),
 		setSessionPausedAutoResume: (orgId, sessionId, enabled, o) =>
