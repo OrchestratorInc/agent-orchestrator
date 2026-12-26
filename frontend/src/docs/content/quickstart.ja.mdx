@@ -7,7 +7,7 @@ translatedFrom: 3c3d3a6282e6
 このガイドでは、デスクトップアプリで最初のタスクを進める流れを説明します。リポジトリを追加し、ワーカーを起動し、その作業を追いかけ、結果をレビューします。
 
 <Callout type="info" title="ターミナルやコーディングエージェントから">
-	リポジトリで `ao setup --json` を実行すると、デーモンの起動、エージェントと GitHub の確認、プロジェクトの登録を 1 つのコマンドで行えます。続けて `ao task start "<brief>" --wait` でタスクを渡して開始を確認し、`ao task status <task-id>` で進み具合を追います。[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
+	リポジトリで `ao setup --json` を実行すると、デーモンの起動、エージェントと GitHub の確認、プロジェクトの登録を 1 つのコマンドで行えます。デスクトップアプリがなくても動きます。アプリのないマシンでは [CLI だけをインストール](/installation#install-the-cli-only)してください。続けて `ao task start "<brief>" --wait` でタスクを渡して開始を確認します。Chat のオーケストレーターなら、`ao task wait <task-id> --until done` で結果を待てます。Terminal UI のオーケストレーターのタスクはこの方法では待てないため、`ao task status <task-id>` で状態を確認し、続きはそのターミナルで見ます。[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
 </Callout>
 
 <Callout type="info" title="始める前に">
@@ -118,7 +118,7 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 任意の CLI
 
-CLI は、アプリが管理するデーモンに接続する薄いクライアントです。スクリプトやターミナル中心の作業に便利ですが、通常のデスクトップでの利用には必要ありません。`ao` はアプリに同梱されており、可能な場合は初回起動時に `PATH` にリンクされます。Homebrew cask を使うと必ず `PATH` に追加されます。それ以外の場合の場所は[インストール](/installation#where-ao-is)に記載しています。コーディングエージェントに Orchestrator のセットアップと操作を任せるには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
+CLI は、ローカルのデーモンに接続する薄いクライアントです。デーモンは、デスクトップアプリが開いている間はアプリが実行し、アプリがない場合は `ao serve` で実行します。スクリプトやターミナル中心の作業に便利ですが、通常のデスクトップでの利用には必要ありません。`ao` はアプリに同梱されており、可能な場合は初回起動時に `PATH` にリンクされます。Homebrew cask を使うと必ず `PATH` に追加されます。それ以外の場合の場所は[インストール](/installation#where-ao-is)に記載しています。コーディングエージェントに Orchestrator のセットアップと操作を任せるには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
 
 ```bash
 ao status

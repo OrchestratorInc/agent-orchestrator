@@ -15,13 +15,15 @@ translatedFrom: 282b3a04bf68
 <span id="install-the-cli-only" />
 ## CLI だけをインストールする
 
-macOS と Linux（arm64 / x64）では、デスクトップアプリなしで `ao` とそのデーモンだけをインストールできます。インストーラーは最新リリースのホストパッケージをダウンロードし、SHA-256 を確認して `~/.ao/host` に置き、`~/.local/bin/ao` を書き込みます。`sudo` は不要です。
+コーディングエージェントやサーバー向けに、macOS と Linux（arm64 / x64）では、デスクトップアプリなしで `ao` とそのデーモンだけをインストールできます。インストーラーは最新リリースのホストパッケージ（約 110 MB）をダウンロードし、SHA-256 を確認して `~/.ao/host` に置き、`~/.local/bin/ao` を書き込みます。`sudo` は不要です。
 
 ```bash
 curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ```
 
-続けてリポジトリで `ao setup` を実行します。`ao update` で更新できます。オプションは[英語版](https://docs.orchestrator.inc/installation#install-the-cli-only)を参照してください。
+続けてリポジトリで `ao setup` を実行します。`ao update` で更新できます。デーモンが実行中の場合は、更新後に `ao stop` と `ao serve` で再起動してください。オプションは[英語版](https://docs.orchestrator.inc/installation#install-the-cli-only)を参照してください。
+
+デスクトップアプリは後から追加できます。同じ `~/.ao` を使うので、プロジェクトとセッションは引き継がれます。ターミナルでは、ここでインストールした CLI が引き続き動きます。この CLI はアプリと一緒には更新されず、新しいアプリがアップグレードしたデータを古い `ao` で開くことはできません。アプリのインストールや更新の後に `ao update` を実行するか、設定の **一般** に別の `ao` が動いていると表示されたら **このアプリの ao を使う** を選びます。
 
 <span id="optional-macos-install-with-homebrew" />
 <span id="install-with-a-package-manager" />
@@ -70,6 +72,7 @@ brew install --cask agent-orchestrator
 | ディスクイメージまたは zip（macOS） | `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` |
 | Windows のインストーラーまたは winget | アプリのインストールフォルダー内の `resources\daemon\ao.exe` |
 | Linux の `.deb` または `.rpm` | アプリのインストールフォルダー内の `resources/daemon/ao` |
+| CLI インストーラー（macOS、Linux） | `~/.local/bin/ao`（または `$AO_INSTALL_BIN_DIR/ao`）。`~/.ao/host/current/resources/daemon/ao` を実行します |
 
 cask を使わない場合は、`ao` をフルパスで実行するか、シェルのプロファイルにエイリアスを追加します。エイリアスは対話シェルでのみ有効で、スクリプトからは見えません。スクリプトではフルパスか、リンクした `ao` を使ってください。
 
@@ -79,7 +82,7 @@ alias ao='"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao"'
 
 cask を使わずに、macOS または `.deb`・`.rpm` でインストールした Linux で短い `ao` の名前を使うには、**Settings → General** を開き、**ao command** の横の **Install** を選びます。新規インストールでは、`PATH` に `ao` がまだなく、`/usr/local/bin`、`/opt/homebrew/bin`（macOS）、`~/.local/bin`、`~/bin` のいずれかが `PATH` にあってパスワードなしで書き込める場合、初回起動時にこのリンクが自動で作成されます。これらのフォルダがどれも使えない場合、**Install** はリンクを `~/.local/bin` に置き、**Add to PATH** を表示します。これはシェルの起動ファイル（`.zshrc`、fish の `config.fish`、Linux では `.bashrc`）に 1 行追加します。[CLI を実行する](/cli#run-the-cli)を参照してください。AppImage のインストールではこの行は表示されません。
 
-`ao status` を実行して、動作することを確認します。プロジェクトやセッションを操作するコマンドは、デスクトップアプリが開いている必要があります。これらのコマンドが通信するデーモンをアプリが実行しているためです。コーディングエージェントから Orchestrator を操作するには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
+`ao status` を実行して、動作することを確認します。プロジェクトやセッションを操作するコマンドには、実行中のデーモンが必要です。デスクトップアプリは開いている間デーモンを実行し、アプリがない場合は `ao serve` で起動します。コーディングエージェントから Orchestrator を操作するには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
 
 <span id="set-up-from-a-terminal-or-a-coding-agent" />
 ## ターミナルやコーディングエージェントからセットアップする

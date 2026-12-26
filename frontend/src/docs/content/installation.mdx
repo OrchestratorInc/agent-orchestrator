@@ -14,13 +14,13 @@ The desktop app is the recommended install. It runs the local daemon, needs no g
 <span id="install-the-cli-only" />
 ## Install the CLI only
 
-On a server, a VM, or a machine where you don't want the desktop app, install just the `ao` command and its daemon. The installer supports macOS and Linux on arm64 and x64; Linux arm64 has no desktop app, so this is its only install. Windows is not supported by the installer; use the desktop app there.
+For a coding agent, a server, a VM, or a machine where you don't want the desktop app, install just the `ao` command and its daemon. The installer supports macOS and Linux on arm64 and x64; Linux arm64 has no desktop app, so this is its only install. Windows is not supported by the installer; use the desktop app there.
 
 ```bash
 curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ```
 
-The installer downloads the headless host package for your machine from the latest GitHub release, checks its SHA-256, installs it under `~/.ao/host`, and writes `~/.local/bin/ao`, a small launcher that runs `~/.ao/host/current/resources/daemon/ao`. It needs no `sudo`, installs no desktop app, and writes nothing outside `~/.ao` except that launcher. The package brings its own Node runtime, but not Git; install Git yourself. The installer itself needs `tar`, `gzip`, and `shasum`, `sha256sum` or `openssl`, plus `curl` unless you install a local bundle with `--bundle`. On Linux it needs glibc (Ubuntu 22.04, Debian 12, or newer); musl distributions such as Alpine are not supported.
+The installer downloads the headless host package for your machine (about 110 MB) from the latest GitHub release, checks its SHA-256, installs it under `~/.ao/host`, and writes `~/.local/bin/ao`, a small launcher that runs `~/.ao/host/current/resources/daemon/ao`. It needs no `sudo`, installs no desktop app, and writes nothing outside `~/.ao` except that launcher. The package brings its own Node runtime, but not Git; install Git yourself. The installer itself needs `tar`, `gzip`, and `shasum`, `sha256sum` or `openssl`, plus `curl` unless you install a local bundle with `--bundle`. On Linux it needs glibc (Ubuntu 22.04, Debian 12, or newer); musl distributions such as Alpine are not supported.
 
 | Option | Effect |
 | --- | --- |
@@ -33,7 +33,9 @@ Pass options after `sh -s --`, for example `curl -fsSL https://orchestrator.inc/
 
 To install without network access, download the installer and the package first, then run `sh install.sh --bundle ao-host-linux-x64.tar.gz --sha256 <hex>`.
 
-Then run `ao setup` in your repository. Without the desktop app, `ao serve` runs the daemon in the background (`ao setup` starts it when needed), `ao stop` stops it, and `ao service install` keeps it running across logins and reboots on macOS and Linux. On Linux a user service stops when you log out unless lingering is on: on a headless server, run `loginctl enable-linger $USER` once (`ao service install` and `ao service status` print this command when it is needed). To update later, run `ao update` or the installer again. See [Run the CLI](/cli#run-the-cli) and the [command reference](/cli/commands).
+Then run `ao setup` in your repository. Without the desktop app, `ao serve` runs the daemon in the background (`ao setup` starts it when needed), `ao stop` stops it, and `ao service install` keeps it running across logins and reboots on macOS and Linux. On Linux a user service stops when you log out unless lingering is on: on a headless server, run `loginctl enable-linger $USER` once (`ao service install` and `ao service status` print this command when it is needed). To update later, run `ao update` or the installer again, then restart a running daemon with `ao stop` and `ao serve`. See [Run the CLI](/cli#run-the-cli) and the [command reference](/cli/commands).
+
+You can add the desktop app later: it uses the same `~/.ao`, so your projects and sessions carry over. Your terminal keeps running the CLI you installed here, which doesn't update with the app, and an older `ao` can't open data that a newer app has upgraded. After the app installs or updates, run `ao update`, or choose **Use this app's ao** when **Settings → General** says your terminal runs a different `ao`.
 
 <span id="optional-macos-install-with-homebrew" />
 ## Install with a package manager

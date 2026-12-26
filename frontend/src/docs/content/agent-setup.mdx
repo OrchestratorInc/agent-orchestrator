@@ -18,7 +18,7 @@ Read this page as Markdown at [/agent-setup.md](/agent-setup.md). The complete g
    export PATH="$HOME/.local/bin:$PATH"
    ```
 
-   The installer only prints how to add `~/.local/bin` (or `$AO_INSTALL_BIN_DIR`) to `PATH`, so the `export` line makes `ao` callable in this shell; it is harmless when the folder is already there. On Windows, or when the person wants the desktop app, install the app instead; it bundles `ao`. See [Find `ao`](#find-ao).
+   The installer only prints how to add `~/.local/bin` (or `$AO_INSTALL_BIN_DIR`) to `PATH`, so the `export` line makes `ao` callable in this shell; it is harmless when the folder is already there. If the installer says `~/.local/bin/ao` belongs to something else, it leaves that file alone and prints the full path to use instead. The download is about 110 MB. On Windows, or when the person wants the desktop app, install the app instead; it bundles `ao`. See [Find `ao`](#find-ao).
 
 2. **Set up the repository.** `ao setup` starts or reuses the daemon, picks a ready coding agent (the one you are running in, when it can tell), checks GitHub access, and registers the repository:
 
@@ -55,7 +55,38 @@ Read this page as Markdown at [/agent-setup.md](/agent-setup.md). The complete g
 
    To find the pull request, run `ao session get <id> --json` for each id in `sessionIds`: `session.prs[]` has each PR's `url`, `state`, `ci` and `review`. `ao session ls --json` lists workers with their `prs[]` (`number`, `ci`, `review`, `threads`) but no URL. It hides terminated sessions, and a task's workers may have ended by then; add `--include-terminated` to list them (`meta.hint` says how many were hidden).
 
+5. **Tell the person what happened.** Report the pull request, or the branch when there is none, and anything you worked around: a daemon you started, a step you skipped, or something a person still has to do.
+
 `ao setup --start "<brief>" --json` does steps 2 and 3 in one call.
+
+## Where the work lands
+
+Each worker commits in its own worktree under `~/.ao/data/worktrees/<project>/`, on its own branch, such as `orchestrator/fix-flaky-login/root`. It opens a pull request when the repository has a GitHub remote. The branch the person has checked out doesn't change.
+
+With no remote there is no pull request. Take the branch name from `ao session ls` (add `--include-terminated` for a worker that has ended), then merge it in the main checkout:
+
+```bash
+git merge orchestrator/fix-flaky-login/root
+```
+
+A worker starts on a temporary branch that is renamed once its task has a name, so a reply can mention the old one; trust `ao session ls`. While the worker's worktree exists, Git won't check out the same branch in a second worktree. Run tests in the worker's worktree, or merge first.
+
+Before a Chat turn, Orchestrator saves the session's files under `refs/ao/snapshots/<session-id>/` so the turn can be undone. Those commits (`ao file snapshot of …`) show up in `git log --all`. `ao session kill <session-id>` removes them with the worktree, and keeps the worker's branch.
+
+## Keep it running, update or remove it
+
+These apply to an `ao` from the one-line installer.
+
+| To | Run |
+| --- | --- |
+| Start only the daemon, for example after `ao stop` | `ao serve --json` (reuses a running one) |
+| Keep the daemon running across logins and reboots | `ao service install` (see [Installation](/installation#install-the-cli-only) for headless Linux) |
+| Stop the daemon | `ao stop`. Sessions keep their agent processes, so they survive a restart. |
+| End a session too | `ao session kill <session-id>` while the daemon is running |
+| Update | `ao update`, then `ao stop` and `ao serve` if a daemon was running |
+| Remove it | `ao service uninstall` if you installed the service, `ao stop`, then delete `~/.ao/host` and `~/.local/bin/ao`. Projects and sessions stay in `~/.ao`. |
+
+If the person adds the desktop app later, it uses the same projects and sessions. See [Install the CLI only](/installation#install-the-cli-only) for keeping the two on the same version.
 
 ## Exit codes and errors
 
@@ -174,10 +205,10 @@ Some steps need a browser or a person's account. Ask the person to do them, then
 
 | Step | Ask the person to | Check with |
 | --- | --- | --- |
-| Sign in to a coding agent | Open **Settings → Agents** in the app, select the agent, and choose **Login** (or **Install** first). Or run the agent's own login command, for example `codex login`, or `claude` and then `/login`. | `ao agent ls --refresh` |
+| Sign in to a coding agent | Run the agent's own login command in a terminal, for example `codex login`, or `claude` and then `/login`. With the desktop app, they can instead open **Settings → Agents**, select the agent, and choose **Login** (or **Install** first). | `ao agent ls --refresh` |
 | Sign in to GitHub | Run `gh auth login` and finish the browser sign-in. | `gh auth status` |
 | Sign in to an Orchestrator account, only for `--host` or Orchestrator Cloud | Run `ao login` (or let the agent run it), open the link it prints, and sign in within 5 minutes. | `ao hosts` |
-| Approve the macOS first launch | If macOS blocks the app, right-click it in Finder, choose **Open**, and confirm. | `ao status --json` |
+| Approve the macOS first launch (desktop app only) | If macOS blocks the app, right-click it in Finder, choose **Open**, and confirm. | `ao status --json` |
 
 ## Next
 

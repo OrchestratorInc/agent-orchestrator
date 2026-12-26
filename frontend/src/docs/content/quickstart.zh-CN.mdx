@@ -7,7 +7,7 @@ translatedFrom: 3c3d3a6282e6
 本指南将带你在桌面应用中完成第一个任务：添加仓库、启动 worker、跟进它的工作，并审查结果。
 
 <Callout type="info" title="从终端或编程代理">
-	在仓库中运行 `ao setup --json`，一条命令即可启动守护进程、检查代理和 GitHub，并注册项目。然后运行 `ao task start "<brief>" --wait` 交付任务并确认它已开始，再用 `ao task status <task-id>` 跟进。请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
+	在仓库中运行 `ao setup --json`，一条命令即可启动守护进程、检查代理和 GitHub，并注册项目。有没有桌面应用都可以使用；在没有应用的机器上，请[只安装 CLI](/installation#install-the-cli-only)。然后运行 `ao task start "<brief>" --wait` 交付任务并确认它已开始。如果编排器使用 Chat，可用 `ao task wait <task-id> --until done` 等待结果。使用 Terminal UI 的编排器不支持这种等待方式：用 `ao task status <task-id>` 查看一次状态，其余内容在它的终端中查看。请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
 </Callout>
 
 <Callout type="info" title="开始之前">
@@ -118,7 +118,7 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 可选的 CLI
 
-CLI 是连接应用所管理的守护进程的轻量客户端。它适合脚本和以终端为主的工作流，但日常使用桌面应用时并不需要。应用自带 `ao`，并会在首次启动时尽可能把它链接到你的 `PATH`；Homebrew cask 总会这样做，其他情况下它的位置请参阅[安装](/installation#where-ao-is)。要让编程代理设置并操作 Orchestrator，请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
+CLI 是连接本地守护进程的轻量客户端；桌面应用打开时由应用运行守护进程，没有应用时用 `ao serve` 运行。它适合脚本和以终端为主的工作流，但日常使用桌面应用时并不需要。应用自带 `ao`，并会在首次启动时尽可能把它链接到你的 `PATH`；Homebrew cask 总会这样做，其他情况下它的位置请参阅[安装](/installation#where-ao-is)。要让编程代理设置并操作 Orchestrator，请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
 
 ```bash
 ao status

@@ -126,6 +126,7 @@ The CLI's hand-mirrored DTOs are a deliberate manual boundary and are not genera
 ## Distribution
 
 - The **desktop app** (GitHub Releases) is the canonical, auto-updating install path. Point users there first.
+- **Coding agents, scripts and servers** on macOS and Linux install the CLI only: `curl -fsSL https://orchestrator.inc/cli/install.sh | sh` (`scripts/install.sh`), then the setup command it prints. Point agents there first.
 - **npm is frozen.** `0.10.3` is the final version of `@aoagents/ao`. It stays as a legacy on-ramp whose `ao start` fetches and opens the desktop build. Do not add features, docs, or flows that treat npm as the way to install AO.
 - **Exactly one publisher.** Only the designated release conductor runs a real publish, on any channel. Use the fork dev loop for test builds. See `frontend/docs/desktop-release.md`, "Hard rule: exactly one publisher".
 - **Verify macOS artifacts with `frontend/scripts/verify-mac-artifact.sh`, never by hand.** Plain `unzip` breaks the seal and yields a convincing false failure; `spctl` without `-vv` prints nothing on success.
