@@ -1692,7 +1692,8 @@ function OrchestratorsSection({
 	const sensors = useReorderSensors(ORCHESTRATOR_KEYBOARD_SENSOR_OPTIONS);
 	const dragClickGuard = usePostDragClickGuard();
 	const [listDragging, setListDragging] = useState(false);
-	const projectFolders = useListedFolders(listed);
+	const shownProjects = useMemo(() => [...pinned, ...places.flatMap((place) => place.projects)], [pinned, places]);
+	const projectFolders = useListedFolders(shownProjects);
 	const listRef = useRef<HTMLDivElement>(null);
 	const pinnedListRef = useRef<HTMLDivElement>(null);
 	// The list the dragged row is in: Pinned, or the rest.
