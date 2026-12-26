@@ -4033,30 +4033,26 @@ func (m *Manager) terminateWithPreservedWorkspace(ctx context.Context, rec domai
 // cancels, never aborts) for minutes on end.
 const killTeardownBudget = 90 * time.Second
 
-// terminalIntentBudget bounds the two writes that record a kill actually
-// happened. They run on their own context because the agent has already
-// stopped: refusing the write because the teardown budget ran out leaves a session dead everywhere except
-// the row the UI reads, and `ao session cleanup` only walks terminated rows, so
-// nothing can reach it afterwards (#5463). Short, because these are two small
-// local writes, not the git and runtime calls the teardown budget exists for.
+// terminalIntentBudget bounds the writes that record how a workspace cleanup
+// ended.
 const terminalIntentBudget = 15 * time.Second
 
 // recordTermination performs the writes that outlive teardown: the restore
 // marker must not survive a user kill (#2319) and the row must end up
-// terminated. Deliberately detached from the teardown budget — see
-// terminalIntentBudget.
+// terminated. They get their own budget because the agent has already stopped:
+// giving up leaves a session dead everywhere except the row the UI reads, and
+// `ao session cleanup` only walks terminated rows, so nothing can reach it
+// afterwards (#5463).
 func (m *Manager) recordTermination(ctx context.Context, id domain.SessionID, dropRestoreMarker bool) error {
 	return m.recordKillTermination(ctx, id, dropRestoreMarker, &KillResult{})
 }
 
 func (m *Manager) recordKillTermination(ctx context.Context, id domain.SessionID, dropRestoreMarker bool, result *KillResult) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalIntentBudget)
-	defer cancel()
 	var markerErr error
 	if dropRestoreMarker {
-		markerErr = m.store.DeleteSessionWorktrees(ctx, id)
+		markerErr = retryWhileDatabaseLocked(ctx, func(ctx context.Context) error { return m.store.DeleteSessionWorktrees(ctx, id) })
 	}
-	if err := m.lcm.MarkTerminated(ctx, id); err != nil {
+	if err := retryWhileDatabaseLocked(ctx, func(ctx context.Context) error { return m.lcm.MarkTerminated(ctx, id) }); err != nil {
 		return errors.Errorf("kill %s: %w", id, errors.Join(err, markerErr))
 	}
 	result.terminated = true
@@ -4066,6 +4062,43 @@ func (m *Manager) recordKillTermination(ctx context.Context, id domain.SessionID
 		return errors.Errorf("kill %s: clear restore marker: %w", id, markerErr)
 	}
 	return nil
+}
+
+const databaseLockedRetryDelay = 100 * time.Millisecond
+
+// retryWhileDatabaseLocked gives write its own killTeardownBudget, detached from ctx.
+func retryWhileDatabaseLocked(ctx context.Context, write func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
+	defer cancel()
+	var lockErr error
+	for {
+		err := write(ctx)
+		if err == nil {
+			return nil
+		}
+		if !databaseLocked(err) {
+			if ctx.Err() != nil {
+				return errors.Join(err, lockErr)
+			}
+			return err
+		}
+		lockErr = err
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(databaseLockedRetryDelay):
+		}
+	}
+}
+
+func databaseLocked(err error) bool {
+	const sqliteBusy, sqliteLocked = 5, 6
+	var coded interface{ Code() int }
+	if !errors.As(err, &coded) {
+		return false
+	}
+	primary := coded.Code() & 0xFF
+	return primary == sqliteBusy || primary == sqliteLocked
 }
 
 // KillResult distinguishes accepted cleanup from a preserved workspace.
@@ -4201,9 +4234,13 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	if err := m.stopSessionController(ctx, rec); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: runtime: %w", id, err)
 	}
-	if err := m.terminateReviewer(ctx, id, "cancelled by worker session termination"); err != nil {
+	if err := retryWhileDatabaseLocked(ctx, func(ctx context.Context) error {
+		return m.terminateReviewer(ctx, id, "cancelled by worker session termination")
+	}); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: reviewer: %w", id, err)
 	}
+	ctx, cancelTeardown = context.WithTimeout(context.WithoutCancel(ctx), budget)
+	defer cancelTeardown()
 	// Gate shut any shell terminal scoped to this session BEFORE the worktree
 	// goes away: an open shell whose cwd is that directory can otherwise
 	// survive the removal (and on Windows can even block it — an open handle
@@ -4239,6 +4276,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 		if err := m.recordKillTermination(ctx, id, !workspaceProject, &result); err != nil {
 			return result, err
 		}
+		var cancelAdmission context.CancelFunc
+		ctx, cancelAdmission = context.WithTimeout(context.WithoutCancel(ctx), budget)
+		defer cancelAdmission()
 		if cleanup == keepWorkspace {
 			m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable)
 			return result, nil

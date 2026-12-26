@@ -1037,7 +1037,7 @@ func (c *commandContext) killSession(ctx context.Context, cmd *cobra.Command, id
 	}
 	var res killSessionResponse
 	req := killSessionRequest{CallerSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID"))}
-	if err := c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/kill", req, &res); err != nil {
+	if err := c.doJSONPathWithHeadersAndTimeout(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/kill", req, &res, nil, killTimeout); err != nil {
 		return err
 	}
 	if opts.json {
