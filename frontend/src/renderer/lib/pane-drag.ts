@@ -29,6 +29,19 @@ export type PaneDropTarget = {
 	sideways?: boolean;
 };
 
+/** A line against a tab, or against the visible end of its strip when the strip has scrolled the tab out of view. */
+export function tabDropLine(tab: Element, edge: DropEdge): PaneDropResolution["line"] {
+	let strip: Element | null = tab.parentElement;
+	while (strip && strip !== document.body && !/^(auto|scroll|hidden|clip)$/.test(getComputedStyle(strip).overflowX)) strip = strip.parentElement;
+	if (strip && strip !== document.body) {
+		const box = tab.getBoundingClientRect();
+		const view = strip.getBoundingClientRect();
+		if (view.width > 0 && box.right <= view.left) return { target: strip, edge: "before", axis: "x" };
+		if (view.width > 0 && box.left >= view.right) return { target: strip, edge: "after", axis: "x" };
+	}
+	return { target: tab, edge, axis: "x" };
+}
+
 const dropTargets: PaneDropTarget[] = [];
 
 /**

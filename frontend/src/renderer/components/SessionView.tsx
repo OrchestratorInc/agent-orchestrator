@@ -50,7 +50,7 @@ import { notifySessionPaneFocus, registerSessionPaneTarget } from "../lib/sessio
 import { isArchivedSession } from "../lib/standalone-archive";
 import { PANE_HEADER_PX, SplitDivider, SplitGroupTab, SplitJunction, SplitPaneHeader, SplitPaneTerminal, findJunctions, type SplitGroupMember } from "./SplitView";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
-import { registerPaneDropTarget, type PaneDropResolution } from "../lib/pane-drag";
+import { registerPaneDropTarget, tabDropLine, type PaneDropResolution } from "../lib/pane-drag";
 import {
 	containsPoint,
 	edgeAt,
@@ -5094,8 +5094,10 @@ const SIDE_DROP_LINE: Record<SplitSide, { edge: DropEdge; axis: DropAxis }> = {
 	bottom: { edge: "after", axis: "y" },
 };
 
-function paneElement(screen: HTMLElement, key: string): HTMLElement | undefined {
-	return Array.from(screen.querySelectorAll<HTMLElement>("[data-split-pane]")).find((element) => element.dataset.splitPane === key);
+/** The pane's content, or its title bar for a line on its top edge, so the line sits above the whole pane. */
+function paneElement(screen: HTMLElement, key: string, edge: SplitSide): HTMLElement | undefined {
+	const part = edge === "top" ? "splitPaneHeader" : "splitPane";
+	return Array.from(screen.querySelectorAll<HTMLElement>(edge === "top" ? "[data-split-pane-header]" : "[data-split-pane]")).find((element) => element.dataset[part] === key);
 }
 
 /**
@@ -5140,7 +5142,7 @@ function resolveSplitDrop(
 		if (paneKey === key) return null;
 		const edge = edgeAt(paneRect, x, y);
 		if (!edge) return null;
-		return { line: { target: paneElement(screen, paneKey) ?? screen, ...SIDE_DROP_LINE[edge] }, commit: place(paneKey, edge) };
+		return { line: { target: paneElement(screen, paneKey, edge) ?? screen, ...SIDE_DROP_LINE[edge] }, commit: place(paneKey, edge) };
 	}
 	return null;
 }
@@ -5174,7 +5176,7 @@ function resolveStripDrop(
 		const remaining = leafKeys(sourceGroup.root).find((candidate) => candidate !== key);
 		if (!last) return null;
 		return {
-			line: { target: last, edge: "after", axis: "x" },
+			line: tabDropLine(last, "after"),
 			commit: () => {
 				state.updateGroups((current) => withoutTab(current, key));
 				if (remaining && state.selectedTabKey === key) state.selectTab(remaining);

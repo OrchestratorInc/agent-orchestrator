@@ -367,7 +367,6 @@ export function SplitPaneHeader({
 				if (event.button !== 0) return;
 				member.onSelect();
 				onPress?.();
-				// The title chip is the tab being carried, so the ghost looks like a tab.
 				beginPaneTabDrag(event, member.key, event.currentTarget, undefined, { immediate: true });
 			}}
 			style={style}

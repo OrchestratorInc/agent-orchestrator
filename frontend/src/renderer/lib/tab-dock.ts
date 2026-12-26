@@ -1,4 +1,4 @@
-import type { PaneDropResolution, PaneDropTarget } from "./pane-drag";
+import { tabDropLine, type PaneDropResolution, type PaneDropTarget } from "./pane-drag";
 import type { ClientRect } from "./pane-split";
 
 /**
@@ -263,8 +263,8 @@ function dockDropLine(drop: DockDrop, items: HTMLElement | null, root: ParentNod
 	}
 	const tabs = items ? Array.from(items.children).filter(isTab) : [];
 	const index = drop.index ?? tabs.length;
-	if (tabs[index]) return { target: tabs[index], edge: "before", axis: "x" };
-	if (tabs[index - 1]) return { target: tabs[index - 1], edge: "after", axis: "x" };
+	if (tabs[index]) return tabDropLine(tabs[index], "before");
+	if (tabs[index - 1]) return tabDropLine(tabs[index - 1], "after");
 	const body = root.querySelector(bodySelector(drop.to));
 	return items ? { target: items, edge: "before", axis: "x" } : body ? { target: body, edge: "before", axis: "x" } : null;
 }
