@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
+import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { retryCloudRead } from "../../hooks/useTeams";
 import { useSlackOrchestrators, type SlackOrchestrator } from "../../hooks/useSlackOrchestrators";
@@ -179,16 +180,17 @@ type ChoiceProps = { orgId: string; bot: CloudCpSlackBot; disabled: boolean; onC
 function PeopleRow({ orgId, bot, disabled, onChange }: ChoiceProps) {
 	const { t } = useTranslation();
 	const { client, ready, scope, errorOf } = useSlack(orgId);
+	const meUserId = useCloudMeUserId();
 	const members = useQuery({
 		queryKey: ["cloud-slack-members", scope.baseUrl, scope.userId, orgId],
 		enabled: ready,
 		retry: retryCloudRead,
 		queryFn: async ({ signal }) => (await client.listOrgMembers(orgId, { signal })).members,
 	});
-	const options = (members.data ?? []).filter((member) => member.userId !== scope.userId).map((member) => ({ id: member.userId, label: member.displayName || member.email }));
+	const options = (members.data ?? []).filter((member) => member.userId !== meUserId).map((member) => ({ id: member.userId, label: member.displayName || member.email }));
 	return (
 		<SettingsRow label={t("settings.slack.people")} description={members.error ? <span className="text-error" role="alert">{errorOf(members.error)}</span> : t("settings.slack.peopleDescription")}>
-			<ChoiceMenu label={t("settings.slack.people")} all={t("settings.slack.peopleAll")} empty={t("settings.slack.noPeople")} options={options} value={bot.people ?? null} disabled={disabled || !members.data} onChange={(people) => onChange({ people })} />
+			<ChoiceMenu label={t("settings.slack.people")} all={t("settings.slack.peopleAll")} empty={t("settings.slack.noPeople")} options={options} value={bot.people ?? null} disabled={disabled || !members.data || meUserId === undefined} onChange={(people) => onChange({ people })} />
 		</SettingsRow>
 	);
 }
@@ -379,15 +381,16 @@ export function SlackSettings({ titleHidden }: { titleHidden?: boolean }) {
 			.filter((bot) => !orchestrators.some(({ place }) => place && samePlace(bot, place)))
 			.map((bot) => ({ orchestrator: { name: bot.name, place: bot, computer: bot.hostId === undefined ? undefined : computer(bot.hostId) }, bot })),
 	];
-	const loadError = errorOf(botsQuery.error) ?? (error ? slackErrorMessage(error, t, error.message) : undefined);
+	const computersError = error ? slackErrorMessage(error, t, error.message) : undefined;
 	return (
 		<>
 			<SlackWorkspaceSection orgId={orgId} title={t("settings.slack.title")} titleHidden={titleHidden} />
-			{ready && (!bots || loading || discovering || rows.length > 0) ? (
+			{ready && (!bots || loading || discovering || computersError || rows.length > 0) ? (
 				<SettingsSection title={t("shell.orchestrators")} description={rows.some((row) => row.orchestrator.computer) ? t("settings.slack.computerOff") : undefined} sectionId="slack-orchestrators" grouped>
-					{!bots || loading ? <LoadState ready={ready} error={loadError} /> : rows.map(({ orchestrator, bot }) => (
+					{!bots || loading ? <LoadState ready={ready} error={errorOf(botsQuery.error) ?? computersError} /> : rows.map(({ orchestrator, bot }) => (
 						<SlackBotRow key={`${orchestrator.place?.hostId ?? orchestrator.computer?.label ?? ""}/${orchestrator.place?.projectId ?? orchestrator.name}`} orgId={orgId} orchestrator={orchestrator} bot={bot} showWhere />
 					))}
+					{bots && !loading && computersError ? <LoadState ready error={computersError} /> : null}
 					{bots && !loading && discovering ? <LoadState ready error={undefined} /> : null}
 				</SettingsSection>
 			) : null}
