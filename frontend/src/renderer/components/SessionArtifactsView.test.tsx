@@ -833,7 +833,7 @@ describe("SessionArtifactsView", () => {
 		expect(screen.queryByText(/288 KB/)).toBeNull();
 	});
 
-	it("keeps an open edit of a page's source when the page grows past the read cap", async () => {
+	it("keeps the file view of an open edit, not the page offer, when the page grows past the read cap", async () => {
 		growingPage.overCap = false;
 		const page: SessionArtifact = { ...BIG_PAGE, name: "grows.html", path: "grows.html", inlineUrl: "http://ao-inline-artifact.sess-1.localhost/grows.html", size: 20 };
 		const { client } = renderView(<SessionArtifactsView session={session([...artifacts, page])} />);
@@ -846,13 +846,23 @@ describe("SessionArtifactsView", () => {
 		await act(() => client.invalidateQueries({ queryKey: ["artifact-file"] }));
 		await waitFor(() => expect(client.getQueryData(["artifact-file", "sess-1", "grows.html"])).toMatchObject({ contentTruncated: true }));
 		await act(async () => {});
-		// The editor, and so its unsaved draft, stays.
+		// The file view that holds the edit stays mounted.
 		expect(screen.getByTestId("artifact-view")).toHaveTextContent("viewer:grows.html");
 		expect(screen.queryByText(/too large to show/)).toBeNull();
 		// Once the edit is closed, the page is offered.
 		await userEvent.click(screen.getByRole("button", { name: "stop editing" }));
 		expect(await screen.findByText(/too large to show/)).toBeInTheDocument();
 		growingPage.overCap = false;
+	});
+
+	it("opens a page too large to read on its source while an unsaved edit is kept for it", async () => {
+		const drafts = artifactDraftKeys("sess-1", "big.html");
+		keepArtifactDraft(drafts, { content: "<p>mine</p>", edit: "edit-1", fingerprint: "fingerprint" });
+		onTestFinished(() => discardArtifactDraft(drafts));
+		renderView(<SessionArtifactsView request={{ key: 1, path: "big.html" }} session={session([...artifacts, BIG_PAGE])} />);
+		expect(await screen.findByTestId("artifact-view")).toHaveTextContent("viewer:big.html");
+		await act(async () => {});
+		expect(screen.queryByText(/too large to show/)).toBeNull();
 	});
 
 	it("still shows the source of an HTML file small enough to read", async () => {
