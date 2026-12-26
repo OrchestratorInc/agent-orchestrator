@@ -181,7 +181,8 @@ export function reportCloudOffering(me: CloudCpMeResponse): void {
  * the Checkout it may start: the Settings rail (settings), Upgrade opened by a
  * plan or limit refusal (plan_refusal, limit_refusal), the chat's plan-limit
  * notice (limit_notice), the artifact share limit (artifact_limit), the free
- * hour used (free_cloud_used), or Stripe's return link (checkout_return).
+ * hour used (free_cloud_used), the Coder settings page (own_coder), or Stripe's
+ * return link (checkout_return).
  */
 export type CloudUpgradeSource =
 	| "settings"
@@ -190,6 +191,7 @@ export type CloudUpgradeSource =
 	| "limit_notice"
 	| "artifact_limit"
 	| "free_cloud_used"
+	| "own_coder"
 	| "checkout_return"
 	| "nudge";
 /** A noted source counts for a Plans page that opens within this long. */
