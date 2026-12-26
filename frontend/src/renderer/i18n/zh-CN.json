@@ -4865,6 +4865,7 @@
 	"chat.draftDiscard.stay": "留下",
 	"chat.draftDiscard.leaveAnyway": "仍然离开",
 	"chat.promptSuggestion.description": "建议的下一条消息：{{prompt}}。按 Tab 使用，或按 Escape 关闭。",
+	"chat.plan.earlier": "之前的计划",
 	"chat.dictation.placeholder": "请开始说话",
 	"chat.dictation.transcribing": "正在转写…",
 	"chat.edit.abandonRecovery": "放弃编辑恢复",

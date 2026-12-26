@@ -5039,6 +5039,7 @@
 	"chat.draftDiscard.stay": "Остаться",
 	"chat.draftDiscard.leaveAnyway": "Всё равно выйти",
 	"chat.promptSuggestion.description": "Предлагаемое следующее сообщение: {{prompt}}. Нажмите Tab, чтобы использовать его, или Escape, чтобы отклонить.",
+	"chat.plan.earlier": "Предыдущий план",
 	"chat.dictation.placeholder": "Начните говорить",
 	"chat.dictation.transcribing": "Расшифровка…",
 	"chat.edit.abandonRecovery": "Отказаться от восстановления изменения",

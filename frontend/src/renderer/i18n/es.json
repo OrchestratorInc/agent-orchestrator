@@ -5029,6 +5029,7 @@
 	"chat.draftDiscard.stay": "Quedarse",
 	"chat.draftDiscard.leaveAnyway": "Salir de todos modos",
 	"chat.promptSuggestion.description": "Mensaje siguiente sugerido: {{prompt}}. Pulsa Tab para usarlo o Escape para descartarlo.",
+	"chat.plan.earlier": "Plan anterior",
 	"chat.dictation.placeholder": "Empieza a hablar",
 	"chat.dictation.transcribing": "Transcribiendo…",
 	"chat.edit.abandonRecovery": "Abandonar recuperación de edición",
