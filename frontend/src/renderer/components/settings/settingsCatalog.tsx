@@ -67,7 +67,7 @@ type CatalogContext = {
 	developerMode?: boolean;
 	/** Developer mode with the Diagnostics toggle on — gates the memory and CPU page. */
 	diagnostics: boolean;
-	/** The org holds the coder capability: gates the bring-your-own-Coder page. */
+	/** The org may connect its own Coder, or could on a paid plan: gates the bring-your-own-Coder page. */
 	customCoder: boolean;
 	/**
 	 * The offering lists byo_compute and the person administers the org: gates
