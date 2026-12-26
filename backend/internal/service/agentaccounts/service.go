@@ -546,16 +546,19 @@ func (s *Service) needsReadingLocked(id string, refresh bool) bool {
 	if refresh || r == nil {
 		return true
 	}
+	now := s.now()
 	ttl := freshFor
 	switch {
 	case r.failedOnItsOwn():
-		// Before the empty-windows case: a failed read can keep earlier limits with no windows.
 		ttl = min(freshFor, retryFailedAfter<<min(max(r.failures-1, 0), 8))
-	case r.limits != nil && len(r.limits.Windows) == 0:
-		// A plan that never reports windows is then read on every poll, one CLI call a minute.
+	case r.hasWindows():
+		if r.resetBy(now) {
+			return true
+		}
+	case r.identityErr == "" && r.limitsErr == "" && r.limits != nil:
 		ttl = retryEmptyAfter
 	}
-	return s.now().Sub(r.at) > ttl
+	return now.Sub(r.at) >= ttl
 }
 
 func (s *Service) refreshReading(ctx context.Context, account domain.AgentAccount, refresh bool) *reading {
@@ -722,29 +725,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 	if err != nil {
 		r.identityErr = err.Error()
 		r.identityProblem = problemKind(err)
-		// A failed check (a timeout under load) says nothing about the login:
-		// keep what the last good one found, so it does not read as signed out.
 		r.renewalPending = errors.Is(err, ports.ErrAgentAccountRenewalPending)
-		s.mu.Lock()
-		prev := s.readings[account.ID]
-		// A failed reading already carries what the last good one found, so
-		// copying the previous reading keeps it across checks that fail in a row.
-		if prev != nil {
-			r.identity, r.limits = prev.identity, prev.limits
-		}
-		s.mu.Unlock()
-		switch {
-		case prev != nil && prev.mismatch:
-			// A failed check, a pending renewal included, says nothing about
-			// whose login the folder holds, so one last found holding another
-			// login stays refused until a check confirms its own.
-			r.identity, r.mismatch = prev.identity, true
-			r.identityProblem, r.identityErr = prev.identityProblem, prev.identityErr
-		case r.renewalPending:
-			// A login waiting on its token's renewal is signed in, even before
-			// any reading said who it is (#8724).
-			r.identity.SignedIn, r.identity.LoggedIn = true, true
-		}
 	}
 	s.mu.Lock()
 	known := s.lastOrg[account.ID]
@@ -802,11 +783,6 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		if limitsErr != nil {
 			r.limitsErr = limitsErr.Error()
 			r.limitsProblem = problemKind(limitsErr)
-			s.mu.Lock()
-			if prev := s.readings[account.ID]; prev != nil && prev.limits != nil && strings.EqualFold(prev.identity.Email, identity.Email) {
-				r.limits = prev.limits
-			}
-			s.mu.Unlock()
 		} else {
 			r.limits = &limits
 		}
@@ -836,27 +812,31 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		}
 		defer s.recordLimits(ctx, account, email, identity.OrgID, plan, *r.limits)
 	}
-	if prev := s.readings[account.ID]; prev != nil {
-		if prev.confirmedSeq > r.seq {
-			s.mu.Unlock()
-			return prev
-		}
-		if err != nil {
+	prev := s.readings[account.ID]
+	if prev != nil && (prev.confirmedSeq > r.seq || (err != nil && prev.seq > r.seq)) {
+		s.mu.Unlock()
+		return prev
+	}
+	if err != nil {
+		if prev != nil {
+			r.identity, r.limits = prev.identity, prev.limits
 			r.confirmed, r.confirmedSeq = prev.confirmed, prev.confirmedSeq
-			// Another read may have recorded a wrong login after this failed
-			// read copied its earlier snapshot. A failed check cannot clear that
-			// refusal, including when the login is waiting for renewal.
-			if prev.mismatch {
-				r.identity, r.limits = prev.identity, prev.limits
-				r.identity.SignedIn, r.identity.LoggedIn = false, false
-				r.mismatch = true
-				r.identityProblem, r.identityErr = prev.identityProblem, prev.identityErr
-			}
 		}
+		switch {
+		case prev != nil && prev.mismatch:
+			r.identity.SignedIn, r.identity.LoggedIn = false, false
+			r.mismatch = true
+			r.identityProblem, r.identityErr = prev.identityProblem, prev.identityErr
+		case r.renewalPending:
+			r.identity.SignedIn, r.identity.LoggedIn = true, true
+		}
+	} else if r.limitsProblem != "" && prev != nil && prev.identity.OrgID == identity.OrgID &&
+		(identity.Email != "" || !account.Device()) && strings.EqualFold(prev.identity.Email, identity.Email) {
+		r.limits = prev.limits
 	}
 	if r.failedOnItsOwn() {
 		r.failures = 1
-		if prev := s.readings[account.ID]; prev != nil && prev.failedOnItsOwn() {
+		if prev != nil && prev.failedOnItsOwn() {
 			r.failures = prev.failures + 1
 		}
 	}
@@ -1826,8 +1806,9 @@ func (s *Service) SessionLimits(ctx context.Context, id domain.SessionID, harnes
 	}
 	s.mu.Lock()
 	r := s.readings[account.ID]
+	due := s.needsReadingLocked(account.ID, refresh)
 	s.mu.Unlock()
-	if refresh || r == nil || s.now().Sub(r.at) > freshFor {
+	if due {
 		r = s.read(ctx, account)
 	}
 	if err := ctx.Err(); err != nil {

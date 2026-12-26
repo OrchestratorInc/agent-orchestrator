@@ -68,6 +68,36 @@ func TestSessionLimitsRefreshesOnlyPinnedAccount(t *testing.T) {
 	}
 }
 
+func TestLimitsCacheExpiresAtWindowReset(t *testing.T) {
+	svc, _, provider := sessionLimitsFixture(t)
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	reset := now.Add(time.Minute)
+	svc.now = func() time.Time { return now }
+	provider.read = func(context.Context, string) (domain.AgentAccountLimits, error) {
+		return domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{{ID: "five_hour", ResetsAt: &reset}}}, nil
+	}
+	read := func() time.Time {
+		t.Helper()
+		_, limits, err := svc.SessionLimits(t.Context(), "session", domain.HarnessClaudeCode, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return limits.FetchedAt
+	}
+	first := read()
+	now = reset.Add(-time.Nanosecond)
+	if !read().Equal(first) || svc.needsReading("b", false) {
+		t.Fatal("reading expired before reset")
+	}
+	now = reset
+	if !svc.needsReading("b", false) {
+		t.Error("display cache still fresh at reset")
+	}
+	if !read().Equal(reset) || svc.needsReading("b", false) {
+		t.Fatal("expected a single new session reading at reset")
+	}
+}
+
 func TestSessionLimitsNeverUsesRetainedDisplayLimitsAfterReadFailure(t *testing.T) {
 	for _, failure := range []string{"identity", "limits", "cancelled"} {
 		t.Run(failure, func(t *testing.T) {
