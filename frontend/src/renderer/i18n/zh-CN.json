@@ -6610,6 +6610,8 @@
 	"mention.section.files": "文件",
 	"mention.section.orchestrators": "编排器",
 	"mention.bot.notHere": "请去掉对编排器的 @ 提及后发送，或在普通消息中提及它。",
+	"mention.bot.remoteUnavailable": "{{host}} 上的 {{name}} 不可用。打开它的聊天以启动它，或去掉提及后重新发送。",
+	"mention.bot.remoteNotDelivered": "你的消息没有送达 {{host}} 上的 {{name}}。请再次发送到它的聊天。",
 	"mention.section.sessions": "会话",
 	"mention.section.pullRequests": "拉取请求",
 	"chat.botReply.noAnswer": "{{name}} 没有回答",

@@ -4079,7 +4079,13 @@ export const ChatComposer = memo(function ChatComposer({
 		if (editorDisabled || approval) return false;
 		if (reference.kind === "artifact") return Boolean(artifactPicker) && acceptsFiles();
 		if (reference.kind === "session") return !artifactSessionId || parseSessionLink(reference.href)?.sessionId !== artifactSessionId;
+		if (reference.kind === "bot") return droppedBot(reference) !== undefined;
 		return true;
+	}
+
+	// Only a bot the `@` menu offers here, so a bot's own row is not dropped into its chat.
+	function droppedBot(reference: Extract<DraggedReference, { kind: "bot" }>): ComposerBot | undefined {
+		return offeredBots?.find((bot) => bot.id === reference.projectId && bot.hostId === reference.hostId);
 	}
 
 	function addReference(reference: DraggedReference): void {
@@ -4097,7 +4103,12 @@ export const ChatComposer = memo(function ChatComposer({
 			setDroppedArtifacts((rows) => [...rows, reference.row]);
 			return;
 		}
-		editor.current?.insertChip(reference.kind === "session" ? withListedSession(reference) : reference);
+		if (reference.kind === "bot") {
+			const bot = droppedBot(reference);
+			if (bot) editor.current?.insertChip({ kind: "bot", ...bot });
+		} else {
+			editor.current?.insertChip(reference.kind === "session" ? withListedSession(reference) : reference);
+		}
 		editor.current?.focus();
 	}
 

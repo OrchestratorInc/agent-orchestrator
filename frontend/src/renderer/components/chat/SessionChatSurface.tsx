@@ -32,7 +32,8 @@ import { daemonTurnIds, isHumanSteer } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
-import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { relayToRemoteBots, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
@@ -1459,7 +1460,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
 				freshSessionEnabled
 				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, mentions, resetContext) => {
-					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name }));
+					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name, ...(mention.hostId ? { host: mention.host || mention.hostId } : {}) }));
+					const remoteBots = (mentions ?? []).flatMap((mention): RemoteBotTarget[] => {
+						if (mention.kind !== "bot" || !mention.hostId) return [];
+						const host = mention.host || mention.hostId;
+						const sessionId = cachedRemoteOrchestrator(queryClient, mention.hostId, mention.id)?.id;
+						if (!sessionId) throw new AoError("BOT_UNAVAILABLE", t("mention.bot.remoteUnavailable", { name: mention.name, host }));
+						return [{ hostId: mention.hostId, sessionId, name: mention.name, host }];
+					});
 					// Only claim /btw where side chats can open. Elsewhere the
 					// text goes to the agent as typed (it may be the harness's own skill),
 					// so a failed side launch can never strand the main draft.
@@ -1506,7 +1514,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
 					if (botMentions.length && (resetContext || displayedSwitch)) throw new AoError("BOT_MENTION_UNSUPPORTED", t("mention.bot.notHere"));
-					return sendThroughPick(message);
+					const sent = await sendThroughPick(message);
+					if (remoteBots.length) {
+						void relayToRemoteBots(remoteBots, text, { name: orchestratorProject?.identity?.name || session.workspaceId, sessionId: session.id, clientMessageId }).then((missed) => {
+							for (const bot of missed) useUiStore.getState().showGlobalToast(t("mention.bot.remoteNotDelivered", { name: bot.name, host: bot.host }), undefined, "error");
+						});
+					}
+					return sent;
 				}}
 				commandError={commands.error}
 				agentSwitch={agentSwitchWithActive}

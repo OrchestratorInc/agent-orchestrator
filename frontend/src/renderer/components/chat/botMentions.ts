@@ -1,7 +1,7 @@
 import type { ComposerMention } from "../../lib/cloud-mentions";
 import { MAX_SUGGESTIONS, type Suggestion } from "./composerSuggest";
 
-export type ComposerBot = Pick<ComposerMention, "id" | "name" | "look">;
+export type ComposerBot = Pick<ComposerMention, "id" | "name" | "look" | "hostId" | "host">;
 
 export function botSuggestions(bots: readonly ComposerBot[], query: string, section: string): Suggestion[] {
 	const needle = query.trim().toLowerCase();
@@ -9,5 +9,5 @@ export function botSuggestions(bots: readonly ComposerBot[], query: string, sect
 		.filter((bot) => bot.name.toLowerCase().includes(needle))
 		.sort((a, b) => Number(!a.name.toLowerCase().startsWith(needle)) - Number(!b.name.toLowerCase().startsWith(needle)) || a.name.localeCompare(b.name))
 		.slice(0, MAX_SUGGESTIONS)
-		.map((bot) => ({ value: `bot:${bot.id}`, label: bot.name, section, mention: { kind: "bot" as const, ...bot } }));
+		.map((bot) => ({ value: bot.hostId ? `bot:${bot.hostId}:${bot.id}` : `bot:${bot.id}`, label: bot.name, detail: bot.host, section, mention: { kind: "bot" as const, ...bot } }));
 }

@@ -6553,6 +6553,8 @@
 	"mention.section.files": "Dosyalar",
 	"mention.section.orchestrators": "Orkestratörler",
 	"mention.bot.notHere": "Bunu bir orkestratörü @ ile anmadan gönderin veya normal bir mesajda anın.",
+	"mention.bot.remoteUnavailable": "{{host}} üzerindeki {{name}} kullanılamıyor. Başlatmak için sohbetini açın veya anmayı kaldırıp yeniden gönderin.",
+	"mention.bot.remoteNotDelivered": "Mesajınız {{host}} üzerindeki {{name}} adresine ulaşmadı. Sohbetine yeniden gönderin.",
 	"mention.section.sessions": "Oturumlar",
 	"mention.section.pullRequests": "Çekme istekleri",
 	"chat.botReply.noAnswer": "{{name}} yanıt vermedi",

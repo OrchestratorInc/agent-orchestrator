@@ -6843,6 +6843,8 @@
 	"mention.section.files": "Fichiers",
 	"mention.section.orchestrators": "Orchestrateurs",
 	"mention.bot.notHere": "Envoyez ceci sans mentionner d’orchestrateur avec @, ou mentionnez-le dans un message normal.",
+	"mention.bot.remoteUnavailable": "{{name}} sur {{host}} n’est pas disponible. Ouvrez son chat pour le démarrer, ou retirez la mention et renvoyez.",
+	"mention.bot.remoteNotDelivered": "Votre message n’a pas atteint {{name}} sur {{host}}. Renvoyez-le dans son chat.",
 	"mention.section.sessions": "Sessions",
 	"mention.section.pullRequests": "Pull requests",
 	"chat.botReply.noAnswer": "{{name}} n’a pas répondu",
