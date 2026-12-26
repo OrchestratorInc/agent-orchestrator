@@ -15,13 +15,14 @@ import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { isLaunchableAgent } from "../lib/agent-select-options";
 import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
+import { PROJECT_SETTINGS_REFRESH_MS } from "../lib/project-settings-refresh";
 import { captureRendererEvent } from "../lib/telemetry";
 import { importableProject } from "../lib/session-import";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { useUiStore } from "../stores/ui-store";
 import { newestActiveOrchestrator } from "../types/workspace";
 import { conversationQueryKey, invalidateConversationProviderCatalogs } from "../hooks/useConversation";
-import { applyOrchestratorSelection, OrchestratorBusyError } from "../lib/apply-orchestrator-selection";
+import { applyOrchestratorSelection, OrchestratorBusyError, OrchestratorSwitchError } from "../lib/apply-orchestrator-selection";
 import { agentLabel } from "../lib/agent-options";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
@@ -91,6 +92,7 @@ function LocalProjectSettingsAdapter({
 	const query = useQuery({
 		queryKey: projectQueryKey(projectId, hostId),
 		enabled: hostConnected,
+		refetchInterval: PROJECT_SETTINGS_REFRESH_MS,
 		queryFn: async () => {
 			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/projects/{id}", {
 				params: { path: { id: projectId } },
@@ -113,6 +115,7 @@ function LocalProjectSettingsAdapter({
 				<SettingsBody
 					key={refKey({ host: hostId ?? LOCAL_HOST, id: projectId })}
 					project={query.data}
+					readAt={query.dataUpdatedAt}
 					onSaved={() =>
 						queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }).catch(() => {
 							// Saving succeeds even if the cache refresh fails.
@@ -140,8 +143,9 @@ function saveFailureCode(error: unknown): string | undefined {
 	return undefined;
 }
 
-function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, section = "general", onSaveState, asOrchestrator }: {
+function SettingsBody({ project, readAt, projectId, hostId, hostConnected, onSaved, section = "general", onSaveState, asOrchestrator }: {
 	project: Project;
+	readAt: number;
 	projectId: string;
 	hostId?: string;
 	hostConnected: boolean;
@@ -289,20 +293,20 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		if (asOrchestrator) next.digest = blankToUndefined({ ...config.digest, enabled: values.digestEnabled || undefined });
 		const selectionChanged = values.orchestratorAgent !== baseline.orchestratorAgent || values.orchestratorModel !== baseline.orchestratorModel;
 		if (selectionChanged && (hostId ? remoteProjectQuery.isPending || remoteProjectQuery.error : workspaceQuery.isPending || workspaceQuery.error)) {
-			throw new AoError("ORCHESTRATOR_STATE_UNAVAILABLE", t(asOrchestrator ? "settings.orchestrator.stateUnavailable" : "settings.project.orchestratorStateUnavailable"));
+			throw new OrchestratorSwitchError(new AoError("ORCHESTRATOR_STATE_UNAVAILABLE", t(asOrchestrator ? "settings.orchestrator.stateUnavailable" : "settings.project.orchestratorStateUnavailable")));
 		}
 		// Terminal sessions keep running; their new defaults apply on a future start.
 		if (activeOrchestrator?.mode === "chat" && selectionChanged) {
 			const selection = { agent: values.orchestratorAgent, model: values.orchestratorModel };
 			let model: string;
 			try {
-				model = await applyOrchestratorSelection(activeOrchestrator, selection, hostId);
+				model = await applyOrchestratorSelection(activeOrchestrator, selection, hostId).catch(switchFailed);
 			} catch (error) {
 				if (!(error instanceof OrchestratorBusyError)) throw error;
 				if (!await askToStopOrchestrator(values.orchestratorAgent)) {
 					return persist({ ...values, ...orchestratorChoice(baseline) }, baseline);
 				}
-				model = await applyOrchestratorSelection(activeOrchestrator, selection, hostId, true);
+				model = await applyOrchestratorSelection(activeOrchestrator, selection, hostId, true).catch(switchFailed);
 			}
 			next.orchestrator = { ...next.orchestrator, agentConfig: { ...next.orchestrator?.agentConfig, model } };
 		}
@@ -349,7 +353,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			onConfirm={() => stopPrompt?.answer(true)}
 			onOpenChange={(open) => { if (!open) stopPrompt?.answer(false); }}
 		/>
-		<ProjectSettingsEditor refreshOrchestratorDefaults defaultPermissions={(agent) => settings?.harnessDefaults?.[agent]?.permissions} initialValues={initialValues} section={section} disabled={!hostConnected}
+		<ProjectSettingsEditor defaultPermissions={(agent) => settings?.harnessDefaults?.[agent]?.permissions} initialValues={initialValues} readAt={readAt} section={section} disabled={!hostConnected}
 		capabilities={{ workflow: !isScratchProject, sessionPrefix: !isScratchProject, sessionPrefixPlaceholder: "orchestrator", intake: intakeVisible, reviewer: !isScratchProject, requiredAgents: true, workersRequestReview: !isScratchProject, browserTemporary: !hostId, orchestrator: asOrchestrator, attribution: !isScratchProject && !hostId && !!settings?.commitAttribution }}
 		details={[{ label: t(asOrchestrator ? "settings.orchestrator.path" : "settings.project.path"), value: project.path, href: hostId ? undefined : `file://${encodeURI(project.path)}` }, { label: t("settings.project.repo"), value: project.repo || "—", href: project.repo ? repositoryHref(project.repo) : undefined }]}
 		workspaceRepos={project.kind === "workspace" ? project.workspaceRepos ?? [] : undefined} repository={project.repo}
@@ -428,6 +432,10 @@ function buildRoleAgentConfig(
 	if (permissions) next.permissions = permissions as components["schemas"]["AgentConfig"]["permissions"];
 	else delete next.permissions;
 	return Object.keys(next).length > 0 ? next : undefined;
+}
+
+function switchFailed(error: unknown): never {
+	throw error instanceof OrchestratorSwitchError || !(error instanceof Error) ? error : new OrchestratorSwitchError(error);
 }
 
 function orchestratorChoice(draft: ProjectSettingsDraft) {

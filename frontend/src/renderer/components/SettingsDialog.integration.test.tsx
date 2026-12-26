@@ -48,6 +48,8 @@ function renderDialogs(origin?: "create-project") {
 	return client;
 }
 
+let storedName: string;
+
 async function openAgentManagement(label: string) {
 	await userEvent.click(await screen.findByLabelText(label));
 	const action = screen.queryByRole("menuitem", { name: /^Manage agents(?:…)?$/ }) ?? screen.getByRole("option", { name: /^Manage agents(?:…)?$/ });
@@ -64,8 +66,9 @@ beforeEach(() => {
 	goHome.mockClear();
 	useUiStore.setState({ settingsModal: null });
 	catalog = { agents: [agentReadiness("claude-code", "Claude Code"), agentReadiness("codex", "Codex")] };
+	storedName = project.name;
 	vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
-		if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project } } as never;
+		if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project: { ...project, name: storedName } } } as never;
 		if (path === "/api/v1/agents/readiness") return { data: catalog } as never;
 		if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
 		if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
@@ -212,7 +215,10 @@ describe("Settings recovery modal integration", () => {
 	});
 
 	it.each(["close button", "Escape"])("keeps the real project form mounted beneath recovery and returns to its draft via %s", async (dismiss) => {
-		const put = vi.spyOn(apiClient, "PUT").mockResolvedValue({ data: { status: "ok" } } as never);
+		const put = vi.spyOn(apiClient, "PUT").mockImplementation(async () => {
+			storedName = "Unsaved project name";
+			return { data: { status: "ok" } } as never;
+		});
 		requireCodexLogin();
 		useUiStore.getState().openProjectSettings("proj-1");
 		renderDialogs();
