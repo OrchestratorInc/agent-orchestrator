@@ -408,6 +408,7 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 	if err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
 	}
+	c.markEditedAnswer(ctx, queued.ClientMessageID, &activity)
 	if err := c.store.CompleteQueuedTurnPromotion(
 		ctx, c.conversation.ID, turnID, landed, activity, c.now()); err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
@@ -1108,6 +1109,26 @@ func makeSteerActivity(
 		// this id is AO's, not the provider's, and the two share a column.
 		ProviderItemID: steerItemID(msg.ClientMessageID),
 	}, nil
+}
+
+// markEditedAnswer flags the steer of a question's answer the user edited in the
+// queue: the question still shows the first answer, so the chat keeps this one too.
+func (c *Controller) markEditedAnswer(ctx context.Context, clientMessageID string, activity *domain.ConversationActivity) {
+	if !strings.HasPrefix(clientMessageID, ports.ChatInputAnswerPrefix) {
+		return
+	}
+	message, found, err := c.store.ConversationMessageByClientID(ctx, c.conversation.ID, clientMessageID)
+	if err != nil || !found || message.Revision == 0 {
+		return
+	}
+	var detail map[string]any
+	if json.Unmarshal(activity.Detail, &detail) != nil {
+		return
+	}
+	detail["answerEdited"] = true
+	if encoded, err := json.Marshal(detail); err == nil {
+		activity.Detail = encoded
+	}
 }
 
 // steerItemID is the dedupe key for a recorded steer, or empty when the caller

@@ -105,7 +105,7 @@ export function readableConversationItems(snapshot: ConversationSnapshot, openin
 	// A delivered answer reads under its question, once; one that failed, was cancelled or was edited in the queue keeps its own row.
 	const questions = new Set(snapshot.items.flatMap((item) => (item.kind === "activity" && item.activityKind === "user_input" && item.requestId ? [item.requestId] : [])));
 	const undelivered = new Set(snapshot.turns.filter((turn) => turn.state === "failed" || turn.state === "cancelled").map((turn) => turn.id));
-	const edited = new Set(snapshot.items.flatMap((item) => (item.kind === "message" && item.revision > 0 ? answeredQuestionRequestId(item) ?? [] : [])));
+	const edited = new Set(snapshot.items.flatMap((item) => ((item.kind === "message" ? item.revision > 0 : item.detail?.answerEdited) ? answeredQuestionRequestId(item) ?? [] : [])));
 	const shownUnderQuestion = (item: ConversationItem) => {
 		const answers = answeredQuestionRequestId(item);
 		return Boolean(answers && questions.has(answers) && !edited.has(answers) && !(item.turnId && undelivered.has(item.turnId)));

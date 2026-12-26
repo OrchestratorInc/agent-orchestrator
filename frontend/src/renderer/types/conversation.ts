@@ -791,6 +791,8 @@ export interface SystemEventDetail {
 	clientMessageId?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** steer: an answer to a question, edited in the queue before it went in. */
+	answerEdited?: boolean;
 	/** steer: asked of an AO Cloud agent, which has not taken it yet. */
 	pending?: boolean;
 	/** steer: the queued Cloud message a pending steer carries, which can still be deleted. */
