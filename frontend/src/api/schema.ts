@@ -10657,6 +10657,7 @@ export interface components {
             turnId?: string;
         };
         ConversationBotMentionRequest: {
+            host?: string;
             name?: string;
             projectId: string;
         };
