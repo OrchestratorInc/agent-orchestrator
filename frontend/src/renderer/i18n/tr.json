@@ -2257,6 +2257,7 @@
 	"settings.telemetryEvents.description": "Güvenilirliği artırmak için kapsamı sınırlı, gizlilik filtreli hata tanılamalarını paylaşın.",
 	"settings.telemetryEvents.pending": "Telemetri yerelde kapalı. Daemon temizliği hâlâ bekliyor.",
 	"settings.telemetryEvents.failed": "Telemetri temizliği başarısız oldu. Temizlik yeniden denenirken raporlama kapalı kalır.",
+	"settings.telemetryEvents.loadFailed": "Hata paylaşımı tercihi yüklenemedi.",
 	"settings.telemetryEvents.veto": "Bu tercih ortam tarafından devre dışı bırakıldı.",
 	"settings.telemetryEvents.unsupported": "Kalıcı onam kayıtları desteklenmediği için bu platformda etkinleştirme kullanılamıyor.",
 	"settings.telemetryEvents.releaseBlocked": "Hata raporlama bu sürümün güvenlik geçidi tarafından devre dışı bırakıldı.",
