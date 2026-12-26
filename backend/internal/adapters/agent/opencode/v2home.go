@@ -436,49 +436,51 @@ func snapshotSQLiteDatabase(ctx context.Context, source, destination string) err
 }
 
 // RestoreV2SessionMedia preserves media_blob attachments, which OpenCode locates independently of OPENCODE_DB.
-func RestoreV2SessionMedia(ctx context.Context, home, id string, env map[string]string) error {
+func RestoreV2SessionMedia(ctx context.Context, home, id string, env map[string]string) ([]string, error) {
 	source, err := os.OpenRoot(filepath.Join(home, "opencode", "blobs"))
 	if os.IsNotExist(err) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = source.Close() }()
 	data, err := nativeconfig.Resolve(env, "XDG_DATA_HOME", filepath.Join(".local", "share"))
 	if err != nil || data == home {
-		return err
+		return nil, err
 	}
 	if !filepath.IsAbs(data) {
-		return errors.New("opencode: session data home must be absolute")
+		return nil, errors.New("opencode: session data home must be absolute")
 	}
 	target, err := os.OpenRoot(data)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = target.Close() }()
 	db, err := sql.Open("sqlite", ReadOnlyDSN(V2DatabasePath(home), 100))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = db.Close() }()
 	rows, err := db.QueryContext(ctx, `SELECT DISTINCT b.hash FROM blob_ref_v2 r JOIN blob_v2 b ON b.id = r.blob_id
 		WHERE r.session_id = ? AND length(b.hash) = 64 AND b.hash NOT GLOB '*[^0-9a-f]*'`, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	var hashes []string
 	var restoreErr error
 	for rows.Next() {
 		var hash string
 		if err := rows.Scan(&hash); err != nil {
-			return err
+			return nil, err
 		}
+		hashes = append(hashes, hash)
 		if err := restoreV2Blob(ctx, source, target, hash); err != nil && !errors.Is(err, os.ErrExist) {
 			restoreErr = errors.Join(restoreErr, err)
 		}
 	}
-	return errors.Join(restoreErr, rows.Err())
+	return hashes, errors.Join(restoreErr, rows.Err())
 }
 
 func restoreV2Blob(ctx context.Context, source, target *os.Root, hash string) error {
