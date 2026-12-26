@@ -3111,6 +3111,42 @@ func TestModelSwitchPreservesScheduledRetryAfterUsageLimit(t *testing.T) {
 	}
 }
 
+type retryBeforeClaimStore struct {
+	*store.Store
+	beforeClaim func()
+}
+
+func (s *retryBeforeClaimStore) ClaimQueuedBatch(ctx context.Context, id string, dispatch bool, limit int, now time.Time) ([]domain.QueuedTurn, error) {
+	s.beforeClaim()
+	return s.Store.ClaimQueuedBatch(ctx, id, dispatch, limit, now)
+}
+
+func TestModelSwitchCannotPromiseARetryAfterDrainPassedTheHold(t *testing.T) {
+	wrapped := &retryBeforeClaimStore{}
+	h := newHarnessWithConversationAndStore(t, nil, func(st *store.Store) chatsvc.Store {
+		wrapped.Store = st
+		return wrapped
+	})
+	ctx := t.Context()
+	source := failUsageLimitedTurnBehindQueue(t, h, "waiting")
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The queue was open at the last check, but the newer turn hasn't started yet.
+	var scheduleErr error
+	wrapped.beforeClaim = func() {
+		scheduleErr = h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true)
+	}
+	if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(scheduleErr, chatsvc.ErrTurnRunning) || len(h.conv.sentTexts()) != 2 {
+		t.Fatalf("scheduling returned %v during delivery of %q", scheduleErr, h.conv.sentTexts())
+	}
+}
+
 func TestCancellingRetryAfterModelSwitchLetsAnAgentSendAgain(t *testing.T) {
 	h := newHarness(t)
 	ctx := t.Context()
@@ -3130,6 +3166,53 @@ func TestCancellingRetryAfterModelSwitchLetsAnAgentSendAgain(t *testing.T) {
 	}
 	if got := h.conv.sentTexts(); !slices.Equal(got, []string{"finish this task", "carry on"}) {
 		t.Fatalf("provider received %q, want the follow-up on the new model", got)
+	}
+}
+
+func TestCancellingRetryAfterModelSwitchDeliversTheWaitingMessage(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	limited := failUsageLimitedTurn(t, h, timedUsageLimit)
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, limited.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.RelayChatTurn(ctx, testSession, "carry on"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.conv.sentTexts(); len(got) != 1 {
+		t.Fatalf("message bypassed the scheduled retry: %q", got)
+	}
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, limited.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := awaitSentTexts(h.conv, 2); !slices.Equal(got, []string{"finish this task", "carry on"}) {
+		t.Fatalf("provider received %q, want the waiting message without another send", got)
+	}
+}
+
+func TestStopCanStillCancelMessagesWaitingAfterAModelSwitch(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	limited := failUsageLimitedTurnBehindQueue(t, h, "waiting")
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := h.st.NextQueuedTurn(ctx, limited.ConversationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.InterruptTurn(ctx, testSession, next.TurnID); err != nil {
+		t.Fatal(err)
+	}
+	if turn, err := h.st.TurnByID(ctx, next.TurnID); err != nil || turn.State != domain.TurnStateCancelled {
+		t.Fatalf("queued turn after Stop = %s, %v", turn.State, err)
 	}
 }
 

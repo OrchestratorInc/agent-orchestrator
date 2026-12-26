@@ -33,6 +33,7 @@ const usageLimitAutoResumeWorkers = 4
 
 type usageLimitStore interface {
 	BeginAutoResumeProbe(context.Context, string, int64) (func(), error)
+	CancelTurnAutoResume(context.Context, string, string) (bool, error)
 	SetTurnAutoResume(context.Context, string, string, *time.Time, bool, string) error
 	UpdateArmedTurn(context.Context, string, string, domain.ConversationUsageLimit) (bool, error)
 	AutoResumeTurns(context.Context) ([]domain.ConversationTurn, error)
@@ -54,6 +55,21 @@ func (c *Controller) queueHeld(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	return store.ConversationQueueHeld(ctx, c.conversation.ID, c.now())
+}
+
+// A model switch releases the hold before the next send. Targeted Stop
+// can still cancel messages waiting behind that usage-limit failure.
+func (c *Controller) canStopIdleQueue(ctx context.Context) (bool, error) {
+	held, err := c.queueHeld(ctx)
+	store, ok := c.store.(usageLimitStore)
+	if err != nil || held || !ok {
+		return held, err
+	}
+	latest, err := store.LatestAutoResumeTurn(ctx, c.conversation.ID)
+	if errors.Is(err, domain.ErrNoConversationTurn) {
+		return false, nil
+	}
+	return latest.State == domain.TurnStateFailed && latest.UsageLimit != nil && latest.Model != c.Settings().Model, err
 }
 
 type failedTurnQueueHoldStore interface {
@@ -121,11 +137,17 @@ func (s *Service) SetTurnAutoResume(ctx context.Context, id domain.SessionID, tu
 		return domain.ErrNoConversationTurn
 	}
 	if !enabled {
-		err = store.SetTurnAutoResume(ctx, conversation.ID, turnID, nil, false, "")
+		released, err := store.CancelTurnAutoResume(ctx, conversation.ID, turnID)
 		if err == nil {
 			s.autoResumeMu.Lock()
 			delete(s.autoResumeRetry, turnID)
 			s.autoResumeMu.Unlock()
+			// Nothing is running to drain these messages on completion.
+			if released {
+				if c, err := s.Controller(id); err == nil && c.conversation.ID == conversation.ID {
+					c.triggerDrain()
+				}
+			}
 		}
 		return err
 	}
@@ -134,6 +156,19 @@ func (s *Service) SetTurnAutoResume(ctx context.Context, id domain.SessionID, tu
 	}
 	if err := validateUsageLimitSource(ctx, s.store, store, source, id); err != nil {
 		return err
+	}
+	// Keep the controller stable and serialize consent with both direct sends
+	// and queue drains. Never wait for provider I/O to finish to arm a retry.
+	gate := s.controllerGate(domain.SessionConversationOwner(id))
+	if !gate.tryLock() {
+		return ErrControllerHandoff
+	}
+	defer gate.unlock()
+	if c, err := s.Controller(id); err == nil {
+		if !c.sendMu.TryLock() {
+			return ErrTurnRunning
+		}
+		defer c.sendMu.Unlock()
 	}
 	err = store.SetTurnAutoResume(ctx, conversation.ID, turnID, source.UsageLimit.ResetsAt, true, "")
 	if err == nil {

@@ -3476,6 +3476,15 @@ func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMaySta
 		return errQueuedSwitchMoved
 	}
 	if err == nil {
+		// A retry can reserve the queue between the drain asking for this
+		// switch and the handoff taking the dispatch lock.
+		if forQueuedTurn != "" {
+			if held, err := c.queueHeld(ctx); err != nil {
+				return err
+			} else if held {
+				return errQueuedSwitchMoved
+			}
+		}
 		// Read the hold itself, not just that messages wait: queued rows with
 		// nothing holding them are about to dispatch. A failed latest turn holds
 		// them too, with or without the stored usage-limit hold.
@@ -4052,7 +4061,7 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, p
 			var dropped int64
 			if expectedTurnID != "" && target.State == domain.TurnStateQueued {
 				var held bool
-				held, err = c.queueHeld(ctx)
+				held, err = c.canStopIdleQueue(ctx)
 				if err == nil && held {
 					var queued []domain.QueuedTurn
 					queued, err = c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)

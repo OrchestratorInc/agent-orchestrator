@@ -185,6 +185,13 @@ func (s *Service) coldSwitchProvider(
 		if err != nil {
 			return err
 		}
+		if holds, ok := s.store.(queueHoldStore); ok && request.QueuedTurnID != "" {
+			if held, err := holds.ConversationQueueHeld(ctx, conversation.ID, s.now()); err != nil {
+				return err
+			} else if held {
+				return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: "the queued switch is waiting for a retry"}
+			}
+		}
 		if conversation.ReplacedApprovalMode != nil {
 			held, err := s.heldByV2(ctx, record, record.Harness)
 			if err != nil {
