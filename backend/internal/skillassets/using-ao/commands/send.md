@@ -7,6 +7,9 @@ running turn, the message is queued and delivered as its own turn after the
 current turn ends; it does not reach the running turn. To correct or redirect
 an agent mid-turn, use `--steer`.
 
+A message the user sends to an orchestrator in Orchestrator V2 is the exception:
+it always reaches the running turn, or runs next.
+
 A Chat session whose agent is not running (it exited, or was idle when the app
 quit) is woken: the message is queued, `ao send` says it is waking the agent,
 and the agent reads the message once it is up. AO wakes the
