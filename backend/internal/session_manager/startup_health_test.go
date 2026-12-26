@@ -27,7 +27,7 @@ func (l *healthCheckLauncher) StartChat(_ context.Context, cfg ChatStart) (ChatS
 }
 
 func TestStartupHealthNeverLaunchesStoppedSessions(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	m, st, rt, ws := newLifecycleManager()
 	launcher := &healthCheckLauncher{err: ports.ErrChatHostNotRunning}
 	m.chat = launcher
