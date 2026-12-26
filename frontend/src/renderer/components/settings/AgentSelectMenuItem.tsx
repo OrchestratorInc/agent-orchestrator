@@ -27,15 +27,15 @@ export function AgentSelectMenuItem({
 	return (
 		<span className={cn("flex min-w-0 w-full items-center gap-3", disabled && "opacity-45")}>
 			{agentId ? (
-				<AgentAvatar provider={agentId} className="size-icon-lg" decorative />
+				<AgentAvatar provider={agentId} className="size-icon-md" decorative />
 			) : (
-				<span className="size-icon-lg shrink-0" aria-hidden="true" />
+				<span className="size-icon-md shrink-0" aria-hidden="true" />
 			)}
 			<span className="min-w-0 flex-1 truncate">{label}</span>
 			{status ? (
 				<span className={cn("shrink-0 text-caption", STATUS_TONE_CLASS[statusTone ?? "muted"])}>{status}</span>
 			) : null}
-			{selected ? <Check className="size-3 shrink-0 text-settings-label" aria-hidden="true" /> : null}
+			{selected ? <Check className="size-icon-xs shrink-0 text-settings-label" aria-hidden="true" /> : null}
 		</span>
 	);
 }

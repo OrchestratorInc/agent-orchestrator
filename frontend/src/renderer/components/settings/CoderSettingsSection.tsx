@@ -9,31 +9,36 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
-import { CloudCpError, type CloudCpOrgCoderConfig, type CloudCpPutOrgCoderConfigRequest } from "../../lib/cloud-cp";
+import { CloudCpError, isCoderGatewayRefusal, type CloudCpOrgCoderConfig, type CloudCpPutOrgCoderConfigRequest } from "../../lib/cloud-cp";
 import { useCloudGate } from "../../hooks/useCloudGate";
+import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { useCoderTemplates } from "../../hooks/useCoderTemplates";
 import { orgCoderConfigQueryKey, useOrgCoderConfig } from "../../hooks/useOrgCoderConfig";
-import { canManageBilling, cloudMeQueryKey } from "../../lib/cloud-offering";
+import { canManageBilling, CODER_REQUEST_HEADERS_FEATURE, cloudMeQueryKey, OWN_CODER_NEEDS_PLAN_FEATURE } from "../../lib/cloud-offering";
 import { useCloudSession } from "../../lib/cloud-session";
+import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import {
 	onboardingFieldErrorClass,
 	onboardingFieldHintClass,
 	onboardingFormLabelClass,
 } from "../../lib/onboarding-ui";
+import { CoderRequestHeaders, headerDraftsOf, headersChanged, headersComplete, headerValues, type HeaderDraft } from "./CoderRequestHeaders";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
 /**
  * Bring-your-own-Coder configuration: the connection the control plane uses to
  * drive the org's own Coder deployment. Connecting takes only the Coder **Base
- * URL** and an **API token**: the workspace owner is resolved from the token by
+ * URL** and an **API token** (and **Request headers** for a Coder behind a
+ * gateway): the workspace owner is resolved from the token by
  * the control plane on save, and the template is chosen per project via the
  * creation picker. Once connected, the **Workspace setup** fields say how AO
  * works inside the template's workspaces (who the agent runs as, where it
- * works, and the scripts around each session). Only shown when the org's
- * offering includes the coder provider (gated by the settings catalog). Mirrors CloudCredentialsSection's shape: the
+ * works, and the scripts around each session). Only shown when the org may
+ * connect one, or could on a paid plan (gated by the settings catalog), which
+ * the page then says. Mirrors CloudCredentialsSection's shape: the
  * outer component reads only the daemon cloud gate (a query the settings page
  * already runs), so a local-only app renders nothing and never mounts the cloud
  * hooks.
@@ -51,10 +56,15 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	const { org } = useCloudOrg();
 	const queryClient = useQueryClient();
 	const config = useOrgCoderConfig();
+	const { customCoder, features } = useCloudOffering();
+	// An older control plane refuses request headers, so they are not offered there.
+	const offersHeaders = features.includes(CODER_REQUEST_HEADERS_FEATURE);
+	const needsPlan = features.includes(OWN_CODER_NEEDS_PLAN_FEATURE);
 	const orgId = org?.id ?? "";
 
 	const [baseUrl, setBaseUrl] = useState("");
 	const [token, setToken] = useState("");
+	const [headers, setHeaders] = useState<HeaderDraft[]>([]);
 	const [devEnv, setDevEnv] = useState<DevEnvDraft>(EMPTY_DEV_ENV);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -63,18 +73,20 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	const [removeError, setRemoveError] = useState<string | null>(null);
 
 	// Hydrate the editable non-secret fields from the loaded config. The token is
-	// never returned by the control plane, so its field always starts empty.
+	// never returned by the control plane, so its field always starts empty, and so
+	// are the values of the request headers.
 	const loaded = config.data;
 	useEffect(() => {
 		if (!loaded) return;
 		setBaseUrl(loaded.baseUrl ?? "");
+		setHeaders(headerDraftsOf(loaded.headerNames));
 		setDevEnv(devEnvDraftOf(loaded));
 	}, [loaded]);
 
 	// A connection must be saved before the control plane can reach the org's Coder
 	// to list its templates, so only then do we enable the live template list.
 	const tokenStored = Boolean(loaded?.tokenSet);
-	const { templates, isLoading: templatesLoading, isError: templatesError } = useCoderTemplates(orgId === "" ? undefined : orgId, tokenStored);
+	const { templates, isLoading: templatesLoading, isError: templatesError, gatewayRefused, busy: coderBusy } = useCoderTemplates(orgId === "" ? undefined : orgId, tokenStored);
 	// The coder-templates query is keyed by this prefix (see useCoderTemplates); a
 	// prefix match re-runs it after the connection changes.
 	const coderTemplatesQueryKey = ["cloud-coder-templates"] as const;
@@ -89,27 +101,45 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 		);
 	}
 
-	// A save sends a new token when one is pasted: the control plane re-derives the
-	// workspace owner from it and the form never round-trips the stored secret.
-	// Without one, Save is clickable only when the workspace setup changed; the
-	// stored setup is carried through every save so a token rotation never resets
-	// it. Re-fetching templates is the refresh button on the Templates section.
+	// Without a new token, Save needs a changed setup or header on the same server.
 	// A control plane that reports protectSecretFiles knows every Workspace
 	// setup field; an older one knows only the ones it had before.
 	const currentControlPlane = loaded?.protectSecretFiles !== undefined;
 	const devEnvFieldErrors = devEnvErrors(devEnv);
 	const devEnvInvalid = Object.keys(devEnvFieldErrors).length > 0;
 	const devEnvDirty = loaded != null && !sameDevEnv(devEnv, devEnvDraftOf(loaded));
+	// Another server gets none of the stored header values, so there each needs one.
+	const sameServer = loaded != null && trimmedUrl(baseUrl) === trimmedUrl(loaded.baseUrl);
+	const storedHeaders = sameServer ? loaded.headerNames : undefined;
+	const headersDirty = offersHeaders && headersChanged(headers, loaded?.headerNames);
 	// The control plane lets only org owners and admins change the connection. A
 	// role the renderer does not know yet leaves the decision to the server.
 	const readOnly = org?.role !== undefined && !canManageBilling(org);
-	// An org that lost the coder capability keeps the connection its sessions run
-	// on: it can read and remove it, but the control plane refuses a save.
+	// An org that may no longer connect a Coder can still read and remove its own.
+	// One whose plan ended can also replace the token and headers of its server.
 	const saveAllowed = loaded?.editable !== false;
 	const canSave = !busy && !readOnly && saveAllowed && orgId !== "" && baseUrl.trim() !== "" && !devEnvInvalid
-		&& (token.trim() !== "" || (tokenStored && devEnvDirty));
+		&& (!offersHeaders || headersComplete(headers, storedHeaders))
+		&& (token.trim() !== "" || (tokenStored && sameServer && (devEnvDirty || headersDirty)));
 	const hasConnection = loaded != null && !readOnly && orgId !== "";
 	const canRemove = hasConnection && !busy;
+	const upgrade = readOnly ? null : (
+		<Button type="button" variant="primary" size="sm" className="shrink-0" onClick={() => openCloudUpgrade("own_coder")}>
+			{t("cloudFree.choosePlan")}
+		</Button>
+	);
+	if (needsPlan && (!customCoder || loaded === null)) {
+		return (
+			<SettingsSection title={t("settings.coder.title")} sectionId="coder" titleHidden={titleHidden} grouped>
+				<SettingsRow
+					label={t("settings.coder.planTitle")}
+					description={readOnly ? `${t("settings.coder.planBody")} ${t("settings.coder.planAskAdmin")}` : t("settings.coder.planBody")}
+				>
+					{upgrade}
+				</SettingsRow>
+			</SettingsSection>
+		);
+	}
 	const save = async () => {
 		if (!canSave) return;
 		setBusy(true);
@@ -119,22 +149,31 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 				...carriedCoderConfig(loaded),
 				baseUrl: baseUrl.trim(),
 				token: token.trim() === "" ? undefined : token.trim(),
+				// Left out, the control plane keeps the stored ones on the same server.
+				...(headersDirty ? { headers: headerValues(headers) } : {}),
 				// A first connection has no Workspace setup yet (the form shows once
 				// a connection is saved), so it sends none of those fields.
 				...(loaded ? devEnvRequestFields(devEnv, currentControlPlane) : {}),
 			});
 			setToken("");
-			// The connection now points at a (possibly new) Coder, so its template list
-			// may have changed — refresh both the config and the templates.
+			setHeaders((current) => headerDraftsOf(Object.keys(headerValues(current))));
+			// First the offering: templates load only once it lists Coder.
+			await queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: orgCoderConfigQueryKey }),
 				queryClient.invalidateQueries({ queryKey: coderTemplatesQueryKey }),
 			]);
 		} catch (caught) {
-			setError(caught instanceof Error ? caught.message : t("settings.coder.errorSave"));
+			if (isCoderGatewayRefusal(caught)) setError(t("settings.coder.gatewayRefused"));
+			else setError(caught instanceof Error ? caught.message : t("settings.coder.errorSave"));
 		} finally {
 			setBusy(false);
 		}
+	};
+
+	const refreshTemplates = async () => {
+		await queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
+		await queryClient.invalidateQueries({ queryKey: coderTemplatesQueryKey });
 	};
 
 	const remove = async () => {
@@ -146,6 +185,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 			setConfirmingRemove(false);
 			setToken("");
 			setBaseUrl("");
+			setHeaders([]);
 			setDevEnv(EMPTY_DEV_ENV);
 			// The org's offering (whether this page shows) and its templates follow
 			// the connection, so refresh them with the config.
@@ -171,7 +211,12 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 			<SettingsSection title={t("settings.coder.title")} sectionId="coder" titleHidden={titleHidden} grouped>
 				<div className="settings-content-row flex w-full flex-col gap-4">
 					<p className="text-pretty text-control leading-4 text-settings-muted">{t("settings.coder.description")}</p>
-					{saveAllowed ? null : <p className={onboardingFieldHintClass}>{t("settings.coder.capabilityLost")}</p>}
+					{needsPlan && loaded ? (
+						<div className="flex items-center justify-between gap-4">
+							<p className={onboardingFieldHintClass}>{t("settings.coder.planEnded")}{readOnly ? ` ${t("settings.coder.planAskAdmin")}` : null}</p>
+							{upgrade}
+						</div>
+					) : saveAllowed ? null : <p className={onboardingFieldHintClass}>{t("settings.coder.capabilityLost")}</p>}
 
 					<div className="flex flex-col gap-1.5">
 						<Label htmlFor="coder-base-url" className={onboardingFormLabelClass}>{t("settings.coder.urlLabel")}</Label>
@@ -183,7 +228,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							spellCheck={false}
 							className="font-mono text-control"
 							placeholder={t("settings.coder.urlPlaceholder")}
-							disabled={busy || !saveAllowed}
+							disabled={busy || !saveAllowed || needsPlan}
 							value={baseUrl}
 							onChange={(event) => setBaseUrl(event.target.value)}
 						/>
@@ -198,12 +243,16 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							autoComplete="off"
 							spellCheck={false}
 							className="font-mono text-control"
-							placeholder={tokenStored ? t("settings.coder.tokenStored") : t("settings.coder.tokenPlaceholder")}
+							placeholder={tokenStored && sameServer ? t("settings.coder.tokenStored") : t("settings.coder.tokenPlaceholder")}
 							disabled={busy || !saveAllowed}
 							value={token}
 							onChange={(event) => setToken(event.target.value)}
 						/>
 					</div>
+
+					{offersHeaders ? (
+						<CoderRequestHeaders headers={headers} stored={storedHeaders} disabled={busy || readOnly || !saveAllowed} onChange={setHeaders} />
+					) : null}
 				</div>
 				{saveAllowed ? (
 				<SettingsRow
@@ -229,7 +278,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 						disabled={baseUrl.trim() === ""}
 						onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/settings/tokens/new`)}
 					>
-						<ExternalLink className="size-3.5" aria-hidden="true" />
+						<ExternalLink className="size-icon-sm" aria-hidden="true" />
 						{t("settings.coder.tokenCreate", { defaultValue: "Create a token in Coder" })}
 					</Button>
 				</SettingsRow>
@@ -249,7 +298,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 					</div>
 				</SettingsSection>
 			) : null}
-			{tokenStored ? (
+			{tokenStored && !needsPlan ? (
 				// Read-only catalog of every template on the connected Coder — so the
 				// whole Coder story lives inside AO. Same tidy name + one-line-spec
 				// style as the session template picker; the template for a session is
@@ -265,10 +314,10 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 								className="shrink-0"
 								aria-label={t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}
 								title={t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}
-								disabled={templatesLoading}
-								onClick={() => void queryClient.invalidateQueries({ queryKey: coderTemplatesQueryKey })}
+								loading={templatesLoading}
+								onClick={() => void refreshTemplates()}
 							>
-								<RefreshCw className={`size-3.5 ${templatesLoading ? "animate-spin" : ""}`} aria-hidden="true" />
+								<RefreshCw className="size-icon-sm" aria-hidden="true" />
 							</Button>
 							<Button
 								type="button"
@@ -278,19 +327,19 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 								disabled={baseUrl.trim() === ""}
 								onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/templates/new`)}
 							>
-								<Plus className="size-3.5" aria-hidden="true" />
+								<Plus className="size-icon-sm" aria-hidden="true" />
 								{t("settings.coder.templateCreate", { defaultValue: "New template in Coder" })}
-								<ExternalLink className="size-3" aria-hidden="true" />
+								<ExternalLink className="size-icon-xs" aria-hidden="true" />
 							</Button>
 						</div>
 					</div>
 					{templatesLoading ? (
 						<div className="settings-row-bar justify-start gap-2 text-sm text-settings-muted">
-							<Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 							<span>{t("settings.coder.templatesLoading")}</span>
 						</div>
 					) : templatesError ? (
-						<p className="settings-row-bar text-xs text-error" role="alert">{t("settings.coder.templatesError")}</p>
+						<p className="settings-row-bar text-xs text-error" role="alert">{t(gatewayRefused ? "settings.coder.gatewayRefused" : coderBusy ? "settings.coder.templatesBusy" : "settings.coder.templatesError")}</p>
 					) : templates.length === 0 ? (
 						<p className="settings-row-bar text-sm text-settings-muted">{t("settings.coder.templatesEmpty")}</p>
 					) : (
@@ -310,7 +359,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 									disabled={baseUrl.trim() === ""}
 									onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/templates/${encodeURIComponent(tpl.name)}/docs`)}
 								>
-									<ExternalLink className="size-3.5" aria-hidden="true" />
+									<ExternalLink className="size-icon-sm" aria-hidden="true" />
 								</Button>
 							</SettingsRow>
 						))
@@ -327,13 +376,14 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 					) : null}
 					{saveAllowed ? (
 						<Button
+							loading={busy} loadingLabel={t("settings.coder.saving")}
 							type="button"
 							variant="quiet"
 							size="sm"
 							disabled={!canSave}
 							onClick={() => void save()}
 						>
-							{busy ? t("settings.coder.saving") : t("settings.coder.save")}
+							{t("settings.coder.save")}
 						</Button>
 					) : null}
 				</div>
@@ -342,7 +392,8 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 				open={confirmingRemove}
 				title={t("settings.coder.removeTitle")}
 				description={t("settings.coder.removeDescription")}
-				confirmLabel={removing ? t("settings.coder.removing") : t("settings.coder.remove")}
+				busyLabel={t("settings.coder.removing")}
+				confirmLabel={t("settings.coder.remove")}
 				destructive
 				busy={removing}
 				error={removeError}
@@ -352,6 +403,8 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 		</>
 	);
 }
+
+const trimmedUrl = (url: string) => url.trim().replace(/\/+$/, "");
 
 /** A path, not copy: the same in every language. */
 const WORKING_DIRECTORY_EXAMPLE = "~/work/{repo}";

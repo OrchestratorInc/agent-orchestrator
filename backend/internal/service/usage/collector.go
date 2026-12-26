@@ -42,6 +42,10 @@ const (
 	// pass globs the provider's whole transcript tree for it, and the pipeline
 	// keeps retrying discovery every 30 seconds.
 	finalizingDiscoveryGrace = time.Hour
+	// discoveryMissTTL is how long a transcript tree search that found nothing
+	// is trusted. Each search lists every provider project directory, so it
+	// outlasts the reconcile interval; a hook always searches again.
+	discoveryMissTTL = 10 * time.Minute
 )
 
 var nativeUsageIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -289,7 +293,9 @@ func resolveQwenStoragePath(path, home, workspace string) string {
 type collectorStore interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(context.Context) ([]domain.SessionRecord, error)
 	UpsertUsageBinding(context.Context, domain.UsageBindingRecord) (domain.UsageBindingRecord, error)
+	UpsertUsageBindingForChatGeneration(context.Context, domain.UsageBindingRecord, string) (domain.UsageBindingRecord, bool, bool, error)
 	GetUsageBinding(context.Context, domain.SessionID, domain.AgentHarness, string) (domain.UsageBindingRecord, bool, error)
 	ListUsageBindingsForSession(context.Context, domain.SessionID) ([]domain.UsageBindingRecord, error)
 	FinalizeUsageBindingsForSessionLaunch(context.Context, domain.SessionID, string, int64, time.Time) ([]domain.UsageBindingRecord, error)
@@ -323,6 +329,10 @@ type Collector struct {
 	discoveryAfterID int64
 	// Guarded separately from mu, which RecordHook holds across the whole hook.
 	routeMu sync.RWMutex
+	missMu  sync.Mutex
+	// discoveryMisses records when a tree search for a harness and native id
+	// last found nothing.
+	discoveryMisses map[string]time.Time
 }
 
 func (c *Collector) qwenUsageRoot(ctx context.Context, sessionID domain.SessionID) (string, error) {
@@ -567,7 +577,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 	}
 	if signal.NativeSessionID != "" && mainPath == "" &&
 		(session.Harness != domain.HarnessClaudeCode || finalizing && !existsForDiscovery) {
-		mainPath, err = c.discoverPath(ctx, session.Harness, signal.NativeSessionID, session.ID, session.Metadata.WorkspacePath, false)
+		mainPath, err = c.discoverPath(ctx, session.Harness, signal.NativeSessionID, session.ID, session.Metadata.WorkspacePath, false, false)
 		if err != nil {
 			return err
 		}
@@ -681,6 +691,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 			c.notifySourceInventory(true)
 			return err
 		}
+		c.forgetDiscoveryMiss(binding.Harness, binding.NativeRootID)
 		inventoryChanged = inventoryChanged || changed
 		if session.Harness == domain.HarnessKimi {
 			if err := c.registerDiscoveredKimiAgents(ctx, binding, mainArtifact.path, now, false); err != nil {
@@ -760,6 +771,58 @@ func trustedClaudeProviderHint(harness domain.AgentHarness, raw string) string {
 	return pricing.TrustedClaudeRoute(boundedUsageMetadata(raw))
 }
 
+// RecordChatRoute persists a Claude chat session's billing route hint without SessionStart hooks.
+func (c *Collector) RecordChatRoute(
+	ctx context.Context,
+	sessionID domain.SessionID,
+	harness domain.AgentHarness,
+	nativeSessionID string,
+	controllerGeneration string,
+	providerHint string,
+) error {
+	if harness != domain.HarnessClaudeCode {
+		return nil
+	}
+	providerHint = trustedClaudeProviderHint(harness, providerHint)
+	nativeSessionID = boundedUsageMetadata(nativeSessionID)
+	if providerHint == "" || nativeSessionID == "" {
+		return nil
+	}
+	if err := c.mu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer c.mu.Release(1)
+
+	previous, exists, applied, err := c.store.UpsertUsageBindingForChatGeneration(
+		ctx,
+		domain.UsageBindingRecord{
+			SessionID:     sessionID,
+			Harness:       harness,
+			NativeRootID:  nativeSessionID,
+			ProviderHint:  providerHint,
+			State:         domain.UsageBindingDiscovering,
+			LastErrorCode: domain.UsageErrorSourceDiscoveryPending,
+			UpdatedAt:     c.now().UTC(),
+		},
+		controllerGeneration,
+	)
+	if err != nil || !applied {
+		return err
+	}
+	routeResolved := exists &&
+		(previous.ProviderHint == "" || previous.ProviderHint == pricing.UnidentifiedBillingRoute) &&
+		previous.ProviderHint != providerHint
+	if routeResolved {
+		if notify := c.routeResolvedHandler(); notify != nil {
+			notify()
+		}
+	}
+	if !exists {
+		c.notifySourceInventory(true)
+	}
+	return nil
+}
+
 // BackgroundTaskEvent records a provider call AO made for a session, such as a title or a prompt suggestion.
 const BackgroundTaskEvent = "background-task"
 
@@ -814,7 +877,7 @@ func claudeProjectDirName(path string) string {
 }
 
 func finalizingEvent(event string) bool {
-	return event == "session-end" || event == "process-exited"
+	return event == "session-end" || event == "process-exited" || event == "process-failed"
 }
 
 func (c *Collector) hookSession(
@@ -974,7 +1037,7 @@ func (c *Collector) backfillSession(ctx context.Context, session domain.SessionR
 	if err != nil {
 		return err
 	}
-	path, err := c.discoverPath(ctx, session.Harness, nativeID, session.ID, session.Metadata.WorkspacePath, direct)
+	path, err := c.discoverPath(ctx, session.Harness, nativeID, session.ID, session.Metadata.WorkspacePath, direct, true)
 	if err != nil {
 		return err
 	}
@@ -1073,7 +1136,7 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 	defer c.mu.Release(1)
 
 	var errs []error
-	sessions, err := c.store.ListAllSessions(ctx)
+	sessions, err := c.store.ListLiveSessions(ctx)
 	if err != nil {
 		errs = append(errs, err)
 	} else {
@@ -1114,8 +1177,9 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 		c.discoveryAfterID = bindings[len(bindings)-1].ID
 	}
 	now := c.now().UTC()
+	scannedFolders := map[string]struct{}{}
 	for _, binding := range bindings {
-		if err := c.reconcileBinding(ctx, binding, now); err != nil {
+		if err := c.reconcileBinding(ctx, binding, now, scannedFolders); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -1401,7 +1465,7 @@ func codexParserAttribution(raw string) (string, string, bool) {
 	return state.Codex.NativeSessionID, state.Codex.DirectParentID, true
 }
 
-func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBindingRecord, now time.Time) error {
+func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBindingRecord, now time.Time, scannedFolders map[string]struct{}) error {
 	session, ok, err := c.store.GetSession(ctx, binding.SessionID)
 	if err != nil || !ok {
 		return err
@@ -1419,7 +1483,7 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 		targetState = domain.UsageBindingFinalizing
 	}
 
-	path, err := c.discoverPath(ctx, binding.Harness, binding.NativeRootID, binding.SessionID, session.Metadata.WorkspacePath, false)
+	path, err := c.discoverPath(ctx, binding.Harness, binding.NativeRootID, binding.SessionID, session.Metadata.WorkspacePath, false, !finalizingDiscoveryExpired(binding, targetState, now))
 	if err != nil {
 		return err
 	}
@@ -1474,8 +1538,13 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 		if err := c.registerDiscoveredClaudeSubagents(ctx, binding, path, now, false); err != nil {
 			return err
 		}
-		if err := c.discoverClaudeContinuations(ctx, binding, session, path, now); err != nil {
-			return err
+		// One scan covers all of a session's bindings; a finishing one still scans, as it may get no later pass.
+		folder := string(session.ID) + "\x00" + filepath.Dir(path)
+		if _, scanned := scannedFolders[folder]; !scanned || targetState == domain.UsageBindingFinalizing {
+			if err := c.discoverClaudeContinuations(ctx, binding, session, path, now); err != nil {
+				return err
+			}
+			scannedFolders[folder] = struct{}{}
 		}
 	case domain.HarnessCodex:
 		if err := c.registerDiscoveredCodexChildren(ctx, binding, now); err != nil {
@@ -2016,11 +2085,9 @@ const maxClaudeContinuationScanRecords = 128
 // wrote beside an already-registered transcript without ever emitting an AO
 // hook: `claude --resume` continues the conversation in a new native session
 // file inside the same project directory, and nothing else in the pipeline
-// learns about it, so all post-resume usage would stay invisible forever. AO
-// gives every session its own worktree, so a transcript's recorded cwd
-// identifies its AO session; two live AO sessions never share one workspace by
-// design. If that invariant ever changes, cwd alone no longer attributes a
-// continuation and this scan needs a stronger discriminator.
+// learns about it, so all post-resume usage would stay invisible forever. A
+// transcript's recorded cwd identifies its AO session, except that a subagent
+// shares its parent's folder: a transcript another session runs is left to it.
 func (c *Collector) discoverClaudeContinuations(
 	ctx context.Context,
 	binding domain.UsageBindingRecord,
@@ -2047,6 +2114,7 @@ func (c *Collector) discoverClaudeContinuations(
 	for _, source := range known {
 		knownPaths[source.ArtifactPath] = struct{}{}
 	}
+	var otherNativeIDs map[string]struct{}
 	var errs []error
 	for _, candidate := range candidates {
 		if err := ctx.Err(); err != nil {
@@ -2077,6 +2145,14 @@ func (c *Collector) discoverClaudeContinuations(
 			// validateSourceAttribution rejects a claude_main source whose file
 			// name does not carry the native id, so upserting the binding first
 			// would strand a zero-source binding and fail every reconcile pass.
+			continue
+		}
+		if otherNativeIDs == nil {
+			if otherNativeIDs, err = c.otherNativeSessionIDs(ctx, session.ID); err != nil {
+				return errors.Join(append(errs, err)...)
+			}
+		}
+		if _, other := otherNativeIDs[nativeID]; other {
 			continue
 		}
 		newBinding, err := c.upsertContinuationBinding(ctx, session, binding.Harness, nativeID, now)
@@ -2186,6 +2262,20 @@ func readClaudeTranscriptMeta(ctx context.Context, path string) (string, string,
 		}
 	}
 	return "", "", false
+}
+
+func (c *Collector) otherNativeSessionIDs(ctx context.Context, id domain.SessionID) (map[string]struct{}, error) {
+	sessions, err := c.store.ListAllSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[string]struct{}, len(sessions))
+	for _, session := range sessions {
+		if session.ID != id {
+			ids[usageNativeSessionID(session)] = struct{}{}
+		}
+	}
+	return ids, nil
 }
 
 // sameWorkspacePath compares the transcript's recorded cwd with the session
@@ -2839,7 +2929,7 @@ func pathWithinRoot(ctx context.Context, path, root string) bool {
 
 // discoverPath finds a native transcript. direct limits Claude to the
 // workspace's own project directory.
-func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarness, nativeID string, sessionID domain.SessionID, workspace string, direct bool) (string, error) {
+func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarness, nativeID string, sessionID domain.SessionID, workspace string, direct, useMissCache bool) (string, error) {
 	if !nativeUsageIDPattern.MatchString(nativeID) {
 		return "", nil
 	}
@@ -2882,6 +2972,12 @@ func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarnes
 			}
 		}
 	}
+	if len(patterns) == 0 {
+		return "", nil
+	}
+	if useMissCache && c.recentDiscoveryMiss(harness, nativeID) {
+		return "", nil
+	}
 	type candidate struct {
 		path string
 		mod  time.Time
@@ -2909,9 +3005,47 @@ func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarnes
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].mod.After(matches[j].mod) })
 	if len(matches) == 0 {
+		c.recordDiscoveryMiss(harness, nativeID)
 		return "", nil
 	}
 	return matches[0].path, nil
+}
+
+func discoveryMissKey(harness domain.AgentHarness, nativeID string) string {
+	return string(harness) + "\x00" + nativeID
+}
+
+func (c *Collector) recentDiscoveryMiss(harness domain.AgentHarness, nativeID string) bool {
+	key := discoveryMissKey(harness, nativeID)
+	c.missMu.Lock()
+	defer c.missMu.Unlock()
+	at, ok := c.discoveryMisses[key]
+	if ok && c.now().Sub(at) < discoveryMissTTL {
+		return true
+	}
+	delete(c.discoveryMisses, key)
+	return false
+}
+
+func (c *Collector) recordDiscoveryMiss(harness domain.AgentHarness, nativeID string) {
+	c.missMu.Lock()
+	defer c.missMu.Unlock()
+	if c.discoveryMisses == nil {
+		c.discoveryMisses = map[string]time.Time{}
+	}
+	now := c.now()
+	for key, at := range c.discoveryMisses {
+		if now.Sub(at) >= discoveryMissTTL {
+			delete(c.discoveryMisses, key)
+		}
+	}
+	c.discoveryMisses[discoveryMissKey(harness, nativeID)] = now
+}
+
+func (c *Collector) forgetDiscoveryMiss(harness domain.AgentHarness, nativeID string) {
+	c.missMu.Lock()
+	defer c.missMu.Unlock()
+	delete(c.discoveryMisses, discoveryMissKey(harness, nativeID))
 }
 
 func qwenUsageFilename(name string) bool {

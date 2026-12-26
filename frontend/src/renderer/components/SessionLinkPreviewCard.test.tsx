@@ -9,6 +9,7 @@ import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, artifactExcerpt, markd
 
 const mocks = vi.hoisted(() => ({ source: vi.fn(), artifactFile: vi.fn(), dismiss: vi.fn() }));
 
+vi.mock("../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v1" }));
 vi.mock("../hooks/useSessionWorkspaceFiles", () => ({
 	sessionArtifactFileQueryOptions: (sessionId: string, path: string, rawUrl: string) => ({
 		queryKey: ["session-artifact-file", rawUrl, sessionId, path],
@@ -150,7 +151,7 @@ describe("SessionLinkPreviewCard", () => {
 
 		const { container } = render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" onOpen={onOpen} />);
 		const card = container.firstElementChild as HTMLElement;
-		expect(card).toHaveClass("cursor-pointer");
+		expect(card).toHaveClass("hover:bg-accent");
 
 		await userEvent.click(card);
 		expect(onOpen).toHaveBeenCalledTimes(1);
@@ -163,7 +164,7 @@ describe("SessionLinkPreviewCard", () => {
 	it("keeps the card inert without a handler", () => {
 		mocks.source.mockReturnValue(source({ workspaces: [workspace(session())] }));
 		const { container } = render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" />);
-		expect(container.firstElementChild).not.toHaveClass("cursor-pointer");
+		expect(container.firstElementChild).not.toHaveClass("hover:bg-accent");
 	});
 
 	it("localizes the PR count instead of adding an English suffix", () => {

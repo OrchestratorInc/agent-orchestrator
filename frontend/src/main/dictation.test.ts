@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,6 +40,8 @@ class FakeContents extends EventEmitter {
 }
 
 const { registerDictationIpc } = await import("./dictation");
+const { spawn } = await import("node:child_process");
+const spawnMock = vi.mocked(spawn);
 
 const call = (channel: string, sender: FakeContents, ...args: unknown[]) =>
 	electron.handlers.get(channel)!({ sender }, ...args);
@@ -66,6 +69,15 @@ describe("registerDictationIpc", () => {
 		expect(helpers).toHaveLength(0);
 		expect(call("dictation:start", page, 1)).toBe(true);
 		expect(helpers).toHaveLength(1);
+	});
+
+	it("passes the chosen language and on-device only to the helper, dropping anything else", () => {
+		call("dictation:start", page, 1, { onDeviceOnly: true, language: "de-DE" });
+		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--on-device-only", "--language", "de-DE"], expect.anything());
+		call("dictation:start", page, 2, { language: "--not-a-tag" });
+		expect(spawnMock).toHaveBeenLastCalledWith("/helper", [], expect.anything());
+		call("dictation:start", page, 3, { language: "pt-BR" });
+		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--language", "pt-BR"], expect.anything());
 	});
 
 	it("tags the helper's events with the owner's run", async () => {

@@ -81,7 +81,14 @@ async function openConversation(page: Page, messages: unknown[], { developerMode
 		if (path.endsWith("/interface-transition")) return route.fulfill({ json: { supported: true, targetMode: "tui" } });
 		await route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "not found" } } });
 	});
-	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
+	// Navigation can finish before the lazy chat module requests its fixture.
+	// Start layout/interaction assertions only after that conversation is ready.
+	await Promise.all([
+		page.waitForResponse((response) =>
+			new URL(response.url()).pathname === `/api/v1/sessions/${sessionId}/conversation`
+			&& response.request().method() === "GET" && response.ok()),
+		page.goto(`/#/projects/fake-proj/sessions/${sessionId}`),
+	]);
 }
 
 /** Clicks the centre of the line's chevron the way a pointer does, so whatever paints on top there gets the click. */
@@ -116,13 +123,7 @@ test("the chevron opens and closes PR, review and artifact comment lines @T0", a
 		message("artifact", 3, artifactComments),
 	], { developerMode: false });
 
-	await expectChevronToggles(page, page.getByTestId("pull-request-event"));
+	await expectChevronToggles(page, page.getByTestId("pull-request-feedback"));
 	await expectChevronToggles(page, page.getByTestId("review-done-event"));
 	await expectChevronToggles(page, page.getByTestId("artifact-comments-line"));
-});
-
-test("the chevron opens and closes the PR feedback line in Developer Mode @T0", async ({ page }) => {
-	await openConversation(page, [message("ci", 1, ciFailing, "automation")], { developerMode: true });
-
-	await expectChevronToggles(page, page.getByTestId("pull-request-feedback"));
 });

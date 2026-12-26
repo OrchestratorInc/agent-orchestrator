@@ -1,8 +1,9 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() } }));
-const { tokenMock } = vi.hoisted(() => ({ tokenMock: vi.fn() }));
-vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock }));
+const { tokenMock, credentialMock, deletedMock } = vi.hoisted(() => ({ tokenMock: vi.fn(), credentialMock: vi.fn(), deletedMock: vi.fn() }));
+vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock, getCloudCredential: credentialMock, signOutDeletedCloudAccount: deletedMock }));
 
 import { createCloudCpProxy, MAX_CLOUD_CP_BINARY_BYTES } from "./cloud-cp-proxy";
 
@@ -12,6 +13,39 @@ const controlPlaneUrl = async () => "https://cp.example.com";
 beforeEach(() => {
 	tokenMock.mockReset();
 	tokenMock.mockResolvedValue("token-1");
+	credentialMock.mockReset();
+	credentialMock.mockResolvedValue({ token: "token-1", userId: "user-1" });
+	deletedMock.mockReset().mockResolvedValue(true);
+});
+
+// An account deleted on another device is signed out here once the control
+// plane says so; any other refusal leaves the sign-in alone.
+describe("cloud control-plane requests for a deleted account", () => {
+	it("signs out the account whose token the control plane refused as deleted", async () => {
+		const answers = [
+			new Response(JSON.stringify({ code: "unauthorized", message: "expired" }), { status: 401 }),
+			new Response("not json", { status: 401 }),
+			new Response(JSON.stringify({ code: "account_deleted", message: "This account is deleted." }), { status: 401 }),
+		];
+		const fetchImpl = vi.fn(async () => answers.shift() as Response);
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const read = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/me/profile", method: "GET" };
+		expect((await proxy.request(read)).status).toBe(401);
+		expect((await proxy.request(read)).status).toBe(401);
+		expect(deletedMock).not.toHaveBeenCalled();
+		expect((await proxy.request(read)).status).toBe(401);
+		expect(deletedMock).toHaveBeenCalledWith("/data", "token-1");
+	});
+
+	it("signs it out from a refused profile change on the binary channel too, and still answers the caller", async () => {
+		const refusal = JSON.stringify({ code: "account_deleted", message: "This account is deleted." });
+		const fetchImpl = vi.fn(async () => new Response(refusal, { status: 401 }));
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const response = await proxy.requestBinary({ ...base, path: "/api/cloud/v1/me/profile", method: "PATCH", account: "user-1", body: new Uint8Array([123, 125]) });
+		expect(response.status).toBe(401);
+		expect(JSON.parse(new TextDecoder().decode(response.body))).toMatchObject({ code: "account_deleted" });
+		expect(deletedMock).toHaveBeenCalledWith("/data", "token-1");
+	});
 });
 
 // Session attachments are bytes both ways, which the text channel cannot carry.
@@ -27,6 +61,30 @@ describe("cloud control-plane binary requests", () => {
 		expect(fetchImpl).toHaveBeenCalledWith("https://cp.example.com/api/cloud/v1/orgs/o/sessions/s/attachments?name=a.png", expect.anything());
 		expect(response.status).toBe(201);
 		expect(Array.from(response.body)).toEqual([9, 8]);
+	});
+
+	it("sends work started for an account only with that account's token", async () => {
+		const fetchImpl = vi.fn(async () => new Response(new Uint8Array(), { status: 200 }));
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		expect((await proxy.requestBinary({ ...base, account: "user-1" })).status).toBe(200);
+		expect(fetchImpl).toHaveBeenCalledOnce();
+
+		credentialMock.mockResolvedValue({ token: "token-2", userId: "user-2" });
+		const changed = await proxy.requestBinary({ ...base, account: "user-1" });
+		expect(changed.status).toBe(409);
+		expect(JSON.parse(new TextDecoder().decode(changed.body))).toMatchObject({ code: "account_changed" });
+		expect(fetchImpl).toHaveBeenCalledOnce();
+
+		credentialMock.mockResolvedValue(null);
+		expect((await proxy.requestBinary({ ...base, account: "user-1" })).status).toBe(401);
+		expect(fetchImpl).toHaveBeenCalledOnce();
+		await expect(proxy.requestBinary({ ...base, account: "" })).rejects.toThrow(/account/);
+		expect(tokenMock).not.toHaveBeenCalled();
+		credentialMock.mockResolvedValue({ token: "token-2", userId: "user-2" });
+		const rename = { baseUrl: base.baseUrl, path: "/api/cloud/v1/me/hosts/h_a", method: "PUT", body: "{}" };
+		expect((await proxy.request({ ...rename, account: "user-1" })).status).toBe(409);
+		expect(fetchImpl).toHaveBeenCalledOnce();
+		expect((await proxy.request({ ...rename, account: "user-2" })).status).toBe(200);
 	});
 
 	it("refuses a text body and a path outside the API, and answers a body over the limit with a message, unsent", async () => {
@@ -232,7 +290,7 @@ describe("cloud control-plane requests while unreachable", () => {
 	});
 });
 
-// The free first hour's public read works signed out, and never carries the token.
+// The public reads (the free first hour, the plans) work signed out, and never carry the token.
 describe("public control-plane reads", () => {
 	const publicRead = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/public/free-cloud", method: "GET" };
 	const answer = () => new Response(JSON.stringify({ enabled: true, minutesTotal: 60 }), { status: 200, headers: { "content-type": "application/json" } });
@@ -245,6 +303,15 @@ describe("public control-plane reads", () => {
 		expect(response.status).toBe(200);
 		expect(JSON.parse(response.body)).toEqual({ enabled: true, minutesTotal: 60 });
 		expect(fetchImpl).toHaveBeenCalledWith("https://cp.example.com/api/cloud/v1/public/free-cloud", expect.anything());
+		expect(new Headers((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get("authorization")).toBeNull();
+		expect(tokenMock).not.toHaveBeenCalled();
+	});
+
+	it("reads the public plans signed out, without a token", async () => {
+		tokenMock.mockResolvedValue(null);
+		const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ enabled: true, plans: [] }), { status: 200, headers: { "content-type": "application/json" } }));
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		expect((await proxy.request({ ...publicRead, path: "/api/cloud/v1/public/plans" })).status).toBe(200);
 		expect(new Headers((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get("authorization")).toBeNull();
 		expect(tokenMock).not.toHaveBeenCalled();
 	});
@@ -263,5 +330,79 @@ describe("public control-plane reads", () => {
 		expect((await proxy.request({ ...publicRead, method: "POST" })).status).toBe(401);
 		expect((await proxy.request({ ...publicRead, path: "/api/cloud/v1/me" })).status).toBe(401);
 		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+});
+
+function undiciFailure(message: string, code: string): TypeError {
+	const error = new TypeError(message, { cause: { code } });
+	error.stack = `TypeError: ${message}\n    at node:internal/deps/undici/undici:13510:13\n    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)`;
+	return error;
+}
+
+function expectRethrownFromProxy(thrown: unknown, original: Error): void {
+	expect(thrown).toMatchObject({ name: original.name, message: original.message, cause: original });
+	expect((thrown as Error).stack).toContain("cloud-cp-proxy");
+}
+
+describe("network failures keep the proxy frame that made the request", () => {
+	const init = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/me", method: "GET" };
+
+	it("when fetch rejects", async () => {
+		const original = undiciFailure("fetch failed", "EADDRNOTAVAIL");
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: (async () => { throw original; }) as typeof fetch });
+		expectRethrownFromProxy(await proxy.request(init).catch((error: unknown) => error), original);
+	});
+
+	it("when the response body fails mid-read", async () => {
+		const original = undiciFailure("terminated", "UND_ERR_SOCKET");
+		const response = { status: 200, headers: new Headers(), text: async () => { throw original; } } as unknown as Response;
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: (async () => response) as typeof fetch });
+		expectRethrownFromProxy(await proxy.request(init).catch((error: unknown) => error), original);
+	});
+
+	it("leaves an error that already names app code as it is", async () => {
+		const own = new TypeError("fetch failed");
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: (async () => { throw own; }) as typeof fetch });
+		expect(await proxy.request(init).catch((error: unknown) => error)).toBe(own);
+	});
+});
+
+describe("requests on the connection that may send one twice", () => {
+	const transports = () => {
+		const fetchImpl = vi.fn(async () => new Response("{}"));
+		const repeatableFetchImpl = vi.fn(async () => new Response("{}"));
+		return { fetchImpl, repeatableFetchImpl, proxy: createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl }) };
+	};
+	const org = "/api/cloud/v1/orgs/o";
+	const keyed = { "idempotency-key": "send-1" };
+
+	it.each([
+		{ ...base, method: "GET" },
+		{ ...base, path: `${org}/sessions/s/messages`, headers: keyed },
+	])("carries $method $path", async (init) => {
+		const { fetchImpl, repeatableFetchImpl, proxy } = transports();
+		await proxy.request(init);
+		expect(repeatableFetchImpl).toHaveBeenCalledOnce();
+		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+
+	// "Run now" needs a key, but a second request with it starts a second run.
+	it.each([
+		{ ...base, path: `${org}/sessions/s/messages` },
+		{ ...base, path: `${org}/automations/a/runs`, headers: keyed },
+	])("never carries $path with headers $headers", async (init) => {
+		const { fetchImpl, repeatableFetchImpl, proxy } = transports();
+		await proxy.request(init);
+		expect(fetchImpl).toHaveBeenCalledOnce();
+		expect(repeatableFetchImpl).not.toHaveBeenCalled();
+	});
+
+	it("reports its time limit passing mid-answer as unreachable, not as an app fault", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const stalled = { status: 200, headers: new Headers(), text: async () => { throw new DOMException("The operation was aborted", "AbortError"); } } as unknown as Response;
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, repeatableFetchImpl: (async () => stalled) as typeof fetch });
+		const error = await proxy.request({ ...base, method: "GET" }).catch((cause: unknown) => cause);
+		expect(error).toBeInstanceOf(ExpectedIpcError);
+		expect((error as Error).message).toBe("fetch failed");
 	});
 });

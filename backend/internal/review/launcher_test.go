@@ -487,6 +487,7 @@ func (f fakeAgentAuthResolver) AuthStatus(context.Context, domain.ReviewerHarnes
 type fakeRuntime struct {
 	createCfg         ports.RuntimeConfig
 	createErr         error
+	createHandleID    string
 	sentMsg           string
 	sentMsgs          []string
 	sentInput         string
@@ -499,6 +500,7 @@ type fakeRuntime struct {
 	interrupts        int
 	destroyed         string
 	destroyBefore     bool
+	cleanupErr        error
 	created           bool
 	output            string
 	outputReads       int
@@ -510,6 +512,9 @@ func (f *fakeRuntime) Create(_ context.Context, cfg ports.RuntimeConfig) (ports.
 	f.created = true
 	if f.createErr != nil {
 		return ports.RuntimeHandle{}, f.createErr
+	}
+	if f.createHandleID != "" {
+		return ports.RuntimeHandle{ID: f.createHandleID}, nil
 	}
 	return ports.RuntimeHandle{ID: string(cfg.SessionID)}, nil
 }
@@ -525,6 +530,11 @@ func TestLauncherRedactsProjectEnvFromRuntimeError(t *testing.T) {
 	}
 }
 func (f *fakeRuntime) Destroy(_ context.Context, handle ports.RuntimeHandle) error {
+	if f.created && f.cleanupErr != nil {
+		err := f.cleanupErr
+		f.cleanupErr = nil
+		return err
+	}
 	f.destroyed = handle.ID
 	if !f.created {
 		f.destroyBefore = true
@@ -680,21 +690,25 @@ func TestLauncherUsesReviewerNeutralWorkingDirectory(t *testing.T) {
 
 // Spawn must replace any stale pane on the stable per-worker handle before
 // creating the new one — otherwise a reviewer-harness switch either collides
-// with the old pane's tmux session name or leaves it serving under the old
+// with the old pane's session name or leaves it serving under the old
 // harness's sandbox/permissions/env (which are applied only at Create).
 func TestLauncherSpawnReplacesStalePane(t *testing.T) {
-	reviewer := &fakeReviewer{}
-	rt := &fakeRuntime{}
-	l := newTestLauncher(t, reviewer, rt)
-
-	if _, err := l.Spawn(context.Background(), launchSpec()); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	if rt.destroyed != "review-mer-1" {
-		t.Fatalf("stale pane not destroyed: destroyed=%q, want review-mer-1", rt.destroyed)
-	}
-	if !rt.destroyBefore {
-		t.Fatal("stale pane must be destroyed before the fresh pane is created")
+	for _, tc := range []struct{ name, previousHandle, destroyed string }{
+		{"stable fallback", "", "review-mer-1"},
+		{"native pane", "ptyhost-v1:review-mer-1", "ptyhost-v1:review-mer-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := &fakeRuntime{}
+			l := newTestLauncher(t, &fakeReviewer{}, rt)
+			spec := launchSpec()
+			spec.ReplaceTerminalHandleID = tc.previousHandle
+			if _, err := l.Spawn(t.Context(), spec); err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			if rt.destroyed != tc.destroyed || !rt.destroyBefore || rt.createCfg.SessionID != "review-mer-1" {
+				t.Fatalf("destroyed %q before create: %v; created %q; want destroy %q before creating review-mer-1", rt.destroyed, rt.destroyBefore, rt.createCfg.SessionID, tc.destroyed)
+			}
+		})
 	}
 }
 
@@ -1032,7 +1046,7 @@ func TestLauncherSupervisesReviewerLaunch(t *testing.T) {
 	if got := strings.Join(rt.createCfg.Argv, " "); got != want {
 		t.Fatalf("runtime argv = %q, want %q", got, want)
 	}
-	if rt.createCfg.Env[sessionmanager.EnvSupervisedProcess] != "1" || rt.createCfg.Env[sessionmanager.EnvRuntimeLaunchID] != "launch-1" {
+	if rt.createCfg.Env[sessionmanager.EnvRuntimeLaunchID] != "launch-1" {
 		t.Fatalf("supervisor env = %#v", rt.createCfg.Env)
 	}
 }
@@ -2095,4 +2109,111 @@ func TestLauncherDeferredOpenCodeReviewerRechecksAfterEmptyGateExpires(t *testin
 	if err := l.Notify(ctx, launch.HandleID, spec); err != nil || len(rt.sentMsgs) != 1 || rt.outputReads != 0 {
 		t.Fatalf("ready reviewer: err=%v sends=%d raw=%d, want one send and rendered-only evidence", err, len(rt.sentMsgs), rt.outputReads)
 	}
+}
+
+type fakeVersionedReviewer struct {
+	*fakeReviewer
+	policyVersion string
+}
+
+func (f *fakeVersionedReviewer) ReviewPolicyVersion() string { return f.policyVersion }
+
+func TestLauncherPolicyVersionPersistsAcrossRestart(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	reviewer := &fakeVersionedReviewer{fakeReviewer: &fakeReviewer{}, policyVersion: "agy-settings-v1"}
+	rt := &fakeRuntime{alive: true, createHandleID: "ptyhost-v1:review-mer-1"}
+	l := NewLauncher(fakeReviewerResolver{reviewer: reviewer, ok: true}, rt, dataDir, WithExecutable(func() (string, error) { return "/bin/ao", nil })).(*agentLauncher)
+
+	// Pre-upgrade live pane has no recorded policy stamp.
+	if l.PolicyCurrent(ctx, domain.ReviewerAgy, "review-mer-1", "launch-old") {
+		t.Fatal("expected missing stamp to report outdated policy")
+	}
+
+	spec := launchSpec()
+	spec.Harness = domain.ReviewerAgy
+	spec.LaunchID = "launch-new"
+	launch, err := l.Spawn(ctx, spec)
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+
+	// Simulate a daemon restart with a fresh launcher sharing dataDir.
+	restarted := NewLauncher(fakeReviewerResolver{reviewer: reviewer, ok: true}, rt, dataDir).(*agentLauncher)
+	if !restarted.PolicyCurrent(ctx, domain.ReviewerAgy, launch.HandleID, "launch-new") {
+		t.Fatal("expected stamped launch to remain current across restart")
+	}
+	if restarted.PolicyCurrent(ctx, domain.ReviewerAgy, launch.HandleID, "launch-old") {
+		t.Fatal("expected mismatched launch ID to report outdated policy")
+	}
+
+	// Policy version bump invalidates panes launched under the older version.
+	reviewer.policyVersion = "agy-settings-v2"
+	if restarted.PolicyCurrent(ctx, domain.ReviewerAgy, launch.HandleID, "launch-new") {
+		t.Fatal("expected older policy version stamp to report outdated policy")
+	}
+
+	// Destroying the pane removes the recorded policy stamp.
+	reviewer.policyVersion = "agy-settings-v1"
+	stampPath := l.launchPolicyPath(launch.HandleID)
+	if strings.Contains(filepath.Base(stampPath), ":") {
+		t.Fatalf("native reviewer policy path is invalid on Windows: %s", stampPath)
+	}
+	if _, err := os.Stat(stampPath); err != nil {
+		t.Fatalf("expected policy stamp file at %s before Destroy: %v", stampPath, err)
+	}
+	if err := l.Destroy(ctx, launch.HandleID); err != nil {
+		t.Fatalf("Destroy: %v", err)
+	}
+	if _, err := os.Stat(stampPath); !os.IsNotExist(err) {
+		t.Fatalf("expected policy stamp file removed after Destroy, got err=%v", err)
+	}
+	if restarted.PolicyCurrent(ctx, domain.ReviewerAgy, launch.HandleID, "launch-new") {
+		t.Fatal("expected Destroy to clear on-disk policy stamp")
+	}
+}
+
+func TestLauncherDestroysUnstampedPaneWhenPolicyWriteFails(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	// A file where the stamp directory belongs makes persisting the stamp fail.
+	if err := os.MkdirAll(filepath.Join(dataDir, "reviewer-runtime"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "reviewer-runtime", "launch-policies"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reviewer := &fakeVersionedReviewer{fakeReviewer: &fakeReviewer{}, policyVersion: "agy-settings-v1"}
+	rt := &fakeRuntime{createHandleID: "ptyhost-v1:review-mer-1"}
+	l := NewLauncher(fakeReviewerResolver{reviewer: reviewer, ok: true}, rt, dataDir, WithExecutable(func() (string, error) { return "/bin/ao", nil })).(*agentLauncher)
+
+	spec := launchSpec()
+	spec.Harness = domain.ReviewerAgy
+	spec.LaunchID = "launch-new"
+	if _, err := l.Spawn(ctx, spec); err == nil || !strings.Contains(err.Error(), "record reviewer launch policy") {
+		t.Fatalf("Spawn error = %v, want policy registration failure", err)
+	}
+	if !rt.created || rt.destroyed != rt.createHandleID || l.PolicyCurrent(ctx, domain.ReviewerAgy, rt.createHandleID, "launch-new") {
+		t.Fatalf("launch created=%v destroyed=%q, want newly created unstamped native pane destroyed", rt.created, rt.destroyed)
+	}
+
+	t.Run("trigger retries cleanup after the launcher fails to destroy the pane", func(t *testing.T) {
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		reviewer := &fakeVersionedReviewer{fakeReviewer: &fakeReviewer{argv: []string{executable}}, policyVersion: "agy-settings-v1"}
+		rt := &fakeRuntime{createHandleID: "ptyhost-v1:review-mer-1", cleanupErr: errors.New("runtime busy")}
+		launcher := NewLauncher(fakeReviewerResolver{reviewer: reviewer, ok: true}, rt, dataDir, WithExecutable(func() (string, error) { return "/bin/ao", nil }))
+		worker := liveWorker()
+		worker.ReviewerHarness = domain.ReviewerAgy
+		store := &fakeStore{}
+		engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+		if _, err := trigger(t.Context(), engine, worker.ID, "", domain.AgentConfig{}); err == nil || !strings.Contains(err.Error(), "record reviewer launch policy") {
+			t.Fatalf("Trigger error = %v, want policy registration failure", err)
+		}
+		if rt.destroyed != rt.createHandleID || len(store.runs) != 1 || store.runs[0].Status != domain.ReviewRunFailed {
+			t.Fatalf("destroyed %q, runs=%+v, want unstamped pane destroyed and pass failed", rt.destroyed, store.runs)
+		}
+	})
 }

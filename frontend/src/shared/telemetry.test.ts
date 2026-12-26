@@ -1,8 +1,10 @@
+// @vitest-environment node
 import { access, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
 import {
+	attachMachineIdHash,
 	boundCloudUserId,
 	bootstrapDistinctId,
 	buildTelemetryBootstrap,
@@ -15,6 +17,7 @@ import {
 	parseDisabledEvents,
 	readTelemetryInstallContext,
 	rendererTelemetryEnabled,
+	type TelemetryBootstrap,
 } from "./telemetry";
 
 const tempDirs: string[] = [];
@@ -220,6 +223,23 @@ test("readTelemetryInstallContext reads app-state.json and sends only enum and d
 	await writeFile(path.join(dir, "app-state.json"), JSON.stringify({ installSource: "/Users/me/Downloads" }));
 	expect((await readTelemetryInstallContext({ ...base, stateDir: null })).installSource).toBe("unknown");
 	expect((await readTelemetryInstallContext(base)).installSource).toBe("other");
+});
+
+test("attachMachineIdHash adds the hash outside containers only", async () => {
+	let reads = 0;
+	const read = async () => {
+		reads++;
+		return "0123456789abcdef";
+	};
+	const base = { distinctId: "d", installId: "i", appVersion: "1.0.0", platform: "darwin", disabledEvents: [], eventsEnabled: true, consentGeneration: 1 } as unknown as TelemetryBootstrap;
+	const host = { ...base, install: { arch: "arm64", installSource: "dmg", isCi: false, isContainer: false } } as TelemetryBootstrap;
+	await attachMachineIdHash(host, read);
+	expect(host.install?.machineIdHash).toBe("0123456789abcdef");
+	// A container's machine ID usually comes baked into a shared image.
+	const container = { ...base, install: { arch: "arm64", installSource: "dmg", isCi: false, isContainer: true } } as TelemetryBootstrap;
+	await attachMachineIdHash(container, read);
+	expect(container.install?.machineIdHash).toBeUndefined();
+	expect(reads).toBe(1);
 });
 
 test("buildTelemetryBootstrap carries the install context", async () => {

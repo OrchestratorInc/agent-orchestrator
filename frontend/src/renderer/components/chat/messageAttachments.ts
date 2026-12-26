@@ -1,4 +1,5 @@
 import { fileMediaKind } from "../../lib/file-media";
+import { officeKind, type OfficeKind } from "../../lib/office-files";
 
 // These are AO-owned prompt suffixes, not general markdown. Chat and spawn used
 // slightly different wording, and older conversations used "Attached images";
@@ -6,25 +7,29 @@ import { fileMediaKind } from "../../lib/file-media";
 // its durable history.
 const ATTACHMENT_REFERENCE_BLOCK =
 	/(?:^|\n\n)(?:Attached files \(read these files in the workspace(?: for context)?\)|Attached images \(read these files in the workspace for visual context\)):\n((?:- [^\n]+(?:\n|$))+)$/;
+const REFERENCE_BLOCKS_PER_MESSAGE = 2;
 const STAGED_ATTACHMENT_PATH = /^\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const IMAGE_ATTACHMENT_PATH = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
 
 export function stagedAttachmentParts(text: string): { body: string; attachments: string[] } {
-	const match = ATTACHMENT_REFERENCE_BLOCK.exec(text);
-	if (!match?.[1]) return { body: text, attachments: [] };
-
-	const attachments = match[1]
-		.trimEnd()
-		.split("\n")
-		.map((line) => line.slice(2));
-	// Only reinterpret paths AO itself stages. A user can write an identically
-	// worded example about docs/screenshot.png; that prose must remain untouched.
-	if (attachments.length === 0 || attachments.some((path) => !STAGED_ATTACHMENT_PATH.test(path))) {
-		return { body: text, attachments: [] };
+	let body = text;
+	let attachments: string[] = [];
+	for (let block = 0; block < REFERENCE_BLOCKS_PER_MESSAGE; block++) {
+		const match = ATTACHMENT_REFERENCE_BLOCK.exec(body);
+		if (!match?.[1]) break;
+		const paths = match[1]
+			.trimEnd()
+			.split("\n")
+			.map((line) => line.slice(2));
+		// Only reinterpret paths AO itself stages. A user can write an identically
+		// worded example about docs/screenshot.png; that prose must remain untouched.
+		if (paths.some((path) => !STAGED_ATTACHMENT_PATH.test(path))) break;
+		attachments = [...paths, ...attachments];
+		// The match begins at the generated separator, so slicing at its index
+		// removes only AO-owned text and preserves the authored body byte-for-byte.
+		body = body.slice(0, match.index);
 	}
-	// The match begins at the generated separator, so slicing at its index
-	// removes only AO-owned text and preserves the authored body byte-for-byte.
-	return { body: text.slice(0, match.index), attachments };
+	return { body, attachments };
 }
 
 /**
@@ -118,7 +123,7 @@ export function formatAttachmentSize(bytes: number): string {
 export const ATTACHMENT_TILE_CLASS = "relative flex h-16 w-32 min-w-0 select-none flex-col justify-between overflow-hidden break-all rounded-md border border-border bg-interactive-hover p-2 text-left text-caption leading-tight text-muted-foreground";
 
 /** A tile's type tag: a tiny control, so slightly rounded rather than a pill (DESIGN.md radius). */
-export const ATTACHMENT_TILE_PILL_CLASS = "inline-flex h-4 shrink-0 items-center rounded-xs border border-border px-1.5 text-micro whitespace-nowrap";
+export const ATTACHMENT_TILE_PILL_CLASS = "inline-flex h-4 shrink-0 items-center rounded-xs border border-border px-1.5 text-caption whitespace-nowrap";
 
 /**
  * An opaque fill for whatever covers a tile. `bg-background` is clear in a
@@ -130,15 +135,30 @@ export const ATTACHMENT_TILE_SOLID_FILL_CLASS = "bg-[var(--solid-bg-primary,var(
 /** The type pill laid over a preview: solid, so it reads on any frame. */
 export const ATTACHMENT_TILE_OVERLAY_PILL_CLASS = `pointer-events-none absolute bottom-1.5 left-1.5 text-foreground ${ATTACHMENT_TILE_SOLID_FILL_CLASS}`;
 
-export type AttachmentPreviewKind = "video" | "pdf" | "text";
+export type AttachmentPreviewKind = "video" | "pdf" | "text" | "audio" | OfficeKind | TextDocumentKind;
+
+/** Documents with no viewer of their own, shown as their text (lib/document-text). */
+export type TextDocumentKind = "odt" | "rtf" | "epub";
+
+export function textDocumentKind(path: string): TextDocumentKind | undefined {
+	return /\.(odt|rtf|epub)$/i.exec(path)?.[1].toLowerCase() as TextDocumentKind | undefined;
+}
 
 const TEXT_PREVIEW_PATH = /\.(?:txt|md|mdx|json|jsonl|yaml|yml|toml|ini|conf|log|xml|css|js|jsx|ts|tsx|sql|sh|py|go|rs|diff|patch|csv|tsv)$/i;
+const SOURCE_PREVIEW_PATH = /\.(?:html?|xhtml|scss|sass|less|mjs|cjs|mts|cts|vue|svelte|c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|cs|java|kt|kts|scala|gradle|swift|dart|php|lua|pl|r|bash|zsh|fish|ps1|bat|graphql|proto|tf|env|properties|cfg|jsonc|json5|ndjson|geojson|rst|tex|srt|vtt)$|(?:^|\/)(?:\.env\.[\w.-]+|Dockerfile|Makefile)$/i;
 
-/** How a file tile can preview this path, if it can. HTML keeps its name card: rendering it needs an isolated origin. */
+/** How the app can show this file, if it can. HTML shows as source: rendering it needs an isolated origin. */
 export function attachmentPreviewKind(path: string): AttachmentPreviewKind | undefined {
 	const media = fileMediaKind(path);
-	if (media === "video" || media === "pdf") return media;
-	return TEXT_PREVIEW_PATH.test(path) ? "text" : undefined;
+	if (media === "video" || media === "pdf" || media === "audio") return media;
+	return officeKind(path) ?? textDocumentKind(path) ?? (TEXT_PREVIEW_PATH.test(path) || SOURCE_PREVIEW_PATH.test(path) ? "text" : undefined);
+}
+
+const SECRET_FILE = /\.env$|(?:^|\/)(?:\.env|credentials|secrets?)\.[^/]+$/i;
+
+/** Whether a tile may show how a document begins. A file that usually holds secrets is read only when it is opened. */
+export function showsContentsOnTile(path: string): boolean {
+	return !SECRET_FILE.test(path);
 }
 
 export function attachmentURL(apiBaseUrl: string, sessionId: string, path: string): string {

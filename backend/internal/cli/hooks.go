@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +29,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
@@ -83,6 +87,9 @@ type setActivityAPIRequest struct {
 	// PRMayHaveChanged reports a finished shell command that probably changed
 	// the session's PR (gh pr merge, git push), so the daemon re-reads it early.
 	PRMayHaveChanged bool `json:"prMayHaveChanged,omitempty"`
+	// CreatedPRs are the pull requests a finished shell command opened (`gh pr
+	// create`, `glab mr create`), so the daemon attaches them to the session.
+	CreatedPRs []string `json:"createdPRs,omitempty"`
 }
 
 type usageHookMetadata struct {
@@ -146,6 +153,79 @@ func hookCommandMayChangePR(payload []byte) bool {
 		} `json:"tool_input"`
 	}
 	return json.Unmarshal(normalizeHookPayload(payload), &p) == nil && domain.CommandMayChangePR(string(p.ToolInput.Command))
+}
+
+func hookIsInterrupt(payload []byte) bool {
+	var p struct {
+		IsInterrupt bool `json:"is_interrupt"`
+	}
+	return json.Unmarshal(normalizeHookPayload(payload), &p) == nil && p.IsInterrupt
+}
+
+// hookCreatedPRURLs returns the pull requests a post-tool-use payload's shell
+// command opened, read from the tool result the payload carries
+// (`tool_response`, or Cursor's `tool_output`). The event itself means the
+// tool call finished; a result that names a non-zero exit code yields none.
+func hookCreatedPRURLs(payload []byte) []string {
+	var p struct {
+		ToolInput struct {
+			Command json.RawMessage `json:"command"`
+		} `json:"tool_input"`
+		ToolResponse json.RawMessage `json:"tool_response"`
+		ToolOutput   json.RawMessage `json:"tool_output"`
+	}
+	if json.Unmarshal(normalizeHookPayload(payload), &p) != nil {
+		return nil
+	}
+	var command string
+	var argv []string
+	if json.Unmarshal(p.ToolInput.Command, &command) != nil && json.Unmarshal(p.ToolInput.Command, &argv) == nil {
+		command = strings.Join(argv, " ")
+	}
+	var output strings.Builder
+	for _, raw := range []json.RawMessage{p.ToolResponse, p.ToolOutput} {
+		var result any
+		if json.Unmarshal(raw, &result) != nil {
+			continue
+		}
+		// Some agents hand the result over as a JSON document in a string.
+		if text, ok := result.(string); ok && strings.HasPrefix(strings.TrimSpace(text), "{") {
+			var decoded any
+			if json.Unmarshal([]byte(text), &decoded) == nil {
+				result = decoded
+			}
+		}
+		if !collectHookToolOutput(result, &output) {
+			return nil
+		}
+	}
+	return domain.CreatedPRURLs(commanddetail.UnwrapShell(command), output.String())
+}
+
+// collectHookToolOutput appends every string in a tool result to out, one per
+// line, and reports false when the result names a non-zero exit code.
+func collectHookToolOutput(value any, out *strings.Builder) bool {
+	switch v := value.(type) {
+	case string:
+		out.WriteString(v)
+		out.WriteByte('\n')
+	case []any:
+		for _, item := range v {
+			if !collectHookToolOutput(item, out) {
+				return false
+			}
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			if code, ok := v[key].(float64); ok && code != 0 && (key == "exit_code" || key == "exitCode") {
+				return false
+			}
+			if !collectHookToolOutput(v[key], out) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // kimiApprovalID reuses the existing opaque correlation slot for permission
@@ -284,13 +364,78 @@ func hookAgentSessionIDForHarness(agent string, payload []byte) string {
 	return ""
 }
 
+// hookSessionIdentity returns the native session ID a hook reports, and
+// whether the hook ran in a Droid Task subagent's own session and must be
+// dropped: a child's events must not move the AO session's resume target or
+// activity (a child's Stop is not the root going idle, nor its SessionEnd the
+// root exiting). Only the child's SessionStart names its parent, in
+// calling_session_id, so that start records the child's session ID under the
+// AO session; later hooks carrying a recorded ID are dropped too. Without
+// AO_DATA_DIR only the start itself can be recognized.
+func hookSessionIdentity(agent, aoSessionID string, payload []byte) (id string, droidTaskChild bool) {
+	if domain.AgentHarness(agent) != domain.HarnessDroid {
+		return hookAgentSessionIDForHarness(agent, payload), false
+	}
+	id, callingSessionID := hookNativeIdentity(payload)
+	if callingSessionID != "" {
+		if id != "" {
+			recordDroidTaskChild(aoSessionID, id)
+		}
+		return "", true
+	}
+	if id != "" && droidTaskChildRecorded(aoSessionID, id) {
+		return "", true
+	}
+	return id, false
+}
+
+// droidTaskChildMarker is the marker file for one Task child of an AO session,
+// named by a digest so any native ID is a safe file name.
+func droidTaskChildMarker(aoSessionID, childID string) string {
+	dataDir := strings.TrimSpace(os.Getenv("AO_DATA_DIR"))
+	if dataDir == "" || !sessionIDPattern.MatchString(aoSessionID) {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(childID))
+	return filepath.Join(dataDir, "hooks", aoSessionID, "droid-task-children", hex.EncodeToString(sum[:16]))
+}
+
+func recordDroidTaskChild(aoSessionID, childID string) {
+	path := droidTaskChildMarker(aoSessionID, childID)
+	if path == "" || os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // path is rooted in AO's own data dir
+	if err == nil {
+		_ = f.Close()
+	}
+}
+
+func droidTaskChildRecorded(aoSessionID, childID string) bool {
+	path := droidTaskChildMarker(aoSessionID, childID)
+	if path == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 // hookAgentSessionID extracts the native resume handle shared by Agy, Copilot,
 // Codex, Claude Code, Cline, and other hook payloads. It is independent of
 // activity derivation because SessionStart is intentionally metadata-only for
 // harnesses where process startup is not proof that a turn is active.
 func hookAgentSessionID(payload []byte) string {
+	id, _ := hookNativeIdentity(payload)
+	return id
+}
+
+// hookNativeIdentity is hookAgentSessionID plus the parent session a Droid
+// Task subagent names in calling_session_id, read in the same decode.
+func hookNativeIdentity(payload []byte) (id, callingSessionID string) {
 	payload = normalizeHookPayload(payload)
 	var p struct {
+		// Droid sets it only on a Task subagent's SessionStart.
+		CallingSessionID    string `json:"calling_session_id"`
 		SessionID           string `json:"session_id"`
 		SessionIDCamel      string `json:"sessionId"`
 		ConversationID      string `json:"conversation_id"`
@@ -305,7 +450,8 @@ func hookAgentSessionID(payload []byte) string {
 		TaskIDSnake string `json:"task_id"`
 	}
 	_ = json.Unmarshal(payload, &p)
-	id := strings.TrimSpace(p.SessionContext.RootSessionID)
+	callingSessionID = strings.TrimSpace(p.CallingSessionID)
+	id = strings.TrimSpace(p.SessionContext.RootSessionID)
 	if id == "" {
 		id = strings.TrimSpace(p.SessionID)
 	}
@@ -325,9 +471,9 @@ func hookAgentSessionID(payload []byte) string {
 		id = strings.TrimSpace(p.TaskIDSnake)
 	}
 	if len(id) > maxActivityMetaLen {
-		return ""
+		id = ""
 	}
-	return id
+	return id, callingSessionID
 }
 
 // hookLaunchID extracts the runtime launch id a plugin embeds in its payload.
@@ -395,53 +541,7 @@ func claudeHookProviderHint(harness domain.AgentHarness) string {
 	if harness != domain.HarnessClaudeCode {
 		return ""
 	}
-	bedrock := hookRouteFlagEnabled(os.Getenv("CLAUDE_CODE_USE_BEDROCK"))
-	vertex := hookRouteFlagEnabled(os.Getenv("CLAUDE_CODE_USE_VERTEX"))
-	if bedrock != vertex {
-		if bedrock {
-			return "bedrock"
-		}
-		return "vertex_ai"
-	}
-	if bedrock {
-		// Both flags set: the route is certainly not plain Anthropic, so this
-		// still has to rule out inferring one from the model.
-		return pricing.UnidentifiedBillingRoute
-	}
-	baseURL := strings.TrimSpace(os.Getenv("ANTHROPIC_BASE_URL"))
-	if baseURL == "" {
-		return "anthropic"
-	}
-	// A base URL AO cannot name still rules out inferring one from the model:
-	// the session is routed somewhere, and reporting that is the difference
-	// between "no hook has run" and "a hook ran and the route is not ours".
-	parsed, err := url.Parse(baseURL)
-	if err != nil {
-		return pricing.UnidentifiedBillingRoute
-	}
-	if parsed.Hostname() == "" && !strings.Contains(baseURL, "://") {
-		parsed, err = url.Parse("https://" + baseURL)
-	}
-	if err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return pricing.UnidentifiedBillingRoute
-	}
-	switch strings.ToLower(parsed.Hostname()) {
-	case "api.anthropic.com":
-		return "anthropic"
-	case "api.z.ai":
-		return "zai"
-	default:
-		return pricing.UnidentifiedBillingRoute
-	}
-}
-
-func hookRouteFlagEnabled(value string) bool {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
+	return pricing.ClaudeRouteFromEnv(os.Getenv)
 }
 
 type hookConversationSnapshot struct {
@@ -963,8 +1063,14 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		return c.runCursorPermissionHook(ctx, agent, event, sessionID, payload)
 	}
 
+	agentSessionID, droidTaskChild := hookSessionIdentity(agent, sessionID, payload)
+	if droidTaskChild {
+		return nil
+	}
 	state, hasActivity := activitydispatch.Derive(agent, event, payload)
-	agentSessionID := hookAgentSessionIDForHarness(agent, payload)
+	if agent == string(domain.HarnessAgy) && event == "stop" && !hasActivity {
+		return nil
+	}
 	if agent == "memcode" && event == "session-start" {
 		agentSessionID = os.Getenv("MEMCODE_SESSION_ID")
 	}
@@ -982,7 +1088,11 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 			}
 		}
 	}
-	prMayHaveChanged := event == "post-tool-use" && hookCommandMayChangePR(payload)
+	prMayHaveChanged := (event == "post-tool-use" || (event == "post-tool-use-failure" && !hookIsInterrupt(payload))) && hookCommandMayChangePR(payload)
+	var createdPRs []string
+	if event == "post-tool-use" && prMayHaveChanged {
+		createdPRs = hookCreatedPRURLs(payload)
+	}
 	if !hasActivity && agentSessionID == "" && usage == nil && subagentID == "" && !prMayHaveChanged {
 		// Unknown agent, or an event carrying neither activity nor resumable
 		// session metadata: report nothing.
@@ -1054,6 +1164,7 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		LaunchID:                     launchID,
 		Usage:                        usage,
 		PRMayHaveChanged:             prMayHaveChanged,
+		CreatedPRs:                   createdPRs,
 	}
 	if hasActivity {
 		req.State = string(state)
@@ -1224,8 +1335,11 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 		}
 		return nil
 	}
+	agentSessionID, droidTaskChild := hookSessionIdentity(agent, reviewSessionID, payload)
+	if droidTaskChild {
+		return nil
+	}
 	state, hasActivity := activitydispatch.Derive(agent, event, payload)
-	agentSessionID := hookAgentSessionIDForHarness(agent, payload)
 	if !hasActivity && agentSessionID == "" {
 		return nil
 	}

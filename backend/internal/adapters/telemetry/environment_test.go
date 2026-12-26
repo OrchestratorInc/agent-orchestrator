@@ -23,6 +23,8 @@ func TestDetectCI(t *testing.T) {
 		wantContainer bool
 	}{
 		{name: "plain", env: nil, exists: none},
+		{name: "desktop authoritative CI", env: map[string]string{"AO_TELEMETRY_CI": "1"}, exists: none, wantCI: true},
+		{name: "desktop ignores login shell CI", env: map[string]string{"AO_TELEMETRY_CI": "0", "CI": "1"}, exists: none},
 		{name: "CI=true", env: map[string]string{"CI": "true"}, exists: none, wantCI: true},
 		{name: "CI=1", env: map[string]string{"CI": "1"}, exists: none, wantCI: true},
 		{name: "CI=false", env: map[string]string{"CI": "false"}, exists: none},
@@ -189,7 +191,7 @@ func TestPayloadCannotOverrideSegmentation(t *testing.T) {
 	// Common properties are not in any per-event allowlist, so an event payload
 	// cannot smuggle a different install_source or is_ci past the sanitizer.
 	for name, allowed := range remotePayloadAllowlist {
-		for _, key := range []string{"install_source", "installed_at", "is_ci", "is_container", "ci_signal", "arch", "platform", "$os", "$os_version", "release_channel", "experiment_cohort"} {
+		for _, key := range []string{"install_source", "installed_at", "is_ci", "is_container", "ci_signal", "machine_id_hash", "arch", "platform", "$os", "$os_version", "release_channel", "experiment_cohort"} {
 			if _, ok := allowed[key]; ok {
 				t.Errorf("%s allowlists common property %s", name, key)
 			}

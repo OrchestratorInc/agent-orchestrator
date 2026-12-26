@@ -21,7 +21,8 @@ import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries
 import { useSessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
-import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
+import { isOrchestratorSession, worksOutOfSight, type SessionArtifact, type WorkspaceSession } from "../types/workspace";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { AgentAvatar } from "./AgentAvatar";
 import { HoverCardContent, useHoverCardDismiss } from "./ui/hover-card";
 import { Skeleton } from "./ui/skeleton";
@@ -88,9 +89,9 @@ function ErrorCard({ side, align }: CardPlacement) {
 	);
 }
 
-function statusDot(session: WorkspaceSession) {
+function statusDot(session: WorkspaceSession, orchestratorV2: boolean) {
 	const dot = getSessionStatusDotView(session);
-	return cn("size-1.5 shrink-0 rounded-full", dot.className, dot.breathe && "animate-status-pulse");
+	return cn("size-1.5 shrink-0 rounded-full", dot.className, dot.breathe && !worksOutOfSight(session, orchestratorV2) && "animate-status-pulse");
 }
 
 function compactPRStatus(
@@ -119,6 +120,7 @@ function compactPRStatus(
 
 function SessionCardBody({ session, detail }: { session: WorkspaceSession; detail?: string }) {
 	const { t } = useTranslation();
+	const orchestratorV2 = useOrchestratorMode(isOrchestratorSession(session)) === "v2";
 	const prs = useMemo(() => sessionPRDisplaySummaries(session), [session]);
 	const { visible: visiblePRs, hiddenCount: hiddenPRCount } = useMemo(() => limitBoardPullRequests(prs), [prs]);
 	const status = session.statusReadiness === "unavailable"
@@ -139,7 +141,7 @@ function SessionCardBody({ session, detail }: { session: WorkspaceSession; detai
 				</div>
 			</div>
 			<div className="flex items-center gap-1.5 text-xs">
-				<span aria-hidden="true" className={statusDot(session)} />
+				<span aria-hidden="true" className={statusDot(session, orchestratorV2)} />
 				<span className="min-w-0 truncate font-medium text-popover-foreground">{status}</span>
 				<span className="ml-auto shrink-0 text-xs text-muted-foreground">{relativeTime(session.updatedAt, t)}</span>
 			</div>
@@ -184,7 +186,7 @@ export function SessionLinkPreviewCard({
 	sourceHostId?: string;
 	sourceKind?: "cloud";
 	/** Opens the session through the same path as clicking the link itself. */
-	onOpen?: () => void;
+	onOpen?: (event: { metaKey: boolean; ctrlKey: boolean }) => void;
 } & SessionLinkPreview) {
 	const target = parseSessionLink(href);
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
@@ -199,10 +201,11 @@ export function SessionLinkPreviewCard({
 				sideOffset={6}
 				side={side}
 				align={align}
-				className={cn(SESSION_CARD_CLASS, onOpen && "cursor-pointer transition-colors hover:bg-accent")}
-				onClick={onOpen ? () => {
+				data-pointer-control={onOpen ? "" : undefined}
+				className={cn(SESSION_CARD_CLASS, onOpen && "transition-colors hover:bg-accent")}
+				onClick={onOpen ? (event) => {
 					dismiss();
-					onOpen();
+					onOpen(event);
 				} : undefined}
 			>
 				<SessionCardBody session={session} detail={detail} />

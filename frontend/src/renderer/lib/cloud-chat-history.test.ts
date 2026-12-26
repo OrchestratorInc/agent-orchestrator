@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { CloudCpChatEventsResponse, CloudCpClientEvent } from "./cloud-cp";
@@ -191,6 +192,17 @@ describe("loadOlderCloudChatEvents", () => {
 		await loadOlderCloudChatEvents(queryClient, cp, ORG, SESSION);
 		expect(sequences(queryClient.getQueryData(cloudChatEventsKey(ORG, SESSION)))).toEqual([900]);
 		expect(history(queryClient)).toMatchObject({ nextBefore: 900, generation: 2, recentPending: true });
+	});
+
+	it("marks the half hour unread until its read succeeds", async () => {
+		const queryClient = seeded();
+		const cp = { listChatEvents: vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(back([event(30)], true)) };
+		const failed = loadOlderCloudChatEvents(queryClient, cp, ORG, SESSION, { recent: true });
+		expect(history(queryClient)?.recentUnread).toBe(true);
+		await expect(failed).rejects.toThrow("offline");
+		expect(history(queryClient)).toMatchObject({ recentPending: false, loadingOlder: false, recentUnread: true });
+		await loadOlderCloudChatEvents(queryClient, cp, ORG, SESSION);
+		expect(history(queryClient)?.recentUnread).toBeUndefined();
 	});
 
 	it("only clears the pending half hour when nothing older remains", async () => {

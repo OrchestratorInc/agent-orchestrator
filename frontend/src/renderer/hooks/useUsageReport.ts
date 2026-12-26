@@ -10,7 +10,7 @@ export function localTimeZone(): string {
 	return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
-export function useUsageReport(days: number, offset: number, projectId: string | undefined) {
+export function useUsageReport(days: number, offset: number, projectId: string | undefined, enabled = true) {
 	const timeZone = localTimeZone();
 	return useQuery({
 		queryKey: [...usageReportQueryKey, days, offset, timeZone, projectId ?? ""],
@@ -19,10 +19,12 @@ export function useUsageReport(days: number, offset: number, projectId: string |
 				params: { query: { days, offset, tz: timeZone, ...(projectId ? { projectId } : {}) } },
 			});
 			if (error) throw apiErrorException(error);
-			return data as UsageReport;
+			const oneOpenCode = <T extends { harness: string }>(row: T) => row.harness === "opencode" ? { ...row, harness: "opencode-v2" } : row;
+			return { ...data, rows: data.rows.map(oneOpenCode), sessions: data.sessions.map(oneOpenCode) } as UsageReport;
 		},
 		placeholderData: keepPreviousData,
 		refetchInterval: 60_000,
+		enabled,
 	});
 }
 

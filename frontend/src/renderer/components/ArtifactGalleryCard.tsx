@@ -4,6 +4,7 @@ import { File } from "@/components/app-icons";
 import type { ArtifactRow } from "../lib/artifacts";
 import { formatTimeCompact } from "../lib/format-time";
 import { cn } from "../lib/utils";
+import { artifactDragProps } from "../lib/reference-drag";
 import { ArtifactShareMark } from "./ArtifactShareMark";
 import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
 import { SharedArtifactThumbnail } from "./SharedArtifactThumbnail";
@@ -29,7 +30,7 @@ export type ArtifactCardSelection = {
 	onToggle: () => void;
 };
 
-export function ArtifactGalleryCard({ row, context, onPreview, actions, previewLive = true, selection, className, openedAt, sharedPreview = false }: {
+export function ArtifactGalleryCard({ row, context, onPreview, actions, previewLive = true, panelVisible = true, selection, className, openedAt, sharedPreview = false }: {
 	row: ArtifactRow;
 	className?: string;
 	/** When someone else's link was last opened here, shown instead of its last change (Recently opened). */
@@ -40,6 +41,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 	onPreview: () => void;
 	actions: ReactNode;
 	previewLive?: boolean;
+	panelVisible?: boolean;
 	selection?: ArtifactCardSelection;
 }) {
 	const { t } = useTranslation();
@@ -52,14 +54,16 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 					? <SharedArtifactThumbnail previewLive={previewLive} row={row} />
 					: row.shared
 					// Someone else's link has no copy here to draw a preview from.
-					? <span className="flex size-full items-center justify-center bg-[var(--solid-muted,var(--muted))] text-muted-foreground"><File aria-hidden="true" className="size-6" /></span>
-					: <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} previewLive={previewLive} />}
+					? <span className="flex size-full items-center justify-center bg-[var(--solid-muted,var(--muted))] text-muted-foreground"><File aria-hidden="true" className="size-icon-display" /></span>
+					: <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} panelVisible={panelVisible} row={row} previewLive={previewLive} />}
 			</span>
 			<Pressable
-				className={cn("block w-full overflow-hidden rounded-md hover:bg-accent", selection?.disabledReason && "cursor-not-allowed hover:bg-transparent")}
+				aria-disabled={Boolean(selection?.disabledReason) || undefined}
+				className={cn("block w-full overflow-hidden rounded-md hover:bg-accent", selection?.disabledReason && "hover:bg-transparent")}
+				data-telemetry-id={selection ? undefined : "artifacts.open"}
 				onClick={selection ? toggle : onPreview}
 				title={selection?.disabledReason ?? `${row.sessionTitle} · ${row.path}`}
-				{...(selection ? { tabIndex: -1, "aria-hidden": true } : {})}
+				{...(selection ? { tabIndex: -1, "aria-hidden": true } : artifactDragProps(row))}
 			>
 				<span className="relative block aspect-[16/9] border-b border-border bg-[var(--solid-muted,var(--muted))]" />
 				<span className="block space-y-1 px-3 py-2.5">
@@ -80,7 +84,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 					aria-describedby={descriptionId}
 					aria-label={selection.label}
 					checked={selection.selected}
-					className="absolute left-3 top-3 z-[2] size-5 rounded-[5px] border-foreground/40 bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] shadow-sm transition-none duration-0 hover:border-foreground/70 data-[state=checked]:border-primary [&_svg]:size-3.5"
+					className="absolute left-3 top-3 z-[2] size-5 rounded-sm border-foreground/40 bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] shadow-sm transition-none duration-0 hover:border-foreground/70 data-[state=checked]:border-primary [&_svg]:size-icon-sm"
 					disabled={Boolean(selection.disabledReason)}
 					onCheckedChange={toggle}
 					title={selection.disabledReason}

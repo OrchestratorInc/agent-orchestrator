@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import type { CloudCpBillingSummary } from "../../lib/cloud-cp/types";
-import { BillingSection } from "./BillingSection";
+import { CloudPlanUsage } from "../usage/CloudPlanUsage";
 
 const mocks = vi.hoisted(() => ({
 	client: {
@@ -27,6 +27,8 @@ vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: mocks.client, ready: true, baseUrl: "https://cp.test", userId: "user-1" }),
 }));
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: mocks.orgId, role: mocks.orgRole } }) }));
+vi.mock("../../hooks/useCloudDailyUsage", () => ({ useCloudDailyUsage: () => ({ data: undefined, isError: false }) }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { openExternal: mocks.openExternal } } }));
 
 const starter = {
@@ -56,7 +58,7 @@ function subscribed(overrides: Partial<CloudCpBillingSummary> = {}): CloudCpBill
 function renderSection() {
 	render(
 		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-			<BillingSection />
+			<CloudPlanUsage now={new Date()} />
 		</QueryClientProvider>,
 	);
 }
@@ -80,8 +82,8 @@ describe("CreditsSection", () => {
 	it("shows nothing from a control plane without credits", async () => {
 		mocks.client.getBilling.mockResolvedValue(subscribed());
 		renderSection();
-		await screen.findByText("Usage");
-		expect(screen.queryByText("Usage credits")).not.toBeInTheDocument();
+		await screen.findByRole("meter", { name: "This week" });
+		expect(screen.queryByRole("heading", { name: "Usage credits", level: 2 })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Top up" })).not.toBeInTheDocument();
 	});
 
@@ -89,8 +91,11 @@ describe("CreditsSection", () => {
 		mocks.client.getBilling.mockResolvedValue(withCredits({ enabled: true, balance: 12.5, balanceMinutes: 750, pendingMinutes: 0, overflowEnabled: false, low: false, topUp: offer }));
 		mocks.client.createCreditCheckout.mockResolvedValue({ url: "https://checkout.stripe.test/cs_credits" });
 		renderSection();
-		expect(await screen.findByText("12.5 credits")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Top up" }));
+		const creditsHeading = await screen.findByRole("heading", { name: "Usage credits", level: 2 });
+		const creditsSection = creditsHeading.closest("section")!;
+		expect(creditsSection).toHaveAttribute("data-section", "credits");
+		expect(within(creditsSection).getByText("12.5 credits")).toBeInTheDocument();
+		fireEvent.click(within(creditsSection).getByRole("button", { name: "Top up" }));
 		const input = await screen.findByLabelText("Credits");
 		fireEvent.change(input, { target: { value: "25" } });
 		expect(screen.getByText("25 credits = $25")).toBeInTheDocument();

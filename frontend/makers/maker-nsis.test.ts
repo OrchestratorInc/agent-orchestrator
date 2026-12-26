@@ -47,6 +47,27 @@ describe("MakerNSIS", () => {
 		expect(options.config.nsis.allowToChangeInstallationDirectory).toBe(true);
 	});
 
+	it("keeps the x64 installer name unchanged", async () => {
+		const maker = new MakerNSIS({ appId: "dev.agent-orchestrator.desktop" }, ["win32"]);
+		await maker.prepareConfig("x64");
+		await maker.make(makeOptions);
+
+		const [, options] = buildForge.mock.calls.at(-1)!;
+		expect(options.win).toEqual(["nsis:x64"]);
+		expect(options.config.nsis.artifactName).toBe("Agent Orchestrator Setup ${version}.${ext}");
+	});
+
+	it("targets nsis:arm64 and suffixes the ARM64 installer name", async () => {
+		const maker = new MakerNSIS({ appId: "dev.agent-orchestrator.desktop" }, ["win32"]);
+		await maker.prepareConfig("arm64");
+		await maker.make({ ...makeOptions, targetArch: "arm64" });
+
+		const [, options] = buildForge.mock.calls.at(-1)!;
+		expect(options.win).toEqual(["nsis:arm64"]);
+		// The shared Windows latest.yml selects by file name, so arm64 must be in it.
+		expect(options.config.nsis.artifactName).toBe("Agent Orchestrator Setup ${version}-arm64.${ext}");
+	});
+
 	it("forwards executableName so the Start menu shortcut targets the real binary (#2414)", async () => {
 		const maker = new MakerNSIS(
 			{ appId: "dev.agent-orchestrator.desktop", executableName: "agent-orchestrator", icon: "assets/icon.ico" },

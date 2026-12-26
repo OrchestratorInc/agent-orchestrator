@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BrowserStreamSupervisor, HEARTBEAT_INTERVAL_MS, MISSED_HEARTBEATS_LIMIT, reconnectDelayMs, SILENCE_LIMIT_MS, STABLE_OPEN_MS, type SupervisorEvents } from "./browserStreamSupervisor";
-import type { BrowserTransport, BrowserTransportHandlers } from "./browserTransport";
+import { BrowserStreamSupervisor, MISSED_HEARTBEATS_LIMIT, reconnectDelayMs, SILENCE_LIMIT_MS, STABLE_OPEN_MS, type SupervisorEvents } from "./browserStreamSupervisor";
+import { HEARTBEAT_INTERVAL_MS, type BrowserTransport, type BrowserTransportHandlers } from "./browserTransport";
 
 class FakeTransport implements BrowserTransport {
 	readonly capabilities = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false };

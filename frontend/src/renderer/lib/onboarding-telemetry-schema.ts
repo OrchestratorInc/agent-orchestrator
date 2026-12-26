@@ -32,7 +32,7 @@ export const ONBOARDING_ACTION_OUTCOMES = ["succeeded", "failed", "cancelled", "
 export type OnboardingActionOutcome = (typeof ONBOARDING_ACTION_OUTCOMES)[number];
 
 /** What a page found missing: tools, and whether any agent is installed or signed in. */
-export const ONBOARDING_MISSING = ["git", "tmux", "gh", "gh_auth", "agent", "agent_auth"] as const;
+export const ONBOARDING_MISSING = ["git", "gh", "gh_auth", "agent", "agent_auth"] as const;
 export type OnboardingMissing = (typeof ONBOARDING_MISSING)[number];
 
 /** How the tour's project step was met: a clone, a local folder, a project that was already there, or anything else (a cloud project). */
@@ -40,6 +40,11 @@ export const ONBOARDING_PROJECT_SOURCES = ["clone", "local_folder", "existing", 
 export type OnboardingProjectSource = (typeof ONBOARDING_PROJECT_SOURCES)[number];
 
 export const ONBOARDING_ACTIVATION_MILESTONES = ["first_message"] as const;
+
+/** Where the first project came from: the Add Project dialog onboarding opened, or anything else. */
+export const ONBOARDING_PROJECT_ENTRIES = ["dialog", "other"] as const;
+export type OnboardingProjectEntry = (typeof ONBOARDING_PROJECT_ENTRIES)[number];
+
 
 export const ONBOARDING_EVENTS = new Set([
 	"ao.onboarding.started",
@@ -90,7 +95,7 @@ export function countBucket(count: number): string {
 	return "21_plus";
 }
 
-/** Registry agent ids and install targets (claude-code, codex, gh, tmux). */
+/** Registry agent ids and install targets (claude-code, codex, gh). */
 const TARGET_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 /** An API error code, never its message. */
 const ERROR_CODE_PATTERN = /^[A-Za-z0-9_]{1,64}$/;
@@ -159,12 +164,13 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 			set(safe, "story_points_seen", boundedInt(p?.story_points_seen, 1, 3));
 			if (typeof p?.story_completed === "boolean") safe.story_completed = p.story_completed;
 			set(safe, "project_source", oneOf(p?.project_source, ONBOARDING_PROJECT_SOURCES));
+			set(safe, "entry", oneOf(p?.entry, ONBOARDING_PROJECT_ENTRIES));
 			set(safe, "agents_ready", boundedInt(p?.agents_ready, 0, 100));
 			if (typeof p?.gh_ready === "boolean") safe.gh_ready = p.gh_ready;
 			for (const key of ["archive_on_merge", "auto_review", "assigned_issues", "fix_checks", "fix_review_comments"] as const) {
 				if (typeof p?.[key] === "boolean") safe[key] = p[key];
 			}
-			// The agent picked on work_defaults: registry ids, nothing else.
+			// The default agent picked on tools: registry ids, nothing else.
 			for (const key of ["orchestrator_agent", "worker_agent"] as const) {
 				if (typeof p?.[key] === "string" && TARGET_PATTERN.test(p[key])) safe[key] = p[key];
 			}

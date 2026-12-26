@@ -10,6 +10,7 @@ import {
 	type OpenTargetId,
 } from "../../shared/editor-handoff";
 import { aoBridge } from "../lib/bridge";
+import { withQueryFields } from "../lib/query-result";
 import { captureRendererEvent } from "../lib/telemetry";
 
 export const editorHandoffQueryKey = (sessionId: string) => ["editor-handoff", sessionId] as const;
@@ -137,14 +138,13 @@ export function useEditorHandoffState(sessionId: string, readiness: EditorHandof
 			return failedChecks.current < WORKSPACE_CHECK_MAX_FAILURES ? state : { ...state, unavailableCode: undefined };
 		},
 	});
-	return {
-		...query,
+	return withQueryFields(query, {
 		async refreshTargets() {
 			await queryClient.cancelQueries({ queryKey: editorHandoffQueryKey(sessionId), exact: true });
 			const state = await aoBridge.editorHandoff.getState(sessionId, { refreshTerminals: true });
 			queryClient.setQueryData(editorHandoffQueryKey(sessionId), state);
 		},
-	};
+	});
 }
 
 // Every session's cached state and Settings share the one stored preference.

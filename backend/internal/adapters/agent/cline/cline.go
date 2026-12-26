@@ -18,7 +18,6 @@ package cline
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -28,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -199,7 +199,7 @@ func clineHistorySessionID(ctx context.Context, binary, workspacePath, storedID 
 	cmd.Dir = workspacePath
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("cline: read session history: %w", err)
+		return "", errors.Errorf("cline: read session history: %w", err)
 	}
 
 	var history []struct {
@@ -207,7 +207,7 @@ func clineHistorySessionID(ctx context.Context, binary, workspacePath, storedID 
 		CWD       string `json:"cwd"`
 	}
 	if err := json.Unmarshal(out, &history); err != nil {
-		return "", fmt.Errorf("cline: parse session history: %w", err)
+		return "", errors.Errorf("cline: parse session history: %w", err)
 	}
 	want := filepath.Clean(workspacePath)
 	var newestID string

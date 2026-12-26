@@ -14,8 +14,7 @@ import { fileReferenceSource } from "../../lib/file-reference-source";
 import { useUiStore } from "../../stores/ui-store";
 import { FileAnnotationComposer, LineFeedbackButtonControl, RetryButton, type FileAnnotationModel } from "../WorkspaceDiffView";
 import { useDiffViewOptions } from "../../lib/diff-view-options";
-import { usePRViewEnabled } from "../../lib/pr-view";
-import { AO_PIERRE_CALM_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "./pierreTheme";
+import { AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER, pierreCalmCSS } from "./pierreTheme";
 import { SelectionAskButton } from "./SelectionAskButton";
 import { endsAtLastHunk, hydratedCopy, patchIdentity } from "./trailingContext";
 import { codeReference, useCodeSelection } from "./useCodeSelection";
@@ -87,7 +86,6 @@ export function AoDiffFile({
 }) {
 	const { t } = useTranslation();
 	const resolvedTheme = useUiStore((state) => state.resolvedTheme);
-	const prView = usePRViewEnabled();
 	const viewOptions = useDiffViewOptions();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const selectionIdentity = JSON.stringify([sessionId, hostId, incomingDetail.path, source, scope, commitSha, split, annotationRange?.requestKey]);
@@ -202,24 +200,24 @@ export function AoDiffFile({
 				lineAnnotations={lineAnnotations}
 				options={{
 					collapsedContextThreshold: annotationRange ? Number.MAX_SAFE_INTEGER : 8,
-					diffIndicators: prView ? "bars" : "classic",
+					diffIndicators: "bars",
 					diffStyle: split ? "split" : "unified",
 					disableFileHeader: hideFileHeader,
 					enableGutterUtility: true,
 					expansionLineCount: 20,
 					hunkSeparators: "line-info",
-					lineDiffType: prView && !viewOptions.words ? "none" : "word-alt",
+					lineDiffType: !viewOptions.words ? "none" : "word-alt",
 					loadDiffFiles: currentLoadDiffFiles,
 					maxLineDiffLength: 400,
 					lineHoverHighlight: "line",
 					onPostRender,
-					overflow: prView && !viewOptions.wrap ? "scroll" : "wrap",
+					overflow: !viewOptions.wrap ? "scroll" : "wrap",
 					preferredHighlighter: PIERRE_HIGHLIGHTER,
 					theme: { dark: "github-dark", light: "github-light" },
 					themeType: resolvedTheme,
 					tokenizeMaxLength: 200_000,
 					tokenizeMaxLineLength: 2_000,
-					unsafeCSS: AO_PIERRE_SURFACE_CSS + extraCSS + (prView ? AO_PIERRE_CALM_CSS : ""),
+					unsafeCSS: AO_PIERRE_SURFACE_CSS + extraCSS + pierreCalmCSS(t),
 				}}
 				renderAnnotation={(line) => {
 					const target = activeTargets.find((open) => open.line === line.lineNumber && (open.side === "old" ? "deletions" : "additions") === line.side);
