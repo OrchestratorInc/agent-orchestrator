@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/droid"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/fake"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/freehand"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/gemini"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimchi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
@@ -72,6 +73,7 @@ var Derivers = map[string]DeriveFunc{
 	"amp":              amp.DeriveActivityState,
 	"pi":               pi.DeriveActivityState,
 	"tau":              tau.DeriveActivityState,
+	"freehand":         freehand.DeriveActivityState,
 	"auggie":           auggie.DeriveActivityState,
 	"goose":            activitystate.StandardDeriveActivityState,
 	"openhands":        activitystate.StandardDeriveActivityState,
@@ -93,10 +95,13 @@ var Derivers = map[string]DeriveFunc{
 // adapter's hook payload. Most adapters obtain this metadata through other
 // mechanisms; Cline exposes its root session id in lifecycle hook payloads.
 func AgentSessionID(agent string, payload []byte) (string, bool) {
-	if agent != "cline" {
-		return "", false
+	switch agent {
+	case "cline":
+		return cline.SessionIDFromHook(payload)
+	case "freehand":
+		return freehand.SessionIDFromHook(payload)
 	}
-	return cline.SessionIDFromHook(payload)
+	return "", false
 }
 
 // SignalCoverage describes how much of a harness lifecycle AO can observe.
@@ -122,13 +127,15 @@ const (
 // callback. Continue's Claude-compatible hooks vary by installed CLI version,
 // so its terminal fallback is useful without treating hook silence as broken.
 // Command Code exposes no permission-request hook, so hook silence cannot
-// prove an idle pipeline either.
+// prove an idle pipeline either. Freehand has no prompt-submit or permission
+// hook.
 var signalCoverageOverrides = map[domain.AgentHarness]SignalCoverage{
 	domain.HarnessAider:           SignalCoveragePartial,
 	domain.HarnessCommandCode:     SignalCoveragePartial,
 	domain.HarnessOpenInterpreter: SignalCoveragePartial,
 	domain.HarnessContinue:        SignalCoveragePartial,
 	domain.HarnessMemcode:         SignalCoveragePartial,
+	domain.HarnessFreehand:        SignalCoveragePartial,
 }
 
 // CoverageForHarness returns the activity-signal coverage for a selectable

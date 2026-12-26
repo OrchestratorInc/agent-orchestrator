@@ -150,6 +150,7 @@ one advertises `loadSession`.
 | Stakpak | 0.3.88 | `stakpak acp` | ACP requests; `auto`/`bypass` allow once | `--system-prompt-file` |
 | Prime Agent | 0.10.8 | `prime-agent --mode acp` | ACP requests; `auto`/`bypass` allow once | `--append-system-prompt` |
 | OpenHands | 1.14.0 | `openhands acp [--override-with-envs] [--llm-approve\|--always-approve]`, a selected model as `LLM_MODEL` | fixed at launch, mirroring the TUI | first-prompt preamble |
+| Freehand | 0.1.5 | `freehand [--model] acp` | none: Freehand never asks, so Chat opens only in `bypass-permissions`, as for Pi | first-prompt preamble |
 
 Prime Agent needs 0.10.8 or newer: older builds (0.10.2 was checked) do not
 advertise `session/load`, so the driver checks `prime-agent --version` before
@@ -160,6 +161,11 @@ surfaces that as an auth failure. Stakpak's `session/load` neither reloads nor r
 stored messages, so restoring a Stakpak Chat whose process has exited fails with
 `CHAT_RESUME_FAILED` (the binding sets `LoadLosesContext`) instead of continuing
 without the earlier turns in context. Reattaching to a running process is unaffected.
+
+Freehand fixes the model when the session is created: `session/load` keeps that
+model and ignores `--model`, so a model change needs a new Chat. It also answers
+`-32000`, ACP's sign-in code, when another Freehand process holds the session, so
+AO reports that case as a sign-in failure with Freehand's own message.
 
 None of these servers can switch off its native tools, so each binding refuses
 text-only background calls (`DisableTools`, used by task naming) with

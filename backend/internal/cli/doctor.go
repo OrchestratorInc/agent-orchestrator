@@ -133,6 +133,7 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 	"open-interpreter": {BinaryName: "interpreter", VersionArg: "--version", ExpectedVersionPrefix: "interpreter 0.0.56"},
 	"tau":              {BinaryName: "tau", VersionArg: "--version", VersionCheck: tau.CheckVersion},
 	"perplexity":       {BinaryName: "perplexity", VersionArg: "--version", ExpectedVersionPrefix: "perplexity "},
+	"freehand":         {BinaryName: "freehand", VersionArg: "--version"},
 }
 
 func newDoctorCommand(ctx *commandContext) *cobra.Command {
