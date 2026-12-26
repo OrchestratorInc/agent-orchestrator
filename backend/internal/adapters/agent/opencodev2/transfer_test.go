@@ -88,6 +88,8 @@ func TestResumeFindsMediaInThePreviousOpenCodeStore(t *testing.T) {
 		script := `#!/bin/sh
 if [ "$1" = --version ]; then echo 2.6.6; exit; fi
 echo "$2" >> "$CALLS"
+if [ "$2" = export ] && [ "$3" = ses_absent ]; then echo "Session not found: $3" >&2; exit 1; fi
+if [ "$2" = export ] && [ -n "$COMPLETE" ]; then printf '%s' "$COMPLETE"; exit; fi
 printf '%s' '{"info":{"id":"ses_other"},"messages":[]}'
 `
 		if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0o755); err != nil {
@@ -106,6 +108,23 @@ printf '%s' '{"info":{"id":"ses_other"},"messages":[]}'
 		}
 		if calls, err := os.ReadFile(os.Getenv("CALLS")); err != nil || string(calls) != "export\nexport\n" {
 			t.Fatalf("expected only exports, got %q, %v", calls, err)
+		}
+		if _, err := p.ImportConversation(t.Context(), []byte(`{"info":{"id":"ses_absent"},"messages":[]}`), t.TempDir(), map[string]string{"XDG_DATA_HOME": missing}); err != nil {
+			t.Fatalf("absent session required an existing media directory: %v", err)
+		}
+		if err := os.Rename(filepath.Join(store, "blobs"), filepath.Join(store, "previous")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.ExportConversation(t.Context(), "ses_other", nil); err == nil || !strings.Contains(err.Error(), "missing an attachment") {
+			t.Fatalf("incomplete native-only export accepted: %v", err)
+		}
+		const complete = `{"info":{"id":"ses_other"},"messages":[{"files":[{"data":"c2VzX290aGVy"}]}]}`
+		t.Setenv("COMPLETE", complete)
+		if got, err := p.ExportConversation(t.Context(), "ses_other", nil); err != nil || string(got) != complete {
+			t.Fatalf("complete export = %q, %v", got, err)
+		}
+		if _, err := p.ImportConversation(t.Context(), []byte(complete), t.TempDir(), nil); err != nil {
+			t.Fatalf("complete backup rejected: %v", err)
 		}
 	})
 }

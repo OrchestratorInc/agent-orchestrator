@@ -435,11 +435,50 @@ func snapshotSQLiteDatabase(ctx context.Context, source, destination string) err
 	}
 }
 
+func v2SessionMediaHashes(ctx context.Context, home, id string) ([]string, error) {
+	if _, err := os.Stat(V2DatabasePath(home)); os.IsNotExist(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", ReadOnlyDSN(V2DatabasePath(home), 100))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+	var hasRefs bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='blob_ref_v2')`).Scan(&hasRefs); err != nil || !hasRefs {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT b.hash FROM blob_ref_v2 r LEFT JOIN blob_v2 b ON b.id = r.blob_id
+		WHERE r.session_id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var hashes []string
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			return nil, err
+		}
+		if len(hash) != 64 || strings.Trim(hash, "0123456789abcdef") != "" {
+			return nil, errors.New("opencode: invalid attachment hash")
+		}
+		hashes = append(hashes, hash)
+	}
+	return hashes, rows.Err()
+}
+
 // RestoreV2SessionMedia preserves media_blob attachments, which OpenCode locates independently of OPENCODE_DB.
 func RestoreV2SessionMedia(ctx context.Context, home, id string, env map[string]string) ([]string, error) {
+	hashes, err := v2SessionMediaHashes(ctx, home, id)
+	if err != nil || len(hashes) == 0 {
+		return nil, err
+	}
 	source, err := os.OpenRoot(filepath.Join(home, "opencode", "blobs"))
 	if os.IsNotExist(err) {
-		return nil, nil
+		return hashes, nil
 	}
 	if err != nil {
 		return nil, err
@@ -447,7 +486,7 @@ func RestoreV2SessionMedia(ctx context.Context, home, id string, env map[string]
 	defer func() { _ = source.Close() }()
 	data, err := nativeconfig.Resolve(env, "XDG_DATA_HOME", filepath.Join(".local", "share"))
 	if err != nil || data == home {
-		return nil, err
+		return hashes, err
 	}
 	if !filepath.IsAbs(data) {
 		return nil, errors.New("opencode: session data home must be absolute")
@@ -457,30 +496,13 @@ func RestoreV2SessionMedia(ctx context.Context, home, id string, env map[string]
 		return nil, err
 	}
 	defer func() { _ = target.Close() }()
-	db, err := sql.Open("sqlite", ReadOnlyDSN(V2DatabasePath(home), 100))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = db.Close() }()
-	rows, err := db.QueryContext(ctx, `SELECT DISTINCT b.hash FROM blob_ref_v2 r JOIN blob_v2 b ON b.id = r.blob_id
-		WHERE r.session_id = ? AND length(b.hash) = 64 AND b.hash NOT GLOB '*[^0-9a-f]*'`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var hashes []string
 	var restoreErr error
-	for rows.Next() {
-		var hash string
-		if err := rows.Scan(&hash); err != nil {
-			return nil, err
-		}
-		hashes = append(hashes, hash)
+	for _, hash := range hashes {
 		if err := restoreV2Blob(ctx, source, target, hash); err != nil && !errors.Is(err, os.ErrExist) {
 			restoreErr = errors.Join(restoreErr, err)
 		}
 	}
-	return hashes, errors.Join(restoreErr, rows.Err())
+	return hashes, restoreErr
 }
 
 func restoreV2Blob(ctx context.Context, source, target *os.Root, hash string) error {

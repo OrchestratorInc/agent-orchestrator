@@ -68,13 +68,13 @@ func LockV2Credentials(ctx context.Context, home string) (unlock func(), err err
 	return func() { _ = lock.Release() }, nil
 }
 
-// WithV2LaunchAuth validates the terminal's database before locking its account store.
-func WithV2LaunchAuth(ctx context.Context, binary, action string, run func() error) error {
+// V2LaunchAuthHome validates the terminal's database before locking its account store.
+func V2LaunchAuthHome() (string, error) {
 	home, err := V2DataHome()
 	if err != nil || os.Getenv("OPENCODE_DB") != V2DatabasePath(home) {
-		return errors.New("invalid OpenCode 2 account setup")
+		return "", errors.New("invalid OpenCode 2 account setup")
 	}
-	return WithV2NativeAuth(ctx, binary, home, action, run)
+	return home, nil
 }
 
 // WithV2NativeAuth holds the credential lock in the terminal process for the entire native flow.

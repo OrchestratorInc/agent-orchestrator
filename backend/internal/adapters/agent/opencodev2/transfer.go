@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -136,18 +137,22 @@ func prepareSessionStore(ctx context.Context, binary, id string, env map[string]
 		return home, err
 	}
 	defer func() { _ = os.RemoveAll(snapshot) }()
-	doc, err := runSessionCommand(ctx, binary, snapshot, snapshot, privateSnapshotEnv, "session", "export", id, "--standalone")
+	doc, err := exportSession(ctx, binary, snapshot, snapshot, id, privateSnapshotEnv)
 	if err != nil {
 		return "", errors.Errorf("opencode-v2: export previous session: %w", err)
-	}
-	if got, err := ExportedSessionID(doc); err != nil || got != id {
-		return "", errors.Errorf("opencode-v2: previous database did not export session %q", id)
 	}
 	file := filepath.Join(snapshot, "session.json")
 	if err := os.WriteFile(file, doc, 0o600); err != nil {
 		return "", err
 	}
-	if _, err := runSessionCommand(ctx, binary, home, home, privateSnapshotEnv, sessionImportArgs(doc, file)...); err != nil {
+	// The canonical import must write media where the resumed session will read it.
+	recipient := maps.Clone(privateSnapshotEnv)
+	for _, key := range []string{"XDG_DATA_HOME", "HOME", "USERPROFILE"} {
+		if value, ok := env[key]; ok {
+			recipient[key] = value
+		}
+	}
+	if _, err := runSessionCommand(ctx, binary, home, home, recipient, sessionImportArgs(doc, file)...); err != nil {
 		return "", errors.Errorf("opencode-v2: preserve previous session: %w", err)
 	}
 	return home, nil
