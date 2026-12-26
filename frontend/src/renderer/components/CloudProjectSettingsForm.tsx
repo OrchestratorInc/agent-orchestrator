@@ -58,10 +58,10 @@ export function CloudProjectSettingsAdapter({ projectId, cloudOrgId, section = "
 	}, [loadError, onSaveState, ready, query.refetch]);
 	if (loadError) return <p className="px-(--settings-row-inset) text-sm text-error" role="alert">{loadError}</p>;
 	if (!query.data) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>;
-	return <CloudSettingsAdapter key={`${cloudOrgId}/${projectId}/${asOrchestrator}`} project={query.data} section={section} onSaveState={onSaveState} asOrchestrator={asOrchestrator} />;
+	return <CloudSettingsAdapter key={`${cloudOrgId}/${projectId}/${asOrchestrator}`} project={query.data} readAt={query.dataUpdatedAt} section={section} onSaveState={onSaveState} asOrchestrator={asOrchestrator} />;
 }
 
-function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }: { project: CloudCpProject; section: SettingsSection; asOrchestrator: boolean; onSaveState?: (state: ProjectSettingsSaveState) => void }) {
+function CloudSettingsAdapter({ project, readAt, section, onSaveState, asOrchestrator }: { project: CloudCpProject; readAt: number; section: SettingsSection; asOrchestrator: boolean; onSaveState?: (state: ProjectSettingsSaveState) => void }) {
 	const { t } = useTranslation();
 	const { client, baseUrl } = useCloudCp();
 	const connections = useProviderConnections();
@@ -139,7 +139,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	</> : undefined;
 	// An orchestrator made without a repository has pull requests once one is added.
 	const hasRepository = !standalone || (asOrchestrator && additionalRepos.length > 0);
-	return <ProjectSettingsEditor initialValues={editorDraft(cloudProjectSettingsDraft(project), project.identity?.name ?? project.displayName)} section={section}
+	return <ProjectSettingsEditor initialValues={editorDraft(cloudProjectSettingsDraft(project), project.identity?.name ?? project.displayName)} readAt={readAt} section={section}
 		// A standalone project has no repository, so no branches or pull requests to configure.
 		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true, orchestratorBypasses: project.orchestratorMode === "v2" }}
 		repository={standalone ? undefined : project.repositoryUrl}

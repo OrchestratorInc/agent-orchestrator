@@ -126,8 +126,10 @@ export function rebased(values: ProjectSettingsDraft, known: ProjectSettingsDraf
 
 // Both persistence adapters render this page. Drafts, validation, autosave and
 // common controls live here so a UI change applies to local and Cloud projects.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, look, refreshOrchestratorDefaults = false }: {
+export function ProjectSettingsEditor({ initialValues, readAt, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, look, refreshOrchestratorDefaults = false }: {
 	initialValues: ProjectSettingsDraft;
+	/** When initialValues were read: the read after a save counts even if it says the same as the one before. */
+	readAt?: number;
 	section: SettingsSection;
 	capabilities: Capabilities;
 	details: Array<{ label: string; value: string; href?: string }>;
@@ -174,34 +176,39 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const failedKey = useRef<{ draft: string; live?: boolean; validity?: string; section?: SettingsSection; field?: ValidationField } | undefined>(undefined);
 	const [error, setError] = useState<string>();
 	const upstream = useRef(initialValues);
-	// What a running save sent, with the outside changes read since.
-	const submitted = useRef<ProjectSettingsDraft | undefined>(undefined);
+	const saving = useRef(false);
 	const upstreamKey = JSON.stringify(initialValues);
+	const takeUpstream = () => {
+		const next = upstream.current;
+		const nextKey = JSON.stringify(next);
+		if (saved.current === nextKey) return;
+		const known = JSON.parse(saved.current) as ProjectSettingsDraft;
+		saved.current = nextKey;
+		const failed = failedKey.current;
+		if (failed) failed.draft = JSON.stringify(rebased(JSON.parse(failed.draft) as ProjectSettingsDraft, known, next));
+		if (failed?.draft === nextKey && failed.validity === undefined && !failed.live) {
+			failedKey.current = undefined;
+			setError(undefined);
+		}
+		setDraft((current) => rebased(current, known, next));
+	};
 	useEffect(() => {
 		const previous = upstream.current;
 		const next = JSON.parse(upstreamKey) as ProjectSettingsDraft;
 		upstream.current = next;
 		if (previous.orchestratorAgent !== next.orchestratorAgent || previous.orchestratorModel !== next.orchestratorModel) orchestratorRefreshVersion.current += 1;
-		const known = JSON.parse(saved.current) as ProjectSettingsDraft;
-		saved.current = upstreamKey;
-		if (submitted.current) submitted.current = rebased(submitted.current, known, next);
-		const failed = failedKey.current;
-		if (failed) failed.draft = JSON.stringify(rebased(JSON.parse(failed.draft) as ProjectSettingsDraft, known, next));
-		if (failed?.draft === saved.current && failed.validity === undefined && !failed.live) {
-			failedKey.current = undefined;
-			setError(undefined);
-		}
-		setDraft((current) => rebased(current, known, next));
-	}, [upstreamKey]);
+		// A read during a save may be older or newer than what it stores: the next one tells.
+		if (!saving.current) takeUpstream();
+	}, [upstreamKey, readAt]);
 	const [replacementError, setReplacementError] = useState<string>();
 	const [didSave, setDidSave] = useState(false);
 	const [showSaving, setShowSaving] = useState(false);
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
 	const mutation = useMutation({
 		mutationFn: (values: ProjectSettingsDraft) => save(values, JSON.parse(saved.current) as ProjectSettingsDraft),
-		onMutate: (values) => {
-			submitted.current = values;
-			return { orchestratorVersion: orchestratorRefreshVersion.current, baseline: saved.current };
+		onMutate: () => {
+			saving.current = true;
+			return { orchestratorVersion: orchestratorRefreshVersion.current };
 		},
 		onSuccess: (result, values, startedAt) => {
 			const newerRefresh = refreshOrchestratorDefaults && startedAt !== undefined && startedAt.orchestratorVersion !== orchestratorRefreshVersion.current;
@@ -211,21 +218,18 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 			const normalized = newerRefresh
 				? withFields(stored, live, live[agent] === stored[agent] ? [agent, model] : [agent, model, mode, effort, permissions])
 				: stored;
-			const sent = submitted.current ?? values;
 			saved.current = JSON.stringify(normalized);
 			failedKey.current = undefined;
-			setDraft((current) => rebased(current, sent, normalized));
+			setDraft((current) => rebased(current, values, normalized));
 			setReplacementError(result.replacementError ?? undefined);
 			setDidSave(true);
 		},
-		onError: (cause, values, startedAt) => {
-			const attempted = JSON.stringify(submitted.current ?? values);
-			const live = cause instanceof OrchestratorSwitchError;
-			if (!live && startedAt?.baseline !== saved.current && saved.current === attempted) return;
-			failedKey.current = { draft: attempted, live };
+		onError: (cause, values) => {
+			failedKey.current = { draft: JSON.stringify(values), live: cause instanceof OrchestratorSwitchError };
 			setError(cause instanceof Error ? cause.message : t("settings.project.saveFailed"));
+			takeUpstream();
 		},
-		onSettled: () => { submitted.current = undefined; },
+		onSettled: () => { saving.current = false; },
 	});
 	const dirty = JSON.stringify(draft) !== saved.current;
 	const savedValues = JSON.parse(saved.current) as ProjectSettingsDraft;
