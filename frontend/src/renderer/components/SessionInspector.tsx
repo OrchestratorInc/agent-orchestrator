@@ -3694,9 +3694,9 @@ function cloudReviewStartState(data: CloudCpSessionReviewState | undefined): str
 const CLOUD_REVIEW_WAIT_KEYS = {
 	waking: "inspector.review.wait.waking",
 	starting: "inspector.review.wait.starting",
-	waiting_capacity: "inspector.review.wait.capacity",
-	waiting_provider: "inspector.review.wait.provider",
-	queued: "inspector.review.wait.queued",
+	waiting_capacity: "inspector.review.wait.vm",
+	waiting_provider: "inspector.review.wait.vm",
+	queued: "inspector.review.starting",
 } as const;
 
 const CLOUD_REVIEW_FAILURE_KEYS = {
@@ -4414,7 +4414,7 @@ function ReviewStatusLine({
 		const facts = [
 			// Name the agent when it is not the one picked above (an agent asked for another).
 			phase === "waiting_input" || activeHarness !== selectedHarness ? agentLabel(activeHarness) : "",
-			runningRun?.targetSha ? runningRun.targetSha.slice(0, 7) : "",
+			runningRun?.targetSha && !waitKey ? runningRun.targetSha.slice(0, 7) : "",
 			startedAt ? formatElapsed(now - Date.parse(startedAt)) : "",
 		].filter(Boolean);
 		const model = [runningRun?.reviewerModel ? agentModelDisplayLabel(activeHarness, runningRun.reviewerModel) : "", runningRun?.reviewerEffort ? formatEffortLabel(runningRun.reviewerEffort, t) : ""].filter(Boolean).join(" · ");
@@ -4427,7 +4427,6 @@ function ReviewStatusLine({
 			</p>
 			{model ? <p className={cn(lineClass, "text-muted-foreground")}>{model}</p> : null}
 			{runningRun?.instructions ? <p className={cn(lineClass, "text-muted-foreground")} title={runningRun.instructions}><span className="min-w-0 truncate">{t("inspector.review.focusLine", { focus: runningRun.instructions })}</span></p> : null}
-			{waitKey && waitKey !== CLOUD_REVIEW_WAIT_KEYS.queued ? <p className="m-0 text-xs leading-normal text-muted-foreground">{t("inspector.review.wait.hint")}</p> : null}
 			</>
 		);
 	}
