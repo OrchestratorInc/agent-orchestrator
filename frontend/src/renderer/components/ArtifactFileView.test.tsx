@@ -325,6 +325,17 @@ describe("ArtifactFileView", () => {
 		expect(screen.queryByRole("button", { name: "Edit file" })).not.toBeInTheDocument();
 	});
 
+	it.each(["plan.md", "app.ts"])("shows the first part of %s when it is too long, whole lines only, and says so", async (name) => {
+		const line = `${"a".repeat(5000)}!\n`;
+		const text = line.repeat(60);
+		fetchMock.mockResolvedValue(new Response(text, { status: 200, headers: { "content-length": String(text.length) } }));
+		renderWithQuery(<ArtifactFileView artifactName={name} path={name} rawUrl={RAW_URL} sessionId="sess-1" />);
+		expect(await screen.findByRole("status")).toHaveTextContent(/^Showing the first .+ of .+\.$/);
+		await waitFor(() => expect(document.querySelector("[data-artifact-find-content]")?.textContent?.match(/a{5000}!/g)).toHaveLength(Math.floor((256 * 1024) / line.length)));
+		expect(document.querySelector("[data-artifact-find-unavailable=partial]")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Edit file" })).not.toBeInTheDocument();
+	});
+
 	it("shows one view of a markdown artifact, with no file/rendered switch", async () => {
 		fetchMock.mockResolvedValue(new Response("# Notes\n\nhello", { status: 200 }));
 
