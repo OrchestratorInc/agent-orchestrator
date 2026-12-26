@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 func TestBuildTaskPrompt_IssueContextStaysInTaskPrompt(t *testing.T) {
@@ -583,12 +585,10 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 		"Stay silent about finished work they didn't ask about, review and CI rounds still in progress, one part finishing while the rest still runs, permissions you gave or refused, problems that fixed themselves, duplicates, and workers they are already talking to.",
 		"To stay silent on a wake, call finish_wake with show `silent`",
 		"End every wake with one finish_wake call after your last command, then write nothing more.",
-		"Be brief: lead with the answer or outcome.",
-		"such as a reviewer's comment, a failed check, a risk",
-		"send one line under 200 characters",
+		"One line under 200 characters",
 		"not the whole report unless they asked for it",
 		"ask with your ask-the-user question tool",
-		"Put the context and question only there, not in chat.",
+		"Only the question card, with its context. Nothing in chat",
 		"Use `digest` for something useful that can wait, never for anything they need.",
 		"## Follow-Ups With the User",
 	} {
@@ -611,6 +611,19 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 	}
 	if strings.Contains(v1, "## When You Wake") || strings.Contains(v1, "ao wake done") {
 		t.Error("V1 prompt has the V2 wake sections")
+	}
+}
+
+func TestEverythingTheUserReadsQuotesTheReplyRule(t *testing.T) {
+	for name, text := range map[string]string{
+		"local prompt":   orchestratorV2SystemPrompt(promptProject{ID: "mer", Name: "Mercury"}),
+		"cloud prompt":   orchestratorv2.SystemPrompt(orchestratorv2.PromptInput{Host: orchestratorv2.Cloud}),
+		"wake":           orchestratorv2.WakeEnding,
+		"routine worker": routineWorkerPrompt,
+	} {
+		if strings.Count(text, orchestratorv2.ReplyRule) != 1 {
+			t.Errorf("%s should quote ReplyRule once", name)
+		}
 	}
 }
 
