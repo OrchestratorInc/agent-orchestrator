@@ -676,7 +676,14 @@ function Timeline({
 	const asked = questionInChat(snapshot, Boolean(orchestrator.face));
 	const askedId = asked?.id;
 	const superseded = useMemo(() => askedId !== undefined && questionSuperseded(snapshot.items, askedId), [askedId, snapshot.items]);
-	const queuedAnswers = useMemo(() => queuedAnswerRequestIds(snapshot, sentTurnId), [snapshot, sentTurnId]);
+	const queuedAnswersRef = useRef<ReadonlySet<string>>(new Set());
+	const queuedAnswers = useMemo(() => {
+		const next = queuedAnswerRequestIds(snapshot, sentTurnId);
+		const previous = queuedAnswersRef.current;
+		if (next.size === previous.size && [...next].every((id) => previous.has(id))) return previous;
+		queuedAnswersRef.current = next;
+		return next;
+	}, [snapshot, sentTurnId]);
 	const openQuestion = useMemo(() => askedId === undefined ? undefined : { id: askedId, harness: snapshot.harness, superseded, onResolve: onResolveInput }, [askedId, onResolveInput, snapshot.harness, superseded]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.

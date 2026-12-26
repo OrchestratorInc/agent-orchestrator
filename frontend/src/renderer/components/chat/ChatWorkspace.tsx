@@ -3999,12 +3999,12 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			.map((item) => item.turnId || ""),
 	);
 	const replaced = replacedBotNotices(snapshot.items);
-	// An answer AO sent on as a message or steer reads under its question, once; a queued one stays in the queue.
+	// A delivered answer reads under its question, once; one queued, failed or cancelled keeps its own row.
 	const questions = new Set(snapshot.items.flatMap((item) => (item.kind === "activity" && item.activityKind === "user_input" && item.requestId ? [item.requestId] : [])));
-	const queued = queuedTurnIds(snapshot);
+	const undelivered = new Set(snapshot.turns.filter((turn) => turn.state === "queued" || turn.state === "failed" || turn.state === "cancelled").map((turn) => turn.id));
 	return snapshot.items.filter((item) => {
 		const answers = answeredQuestionRequestId(item);
-		if (answers && questions.has(answers) && !(item.turnId && queued.has(item.turnId))) return false;
+		if (answers && questions.has(answers) && !(item.turnId && undelivered.has(item.turnId))) return false;
 		if (item.kind !== "activity") return true;
 		if (replaced.has(item.id)) return false;
 		if (item.activityKind === "usage" || item.detail?.event === "steer_returned") return false;
