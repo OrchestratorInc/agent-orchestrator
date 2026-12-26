@@ -26,6 +26,7 @@ type followUpAPIRequest struct {
 	MaxAttempts    int    `json:"maxAttempts,omitempty"`
 	RelatedRef     string `json:"relatedRef,omitempty"`
 	PR             string `json:"pr,omitempty"`
+	RequestedBy    string `json:"requestedBy,omitempty"`
 }
 
 type followUpAPIResponse struct {
@@ -46,10 +47,27 @@ type followUpAPIResponse struct {
 	Outcome         string     `json:"outcome,omitempty"`
 	Attempts        int        `json:"attempts,omitempty"`
 	MaxAttempts     int        `json:"maxAttempts,omitempty"`
+	RequestedBy     string     `json:"requestedBy,omitempty"`
 }
 
 type followUpListAPIResponse struct {
 	FollowUps []followUpAPIResponse `json:"followUps"`
+}
+
+const followUpRequesterHelp = "--requested-by is required and says whose idea this reminder or watch is:\n" +
+	"  user          the user asked for it (\"remind me at 5\", \"tell me when CI finishes\"); it shows in their app\n" +
+	"  orchestrator  you want it for your own work, such as checking on a worker or nudging for an answer; it stays hidden\n" +
+	"Being asked to do the work is not being asked for the reminder. Both wake you the same way"
+
+func bindFollowUpRequester(cmd *cobra.Command, value *string) {
+	cmd.Flags().StringVar(value, "requested-by", "", "Required: user if the user asked for this reminder or watch, orchestrator if it is your own check")
+}
+
+func checkFollowUpRequester(value string) error {
+	if value == "" || !domain.FollowUpRequester(value).Valid() {
+		return usageError{errors.New("usage: " + followUpRequesterHelp)}
+	}
+	return nil
 }
 
 func newFollowUpCommand(ctx *commandContext) *cobra.Command {
@@ -58,18 +76,22 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 		Short: "Have Orchestrator wake you later or when a worker reports (Orchestrator V2 orchestrators)",
 	}
 	var inJSON, inUser bool
-	var inWorker, inState, inUnless, inAbout string
+	var inWorker, inState, inUnless, inAbout, inRequestedBy string
 	var inMaxAttempts int
 	in := &cobra.Command{
 		Use:   "in <duration> <instruction>",
 		Short: "Wake after a delay, such as 30m or 2h",
 		Long: "With --worker and --state done (or blocked, silent), the timer closes early and wakes you as soon as that worker reports it.\n" +
 			"With --user the follow-up is with the user. Add --unless <event> to make it a nudge that fires only if the user has not\n" +
-			"replied (user_replied), answered (question_answered) or come back (user_returned) by then; --max-attempts nudges at most that often.",
-		Example: `  ao follow-up in 45m --worker ao-12 --state done "Review the PR and merge if green"
-  ao follow-up in 2h --user --unless question_answered --about ntf_123 "Nudge the user about B's schema question"`,
+			"replied (user_replied), answered (question_answered) or come back (user_returned) by then; --max-attempts nudges at most that often.\n\n" + followUpRequesterHelp,
+		Example: `  ao follow-up in 45m --requested-by orchestrator --worker ao-12 --state done "Review the PR and merge if green"
+  ao follow-up in 3h --requested-by user "Remind the user to call the bank"
+  ao follow-up in 2h --requested-by orchestrator --user --unless question_answered --about ntf_123 "Nudge the user about B's schema question"`,
 		Args: usageArgs(cobra.MinimumNArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkFollowUpRequester(inRequestedBy); err != nil {
+				return err
+			}
 			delay, err := time.ParseDuration(args[0])
 			if err != nil || delay < time.Second {
 				return usageError{errors.New("usage: duration must look like 30m or 2h")}
@@ -83,6 +105,7 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 			req := followUpAPIRequest{
 				DelaySeconds: int64(delay / time.Second), WorkerID: strings.TrimSpace(inWorker), State: inState, Instruction: strings.Join(args[1:], " "),
 				User: inUser, Unless: inUnless, MaxAttempts: inMaxAttempts, RelatedRef: strings.TrimSpace(inAbout),
+				RequestedBy: inRequestedBy,
 			}
 			return ctx.followUpCreate(cmd.Context(), cmd.OutOrStdout(), req, inJSON)
 		},
@@ -93,10 +116,11 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 	in.Flags().StringVar(&inUnless, "unless", "", "With --user: fire only if this has not happened by then: user_replied, question_answered or user_returned")
 	in.Flags().IntVar(&inMaxAttempts, "max-attempts", 0, "With --unless: nudge at most this many times (default 1), then move it to the digest")
 	in.Flags().StringVar(&inAbout, "about", "", "With --user: the notification, question or digest item this follows up on")
+	bindFollowUpRequester(in, &inRequestedBy)
 	ctx.bindJSON(in, &inJSON)
 
 	var watchJSON, watchUser bool
-	var watchState, watchAbout, watchPR string
+	var watchState, watchAbout, watchPR, watchRequestedBy string
 	var watchTimeout time.Duration
 	watch := &cobra.Command{
 		Use:   "watch <worker> <instruction or condition>  |  watch --user --state <event> <instruction>  |  watch --pr <owner/repo#N> --state <event> <instruction>",
@@ -109,25 +133,28 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 			"  review_requested  the user's review is requested\n" +
 			"  new_commits       new commits were pushed\n" +
 			"  ci_finished       the checks of the latest commit finished\n" +
-			"  closed            it was merged or closed; this ends every other watch on it without a wake",
-		Example: `  ao follow-up watch ao-12 --state done "Review the PR and merge if green"
-  ao follow-up watch ao-12 --state checkpoint --timeout 3h "CI passes on your PR"
-  ao follow-up watch --user --state user_returned "Give the user the release summary"
-  ao follow-up watch --pr acme/web#42 --state addressed "Review it again: check that each comment was fixed"`,
+			"  closed            it was merged or closed; this ends every other watch on it without a wake\n\n" + followUpRequesterHelp,
+		Example: `  ao follow-up watch ao-12 --requested-by orchestrator --state done "Review the PR and merge if green"
+  ao follow-up watch ao-12 --requested-by orchestrator --state checkpoint --timeout 3h "CI passes on your PR"
+  ao follow-up watch --requested-by user --user --state user_returned "Give the user the release summary"
+  ao follow-up watch --requested-by user --pr acme/web#42 --state ci_finished "Tell the user whether CI passed"`,
 		Args: usageArgs(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkFollowUpRequester(watchRequestedBy); err != nil {
+				return err
+			}
 			if pr := strings.TrimSpace(watchPR); pr != "" {
 				if !domain.ValidPRWatchEvent(domain.FollowUpEvent(watchState)) || watchUser || watchAbout != "" || watchTimeout != 0 {
 					return usageError{errors.New("usage: with --pr, only set --state to addressed, review_requested, new_commits, ci_finished or closed")}
 				}
-				req := followUpAPIRequest{PR: pr, State: watchState, Instruction: strings.Join(args, " ")}
+				req := followUpAPIRequest{PR: pr, State: watchState, Instruction: strings.Join(args, " "), RequestedBy: watchRequestedBy}
 				return ctx.followUpCreate(cmd.Context(), cmd.OutOrStdout(), req, watchJSON)
 			}
 			if watchUser {
 				if !domain.ValidFollowUpEvent(domain.FollowUpEvent(watchState)) || watchTimeout != 0 {
 					return usageError{errors.New("usage: with --user, --state must be user_replied, question_answered or user_returned, and there is no --timeout")}
 				}
-				req := followUpAPIRequest{User: true, State: watchState, Instruction: strings.Join(args, " "), RelatedRef: strings.TrimSpace(watchAbout)}
+				req := followUpAPIRequest{User: true, State: watchState, Instruction: strings.Join(args, " "), RelatedRef: strings.TrimSpace(watchAbout), RequestedBy: watchRequestedBy}
 				return ctx.followUpCreate(cmd.Context(), cmd.OutOrStdout(), req, watchJSON)
 			}
 			if len(args) < 2 {
@@ -141,7 +168,7 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 			}
 			req := followUpAPIRequest{
 				WorkerID: strings.TrimSpace(args[0]), State: watchState, Instruction: strings.Join(args[1:], " "),
-				TimeoutSeconds: int64(watchTimeout / time.Second),
+				TimeoutSeconds: int64(watchTimeout / time.Second), RequestedBy: watchRequestedBy,
 			}
 			return ctx.followUpCreate(cmd.Context(), cmd.OutOrStdout(), req, watchJSON)
 		},
@@ -151,12 +178,14 @@ func newFollowUpCommand(ctx *commandContext) *cobra.Command {
 	watch.Flags().StringVar(&watchPR, "pr", "", "Watch a GitHub pull request, as owner/repo#12 or its link; --state is then addressed, review_requested, new_commits, ci_finished or closed")
 	watch.Flags().StringVar(&watchAbout, "about", "", "With --user: the notification, question or digest item this follows up on")
 	watch.Flags().DurationVar(&watchTimeout, "timeout", 0, "Wake anyway if the watch has not fired by then, such as 90m or 3h (default 2h for checkpoint and any)")
+	bindFollowUpRequester(watch, &watchRequestedBy)
 	ctx.bindJSON(watch, &watchJSON)
 
 	var listJSON, listAll bool
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "List open follow-ups",
+		Short: "List open follow-ups and who asked for each",
+		Long:  "Each line says whether the user asked for it. The user sees all but those marked \"your own\".",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return ctx.followUpList(cmd.Context(), cmd.OutOrStdout(), listAll, listJSON)
@@ -250,6 +279,17 @@ func (c *commandContext) followUpCancel(ctx context.Context, out io.Writer, id s
 }
 
 func followUpLine(f followUpAPIResponse) string {
+	asked := "requester not recorded"
+	switch domain.FollowUpRequester(f.RequestedBy) {
+	case domain.FollowUpRequestedByUser:
+		asked = "asked for by the user"
+	case domain.FollowUpRequestedByOrchestrator:
+		asked = "your own, hidden from the user"
+	}
+	return followUpText(f) + "  [" + asked + "]"
+}
+
+func followUpText(f followUpAPIResponse) string {
 	if f.TargetKind == string(domain.FollowUpTargetUser) {
 		return fmt.Sprintf("%s  %s  %s  %s", f.ID, f.Status, userFollowUpWhen(f), f.Instruction)
 	}

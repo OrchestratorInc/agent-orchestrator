@@ -546,7 +546,6 @@ export const ChatComposer = memo(function ChatComposer({
 	nativeImages,
 	onSteer,
 	steerTakesExcerpts = false,
-	showSteerButton,
 	onInterrupt,
 	stopping,
 	quietWork = false,
@@ -742,8 +741,6 @@ export const ChatComposer = memo(function ChatComposer({
 	onSteer?: (text: string, attachments?: FileAttachmentPayload[], clientMessageId?: string, recoverOnly?: boolean, mentions?: ComposerMention[], excerpts?: ChatDraftExcerptReference[]) => Promise<ChatSteerOutcome | void>;
 	/** onSteer delivers chat excerpts (a reply or quote), so a draft holding them steers instead of queueing. */
 	steerTakesExcerpts?: boolean;
-	/** Expose steering as a separate action while a Cloud turn is running. */
-	showSteerButton?: boolean;
 	/** Stop the turn already running when there is no draft to send. */
 	onInterrupt?: () => void;
 	/** Stop already landed; the turn is winding down, so Stop shows progress instead of firing again. */
@@ -4807,18 +4804,6 @@ export const ChatComposer = memo(function ChatComposer({
 					</div>
 
 					<div role="group" aria-label="Send message controls" className={cn("flex h-7 shrink-0 items-center", dictating ? "gap-1" : "gap-2")}>
-						{showSteerButton && !sendsDirectly && canSteerDraft && (hasText || staged) && !durableDelivery && !queuedEditRecovery ? (
-							<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								disabled={!sendActionEnabled}
-								onClick={() => void submit(undefined, !defaultSteers, "button")}
-								aria-label={defaultSteers ? "Queue for next turn" : "Steer into running turn"}
-							>
-								{defaultSteers ? "Queue" : "Steer"}
-							</Button>
-						) : null}
 						{canDictate ? (
 							<Tooltip>
 								<TooltipTrigger asChild>

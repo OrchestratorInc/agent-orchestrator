@@ -3016,7 +3016,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days (V2) */
+        /** List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days, without the orchestrator's own (V2) */
         get: operations["listProjectFollowUps"];
         put?: never;
         post?: never;
@@ -11150,6 +11150,11 @@ export interface components {
             /** @description The notification, question or digest item a user follow-up is about. */
             relatedRef?: string;
             /**
+             * @description Whose idea it is: user when the user asked for this reminder or watch, orchestrator for the orchestrator's own check, which the user is not shown. Shown when omitted.
+             * @enum {string}
+             */
+            requestedBy?: "user" | "orchestrator";
+            /**
              * @description Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for; with pr, the PR event to watch for.
              * @enum {string}
              */
@@ -11601,6 +11606,11 @@ export interface components {
             outcome?: string;
             /** @description What a user follow-up is about, or the watched PR as owner/repo#12. */
             relatedRef?: string;
+            /**
+             * @description Whose idea it was. Empty when it was not recorded.
+             * @enum {string}
+             */
+            requestedBy?: "user" | "orchestrator";
             state?: string;
             /** @enum {string} */
             status: "open" | "fired" | "canceled" | "timed_out" | "satisfied";

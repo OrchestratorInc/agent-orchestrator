@@ -1541,7 +1541,7 @@ func followUpOperations() []operation {
 		resps:      append([]respUnit{{http.StatusOK, controllers.FollowUpResponse{}}, {http.StatusConflict, envelope.APIError{}}}, errs...),
 	}, {
 		method: http.MethodGet, path: "/api/v1/projects/{id}/follow-ups", id: "listProjectFollowUps", tag: "projects",
-		summary:    "List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days (V2)",
+		summary:    "List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days, without the orchestrator's own (V2)",
 		pathParams: []any{controllers.ProjectIDParam{}},
 		resps:      append([]respUnit{{http.StatusOK, controllers.ListFollowUpsResponse{}}}, errs...),
 	}, {

@@ -318,7 +318,7 @@ func TestOrchestratorPromptV2CarriesTheObjectiveRules(t *testing.T) {
 		t.Errorf("an orchestrator whose objective needs no PR watch was given it:\n%s", ruled)
 	}
 	watching, watchingKey := build(func(i *domain.OrchestratorIdentity) { i.PRWatch = true })
-	if !strings.Contains(watching, "### PR Watch") || !strings.Contains(watching, "ao follow-up watch --pr") || watchingKey == ruledKey {
+	if !strings.Contains(watching, "### PR Watch") || !strings.Contains(watching, "ao follow-up watch --requested-by <who> --pr") || watchingKey == ruledKey {
 		t.Errorf("an attached PR watch should be in the prompt and change its key:\n%s", watching)
 	}
 	if !strings.Contains(watching, "at most 5 different PRs") || !strings.Contains(watching, "--pr-watch-limit") || !strings.Contains(watching, "Never raise it on your own") {
