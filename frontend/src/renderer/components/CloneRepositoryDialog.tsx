@@ -639,7 +639,7 @@ export function repositoryNameFromGitUrl(raw: string): string | null {
 		remotePath = scpMatch[1];
 	} else {
 		try {
-			const parsed = new URL(value);
+			const parsed = new URL(/^file:/i.test(value) ? value.replaceAll("#", "%23") : value);
 			if (!["file:", "git:", "http:", "https:", "ssh:"].includes(parsed.protocol)) return null;
 			if (
 				(["http:", "https:"].includes(parsed.protocol) &&
