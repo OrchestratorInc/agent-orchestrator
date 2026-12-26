@@ -1285,7 +1285,7 @@ retryProjection:
 	finishedWaiting := next.Activity.State == domain.ActivityWaitingInput && (completedCheckpoint || finishedIdle)
 	stopped := prevState != domain.ActivityIdle && prevState != domain.ActivityExited &&
 		(next.Activity.State == domain.ActivityIdle || next.Activity.State == domain.ActivityExited)
-	quiescedWithMergePolicy := (stopped || finishedWaiting) &&
+	quiescedWithMergePolicy := s.Event != ports.ChatAccountSignedInEvent && (stopped || finishedWaiting) &&
 		!next.IsTerminated && canAutoArchiveOnPRMerge(next) && m.completionTerminator != nil
 	// Recorded under the lock, so turn starts and ends land in activity-commit order.
 	if m.turnRecorder != nil && prevState != domain.ActivityActive && !prevState.NeedsInput() && next.Activity.State == domain.ActivityActive {
