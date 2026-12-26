@@ -3,7 +3,7 @@ import { type QueryClient, replaceEqualDeep, useQueries, useQuery, useQueryClien
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
 import { cleanUpLegacyPreparedCloudSessions } from "../lib/cloud-session-prestart";
 import type { TraySessionEntry } from "../../shared/tray";
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { useStableArray } from "./useStable";
 import type { components } from "../../api/schema";
@@ -1407,9 +1407,9 @@ export function prefetchRemoteHostLists(client: QueryClient, hostId: string): vo
  * One session on a remote host, its project and, for a worker, the project of
  * the orchestrator that started it, from the lists the sidebar keeps for that
  * host. With `fetch` (the host is connected) it reads a list nothing has read
- * yet, and reads it once more when it was read before `since` and lacks them.
+ * yet, and reads it once more when it was read before this mounted and lacks them.
  */
-export function useRemoteHostSession(hostId: string, sessionId: string, { fetch = false, since }: { fetch?: boolean; since?: string } = {}): SenderSource | undefined {
+export function useRemoteHostSession(hostId: string, sessionId: string, { fetch = false }: { fetch?: boolean } = {}): SenderSource | undefined {
 	const selectSession = useCallback((sessions: RemoteSessions) => {
 		const session = sessions.find((entry) => entry.id === sessionId);
 		if (!session) return undefined;
@@ -1424,9 +1424,9 @@ export function useRemoteHostSession(hostId: string, sessionId: string, { fetch 
 		owner: ownerProjectId && ownerProjectId !== projectId ? projects.find((project) => project.id === ownerProjectId) : undefined,
 	}), [ownerProjectId, projectId]);
 	const projects = useQuery({ queryKey: remoteProjectsQueryKey(hostId), queryFn: () => fetchRemoteProjects(hostId), retry: 1, enabled: fetch, staleTime: Number.POSITIVE_INFINITY, select: selectProject });
-	const sentAt = since ? Date.parse(since) : 0;
+	const [mountedAt] = useState(Date.now);
 	const missing = fetch && sessions.isSuccess && projects.isSuccess
-		&& ((!sessions.data && sessions.dataUpdatedAt < sentAt) || (Boolean(projectId) && !projects.data?.project && projects.dataUpdatedAt < sentAt));
+		&& ((!sessions.data && sessions.dataUpdatedAt < mountedAt) || (Boolean(projectId) && !projects.data?.project && projects.dataUpdatedAt < mountedAt));
 	const reread = useRef(false);
 	const { refetch: refetchSessions } = sessions;
 	const { refetch: refetchProjects } = projects;

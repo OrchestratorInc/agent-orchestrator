@@ -408,9 +408,10 @@ export function HostSenderMessage({ sender, body, createdAt, fallback }: { sende
 	const ownerOf = useWorkerOwners(sender.hostId);
 	if (hostName === undefined) return <>{fallback}</>;
 	const projectId = sender.projectId || session?.projectId;
-	const open = projectId
-		? () => { haptics.tap(); router.push({ pathname: "/session/[id]", params: { id: sender.sessionId, projectId, hostId: sender.hostId } }); }
-		: undefined;
+	const open = () => {
+		haptics.tap();
+		router.push({ pathname: "/session/[id]", params: { id: sender.sessionId, hostId: sender.hostId, ...(projectId ? { projectId } : {}) } });
+	};
 	const orchestrator = orchestratorOf(sender.hostId, sender.sessionId);
 	const face = orchestrator ?? (session ? ownerOf(session) : undefined);
 	const name = orchestrator?.name || session?.displayName || sender.sessionId;

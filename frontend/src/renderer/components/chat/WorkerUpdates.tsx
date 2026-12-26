@@ -1066,7 +1066,7 @@ function RemoteSender({ sessionId, senderName, createdAt, queued, fallback, chil
 }
 
 function RemoteHostSender({ hostId, hostLabel, connected, sessionId, createdAt, queued, fallback, children }: { hostId: string; hostLabel: string; connected: boolean; sessionId: string; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
-	const source = useRemoteHostSession(hostId, sessionId, { fetch: connected, since: createdAt });
+	const source = useRemoteHostSession(hostId, sessionId, { fetch: connected });
 	if (!source) return <>{fallback}</>;
 	return <RemoteSessionSender hostId={hostId} hostLabel={hostLabel} source={source} createdAt={createdAt} queued={queued}>{children}</RemoteSessionSender>;
 }
