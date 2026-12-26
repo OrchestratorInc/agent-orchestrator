@@ -6528,6 +6528,7 @@
 	"moveSession.afterTurn": "Nach diesem Zug verschieben",
 	"moveSession.stopAndMove": "Zug beenden und verschieben",
 	"moveSession.waitingTitle": "Warten auf das Ende des Zugs",
+	"moveSession.waitingAnswer": "Der Agent wartet auf Ihre Antwort",
 	"moveSession.cancelMove": "Verschieben abbrechen",
 	"moveSession.toastDone": "Auf {{host}} verschoben",
 	"moveSession.summaryBody": "Sie läuft mit einer Zusammenfassung weiter; die vollständige Unterhaltung bleibt auf dem ursprünglichen Computer.",

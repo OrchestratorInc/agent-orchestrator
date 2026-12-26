@@ -6528,6 +6528,7 @@
 	"moveSession.afterTurn": "이 턴이 끝나면 이동",
 	"moveSession.stopAndMove": "턴을 멈추고 이동",
 	"moveSession.waitingTitle": "턴이 끝나기를 기다리는 중",
+	"moveSession.waitingAnswer": "에이전트가 답변을 기다리고 있습니다",
 	"moveSession.cancelMove": "이동 취소",
 	"moveSession.toastDone": "{{host}}(으)로 이동함",
 	"moveSession.summaryBody": "요약에서 계속합니다. 전체 대화는 원래 컴퓨터에 남아 있습니다.",

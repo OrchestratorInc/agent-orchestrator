@@ -6245,7 +6245,7 @@ func sessionOperations() []operation {
 		{
 			method: http.MethodDelete, path: "/api/v1/sessions/{sessionId}/move", id: "cancelHostMove", tag: "sessions",
 			summary:    "Stop a move still waiting for its turn, or forget an unfinished move and resume the agent here",
-			pathParams: []any{controllers.SessionIDParam{}},
+			pathParams: []any{controllers.SessionIDParam{}, controllers.CancelHostMoveQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.CancelTransferResponse{}},
 				{http.StatusNotFound, envelope.APIError{}},

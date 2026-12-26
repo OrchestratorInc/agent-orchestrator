@@ -6746,6 +6746,7 @@
 	"moveSession.afterTurn": "Mover después de este turno",
 	"moveSession.stopAndMove": "Detener el turno y mover",
 	"moveSession.waitingTitle": "Esperando a que termine el turno",
+	"moveSession.waitingAnswer": "El agente espera tu respuesta",
 	"moveSession.cancelMove": "Cancelar el traslado",
 	"moveSession.toastDone": "Movida a {{host}}",
 	"moveSession.summaryBody": "Continúa a partir de un resumen; la conversación completa queda en el equipo original.",

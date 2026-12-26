@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
 
@@ -796,5 +797,214 @@ func TestTransferCarriesARenamedRepositoryUnderBothNames(t *testing.T) {
 		if !errors.Is(err, tc.want) {
 			t.Fatalf("case %d: receive into %s = %v, want %v", i, tc.origin, err, tc.want)
 		}
+	}
+}
+
+type movedChat struct {
+	*recordingLauncher
+	midTurn   bool
+	queue     []domain.SessionTransferMessage
+	cancelErr error
+	noteErr   error
+	noted     []string
+}
+
+func (c *movedChat) ChatMidTurn(context.Context, domain.SessionID) (bool, error) {
+	return c.midTurn, nil
+}
+
+func (c *movedChat) HasChatMessage(_ context.Context, _ domain.SessionID, clientMessageID string) (bool, error) {
+	return slices.Contains(c.relayIDs, clientMessageID), nil
+}
+
+func (c *movedChat) NoteUnsentForMove(_ context.Context, _ domain.SessionID, _ string, message domain.SessionTransferMessage) error {
+	if c.noteErr != nil {
+		return c.noteErr
+	}
+	c.noted = append(c.noted, message.Text)
+	return nil
+}
+
+func (c *movedChat) HoldChatForMove(_ context.Context, _ domain.SessionID, stopTurn bool, keep func([]domain.SessionTransferMessage) error) error {
+	if c.midTurn && !stopTurn {
+		return ErrTransferAgentBusy
+	}
+	if err := keep(c.queue); err != nil {
+		return err
+	}
+	if c.cancelErr != nil {
+		return c.cancelErr
+	}
+	c.queue = nil
+	return nil
+}
+
+func TestPrepareTransferKeepsAChatsQuestionAndQueue(t *testing.T) {
+	m, store, ws, _ := newMoveManager(t)
+	rec := store.sessions["mer-1"]
+	rec.Mode = domain.SessionModeChat
+	rec.Activity.State = domain.ActivityWaitingInput
+	rec.Metadata.ProviderConversationID = "provider-1"
+	store.sessions[rec.ID] = rec
+	chat := &movedChat{recordingLauncher: &recordingLauncher{}, midTurn: true, queue: []domain.SessionTransferMessage{{Text: "first", AuthoredByUser: true}, {Text: "elsewhere", ForAgent: "other-agent"}, {Text: "second", ForAgent: rec.Harness}}}
+	m.chat = chat
+
+	if _, err := m.PrepareTransfer(ctx, rec.ID, "trquestion", toB, false); !errors.Is(err, ErrTransferAgentBusy) || len(chat.stopped) != 0 || len(store.moves) != 0 {
+		t.Fatalf("an open question: %v, stopped %v, moves %v", err, chat.stopped, store.moves)
+	}
+
+	chat.cancelErr = errors.New("database is locked")
+	if _, err := m.PrepareTransfer(ctx, rec.ID, "trlocked00", toB, true); !errors.Is(err, chat.cancelErr) {
+		t.Fatalf("failed cancel: %v", err)
+	}
+	if queue, err := m.readMovedQueue(rec.ID); err != nil || len(queue.Messages) != 0 {
+		t.Fatalf("saved %+v, %v; the chat still holds these messages", queue, err)
+	}
+	chat.cancelErr = nil
+
+	ws.bundle = func(string) error { return ports.ErrTransferLFS }
+	if _, err := m.PrepareTransfer(ctx, rec.ID, "trrefused0", toB, true); !errors.Is(err, ports.ErrTransferLFS) || len(chat.stopped) != 1 {
+		t.Fatalf("refused bundle: %v, stopped %v", err, chat.stopped)
+	}
+	ws.bundle = writeBundle
+	transfer, err := m.PrepareTransfer(ctx, rec.ID, "trcarried0", toB, true)
+	if err != nil || len(transfer.QueuedMessages) != 2 || transfer.QueuedMessages[0].Text != "first" || !transfer.QueuedMessages[0].AuthoredByUser {
+		t.Fatalf("carried %+v, %v", transfer.QueuedMessages, err)
+	}
+	if len(transfer.OtherAgentMessages) != 1 || transfer.OtherAgentMessages[0].Text != "elsewhere" {
+		t.Fatalf("for another agent %+v; want it reported, not queued", transfer.OtherAgentMessages)
+	}
+	if err := m.CancelTransfer(ctx, rec.ID, transfer.TransferID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.WaitBackgroundWorkers(ctx); err != nil || len(chat.relayed) != 0 {
+		t.Fatalf("returned %q to a stopped agent, %v", chat.relayed, err)
+	}
+	rec = store.sessions[rec.ID]
+	rec.Activity.State = domain.ActivityIdle
+	store.sessions[rec.ID] = rec
+	chat.turnErr = errors.New("chat is starting")
+	if err := m.returnMovedQueueOnce(ctx, rec.ID); !errors.Is(err, chat.turnErr) {
+		t.Fatalf("failed return: %v", err)
+	}
+	chat.turnErr, chat.relayed, chat.relayIDs = nil, nil, nil
+	m.returnMovedQueue(rec.ID)
+	m.returnMovedQueue(rec.ID)
+	if err := m.WaitBackgroundWorkers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(chat.relayed, []string{"first", "second"}) || chat.relayIDs[0] == chat.relayIDs[1] {
+		t.Fatalf("returned %q with ids %q; want each once", chat.relayed, chat.relayIDs)
+	}
+	if !slices.Equal(chat.noted, []string{"elsewhere"}) {
+		t.Fatalf("noted %q; want the other agent's message reported once", chat.noted)
+	}
+
+	stale := movedQueue{Key: "earlier", Messages: []domain.SessionTransferMessage{{Text: "first"}}}
+	if err := m.writeMovedQueue(rec.ID, stale); err != nil {
+		t.Fatal(err)
+	}
+	chat.relayIDs = []string{stale.returnKey()}
+	chat.queue = []domain.SessionTransferMessage{{Text: "first"}}
+	if _, err := m.holdChatForMove(ctx, rec, "tragain000", true); err != nil {
+		t.Fatal(err)
+	}
+	if queue, err := m.readMovedQueue(rec.ID); err != nil || len(queue.Messages) != 1 {
+		t.Fatalf("saved %+v, %v; want a message the chat already took back kept once", queue.Messages, err)
+	}
+}
+
+func TestReturnedMessageIsTypedIntoATerminalOnce(t *testing.T) {
+	m, store, _, _ := newMoveManager(t)
+	messenger := &fakeMessenger{}
+	m.messenger = sessionguard.New(store, messenger, nil)
+	chat := &movedChat{recordingLauncher: &recordingLauncher{}}
+	m.chat = chat
+	queued := func() movedQueue {
+		return movedQueue{Key: "back", Messages: []domain.SessionTransferMessage{{Text: "carry on", AuthoredByUser: true}}}
+	}
+	saved := func() []domain.SessionTransferMessage {
+		t.Helper()
+		queue, err := m.readMovedQueue("mer-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return queue.Messages
+	}
+	if err := m.writeMovedQueue("mer-1", queued()); err != nil {
+		t.Fatal(err)
+	}
+	messenger.err = errors.New("pane is gone")
+	if err := m.returnMovedQueueOnce(ctx, "mer-1"); !errors.Is(err, messenger.err) || len(saved()) != 1 || saved()[0].Unsure {
+		t.Fatalf("refused send: %v, saved %+v; want it kept to try again", err, saved())
+	}
+	messenger.err, messenger.msgs = ErrDeliveryUnconfirmed, nil
+	messenger.onSend = func(domain.SessionID, string) {
+		if len(saved()) != 1 || !saved()[0].Unsure {
+			t.Errorf("saved %+v while typing; want the message on record", saved())
+		}
+	}
+	if err := m.returnMovedQueueOnce(ctx, "mer-1"); !errors.Is(err, ErrDeliveryUnconfirmed) {
+		t.Fatalf("unconfirmed send: %v", err)
+	}
+	if err := m.returnMovedQueueOnce(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(messenger.msgs) != 1 || !slices.Equal(chat.noted, []string{"carry on"}) || len(saved()) != 0 {
+		t.Fatalf("typed %q, noted %q, saved %+v; want it typed once, then reported", messenger.msgs, chat.noted, saved())
+	}
+
+	store.moves["mer-1"] = domain.SessionMovedTo{TransferID: "trdone0000", HostID: toB.HostID, SessionID: "web-9"}
+	left := queued()
+	left.Messages = append(left.Messages, domain.SessionTransferMessage{Text: "elsewhere", ForAgent: "other-agent"})
+	if err := m.writeMovedQueue("mer-1", left); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.returnMovedQueueOnce(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(messenger.msgs) != 1 || !slices.Equal(chat.noted, []string{"carry on", "elsewhere"}) || len(saved()) != 0 {
+		t.Fatalf("after the move typed %q, noted %q, saved %+v", messenger.msgs, chat.noted, saved())
+	}
+}
+
+func TestCommitTransferRetriesTheNoteForAnotherAgent(t *testing.T) {
+	m, store, _, _ := newMoveManager(t)
+	rec := store.sessions["mer-1"]
+	rec.Mode = domain.SessionModeChat
+	rec.Metadata.ProviderConversationID = "provider-1"
+	store.sessions[rec.ID] = rec
+	waits := movedQueueRetries
+	movedQueueRetries = []time.Duration{time.Hour}
+	t.Cleanup(func() { movedQueueRetries = waits })
+	stop, cancel := context.WithCancel(ctx)
+	defer cancel()
+	m.backgroundContext = stop
+	chat := &movedChat{recordingLauncher: &recordingLauncher{}, noteErr: errors.New("database is locked"), queue: []domain.SessionTransferMessage{{Text: "mine"}, {Text: "elsewhere", ForAgent: "other-agent"}}}
+	m.chat = chat
+	if _, err := m.PrepareTransfer(ctx, rec.ID, "trnoted000", toB, true); err != nil {
+		t.Fatal(err)
+	}
+	done := toB
+	done.SessionID = "web-9"
+	if _, err := m.CommitTransfer(ctx, rec.ID, "trnoted000", done); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := m.WaitBackgroundWorkers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if queue, err := m.readMovedQueue(rec.ID); err != nil || len(queue.Messages) != 1 || queue.Messages[0].Text != "elsewhere" {
+		t.Fatalf("saved %+v, %v; want only the message whose note failed", queue.Messages, err)
+	}
+	chat.noteErr = nil
+	if err := m.returnMovedQueueOnce(ctx, rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if queue, err := m.readMovedQueue(rec.ID); err != nil || len(queue.Messages) != 0 || !slices.Equal(chat.noted, []string{"elsewhere"}) || len(chat.relayed) != 0 {
+		t.Fatalf("saved %+v, %v, noted %q, sent %q", queue.Messages, err, chat.noted, chat.relayed)
+	}
+	if _, err := m.readMovedQueue("../../secrets"); !errors.Is(err, ErrTransferUnsupported) {
+		t.Fatalf("a session id that is a path = %v", err)
 	}
 }

@@ -475,6 +475,13 @@ Moving the session you run in waits for your turn to end and returns at once:
 end your turn after the command. The session continues on the other machine
 as a new session, and this one stops.
 
+In Chat, an open question or approval counts as part of the turn, and so do
+queued messages. A waiting move lets them finish. `--stop-turn` does not wait:
+the queued messages go along, and the agent is told which question was left
+unanswered. A message queued for another agent is not sent: the move names it in
+a `warning:` line and in the chat, to send again. While a move waits or runs, asking for the same machine joins it
+(`--stop-turn` ends its wait); another machine is refused until `--cancel`.
+
 A move whose last step got no answer stays unfinished: run the same command
 again to finish it, or `--cancel` to keep the session here.
 

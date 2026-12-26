@@ -34,7 +34,7 @@ type sessionTransferService interface {
 type hostMoveService interface {
 	StartHostMove(ctx context.Context, id domain.SessionID, in sessionsvc.HostMoveRequest) (sessionsvc.HostMoveStatus, error)
 	HostMove(id domain.SessionID) (sessionsvc.HostMoveStatus, bool)
-	CancelHostMove(ctx context.Context, id domain.SessionID) error
+	CancelHostMove(ctx context.Context, id domain.SessionID, transferID string) error
 }
 
 // StartHostMoveRequest is the body of POST /sessions/{sessionId}/move.
@@ -82,6 +82,11 @@ type MoveRequestResponse struct {
 	Request sessionsvc.MoveRequest `json:"request"`
 }
 
+// CancelHostMoveQuery limits a cancel to the move the caller shows.
+type CancelHostMoveQuery struct {
+	TransferID string `query:"transferId,omitempty" description:"Cancel only this move; a later one is left alone."`
+}
+
 // HostMoveResponse reports a move this daemon runs.
 type HostMoveResponse struct {
 	Move sessionsvc.HostMoveStatus `json:"move"`
@@ -126,6 +131,8 @@ type ReceiveTransferResponse struct {
 	Session  SessionView `json:"session"`
 	Warnings []string    `json:"warnings"`
 	Resumed  bool        `json:"resumed" description:"True when the agent resumed its moved conversation; false when it started from the handoff note."`
+	// QueuedMessages is how many of the transfer's queued messages this daemon took on.
+	QueuedMessages int `json:"queuedMessages,omitempty" description:"How many of the transfer's queued messages this daemon took on; an older daemon omits it and delivers none."`
 }
 
 // CommitTransferRequest is the body of POST /sessions/{sessionId}/transfer/commit.
@@ -247,7 +254,7 @@ func (c *SessionsController) receiveTransfer(w http.ResponseWriter, r *http.Requ
 	if warnings == nil {
 		warnings = []string{}
 	}
-	envelope.WriteJSON(w, http.StatusOK, ReceiveTransferResponse{Session: sessionView(r, c.HostID, sess), Warnings: warnings, Resumed: resumed})
+	envelope.WriteJSON(w, http.StatusOK, ReceiveTransferResponse{Session: sessionView(r, c.HostID, sess), Warnings: warnings, Resumed: resumed, QueuedMessages: len(in.Transfer.QueuedMessages)})
 }
 
 func (c *SessionsController) commitTransfer(w http.ResponseWriter, r *http.Request) {
@@ -352,7 +359,7 @@ func (c *SessionsController) cancelHostMove(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if err := svc.CancelHostMove(r.Context(), sessionID(r)); err != nil {
+	if err := svc.CancelHostMove(r.Context(), sessionID(r), r.URL.Query().Get("transferId")); err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}

@@ -54,10 +54,11 @@ const baseSession: WorkspaceSession = {
 	prs: [],
 };
 
-function renderRow(session: WorkspaceSession, hostId?: string, readOnly?: boolean) {
+function renderRow(session: WorkspaceSession, hostId?: string, readOnly?: boolean, movedTo?: object) {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 	});
+	if (movedTo) queryClient.setQueryData(["session-moved-to", session.hostId ?? hostId ?? "local", session.id, true], { movedTo });
 	return render(
 		<QueryClientProvider client={queryClient}>
 			<SessionRestoreComposerRow session={session} hostId={hostId} readOnly={readOnly} />
@@ -75,6 +76,11 @@ describe("SessionRestoreComposerRow", () => {
 
 	it("renders nothing for an active session", () => {
 		const { container } = renderRow(baseSession);
+		expect(container).toBeEmptyDOMElement();
+	});
+
+	it("offers no restore for a session that continues on another computer", () => {
+		const { container } = renderRow({ ...baseSession, isTerminated: true, status: "terminated" }, undefined, false, { hostId: "h_b", sessionId: "web-9" });
 		expect(container).toBeEmptyDOMElement();
 	});
 
