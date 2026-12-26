@@ -1021,6 +1021,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	wireManagedPreviewExit(managedPreview, sessionSvc, log)
 	sessMgr.SetTerminalInputGate(termMgr)
 	sessionImportSvc := sessionimport.New(store, cfg.DataDir, chatDrivers.SupportsChat)
+	sessionImportSvc.SetAgents(agents)
 	sessionImportSvc.SetImportVersionCheck(func(ctx context.Context, harness domain.AgentHarness) error {
 		agent, ok := agents.Agent(harness)
 		if !ok {
