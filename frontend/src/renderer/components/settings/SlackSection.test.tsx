@@ -91,10 +91,11 @@ describe("SlackConnectHost", () => {
 
 describe("SlackSection", () => {
 	it("offers to forget a bot only after Slack refuses to delete it", async () => {
+		let bots: object[] = [aria];
 		const user = userEvent.setup();
 		cloud.client.getSlackConnection.mockResolvedValue({ connection });
-		cloud.client.listSlackBots.mockResolvedValue({ bots: [aria] });
-		cloud.client.deleteSlackBot.mockRejectedValueOnce(new CloudCpError("Slack says only an admin can delete this app.", { status: 502, code: "SLACK_REFUSED" })).mockResolvedValue(undefined);
+		cloud.client.listSlackBots.mockImplementation(async () => ({ bots }));
+		cloud.client.deleteSlackBot.mockRejectedValueOnce(new CloudCpError("Slack says only an admin can delete this app.", { status: 502, code: "SLACK_REFUSED" })).mockImplementation(async () => { bots = []; });
 		show(<SlackSection orgId="org-1" orchestrator={{ name: "Aria", place: { projectId: "p1" } }} />);
 
 		await user.click(await screen.findByRole("button", { name: "Remove" }));
@@ -108,10 +109,14 @@ describe("SlackSection", () => {
 	});
 
 	it("reads missing rules as private and in channels, and changes one at a time", async () => {
+		let bots: object[] = [aria];
 		const user = userEvent.setup();
 		cloud.client.getSlackConnection.mockResolvedValue({ connection });
-		cloud.client.listSlackBots.mockResolvedValue({ bots: [aria] });
-		cloud.client.updateSlackBot.mockResolvedValue({ bot: { ...aria, teammates: true, channels: true } });
+		cloud.client.listSlackBots.mockImplementation(async () => ({ bots }));
+		cloud.client.updateSlackBot.mockImplementation(async () => {
+			bots = [{ ...aria, teammates: true, channels: true }];
+			return { bot: bots[0] };
+		});
 		show(<SlackSection orgId="org-1" orchestrator={{ name: "Aria", place: { projectId: "p1" } }} />);
 
 		const teammates = await screen.findByRole("switch", { name: "Teammates can use it" });
@@ -134,9 +139,14 @@ describe("SlackSection", () => {
 		};
 		const gone = { ...aria, name: "Gone", hostId: "h9" };
 		cloud.client.getSlackConnection.mockResolvedValue({ connection });
-		cloud.client.listSlackBots.mockResolvedValue({ bots: [gone] });
-		cloud.client.createSlackBot.mockResolvedValue({ bot: { ...aria, projectId: "b", hostId: "h2", name: "Mini" } });
-		cloud.client.deleteSlackBot.mockResolvedValue(undefined);
+		let bots = [gone];
+		cloud.client.listSlackBots.mockImplementation(async () => ({ bots }));
+		const mini = { ...aria, projectId: "b", hostId: "h2", name: "Mini" };
+		cloud.client.createSlackBot.mockImplementation(async () => {
+			bots = [gone, mini];
+			return { bot: mini };
+		});
+		cloud.client.deleteSlackBot.mockImplementation(async () => { bots = [mini]; });
 		show(<SlackSettings />);
 
 		expect(await screen.findByText(/Turn on "Allow access from your devices" in Settings › Remote hosts first/)).toBeInTheDocument();

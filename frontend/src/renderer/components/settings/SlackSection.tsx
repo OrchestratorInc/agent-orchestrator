@@ -62,16 +62,17 @@ function SlackWorkspaceSection({ orgId, title, titleHidden }: { orgId: string; t
 	});
 	const disconnect = useMutation({
 		mutationFn: () => client.disconnectSlack(orgId),
-		onSuccess: async () => {
-			await queryClient.cancelQueries({ queryKey: connectionKey });
-			queryClient.setQueryData<CloudCpSlackConnectionResponse>(connectionKey, { connection: null });
+		onMutate: () => connectionKey,
+		onSuccess: async (_gone, _none, startedKey) => {
+			await queryClient.cancelQueries({ queryKey: startedKey });
+			queryClient.setQueryData<CloudCpSlackConnectionResponse>(startedKey, { connection: null });
 			connect.reset();
 			setConfirming(false);
 		},
 	});
 
 	const connectButton = (label: string) => (
-		<Button loading={connect.isPending} onClick={() => connect.mutate()} size="sm" type="button" variant="secondary">{label}</Button>
+		<Button disabled={!ready} loading={connect.isPending} onClick={() => connect.mutate()} size="sm" type="button" variant="secondary">{label}</Button>
 	);
 	const note = (): ReactNode => {
 		if (connect.error) return <span className="text-error" role="alert">{errorOf(connect.error)}</span>;
@@ -128,27 +129,35 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 	const connection = connectionQuery.data?.connection;
 	const team = connection?.teamName ?? "Slack";
 	const name = bot?.name ?? orchestrator.name;
-	const setBot = async (at: CloudCpSlackBotPlace, next: CloudCpSlackBot | null) => {
-		await queryClient.cancelQueries({ queryKey: botsKey });
-		queryClient.setQueryData<CloudCpSlackBotList>(botsKey, (list) => ({ bots: [...(list?.bots ?? []).filter((one) => !samePlace(one, at)), ...(next ? [next] : [])] }));
+	// The organization or account may change while a request runs: its result belongs to the one it started in.
+	const onMutate = () => ({ botsKey, connectionKey });
+	type StartedIn = ReturnType<typeof onMutate>;
+	const setBot = async (started: StartedIn, at: CloudCpSlackBotPlace, next: CloudCpSlackBot | null) => {
+		await queryClient.cancelQueries({ queryKey: started.botsKey });
+		queryClient.setQueryData<CloudCpSlackBotList>(started.botsKey, (list) => ({ bots: [...(list?.bots ?? []).filter((one) => !samePlace(one, at)), ...(next ? [next] : [])] }));
+		void queryClient.invalidateQueries({ queryKey: started.botsKey });
 	};
 	// A failed change may have reached Slack, and a refused connection shows as one to renew.
-	const reread = () => Promise.all([botsKey, connectionKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+	const reread = (_error: unknown, _change: unknown, started: StartedIn = onMutate()) =>
+		Promise.all([started.botsKey, started.connectionKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 
 	const add = useMutation({
 		mutationFn: (at: CloudCpSlackBotPlace) => client.createSlackBot(orgId, at),
-		onSuccess: ({ bot: made }, at) => setBot(at, made),
+		onMutate,
+		onSuccess: ({ bot: made }, at, started) => setBot(started, at, made),
 		onError: reread,
 	});
 	const change = useMutation({
 		mutationFn: ({ at, rules }: { at: CloudCpSlackBotPlace; rules: CloudCpUpdateSlackBotRequest }) => client.updateSlackBot(orgId, at, rules),
-		onSuccess: ({ bot: changed }, { at }) => setBot(at, changed),
+		onMutate,
+		onSuccess: ({ bot: changed }, { at }, started) => setBot(started, at, changed),
 		onError: reread,
 	});
 	const remove = useMutation({
 		mutationFn: ({ at, forget }: { at: CloudCpSlackBotPlace; forget: boolean }) => client.deleteSlackBot(orgId, at, { forget }),
-		onSuccess: async (_gone, { at }) => {
-			await setBot(at, null);
+		onMutate,
+		onSuccess: async (_gone, { at }, started) => {
+			await setBot(started, at, null);
 			add.reset();
 			change.reset();
 			setRemoving(false);
@@ -179,18 +188,18 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 						<Button aria-label={showWhere ? `${t("settings.slack.add")}: ${name}` : undefined} disabled={!connection || connection.reconnect} loading={add.isPending} onClick={() => add.mutate(place)} size="sm" type="button" variant="secondary">{t("settings.slack.add")}</Button>
 					)
 				) : bot.state !== "creating" ? (
-					<Button aria-label={showWhere ? `${t("settings.slack.remove")}: ${name}` : undefined} onClick={() => { remove.reset(); setRemoving(true); }} size="sm" type="button" variant="destructive-ghost">{t("settings.slack.remove")}</Button>
+					<Button aria-label={showWhere ? `${t("settings.slack.remove")}: ${name}` : undefined} disabled={change.isPending} onClick={() => { remove.reset(); setRemoving(true); }} size="sm" type="button" variant="destructive-ghost">{t("settings.slack.remove")}</Button>
 				) : null}
 			</SettingsRow>
 			{showRules && bot?.state === "active" ? (
 				<>
 					{bot.hostId === undefined ? (
 						<SettingsRow label={t("settings.slack.teammates")} description={t("settings.slack.teammatesDescription")}>
-							<Switch aria-label={t("settings.slack.teammates")} checked={rules.teammates} disabled={change.isPending} onCheckedChange={(teammates) => change.mutate({ at: bot, rules: { teammates } })} />
+							<Switch aria-label={t("settings.slack.teammates")} checked={rules.teammates} disabled={change.isPending || remove.isPending} onCheckedChange={(teammates) => change.mutate({ at: bot, rules: { teammates } })} />
 						</SettingsRow>
 					) : null}
 					<SettingsRow label={t("settings.slack.channels")} description={t("settings.slack.channelsDescription")}>
-						<Switch aria-label={t("settings.slack.channels")} checked={rules.channels} disabled={change.isPending} onCheckedChange={(channels) => change.mutate({ at: bot, rules: { channels } })} />
+						<Switch aria-label={t("settings.slack.channels")} checked={rules.channels} disabled={change.isPending || remove.isPending} onCheckedChange={(channels) => change.mutate({ at: bot, rules: { channels } })} />
 					</SettingsRow>
 					{change.error ? <div className="settings-row-bar text-xs text-destructive" role="alert">{errorOf(change.error)}</div> : null}
 				</>
