@@ -97,7 +97,7 @@ function setup(platform: "linux" | "win32" = "linux", launchSource = "dev") {
 	const shutdownDaemonForDesktopQuit = vi.fn(async () => undefined);
 	const context = vm.createContext({
 		lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
-		console, Date, AbortSignal, fetch, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
+		console, Date, AbortSignal, fetch, getShellWebContents: () => null, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
 		openSync, closeSync: vi.fn(),
 		process: { env, platform, resourcesPath: "/owned/lab", kill },
 		os: { homedir: () => "/owned/home" }, app, ipcMain: { handle: (name: string, handler: () => unknown) => ipc.set(name, handler) },
@@ -351,8 +351,36 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		}));
 		await h.start();
 		expect(h.status()).toMatchObject({ state: "error", code: "identity_mismatch" });
+		expect(h.status().details).toContain("frontend/");
 		expect(h.replace).not.toHaveBeenCalled();
 		expect(h.spawn).not.toHaveBeenCalled();
+	});
+
+	it("fills in a wrapped daemon's PID and IPv6 support after an early listen line", async () => {
+		const h = setup("linux", "configured");
+		await h.start();
+		h.children[0].stderr.emit("data", Buffer.from('msg="daemon listening" addr=127.0.0.1:3001\n'));
+		expect(h.status()).toMatchObject({ state: "ready", port: 3001 });
+		const marker = { pid: 73, port: 3001, startedAt: new Date().toISOString(), appRunId: "test-app" };
+		h.setMarker(JSON.stringify({ ...marker, port: 4000 }));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(h.status().pid).toBeUndefined();
+		h.probe.mockResolvedValue({ service: "agent-orchestrator-daemon", status: "ok", pid: 73, ipv6Loopback: true });
+		h.setMarker(JSON.stringify(marker));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(h.status()).toMatchObject({ state: "ready", port: 3001, pid: 73, ipv6Loopback: true });
+		expect(h.establishSupervisorLink).toHaveBeenCalledOnce();
+	});
+
+	it("recovers a wrapped keep-alive daemon that crashes before the first run-file poll", async () => {
+		const h = setup("linux", "configured");
+		h.env.AO_KEEP_DAEMON = "1";
+		await h.start();
+		h.setMarker(JSON.stringify({ pid: 73, port: 3001, startedAt: new Date().toISOString(), appRunId: "test-app" }));
+		h.crash(1);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(h.lifecycleLog).toHaveBeenCalledWith("daemon_spawn", expect.objectContaining({ crashedPid: 73 }));
+		expect(h.spawn).toHaveBeenCalledTimes(2);
 	});
 
 	it("identifies the daemon after a shell reports its port and ignores the crash marker on respawn", async () => {
