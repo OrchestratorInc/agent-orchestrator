@@ -71,8 +71,9 @@ type runtimeInterrupter interface {
 }
 
 type interfaceTransitionRun struct {
-	cancel context.CancelFunc
-	done   chan struct{}
+	transitionID string
+	cancel       context.CancelFunc
+	done         chan struct{}
 }
 
 // InterfaceTransitionStatus is the controller-facing view used by desktop and
@@ -305,6 +306,8 @@ func (m *Manager) StartInterfaceTransition(
 // launchInterfaceTransition fences a Chat source and starts the handoff worker
 // for a freshly claimed transition.
 func (m *Manager) launchInterfaceTransition(ctx context.Context, transition domain.SessionInterfaceTransition) error {
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	run := &interfaceTransitionRun{transitionID: transition.ID, cancel: cancel, done: make(chan struct{})}
 	if transition.SourceMode == domain.SessionModeChat {
 		handoff, ok := m.chat.(chatHandoffLauncher)
 		if !ok {
@@ -316,10 +319,14 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 		// This is the acceptance boundary visible to the caller. The transition
 		// must not return while a Chat completion can still promote queued work;
 		// target preflight and provider cancellation happen asynchronously later.
-		err := m.waitForResumeToEnd(ctx, transition.SessionID)
+		err := m.registerAfterPreviousTransition(ctx, transition.SessionID, run)
+		if err == nil {
+			err = m.waitForResumeToEnd(ctx, transition.SessionID)
+		}
 		if err == nil {
 			if store, ok := m.store.(interfaceTransitionStore); ok {
 				if current, found, getErr := store.GetActiveSessionInterfaceTransition(ctx, transition.SessionID); getErr == nil && (!found || current.ID != transition.ID) {
+					m.releaseTransitionRun(transition.SessionID, run)
 					return nil
 				}
 			}
@@ -328,20 +335,47 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 		if err != nil {
 			finishErr := m.finishInterfaceTransition(transition.ID,
 				domain.SessionInterfaceTransitionFailed, "SOURCE_FENCE_FAILED", err.Error())
+			m.releaseTransitionRun(transition.SessionID, run)
 			if finishErr != nil {
 				return errors.Join(err, errors.Errorf("record source fence failure: %w", finishErr))
 			}
 			return err
 		}
+	} else {
+		m.transitionMu.Lock()
+		m.transitions[transition.SessionID] = run
+		m.transitionMu.Unlock()
 	}
-
-	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	run := &interfaceTransitionRun{cancel: cancel, done: make(chan struct{})}
-	m.transitionMu.Lock()
-	m.transitions[transition.SessionID] = run
-	m.transitionMu.Unlock()
 	go m.runInterfaceTransition(runCtx, transition, run)
 	return nil
+}
+
+// A cancelled switch still has to reopen Chat, and the fence does not record whose it is.
+func (m *Manager) registerAfterPreviousTransition(ctx context.Context, id domain.SessionID, run *interfaceTransitionRun) error {
+	for {
+		m.transitionMu.Lock()
+		previous := m.transitions[id]
+		if previous == nil {
+			m.transitions[id] = run
+			m.transitionMu.Unlock()
+			return nil
+		}
+		m.transitionMu.Unlock()
+		select {
+		case <-previous.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (m *Manager) releaseTransitionRun(id domain.SessionID, run *interfaceTransitionRun) {
+	m.transitionMu.Lock()
+	if m.transitions[id] == run {
+		delete(m.transitions, id)
+	}
+	m.transitionMu.Unlock()
+	close(run.done)
 }
 
 func providerHistoryRecoveryAuthorized(
@@ -415,7 +449,7 @@ func (m *Manager) CancelInterfaceTransition(ctx context.Context, id domain.Sessi
 	m.transitionMu.Lock()
 	run := m.transitions[id]
 	m.transitionMu.Unlock()
-	if run != nil {
+	if run != nil && run.transitionID == transition.ID {
 		run.cancel()
 	}
 	m.wakeTransitionMessageDispatcher()
@@ -464,14 +498,7 @@ func (m *Manager) runInterfaceTransition(
 	run *interfaceTransitionRun,
 ) {
 	defer m.settleTransitionMessages(transition)
-	defer close(run.done)
-	defer func() {
-		m.transitionMu.Lock()
-		if current := m.transitions[transition.SessionID]; current == run {
-			delete(m.transitions, transition.SessionID)
-		}
-		m.transitionMu.Unlock()
-	}()
+	defer m.releaseTransitionRun(transition.SessionID, run)
 
 	// Chat was armed synchronously before StartInterfaceTransition returned. TUI
 	// installs its raw-input gate below because that gate is tied to this worker's
