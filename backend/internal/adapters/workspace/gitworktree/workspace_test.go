@@ -38,10 +38,10 @@ func TestCommandArgs(t *testing.T) {
 		// No --force: a dirty worktree must cause `git worktree remove` to fail so
 		// the post-prune safety check surfaces the refusal instead of deleting
 		// uncommitted agent work (review item RA).
-		{"remove", worktreeRemoveArgs(repo, path), []string{"-C", repo, "worktree", "remove", path}},
+		{"remove", worktreeRemoveArgs(repo, path), []string{"-C", repo, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", path}},
 		{"prune", worktreePruneArgs(repo), []string{"-C", repo, "worktree", "prune"}},
 		{"list", worktreeListPorcelainArgs(repo), []string{"-C", repo, "worktree", "list", "--porcelain"}},
-		{"status", statusPorcelainArgs(path), []string{"-C", path, "status", "--porcelain"}},
+		{"status", statusPorcelainArgs(path), []string{"-C", path, "status", "--porcelain", "--untracked-files=normal"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

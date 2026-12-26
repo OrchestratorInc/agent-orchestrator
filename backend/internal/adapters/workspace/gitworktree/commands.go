@@ -53,7 +53,7 @@ func worktreeAddNewBranchArgs(repo, branch, path, baseRef string, force bool) []
 // Manager's Cleanup, which routes the session to Skipped rather than deleting
 // the agent's in-progress changes.
 func worktreeRemoveArgs(repo, path string) []string {
-	return []string{"-C", repo, "worktree", "remove", path}
+	return []string{"-C", repo, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", path}
 }
 
 // worktreeForceRemoveArgs passes --force to bypass git's dirty-worktree check.
@@ -71,8 +71,9 @@ func worktreePruneArgs(repo string) []string {
 // statusPorcelainArgs probes the worktree at path for uncommitted changes or
 // untracked files — the condition `git worktree remove` (without --force)
 // refuses on — so Destroy can classify a refusal as ports.ErrWorkspaceDirty.
+// This and worktreeRemoveArgs name the untracked mode because the user's git config can hide them.
 func statusPorcelainArgs(path string) []string {
-	return []string{"-C", path, "status", "--porcelain"}
+	return []string{"-C", path, "status", "--porcelain", "--untracked-files=normal"}
 }
 
 func worktreeListPorcelainArgs(repo string) []string {
