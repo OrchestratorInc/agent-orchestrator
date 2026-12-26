@@ -2,7 +2,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import semver from "semver";
 
 export const MAC_V2_METADATA = "ao-diff-v2-mac.json";
-export const MAC_V2_REPOSITORY = "Untrivial-ai/agent-orchestrator";
+export const MAC_V2_REPOSITORY = "OrchestratorInc/agent-orchestrator";
 export const MAC_V2_MAX_METADATA = 256 * 1024;
 export const MAC_V2_MAX_MAP = 8 * 1024 * 1024;
 export type MacV2Arch = "arm64" | "x64";

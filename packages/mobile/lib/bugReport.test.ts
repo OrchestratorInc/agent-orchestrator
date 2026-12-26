@@ -7,7 +7,7 @@ describe("bug report", () => {
 	it("goes to the repo's own bug form, labelled for the mobile queue", () => {
 		const env = { build, platform: "ios", osVersion: "26.6", paired: true, connection: "open" as const };
 		const url = bugReportUrl(env);
-		expect(url.startsWith("https://github.com/Untrivial-ai/agent-orchestrator/issues/new?")).toBe(true);
+		expect(url.startsWith("https://github.com/OrchestratorInc/agent-orchestrator/issues/new?")).toBe(true);
 		expect(url).toContain("template=bug_report.yml");
 		expect(url).toContain(`labels=${encodeURIComponent("bug,comp/mobile")}`);
 		expect(url).toContain("title=");
