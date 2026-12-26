@@ -1433,8 +1433,8 @@ export function useRemoteHostSession(hostId: string, sessionId: string, { fetch 
 	useEffect(() => {
 		if (!missing || reread.current) return;
 		reread.current = true;
-		void refetchSessions();
-		void refetchProjects();
+		void refetchSessions({ cancelRefetch: false });
+		void refetchProjects({ cancelRefetch: false });
 	}, [missing, refetchProjects, refetchSessions]);
 	const session = sessions.data?.session;
 	const listed = projects.data;
