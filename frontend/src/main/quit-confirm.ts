@@ -3,14 +3,21 @@ import type { QuitConfirmRequest } from "../shared/shortcuts";
 
 export function createQuitConfirmController(options: {
 	canConfirm(): boolean;
+	hasUnsavedFiles?(): boolean;
 	requestConfirm(work?: QuitConfirmRequest["work"]): void;
 	quit(): void;
 	cancelStop?(): void;
 }) {
-	let pending: "menu" | "checking" | "approved" | { requestId: number } | undefined;
+	let pending: "menu" | "checking" | "files" | "approved" | { requestId: number } | undefined;
 	let nextId = 0;
+	let checkedGeneration: number;
 
 	function proceed() {
+		if (pending !== "files" && options.hasUnsavedFiles?.()) {
+			pending = "files";
+			options.requestConfirm();
+			return;
+		}
 		pending = "approved";
 		options.quit();
 	}
@@ -26,12 +33,10 @@ export function createQuitConfirmController(options: {
 			pending = "menu";
 			options.requestConfirm();
 		},
-		interceptStop(read: () => Promise<QuitRisk>): boolean {
-			if (pending === "approved") {
-				pending = undefined;
-				return false;
-			}
-			if (pending === "checking" || typeof pending === "object") return true;
+		interceptStop(generation: number, read: () => Promise<QuitRisk>): boolean {
+			if (pending === "approved" && generation === checkedGeneration) return false;
+			if (pending === "checking" || pending === "files" || typeof pending === "object") return true;
+			checkedGeneration = generation;
 			pending = "checking";
 			const requestId = ++nextId;
 			void read().catch(() => ({ sessions: [], incomplete: true })).then((risk) => {
@@ -43,17 +48,19 @@ export function createQuitConfirmController(options: {
 			return true;
 		},
 		resolve(confirmed: boolean, requestId?: number): void {
-			if (typeof pending === "object" && requestId === pending.requestId) {
-				pending = undefined;
+			if ((typeof pending === "object" && requestId === pending.requestId) || (pending === "files" && requestId === undefined)) {
 				if (confirmed) proceed();
-				else options.cancelStop?.();
+				else {
+					pending = undefined;
+					options.cancelStop?.();
+				}
 			} else if (pending === "menu" && requestId === undefined) {
 				pending = undefined;
 				if (confirmed) options.quit();
 			}
 		},
 		reset(): void {
-			if (typeof pending === "object" || pending === "checking") options.cancelStop?.();
+			if (pending && pending !== "menu" && pending !== "approved") options.cancelStop?.();
 			pending = undefined;
 		},
 	};

@@ -236,13 +236,13 @@ describe("main.ts desktop quit daemon cleanup", () => {
 		h.setMarker(JSON.stringify({ pid: 42, port: 3001, owner: "app", appRunId: "test-app" }));
 		h.fetch.mockImplementation(async (url) => {
 			if (url.endsWith("/sessions?active=true")) return Response.json({ sessions: [
-				{ id: "turn", displayName: "Checkout", status: "working", chatProviderPreserved: true },
-				{ id: "job", displayName: "Preview", status: "idle" },
-				{ id: "done", status: "idle" },
+				{ id: "turn", displayName: "Checkout", status: "working", statusReadiness: "ready", chatProviderPreserved: true },
+				{ id: "job", displayName: "Preview", status: "idle", statusReadiness: "ready" },
+				{ id: "done", status: "idle", statusReadiness: "ready" },
 			] });
 			if (url.endsWith("/sessions/background-tasks")) return Response.json({ sessions: [
-				{ sessionId: "job", tasks: [{ description: "Dev server", state: "running" }] },
-				{ sessionId: "done", tasks: [{ description: "Build", state: "completed" }] },
+				{ sessionId: "job", availability: "ready", tasks: [{ description: "Dev server", state: "running" }] },
+				{ sessionId: "done", availability: "ready", tasks: [{ description: "Build", state: "completed" }] },
 			] });
 			return Response.json({ sessions: [] });
 		});
@@ -253,6 +253,7 @@ describe("main.ts desktop quit daemon cleanup", () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
 		expect(h.showQuit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			incomplete: false,
 			sessions: [
 				{ id: "turn", title: "Checkout", tasks: [] },
 				{ id: "job", title: "Preview", tasks: ["Dev server"] },

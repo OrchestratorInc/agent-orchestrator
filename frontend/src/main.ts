@@ -615,10 +615,13 @@ let queuedQuitConfirm: QuitConfirmRequest | undefined;
 const quitConfirm = createQuitConfirmController({
 	canConfirm: () => {
 		if (exitFeedbackWouldShow()) return false;
-		if (!(process.platform === "darwin" && trayController) && !chatDraftRisks.includes("unsaved-files")) return false;
+		const hidesToTray = process.platform === "darwin" && trayController !== null;
+		const filesOnly = daemonStatus.state !== "ready" && chatDraftRisks.includes("unsaved-files");
+		if (!hidesToTray && !filesOnly) return false;
 		const shell = getShellWebContents();
-		return Boolean(mainWindow?.isVisible() && !mainWindow.isMinimized() && shell && !shell.isDestroyed());
+		return Boolean(mainWindow?.isVisible() && !mainWindow.isMinimized() && shell && !shell.isDestroyed() && !shell.isCrashed());
 	},
+	hasUnsavedFiles: () => quitConfirmReady && chatDraftRisks.includes("unsaved-files"),
 	requestConfirm: (work) => {
 		if (systemSessionEnding || shouldPreserveAgentsOnQuit() || browserQuitRequested) return;
 		quitTelemetry.confirmShown();
@@ -627,6 +630,7 @@ const quitConfirm = createQuitConfirmController({
 		const shell = getShellWebContents();
 		if (work && (!shell || !quitConfirmReady)) {
 			queuedQuitConfirm = request;
+			if (shell?.isCrashed()) shell.reload();
 			return;
 		}
 		shell?.focus();
@@ -1523,8 +1527,7 @@ async function createWindowInternal(): Promise<void> {
 	});
 	// A reload drops any open quit dialog, so the next ⌘Q should ask again.
 	shellWebContents.on("did-navigate", () => {
-		if (quitConfirmReady) quitConfirm.reset();
-		quitConfirmReady = false;
+		if (quitConfirmReady) resetQuitConfirm();
 	});
 	// did-navigate is main-frame only, so an artifact iframe loading cannot clear this.
 	// The reloaded renderer reports availability again.
@@ -1673,6 +1676,14 @@ async function createWindowInternal(): Promise<void> {
 		// leaves the app on Windows and Linux.
 		if (!quitTeardownActive && (process.platform !== "darwin" || trayController)) quitTelemetry.begin("window_close");
 		if (
+			!quitTeardownActive && !systemSessionEnding && process.platform !== "darwin" && !trayController &&
+			BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible())
+		) {
+			event.preventDefault();
+			app.quit();
+			return;
+		}
+		if (
 			!shouldBypassChatDraftWindowCloseGate({
 				...quitTeardownState,
 				systemSessionEnding,
@@ -1699,12 +1710,6 @@ async function createWindowInternal(): Promise<void> {
 			return;
 		}
 		if (chatDraftRisks.length > 0 && !quitTeardownActive) chatDraftWindowCloseConfirmed = true;
-		// Without the tray, closing the last visible window quits, so it can ask
-		// for exit feedback first; hidden helper windows do not count. With the tray only a real quit asks (before-quit).
-		if (!quitTeardownActive && process.platform !== "darwin" && !trayController && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
-			event.preventDefault();
-			return;
-		}
 		if (mainWindow && !mainWindow.isDestroyed()) {
 			writeWindowState(app.getPath("userData"), captureWindowState(mainWindow));
 		}
@@ -1945,7 +1950,13 @@ async function createWindowInternal(): Promise<void> {
 		artifactEscapeArmed = false;
 		chatDraftFlushGate.abort();
 	});
+	function resetQuitConfirm() {
+		quitConfirmReady = false;
+		queuedQuitConfirm = undefined;
+		quitConfirm.reset();
+	}
 	shellWebContents.on("render-process-gone", () => {
+		resetQuitConfirm();
 		trayLifecycle.clear();
 		chatDraftFlushGate.abort();
 		exitFeedbackGate.abort();
@@ -1955,9 +1966,7 @@ async function createWindowInternal(): Promise<void> {
 
 	mainWindow.on("closed", () => {
 		lifecycleLog("main_window_closed");
-		quitConfirmReady = false;
-		queuedQuitConfirm = undefined;
-		quitConfirm.reset();
+		resetQuitConfirm();
 		// The snapshot window is a BaseWindow too: left open it would count as the app's last window,
 		// and the requests still queued must not open another one.
 		artifactSnapshotStore.cancel();
@@ -6218,6 +6227,16 @@ app.on("before-quit", (event) => {
 		exitFeedbackGate.reset();
 		return;
 	}
+	if (
+		!quitTeardownActive &&
+		!systemSessionEnding &&
+		!shouldPreserveAgentsOnQuit() &&
+		daemonStatus.state === "ready" &&
+		quitConfirm.interceptStop(daemonAttachmentGeneration, () => readQuitRisk(desktopDaemonForQuit(), fetch))
+	) {
+		event.preventDefault();
+		return;
+	}
 	if (chatDraftConfirmPending) {
 		event.preventDefault();
 		if (confirmUnsafeChatDraftLeave(
@@ -6235,16 +6254,6 @@ app.on("before-quit", (event) => {
 			quitConfirm.reset();
 			exitFeedbackGate.reset();
 		}
-		return;
-	}
-	if (
-		!quitTeardownActive &&
-		!systemSessionEnding &&
-		!shouldPreserveAgentsOnQuit() &&
-		daemonStatus.state === "ready" &&
-		quitConfirm.interceptStop(() => readQuitRisk(desktopDaemonForQuit(), fetch))
-	) {
-		event.preventDefault();
 		return;
 	}
 	if (mainWindow && !mainWindow.isDestroyed()) {

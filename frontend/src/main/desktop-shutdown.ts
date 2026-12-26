@@ -38,21 +38,25 @@ export async function readQuitRisk(options: DesktopDaemon, request: typeof fetch
 		read<Session>("?active=true&kind=subagent").catch(() => undefined),
 		read<components["schemas"]["BackgroundTasksResponse"]>("/background-tasks").catch(() => undefined),
 	]);
-	const jobs = new Map<string, string[]>();
-	for (const { sessionId, tasks } of background ?? []) {
-		const live = tasks.filter((task) => task.state === "running" || task.state === "paused");
-		if (live.length) jobs.set(sessionId, live.map((task) => task.description || task.id));
-	}
+	let incomplete = !active || !subagents || !background;
+	const readings = new Map((background ?? []).map((reading) => [reading.sessionId, reading]));
 	const sessions: QuitRisk["sessions"] = [];
-	for (const session of [...(active ?? []), ...(subagents ?? [])]) {
-		const tasks = jobs.get(session.id) ?? [];
-		jobs.delete(session.id);
-		if (session.isTerminated || (!tasks.length && !TURN_MAY_BE_IN_FLIGHT.has(session.status))) continue;
-		const title = session.terminalTitle || session.displayName || session.issueId || session.id;
-		sessions.push({ id: session.id, title, tasks });
+	function checkSession(id: string, session?: Session) {
+		const reading = readings.get(id);
+		readings.delete(id);
+		if (session?.isTerminated) return;
+		const tasks = (reading?.tasks ?? [])
+			.filter((task) => task.state === "running" || task.state === "paused")
+			.map((task) => task.description || task.id);
+		const uncertain = (session && session.statusReadiness !== "ready") || (reading && reading.availability !== "ready");
+		if (uncertain) incomplete = true;
+		else if (!tasks.length && !(session && TURN_MAY_BE_IN_FLIGHT.has(session.status))) return;
+		const title = session?.terminalTitle || session?.displayName || session?.issueId || id;
+		sessions.push({ id, title, tasks });
 	}
-	for (const [id, tasks] of jobs) sessions.push({ id, title: id, tasks });
-	return { sessions, incomplete: !active || !subagents || !background };
+	for (const session of [...(active ?? []), ...(subagents ?? [])]) checkSession(session.id, session);
+	for (const id of readings.keys()) checkSession(id);
+	return { sessions, incomplete };
 }
 
 export async function requestDesktopShutdown(options: DesktopDaemon & {
