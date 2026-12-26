@@ -95,11 +95,13 @@ import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { atTail, awaitsTurn, beforeOlderRowsMounted, contentEnd, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
+import { ReaderOpens, useDisclosure } from "./disclosure";
 import { OrchestratorQuestionCard, OrchestratorQuestionContext, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
 import { questionInChat, questionSuperseded } from "./orchestratorQuestion";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
+import { useContentFloor } from "./contentFloor";
 import { FollowScrollView, glideStyles, useCardFollow, useFollowGlide } from "./followGlide";
 import { createSentRoomLift } from "./sentRoomLift";
 import type { CardGlide } from "./cardGlide";
@@ -379,9 +381,14 @@ function Timeline({
 	});
 	useEffect(() => () => follow.native.release(), [follow]);
 	const followsTail = follow.followsTail;
+	const [following, setFollowing] = useState(true);
 	const [roomLift] = useState(createSentRoomLift);
+	// Where the end was when the reader opened a row there (see `readerOpens`).
+	const openedEnd = useRef<number | undefined>(undefined);
 	const setFollowsTail = useCallback((next: boolean) => {
+		openedEnd.current = undefined;
 		followsTail.current = next;
+		setFollowing(next);
 		roomLift.setFollowing(next);
 	}, [followsTail, roomLift]);
 	// The list's own height and its content's, for `scrollToLatest`.
@@ -600,13 +607,14 @@ function Timeline({
 	}, [opened, loadingOlder, snapshot.hasMoreBefore, snapshot.oldestSequence]);
 	// Held above the virtualized list so a "Worked for" fold keeps its state when its row scrolls away and back.
 	const [openWorked, setOpenWorked] = useState<ReadonlySet<string>>(() => new Set());
-	const toggleWorked = useCallback((key: string) => {
+	const toggleWorked = (key: string) => {
+		if (!openWorked.has(key)) readerOpens();
 		setOpenWorked((current) => {
 			const next = new Set(current);
 			if (!next.delete(key)) next.add(key);
 			return next;
 		});
-	}, []);
+	};
 	// Usage is snapshot state, not conversation. Reasoning stays available in the
 	// durable record but hidden on mobile: prose and work are the primary surface.
 	const openingTurnId = startup?.view.openingTurnId;
@@ -619,7 +627,7 @@ function Timeline({
 	const orchestrator = useOrchestratorChat();
 	const items = useMemo(() => {
 		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on);
-		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false) : all;
+		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns, true, snapshot.items) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false, snapshot.items) : all;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
@@ -660,9 +668,13 @@ function Timeline({
 	// list inside the composer's height hid a last activity row under the dock.
 	// The keyboard takes back a little of the gap (see `keyboardOffset`).
 	const endPad = bottomInset ? bottomInset + CONVERSATION_END_GAP : space.xxxl;
-	const contentStyle = useMemo(() => headerPad || topInset || bottomInset
-		? [styles.content, { paddingTop: space.md + headerPad + topInset, paddingBottom: endPad }]
-		: styles.content, [bottomInset, endPad, headerPad, styles.content, topInset]);
+	const { floor, holding, settling, onContentHeight } = useContentFloor(following);
+	const contentStyle = useMemo(() => {
+		const padded = headerPad || topInset || bottomInset
+			? [styles.content, { paddingTop: space.md + headerPad + topInset, paddingBottom: endPad }]
+			: styles.content;
+		return floor === undefined ? padded : [padded, { minHeight: floor }];
+	}, [bottomInset, endPad, floor, headerPad, styles.content, topInset]);
 	// The list's height as state, for the room a sent message's turn holds open.
 	const [listHeight, setListHeight] = useState(0);
 	// The send's message (or steer), drawn at once and then the conversation's
@@ -742,6 +754,49 @@ function Timeline({
 		follow.glides = keyboardOffset !== undefined && !reduceMotion;
 		follow.sync();
 	}, [follow, keyboardOffset, opened, reduceMotion]);
+	const drawnRects = () => {
+		const scroll = listRef.current?.getNativeScrollRef() as (ViewInstance & { getInnerViewRef?(): ViewInstance | null }) | null | undefined;
+		return { frame: scroll?.getBoundingClientRect(), content: scroll?.getInnerViewRef?.()?.getBoundingClientRect() };
+	};
+	const committedEnd = () => contentEnd(drawnRects().content?.height ?? contentHeight.current, viewportHeight.current - scrollInset.current, restingTop);
+	// Following the end past a row the reader opened loses it; the follow resumes if the end hardly moved.
+	const { readerOpens, afterOpening, heldHeightGone } = useStableFunctionProps({
+		readerOpens: () => {
+			if (!followsTail.current) return;
+			const end = committedEnd();
+			glide.stop();
+			setFollowsTail(false);
+			openedEnd.current = end;
+		},
+		afterOpening: () => {
+			if (openedEnd.current === undefined) return;
+			const added = committedEnd() - openedEnd.current;
+			openedEnd.current = undefined;
+			if (added >= RESUME_SLOP) return setShowJump(true);
+			setFollowsTail(true);
+			requestAnimationFrame(() => latestFollowTail.current());
+		},
+		// Nothing resumes the follow while the height is held, and letting go of it may report no scroll.
+		heldHeightGone: () => {
+			if (followsTail.current || dragging.current) return;
+			// Android drops the last scroll event of a burst, so where the content is drawn has to agree.
+			const { frame, content } = drawnRects();
+			const drawn = frame && content ? frame.y - content.y : scrollOffset.current;
+			if (committedEnd() - Math.min(drawn, scrollOffset.current) >= RESUME_SLOP) return setShowJump(true);
+			setFollowsTail(true);
+			setShowJump(false);
+			requestAnimationFrame(() => latestFollowTail.current());
+		},
+	});
+	// Measured as the row opens: the next `onContentSizeChange` can be about an older page landing.
+	useLayoutEffect(() => {
+		if (!following) afterOpening();
+	}, [afterOpening, following]);
+	const wasHeld = useRef(false);
+	useLayoutEffect(() => {
+		if (wasHeld.current && !holding) heldHeightGone();
+		wasHeld.current = holding;
+	}, [heldHeightGone, holding]);
 	// The ScrollView's own end, not FlatList's: FlatList measures to the last row
 	// and footer and leaves out the content's bottom padding, so it stopped short
 	// of the newest message by the composer's height.
@@ -1126,6 +1181,7 @@ function Timeline({
 					<Animated.View style={[styles.timelineWrap, growthLift]}>
 						<OrchestratorQuestionContext.Provider value={openQuestion}>
 						<RevealFocusedField.Provider value={revealField}>
+						<ReaderOpens.Provider value={readerOpens}>
 						<FlatList<ConversationGroup>
 							ref={listRef}
 							renderScrollComponent={renderScrollComponent}
@@ -1152,6 +1208,8 @@ function Timeline({
 							maxToRenderPerBatch={4}
 							updateCellsBatchingPeriod={32}
 							windowSize={5}
+							// Android detaches the header once off screen, and the anchor index counted past it skipped the row in view.
+							removeClippedSubviews={false}
 							// Content off screen can resize (a page measured ahead, earlier history
 							// loading in); what is on screen stays put on both platforms, on
 							// iOS once the chat has opened (see `visibleContentAnchor`).
@@ -1171,8 +1229,10 @@ function Timeline({
 								// Whenever the list is not following, the jump to the newest message
 								// is offered, on this path and in `settle`.
 								const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);
-								if (!dragging.current && resting) setFollowsTail(true);
-								setShowJump(!followsTail.current && !resting);
+								// The event can predate a row just opened, so the end is checked as laid out now.
+								const atEnd = resting && !followsTail.current && committedEnd() - scrollOffset.current < RESUME_SLOP;
+								if (atEnd && !dragging.current && !settling()) setFollowsTail(true);
+								setShowJump(!followsTail.current && !atEnd);
 								notifyRenderViewport();
 								if (readsLandedRows(event.nativeEvent)) loadOlderNear(scrollOffset.current);
 							}}
@@ -1194,6 +1254,7 @@ function Timeline({
 							}}
 							onContentSizeChange={(_width, height) => {
 								contentHeight.current = height;
+								onContentHeight(height);
 								measureFill();
 								notifyRenderViewport();
 								// Not while the person scrolls: a drag or its fling owns the list.
@@ -1244,6 +1305,7 @@ function Timeline({
 								onRoomBlank={group.key === roomKey && group === groups[groups.length - 1] ? roomLift.setBlank : undefined}
 							/>}
 						/>
+						</ReaderOpens.Provider>
 						</RevealFocusedField.Provider>
 						</OrchestratorQuestionContext.Provider>
 						{/* An unresolved edit whose prompt left the conversation keeps its Retry and
@@ -1983,7 +2045,7 @@ function GenericActivityRow({ activity, repeats = [] }: { activity: Conversation
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const [open, setOpen] = useState(false);
+	const [open, toggleOpen] = useDisclosure();
 	const calls = [...repeats, activity];
 	const expandable = calls.some(commandHasBody);
 	const step = activityStepLabel(activity);
@@ -1994,7 +2056,7 @@ function GenericActivityRow({ activity, repeats = [] }: { activity: Conversation
 				accessibilityRole={expandable ? "button" : undefined}
 				accessibilityState={expandable ? { expanded: open } : undefined}
 				disabled={!expandable}
-				onPress={() => setOpen(!open)}
+				onPress={toggleOpen}
 				hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple}
 				style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}
 			>
@@ -2018,7 +2080,7 @@ function McpToolRow({ activity }: { activity: ConversationActivity }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const [open, setOpen] = useState(false);
+	const [open, toggleOpen] = useDisclosure();
 	const detail = activity.detail ?? {};
 	const failed = isFailedCall(activity);
 	const step = activityStepLabel(activity);
@@ -2026,7 +2088,7 @@ function McpToolRow({ activity }: { activity: ConversationActivity }) {
 	// A tool with no target of its own shows where it has got to instead.
 	const progress = !step?.target && detail.progress ? lastLine(detail.progress) : undefined;
 	return <View style={styles.activityWrap}>
-		<Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}>
+		<Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={toggleOpen} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}>
 			<StepLine activity={activity} step={step} failed={failed} />
 			{progress ? <Text numberOfLines={1} style={styles.activityProgress}>{progress}</Text> : null}
 			<StepState activity={activity} failed={failed} />
@@ -2048,12 +2110,12 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const [open, setOpen] = useState(false);
+	const [open, toggleOpen] = useDisclosure();
 	const detail = activity.detail ?? {};
 	const denied = String(detail.status ?? "").toLowerCase().includes("den");
 	const paths = reviewPaths(detail.files);
 	const body = Boolean(detail.rationale || detail.command || detail.cwd || detail.host || detail.decisionSource || paths.length);
-	return <View style={styles.activityWrap}><Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}><Feather name={denied ? "shield-off" : "shield"} size={iconSize.xs} color={denied ? t.red : t.green} /><Text style={[styles.reviewDecision, denied && { color: t.red }]}>{denied ? "Auto-declined" : "Auto-approved"}</Text><Text numberOfLines={1} style={styles.activitySummary}>{activity.summary}</Text>{detail.riskLevel ? <Text style={[styles.risk, ["high", "critical"].includes(detail.riskLevel.toLowerCase()) && { color: t.red }]}>{sentenceCase(detail.riskLevel)}</Text> : null}{body ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}</Pressable>{open && body ? <StepBodyLine><Text style={styles.detailCopy}>{denied ? "The provider declined this on your behalf. You were not asked." : "The provider allowed this on your behalf. You were not asked."}</Text>{detail.rationale ? <Text style={styles.reviewRationale}>{detail.rationale}</Text> : null}{detail.command ? <LabelValue label="cmd" value={detail.command} /> : null}{detail.cwd ? <LabelValue label="cwd" value={detail.cwd} /> : null}{detail.host ? <LabelValue label="host" value={detail.host} /> : null}{paths.length ? <LabelValue label="files" value={paths.join(", ")} /> : null}{detail.decisionSource ? <LabelValue label="by" value={detail.decisionSource} /> : null}</StepBodyLine> : null}</View>;
+	return <View style={styles.activityWrap}><Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={toggleOpen} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}><Feather name={denied ? "shield-off" : "shield"} size={iconSize.xs} color={denied ? t.red : t.green} /><Text style={[styles.reviewDecision, denied && { color: t.red }]}>{denied ? "Auto-declined" : "Auto-approved"}</Text><Text numberOfLines={1} style={styles.activitySummary}>{activity.summary}</Text>{detail.riskLevel ? <Text style={[styles.risk, ["high", "critical"].includes(detail.riskLevel.toLowerCase()) && { color: t.red }]}>{sentenceCase(detail.riskLevel)}</Text> : null}{body ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}</Pressable>{open && body ? <StepBodyLine><Text style={styles.detailCopy}>{denied ? "The provider declined this on your behalf. You were not asked." : "The provider allowed this on your behalf. You were not asked."}</Text>{detail.rationale ? <Text style={styles.reviewRationale}>{detail.rationale}</Text> : null}{detail.command ? <LabelValue label="cmd" value={detail.command} /> : null}{detail.cwd ? <LabelValue label="cwd" value={detail.cwd} /> : null}{detail.host ? <LabelValue label="host" value={detail.host} /> : null}{paths.length ? <LabelValue label="files" value={paths.join(", ")} /> : null}{detail.decisionSource ? <LabelValue label="by" value={detail.decisionSource} /> : null}</StepBodyLine> : null}</View>;
 }
 
 /**
@@ -2064,7 +2126,7 @@ function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const [open, setOpen] = useState(false);
+	const [open, toggleOpen] = useDisclosure();
 	const files = fileChanges(activity.detail?.files);
 	const step = activityStepLabel(activity);
 	const failed = isFailedCall(activity);
@@ -2073,7 +2135,7 @@ function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
 	// A single file without a patch still opens, onto its row: the full path, and a rename's old one.
 	const expandable = files.length > 0 || Boolean(fallbackPatch);
 	return <View style={styles.activityWrap}>
-		<Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}>
+		<Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={toggleOpen} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}>
 			<StepLine activity={activity} step={step} failed={failed} />
 			{files.length > 0 && !stepInProgress(activity) ? <DiffStat additions={files.reduce((sum, file) => sum + file.additions, 0)} deletions={files.reduce((sum, file) => sum + file.deletions, 0)} /> : null}
 			<StepState activity={activity} failed={failed} />
@@ -2092,10 +2154,10 @@ function FileChangeRow({ file, live }: { file: ReturnType<typeof fileChanges>[nu
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const [open, setOpen] = useState(Boolean(live && file.patch));
+	const [open, toggleOpen] = useDisclosure(Boolean(live && file.patch));
 	const hasPatch = Boolean(file.patch);
 	const mark = file.status === "added" ? "A" : file.status === "deleted" ? "D" : file.status === "renamed" ? "R" : "M";
-	return <View><Pressable disabled={!hasPatch} accessibilityRole={hasPatch ? "button" : undefined} accessibilityState={hasPatch ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.fileRow, hasPatch && styles.fileRowTap, pressed && feedback.pressed]}><Text style={[styles.fileMark, { color: file.status === "deleted" ? t.red : file.status === "added" ? t.green : t.accent }]}>{mark}</Text><Text selectable numberOfLines={2} style={styles.filePath}>{file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}</Text><Text style={styles.fileStat}>+{file.additions} −{file.deletions}</Text>{hasPatch ? <FoldChevron open={open} color={t.textTertiary} /> : null}</Pressable>{open && file.patch ? <PatchBlock patch={file.patch} truncated={file.patchTruncated} /> : null}</View>;
+	return <View><Pressable disabled={!hasPatch} accessibilityRole={hasPatch ? "button" : undefined} accessibilityState={hasPatch ? { expanded: open } : undefined} onPress={toggleOpen} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.fileRow, hasPatch && styles.fileRowTap, pressed && feedback.pressed]}><Text style={[styles.fileMark, { color: file.status === "deleted" ? t.red : file.status === "added" ? t.green : t.accent }]}>{mark}</Text><Text selectable numberOfLines={2} style={styles.filePath}>{file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}</Text><Text style={styles.fileStat}>+{file.additions} −{file.deletions}</Text>{hasPatch ? <FoldChevron open={open} color={t.textTertiary} /> : null}</Pressable>{open && file.patch ? <PatchBlock patch={file.patch} truncated={file.patchTruncated} /> : null}</View>;
 }
 
 function PatchBlock({ patch, truncated, label = "Patch" }: { patch: string; truncated?: boolean; label?: string }) {
@@ -2113,7 +2175,7 @@ function PlanActivity({ activity }: { activity: ConversationActivity }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const [open, setOpen] = useState(activity.status === "running");
+	const [open, toggleOpen] = useDisclosure(activity.status === "running");
 	const steps = activity.detail?.steps ?? [];
 	// A plan activity is hidden when its turn carries a turn-level plan, so this row
 	// shows a plan whose turn has none: one AO could not match to a turn, such as a
@@ -2126,7 +2188,7 @@ function PlanActivity({ activity }: { activity: ConversationActivity }) {
 	return <View style={styles.planCard}><Pressable
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
-			onPress={() => setOpen((value) => !value)}
+			onPress={toggleOpen}
 			android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.planHeader, pressed && feedback.pressed]}
 			><Feather name="list" size={iconSize.xs} color={t.textTertiary} /><Text style={styles.planTitle}>{activity.summary || "Plan updated"}</Text><FoldChevron open={open} color={t.textTertiary} /></Pressable>{open ? <View style={styles.planBody}><Text style={styles.detailCopy}>{activity.detail?.text || activity.summary}</Text></View> : null}</View>;
@@ -2140,7 +2202,7 @@ const ActivityRun = memo(function ActivityRun({ activities }: { activities: Conv
 	const feedback = usePressFeedback("row");
 	// Folded until the reader opens it, even while a step prints: the live row
 	// carries the step under way, so a run does not open and close by itself.
-	const [open, setOpen] = useState(false);
+	const [open, toggleOpen] = useDisclosure();
 	const hierarchy = activityHierarchy(activities);
 	if (activities.length === 1 && hierarchy[0]?.children.length === 0) return <ActivityRow activity={activities[0]} />;
 	const nodes = new Map(hierarchy.map((node) => [node.activity.id, node]));
@@ -2155,7 +2217,7 @@ const ActivityRun = memo(function ActivityRun({ activities }: { activities: Conv
 		<Pressable
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
-			onPress={() => setOpen(!open)}
+			onPress={toggleOpen}
 			hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.runSummary, pressed && feedback.pressed]}
 		>
@@ -2217,13 +2279,13 @@ function ActivitySubgroup({ activities, nodes }: { activities: ConversationActiv
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const [open, setOpen] = useState(false);
+	const [open, toggleOpen] = useDisclosure();
 	if (!subgroupFolds(activities, nodes)) return <ActivityRows activities={activities} nodes={nodes} />;
 	return <View>
 		<Pressable
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
-			onPress={() => setOpen(!open)}
+			onPress={toggleOpen}
 			hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.runSummary, pressed && feedback.pressed]}
 		>
@@ -2249,7 +2311,7 @@ function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const [open, setOpen] = useState(false);
+	const [open, toggleOpen] = useDisclosure();
 	const count = countActivityNodes(nodes);
 	const running = activityNodesRunning(nodes);
 	return <View style={styles.subagent}>
@@ -2257,7 +2319,7 @@ function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 			accessibilityRole="button"
 			accessibilityLabel={`${open ? "Hide" : "Show"} subagent work, ${count} ${count === 1 ? "step" : "steps"}`}
 			accessibilityState={{ expanded: open }}
-			onPress={() => setOpen((value) => !value)}
+			onPress={toggleOpen}
 			android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.subagentHeader, pressed && feedback.pressed]}
 		>
@@ -2422,6 +2484,7 @@ function LiveStatusRow({ turn, step, stepStartedAt, blocked, writing }: {
 	}, [ticking]);
 	// Per step: the row stays one line until the reader opens it, and the next step starts closed.
 	const [openStep, setOpenStep] = useState<string | undefined>(undefined);
+	const readerOpens = useContext(ReaderOpens);
 	// A finished step stays a moment before it moves up. It says what it did ("Read
 	// a.ts"), and the shimmer that means "under way" stops.
 	const settledStep = Boolean(step && !stepInProgress(step));
@@ -2438,7 +2501,10 @@ function LiveStatusRow({ turn, step, stepStartedAt, blocked, writing }: {
 			accessibilityState={expandable ? { expanded: open } : undefined}
 			accessibilityLabel={[label ?? "Working", time ? `for ${time}` : undefined].filter(Boolean).join(" ")}
 			disabled={!expandable}
-			onPress={() => setOpenStep(open ? undefined : step?.id)}
+			onPress={() => {
+				if (!open) readerOpens();
+				setOpenStep(open ? undefined : step?.id);
+			}}
 			hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.liveRow, pressed && feedback.pressed]}
 		>
@@ -2491,14 +2557,14 @@ function TurnErrorBlock({ error, replyText }: { error: string; replyText?: strin
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const [open, setOpen] = useState(false);
+	const [open, toggleOpen] = useDisclosure();
 	const copy = useMemo(() => turnErrorCopy(error, replyText), [error, replyText]);
 	return <View style={styles.turnErrorWrap}>
 		{copy.headline ? <Text selectable style={styles.turnErrorHeadline}>{copy.headline}</Text> : null}
 		{copy.folded ? <Pressable
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
-			onPress={() => setOpen((value) => !value)}
+			onPress={toggleOpen}
 			android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.turnErrorToggle, pressed && feedback.pressed]}
 		>
@@ -2515,7 +2581,7 @@ function ChangedFiles({ turn, changed }: { turn: ConversationTurn; changed: Diff
 	const feedback = usePressFeedback("row");
 	const reviewFeedback = usePressFeedback("button");
 	const files = useFilesNavigation();
-	const [open, setOpen] = useState(false);
+	const [open, toggleOpen] = useDisclosure();
 	const additions = changed.reduce((sum, file) => sum + file.additions, 0);
 	const deletions = changed.reduce((sum, file) => sum + file.deletions, 0);
 	return <View style={styles.planCard}>
@@ -2524,7 +2590,7 @@ function ChangedFiles({ turn, changed }: { turn: ConversationTurn; changed: Diff
 				accessibilityRole="button"
 				accessibilityState={{ expanded: open }}
 				accessibilityLabel={`${changed.length} changed ${changed.length === 1 ? "file" : "files"}, ${additions} lines added, ${deletions} removed`}
-				onPress={() => setOpen((value) => !value)}
+				onPress={toggleOpen}
 				android_ripple={feedback.android_ripple}
 				style={({ pressed }) => [styles.planHeader, styles.changedToggle, pressed && feedback.pressed]}
 				>

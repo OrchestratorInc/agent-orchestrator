@@ -21,7 +21,7 @@ export async function loadMarkdownPreviewText(source: MarkdownFilePreviewSource,
 	let workspacePath = path;
 	if (isAbsoluteFileReference(path)) {
 		const resolved = await resolveSessionWorkspacePath(source.sessionId, path, source.hostId);
-		if (resolved?.kind !== "workspace") throw new AoError("MARKDOWN_PREVIEW_LOAD_FAILED", "Unable to load this file.");
+		if (resolved?.kind !== "workspace") throw Object.assign(new AoError("MARKDOWN_PREVIEW_LOAD_FAILED", "Unable to load this file."), { expected: true });
 		workspacePath = resolved.path;
 	}
 	if (hasParentTraversal(cloudHostOrg(source.hostId) ? splitWorkspaceRepositoryPath(workspacePath).path : workspacePath)) throw new AoError("MARKDOWN_PREVIEW_LOAD_FAILED", "Unable to load this file.");
