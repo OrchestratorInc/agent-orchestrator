@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1558,9 +1559,12 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Review && cfg.AgentConfig.Permissions != "" {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: review sessions use an Orchestrator-managed permission mode", ErrSpawnPermissionExceedsPolicy)
 	}
-	if cfg.Review && resolvedHarness == domain.HarnessUnreal {
-		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s runs only with permissions bypassed and cannot be used for review sessions",
-			ErrSpawnPermissionExceedsPolicy, resolvedHarness)
+	if cfg.Review {
+		switch resolvedHarness {
+		case domain.HarnessUnreal, domain.HarnessAmp, domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessTau:
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s ignores permission modes and cannot be used for review sessions",
+				ErrSpawnPermissionExceedsPolicy, resolvedHarness)
+		}
 	}
 	// Only saved project/role permissions form a ceiling. Harness defaults such
 	// as Mastra Code's native "default" mode are applied later at launch.
@@ -1639,7 +1643,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		if ceiling == "" {
 			ceiling = projectPermission
 		}
-		cfg.AgentConfig.Permissions = stricterReviewPermission(resolvedHarness, reviewPermissionMode(resolvedHarness), ceiling)
+		cfg.AgentConfig.Permissions = stricterReviewPermission(resolvedHarness, reviewPermissionMode(resolvedHarness), ceiling, nil)
 	}
 	// A per-project role override picks the harness when the spawn names none,
 	// so a project can default workers to one agent and orchestrators to another.
@@ -1721,6 +1725,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// A V2 orchestrator never falls back to TUI: it runs in Chat or does not start.
 	modeExplicitlyRequested := cfg.RequestedMode.Valid() || m.chatOnlyOrchestrator(ctx, cfg.Kind)
 	mode := m.resolveSessionMode(ctx, cfg.Kind, cfg.RequestedMode)
+	if cfg.Review {
+		var supported []ports.PermissionMode
+		if mode == domain.SessionModeChat && m.chat != nil {
+			supported = m.chatPermissionModes(ctx, cfg.Harness)
+		}
+		reviewPerm := stricterReviewPermission(cfg.Harness, reviewPermissionModeForMode(cfg.Harness, mode), cfg.AgentConfig.Permissions, supported)
+		cfg.AgentConfig.Permissions = reviewPerm
+		agentConfig.Permissions = reviewPerm
+	}
 	if mode == domain.SessionModeChat && m.chat != nil && cfg.AgentConfig.Permissions == "" &&
 		effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config).Permissions == "" {
 		// Auto is AO's generic default, not a provider capability. An agent
@@ -3829,10 +3842,16 @@ func applySpawnAgentConfig(base, override ports.AgentConfig) ports.AgentConfig {
 }
 
 func reviewPermissionMode(harness domain.AgentHarness) ports.PermissionMode {
+	return reviewPermissionModeForMode(harness, domain.SessionModeTUI)
+}
+
+func reviewPermissionModeForMode(harness domain.AgentHarness, mode domain.SessionMode) ports.PermissionMode {
+	if mode == domain.SessionModeChat && harness == domain.HarnessAgy {
+		return ports.PermissionModeDefault
+	}
 	switch harness {
 	case domain.HarnessClaudeCode,
 		domain.HarnessCodex,
-		domain.HarnessOpenCode,
 		domain.HarnessAgy,
 		domain.HarnessCodewhale,
 		domain.HarnessCommandCode,
@@ -3857,16 +3876,29 @@ func reviewPermissionMode(harness domain.AgentHarness) ports.PermissionMode {
 	}
 }
 
-func stricterReviewPermission(harness domain.AgentHarness, reviewMode, ceiling ports.PermissionMode) ports.PermissionMode {
-	if ceiling == "" {
-		return reviewMode
+func stricterReviewPermission(harness domain.AgentHarness, reviewMode, ceiling ports.PermissionMode, supported []ports.PermissionMode) ports.PermissionMode {
+	picked := reviewMode
+	if ceiling != "" {
+		portableCeiling := domain.PortablePermissionMode(harness, ceiling)
+		portableReview := domain.PortablePermissionMode(harness, reviewMode)
+		if rank := permissionRank(portableCeiling); rank >= 0 && rank < permissionRank(portableReview) {
+			picked = ceiling
+		}
 	}
-	portableCeiling := domain.PortablePermissionMode(harness, ceiling)
-	portableReview := domain.PortablePermissionMode(harness, reviewMode)
-	if rank := permissionRank(portableCeiling); rank >= 0 && rank < permissionRank(portableReview) {
-		return ceiling
+	if harness == domain.HarnessMemcode && picked == ports.PermissionModeAcceptEdits {
+		picked = ports.PermissionModeDefault
 	}
-	return reviewMode
+	if len(supported) > 0 {
+		portablePicked := domain.PortablePermissionMode(harness, picked)
+		for rank := permissionRank(portablePicked); rank >= 0; rank-- {
+			candidate := ports.PermissionModesStrictestFirst[rank]
+			if slices.Contains(supported, candidate) {
+				return candidate
+			}
+		}
+		return ports.PermissionModeDefault
+	}
+	return picked
 }
 
 // normalizeAgentConfigForHarness returns a copy of cfg with any effective
