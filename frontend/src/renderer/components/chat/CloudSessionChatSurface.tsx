@@ -2448,7 +2448,7 @@ export function CloudSessionChatSurface({
 	onOpenFiles?: () => void;
 	onOpenFile?: (path: string) => void;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	/** Opens a sent file reference's file at its lines, once the control plane has resolved them. */
 	onOpenFileAnnotation?: OpenFileAnnotation;
 	controllerTransitioning?: boolean;

@@ -144,7 +144,7 @@ import { closeSidebarTab, isDockableView, panelTabId, panelTabView } from "../li
 import { DockedPanelChip, DockedPanelHost, DockedSessionChip } from "./DockedPanel";
 import { samePRUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
-import type { ArtifactOpenRequest } from "./SessionArtifactsView";
+import { useFullscreenArtifact, type ArtifactOpenRequest } from "./SessionArtifactsView";
 import { SessionTopbarActions } from "./SessionTopbarActions";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { PageTopbar, PageTopbarTrailingAction } from "./PageTopbar";
@@ -3433,8 +3433,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		}
 	}, [hostId, queryClient, sessionId, t]);
 
+	const { fullscreenArtifact, openFullscreenArtifact } = useFullscreenArtifact(session, hostId);
+	const fullscreenArtifactOpen = fullscreenArtifact !== null;
 	const handleOpenArtifact = useCallback(
-		(target: { feedback?: boolean; path: string }) => {
+		(target: { feedback?: boolean; fullscreen?: boolean; path: string }) => {
+			if (target.fullscreen) {
+				openFullscreenArtifact(target.path);
+				return;
+			}
 			setBrowserPopOutState({ sessionId, phase: "docked" });
 			setFilesPoppedOut(false);
 			transitionInspectorView("artifacts");
@@ -3444,7 +3450,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				[uiSessionId]: { feedback: target.feedback, path: target.path, key: nextArtifactRequestKey() },
 			}));
 		},
-		[sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
+		[openFullscreenArtifact, sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
 	);
 
 	// A deliverable the agent registers with `ao artifact add` while the user
@@ -3486,7 +3492,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		for (const file of registered) baseline.keys.add(keyOf(file));
 		if (added.length === 0 || terminated) return;
 		const inspector = useUiStore.getState().inspectorSessions[uiSessionId];
-		const busy = filesPoppedOut || (browserPoppedOut && hasBrowserContent)
+		const busy = fullscreenArtifactOpen || filesPoppedOut || (browserPoppedOut && hasBrowserContent)
 			|| Boolean(inspector?.isOpen && (inspector.view === "files" || (isBrowserInspectorView(inspector.view) && hasBrowserContent)));
 		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
 		if (busy) {
@@ -3503,7 +3509,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			return;
 		}
 		handleOpenArtifact({ path: newest.path });
-	}, [artifactFiles, browserPoppedOut, filesPoppedOut, handleOpenArtifact, hasBrowserContent, artifactListUnsettled, hasInspector, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
+	}, [artifactFiles, browserPoppedOut, filesPoppedOut, fullscreenArtifactOpen, handleOpenArtifact, hasBrowserContent, artifactListUnsettled, hasInspector, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
 
 	// The toast's Open writes this session's inspector state through its own
 	// closure, so it must not outlive the session it was raised for.
@@ -4916,6 +4922,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				}}
 				onOpenChange={(open) => { if (!open) setPaneDraftClose(null); }}
 			/>
+			{fullscreenArtifact}
 			{pendingFileClose?.sessionId === uiSessionId ? <DirtyFileCloseDialog
 				key={pendingFileClose.kind === "close" ? `${uiSessionId}:${pendingFileClose.path}` : `${uiSessionId}:${pendingFileClose.kind}`}
 				intent={pendingFileClose.kind}
@@ -5037,7 +5044,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// own `active`, which also moves focus, so closing the Browser leaves focus
 	// where it was.
 	return (
-		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted}>
+		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted && !fullscreenArtifact}>
 			<WorkerLabelContext.Provider value={workerLabels}>
 				<AppBrowserLinkContext.Provider value={browserLink}>{view}</AppBrowserLinkContext.Provider>
 			</WorkerLabelContext.Provider>
