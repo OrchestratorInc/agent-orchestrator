@@ -266,6 +266,23 @@ func (m *LANManager) SetPasswordLoginDisabled(off bool) {
 	m.DisconnectCredential(m.state.currentHash())
 }
 
+// SetViewOnly changes the devices' access and closes their open connections.
+func (m *LANManager) SetViewOnly(on bool) {
+	m.transitionMu.Lock()
+	defer m.transitionMu.Unlock()
+	if m.state.viewOnly.Swap(on) == on {
+		return
+	}
+	m.mu.Lock()
+	ln := m.ln
+	m.mu.Unlock()
+	if ln != nil {
+		if err := ln.closeConnections(""); err != nil {
+			m.log.Warn("close LAN connections after changing view only", "err", err)
+		}
+	}
+}
+
 // DisconnectCredential closes the connections of the credential with this SHA-256.
 func (m *LANManager) DisconnectCredential(hash string) {
 	if hash == "" {

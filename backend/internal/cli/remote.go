@@ -26,6 +26,7 @@ type remoteHostStatus struct {
 	HostID                   string     `json:"hostId"`
 	Password                 string     `json:"password"`
 	RequireDeviceCredentials bool       `json:"requireDeviceCredentials"`
+	ViewOnly                 bool       `json:"viewOnly"`
 	PasswordLastUsedAt       *time.Time `json:"passwordLastUsedAt"`
 	Tunnel                   struct {
 		Supported  bool   `json:"supported"`
@@ -87,7 +88,7 @@ func newRemoteCommand(ctx *commandContext) *cobra.Command {
 		Short: "Turn remote access off",
 		RunE:  func(cmd *cobra.Command, _ []string) error { return ctx.runRemoteOff(cmd) },
 	}
-	root.AddCommand(on, off, newRemotePairCommand(ctx), newRemoteDevicesCommand(ctx))
+	root.AddCommand(on, off, newRemotePairCommand(ctx), newRemoteDevicesCommand(ctx), newRemoteViewOnlyCommand(ctx))
 	return root
 }
 
@@ -265,6 +266,11 @@ func (c *commandContext) printRemoteStatus(cmd *cobra.Command, status remoteHost
 	}
 	if _, err := fmt.Fprintf(out, "%s\nHost ID: %s\n", heading, status.HostID); err != nil {
 		return err
+	}
+	if status.ViewOnly {
+		if _, err := fmt.Fprintln(out, "View only: your devices can see this machine but not change anything. Run `ao remote view-only off` for full access."); err != nil {
+			return err
+		}
 	}
 	if status.AccountLinked && !view.linked {
 		message := "Linked to an Orchestrator account: its signed-in devices list this machine."

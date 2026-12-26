@@ -569,6 +569,9 @@ func (m *Manager) Serve(ctx context.Context, conn wsConn) {
 		terms:   map[string]*attachment{},
 		writers: map[string]*inputWriter{},
 	}
+	if v, ok := conn.(interface{ ViewOnly() bool }); ok {
+		c.viewOnly = v.ViewOnly()
+	}
 	defer c.cleanup()
 
 	go c.writeLoop(ctx, burstFlushInterval)
@@ -600,6 +603,7 @@ type connState struct {
 	unsubAgents func()
 	panes       PaneConn
 	closed      bool
+	viewOnly    bool
 
 	// writers holds each terminal's newest writer. It is only touched by the
 	// read loop and, once it has returned, by cleanup, so it needs no lock.
@@ -709,6 +713,14 @@ func (c *connState) handle(msg clientMsg) {
 }
 
 func (c *connState) handleTerminal(msg clientMsg) {
+	if c.viewOnly {
+		switch msg.Type {
+		case msgData, msgResize:
+			return
+		case msgOpen:
+			msg.Role, msg.Rows, msg.Cols = roleSecondary, 0, 0
+		}
+	}
 	switch msg.Type {
 	case msgOpen:
 		c.openTerminal(msg.ID, msg.Rows, msg.Cols, msg.Role, msg.Attach)
