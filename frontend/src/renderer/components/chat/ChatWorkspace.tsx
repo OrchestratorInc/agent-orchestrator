@@ -1348,7 +1348,7 @@ function ChatWorkspaceContent({
 	// A running turn cannot be running without a controller: it settles instead of
 	// spinning forever (#6064).
 	const turn = activeTurn(snapshot, { controllerStopped });
-	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !activeRemoteHostId && !session?.cloud;
+	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !session?.cloud;
 	const startupState =
 		session?.provisionState === "provisioning" || session?.provisionState === "failed"
 			? session.provisionState
@@ -9910,21 +9910,20 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		if (refusedId && !newWorkDisabled) void Promise.resolve(retryTurn(refusedId)).catch(() => undefined);
 	});
 	// The account this session runs on, read as soon as a login is on offer, so Log
-	// in signs in that account rather than this computer's CLI login. A remote
-	// host's accounts are not readable from here, and the cloud's login is its own.
-	const readsAccount = Boolean(provider && !hostId && !cloud && (refused || needsReauth(snapshot)));
+	// in signs in that account rather than its host's CLI login. The cloud's login is its own.
+	const readsAccount = Boolean(provider && !cloud && (refused || needsReauth(snapshot)));
 	const [sessionAccount, setSessionAccount] = useState<{ sessionId: string; provider: string; accountId?: string }>();
 	useEffect(() => {
 		if (!readsAccount || !provider) return;
 		const sessionId = snapshot.sessionId;
 		let current = true;
-		void fetchSessionAgentAccounts(sessionId).then((accounts) => {
+		void fetchSessionAgentAccounts(sessionId, hostId).then((accounts) => {
 			if (current) setSessionAccount({ sessionId, provider, accountId: accounts[provider] });
 		}).catch(() => undefined);
 		return () => {
 			current = false;
 		};
-	}, [provider, readsAccount, snapshot.sessionId]);
+	}, [hostId, provider, readsAccount, snapshot.sessionId]);
 	const logIn = useStableCallback(() => {
 		const ui = useUiStore.getState();
 		const sessionId = snapshot.sessionId;
@@ -9932,8 +9931,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		const accountId = known?.accountId;
 		// Not read yet: read it while the Harness page opens, and count no login until
 		// it is known, so only that account's login brings the user back. A session
-		// with no account of its own, a read that fails, and a remote host take any
-		// login for the agent.
+		// with no account of its own and a read that fails take any login for the agent.
 		const reading = !known && readsAccount ? provider : undefined;
 		ui.startLoginReturn({
 			sessionId,
@@ -9949,7 +9947,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 				const waiting = useUiStore.getState().loginReturn;
 				return waiting?.sessionId === sessionId && waiting.agentId === agentId;
 			};
-			void fetchSessionAgentAccounts(sessionId).then(
+			void fetchSessionAgentAccounts(sessionId, hostId).then(
 				(accounts) => {
 					if (!ours()) return;
 					const store = useUiStore.getState();

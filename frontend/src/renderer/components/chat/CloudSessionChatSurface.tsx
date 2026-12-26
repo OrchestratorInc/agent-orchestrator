@@ -1,4 +1,5 @@
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, isExcerptSnapshot, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
+import { usePullRequestLinkOpen } from "../../lib/use-pr-link-open";
 import type { SessionOpenOptions } from "../../lib/session-panel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
@@ -3431,6 +3432,8 @@ export function CloudSessionChatSurface({
 			queuedTurnCount,
 		});
 	}, [activeTurn, onConversationWorkChange, queuedTurnCount, snapshot.controller.state, sideWork]);
+	const [stoppedTurnId, setStoppedTurnId] = useState<string>();
+	const openPullRequestLink = usePullRequestLinkOpen(session);
 	const interrupt = useMutation({
 		mutationFn: async () => {
 			if (!cloud || !workerTurn) return;
@@ -4163,6 +4166,7 @@ export function CloudSessionChatSurface({
 			openingStartedAt={opening?.createdAt}
 			onLinkOpen={openLinkInBrowser}
 			onSessionLinkOpen={openChatSessionLink}
+			onPullRequestOpen={openPullRequestLink}
 			agentSwitch={agentSwitch}
 			models={models}
 			subagentPanel={subagentPanel}
@@ -4322,7 +4326,11 @@ export function CloudSessionChatSurface({
 			onOpenArtifact={onOpenArtifact}
 			onOpenFileAnnotation={onOpenFileAnnotation}
 			fileAnnotationResolver={fileAnnotationResolver}
-			onInterrupt={workerTurn ? () => interrupt.mutate() : undefined}
+			onInterrupt={workerTurn ? () => {
+				setStoppedTurnId(workerTurn.id);
+				interrupt.mutate(undefined, { onError: () => setStoppedTurnId(undefined) });
+			} : undefined}
+			stoppingTurn={workerTurn !== undefined && stoppedTurnId === workerTurn.id}
 			// A picked agent takes the next message, which a Continue to the running agent would leave pending.
 			onContinueTurn={continueOffered && !pendingSwitch && !botPlanHeld ? () => {
 				const turnId = `${session.id}:${snapshot.continueTurnId ?? ""}`;
