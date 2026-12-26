@@ -159,6 +159,7 @@ import { APP_DISPLAY_NAME, appDisplayName, appIconPath } from "./main/app-identi
 import { readQuitRisk, requestDesktopShutdown } from "./main/desktop-shutdown";
 import { createDesktopAttention, type DesktopAttention } from "./main/desktop-attention";
 import { createQuitConfirmController } from "./main/quit-confirm";
+import { trayCatalogs } from "./main/tray-catalog.generated";
 import { notificationHeldOut, type NotificationShowResult } from "./shared/notification-holdout";
 import { buildQuitEvent, createQuitTelemetry, DAEMON_FLUSH_WAIT_MS, QUIT_EVENT_HOLD_MS, type QuitMethod, type QuitProperties } from "./main/quit-telemetry";
 import {
@@ -175,6 +176,7 @@ import {
 	type ChatDraftBoundaryKind,
 } from "./shared/chat-draft-risk";
 import {
+	chatDraftUnloadDialog,
 	confirmUnsafeChatDraftLeave,
 	createChatDraftFlushGate,
 	isChatDraftQuitTeardownActive,
@@ -612,6 +614,7 @@ const desktopQuit = createDesktopQuitController({
 });
 let quitConfirmReady = false;
 let queuedQuitConfirm: QuitConfirmRequest | undefined;
+let quitFallback: AbortController | undefined;
 const quitConfirm = createQuitConfirmController({
 	canConfirm: () => {
 		if (exitFeedbackWouldShow()) return false;
@@ -631,6 +634,11 @@ const quitConfirm = createQuitConfirmController({
 		if (work && (!shell || !quitConfirmReady)) {
 			queuedQuitConfirm = request;
 			if (shell?.isCrashed()) shell.reload();
+			setTimeout(() => {
+				if (queuedQuitConfirm !== request) return;
+				queuedQuitConfirm = undefined;
+				void confirmWithoutShell(work);
+			}, 10_000).unref();
 			return;
 		}
 		shell?.focus();
@@ -648,6 +656,39 @@ const quitConfirm = createQuitConfirmController({
 		void quitTelemetry.finish("cancelled");
 	},
 });
+
+function dismissQuitFallback() {
+	queuedQuitConfirm = undefined;
+	quitFallback?.abort();
+}
+
+async function confirmWithoutShell(work: NonNullable<QuitConfirmRequest["work"]>) {
+	if (systemSessionEnding || browserQuitRequested || agentQuitCleanupPromise || agentQuitCleanupComplete) return;
+	if (!mainWindow || mainWindow.isDestroyed()) return quitConfirm.reset();
+	const messages = trayCatalogs[cachedUiLocale] ?? trayCatalogs.en;
+	const summary = messages[work.incomplete ? "quitConfirm.unknown" : "quitConfirm.stopsWork"];
+	const names = work.sessions.map(({ title, tasks }) => tasks.length
+		? `${title} — ${messages["backgroundTasks.title"]} · ${tasks.join(", ")}` : title);
+	const options = chatDraftUnloadDialog({
+		title: messages["quitConfirm.title"],
+		message: messages["quitConfirm.title"],
+		detail: [summary, ...names].join("\n"),
+		stay: messages["confirm.cancel"],
+		leave: messages["quitConfirm.quit"],
+	});
+	const controller = new AbortController();
+	quitFallback = controller;
+	try {
+		showWindow(mainWindow);
+		const result = await dialog.showMessageBox(mainWindow, { ...options, signal: controller.signal });
+		if (!controller.signal.aborted) resolveQuitConfirm(result.response === 1, work.requestId);
+	} catch {
+		quitConfirm.resolve(false, work.requestId);
+	} finally {
+		if (quitFallback === controller) quitFallback = undefined;
+	}
+}
+
 // First-day exit feedback (docs/telemetry.md, "Exit feedback prompt"). The
 // facts are kept ready while the app runs; a quit only reads memory.
 const exitFeedbackLaunchedAtMs = Date.now();
@@ -1720,6 +1761,7 @@ async function createWindowInternal(): Promise<void> {
 	// Windows shutdown or log off: never hold it.
 	mainWindow.on("session-end", () => {
 		systemSessionEnding = true;
+		dismissQuitFallback();
 		quitTelemetry.begin("os_shutdown");
 		chatDraftFlushGate.abort();
 		exitFeedbackGate.bypass();
@@ -1955,7 +1997,7 @@ async function createWindowInternal(): Promise<void> {
 	});
 	function resetQuitConfirm() {
 		quitConfirmReady = false;
-		queuedQuitConfirm = undefined;
+		dismissQuitFallback();
 		quitConfirm.reset();
 	}
 	shellWebContents.on("render-process-gone", () => {
@@ -3629,10 +3671,10 @@ function desktopDaemonForQuit() {
 	};
 }
 
-async function shutdownDaemonForDesktopQuit(): Promise<void> {
+async function shutdownDaemonForDesktopQuit(checkedGeneration: number): Promise<void> {
 	const accepted = await requestDesktopShutdown({
 		...desktopDaemonForQuit(),
-		preserveAgents: shouldPreserveAgentsOnQuit,
+		preserveAgents: () => shouldPreserveAgentsOnQuit() || (!systemSessionEnding && checkedGeneration !== daemonAttachmentGeneration),
 		requestShutdown: (port, body) => fetch(`http://127.0.0.1:${port}/shutdown`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
@@ -4170,10 +4212,14 @@ ipcMain.on(QUIT_CONFIRM_REQUEST_CHANNEL, (event) => {
 
 ipcMain.on(QUIT_CONFIRM_RESULT_CHANNEL, (event, confirmed: unknown, requestId?: number) => {
 	if (event.sender !== getShellWebContents() || typeof confirmed !== "boolean") return;
+	resolveQuitConfirm(confirmed, requestId);
+});
+
+function resolveQuitConfirm(confirmed: boolean, requestId?: number) {
 	quitTelemetry.confirmAnswer(confirmed ? "quit" : "cancel");
 	if (!confirmed) void quitTelemetry.finish("cancelled");
 	quitConfirm.resolve(confirmed, requestId);
-});
+}
 
 ipcMain.on(SET_TERMINAL_FOCUSED_CHANNEL, (event, focused: unknown, handlesFontSize: unknown) => {
 	if (event.sender !== getShellWebContents() || typeof focused !== "boolean") return;
@@ -6085,6 +6131,7 @@ void app.whenReady().then(async () => {
 	// macOS and Linux shutdown, reboot or log out: never hold that quit.
 	powerMonitor.on("shutdown", () => {
 		systemSessionEnding = true;
+		dismissQuitFallback();
 		quitTelemetry.begin("os_shutdown");
 		exitFeedbackGate.bypass();
 	});
@@ -6265,6 +6312,7 @@ app.on("before-quit", (event) => {
 	// Every cancellable prompt (exit feedback, tray hide, unsafe chat draft) has
 	// passed; hide visible windows now so quitting feels immediate while async
 	// daemon, browser, and side-chat teardown runs in the background.
+	dismissQuitFallback();
 	hideWindowsForQuit(BaseWindow.getAllWindows());
 	if (!agentQuitCleanupComplete) {
 		event.preventDefault();
@@ -6281,8 +6329,9 @@ app.on("before-quit", (event) => {
 			// wait for it (up to 2 s) alongside the two daemon requests (up to
 			// 3 s each), while the daemon is still available and windows are hidden.
 			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : quitEventSent;
+			const checkedGeneration = daemonAttachmentGeneration;
 			agentQuitCleanupPromise = Promise.all([quitHeld, retireSideChatsOnQuit(), flushDaemonUsage()])
-				.then(() => shutdownDaemonForDesktopQuit())
+				.then(() => shutdownDaemonForDesktopQuit(checkedGeneration))
 				.catch((error) => {
 					console.error("AO: daemon shutdown on desktop quit failed; quitting anyway", error);
 				})

@@ -18,6 +18,12 @@ const KEYS = [
 	"tray.attentionTooltip_other",
 	"tray.open",
 	"tray.quit",
+	"quitConfirm.title",
+	"quitConfirm.stopsWork",
+	"quitConfirm.unknown",
+	"quitConfirm.quit",
+	"confirm.cancel",
+	"backgroundTasks.title",
 	"awake.title",
 	"settings.title",
 	// Not tray text: the main process names the first-run browser profile.
