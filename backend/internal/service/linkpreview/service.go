@@ -10,11 +10,15 @@ import (
 	"io"
 	"log"
 	"mime"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -109,12 +113,59 @@ type Service struct {
 	flight singleflight.Group
 }
 
+var (
+	nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
+	// reservedPrefixes are not public, though netip counts them as global unicast.
+	reservedPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"),
+		netip.MustParsePrefix("100.64.0.0/10"),
+		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("192.0.2.0/24"),
+		netip.MustParsePrefix("198.18.0.0/15"),
+		netip.MustParsePrefix("198.51.100.0/24"),
+		netip.MustParsePrefix("203.0.113.0/24"),
+		netip.MustParsePrefix("240.0.0.0/4"),
+		netip.MustParsePrefix("::/96"),
+		netip.MustParsePrefix("64:ff9b:1::/48"),
+		netip.MustParsePrefix("2001:db8::/32"),
+		netip.MustParsePrefix("2002::/16"),
+		netip.MustParsePrefix("fec0::/10"),
+	}
+)
+
+// publicAddressOnly runs on every connection, so DNS answers and redirects are held to it.
+func publicAddressOnly(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+	ip := ap.Addr().Unmap().WithZone("")
+	if nat64Prefix.Contains(ip) {
+		// An IPv6-only network reaches every IPv4 site this way: judge the IPv4 address inside.
+		embedded := ip.As16()
+		ip = netip.AddrFrom4([4]byte(embedded[12:]))
+	}
+	reserved := slices.ContainsFunc(reservedPrefixes, func(p netip.Prefix) bool { return p.Contains(ip) })
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || reserved {
+		return errors.Errorf("linkpreview: %s is not a public address", ip)
+	}
+	return nil
+}
+
 // New returns a Service. A nil client gets the default: a short timeout, a
-// redirect limit, and the standard transport.
+// redirect limit, and a transport that connects to public addresses only,
+// never through a proxy, which would connect in its place.
 func New(client *http.Client) *Service {
 	if client == nil {
+		transport := &http.Transport{}
+		if standard, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport = standard.Clone()
+		}
+		transport.Proxy = nil
+		transport.DialContext = (&net.Dialer{Timeout: fetchTimeout, Control: publicAddressOnly}).DialContext
 		client = &http.Client{
-			Timeout: fetchTimeout,
+			Timeout:   fetchTimeout,
+			Transport: transport,
 			CheckRedirect: func(_ *http.Request, via []*http.Request) error {
 				if len(via) >= maxRedirects {
 					return errors.Errorf("linkpreview: stopped after %d redirects", maxRedirects)
