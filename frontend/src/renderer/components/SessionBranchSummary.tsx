@@ -15,7 +15,6 @@ import {
 	GitMerge,
 	GitPullRequest,
 	GitPullRequestDraft,
-	Loader2,
 	Pencil,
 	RefreshCw,
 } from "@/components/app-icons";
@@ -187,9 +186,8 @@ export function SessionBranchSummary({
 	let action: ReactNode = null;
 	if (pending) {
 		action = (
-			<Button aria-busy="true" className="w-full" disabled size="sm" type="button" variant="secondary">
-				<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-				{pendingLabel(pending.kind, behindBase, t)}
+			<Button loading loadingLabel={pendingLabel(pending.kind, behindBase, t)} className="w-full" size="sm" type="button" variant="secondary">
+				{plan ? primaryLabel(plan.primary, openPRNumber, behindBase, t, target) : pendingLabel(pending.kind, behindBase, t)}
 			</Button>
 		);
 	} else if (plan) {

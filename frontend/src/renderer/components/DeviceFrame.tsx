@@ -1,5 +1,7 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { bodyParts, type ChromeRect, type DeviceChrome } from "../lib/device-chrome";
+import type { ScreenTurn } from "../lib/device-screen";
+import { EASE_IN_OUT, MOTION_MS, cssEase } from "../lib/motion";
 import { cn } from "../lib/utils";
 
 export type DeviceFrameKind = "iphone" | "ipad" | "android-phone" | "android-tablet";
@@ -123,7 +125,7 @@ export function DeviceFrame({
 	screenAspect,
 }: {
 	/** Xcode's own frame for a simulator, drawn instead of the kind's; onBroken when its art will not load. */
-	apple?: { chrome: DeviceChrome; image: (chromeId: string, image: string) => string; onBroken: () => void };
+	apple?: { chrome: DeviceChrome; image: (chromeId: string, image: string) => string; onBroken: () => void; turn?: ScreenTurn };
 	/** The screen: fills the frame's screen area, clipped to its corners. */
 	children: ReactNode;
 	className?: string;
@@ -133,7 +135,7 @@ export function DeviceFrame({
 }) {
 	if (apple) {
 		return (
-			<AppleFrame chrome={apple.chrome} className={className} image={apple.image} onBroken={apple.onBroken}>
+			<AppleFrame chrome={apple.chrome} className={className} image={apple.image} onBroken={apple.onBroken} turn={apple.turn ?? 0}>
 				{children}
 			</AppleFrame>
 		);
@@ -235,11 +237,19 @@ function ChromePart({ at, children, className, frame }: { at: ChromeRect; childr
 	);
 }
 
+/** A device as drawn: Xcode's frame for a model, and how far it is turned. */
+type Look = { chrome: DeviceChrome; turn: ScreenTurn };
+
+/** A Duo folding or opening: Simulator's own takes about a third of a second, a little longer than a panel settling. */
+const FOLD_MS = MOTION_MS.panel + MOTION_MS.quick;
+
 /**
  * A simulator in the frame Xcode's Simulator draws for its model, from
  * Xcode's own art: the side buttons, the body, and the screen clipped to the
  * model's corners, which need not match (iPhone Duo's cover screen is square
- * on the hinge side).
+ * on the hinge side). A device held on its side (iPhone Duo opened) is drawn
+ * turned with its screen, as Simulator shows it. The box around the device is
+ * always there, turned or not, so turning never replaces the screen inside.
  */
 function AppleFrame({
 	children,
@@ -247,14 +257,64 @@ function AppleFrame({
 	className,
 	image,
 	onBroken,
+	turn,
 }: {
 	children: ReactNode;
 	chrome: DeviceChrome;
 	className?: string;
 	image: (chromeId: string, image: string) => string;
 	onBroken: () => void;
+	turn: ScreenTurn;
+}) {
+	const { frame } = chrome;
+	const sideways = turn === 90 || turn === -90;
+	const { fold, ref } = useShapeChange(chrome, turn);
+	// The space the device takes on the page: its own shape, or that shape on its side.
+	const box = sideways ? frame.height / frame.width : frame.width / frame.height;
+	return (
+		<div
+			className={cn("relative aspect-(--chrome-box) w-(--chrome-fit)", className)}
+			ref={ref}
+			data-device-chrome={chrome.identifier}
+			data-device-frame="apple"
+			data-device-turn={turn}
+			// As large as fits the panel, both ways (the panel is a size container).
+			style={
+				{
+					"--chrome-box": sideways ? `${frame.height} / ${frame.width}` : `${frame.width} / ${frame.height}`,
+					"--chrome-fit": `min(100cqw, ${box * 100}cqh)`,
+				} as CSSProperties
+			}
+		>
+			<AppleDevice className={cn(fold && "invisible")} image={image} look={{ chrome, turn }} onBroken={onBroken}>
+				{children}
+			</AppleDevice>
+			{fold && <FoldOverlay fold={fold} image={image} onBroken={onBroken} onDone={fold.done} />}
+		</div>
+	);
+}
+
+/**
+ * Xcode's frame for a model, filling a box of the device's shape (on its side
+ * when turned): the device inside is the box's height wide and its width tall
+ * when on its side, turned about its centre. The screen's corners are set here
+ * for the screen part to take.
+ */
+function AppleDevice({
+	children,
+	className,
+	image,
+	look: { chrome, turn },
+	onBroken,
+}: {
+	children?: ReactNode;
+	className?: string;
+	image: (chromeId: string, image: string) => string;
+	look: Look;
+	onBroken: () => void;
 }) {
 	const { frame, screen, screenCornerRadii: radii } = chrome;
+	const sideways = turn === 90 || turn === -90;
 	const corner = (radius: number) => `${(radius / screen.width) * 100}% ${(radius / screen.height) * 100}%`;
 	const art = (at: ChromeRect, name: string, key?: string) => (
 		<ChromePart at={at} frame={frame} key={key}>
@@ -264,15 +324,12 @@ function AppleFrame({
 	);
 	return (
 		<div
-			className={cn("relative aspect-(--chrome-aspect) w-(--chrome-fit)", className)}
-			data-device-chrome={chrome.identifier}
-			data-device-frame="apple"
-			// As large as fits the panel, both ways (the panel is a size container).
-			// The screen's corners are set here for the screen part to take.
+			className={cn("absolute inset-0", className)}
 			style={
 				{
-					"--chrome-aspect": `${frame.width} / ${frame.height}`,
-					"--chrome-fit": `min(100cqw, ${(frame.width / frame.height) * 100}cqh)`,
+					"--chrome-device-w": sideways ? `${(frame.width / frame.height) * 100}%` : "100%",
+					"--chrome-device-h": sideways ? `${(frame.height / frame.width) * 100}%` : "100%",
+					"--chrome-turn": `${turn}deg`,
 					"--chrome-tl": corner(radii.topLeft),
 					"--chrome-tr": corner(radii.topRight),
 					"--chrome-br": corner(radii.bottomRight),
@@ -280,12 +337,154 @@ function AppleFrame({
 				} as CSSProperties
 			}
 		>
-			{chrome.buttons.map((b, index) => (b.onTop ? null : art(b.frame, b.image, `button-${index}`)))}
-			{bodyParts(chrome).map((part, index) => art(part.at, part.image, `body-${index}`))}
-			<ChromePart at={screen} className="overflow-hidden rounded-tl-(--chrome-tl) rounded-tr-(--chrome-tr) rounded-br-(--chrome-br) rounded-bl-(--chrome-bl) bg-black" frame={frame}>
-				{children}
-			</ChromePart>
-			{chrome.buttons.map((b, index) => (b.onTop ? art(b.frame, b.image, `button-${index}`) : null))}
+			<div className="absolute top-1/2 left-1/2 h-(--chrome-device-h) w-(--chrome-device-w) -translate-x-1/2 -translate-y-1/2 rotate-(--chrome-turn)">
+				{chrome.buttons.map((b, index) => (b.onTop ? null : art(b.frame, b.image, `button-${index}`)))}
+				{bodyParts(chrome).map((part, index) => art(part.at, part.image, `body-${index}`))}
+				<ChromePart at={screen} className="overflow-hidden rounded-tl-(--chrome-tl) rounded-tr-(--chrome-tr) rounded-br-(--chrome-br) rounded-bl-(--chrome-bl) bg-black" frame={frame}>
+					{children}
+				</ChromePart>
+				{chrome.buttons.map((b, index) => (b.onTop ? art(b.frame, b.image, `button-${index}`) : null))}
+			</div>
 		</div>
 	);
+}
+
+type Size = { width: number; height: number };
+
+/** A Duo changing displays: its open and closed looks, each at the size it is drawn on the page. */
+type Fold = { closing: boolean; open: Look; openSize: Size; closed: Look; closedSize: Size; done: () => void };
+
+/**
+ * A Duo folding, drawn over the frame while the live one waits hidden, as
+ * Simulator draws it: the left half of the open device swings over the right
+ * about the hinge down its middle, carrying the cover on its back, while the
+ * whole device moves to the closed frame's place and size, all in one motion.
+ * Opening runs the same way backwards. The screens stay dark: the simulator is
+ * changing displays meanwhile.
+ */
+function FoldOverlay({ fold, image, onBroken, onDone }: { fold: Fold; image: (chromeId: string, image: string) => string; onBroken: () => void; onDone: () => void }) {
+	const overlay = useRef<HTMLDivElement>(null);
+	const flap = useRef<HTMLDivElement>(null);
+	const under = useRef<HTMLDivElement>(null);
+	const { closedSize: closed, openSize: open } = fold;
+	// The cover as large as fits the right half, and how much it grows or shrinks to land on the closed frame.
+	const coverAspect = closed.width / closed.height;
+	const coverWidth = Math.min(open.width / 2, open.height * coverAspect);
+	const settle = closed.width / coverWidth;
+	useLayoutEffect(() => {
+		const parts = [overlay.current, flap.current, under.current];
+		const [whole, half, rest] = parts;
+		if (!whole || !half || !rest) return;
+		const landed = `translateX(${(-settle * open.width) / 4}px) scale(${settle})`;
+		const timing: KeyframeAnimationOptions = { duration: FOLD_MS, easing: cssEase(EASE_IN_OUT), fill: "both" };
+		// The right half goes once the cover is over it, and is back before the left half lifts off.
+		const animations = fold.closing
+			? [
+					half.animate([{ transform: "rotateY(0deg)" }, { transform: "rotateY(180deg)" }], timing),
+					whole.animate([{ transform: "none" }, { transform: landed }], timing),
+					rest.animate([{ opacity: 1 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }], timing),
+				]
+			: [
+					half.animate([{ transform: "rotateY(180deg)" }, { transform: "rotateY(0deg)" }], timing),
+					whole.animate([{ transform: landed }, { transform: "none" }], timing),
+					rest.animate([{ opacity: 0 }, { opacity: 1, offset: 0.25 }, { opacity: 1 }], timing),
+				];
+		let cancelled = false;
+		Promise.all(animations.map((animation) => animation.finished)).then(
+			() => !cancelled && onDone(),
+			() => {},
+		);
+		return () => {
+			cancelled = true;
+			for (const animation of animations) animation.cancel();
+		};
+	}, [fold, onDone, open.width, settle]);
+	const openDevice = <AppleDevice image={image} look={fold.open} onBroken={onBroken} />;
+	return (
+		<div
+			aria-hidden="true"
+			className="pointer-events-none absolute top-1/2 left-1/2 h-(--fold-h) w-(--fold-w) -translate-x-1/2 -translate-y-1/2 perspective-distant"
+			data-device-fold={fold.closing ? "closing" : "opening"}
+			ref={overlay}
+			style={
+				{
+					"--fold-w": `${open.width}px`,
+					"--fold-h": `${open.height}px`,
+					"--fold-cover-w": `${coverWidth}px`,
+					"--fold-cover-h": `${coverWidth / coverAspect}px`,
+				} as CSSProperties
+			}
+		>
+			<div className="absolute inset-y-0 right-0 w-1/2 overflow-hidden" ref={under}>
+				<div className="absolute inset-y-0 right-0 w-(--fold-w)">{openDevice}</div>
+			</div>
+			<div className="absolute inset-0 transform-3d" data-device-fold-flap="" ref={flap}>
+				<div className="absolute inset-y-0 left-0 w-1/2 overflow-hidden backface-hidden">
+					<div className="absolute inset-y-0 left-0 w-(--fold-w)">{openDevice}</div>
+				</div>
+				<div className="absolute inset-0 rotate-y-180 backface-hidden">
+					<div className="absolute inset-y-0 right-0 flex w-1/2 items-center justify-center">
+						<div className="relative h-(--fold-cover-h) w-(--fold-cover-w)">
+							<AppleDevice image={image} look={fold.closed} onBroken={onBroken} />
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+/**
+ * When the device changes shape the change is shown, not jumped to. A Duo
+ * moving between its displays folds about its hinge (FoldOverlay); any other
+ * change starts the new frame at the old one's size and settles it into its
+ * own. Only transform and opacity move; reduced motion, or no Web Animations,
+ * swaps at once.
+ */
+function useShapeChange(chrome: DeviceChrome, turn: ScreenTurn) {
+	const ref = useRef<HTMLDivElement>(null);
+	const last = useRef<{ look: Look; size: Size } | undefined>(undefined);
+	const [fold, setFold] = useState<Fold>();
+	const shape = `${chrome.identifier} ${turn}`;
+	useLayoutEffect(() => {
+		const element = ref.current;
+		if (!element) return;
+		const { width, height } = element.getBoundingClientRect();
+		const before = last.current;
+		const now = { look: { chrome, turn }, size: { width, height } };
+		last.current = now;
+		if (!before || `${before.look.chrome.identifier} ${before.look.turn}` === shape) return;
+		setFold(undefined);
+		if (!before.size.width || !before.size.height || !width || !height || typeof element.animate !== "function") return;
+		if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+		const from = before.look.chrome.screenId;
+		const to = chrome.screenId;
+		if (from !== undefined && to !== undefined && from !== to) {
+			// The open device is the bigger one in Xcode's own units; on the page a narrow panel may draw the cover larger.
+			const area = ({ frame }: DeviceChrome) => frame.width * frame.height;
+			const closing = area(chrome) < area(before.look.chrome);
+			const [open, closed] = closing ? [before, now] : [now, before];
+			const fold: Fold = { closing, open: open.look, openSize: open.size, closed: closed.look, closedSize: closed.size, done: () => setFold((current) => (current === fold ? undefined : current)) };
+			setFold(fold);
+			return;
+		}
+		element.animate(
+			[
+				{ transform: `scale(${before.size.width / width}, ${before.size.height / height})`, opacity: 0.6 },
+				{ transform: "none", opacity: 1 },
+			],
+			{ duration: MOTION_MS.panel, easing: cssEase(EASE_IN_OUT) },
+		);
+	}, [chrome, shape, turn]);
+	// The size to start from is the one the frame last had, after any resize of the panel.
+	useEffect(() => {
+		const element = ref.current;
+		if (!element || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(([entry]) => {
+			if (last.current && entry) last.current = { ...last.current, size: { width: entry.contentRect.width, height: entry.contentRect.height } };
+		});
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, []);
+	return { fold, ref };
 }

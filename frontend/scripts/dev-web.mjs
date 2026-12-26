@@ -24,7 +24,17 @@ export function runDevWeb(args = process.argv.slice(2)) {
 	const launch = createDevWebLaunch(args);
 	const child = spawn(launch.command, launch.args, launch.options);
 
+	const forwardSignal = (signal) => {
+		if (!child.killed && child.exitCode === null) {
+			child.kill(signal);
+		}
+	};
+	process.on("SIGINT", forwardSignal);
+	process.on("SIGTERM", forwardSignal);
+
 	child.once("exit", (code, signal) => {
+		process.off("SIGINT", forwardSignal);
+		process.off("SIGTERM", forwardSignal);
 		if (signal && process.platform !== "win32") {
 			process.kill(process.pid, signal);
 			return;
@@ -32,6 +42,8 @@ export function runDevWeb(args = process.argv.slice(2)) {
 		process.exitCode = code ?? 1;
 	});
 	child.once("error", (error) => {
+		process.off("SIGINT", forwardSignal);
+		process.off("SIGTERM", forwardSignal);
 		console.error(error);
 		process.exitCode = 1;
 	});

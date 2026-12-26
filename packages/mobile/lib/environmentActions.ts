@@ -1,16 +1,14 @@
+import { loadAccount } from "./account";
 import { ApiError, pingServer } from "./api";
 import { classifyConnectionFailure, describeConnectionFailure } from "./connectionError";
 import { resolveManualAddress } from "./connectionFields";
 import { probeEndpoint } from "./connectRuntime";
 import { forgetPairedHost, forgetServer } from "./disconnect";
-import { MachineSaveError, type EnvironmentMachineDraft } from "./environmentEditor";
+import { MACHINE_CHANGED, MachineSaveError, type EnvironmentMachineDraft } from "./environmentEditor";
 import { activeHostMetadata, currentHost, followHostId, loadHosts, renameHeldHost, saveHeldHost, updateHeldHostAppearance, type Host } from "./hosts";
 import { machineAppearance } from "./machineAppearance";
 import { AccountManagedHostError, DifferentMachineError, persistManualHostEdit } from "./manualConnect";
 import { IncompatibleHostVersionError } from "./race";
-
-/** A machine read without an id that is no longer saved, under any id. */
-const MACHINE_CHANGED = "This machine changed since its page opened. Go back and open it again.";
 
 /**
  * Saves the machine editor's draft: the name, the icon, and the edited route.
@@ -32,6 +30,8 @@ export async function saveEnvironmentMachine(
 	// nothing and store a second machine.
 	const host = await currentHost(opened);
 	if (!host) throw new MachineSaveError(MACHINE_CHANGED, "host");
+	const name = draft.machineName.trim() === opened.name ? host.name : draft.machineName;
+	const accountId = name === host.name ? undefined : (await loadAccount().catch(() => null))?.id;
 	const before = host.endpoints[draft.endpointIndex];
 	const appearanceChanged = machineAppearance(host).symbol !== draft.appearance.symbol;
 	let after: Host["endpoints"][number] | undefined;
@@ -39,11 +39,11 @@ export async function saveEnvironmentMachine(
 	// an id during the checks below), and to no other machine.
 	const written = (id: string | null) => { if (id === null) throw new MachineSaveError(MACHINE_CHANGED, "host"); };
 	try {
-		const saved = await persistManualHostEdit(host, draft.config, draft.machineName, draft.endpointIndex, {
+		const saved = await persistManualHostEdit(host, draft.config, name, draft.endpointIndex, {
 			probe: (endpoint) => probeEndpoint(endpoint, new AbortController().signal),
 			ping: pingServer,
-			saveHost: async (edited) => written(await saveHeldHost(host, edited)),
-			renameHost: async (_id, name) => written(await renameHeldHost(host, name)),
+			saveHost: async (edited) => written(await saveHeldHost(host, edited, accountId)),
+			renameHost: async (_id, typed) => written(await renameHeldHost(host, typed, accountId)),
 		});
 		after = saved.endpoints[draft.endpointIndex];
 	} catch (error) {

@@ -6,6 +6,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type agentListOptions struct {
@@ -18,6 +20,7 @@ type agentInfo struct {
 	ID         string `json:"id"`
 	Label      string `json:"label"`
 	AuthStatus string `json:"authStatus,omitempty"`
+	BuiltIn    bool   `json:"builtIn,omitempty"`
 }
 
 // agentInventory mirrors GET /api/v1/agents and POST /api/v1/agents/refresh.
@@ -37,6 +40,7 @@ type agentReadinessObservation struct {
 type agentReadinessSnapshot struct {
 	ID                 string                    `json:"id"`
 	Label              string                    `json:"label"`
+	BuiltIn            bool                      `json:"builtIn,omitempty"`
 	Installation       agentReadinessObservation `json:"installation"`
 	Authentication     agentReadinessObservation `json:"authentication"`
 	EffectiveReadiness string                    `json:"effectiveReadiness"`
@@ -56,9 +60,9 @@ type ensureAgentReadinessRequest struct {
 func newAgentCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
-		Short: "Inspect agent catalog readiness",
+		Short: "Inspect agent catalog readiness and default models",
 	}
-	cmd.AddCommand(newAgentListCommand(ctx))
+	cmd.AddCommand(newAgentListCommand(ctx), newAgentDefaultCommand(ctx))
 	return cmd
 }
 
@@ -87,12 +91,19 @@ func newAgentListCommand(ctx *commandContext) *cobra.Command {
 
 func readinessInventory(readiness agentReadinessResponse) agentInventory {
 	inv := agentInventory{Supported: make([]agentInfo, 0, len(readiness.Agents)), Installed: []agentInfo{}, Authorized: []agentInfo{}}
+	installed := map[domain.AgentHarness]bool{}
 	for _, snapshot := range readiness.Agents {
+		installed[domain.AgentHarness(snapshot.ID)] = snapshot.Installation.State == "installed"
+	}
+	for _, snapshot := range readiness.Agents {
+		if !domain.ListsAgent(domain.AgentHarness(snapshot.ID), installed) {
+			continue
+		}
 		authStatus := snapshot.Authentication.State
 		if authStatus == "not_applicable" {
 			authStatus = "authorized"
 		}
-		info := agentInfo{ID: snapshot.ID, Label: snapshot.Label, AuthStatus: authStatus}
+		info := agentInfo{ID: snapshot.ID, Label: snapshot.Label, AuthStatus: authStatus, BuiltIn: snapshot.BuiltIn}
 		inv.Supported = append(inv.Supported, info)
 		if snapshot.Installation.State == "installed" {
 			inv.Installed = append(inv.Installed, info)
@@ -141,6 +152,9 @@ func writeAgentList(cmd *cobra.Command, inv agentInventory) error {
 		if _, ok := authorized[info.ID]; ok {
 			installLabel = "installed"
 			authLabel = "authorized"
+		}
+		if info.BuiltIn {
+			installLabel = "built in"
 		}
 		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", info.ID, info.Label, installLabel, authLabel); err != nil {
 			return err

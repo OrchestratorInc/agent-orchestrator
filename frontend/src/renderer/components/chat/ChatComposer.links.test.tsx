@@ -4,8 +4,9 @@ import { $getRoot, $getSelection, $isRangeSelection, $isTextNode, CONTROLLED_TEX
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { writeChatComposerText } from "../../lib/chat-drafts";
+import { composerReferenceTargetFor } from "../../lib/composer-drop-targets";
 import { useUiStore } from "../../stores/ui-store";
-import { lexicalEditorText, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
+import { deleteBackwardInLexicalEditor, lexicalEditorText, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { AppBrowserLinkContext } from "../AppLink";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatComposer } from "./ChatComposer";
@@ -105,12 +106,42 @@ describe("composer inline links", () => {
 		expect(lexicalEditorText(field)).toBe("https://example.com/docs ");
 	});
 
+	it("appends a space after a pasted link chip without duplicating an existing space", async () => {
+		const { field, view } = renderComposer();
+
+		pasteText(field, "https://example.com");
+		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"]')).not.toBeNull());
+		expect(lexicalEditorText(field)).toBe("https://example.com ");
+
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, "please");
+		});
+		expect(lexicalEditorText(field)).toBe("https://example.com please");
+		expect(field.querySelector('a[data-composer-token="link"]')?.getAttribute("href")).toBe("https://example.com");
+		view.unmount();
+
+		const second = renderComposer();
+		await typeInLexicalEditor(second.field, "Check  please");
+		await placeLexicalCaret(second.field, 6);
+		pasteText(second.field, "https://example.com");
+		await waitFor(() => expect(second.field.querySelector('a[data-composer-token="link"]')).not.toBeNull());
+		expect(lexicalEditorText(second.field)).toBe("Check https://example.com please");
+		const secondEditor = (second.field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			secondEditor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, "!");
+		});
+		expect(lexicalEditorText(second.field)).toBe("Check https://example.com !please");
+	});
+
 	it("unchips a pasted link when URL characters are typed directly after it and re-linkifies after space", async () => {
 		const { field } = renderComposer();
 
 		pasteText(field, "https://example.com");
 		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"]')).not.toBeNull());
+		expect(lexicalEditorText(field)).toBe("https://example.com ");
 
+		await deleteBackwardInLexicalEditor(field);
 		await typeInLexicalEditor(field, "/about");
 		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"]')).toBeNull());
 		expect(lexicalEditorText(field)).toBe("https://example.com/about");
@@ -151,6 +182,7 @@ describe("composer inline links", () => {
 		pasteText(field, "https://katagami.kevinliu.studio/");
 		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"]')).not.toBeNull());
 
+		await deleteBackwardInLexicalEditor(field);
 		await userEvent.keyboard("{ArrowLeft}");
 		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"]')).toBeNull());
 		expect(lexicalEditorText(field)).toBe("top line\nhttps://katagami.kevinliu.studio/");
@@ -240,7 +272,7 @@ describe("composer inline links", () => {
 			const links = [...field.querySelectorAll<HTMLAnchorElement>('a[data-composer-token="link"]')];
 			expect(links.map((link) => link.getAttribute("href"))).toEqual(["https://outside.example"]);
 		});
-		expect(lexicalEditorText(field)).toBe(text);
+		expect(lexicalEditorText(field)).toBe(`${text} `);
 		view.unmount();
 
 		const sessionId = "composer-multiline-code-restore";
@@ -251,5 +283,34 @@ describe("composer inline links", () => {
 			expect(links.map((link) => link.getAttribute("href"))).toEqual(["https://outside.example"]);
 		});
 		expect(lexicalEditorText(restored.field)).toBe(text);
+	});
+});
+
+describe("composer references dragged onto its chat", () => {
+	// jsdom lays nothing out; a shown composer has a client rect.
+	beforeEach(() => {
+		vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+		return () => vi.restoreAllMocks();
+	});
+
+	it("puts a dropped pull request in the draft as its chip", async () => {
+		const url = "https://github.com/OrchestratorInc/agent-orchestrator/pull/42";
+		const { field } = renderComposer();
+		const target = composerReferenceTargetFor(field, { kind: "link", href: url });
+		expect(target).toBeDefined();
+		act(() => target?.addReference?.({ kind: "link", href: url }));
+		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"]')?.getAttribute("href")).toBe(url));
+	});
+
+	it("puts a dropped session in the draft as its session chip", async () => {
+		const reference = { kind: "session", href: "ao://sessions/proj/other", title: "Fix the login", provider: "codex" } as const;
+		const { field } = renderComposer({ draftSessionId: "mine" });
+		act(() => composerReferenceTargetFor(field, reference)?.addReference?.(reference));
+		await waitFor(() => expect(field.querySelector('[data-composer-token="session"]')?.textContent).toContain("Fix the login"));
+	});
+
+	it("does not take its own session", () => {
+		const { field } = renderComposer({ draftSessionId: "mine" });
+		expect(composerReferenceTargetFor(field, { kind: "session", href: "ao://sessions/proj/mine", title: "Me", provider: "codex" })).toBeUndefined();
 	});
 });

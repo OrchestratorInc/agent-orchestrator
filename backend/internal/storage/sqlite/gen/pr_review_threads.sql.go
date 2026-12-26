@@ -24,15 +24,6 @@ func (q *Queries) DeletePRReviewThread(ctx context.Context, arg DeletePRReviewTh
 	return err
 }
 
-const deletePRReviewThreads = `-- name: DeletePRReviewThreads :exec
-DELETE FROM pr_review_threads WHERE pr_url = ?
-`
-
-func (q *Queries) DeletePRReviewThreads(ctx context.Context, prUrl string) error {
-	_, err := q.db.ExecContext(ctx, deletePRReviewThreads, prUrl)
-	return err
-}
-
 const listPRReviewThreads = `-- name: ListPRReviewThreads :many
 SELECT pr_url, thread_id, path, line, resolved, is_bot, semantic_hash, updated_at, side
 FROM pr_review_threads WHERE pr_url = ? ORDER BY updated_at, thread_id

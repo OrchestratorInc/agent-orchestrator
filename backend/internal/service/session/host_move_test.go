@@ -18,15 +18,17 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // moveFixture is a session here and another computer's daemon.
 type moveFixture struct {
-	t        *testing.T
-	mu       sync.Mutex
-	calls    []string
-	activity domain.ActivityState
-	archive  string
+	t          *testing.T
+	mu         sync.Mutex
+	calls      []string
+	activity   domain.ActivityState
+	archive    string
+	prepareErr error
 
 	hostID   string // what the other computer answers as
 	signedIn bool
@@ -145,6 +147,9 @@ func (f *moveFixture) Get(context.Context, domain.SessionID) (domain.Session, er
 }
 
 func (f *moveFixture) PrepareTransfer(_ context.Context, id domain.SessionID, transferID, _ string, dest domain.SessionTransferDestination, _ bool) (domain.SessionTransfer, error) {
+	if f.prepareErr != nil {
+		return domain.SessionTransfer{}, transferError(f.prepareErr)
+	}
 	if f.live != nil {
 		f.note("move " + string(id))
 	} else {
@@ -162,7 +167,7 @@ func (f *moveFixture) CancelTransfer(context.Context, domain.SessionID, string) 
 	return nil
 }
 
-func (f *moveFixture) ResumeAgent(context.Context, domain.SessionID) (ResumeAgentOutcome, error) {
+func (f *moveFixture) ResumeAgentQuietly(context.Context, domain.SessionID) (ResumeAgentOutcome, error) {
 	f.note("resume")
 	return ResumeAgentOutcome{}, nil
 }
@@ -233,6 +238,49 @@ func TestHostMoveRunsTheAppsStepsWithTheTokenForThatComputer(t *testing.T) {
 		if auth != "Bearer tok host-b" {
 			t.Fatalf("a call carried %q", auth)
 		}
+	}
+}
+
+type pendingMoveSource struct {
+	*moveFixture
+	pending domain.ProjectID
+}
+
+func (s *pendingMoveSource) PrepareTransfer(ctx context.Context, id domain.SessionID, tid, label string, dest domain.SessionTransferDestination, stop bool) (domain.SessionTransfer, error) {
+	if s.pending != "" && s.pending != dest.ProjectID {
+		return domain.SessionTransfer{}, transferError(sessionmanager.ErrTransferDestinationConflict)
+	}
+	s.pending = dest.ProjectID
+	return s.moveFixture.PrepareTransfer(ctx, id, tid, label, dest, stop)
+}
+
+func TestHostMoveConflictingRetryKeepsSourceStopped(t *testing.T) {
+	f := newMoveFixture(t)
+	f.receive = func(int) (int, string) { return http.StatusBadGateway, "reply lost" }
+	source := &pendingMoveSource{moveFixture: f}
+	in := HostMoveRequest{Destination: hostcall.Host{HostID: f.hostID, URL: f.server.URL}, TransferID: newTransferID()}
+	move := func(project domain.ProjectID) HostMoveStatus {
+		in.ProjectID = project
+		run := &hostMoveRun{status: HostMoveStatus{State: "moving", TransferID: in.TransferID}}
+		runHostMove(t.Context(), source, slog.New(slog.DiscardHandler), "1", in, run)
+		return run.get()
+	}
+
+	if st := move("first"); st.Code != "RECEIVE_UNCONFIRMED" || f.receives == 0 || st.SourceRunning {
+		t.Fatalf("expected unconfirmed receive, got %+v", st)
+	}
+	st := move("second")
+	if st.Code != "TRANSFER_PENDING" || st.SourceRunning || slices.Contains(f.calls, "cancel") || slices.Contains(f.calls, "resume") {
+		t.Fatalf("retry code = %s, source running = %v, calls = %q", st.Code, st.SourceRunning, f.calls)
+	}
+}
+
+func TestHostMoveRetriesRollbackAfterLocalPreparationFails(t *testing.T) {
+	f := newMoveFixture(t)
+	f.prepareErr = sessionmanager.ErrTransferPending
+	st := f.run(HostMoveRequest{})
+	if st.Code != "TRANSFER_PENDING" || !st.SourceRunning || !slices.Equal(f.calls, []string{"cancel", "resume"}) || f.receives != 0 {
+		t.Fatalf("code = %s, source running = %v, calls = %q, receives = %d", st.Code, st.SourceRunning, f.calls, f.receives)
 	}
 }
 
@@ -332,5 +380,37 @@ func TestHostMoveAfterTheTurnWaitsAndCanBeCancelled(t *testing.T) {
 	<-finished
 	if len(f.calls) != 0 {
 		t.Fatalf("calls = %q, want none", f.calls)
+	}
+}
+
+type cancelOnIdleRead struct {
+	*moveFixture
+	cancel func()
+}
+
+func (s *cancelOnIdleRead) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
+	sess, err := s.moveFixture.Get(ctx, id)
+	if s.cancel != nil {
+		s.cancel()
+		s.cancel = nil
+	}
+	return sess, err
+}
+
+func TestHostMoveHonorsCancellationDuringIdleRead(t *testing.T) {
+	f := newMoveFixture(t)
+	var svc Service
+	const id domain.SessionID = "1"
+	run := &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{State: "waiting"}}
+	svc.hostMoves.Store(id, run)
+	source := &cancelOnIdleRead{moveFixture: f, cancel: func() {
+		if err := svc.CancelHostMove(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	in := HostMoveRequest{AfterTurn: true, Destination: hostcall.Host{HostID: f.hostID, URL: f.server.URL}, ProjectID: "p", TransferID: newTransferID()}
+	runHostMove(t.Context(), source, slog.New(slog.DiscardHandler), id, in, run)
+	if st := run.get(); st.State != "failed" || st.Code != "MOVE_CANCELLED" || len(f.calls) != 0 || f.receives != 0 {
+		t.Fatalf("state = %s, code = %s, calls = %q, receives = %d", st.State, st.Code, f.calls, f.receives)
 	}
 }

@@ -1,3 +1,4 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -13,7 +14,7 @@ import {
 	type BoardUsagePresentation,
 	type ProductUITranslator,
 } from "@aoagents/product-ui";
-import { Archive, Check, Copy, File, GitBranch, LoaderCircle, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
+import { Archive, Check, Copy, File, GitBranch, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
 import type { MessageKey } from "../i18n";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
@@ -66,6 +67,7 @@ import { MovedHereNote } from "./MovedHereNote";
 import { MovedToCloudNote } from "./MovedToCloudNote";
 import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
+import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 
 export function toBoardSessionPresentation(
 	session: WorkspaceSession,
@@ -116,9 +118,9 @@ export function toBoardSessionPresentation(
 	};
 }
 
-export function sessionsBoardLabels(t: TFunction): BoardColumnLabels {
+export function sessionsBoardLabels(t: TFunction, workerLabels: boolean): BoardColumnLabels {
 	return {
-		columnAria: (label) => t("shell.sessionsAria", { label }),
+		columnAria: (label) => workerLabels ? label : t("shell.sessionsAria", { label }),
 	};
 }
 
@@ -286,6 +288,7 @@ function DesktopSessionCard({
 	still?: boolean;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const queryClient = useQueryClient();
 	const issue = useSessionIssueLink(session);
 	const [confirmOpen, setConfirmOpen] = useState(false);
@@ -341,21 +344,17 @@ function DesktopSessionCard({
 									// Always open the confirm; the modal owns its own dismissal.
 									setConfirmOpen(true);
 								}}
-								disabled={termination.isPending}
+								loading={termination.isPending}
 								size="icon-sm"
 								type="button"
 								variant="quiet"
 							>
-								{termination.isPending ? (
-									<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
-								) : (
-									<Archive className="size-icon-sm" aria-hidden="true" />
-								)}
+								<Archive className="size-icon-sm" aria-hidden="true" />
 							</Button>
 						</span>
 					</TooltipTrigger>
 					<TooltipContent side="bottom">
-						{termination.isPending ? t("shell.archivingSession") : t("shell.archiveSession")}
+						{termination.isPending ? t(workerLabels ? "worker.archiving" : "shell.archivingSession") : t(workerLabels ? "worker.archive" : "shell.archiveSession")}
 					</TooltipContent>
 				</Tooltip>
 			}
@@ -836,6 +835,7 @@ export function DeleteArchivedSessionDialog({
 	session: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels(session);
 	const queryClient = useQueryClient();
 	const [deleting, setDeleting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -872,9 +872,11 @@ export function DeleteArchivedSessionDialog({
 				params: { path: { sessionId: session.id }, query: { cleanup: true, ...(keeping ? { keepArtifacts: true } : {}) } },
 			});
 			if (deleteError) {
-				setError(apiErrorMessage(deleteError, t("deleteSession.failed")));
+				setError(apiErrorMessage(deleteError, t(workerLabels ? "worker.deleteFailed" : "deleteSession.failed")));
 				return;
 			}
+			// Kept files keep their threads; deleted ones take them along.
+			if (!keeping) useArtifactCommentsStore.getState().pruneSession(session.id, session.hostId);
 			onOpenChange(false);
 			onDeleted?.();
 			if (links) warnLinksStillLive(t, await links.unpublish());
@@ -883,7 +885,7 @@ export function DeleteArchivedSessionDialog({
 				...(keepable ? [queryClient.invalidateQueries({ queryKey: keptArtifactsQueryKey })] : []),
 			]);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : t("deleteSession.failed"));
+			setError(err instanceof Error ? err.message : t(workerLabels ? "worker.deleteFailed" : "deleteSession.failed"));
 		} finally {
 			setDeleting(false);
 		}
@@ -894,15 +896,16 @@ export function DeleteArchivedSessionDialog({
 	return (
 		<ConfirmDialog
 			busy={deleting}
-			confirmAriaLabel={t("deleteSession.confirmAria")}
-			confirmLabel={deleting ? t("deleteSession.deleting") : t("deleteSession.confirm")}
+			confirmAriaLabel={t(workerLabels ? "shell.deleteSession" : "deleteSession.confirmAria")}
+			busyLabel={t("deleteSession.deleting")}
+			confirmLabel={t("deleteSession.confirm")}
 			description={body}
 			destructive
 			error={error}
 			onConfirm={() => void confirmDelete()}
 			onOpenChange={onOpenChange}
 			open={open}
-			title={t("deleteSession.dialog")}
+			title={t(workerLabels ? "worker.deleteDialog" : "deleteSession.dialog")}
 		>
 			{keepable && artifactCount > 0 ? (
 				<div className="flex items-start gap-2">
@@ -921,6 +924,7 @@ export function DeleteArchivedSessionDialog({
 								? publishedCount > 0 ? t("deleteSession.published", { count: publishedCount }) : t("deleteSession.deleteArtifactsHint", { count: artifactCount })
 								: t("deleteSession.keepArtifactsHint", { count: artifactCount })}
 						</p>
+						{keeping ? <p className="text-settings-muted">{t("deleteSession.keepsFinalVersion", { count: artifactCount })}</p> : null}
 					</div>
 				</div>
 			) : publishedCount > 0 ? (
@@ -942,6 +946,7 @@ function ArchiveRestoreButton({
 	isDisabled: boolean;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
@@ -951,16 +956,17 @@ function ArchiveRestoreButton({
 						className="size-control-board-sm"
 						size="none"
 						variant="quiet"
+						loading={isRestoring}
 						disabled={isDisabled}
 						onClick={onClick}
 						type="button"
 					>
-						<RotateCcw className={cn("size-icon-sm", isRestoring && "animate-spin")} aria-hidden="true" />
+						<RotateCcw className="size-icon-sm" aria-hidden="true" />
 					</Button>
 				</span>
 			</TooltipTrigger>
 			<TooltipContent side="top">
-				{isRestoring ? t("shell.restoringSession") : t("shell.restoreSession")}
+				{isRestoring ? t(workerLabels ? "artifacts.history.restoring" : "shell.restoringSession") : t(workerLabels ? "archiveModal.restore" : "shell.restoreSession")}
 			</TooltipContent>
 		</Tooltip>
 	);

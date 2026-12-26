@@ -466,7 +466,8 @@ function AddComputeConnectionDialog({ orgId, providers, onClose, onAdded }: {
 			open
 			title={t("settings.compute.addTitle")}
 			description={t("settings.compute.addDescription")}
-			confirmLabel={pending ? t("settings.compute.connecting") : t("settings.compute.connect")}
+			busyLabel={t("settings.compute.connecting")}
+			confirmLabel={t("settings.compute.connect")}
 			busy={pending}
 			confirmDisabled={!ready}
 			error={error || undefined}
@@ -564,7 +565,8 @@ function RotateKeyDialog({ orgId, connection, provider, onClose, onSaved }: {
 			open
 			title={t("settings.compute.rotateTitle", { label: connection.label })}
 			description={t("settings.compute.rotateDescription")}
-			confirmLabel={pending ? t("settings.compute.saving") : t("settings.compute.rotateSave")}
+			busyLabel={t("settings.compute.saving")}
+			confirmLabel={t("settings.compute.rotateSave")}
 			busy={pending}
 			confirmDisabled={!ready}
 			error={error || undefined}
@@ -656,7 +658,8 @@ function DeleteConnectionDialog({ orgId, connection, onClose, onDeleted }: {
 				: lingering
 					? remaining !== undefined ? t("settings.compute.deleteCleaningUp", { count: remaining }) : t("settings.compute.deleteLingering")
 					: t("settings.compute.deleteDescription")}
-			confirmLabel={pending ? t("settings.compute.deleting") : lingering ? t("settings.compute.deleteAnyway") : t("settings.compute.delete")}
+			busyLabel={t("settings.compute.deleting")}
+			confirmLabel={lingering ? t("settings.compute.deleteAnyway") : t("settings.compute.delete")}
 			destructive
 			initialFocus="cancel"
 			busy={pending}

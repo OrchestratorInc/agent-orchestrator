@@ -46,9 +46,8 @@ var installID atomic.Pointer[string]
 // (frontend/src/shared/sentry-config.ts installInErrorSample).
 var sampled atomic.Bool
 
-// fullRate is set for nightly builds: every install sends non-fatal errors,
-// tagged at rate 1, through the nightly key's daily rate limit
-// (frontend/src/shared/sentry-config.ts NIGHTLY_DAEMON_SENTRY_DSN).
+// fullRate: nightly and stable (and RC) installs all send non-fatal errors at
+// rate 1, within the per-install daily caps.
 var fullRate atomic.Bool
 
 // plan is the install's AO Cloud plan, as the desktop last reported it
@@ -56,7 +55,7 @@ var fullRate atomic.Bool
 // paid plan sends non-fatal errors outside the sample; budgets still apply.
 var plan atomic.Pointer[string]
 
-var cloudPlans = map[string]struct{}{"free": {}, "starter": {}, "pro": {}, "enterprise": {}, "none": {}, "unknown": {}}
+var cloudPlans = map[string]struct{}{"free": {}, "starter": {}, "pro": {}, "scale": {}, "enterprise": {}, "none": {}, "unknown": {}}
 
 // SetPlan records the plan; a value outside the vocabulary is "unknown".
 func SetPlan(value string) {
@@ -75,7 +74,7 @@ func currentPlan() string {
 
 func isPaidPlan(p string) bool {
 	switch p {
-	case "starter", "pro", "enterprise":
+	case "starter", "pro", "scale", "enterprise":
 		return true
 	}
 	return false
@@ -219,6 +218,8 @@ var safeErrorCodes = map[string]struct{}{
 	"INTERNAL_ERROR":                            {},
 	"MEMORY_UNSUPPORTED":                        {},
 	"MODEL_DISCOVERY_UNAVAILABLE":               {},
+	"MODEL_EFFORT_PROBE_FAILED":                 {},
+	"MODEL_EFFORT_PROBE_UNAVAILABLE":            {},
 	"NOT_IMPLEMENTED":                           {},
 	"PROJECTS_LIST_FAILED":                      {},
 	"PROJECT_ADD_FAILED":                        {},
@@ -228,6 +229,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PROJECT_ROOT_CREATE_FAILED":                {},
 	"PROJECT_ROOT_UNAVAILABLE":                  {},
 	"ORCHESTRATOR_ENSURE_CHAT_FAILED":           {},
+	"ORCHESTRATOR_MODE_UNREADABLE":              {},
 	"PROJECT_CONFIG_UPDATE_FAILED":              {},
 	"PROJECT_INSTRUCTIONS_UPDATE_FAILED":        {},
 	"PROJECT_LOAD_FAILED":                       {},
@@ -242,12 +244,12 @@ var safeErrorCodes = map[string]struct{}{
 	"ROUTINE_LIST_FAILED":                       {},
 	"ROUTINE_PAUSE_FAILED":                      {},
 	"ROUTINE_UPDATE_FAILED":                     {},
-	"WAKE_DONE_FAILED":                          {},
 	"REVIEW_OPERATION_FAILED":                   {},
 	"CHAT_DELIVERY_FAILED":                      {},
 	"CONVERSATION_READ_FAILED":                  {},
 	"ORCHESTRATOR_SPAWN_FAILED":                 {},
 	"RUNTIME_CREATE_FAILED":                     {},
+	"SHELL_TERMINAL_NO_AGENT_LOOKUP":            {},
 	"SHELL_TERMINAL_NO_PROJECT_LOOKUP":          {},
 	"SHELL_TERMINAL_NO_SESSION_LOOKUP":          {},
 	"SHELL_TERMINAL_NO_SHELL":                   {},
@@ -360,7 +362,7 @@ func Init(cfg Config) error {
 	}
 	release.Store(&version)
 	environment.Store(&channel)
-	fullRate.Store(channel == "nightly")
+	fullRate.Store(channel == "nightly" || channel == "stable")
 	sampled.Store(fullRate.Load() || InstallInErrorSample(cfg.InstallID))
 	if cfg.DSN == "" {
 		return nil

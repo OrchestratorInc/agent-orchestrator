@@ -92,19 +92,33 @@ describe("general access", () => {
 		forgetUrlsMadeHere();
 	});
 
-	it("names the session and its project, and starts at Only people with access with nothing to copy", async () => {
+	it("names the session and its project, and starts at Only people with access, copying the session's plain link", async () => {
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
 		renderDialog();
 		expect(await screen.findByRole("heading", { name: "Share “Fix flaky auth test”" })).toBeInTheDocument();
 		expect(screen.getByText("Session in acme/web")).toBeInTheDocument();
 		expect(await sentence()).toBe("Only members of your workspace and people added above can open this session.");
-		// Disabled for screen readers too, with the reason, but still focusable.
-		expect(copyButton()).toHaveAttribute("aria-disabled", "true");
-		expect(copyButton()).not.toBeDisabled();
-		expect(copyButton()).toHaveAccessibleDescription("Turn on link access to copy a link. People you add above find this session under Shared with you.");
+		await waitFor(() => expect(copyButton()).toHaveAttribute("data-share-copy-link", "off"));
+		expect(copyButton()).not.toHaveAttribute("aria-disabled");
+		expect(copyButton()).toHaveAccessibleDescription("Only people with access can open this link. People you add above find this session under Shared with you.");
 		expect(copyButton()).toHaveTextContent("Copy link");
 		fireEvent.click(copyButton());
+		// The session's own link, which grants nothing: no share link is made.
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith(`https://orchestrator.inc/open/session/project/s1?host=cloud&org=${ORG}`));
 		expect(mocks.client.createShareLink).not.toHaveBeenCalled();
+		expect(await screen.findByRole("button", { name: "Link copied" })).toBeInTheDocument();
+		expect(document.querySelector("[data-share-announcement]")).toHaveTextContent("Link copied. Only members of your workspace and people added above can open this session.");
 		expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+	});
+
+	it("copies the project's plain link, said as the project's, in the dialog's project mode", async () => {
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		renderDialog({ sessionId: undefined, people: false });
+		await waitFor(() => expect(copyButton()).toHaveAttribute("data-share-copy-link", "off"));
+		expect(copyButton()).toHaveAccessibleDescription("Only people with access can open this link to the project.");
+		fireEvent.click(copyButton());
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith(`https://orchestrator.inc/open/project/project?host=cloud&org=${ORG}`));
+		expect(mocks.client.createShareLink).not.toHaveBeenCalled();
 	});
 
 	it.each([
@@ -308,7 +322,7 @@ describe("general access", () => {
 		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
 		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
 		expect(await screen.findByRole("heading", { name: "Share project “acme/web”" })).toBeInTheDocument();
-		await waitFor(async () => expect(await sentence()).toBe("Anyone signed in to Orchestrator.inc with the link can watch every session in this project and start their own, which run in your sandbox with your repository access and its secrets."));
+		await waitFor(async () => expect(await sentence()).toBe("Anyone signed in to Orchestrator.inc with the link can watch every worker in this project and start their own, which run in your sandbox with your repository access and its secrets."));
 		await waitFor(() => expect(mocks.client.getShareAccess).toHaveBeenCalledWith(ORG, "project", undefined));
 	});
 
@@ -345,7 +359,7 @@ describe("general access", () => {
 	it("shares only the whole project when opened without a session, as Project settings does", async () => {
 		renderDialog({ sessionId: undefined, sessionName: undefined });
 		expect(await screen.findByRole("heading", { name: "Share project “acme/web”" })).toBeInTheDocument();
-		expect(screen.getByText("Includes every session, also ones started later.")).toBeInTheDocument();
+		expect(screen.getByText("Includes every current and future worker. On V2 projects, guests can also open the orchestrator.")).toBeInTheDocument();
 		// No session to go back to.
 		expect(screen.queryByRole("button", { name: "What to share" })).toBeNull();
 		expect(await sentence()).toBe("Only members of your workspace and people added above can open this project.");

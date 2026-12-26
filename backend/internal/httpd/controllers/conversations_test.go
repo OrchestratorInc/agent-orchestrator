@@ -1000,6 +1000,23 @@ func TestImportedWakeAuthRejectionIsADefinitiveSignInRefusal(t *testing.T) {
 	}
 }
 
+func TestRuntimeSettingUnsupportedSurfacesRestartHint(t *testing.T) {
+	service := &fakeConversationService{
+		sendErr: fmt.Errorf("%w: Muse ACP sandbox is fixed at process launch (default); restart Chat to run it in bypass-permissions", ports.ErrChatRuntimeSettingUnsupported),
+	}
+	server := conversationTestServer(t, service)
+	body, status, _ := doRequest(t, server, http.MethodPost,
+		"/api/v1/sessions/p1-1/conversation/messages", `{"text":"hi"}`)
+	var response struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	mustJSON(t, body, &response)
+	if status != http.StatusConflict || response.Code != "CHAT_RUNTIME_SETTING_UNSUPPORTED" || !strings.Contains(response.Message, "restart Chat") {
+		t.Fatalf("runtime setting refusal: %d %s", status, body)
+	}
+}
+
 func TestBranchResumeAuthRejectionIsAuthRequired(t *testing.T) {
 	service := &fakeConversationService{activateBranchErr: fmt.Errorf("resume conversation branch b1: %w", ports.ErrAgentAuthRequired)}
 	server := conversationTestServer(t, service)
