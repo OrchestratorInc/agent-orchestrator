@@ -1805,7 +1805,7 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [sendInFlight]);
 	const sendConcealed = sendInFlight && !concealExpired;
 	const nextDraftHasChanged = Boolean(durableDelivery?.draft && composerRevision.current > durableDelivery.revision + 1);
-	const sentFilesLeft = sentFiles && (optimisticSend || nextDraftHasChanged);
+	const sentFilesLeft = sentFiles && (optimisticSend || nextDraftHasChanged || (!draftScope && submitting && !editingQueuedTurnId));
 	const stripConcealed = (steerInFlight && sendConcealed) || sentFilesLeft;
 	const assetOrigin = remoteHost ? assetBaseUrl : assetBaseUrl ?? getApiBaseUrl();
 	const previewSessionId = assetSessionId ?? boundarySessionId ?? "";
