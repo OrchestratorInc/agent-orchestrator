@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -318,11 +320,14 @@ func (p *parkedInput) reply(response ports.ChatInputResponse) (userInputReply, e
 }
 
 type asyncQuestion struct {
-	parked      *parkedInput
-	sending     bool
-	attempt     int
-	steerTurn   string
-	steerDetail []byte
+	parked         *parkedInput
+	sending        bool
+	attempt        int
+	steerTurn      string
+	steerDetail    []byte
+	steerMessageID string
+	steerAccepted  bool
+	steerEchoed    bool
 }
 
 // parkAsyncQuestion turns a question Codex asked without waiting (an agent
@@ -421,8 +426,9 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 	if response.AllowSteer && question.steerTurn == "" && c.activeTurn != "" && c.activeTurn == question.parked.params.TurnID {
 		question.steerTurn = c.scopedID(c.activeTurn)
 		question.steerDetail = detail
+		question.steerMessageID = "question-steer:" + uuid.NewString()
 	}
-	steerTurn, attempt := question.steerTurn, question.attempt
+	steerTurn, attempt, steerID := question.steerTurn, question.attempt, question.steerMessageID
 	if response.Action != ports.ChatInputActionAccept && steerTurn == "" {
 		delete(c.asyncQuestions, requestID)
 		c.mu.Unlock()
@@ -437,7 +443,7 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 		text = asyncAnswerText(question.parked.params.Questions, reply)
 	}
 	return true, &ports.ChatInputAnswerMessage{
-		Text: text, Attempt: attempt, SteerTurnID: steerTurn,
+		Text: text, Attempt: attempt, SteerTurnID: steerTurn, SteerMessageID: steerID,
 		FinishSend: func(err error) {
 			c.mu.Lock()
 			if c.asyncQuestions[requestID] != question {
@@ -450,16 +456,57 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 				var unwritten *unwrittenFrameError
 				if errors.Is(err, ports.ErrChatReplyUndelivered) || errors.As(err, &rejection) || errors.As(err, &unwritten) {
 					question.attempt++
-					question.steerTurn, question.steerDetail = "", nil
+					question.steerTurn, question.steerDetail, question.steerMessageID = "", nil, ""
+					question.steerEchoed = false
 				}
 				c.mu.Unlock()
 				return
+			}
+			if steerID != "" {
+				question.steerAccepted = true
+				if !question.steerEchoed {
+					c.mu.Unlock()
+					return
+				}
 			}
 			delete(c.asyncQuestions, requestID)
 			c.mu.Unlock()
 			c.emitAsyncResolution(requestID, detail)
 		},
 	}
+}
+
+func (c *conversation) acknowledgeSteeredQuestion(n notification, threadID string) {
+	if n.Method != codexproto.MethodItemCompleted || threadID != c.threadID {
+		return
+	}
+	var event struct {
+		TurnID string `json:"turnId"`
+		Item   struct {
+			Type     string `json:"type"`
+			ClientID string `json:"clientId"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(n.Params, &event) != nil || event.Item.Type != string(itemUserMessage) ||
+		!strings.HasPrefix(event.Item.ClientID, "question-steer:") {
+		return
+	}
+	c.mu.Lock()
+	for id, question := range c.asyncQuestions {
+		if question.steerMessageID != event.Item.ClientID || question.steerTurn != c.scopedID(event.TurnID) {
+			continue
+		}
+		question.steerEchoed = true
+		if !question.steerAccepted {
+			break
+		}
+		delete(c.asyncQuestions, id)
+		detail := question.steerDetail
+		c.mu.Unlock()
+		c.emitAsyncResolution(id, detail)
+		return
+	}
+	c.mu.Unlock()
 }
 
 func asyncAnswerText(questions []codexproto.ToolRequestUserInputQuestion, reply userInputReply) string {

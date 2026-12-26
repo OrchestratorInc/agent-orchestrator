@@ -1234,10 +1234,11 @@ type ChatInputResponder interface {
 // ChatInputAnswerMessage is what ResolveInput returns for a question the agent
 // asked without waiting. The caller reports whether the message was sent or queued.
 type ChatInputAnswerMessage struct {
-	SteerTurnID string
-	Text        string
-	Attempt     int
-	FinishSend  func(error)
+	SteerTurnID    string
+	SteerMessageID string
+	Text           string
+	Attempt        int
+	FinishSend     func(error)
 }
 
 func (m *ChatInputAnswerMessage) Error() string {
@@ -1250,6 +1251,9 @@ const ChatInputAnswerPrefix = "input-answer:"
 
 // UserMessage is the answer as the user's next message, once per submission.
 func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
+	if m.SteerMessageID != "" {
+		return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: m.SteerMessageID}
+	}
 	id := ChatInputAnswerPrefix + requestID
 	if m.Attempt > 0 {
 		id = fmt.Sprintf("%sretry:%d:%s", ChatInputAnswerPrefix, m.Attempt, requestID)

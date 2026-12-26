@@ -577,15 +577,15 @@ func (c *Controller) steerUserFirstLocked(ctx context.Context, msg ports.ChatUse
 	}, err
 }
 
-func (c *Controller) steerInputAnswer(ctx context.Context, requestID string, response ports.ChatInputResponse, answer *ports.ChatInputAnswerMessage) error {
+func (c *Controller) steerInputAnswer(ctx context.Context, requestID string, answer *ports.ChatInputAnswerMessage) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	_, err := c.steerLocked(ctx, answer.UserMessage(requestID), answer.SteerTurnID)
+	result, err := c.steerLocked(ctx, answer.UserMessage(requestID), answer.SteerTurnID)
+	if err == nil && result.ProviderTurnID != answer.SteerTurnID {
+		err = ErrSteerDeliveryUncertain
+	}
 	outcome := err
 	switch {
-	case err == nil:
-		err = c.recordInputResponse(context.WithoutCancel(ctx), requestID, response)
-		outcome = err
 	case errors.Is(err, ErrNoActiveTurn), errors.Is(err, ErrTurnNotSteerable), errors.Is(err, ErrSteerUnsupported),
 		errors.Is(err, ErrSteerContentUnsupported), errors.Is(err, ErrProviderRefused), errors.Is(err, ErrControllerHandoff):
 		outcome = ports.ErrChatReplyUndelivered

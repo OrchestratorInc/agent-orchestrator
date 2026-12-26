@@ -655,15 +655,54 @@ func TestAsyncQuestionSteersOnlyItsOwnTurn(t *testing.T) {
 			answer.FinishSend(ports.ErrChatReplyUnconfirmed)
 			_, err = c.resolveAsyncQuestion("q", response)
 			var retry *ports.ChatInputAnswerMessage
-			if !errors.As(err, &retry) || retry.Attempt != answer.Attempt || retry.SteerTurnID != answer.SteerTurnID {
+			if !errors.As(err, &retry) || retry.Attempt != answer.Attempt || retry.SteerTurnID != answer.SteerTurnID || retry.SteerMessageID != answer.SteerMessageID {
 				t.Fatalf("uncertain retry changed its delivery identity: %v", err)
 			}
 			retry.FinishSend(ports.ErrChatReplyUndelivered)
 			_, err = c.resolveAsyncQuestion("q", response)
-			if !errors.As(err, &retry) || retry.Attempt != answer.Attempt+1 {
+			if !errors.As(err, &retry) || retry.Attempt != answer.Attempt+1 || retry.SteerMessageID == answer.SteerMessageID {
 				t.Fatalf("definitive refusal did not allow a fresh attempt: %v", err)
 			}
 		})
+	}
+}
+
+func TestSteeredQuestionNeedsTheMatchingEchoAndAcceptedReceipt(t *testing.T) {
+	for _, echoFirst := range []bool{false, true} {
+		c := &conversation{providerScopeID: "scope", threadID: "thread", events: make(chan ports.ChatEvent, 2)}
+		c.asyncQuestions = map[string]*asyncQuestion{"q": {
+			steerTurn: c.scopedID("asking-turn"), steerMessageID: "question-steer:generated",
+			steerDetail: []byte(`{"action":"accept"}`),
+		}}
+		ack := func(turn, client string) {
+			event := notification{
+				Method: codexproto.MethodItemCompleted,
+				Params: json.RawMessage(`{"turnId":"` + turn + `","item":{"type":"userMessage","clientId":"` + client + `"}}`),
+			}
+			c.acknowledgeSteeredQuestion(event, "thread")
+		}
+		ack("asking-turn", "input-answer:q")
+		ack("successor", "question-steer:generated")
+		if c.asyncQuestions["q"].steerEchoed {
+			t.Fatal("unrelated echo matched the question")
+		}
+		if echoFirst {
+			ack("asking-turn", "question-steer:generated")
+			if c.asyncQuestions["q"] == nil || !c.asyncQuestions["q"].steerEchoed {
+				t.Fatal("echo settled before receipt")
+			}
+			continue
+		}
+		c.asyncQuestions["q"].steerAccepted = true
+		ack("asking-turn", "question-steer:generated")
+		select {
+		case event := <-c.events:
+			if event.Kind != ports.ChatEventInputResolved || event.RequestID != c.scopedID("q") {
+				t.Fatalf("resolution = %+v", event)
+			}
+		default:
+			t.Fatal("matching echo did not resolve accepted answer")
+		}
 	}
 }
 
