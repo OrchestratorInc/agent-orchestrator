@@ -73,7 +73,7 @@ func (b stableExtensionBridge) RequestApproval(
 	ctx context.Context,
 	request ClientApprovalRequest,
 ) (string, error) {
-	return b.conversation.requestApproval(ctx, b.requestID, request)
+	return b.conversation.requestApproval(ctx, b.requestID, "", request)
 }
 
 func (b stableExtensionBridge) UpdatePlan(plan *domain.ConversationPlan) {
@@ -197,10 +197,16 @@ func (c *conversation) applyPersistentInteraction(command persistentInteractionC
 				return
 			}
 			delete(c.pending, command.RequestID)
+			resolving := make(chan struct{})
+			request.resolving = resolving
 			c.mu.Unlock()
 			<-request.ready
 			c.emit(persistentInteractionEvent(command))
 			request.result <- command.Decision.ID
+			c.mu.Lock()
+			request.resolving = nil
+			c.mu.Unlock()
+			close(resolving)
 			return
 		case persistentInteractionInput:
 			request := c.pendingInputs[command.RequestID]
