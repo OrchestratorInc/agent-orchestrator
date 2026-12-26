@@ -1,4 +1,4 @@
-import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp } from "@/components/app-icons";
 import { delimitedTable, nextTableSort, sortTableRows, type TableSort } from "../../../../packages/shared/files/file-formats";
@@ -99,6 +99,13 @@ const TableBlock = memo(function TableBlock({ firstRow, numeric, rows, widths }:
 	);
 });
 
+function selectWholeTable(table: HTMLTableElement, selection: Selection) {
+	const range = document.createRange();
+	range.selectNodeContents(table);
+	selection.removeAllRanges();
+	selection.addRange(range);
+}
+
 /**
  * A CSV or TSV file's rendered view: the first row is the header, and clicking
  * a header sorts by that column (ascending, descending, then file order).
@@ -117,6 +124,12 @@ export function TableFileView({ content, cut = false, path }: { content: string;
 	// The first block paints at once; the rest render in steps that leave the window responsive.
 	const drawn = useDeferredValue(table, blocks.length > 1 ? { ...table, blocks: blocks.slice(0, 1) } : table);
 	const { header, numeric, rows, widths } = drawn;
+	// Select All pressed before every row was drawn takes in the later rows too.
+	useLayoutEffect(() => {
+		const selection = window.getSelection();
+		const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+		if (selection && range && range.startContainer === tableRef.current && range.endContainer === tableRef.current) selectWholeTable(tableRef.current, selection);
+	}, [drawn]);
 
 	if (parsed.header.length === 0) return <PanelMessage>{t("files.emptyTable")}</PanelMessage>;
 	const toggleSort = (column: number) => setSort((current) => nextTableSort(current, column));
@@ -135,10 +148,7 @@ export function TableFileView({ content, cut = false, path }: { content: string;
 		if (!table || !selection) return;
 		event.preventDefault();
 		event.stopPropagation();
-		const range = document.createRange();
-		range.selectNodeContents(table);
-		selection.removeAllRanges();
-		selection.addRange(range);
+		selectWholeTable(table, selection);
 	};
 	return (
 		<div
