@@ -243,6 +243,31 @@ func (s lifecycleEngine) insertLaunchingRun(t *testing.T, review domain.Review) 
 	return s.run(t, run.ID)
 }
 
+func TestUndeliveredTaskFailureSkipsARunATriggerMovedToANewLaunch(t *testing.T) {
+	s := newLifecycleEngine(t, &fakeLauncher{handle: "review-mer-1"})
+	run := s.trigger(t)
+	oldLaunch := run.LaunchID
+	unlock := s.lockWorker(s.worker.ID)
+	done := make(chan struct{})
+	go func() {
+		s.failUndeliveredRuns(context.Background(), s.worker.ID, oldLaunch, nil, errors.New("liveness unknown"))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(100 * time.Millisecond):
+	}
+	at := *s.now
+	_, _ = s.store.TransitionReviewRun(context.Background(), run.ID, []domain.ReviewRunStatus{domain.ReviewRunRunning}, domain.ReviewRunLaunching, domain.ReviewRunPatch{LaunchID: "launch-replacement", LaunchingAt: &at})
+	unlock()
+	<-done
+	got := s.run(t, run.ID)
+	if got.LaunchID != "launch-replacement" {
+		t.Fatalf("run = %+v, want it moved to the replacement launch", got)
+	}
+	wantRun(t, got, domain.ReviewRunLaunching, "")
+}
+
 // A failed or unavailable probe is unknown, not dead: only max_duration
 // bounds such a run.
 func TestRunLifecycleNeverFailsARunOnAProbeError(t *testing.T) {

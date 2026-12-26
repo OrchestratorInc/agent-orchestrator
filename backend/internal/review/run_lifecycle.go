@@ -240,6 +240,8 @@ func (e *Engine) failRuns(ctx stdctx.Context, runs []domain.ReviewRun, reason do
 // runIDs names the runs whose tasks were not typed, only those fail: the
 // reviewer is still working on the others.
 func (e *Engine) failUndeliveredRuns(ctx stdctx.Context, workerID domain.SessionID, launchID string, runIDs []string, cause error) {
+	unlock := e.lockWorker(workerID)
+	defer unlock()
 	active, err := e.store.ListActiveReviewRunsBySession(ctx, workerID)
 	if err != nil {
 		slog.Default().WarnContext(ctx, "list review runs after a failed task delivery", "session", workerID, "err", err)
