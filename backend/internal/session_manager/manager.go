@@ -4050,13 +4050,9 @@ func (m *Manager) recordTermination(ctx context.Context, id domain.SessionID, dr
 func (m *Manager) recordKillTermination(ctx context.Context, id domain.SessionID, dropRestoreMarker bool, result *KillResult) error {
 	var markerErr error
 	if dropRestoreMarker {
-		markerCtx, cancelMarker := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
-		markerErr = retryWhileDatabaseLocked(markerCtx, func() error { return m.store.DeleteSessionWorktrees(markerCtx, id) })
-		cancelMarker()
+		markerErr = retryWhileDatabaseLocked(ctx, func(ctx context.Context) error { return m.store.DeleteSessionWorktrees(ctx, id) })
 	}
-	termCtx, cancelTerm := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
-	defer cancelTerm()
-	if err := retryWhileDatabaseLocked(termCtx, func() error { return m.lcm.MarkTerminated(termCtx, id) }); err != nil {
+	if err := retryWhileDatabaseLocked(ctx, func(ctx context.Context) error { return m.lcm.MarkTerminated(ctx, id) }); err != nil {
 		return errors.Errorf("kill %s: %w", id, errors.Join(err, markerErr))
 	}
 	result.terminated = true
@@ -4070,19 +4066,27 @@ func (m *Manager) recordKillTermination(ctx context.Context, id domain.SessionID
 
 const databaseLockedRetryDelay = 100 * time.Millisecond
 
-func retryWhileDatabaseLocked(ctx context.Context, write func() error) error {
+// retryWhileDatabaseLocked gives write its own killTeardownBudget, detached from ctx.
+func retryWhileDatabaseLocked(ctx context.Context, write func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
+	defer cancel()
+	var lockErr error
 	for {
-		err := write()
+		err := write(ctx)
+		if err == nil {
+			return nil
+		}
 		if !databaseLocked(err) {
+			if ctx.Err() != nil {
+				return errors.Join(err, lockErr)
+			}
 			return err
 		}
+		lockErr = err
 		select {
 		case <-ctx.Done():
 			return err
 		case <-time.After(databaseLockedRetryDelay):
-			if ctx.Err() != nil {
-				return err
-			}
 		}
 	}
 }
@@ -4230,11 +4234,13 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	if err := m.stopSessionController(ctx, rec); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: runtime: %w", id, err)
 	}
-	if err := retryWhileDatabaseLocked(ctx, func() error {
+	if err := retryWhileDatabaseLocked(ctx, func(ctx context.Context) error {
 		return m.terminateReviewer(ctx, id, "cancelled by worker session termination")
 	}); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: reviewer: %w", id, err)
 	}
+	ctx, cancelTeardown = context.WithTimeout(context.WithoutCancel(ctx), budget)
+	defer cancelTeardown()
 	// Gate shut any shell terminal scoped to this session BEFORE the worktree
 	// goes away: an open shell whose cwd is that directory can otherwise
 	// survive the removal (and on Windows can even block it — an open handle

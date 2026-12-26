@@ -14151,8 +14151,12 @@ type lockedReviewerTerminator struct {
 
 func (f *lockedReviewerTerminator) TerminateReviewer(ctx context.Context, id domain.SessionID, body string) error {
 	if time.Now().Before(f.unlockAt) {
-		time.Sleep(5 * time.Second)
-		return fmt.Errorf("transition review runs: %w", busyDatabaseError{})
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+			return fmt.Errorf("transition review runs: %w", busyDatabaseError{})
+		}
 	}
 	return f.fakeReviewerTerminator.TerminateReviewer(ctx, id, body)
 }
@@ -14206,6 +14210,7 @@ func TestKill_WaitsOutALockedDatabase(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				m, st, _, _ := newManager()
 				st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Activity: domain.Activity{State: domain.ActivityExited}}
+				m.killTeardown = 20 * time.Second
 				m.SetReviewerTerminator(&lockedReviewerTerminator{unlockAt: time.Now().Add(tc.reviewer)})
 				m.lcm = &lockedLCM{fakeLCM: &fakeLCM{store: st}, unlockAt: time.Now().Add(tc.terminal)}
 				m.store = &lockedMarkerStore{fakeStore: st, unlockAt: time.Now().Add(tc.marker)}
