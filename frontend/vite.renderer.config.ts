@@ -217,6 +217,23 @@ const productUiReactBoundary: Plugin = {
 
 const sentry = sentrySourceMaps();
 
+// Test files that cannot run on Windows. Each one tests POSIX or macOS behavior
+// that Windows does not have. Linux and macOS still run all of them. Add a file
+// here only with a reason, and only when the whole file needs that behavior.
+const windowsExcludedTests =
+	process.platform === "win32"
+		? [
+				// These tests use executable permission bits and symbolic links.
+				"src/shared/cli-shadow.test.ts",
+				"src/shared/cli-link.test.ts",
+				// These tests use cross-zip. Node 26 removed the fs option that it needs, and the
+				// Windows PC has Node 26. CI uses Node 24 and still runs them.
+				"scripts/mac-differential-v2-updater.test.mjs",
+				"scripts/mac-differential-v2.test.mjs",
+				"scripts/blockmap-reconstruction.test.mjs",
+			]
+		: [];
+
 export default defineConfig({
 	define: {
 		"import.meta.env.VITE_AO_GIT_BRANCH": JSON.stringify(DEV_BUILD_INFO.branch),
@@ -293,7 +310,7 @@ export default defineConfig({
 		// vitest's default "**/node_modules/**" and only matches the root.
 		// The docs site is its own package with its own Vitest config and
 		// dependencies; the docs CI step runs its tests.
-		exclude: ["**/node_modules/**", "dist/**", "dist-electron/**", "e2e/**", "src/docs/**"],
+		exclude: ["**/node_modules/**", "dist/**", "dist-electron/**", "e2e/**", "src/docs/**", ...windowsExcludedTests],
 		globals: true,
 		setupFiles: "./src/renderer/test/setup.ts",
 	},

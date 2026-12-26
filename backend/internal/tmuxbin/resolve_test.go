@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"runtime"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestResolveWithPrefersConfiguredTmux(t *testing.T) {
@@ -71,6 +73,7 @@ func TestResolveWithFindsPackagedTmuxOnMacOSAndLinuxLayouts(t *testing.T) {
 }
 
 func TestResolveWithFollowsExecutableSymlinkIntoBundle(t *testing.T) {
+	testenv.RequireSymlink(t)
 	daemonDir := filepath.Join(t.TempDir(), "AO.app", "Contents", "Resources", "daemon")
 	if err := os.MkdirAll(daemonDir, 0o755); err != nil {
 		t.Fatal(err)

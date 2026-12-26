@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func readRecords(t *testing.T, path string) []map[string]any {
@@ -57,6 +59,7 @@ func TestScrubRemovesSecretsAndPromptLikeText(t *testing.T) {
 }
 
 func TestRecordWritesScalarFieldsOnly(t *testing.T) {
+	testenv.RequireUnixModes(t)
 	dir := t.TempDir()
 	l := Open(dir, "1.2.3")
 	l.now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }

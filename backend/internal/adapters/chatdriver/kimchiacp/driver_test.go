@@ -10,6 +10,7 @@ import (
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestConfigureReturnsACPMode(t *testing.T) {
@@ -170,6 +171,7 @@ func TestConfigureRejectsImportedRootMismatchWithoutChangingHome(t *testing.T) {
 }
 
 func TestConfigureAcceptsNativeRootAndEquivalentAlias(t *testing.T) {
+	testenv.RequireSymlink(t)
 	home := t.TempDir()
 	root := filepath.Join(home, ".config", "kimchi", "harness")
 	if err := os.MkdirAll(root, 0o700); err != nil {

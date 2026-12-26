@@ -48,7 +48,7 @@ func wantTexts(t *testing.T, got []Message, want ...string) {
 // Shapes below are trimmed from real Codex Desktop rollouts.
 func TestCodexDesktopRolloutShowsOnlyTypedPrompts(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, filepath.Join(root, "sessions", "2026", "10", "08", "rollout-2026-10-08T04-09-28-"+codexThread+".jsonl"), `{"timestamp":"2026-10-07T22:39:28Z","type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"/work/repo","source":"vscode"}}
+	path := writeFile(t, filepath.Join(root, "sessions", "2026", "10", "08", "rollout-2026-10-08T04-09-28-"+codexThread+".jsonl"), `{"timestamp":"2026-10-07T22:39:28Z","type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"`+workRepoJSON+`","source":"vscode"}}
 {"timestamp":"2026-10-07T22:39:33Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /work/repo\n\n<INSTRUCTIONS>be terse</INSTRUCTIONS>"}]}}
 {"timestamp":"2026-10-07T22:39:33Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>/work/repo</cwd>\n</environment_context>"}]}}
 {"timestamp":"2026-10-07T22:39:33Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"PONYTAIL MODE ACTIVE"}]}}
@@ -65,14 +65,14 @@ func TestCodexDesktopRolloutShowsOnlyTypedPrompts(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTexts(t, got.messages, "user: overall status of session import?", "assistant: Implemented and tested; not merged.", "user: Fix the conflicts.", "assistant: Fixed and pushed.")
-	if got.title != "overall status of session import?" || got.cwd != "/work/repo" || got.nativeID != codexThread {
+	if got.title != "overall status of session import?" || got.cwd != workRepo || got.nativeID != codexThread {
 		t.Fatalf("title=%q cwd=%q id=%q", got.title, got.cwd, got.nativeID)
 	}
 }
 
 func TestCodexResponseOnlyRolloutDropsInjectedContext(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, filepath.Join(root, "sessions", "rollout-2026-09-01T00-00-00-"+codexThread+".jsonl"), `{"type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"/work/repo","source":"cli"}}
+	path := writeFile(t, filepath.Join(root, "sessions", "rollout-2026-09-01T00-00-00-"+codexThread+".jsonl"), `{"type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"`+workRepoJSON+`","source":"cli"}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /work/repo"}]}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<external_codex_apps_open_page>{\"page_id\":null}</external_codex_apps_open_page>"}]}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<skill>\n<name>review</name>\n</skill>"}]}}
@@ -88,7 +88,7 @@ func TestCodexResponseOnlyRolloutDropsInjectedContext(t *testing.T) {
 
 func TestCodexRolloutIdentity(t *testing.T) {
 	meta := func(id, source string) string {
-		return `{"type":"session_meta","payload":{"id":"` + id + `","cwd":"/work/repo","source":` + source + `}}` + "\n"
+		return `{"type":"session_meta","payload":{"id":"` + id + `","cwd":"`+workRepoJSON+`","source":` + source + `}}` + "\n"
 	}
 	prompt := `{"type":"event_msg","payload":{"type":"user_message","message":"hello"}}` + "\n"
 	ancestor := "01a00000-0000-7000-8000-000000000000"
@@ -131,11 +131,11 @@ func zstdFile(t *testing.T, path, body string) string {
 func TestCodexCompressedAndSegmentedThread(t *testing.T) {
 	root := t.TempDir()
 	day := filepath.Join(root, "sessions", "2026", "10")
-	base := zstdFile(t, filepath.Join(day, "04", "rollout-2026-10-04T01-41-32-"+codexThread+".jsonl.zst"), `{"type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"/work/repo","source":"vscode"}}
+	base := zstdFile(t, filepath.Join(day, "04", "rollout-2026-10-04T01-41-32-"+codexThread+".jsonl.zst"), `{"type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"`+workRepoJSON+`","source":"vscode"}}
 {"type":"event_msg","payload":{"type":"user_message","message":"first prompt"}}
 {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"first answer"}]}}
 `)
-	segment := writeFile(t, filepath.Join(day, "08", "rollout-2026-10-08T04-09-28-"+codexThread+"_01a11885-8f9f-76d1-a6d0-3b60c45dc3a5.jsonl"), `{"type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"/work/repo","source":"vscode"}}
+	segment := writeFile(t, filepath.Join(day, "08", "rollout-2026-10-08T04-09-28-"+codexThread+"_01a11885-8f9f-76d1-a6d0-3b60c45dc3a5.jsonl"), `{"type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"`+workRepoJSON+`","source":"vscode"}}
 {"type":"event_msg","payload":{"type":"user_message","message":"second prompt"}}
 `)
 	files, err := discoverFor(context.Background(), domain.HarnessCodex, canonical(root), nil)
@@ -168,8 +168,8 @@ func TestCodexCompressedAndSegmentedThread(t *testing.T) {
 func TestClaudeTranscriptShapes(t *testing.T) {
 	id := "6d842f77-b1fe-49f3-8585-8946df267bae"
 	big := strings.Repeat("x", 4<<20) // parsed, never retained
-	body := `{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"` + id + `","cwd":"/work/repo","message":{"role":"user","content":"start the refactor"}}
-{"type":"assistant","uuid":"a1","parentUuid":"u1","cwd":"/work/repo","message":{"id":"m1","role":"assistant","content":[{"type":"thinking","thinking":"hidden"}]}}
+	body := `{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"` + id + `","cwd":"`+workRepoJSON+`","message":{"role":"user","content":"start the refactor"}}
+{"type":"assistant","uuid":"a1","parentUuid":"u1","cwd":"`+workRepoJSON+`","message":{"id":"m1","role":"assistant","content":[{"type":"thinking","thinking":"hidden"}]}}
 {"type":"assistant","uuid":"a1b","parentUuid":"a1","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Working on it."}]}}
 {"type":"assistant","uuid":"a1c","parentUuid":"a1b","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{}}]}}
 {"type":"user","uuid":"tool","parentUuid":"a1c","message":{"role":"user","content":[{"type":"tool_result","content":"` + big + `"}]}}
@@ -188,7 +188,7 @@ func TestClaudeTranscriptShapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTexts(t, got.messages, "user: start the refactor", "assistant: Working on it.", "user: /review PR 12", "assistant: Review posted.")
-	if got.title != "Refactor and review" || got.cwd != "/work/repo" || got.shortened {
+	if got.title != "Refactor and review" || got.cwd != workRepo || got.shortened {
 		t.Fatalf("title=%q cwd=%q shortened=%v", got.title, got.cwd, got.shortened)
 	}
 	custom := writeFile(t, path, body[:strings.LastIndex(body, "\n")]+"\n"+`{"type":"custom-title","customTitle":"My rename","sessionId":"`+id+`"}`+"\n")

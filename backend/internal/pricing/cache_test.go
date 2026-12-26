@@ -6,9 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestCacheInstallsPrivateManifestLastAndLoadsLKG(t *testing.T) {
+	testenv.RequireUnixModes(t)
 	dataDir := t.TempDir()
 	fixture := testCandidate(t, testBaseModels("0.1"))
 	catalog, err := ParseCatalog(fixture.manifest, fixture.providers)
@@ -141,6 +144,7 @@ func TestCacheMissingOrCorruptLKGIsUnavailable(t *testing.T) {
 }
 
 func TestCacheInstallRepairsCorruptProviderBlob(t *testing.T) {
+	testenv.RequireUnixModes(t)
 	dataDir := t.TempDir()
 	fixture := testCandidate(t, testBaseModels("0.1"))
 	catalog, err := ParseCatalog(fixture.manifest, fixture.providers)

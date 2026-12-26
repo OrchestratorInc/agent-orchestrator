@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 // harnessHeld probes the launch gate without waiting the way a launch does.
@@ -366,6 +367,7 @@ func TestAdvisoryUsesManagedUpdatePlan(t *testing.T) {
 }
 
 func TestLaunchDropsAdvisoryForBinaryReplacedOutsideAO(t *testing.T) {
+	testenv.RequireSymlink(t)
 	dir := t.TempDir()
 	versions := filepath.Join(dir, "versions")
 	if err := os.MkdirAll(versions, 0o755); err != nil {

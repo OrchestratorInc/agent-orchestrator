@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 const kimchiTestSession = "019fe4d5-24c5-77ac-a0e3-d3c18b37dcef"
@@ -158,6 +159,7 @@ func TestRelocateKimchiNeverOverwritesExistingCopy(t *testing.T) {
 // target differs from the link path; the copy must land under the link-named
 // folder, not the target-named one.
 func TestRelocateKimchiEncodesRawSymlinkedLaunchCWD(t *testing.T) {
+	testenv.RequireSymlink(t)
 	configDir := kimchiTestRoot(t)
 	src := sourcePath(configDir, "--work-repo--")
 	writeKimchiFixture(t, src, "/work/repo")
@@ -263,6 +265,7 @@ func kimchiTestRoot(t *testing.T) string {
 }
 
 func TestNativeSessionConfigDirModelsActualHomeAndRejectsOverrides(t *testing.T) {
+	testenv.RequireSymlink(t)
 	root := kimchiTestRoot(t)
 	p := New()
 	got, err := p.NativeSessionConfigDir(context.Background(), nil)
@@ -363,6 +366,7 @@ func TestRelocateKimchiRejectsInvalidCopiesWithoutPublishing(t *testing.T) {
 }
 
 func TestRelocateKimchiRejectsExistingInvalidOrAmbiguousDestination(t *testing.T) {
+	testenv.RequireSymlink(t)
 	for _, kind := range []string{"wrong cwd", "duplicate header", "empty history", "other basename", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			root := kimchiTestRoot(t)

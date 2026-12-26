@@ -38,6 +38,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sqliteuri"
 
 	_ "modernc.org/sqlite" // register sqlite driver for opencode session metadata probes
 )
@@ -374,7 +375,7 @@ func opencodeDBAuthStatus(ctx context.Context, path string) (status ports.AgentA
 		return ports.AgentAuthStatusUnknown, false, err
 	}
 
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro&_pragma=busy_timeout(1000)")
+	db, err := sql.Open("sqlite", "file:"+sqliteuri.Path(path)+"?mode=ro&_pragma=busy_timeout(1000)")
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, false, err
 	}

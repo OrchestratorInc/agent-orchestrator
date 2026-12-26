@@ -14,6 +14,7 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 type artifactDetail struct {
@@ -93,6 +94,7 @@ func TestRecordReportedArtifactShowsTheHTMLPageInTheRunningTurn(t *testing.T) {
 }
 
 func TestRecordReportedArtifactSkipsWhatItCannotShow(t *testing.T) {
+	testenv.RequireSymlink(t)
 	h, _ := steerHarness(t)
 	ctx := context.Background()
 	dir := sessionartifacts.Dir(h.rendersDir, testSession)

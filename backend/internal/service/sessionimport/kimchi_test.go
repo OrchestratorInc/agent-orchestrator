@@ -28,7 +28,7 @@ func kimchiMsg(id, parent, role, text string) string {
 // session_info and custom records.
 func TestKimchiTranscriptKeepsOnlyUserAndAssistantText(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","timestamp":"2026-08-09T04:43:21.669Z","cwd":"/work/repo"}
+	path := writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","timestamp":"2026-08-09T04:43:21.669Z","cwd":"`+workRepoJSON+`"}
 {"type":"model_change","id":"m1","parentId":null,"timestamp":"2026-08-09T04:43:22.000Z","provider":"anthropic","modelId":"claude-opus"}
 {"type":"thinking_level_change","id":"t1","parentId":"m1","timestamp":"2026-08-09T04:43:22.100Z","thinkingLevel":"high"}
 {"type":"custom","customType":"ui","data":{"x":1},"id":"c1","parentId":"t1","timestamp":"2026-08-09T04:43:22.200Z"}
@@ -44,7 +44,7 @@ func TestKimchiTranscriptKeepsOnlyUserAndAssistantText(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTexts(t, got.messages, "user: add a greeting", "assistant: I'll add it now.", "assistant: Done.")
-	if got.cwd != "/work/repo" {
+	if got.cwd != workRepo {
 		t.Fatalf("cwd = %q", got.cwd)
 	}
 	if got.nativeID != kimchiSession {
@@ -57,7 +57,7 @@ func TestKimchiTranscriptKeepsOnlyUserAndAssistantText(t *testing.T) {
 
 func TestKimchiTranscriptTitleFallsBackToFirstPrompt(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","timestamp":"2026-08-09T04:43:21.669Z","cwd":"/work/repo"}
+	path := writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","timestamp":"2026-08-09T04:43:21.669Z","cwd":"`+workRepoJSON+`"}
 `+kimchiMsg("u1", kimchiSession, "user", "what does this repo do")+`
 `+kimchiMsg("a1", "u1", "assistant", "it imports sessions")+`
 `)
@@ -74,7 +74,7 @@ func TestKimchiTranscriptTitleFallsBackToFirstPrompt(t *testing.T) {
 // in the file but must not appear beside their replacement.
 func TestKimchiTranscriptFollowsActiveBranchAfterRewind(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","timestamp":"2026-08-09T04:43:21.669Z","cwd":"/work/repo"}
+	path := writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","timestamp":"2026-08-09T04:43:21.669Z","cwd":"`+workRepoJSON+`"}
 `+kimchiMsg("u1", kimchiSession, "user", "first question")+`
 `+kimchiMsg("a1", "u1", "assistant", "first answer")+`
 `+kimchiMsg("u2a", "a1", "user", "abandoned followup")+`
@@ -91,7 +91,7 @@ func TestKimchiTranscriptFollowsActiveBranchAfterRewind(t *testing.T) {
 
 func TestKimchiTranscriptRejectsNativeIDMismatch(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"019f0000-0000-7000-8000-000000000000","timestamp":"2026-08-09T04:43:21.669Z","cwd":"/work/repo"}
+	path := writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"019f0000-0000-7000-8000-000000000000","timestamp":"2026-08-09T04:43:21.669Z","cwd":"`+workRepoJSON+`"}
 `+kimchiMsg("u1", kimchiSession, "user", "hi")+`
 `)
 	if _, err := readTranscript(context.Background(), domain.HarnessKimchi, root, path); err == nil {
@@ -101,7 +101,7 @@ func TestKimchiTranscriptRejectsNativeIDMismatch(t *testing.T) {
 
 func TestKimchiTranscriptRejectsToolOnlyConversation(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","timestamp":"2026-08-09T04:43:21.669Z","cwd":"/work/repo"}
+	path := writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","timestamp":"2026-08-09T04:43:21.669Z","cwd":"`+workRepoJSON+`"}
 `+kimchiMsg("a1", kimchiSession, "assistant", "hello there")+`
 `)
 	if _, err := readTranscript(context.Background(), domain.HarnessKimchi, root, path); err == nil {
@@ -111,7 +111,7 @@ func TestKimchiTranscriptRejectsToolOnlyConversation(t *testing.T) {
 
 func TestKimchiDiscoverGroupsEachFileByNativeID(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","timestamp":"2026-08-09T04:43:21.669Z","cwd":"/work/repo"}
+	writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","timestamp":"2026-08-09T04:43:21.669Z","cwd":"`+workRepoJSON+`"}
 `)
 	other := "019fe4d5-2222-77ac-a0e3-d3c18b37dcef"
 	writeFile(t, kimchiPath(root, "--work-other--", other), `{"type":"session","version":3,"id":"`+other+`","timestamp":"2026-08-09T05:43:21.669Z","cwd":"/work/other"}
@@ -176,7 +176,7 @@ func folderDashes(abs string) string {
 
 func TestKimchiTranscriptAppliesActiveContextEditsAndRetractions(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","cwd":"/work/repo"}
+	path := writeFile(t, kimchiPath(root, "--work-repo--", kimchiSession), `{"type":"session","version":3,"id":"`+kimchiSession+`","cwd":"`+workRepoJSON+`"}
 `+kimchiMsg("u1", "", "user", "first question")+`
 `+kimchiMsg("a1", "u1", "assistant", "outdated answer")+`
 `+kimchiMsg("u2", "a1", "user", "retracted question")+`

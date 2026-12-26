@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func renderServer(t *testing.T, status int, respBody string) (*httptest.Server, *previewCapture) {
@@ -164,6 +166,7 @@ func TestRenderCheckWritesTheScreenshotAndPrintsConsole(t *testing.T) {
 // The check, fix, check-again loop reuses one --out path; a symlink or a
 // directory at that path is never replaced.
 func TestRenderCheckReplacesItsEarlierScreenshot(t *testing.T) {
+	testenv.RequireSymlink(t)
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	cfg := setConfigEnv(t)
 	srv, _ := renderServer(t, http.StatusOK,

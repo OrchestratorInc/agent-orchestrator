@@ -23,7 +23,10 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): 
 }
 
 function tmpSocketPath(): string {
-	return path.join(os.tmpdir(), `ao-svlink-test-${process.pid}-${Date.now()}.sock`);
+	const name = `ao-svlink-test-${process.pid}-${Date.now()}`;
+	// Windows has no Unix socket files. A named pipe is the same kind of address.
+	if (process.platform === "win32") return `\\\\.\\pipe\\${name}`;
+	return path.join(os.tmpdir(), `${name}.sock`);
 }
 
 // Promisify: resolves the next time server.on("connection") fires.

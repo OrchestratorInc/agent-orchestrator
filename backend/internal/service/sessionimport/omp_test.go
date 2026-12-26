@@ -22,7 +22,7 @@ func ompFile(root string) string {
 func TestOMPTranscriptKeepsOnlyUserAndAssistantText(t *testing.T) {
 	// A linear chain (b1 -> m1 -> m2 -> m3 -> m4 -> c2); non-message entries
 	// (model_change, custom) keep the parent chain connected but show nothing.
-	body := `{"type":"session","version":3,"id":"` + ompSession + `","timestamp":"2026-10-27T10:41:41.840Z","cwd":"/work/repo"}
+	body := `{"type":"session","version":3,"id":"` + ompSession + `","timestamp":"2026-10-27T10:41:41.840Z","cwd":"`+workRepoJSON+`"}
 {"type":"title","v":1,"title":"","updatedAt":"2026-10-27T10:41:41.840Z"}
 {"type":"model_change","id":"b1","parentId":null,"timestamp":"2026-10-27T10:41:41.913Z","model":"zai/glm-5"}
 {"type":"message","id":"m1","parentId":"b1","timestamp":"2026-10-27T10:41:42.000Z","message":{"role":"user","content":[{"type":"text","text":"start the refactor"}]}}
@@ -43,7 +43,7 @@ func TestOMPTranscriptKeepsOnlyUserAndAssistantText(t *testing.T) {
 	if got.nativeID != ompSession {
 		t.Fatalf("nativeID = %q, want %q", got.nativeID, ompSession)
 	}
-	if got.cwd != "/work/repo" {
+	if got.cwd != workRepo {
 		t.Fatalf("cwd = %q", got.cwd)
 	}
 	if got.title != "Refactor the parser" {
@@ -57,7 +57,7 @@ func TestOMPTranscriptKeepsOnlyUserAndAssistantText(t *testing.T) {
 // A rewind appends a replacement under an earlier parent, so one parent has two
 // children. Only the branch reachable from the last entry (the leaf) is shown.
 func TestOMPShowsOnlyActiveBranch(t *testing.T) {
-	body := `{"type":"session","version":3,"id":"` + ompSession + `","timestamp":"2026-10-27T10:41:41.840Z","cwd":"/work/repo"}
+	body := `{"type":"session","version":3,"id":"` + ompSession + `","timestamp":"2026-10-27T10:41:41.840Z","cwd":"`+workRepoJSON+`"}
 {"type":"message","id":"m1","parentId":null,"timestamp":"2026-10-27T10:41:42.000Z","message":{"role":"user","content":[{"type":"text","text":"keep this"}]}}
 {"type":"message","id":"a1","parentId":"m1","timestamp":"2026-10-27T10:41:43.000Z","message":{"role":"assistant","content":[{"type":"text","text":"abandoned answer"}]}}
 {"type":"message","id":"m2","parentId":"m1","timestamp":"2026-10-27T10:41:44.000Z","message":{"role":"user","content":[{"type":"text","text":"redo it"}]}}
@@ -73,7 +73,7 @@ func TestOMPShowsOnlyActiveBranch(t *testing.T) {
 }
 
 func TestOMPTitleFallsBackToFirstPrompt(t *testing.T) {
-	body := `{"type":"session","version":3,"id":"` + ompSession + `","timestamp":"2026-10-27T10:41:41.840Z","cwd":"/work/repo"}
+	body := `{"type":"session","version":3,"id":"` + ompSession + `","timestamp":"2026-10-27T10:41:41.840Z","cwd":"`+workRepoJSON+`"}
 {"type":"message","id":"m1","parentId":null,"timestamp":"2026-10-27T10:41:42.000Z","message":{"role":"user","content":[{"type":"text","text":"explain the build"}]}}
 {"type":"message","id":"m2","parentId":"m1","timestamp":"2026-10-27T10:41:43.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Sure."}]}}
 `
@@ -90,14 +90,14 @@ func TestOMPTitleFallsBackToFirstPrompt(t *testing.T) {
 func TestOMPRejectsIdentityMismatchAndPromptlessSessions(t *testing.T) {
 	root := t.TempDir()
 	// The session header's id must match the id in the file name.
-	mismatch := `{"type":"session","version":3,"id":"00000000-0000-7000-8000-000000000000","cwd":"/work/repo"}
+	mismatch := `{"type":"session","version":3,"id":"00000000-0000-7000-8000-000000000000","cwd":"`+workRepoJSON+`"}
 {"type":"message","id":"m1","parentId":null,"message":{"role":"user","content":[{"type":"text","text":"hi"}]}}
 `
 	if _, err := readTranscript(context.Background(), domain.HarnessOMP, root, writeFile(t, ompFile(root), mismatch)); err == nil {
 		t.Fatal("expected native identity mismatch")
 	}
 	// A session with no user prompt is not a conversation to continue.
-	noPrompt := `{"type":"session","version":3,"id":"` + ompSession + `","cwd":"/work/repo"}
+	noPrompt := `{"type":"session","version":3,"id":"` + ompSession + `","cwd":"`+workRepoJSON+`"}
 {"type":"message","id":"a1","parentId":null,"message":{"role":"assistant","content":[{"type":"text","text":"hello"}]}}
 `
 	if _, err := readTranscript(context.Background(), domain.HarnessOMP, root, writeFile(t, ompFile(root), noPrompt)); err == nil {
@@ -192,7 +192,7 @@ func TestOMPOversizedAndTornRecordsKeepTheConversation(t *testing.T) {
 	maxRecordBytes, maxSkimString = 4096, 1024
 	t.Cleanup(func() { maxRecordBytes, maxSkimString = oldRecord, oldString })
 	root := t.TempDir()
-	body := `{"type":"session","id":"` + ompSession + `","cwd":"/work/repo"}` + "\n" +
+	body := `{"type":"session","id":"` + ompSession + `","cwd":"`+workRepoJSON+`"}` + "\n" +
 		`{"type":"message","id":"m1","parentId":null,"message":{"role":"user","content":"keep the prompt"}}` + "\n" +
 		`{"type":"message","id":"tool","parentId":"m1","message":{"role":"toolResult","content":"` + strings.Repeat("x", maxRecordBytes+1) + `"}}` + "\n" +
 		`{"type":"message","id":"a1","parentId":"tool","message":{"role":"assistant","content":"keep the answer"}}` + "\n" +
@@ -219,7 +219,7 @@ func TestOMPBoundsHeldTextAcrossAbandonedBranches(t *testing.T) {
 	oldHeld := maxHeldText
 	maxHeldText = 128
 	t.Cleanup(func() { maxHeldText = oldHeld })
-	body := `{"type":"session","id":"` + ompSession + `","cwd":"/work/repo"}` + "\n" +
+	body := `{"type":"session","id":"` + ompSession + `","cwd":"`+workRepoJSON+`"}` + "\n" +
 		`{"type":"message","id":"m1","parentId":null,"message":{"role":"user","content":"opening prompt"}}` + "\n" +
 		`{"type":"message","id":"a1","parentId":"m1","message":{"role":"assistant","content":"` + strings.Repeat("x", 100) + `"}}` + "\n" +
 		`{"type":"message","id":"abandoned","parentId":"a1","message":{"role":"assistant","content":"` + strings.Repeat("y", 100) + `"}}` + "\n" +

@@ -63,7 +63,7 @@ func TestOfficialManagedRecipesInstallInsideTheRelease(t *testing.T) {
 				t.Fatal("no recipe")
 			}
 			env := recipe.env(dir, "1.19.3")
-			if home := envValue(env, "HOME"); !strings.HasPrefix(home, dir+"/") {
+			if home := envValue(env, "HOME"); !strings.HasPrefix(filepath.ToSlash(home), dir+"/") {
 				t.Fatalf("HOME = %q, want a directory inside the release", home)
 			}
 			if path := envValue(env, "PATH"); path != managedInstallerPath {
@@ -75,11 +75,12 @@ func TestOfficialManagedRecipesInstallInsideTheRelease(t *testing.T) {
 				t.Fatalf("SHELL = %q, want a plain sh whatever the user's shell", shell)
 			}
 			for key, value := range want.env {
-				if got := envValue(env, key); got != value {
+				// The recipe joins paths with the system separator. The expected values use "/".
+				if got := filepath.ToSlash(envValue(env, key)); got != value {
 					t.Fatalf("%s = %q, want %q", key, got, value)
 				}
 			}
-			if got := recipe.args(dir, "1.19.3"); !slices.Equal(got, want.args) {
+			if got := slashAll(recipe.args(dir, "1.19.3")); !slices.Equal(got, want.args) {
 				t.Fatalf("args = %q, want %q", got, want.args)
 			}
 			if recipe.binRel == "" || filepath.IsAbs(recipe.binRel) {
@@ -501,4 +502,13 @@ func TestCodexCaskReinstallRepairsTheManagedRelease(t *testing.T) {
 		t.Fatalf("installer runs = %+v, want one pinned to the recorded release", scripts)
 	}
 	assertResolvesInto(t, launcher, filepath.Join(root, string(TargetCodex), "versions", "v1"))
+}
+
+// slashAll returns the values with "/" as the path separator.
+func slashAll(values []string) []string {
+	out := make([]string, len(values))
+	for i, value := range values {
+		out[i] = filepath.ToSlash(value)
+	}
+	return out
 }

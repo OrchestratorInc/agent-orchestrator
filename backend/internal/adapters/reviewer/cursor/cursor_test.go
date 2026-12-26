@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 type captureAgent struct {
@@ -187,6 +188,7 @@ func TestReviewCancelUsesTwoInterrupts(t *testing.T) {
 }
 
 func TestPreLaunchWritesIsolatedReviewerConfig(t *testing.T) {
+	testenv.RequireUnixModes(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)

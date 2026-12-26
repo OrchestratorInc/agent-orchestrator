@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestCodexAccountStoreAndDeviceReconciliationNeverOpenProvider(t *testing.T) {
@@ -147,6 +148,7 @@ func TestBootstrapStorageFailureClassifiesPreservedIOCause(t *testing.T) {
 }
 
 func TestCodexBootstrapPermanentSafetyFailure(t *testing.T) {
+	testenv.RequireSymlink(t)
 	root := t.TempDir()
 	pending := filepath.Join(root, "pending")
 	if err := os.Symlink(t.TempDir(), pending); err != nil {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 // -- fakeRunner test seam --
@@ -476,6 +477,7 @@ func TestCreateCommandTerminalExitsWhenCommandCompletes(t *testing.T) {
 }
 
 func TestCreateLaunchCommandExportsEnvVars(t *testing.T) {
+	testenv.RequireUnixModes(t)
 	oldGetenv := getenv
 	getenv = func(key string) string {
 		if key == "PATH" {
@@ -562,6 +564,7 @@ func readLaunchEnv(t *testing.T, launchCmd string) string {
 }
 
 func TestLaunchKeepsEnvironmentValuesOutOfTmuxArgv(t *testing.T) {
+	testenv.RequireUnixModes(t)
 	const secret = "sk-proj-saved-provider-key"
 	cfg := ports.RuntimeConfig{
 		SessionID:     "sess-1",

@@ -38,6 +38,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sqliteuri"
 )
 
 // Plugin supervises the official native interactive terminal.
@@ -1627,7 +1628,7 @@ func (p *Plugin) SessionInfo(ctx context.Context, ref ports.SessionRef) (ports.S
 }
 
 func nativeStateDSN(home string) string {
-	path := filepath.ToSlash(filepath.Join(home, "state.db"))
+	path := sqliteuri.Path(filepath.Join(home, "state.db"))
 	return "file:" + (&url.URL{Path: path}).EscapedPath() + "?mode=ro&_pragma=busy_timeout(1000)"
 }
 

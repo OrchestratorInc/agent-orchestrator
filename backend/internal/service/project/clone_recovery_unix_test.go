@@ -14,6 +14,7 @@ import (
 	"time"
 
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func cloneTestGit(t *testing.T, cloneScript string) string {
@@ -40,7 +41,7 @@ func TestCloneRetriesTemporaryFailureWithoutChangingDestination(t *testing.T) {
 	source := gitRepo(t)
 	count := cloneTestGit(t, "if [ \"$n\" -lt 3 ]; then echo 'fatal: connection reset' >&2; exit 128; fi")
 	parent := t.TempDir()
-	result, err := m.PrepareClone(t.Context(), projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: source}).String(), DestinationParent: parent})
+	result, err := m.PrepareClone(t.Context(), projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: testenv.URLPath(source)}).String(), DestinationParent: parent})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ if [ "$n" -lt 2 ]; then echo 'fatal: connection reset' >&2; exit 128; fi
 printf 'Receiving objects: 100%% (2/2), done.\nwarning: redirecting to https://user:secret@example.test/\nResolving deltas: 100%% (1/1), done.\n' >&2
 exec 2>/dev/null`)
 	var got []projectsvc.CloneProgress
-	_, err := m.PrepareCloneWithProgress(t.Context(), projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: source}).String(), DestinationParent: t.TempDir()}, func(progress projectsvc.CloneProgress) {
+	_, err := m.PrepareCloneWithProgress(t.Context(), projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: testenv.URLPath(source)}).String(), DestinationParent: t.TempDir()}, func(progress projectsvc.CloneProgress) {
 		got = append(got, progress)
 	})
 	if err != nil {
@@ -94,7 +95,7 @@ func TestCloneDoesNotRetryAuthenticationFailure(t *testing.T) {
 	m := newManager(t)
 	source := gitRepo(t)
 	count := cloneTestGit(t, "echo 'fatal: Authentication failed for https://user:secret@example.test' >&2; exit 128")
-	_, err := m.PrepareClone(t.Context(), projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: source}).String(), DestinationParent: t.TempDir()})
+	_, err := m.PrepareClone(t.Context(), projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: testenv.URLPath(source)}).String(), DestinationParent: t.TempDir()})
 	wantCode(t, err, "GIT_CLONE_FAILED")
 	if strings.Contains(err.Error(), "secret") {
 		t.Fatal("Git output leaked into error")
@@ -109,7 +110,7 @@ func TestCloneStopsAfterThreeNetworkFailures(t *testing.T) {
 	source := gitRepo(t)
 	count := cloneTestGit(t, "echo 'fatal: The requested URL returned error: 503' >&2; exit 128")
 	parent := t.TempDir()
-	_, err := m.PrepareClone(t.Context(), projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: source}).String(), DestinationParent: parent})
+	_, err := m.PrepareClone(t.Context(), projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: testenv.URLPath(source)}).String(), DestinationParent: parent})
 	wantCode(t, err, "GIT_CLONE_NETWORK_FAILED")
 	if data, _ := os.ReadFile(count); strings.TrimSpace(string(data)) != "3" {
 		t.Fatalf("attempts = %s, want 3", data)
@@ -128,7 +129,7 @@ func TestCloneCancellationStopsRetryAndRemovesStaging(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := m.PrepareClone(ctx, projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: source}).String(), DestinationParent: parent})
+		_, err := m.PrepareClone(ctx, projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: testenv.URLPath(source)}).String(), DestinationParent: parent})
 		done <- err
 	}()
 	deadline := time.After(5 * time.Second)

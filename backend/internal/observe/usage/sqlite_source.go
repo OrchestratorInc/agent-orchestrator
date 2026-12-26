@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 	"time"
 
 	_ "modernc.org/sqlite" // register sqlite driver
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sqliteuri"
 )
 
 const defaultSQLiteChunkRows = 1000
@@ -43,7 +43,7 @@ func sqliteUsageSource(kind domain.UsageSourceKind) bool {
 }
 
 func openSQLiteUsageDB(ctx context.Context, path string) (*sql.DB, error) {
-	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath() +
+	dsn := "file:" + (&url.URL{Path: sqliteuri.Path(path)}).EscapedPath() +
 		"?mode=ro&_pragma=busy_timeout(1000)&_pragma=query_only(1)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

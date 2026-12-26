@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestWorkspacePathsRefreshAfterInvalidationOrExpiry(t *testing.T) {
@@ -82,6 +83,7 @@ func TestWorkspacePathsConcurrentReadsShareInventory(t *testing.T) {
 }
 
 func TestWorkspaceFileRevisionLiveReadAvoidsGitAndChecksRevision(t *testing.T) {
+	testenv.RequireSymlink(t)
 	root := newWorkspaceRepo(t)
 	st := newFakeStore()
 	st.sessions["session"] = domain.SessionRecord{ID: "session", Metadata: domain.SessionMetadata{WorkspacePath: root}}

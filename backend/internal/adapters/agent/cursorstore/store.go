@@ -17,6 +17,8 @@ import (
 
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite" // Register the native SQLite reader.
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/sqliteuri"
 )
 
 const (
@@ -163,7 +165,7 @@ func snapshot(ctx context.Context, root, path string) (*sql.DB, *sql.Tx, string,
 	if err != nil {
 		return nil, nil, "", err
 	}
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	u := url.URL{Scheme: "file", Path: sqliteuri.Path(path)}
 	db, err := sql.Open("sqlite", u.String()+"?mode=ro&_pragma=busy_timeout(1000)")
 	if err != nil {
 		return nil, nil, "", err

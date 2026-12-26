@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestUpdateAdvisoryComparesKnownNPMInstallationAndCachesResult(t *testing.T) {
@@ -442,6 +444,7 @@ func fixedManagedVersion(latest string, err error) managedVersionChecker {
 }
 
 func TestManagerOwnsBinaryTracesSymlinkIntoNPMPackage(t *testing.T) {
+	testenv.RequireSymlink(t)
 	root := t.TempDir()
 	packageDir := filepath.Join(root, "node_modules", "@openai", "codex", "bin")
 	if err := os.MkdirAll(packageDir, 0o755); err != nil {
