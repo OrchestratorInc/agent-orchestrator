@@ -212,6 +212,8 @@ type Plan struct {
 	// keepPreviousRelease asks the installer to leave the replaced release on
 	// disk because live sessions still run it.
 	keepPreviousRelease bool
+	// launchDuringInstall lets sessions start on the installed release during the download.
+	launchDuringInstall bool
 	// managed installs this update side by side in AO's versioned directory
 	// (see managed.go) instead of rewriting the installed copy.
 	managed bool
@@ -950,6 +952,8 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		s.updateLevels[target] = level
 		s.mu.Unlock()
 		plan.keepPreviousRelease = withSessions
+		plan.launchDuringInstall = level == UpdateWhileRunningSafe &&
+			(plan.managed || plan.Method == "official-installer" && versionedVendorInstalls[target])
 	}
 
 	now := time.Now().UTC()
@@ -1068,6 +1072,25 @@ func (s *Service) harnessGate(harness domain.AgentHarness) *sync.RWMutex {
 	return gate
 }
 
+// allowLaunches releases target's held gate; hold takes it back once launches in progress are recorded.
+func (s *Service) allowLaunches(target Target) (hold func()) {
+	gate := s.harnessGate(domain.AgentHarness(target))
+	gate.Unlock()
+	return sync.OnceFunc(func() {
+		// Lock also blocks new launches, for as long as the slowest one in progress.
+		if !tryLockFor(gate, switchWait) {
+			gate.Lock()
+		}
+	})
+}
+
+func (s *Service) installing(target Target) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job := s.jobs[target]
+	return job != nil && activeStatus(job.Status) && job.Status != StatusWaitingForIdle
+}
+
 // TryBeginHarnessUse prevents session launches from racing replacement of the
 // selected harness executable. The returned release must be called after launch.
 // A launch also notices a binary replaced outside AO and drops its stale
@@ -1090,11 +1113,7 @@ func (s *Service) TryBeginHarnessUseNow(harness domain.AgentHarness) (func(), bo
 	if !gate.TryRLock() {
 		return nil, false
 	}
-	s.mu.Lock()
-	job := s.jobs[Target(harness)]
-	installing := job != nil && activeStatus(job.Status) && job.Status != StatusWaitingForIdle
-	s.mu.Unlock()
-	if installing {
+	if s.installing(Target(harness)) {
 		gate.RUnlock()
 		return nil, false
 	}
@@ -1507,10 +1526,19 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	}
 	progress := newProgressTracker(outputWriter)
 	stopProgress := s.publishAgentProgress(job, out, progress)
+	inTime := false
+	holdLaunches := func() {}
+	if plan.launchDuringInstall {
+		hold := s.allowLaunches(plan.Target)
+		holdLaunches = func() {
+			inTime = inTime || ctx.Err() == nil
+			hold()
+		}
+	}
 	var runErr error
 	cleanupFailed, loginRejected := false, false
 	if plan.managed {
-		runErr = s.runManagedInstall(ctx, plan, baseline, env, progress)
+		runErr = s.runManagedInstall(ctx, plan, baseline, env, progress, holdLaunches)
 	} else if plan.Script != nil {
 		if s.installScripts == nil {
 			runErr = errors.New("remote installer runner is not configured")
@@ -1568,8 +1596,10 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			}
 		}
 	}
+	holdLaunches()
 	stopProgress()
-	if interrupted() {
+	// The wait for launches does not count toward the install timeout.
+	if (!inTime || parent.Err() != nil) && interrupted() {
 		return
 	}
 	installConfirmed := runErr != nil && devinOutput != nil && devinOutput.Confirmed()
