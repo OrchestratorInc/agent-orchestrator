@@ -1885,6 +1885,7 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 	const [draft, setDraft] = useState("");
 	const cancelledRef = useRef(false);
 	const renamingRef = useRef(false);
+	const editorRef = useRef<HTMLInputElement>(null);
 	const actions = labelled && remote && host ? host : undefined;
 	const beginRename = () => {
 		renamingRef.current = true;
@@ -1897,6 +1898,7 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 		if (!renamingRef.current) return;
 		renamingRef.current = false;
 		event.preventDefault();
+		editorRef.current?.focus();
 	};
 	const commitRename = () => {
 		setEditing(false);
@@ -1960,6 +1962,7 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 									event.currentTarget.blur();
 								}
 							}}
+							ref={editorRef}
 							value={draft}
 						/>
 					) : (
