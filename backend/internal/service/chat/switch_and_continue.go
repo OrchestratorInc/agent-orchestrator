@@ -202,10 +202,7 @@ func (c *Controller) interruptSwitchTurn(ctx context.Context, expected, provider
 				}
 			}
 			if err == nil {
-				err = c.conv.Interrupt(waitCtx, providerID)
-				if errors.Is(err, ports.ErrChatNoActiveTurn) {
-					err = nil
-				}
+				err = c.stopForSwitchLocked(waitCtx, expected, providerID)
 			}
 		}
 		c.sendMu.Unlock()
@@ -223,6 +220,8 @@ func (c *Controller) interruptSwitchTurn(ctx context.Context, expected, provider
 			return domain.ConversationTurn{}, err
 		}
 	}
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
 	turn, err := c.store.TurnByID(waitCtx, expected)
 	if err != nil {
 		return domain.ConversationTurn{}, err
@@ -231,6 +230,67 @@ func (c *Controller) interruptSwitchTurn(ctx context.Context, expected, provider
 		return domain.ConversationTurn{}, ErrTurnRunning
 	}
 	return turn, nil
+}
+
+// stopForSwitchLocked stops the turn and holds the user's messages it has not read, which its end queues again.
+func (c *Controller) stopForSwitchLocked(ctx context.Context, turnID, providerTurnID string) error {
+	userFirst, stopping := c.putsUserFirst(ctx), false
+	if userFirst {
+		var err error
+		if _, stopping, err = c.store.RetryTurnIDForSource(ctx, c.conversation.ID, turnID); err != nil {
+			return err
+		}
+		if err := c.store.HoldUntakenSteers(ctx, c.conversation.ID, turnID, c.now()); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		c.daemonStoppedTurn = providerTurnID
+		c.mu.Unlock()
+	}
+	err := c.conv.Interrupt(ctx, providerTurnID)
+	if err == nil || errors.Is(err, ports.ErrChatNoActiveTurn) {
+		return nil
+	}
+	if userFirst && !stopping {
+		c.undoStopLocked(context.WithoutCancel(ctx), domain.TurnStart{TurnID: turnID})
+	}
+	return err
+}
+
+// continueSwitchedLocked sends the stopped work again, behind any message of the user's that still waits.
+func (c *Controller) continueSwitchedLocked(ctx context.Context, stoppedTurnID, clientMessageID string, sender string) (domain.ConversationTurn, error) {
+	userFirst := c.putsUserFirst(ctx)
+	waits := userFirst && c.nextTypedTurn(ctx) != ""
+	msg := ports.ChatUserMessage{
+		Continuation:    true,
+		ContinueTurnID:  stoppedTurnID,
+		ClientMessageID: clientMessageID,
+		AuthoredByUser:  sender == "" && !waits,
+		SenderSessionID: sender,
+	}
+	if waits {
+		msg.Origin = domain.MessageOriginAutomation
+	}
+	turn, err := c.sendLocked(ctx, msg, waits, nil, nil, nil)
+	if err == nil && userFirst {
+		c.dropRedelivery(ctx, stoppedTurnID)
+	}
+	c.endSwitchContinuePause()
+	if waits {
+		_ = c.drainLocked(context.WithoutCancel(ctx), true) // drain logs failures.
+	}
+	return turn, err
+}
+
+// dropRedelivery cancels the copy of a turn that the stop for the user's message queued, once a switch continues that turn.
+func (c *Controller) dropRedelivery(ctx context.Context, turnID string) {
+	again, found, err := c.store.RetryTurnIDForSource(ctx, c.conversation.ID, turnID)
+	if err == nil && found {
+		err = c.store.CancelQueuedTurnByID(ctx, c.conversation.ID, again, c.now())
+	}
+	if err != nil {
+		c.log.Error("chat: drop redelivery of a switched turn", "session", c.sessionID, "turn", turnID, "error", err)
+	}
 }
 
 func (s *Service) switchAgentAndContinue(
@@ -273,6 +333,9 @@ func (s *Service) switchAgentAndContinue(
 		pauseTargetDrain:         true,
 		target:                   &target,
 	}); err != nil {
+		if source, sourceErr := s.Controller(id); sourceErr == nil && source.putsUserFirst(ctx) && source.nextTypedTurn(ctx) != "" {
+			_ = source.drain(context.WithoutCancel(ctx)) // drain logs failures.
+		}
 		return SwitchAndContinueResult{}, err
 	}
 	if target == nil {
@@ -328,14 +391,7 @@ func (s *Service) switchAgentAndContinue(
 	}
 
 	target.sendMu.Lock()
-	contTurn, sendErr := target.sendLocked(ctx, ports.ChatUserMessage{
-		Continuation:    true,
-		ContinueTurnID:  stoppedTurnID,
-		ClientMessageID: clientMessageID,
-		AuthoredByUser:  req.SenderSessionID == "",
-		SenderSessionID: req.SenderSessionID,
-	}, false, nil, nil, nil)
-	target.endSwitchContinuePause()
+	contTurn, sendErr := target.continueSwitchedLocked(ctx, stoppedTurnID, clientMessageID, req.SenderSessionID)
 	target.sendMu.Unlock()
 	if sendErr != nil {
 		return SwitchAndContinueResult{}, sendErr
@@ -446,14 +502,7 @@ func (s *Service) switchModelAndContinueSameAgent(
 		}, nil
 	}
 
-	contTurn, sendErr := controller.sendLocked(ctx, ports.ChatUserMessage{
-		Continuation:    true,
-		ContinueTurnID:  tracked.ID,
-		ClientMessageID: clientMessageID,
-		AuthoredByUser:  req.SenderSessionID == "",
-		SenderSessionID: req.SenderSessionID,
-	}, false, nil, nil, nil)
-
+	contTurn, sendErr := controller.continueSwitchedLocked(ctx, tracked.ID, clientMessageID, req.SenderSessionID)
 	if sendErr != nil {
 		return SwitchAndContinueResult{}, sendErr
 	}

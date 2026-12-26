@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"strings"
@@ -68,12 +69,30 @@ func prepareContinuation(ctx context.Context, store Store, reader SnapshotReader
 		}
 		targetTurnID = msg.ContinueTurnID
 	}
-	reminder := continuationContext(rows, targetTurnID, "", "")
+	startID, request := "", continuedInQueue(rows, targetTurnID)
+	if request != "" {
+		startID = targetTurnID
+	}
+	reminder := continuationContext(rows, targetTurnID, startID, request)
 	if reminder == "" {
 		return msg, ErrContinuationUnavailable
 	}
 	msg.Content = append(msg.Content, ports.ChatContent{Type: "text", Text: reminder, Internal: true})
 	return msg, nil
+}
+
+// continuedInQueue is the request of a stopped turn that itself resumed earlier work after a message of the user's,
+// which is newer than that request and already answered.
+func continuedInQueue(rows ConversationRows, turnID string) string {
+	for _, message := range rows.Messages {
+		if message.TurnID == turnID && message.Role == domain.MessageRoleUser {
+			if !message.Continuation || message.Origin != domain.MessageOriginAutomation {
+				return ""
+			}
+			return cmp.Or(continuedRequest(message.DeliveryContentJSON), strings.TrimSuffix(message.Text, resumed))
+		}
+	}
+	return ""
 }
 
 // ContinuableTurnID selects the latest dispatched, non-withdrawn turn. The

@@ -716,3 +716,131 @@ func TestWorkerMessageStillQueuesBehindARunningTurn(t *testing.T) {
 		t.Fatalf("provider got %q, want one batch with everything waiting", sent)
 	}
 }
+
+func (r *userFirstRig) switchModel(key string, turn domain.ConversationTurn) (chatsvc.SwitchAndContinueResult, error) {
+	return r.svc.SwitchAndContinue(context.Background(), testSession, chatsvc.SwitchAndContinueRequest{
+		ExpectedTurnID: turn.ID, IdempotencyKey: key, Model: "opus",
+	})
+}
+
+func (r *userFirstRig) running(t *testing.T, n int) domain.ConversationTurn {
+	t.Helper()
+	snapshot := r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return slices.ContainsFunc(s.Turns, func(turn domain.ConversationTurn) bool { return turn.ProviderTurnID == providerTurn(n) })
+	})
+	return snapshot.Turns[slices.IndexFunc(snapshot.Turns, func(turn domain.ConversationTurn) bool { return turn.ProviderTurnID == providerTurn(n) })]
+}
+
+func sentInput(msg ports.ChatUserMessage) string {
+	text := msg.Text
+	for _, content := range msg.Content {
+		text += "\n" + content.Text
+	}
+	return text
+}
+
+func TestASwitchKeepsMessagesTheAgentHasNotRead(t *testing.T) {
+	const secondText = "And the tests?"
+	for name, stopping := range map[string]bool{"before the stop": false, "during the stop": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newUserFirstRig(t, true)
+			wake := r.running(t, 1)
+			r.awaitTool(t, 1, domain.ActivityStatusRunning)
+			r.send(t, questionText, domain.MessageOriginHuman)
+			r.send(t, secondText, domain.MessageOriginHuman)
+			if stopping {
+				end, stopped := r.provider.onInterrupt, make(chan struct{})
+				var once sync.Once
+				r.provider.onInterrupt = func(id string) {
+					first := false
+					once.Do(func() { first = true; close(stopped) })
+					if !first {
+						end(id)
+					}
+				}
+				r.hold(t, time.Millisecond)
+				r.send(t, "Hurry.", domain.MessageOriginHuman)
+				await(t, stopped)
+			}
+
+			result, err := r.switchModel("switch-1", wake)
+			if err != nil || !result.Continued || result.Turn == nil {
+				t.Fatalf("switch = %+v %v, want the work continued", result, err)
+			}
+			if again, err := r.switchModel("switch-1", wake); err != nil || !again.AlreadyApplied {
+				t.Fatalf("second click = %+v %v, want the first switch reported", again, err)
+			}
+			first := r.awaitSent(t, 2)[1]
+			if q, s := strings.Index(first, questionText), strings.Index(first, secondText); q < 0 || s < q || strings.Contains(first, wakeText) {
+				t.Fatalf("first turn after the switch = %q, want the user's messages in order and nothing else", first)
+			}
+			r.started(t, 2)
+			r.end(t, 2, domain.TurnStateCompleted)
+			r.awaitSent(t, 3)
+			r.started(t, 3)
+			if work := sentInput(r.provider.sentMessages()[2]); !strings.Contains(work, wakeText) || strings.Contains(work, questionText) {
+				t.Fatalf("second turn after the switch = %q, want the stopped wake alone", work)
+			}
+
+			if _, err := r.switchModel("switch-2", r.running(t, 3)); err != nil {
+				t.Fatal(err)
+			}
+			r.awaitSent(t, 4)
+			r.started(t, 4)
+			if work := sentInput(r.provider.sentMessages()[3]); !strings.Contains(work, wakeText) || strings.Contains(work, questionText) {
+				t.Fatalf("work after a second switch = %q, want the wake again and not the answered message", work)
+			}
+			r.end(t, 4, domain.TurnStateCompleted)
+			if sent := r.awaitSent(t, 5); sent[4] != reportText {
+				t.Fatalf("last turn = %q, want the waiting report", sent[4])
+			}
+			r.started(t, 5)
+			r.end(t, 5, domain.TurnStateCompleted)
+			r.quiet(t)
+			if sent := r.provider.sentTexts(); len(sent) != 5 {
+				t.Fatalf("provider got %q, want nothing sent twice", sent)
+			}
+		})
+	}
+}
+
+func TestASwitchDoesNotRepeatAMessageTheAgentHasRead(t *testing.T) {
+	r := newUserFirstRig(t, true)
+	wake := r.running(t, 1)
+	r.awaitTool(t, 1, domain.ActivityStatusRunning)
+	r.send(t, questionText, domain.MessageOriginHuman)
+	r.awaitTool(t, 1, domain.ActivityStatusCompleted)
+
+	if _, err := r.switchModel("switch-1", wake); err != nil {
+		t.Fatal(err)
+	}
+	r.awaitSent(t, 2)
+	r.started(t, 2)
+	r.end(t, 2, domain.TurnStateCompleted)
+	r.awaitSent(t, 3)
+	r.started(t, 3)
+	r.end(t, 3, domain.TurnStateCompleted)
+	r.quiet(t)
+	for _, msg := range r.provider.sentMessages() {
+		if strings.Contains(sentInput(msg), questionText) {
+			t.Fatalf("provider got %q, want the read message left alone", sentInput(msg))
+		}
+	}
+}
+
+func TestASwitchThatCannotStopTheTurnLeavesTheMessageInIt(t *testing.T) {
+	r := newUserFirstRig(t, true)
+	wake := r.running(t, 1)
+	r.awaitTool(t, 1, domain.ActivityStatusRunning)
+	r.provider.interruptErr = errors.New("connection reset")
+	r.send(t, questionText, domain.MessageOriginHuman)
+
+	if _, err := r.switchModel("switch-1", wake); err == nil {
+		t.Fatal("the switch went through, want the failed stop reported")
+	}
+	r.awaitTool(t, 1, domain.ActivityStatusCompleted)
+	r.end(t, 1, domain.TurnStateCompleted)
+	if sent := r.awaitSent(t, 2); sent[1] != reportText {
+		t.Fatalf("provider got %q, want the turn to go on with the message in it", sent)
+	}
+}

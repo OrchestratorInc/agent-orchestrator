@@ -882,6 +882,12 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 			source.AbortHandoff()
 		}
 	}()
+	if opts.expectedTurnID != "" {
+		// A message or a stop may have added to the chat until the turn ended.
+		if conversation, err = s.store.ConversationForSession(ctx, id); err != nil {
+			return err
+		}
+	}
 	// The outgoing provider's model, for the handoff marker. Read before it is stopped.
 	sourceModel := cmp.Or(source.Settings().Model, record.Metadata.Model)
 	operationCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)

@@ -2470,6 +2470,12 @@ func (c *Controller) beginSwitchContinuePause() chan struct{} {
 	return c.switchContinueDone
 }
 
+func (c *Controller) switchContinuePaused() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.pauseDrainForSwitch
+}
+
 func (c *Controller) endSwitchContinuePause() bool {
 	c.mu.Lock()
 	c.pauseDrainForSwitch = false
@@ -2947,10 +2953,10 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 	pauseDrain := c.pauseDrainForSwitch
 	stops := slices.Clone(c.queueStops)
 	busy := c.pendingTurnID != ""
-	if pauseDrain && allowDispatch {
+	handoff := c.handoff
+	if allowDispatch && (pauseDrain || handoff == controllerHandoffIdleBranch) {
 		c.deferredDrainForSwitch = true
 	}
-	handoff := c.handoff
 	c.queuedSwitchAsked = false
 	c.mu.Unlock()
 
@@ -3483,6 +3489,7 @@ func (c *Controller) beginForcedBranchHandoff(ctx context.Context, expectedTurnI
 		return domain.ProviderSwitchResult{}, ErrControllerHandoff
 	}
 	c.keepQueuedThroughHandoff = expectedTurnID != ""
+	c.deferredDrainForSwitch = false
 	c.handoff = controllerHandoffIdleBranch
 	c.branchHandoffDone = make(chan struct{})
 	c.mu.Unlock()
@@ -3493,6 +3500,9 @@ func (c *Controller) beginForcedBranchHandoff(ctx context.Context, expectedTurnI
 			return domain.ProviderSwitchResult{}, errors.Join(ErrForcedHandoffStoppedSource, err)
 		}
 		c.AbortHandoff()
+		if expectedTurnID != "" && c.endSwitchContinuePause() {
+			_ = c.drain(ctx) // drain logs failures.
+		}
 		return domain.ProviderSwitchResult{}, err
 	}
 	if !lockWithin(ctx, &c.sendMu, forcedHandoffInterruptLimit) {
@@ -3517,14 +3527,10 @@ func (c *Controller) beginForcedBranchHandoff(ctx context.Context, expectedTurnI
 		done := c.beginSwitchContinuePause()
 		c.sendMu.Unlock()
 		turn, err := c.interruptSwitchTurn(ctx, expectedTurnID, providerID, done)
-		replay := c.endSwitchContinuePause()
 		if err != nil {
-			result, failErr := fail(err)
-			if replay {
-				_ = c.drain(ctx)
-			}
-			return result, failErr
+			return fail(err)
 		}
+		c.endSwitchContinuePause()
 		return domain.ProviderSwitchResult{StoppedTurn: turn.State == domain.TurnStateInterrupted}, nil
 	}
 	c.mu.Lock()
@@ -5322,6 +5328,9 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		// provider never answered, so the queued messages get their own turns.
 		// A turn a switch or a stuck report stopped is not one either: messages still
 		// queued are waiting only for this turn to end.
+		if settledTurnState(event) != domain.TurnStateCompleted {
+			c.returnUnreadMessages(ctx, event.ProviderTurnID)
+		}
 		c.mu.Lock()
 		stoppedByDaemon := c.daemonStoppedTurn != "" && c.daemonStoppedTurn == event.ProviderTurnID
 		c.mu.Unlock()

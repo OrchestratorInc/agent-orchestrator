@@ -61,9 +61,9 @@ func typedByUser(q domain.QueuedTurn) bool {
 	return domain.UserSentMessage(q.Origin, q.SenderSessionID, q.AuthoredByUser)
 }
 
-// resumesUser reports the user's earlier request, sent again after a newer message stopped it.
+// resumesUser reports the user's earlier request, sent again after a newer message or a switch stopped it.
 func resumesUser(q domain.QueuedTurn) bool {
-	return !typedByUser(q) && strings.HasSuffix(q.Text, resumed)
+	return !typedByUser(q) && (strings.HasSuffix(q.Text, resumed) || strings.HasPrefix(q.ClientMessageID, switchContinueClientPrefix))
 }
 
 // sendUserFirstLocked records the message before steering it, so a refused steer leaves it queued rather than lost.
@@ -84,7 +84,7 @@ func (c *Controller) sendUserFirstLocked(ctx context.Context, msg ports.ChatUser
 	c.mu.Lock()
 	running := c.pendingTurnID
 	c.mu.Unlock()
-	if running == "" {
+	if running == "" || c.switchContinuePaused() {
 		return turn, PromoteQueuedTurnResult{}, nil
 	}
 	lead, background := c.backgroundTurn(ctx, running)
@@ -208,6 +208,11 @@ func (c *Controller) preemptLocked(ctx context.Context, lead domain.TurnStart, m
 			c.log.Warn("chat: stop turn for the user's message", "session", c.sessionID, "turn", lead.TurnID, "error", err)
 		}
 		c.sendMu.Lock()
+		for c.switchContinuePaused() && c.bgCtx.Err() == nil {
+			c.sendMu.Unlock()
+			time.Sleep(10 * time.Millisecond)
+			c.sendMu.Lock()
+		}
 		undone := c.undoStopLocked(c.bgCtx, lead)
 		c.sendMu.Unlock()
 		if undone {
@@ -278,7 +283,7 @@ func (c *Controller) watchUserMessage(lead domain.TurnStart, messageTurnID strin
 			}
 			c.sendMu.Lock()
 			hold, waiting = c.keepsUserWaiting(ctx, lead.TurnID, messageTurnID)
-			stop := waiting && !hold.Asking && (anyStep || shareTool(seen, hold.Tools))
+			stop := waiting && !hold.Asking && !c.switchContinuePaused() && (anyStep || shareTool(seen, hold.Tools))
 			if stop {
 				c.log.Info("chat: stopping work that holds the user's message", "session", c.sessionID, "turn", lead.TurnID)
 				stop = c.preemptLocked(ctx, lead, messageTurnID, anyStep)
@@ -312,6 +317,20 @@ func (c *Controller) keepsUserWaiting(ctx context.Context, turnID, messageTurnID
 	}
 	message, err := c.store.TurnByID(ctx, messageTurnID)
 	return hold, err == nil && message.State == domain.TurnStateQueued
+}
+
+// returnUnreadMessages queues again the user's messages that were held for a stop of this turn.
+func (c *Controller) returnUnreadMessages(ctx context.Context, providerTurnID string) {
+	if !c.putsUserFirst(ctx) {
+		return
+	}
+	turn, err := c.store.TurnByProviderID(ctx, c.conversation.ID, providerTurnID)
+	if err == nil {
+		err = c.store.ReturnHeldSteers(ctx, c.conversation.ID, turn.ID, c.now())
+	}
+	if err != nil {
+		c.log.Error("chat: queue the user's message again", "session", c.sessionID, "turn", providerTurnID, "error", err)
+	}
 }
 
 // settleRedeliveries cancels a queued redelivery whose turn completed before it could be stopped, and queues the

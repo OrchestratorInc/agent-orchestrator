@@ -608,3 +608,43 @@ func TestSwitchAndContinuePreservesExplicitPermissionOverStaleModeCatalog(t *tes
 		}
 	}
 }
+
+func TestSwitchAndContinueCrossAgentKeepsMessagesTheAgentHasNotRead(t *testing.T) {
+	for name, startErr := range map[string]error{"started": nil, "target fails to start": errors.New("no such agent")} {
+		t.Run(name, func(t *testing.T) {
+			h, _, driver := newEditHarness(t, false, ports.ChatCapabilitySteer)
+			h.v2.Store(true)
+			h.conv.onInterrupt = func(id string) {
+				h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: id, TurnState: domain.TurnStateInterrupted})
+			}
+			ctx := context.Background()
+			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: wakeText, ClientMessageID: "wake", Origin: domain.MessageOriginAutomation}); err != nil {
+				t.Fatal(err)
+			}
+			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+			running := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+			})
+			if turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: questionText, ClientMessageID: "question", Origin: domain.MessageOriginHuman}); err != nil || turn.State != domain.TurnStateRunning {
+				t.Fatalf("send = %+v %v, want the message in the running turn", turn, err)
+			}
+			driver.mu.Lock()
+			next := driver.fresh
+			if startErr != nil {
+				driver.startErr, next = startErr, driver.resumed["thread-1"]
+			}
+			driver.mu.Unlock()
+
+			_, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+				ExpectedTurnID: running.Turns[0].ID, IdempotencyKey: "cross-1", TargetHarness: domain.HarnessClaudeCode, Model: "claude-opus",
+			})
+			if (err == nil) != (startErr == nil) {
+				t.Fatalf("switch error = %v, want %v", err, startErr)
+			}
+			sent := next.sentTexts()
+			if len(sent) != 1 || !strings.Contains(sent[0], questionText) {
+				t.Fatalf("agent after the switch got %q, want the user's message first", sent)
+			}
+		})
+	}
+}
