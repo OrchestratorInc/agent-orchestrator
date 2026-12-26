@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -40,6 +41,11 @@ type ProviderKey struct {
 	// programs started outside AO may still see the key until the user signs
 	// out.
 	WithdrawFailed bool `json:"withdrawFailed,omitempty"`
+	// Reference is where the key lives in 1Password; AO then stores no value.
+	Reference *domain.SecretReference `json:"reference,omitempty"`
+	// Unreadable reports that the referenced key could not be read, so no
+	// harness gets it until it is checked again.
+	Unreadable bool `json:"unreadable,omitempty"`
 }
 
 // ProviderKeyCheck is the provider's answer for one key.
@@ -85,14 +91,22 @@ func (s *Service) ProviderKeys(context.Context) ([]ProviderKey, error) {
 	if err != nil {
 		return nil, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be read.")
 	}
+	references, err := providerkeys.References(s.dataDir)
+	if err != nil {
+		return nil, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", keyStoreUnreadable)
+	}
 	out := make([]ProviderKey, 0, len(providerKeyCatalog))
 	for name, info := range providerKeyCatalog {
 		value, configured := keys[name]
-		out = append(out, ProviderKey{
+		key := ProviderKey{
 			Name: name, Label: info.label, Configured: configured, Hint: keyHint(value),
 			Device: configured && device[name], DeviceAvailable: deviceSupported, Checkable: providerkeys.Checkable(name),
 			Agents: append([]string(nil), info.agents...),
-		})
+		}
+		if reference, linked := references[name]; linked {
+			key.Configured, key.Reference, key.Unreadable = true, &reference, !configured
+		}
+		out = append(out, key)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if len(out[i].Agents) != len(out[j].Agents) {
@@ -130,7 +144,7 @@ func (s *Service) SaveProviderKey(ctx context.Context, name, secret string, devi
 	if len(secret) > 16*1024 || strings.ContainsAny(secret, "\r\n\x00") {
 		return ProviderKey{}, apierr.Invalid("AGENT_AUTH_SECRET_INVALID", "Enter the key on a single line.", nil)
 	}
-	withdrawFailed, err := s.storeProviderKeyReporting(ctx, name, secret, &device, "")
+	withdrawFailed, err := s.storeProviderKeyReporting(ctx, name, secret, nil, &device, "")
 	if err != nil {
 		return ProviderKey{}, err
 	}
@@ -144,14 +158,15 @@ func (s *Service) SaveProviderKey(ctx context.Context, name, secret string, devi
 
 // storeProviderKeyReporting saves name (and, when secret is empty, reuses the stored
 // value), activates it for this daemon, and publishes or withdraws it from the
-// OS user environment together with its companions. A non-empty harness is
+// OS user environment together with its companions. With reference, secret was
+// read from 1Password: only the reference is stored. A non-empty harness is
 // the harness whose own panel saved it, which lets that harness's sessions
 // receive a key that would otherwise replace its subscription sign-in. A nil
 // share keeps the device setting the key already has, so a client that has
 // not loaded it yet never withdraws a published key by omission. It reports
 // whether AO could not take its copy back out of the OS user environment, so
 // the login panel can say so.
-func (s *Service) storeProviderKeyReporting(ctx context.Context, name, secret string, share *bool, harness string) (bool, error) {
+func (s *Service) storeProviderKeyReporting(ctx context.Context, name, secret string, reference *domain.SecretReference, share *bool, harness string) (bool, error) {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	if share != nil && *share && !deviceSupported {
@@ -170,10 +185,23 @@ func (s *Service) storeProviderKeyReporting(ctx context.Context, name, secret st
 		device = current[name] && keys[name] != "" && deviceSupported
 	}
 	if secret == "" {
+		references, err := providerkeys.References(s.dataDir)
+		if err != nil {
+			return false, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", keyStoreUnreadable)
+		}
+		if existing, linked := references[name]; linked {
+			reference = &existing
+		}
 		secret = keys[name]
 		if secret == "" {
 			return false, apierr.Invalid("AGENT_AUTH_SECRET_INVALID", "Enter a key.", nil)
 		}
+	}
+	if reference != nil {
+		if share != nil && *share {
+			return false, apierr.Invalid("AGENT_AUTH_DEVICE_ENV_UNSUPPORTED", "A key kept in 1Password can't be shared with other apps.", nil)
+		}
+		device = false
 	}
 	names := append([]string{name}, companionVariables[name]...)
 	values := map[string]string{name: secret}
@@ -203,7 +231,12 @@ func (s *Service) storeProviderKeyReporting(ctx context.Context, name, secret st
 			withdrawFailed = withdrawFailed || failed
 		}
 	}
-	if err := providerkeys.Save(ctx, s.dataDir, name, secret); err != nil {
+	if reference != nil {
+		err = providerkeys.SaveReference(ctx, s.dataDir, name, *reference, secret)
+	} else {
+		err = providerkeys.Save(ctx, s.dataDir, name, secret)
+	}
+	if err != nil {
 		undoPublish()
 		return false, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "The provider key could not be saved in AO's device credential store.")
 	}
@@ -428,14 +461,25 @@ func (s *Service) removeProviderKey(ctx context.Context, name string) (bool, err
 	return withdrawFailed, nil
 }
 
-// CheckProviderKey asks the provider whether it accepts secret, or the stored
-// key when secret is empty.
-func (s *Service) CheckProviderKey(ctx context.Context, name, secret string) (ProviderKeyCheck, error) {
+// CheckProviderKey asks the provider whether it accepts secret, the key at
+// reference, or the saved key when both are empty. A saved key kept in
+// 1Password is read again first.
+func (s *Service) CheckProviderKey(ctx context.Context, name, secret string, reference *domain.SecretReference) (ProviderKeyCheck, error) {
 	if _, ok := providerKeyCatalog[name]; !ok {
 		return ProviderKeyCheck{}, unknownProviderKey(name)
 	}
 	secret = strings.TrimSpace(secret)
+	if reference != nil {
+		value, err := s.readReference(ctx, *reference)
+		if err != nil {
+			return ProviderKeyCheck{}, err
+		}
+		secret = value
+	}
 	if secret == "" {
+		if err := s.refreshLinkedKey(ctx, name); err != nil {
+			return ProviderKeyCheck{}, err
+		}
 		keys, err := providerkeys.Load(s.dataDir)
 		if err != nil {
 			return ProviderKeyCheck{}, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be read.")

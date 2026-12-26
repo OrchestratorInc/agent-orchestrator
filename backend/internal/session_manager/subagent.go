@@ -128,7 +128,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		return fail(err)
 	}
 	cfg.AgentConfigResolved = true
-	env, err := m.chatPreflightEnv(cfg, project.Config.Env)
+	env, err := m.chatPreflightEnv(ctx, cfg, project.Config.Env)
 	if err != nil {
 		return fail(err)
 	}

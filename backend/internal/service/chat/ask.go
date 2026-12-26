@@ -17,6 +17,7 @@ const askRequestPrefix = "ao-ask-"
 
 type askQuestion struct {
 	questions []askuser.Question
+	secret    *secretCard
 	answered  chan askuser.Response
 	waiting   bool
 	announced bool
@@ -45,9 +46,13 @@ func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Quest
 	if err != nil {
 		return askuser.Response{}, err
 	}
-	requestID := askRequestPrefix + c.newID()
 	message, schema := askuser.Form(questions)
-	question := &askQuestion{questions: questions, answered: make(chan askuser.Response, 1), waiting: true}
+	return c.showQuestion(ctx, &askQuestion{questions: questions}, message, schema, wait)
+}
+
+func (c *Controller) showQuestion(ctx context.Context, question *askQuestion, message string, schema map[string]any, wait time.Duration) (askuser.Response, error) {
+	requestID := askRequestPrefix + c.newID()
+	question.answered, question.waiting = make(chan askuser.Response, 1), true
 	c.mu.Lock()
 	if c.state == ports.ChatControllerStopped {
 		c.mu.Unlock()
@@ -99,6 +104,10 @@ func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Quest
 func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, response ports.ChatInputResponse) (bool, error) {
 	c.mu.Lock()
 	question := c.askQuestions[requestID]
+	if question != nil && question.secret != nil {
+		c.mu.Unlock()
+		return true, c.resolveSecretCard(ctx, requestID, question, response)
+	}
 	delete(c.askQuestions, requestID)
 	c.mu.Unlock()
 	if question == nil {
@@ -112,11 +121,20 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 		}
 	}
 	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
-	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+	message := ""
+	if result.Status == askuser.StatusAnswered {
+		message = askuser.MessageText(result.Answers)
+	}
+	return true, c.answerQuestion(ctx, requestID, question, string(detail), result, message)
+}
+
+// answerQuestion hands result to a call still waiting, or returns message to send.
+func (c *Controller) answerQuestion(ctx context.Context, requestID string, question *askQuestion, detail string, result askuser.Response, message string) error {
+	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, detail, c.now()); err != nil {
 		c.mu.Lock()
 		c.askQuestions[requestID] = question
 		c.mu.Unlock()
-		return true, errors.Errorf("record input %s: %w", requestID, err)
+		return errors.Errorf("record input %s: %w", requestID, err)
 	}
 	c.mu.Lock()
 	waiting := question.waiting
@@ -127,14 +145,14 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 	switch {
 	case waiting:
 		c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
-	case result.Status == askuser.StatusAnswered:
-		return true, &ports.ChatInputAnswerMessage{Text: askuser.MessageText(result.Answers)}
+	case message != "":
+		return &ports.ChatInputAnswerMessage{Text: message}
 	case !c.busy():
 		if pending, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID); err == nil && !pending {
 			c.reportActivity(ctx, domain.ActivityIdle, "chat.input.resolved", c.now())
 		}
 	}
-	return true, nil
+	return nil
 }
 
 func anyAnswerGiven(answers []askuser.Answer) bool {

@@ -18,6 +18,7 @@ import type { CardGlide } from "./cardGlide";
 import { composerGlassSupported } from "./composer-glass";
 import { COMPOSER_DISC, stopDiscFill } from "./composerStyles";
 import { ElicitationInputField } from "./ElicitationInputField";
+import { SecretNote } from "./SecretNote";
 import { initialInputValue, inputProblem, toggleInputValue, validateInput } from "./elicitationModel";
 import { CardButton, ChoiceMark } from "./request-card-controls";
 import { cardButtonFits, CHOICE_MARK, useCardFontScale } from "./requestCardMetrics";
@@ -353,9 +354,10 @@ function FormRequest({ model, growth, glide, onResolveInput, onDismiss }: Reques
 			glide={glide}
 			error={error}
 			footer={<View style={styles.buttons}>
-				<CardButton label="Send" primary disabled={busy} sending={sending === "accept"} onPress={send} />
+				<CardButton label={model.reason ? "Save securely" : "Send"} primary disabled={busy} sending={sending === "accept"} onPress={send} />
 			</View>}
 		>
+			{model.reason ? <SecretNote text={model.reason} maxFontSizeMultiplier={fontScaleCap.body} style={styles.reason} /> : null}
 			<View style={styles.form}>
 				{fields.map(({ name, property, required }) => <ElicitationInputField
 					key={name}

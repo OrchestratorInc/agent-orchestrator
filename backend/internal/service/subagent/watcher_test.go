@@ -237,6 +237,7 @@ func TestWatcherReportsQuestionsAndFailedStarts(t *testing.T) {
 	f.pending = []domain.PendingInteraction{
 		{ID: "q1", Kind: domain.ActivityKindUserInput, Summary: "Which API?"},
 		{ID: "a1", Kind: domain.ActivityKindApproval, Summary: "Run rm"},
+		{ID: "s1", Kind: domain.ActivityKindUserInput, Summary: "Shop token", Secret: true},
 	}
 	f.sessions["parent"] = domain.SessionRecord{ID: "parent", Mode: domain.SessionModeChat}
 	f.add("dead", "parent", domain.KindSubagent, domain.ActivityIdle)
@@ -253,11 +254,17 @@ func TestWatcherReportsQuestionsAndFailedStarts(t *testing.T) {
 	if _, ok := f.filed["subagent:ask:a1"]; ok {
 		t.Fatal("woke a chat for an approval only its user can give")
 	}
+	if _, ok := f.filed["subagent:ask:s1"]; ok {
+		t.Fatal("asked a chat's agent for a secret only its user can give")
+	}
 	f.sessions["parent"] = domain.SessionRecord{ID: "parent", Mode: domain.SessionModeTUI}
 	f.event(w, "sub")
 	f.pass(w, time.Second)
 	if got := f.filed["subagent:ask:a1"]; !strings.Contains(got.Note, "switch this session to Chat") {
 		t.Fatalf("filed = %+v, want a terminal told about the approval", f.filed)
+	}
+	if got := f.filed["subagent:ask:s1"]; !strings.Contains(got.Note, "Never ask for the value") || strings.Contains(got.Note, "ao session answer") {
+		t.Fatalf("filed = %+v, want the user sent to the secret card", f.filed)
 	}
 	if got := f.filed["subagent:start:dead"]; got.State != domain.ReportStuck || !strings.Contains(got.Note, "not signed in") {
 		t.Fatalf("filed = %+v", f.filed)
@@ -268,7 +275,10 @@ func TestWatcherReportsQuestionsAndFailedStarts(t *testing.T) {
 func TestWatcherTellsTheParentOfAnApprovalTheUserCannotSee(t *testing.T) {
 	f := newFake()
 	f.add("sub", "parent", domain.KindSubagent, domain.ActivityWaitingInput)
-	f.pending = []domain.PendingInteraction{{ID: "a1", Kind: domain.ActivityKindApproval, Summary: "Run gh issue create"}}
+	f.pending = []domain.PendingInteraction{
+		{ID: "a1", Kind: domain.ActivityKindApproval, Summary: "Run gh issue create"},
+		{ID: "s1", Kind: domain.ActivityKindUserInput, Summary: "Shop token", Secret: true},
+	}
 	f.sessions["parent"] = domain.SessionRecord{ID: "parent", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
 	w := New(Deps{Store: f, Chat: f, Sessions: f, Reports: f, Now: func() time.Time { return f.now },
 		Hidden: func(_ context.Context, rec domain.SessionRecord) (bool, error) { return rec.ID == "sub", nil }})
@@ -277,6 +287,9 @@ func TestWatcherTellsTheParentOfAnApprovalTheUserCannotSee(t *testing.T) {
 	got := f.filed["subagent:ask:a1"]
 	if got.State != domain.ReportNeedsInput || !strings.Contains(got.Note, "Run gh issue create") || !strings.Contains(got.Note, "pending_respond") {
 		t.Fatalf("filed = %+v, want the parent told how to answer the approval", f.filed)
+	}
+	if got := f.filed["subagent:ask:s1"]; !strings.Contains(got.Note, "call request_secret yourself") {
+		t.Fatalf("filed = %+v, want the parent to open its own card", f.filed)
 	}
 }
 

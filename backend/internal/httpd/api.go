@@ -96,6 +96,7 @@ type APIDeps struct {
 	ShellTerminals controllers.ShellTerminalService
 	RepoSetup      controllers.RepoSetupService
 	Connectors     controllers.ConnectorService
+	Secrets        controllers.SecretsService
 	// AOMCP serves Orchestrator's built-in MCP tools over loopback Streamable HTTP.
 	AOMCP AOMCPHandler
 	// Conversations is nil until a Chat driver is wired; the controller then
@@ -253,6 +254,7 @@ type API struct {
 	shellTerms    *controllers.ShellTerminalsController
 	repoSetup     *controllers.RepoSetupController
 	connectors    *controllers.ConnectorsController
+	secrets       *controllers.SecretsController
 	conversations *controllers.ConversationsController
 	settings      *controllers.SettingsController
 	dev           *controllers.DevController
@@ -340,6 +342,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
 		repoSetup:     &controllers.RepoSetupController{Svc: deps.RepoSetup},
 		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
+		secrets:       &controllers.SecretsController{Svc: deps.Secrets},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, BotMentions: deps.BotMentions, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents, Tasks: deps.TaskStatus},
 		settings:      &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome, DataDir: cfg.DataDir, Orchestrators: orchestratorModeMarker(deps.Sessions)},
 		access:        &controllers.AccessController{Registry: deps.Access},
@@ -516,7 +519,7 @@ func (a *API) Register(root chi.Router) {
 						browserCommand.ServeHTTP(w, req)
 						return
 					}
-					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/conversation/questions" {
+					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/sessions/{sessionId}/conversation/questions" || pattern == "/api/v1/sessions/{sessionId}/conversation/secrets" {
 						question.ServeHTTP(w, req)
 						return
 					}
@@ -614,6 +617,7 @@ func (a *API) Register(root chi.Router) {
 			a.shellTerms.Register(r)
 			a.repoSetup.Register(r)
 			a.connectors.Register(r)
+			a.secrets.Register(r)
 			a.conversations.Register(r)
 			a.settings.Register(r)
 			a.dev.Register(r)

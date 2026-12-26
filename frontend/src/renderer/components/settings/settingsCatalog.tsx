@@ -24,6 +24,7 @@ import { UseTailscaleSection } from "./UseTailscaleSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { ReportProblemContent } from "./ReportProblemContent";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
+import { OnePasswordSection } from "./OnePasswordSection";
 import { PersonalSecretsSection } from "./PersonalSecretsSection";
 import { SettingsSection } from "./SettingsSection";
 import { StorageSection } from "./StorageSection";
@@ -161,8 +162,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "secrets",
 		icon: Lock,
 		label: (t) => t("settings.secrets.title"),
-		visible: ({ cloudEnabled, secrets }) => cloudEnabled && secrets === true,
-		render: (_t, titleHidden) => <PersonalSecretsSection titleHidden={titleHidden} />,
+		visible: ({ cloudEnabled, secrets, developerMode }) => developerMode === true || (cloudEnabled && secrets === true),
+		render: (_t, titleHidden, { cloudEnabled, secrets, developerMode }) => (
+			<>
+				{cloudEnabled && secrets === true ? <PersonalSecretsSection titleHidden={titleHidden} /> : null}
+				{developerMode ? <OnePasswordSection /> : null}
+			</>
+		),
 	},
 	{
 		id: "billing",

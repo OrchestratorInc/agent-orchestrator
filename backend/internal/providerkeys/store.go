@@ -30,8 +30,22 @@ var mu sync.Mutex
 
 func path(dataDir string) string { return filepath.Join(dataDir, filename) }
 
-// Load returns a fresh copy of the credentials stored for this AO device.
+// Load returns a fresh copy of the credentials stored for this AO device, with
+// the ones linked to 1Password that have been read.
 func Load(dataDir string) (map[string]string, error) {
+	keys, err := loadStored(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	for name, value := range linkedValues(dataDir) {
+		if _, stored := keys[name]; !stored {
+			keys[name] = value
+		}
+	}
+	return keys, nil
+}
+
+func loadStored(dataDir string) (map[string]string, error) {
 	if dataDir == "" {
 		return nil, errors.New("AO data directory is empty")
 	}
@@ -70,12 +84,15 @@ func Save(ctx context.Context, dataDir, name, value string) error {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	keys, err := Load(dataDir)
+	keys, err := loadStored(dataDir)
 	if err != nil {
 		return err
 	}
 	keys[name] = value
-	return writeJSON(ctx, dataDir, filename, keys)
+	if err := writeJSON(ctx, dataDir, filename, keys); err != nil {
+		return err
+	}
+	return dropReferenceLocked(ctx, dataDir, name)
 }
 
 // Remove deletes one variable and its device-environment marker. Removing an
@@ -86,7 +103,7 @@ func Remove(ctx context.Context, dataDir, name string) error {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	keys, err := Load(dataDir)
+	keys, err := loadStored(dataDir)
 	if err != nil {
 		return err
 	}
@@ -95,6 +112,9 @@ func Remove(ctx context.Context, dataDir, name string) error {
 		if err := writeJSON(ctx, dataDir, filename, keys); err != nil {
 			return err
 		}
+	}
+	if err := dropReferenceLocked(ctx, dataDir, name); err != nil {
+		return err
 	}
 	if err := dropClaimsLocked(ctx, dataDir, name); err != nil {
 		return err

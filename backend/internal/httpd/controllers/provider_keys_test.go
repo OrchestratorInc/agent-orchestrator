@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 )
@@ -35,7 +36,7 @@ func (f *fakeProviderKeyService) RemoveProviderKey(_ context.Context, name strin
 	return agentauth.ProviderKey{Name: name}, nil
 }
 
-func (f *fakeProviderKeyService) CheckProviderKey(_ context.Context, name, secret string) (agentauth.ProviderKeyCheck, error) {
+func (f *fakeProviderKeyService) CheckProviderKey(_ context.Context, name, secret string, _ *domain.SecretReference) (agentauth.ProviderKeyCheck, error) {
 	f.name, f.secret = name, secret
 	return agentauth.ProviderKeyCheck{Status: "valid", Models: []string{"gpt-5"}}, nil
 }

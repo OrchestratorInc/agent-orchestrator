@@ -1394,6 +1394,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				uiSessionId={uiSessionId}
 				assetBaseUrl={assetBaseUrl}
 				remoteHostId={hostId}
+				secretsEnabled={!session.cloud}
 				snapshot={shownSnapshot ?? renderSnapshot}
 				wakeTurnIds={wakeTurnIds}
 				promptSuggestion={promptSuggestion}

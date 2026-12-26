@@ -98,6 +98,29 @@ describe("HarnessLoginPanel", () => {
 		await user.click(save);
 		expect(startAgentUILogin).toHaveBeenCalledWith(agentId, agentId === "openhands" ? "env_LLM_API_KEY" : "env_OPENAI_API_KEY", "test-secret", undefined, "provider/model-1");
 	});
+	it("saves a 1Password reference in place of a key, and never shares it with other apps", async () => {
+		const user = userEvent.setup();
+		vi.mocked(startAgentUILogin).mockResolvedValue({ ...snapshot, agentId: "goose", method: "env_OPENAI_API_KEY", status: "succeeded", loginUrl: undefined, deviceCode: undefined });
+		render(<HarnessLoginPanel agentId="goose" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} secretAccounts={[{ id: "personal", name: "Personal", account: "my.1password.com" }]} providerKeys={[{ ...unsavedKey("OPENAI_API_KEY"), configured: true, reference: { accountId: "personal", reference: "op://Private/OpenAI/key" } }]} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		expect(screen.getByRole("button", { name: "OpenAI API key" })).toHaveAccessibleDescription("From 1Password");
+		expect(screen.queryByRole("checkbox", { name: "Share with other apps" })).not.toBeInTheDocument();
+		const field = screen.getByLabelText("API key");
+		expect(field).toHaveValue("op://Private/OpenAI/key");
+		await user.clear(field);
+		expect(screen.getByRole("button", { name: "Save and verify" })).toBeDisabled();
+		await user.type(field, "op://Private/OpenAI/new");
+		await user.click(screen.getByRole("button", { name: "Save and verify" }));
+		expect(startAgentUILogin).toHaveBeenCalledWith("goose", "env_OPENAI_API_KEY", { accountId: "personal", reference: "op://Private/OpenAI/new" }, undefined);
+	});
+	it("never sends a typed key along with an account's browser sign-in", async () => {
+		const user = userEvent.setup();
+		const start = vi.fn().mockResolvedValue({ ...snapshot, method: "browser" });
+		render(<HarnessLoginPanel agentId="codex" methods={methods} account={{ start, named: false }} onVerify={vi.fn()} onClose={vi.fn()} />);
+		await user.click(screen.getByRole("button", { name: "OpenAI API key" }));
+		await user.type(screen.getByLabelText("API key"), "typed-key");
+		await user.click(screen.getByRole("button", { name: "ChatGPT in browser" }));
+		expect(start).toHaveBeenCalledWith("browser", "", "", undefined);
+	});
 	it("reuses a saved provider key and keeps it in the device environment", async () => {
 		const user = userEvent.setup();
 		vi.mocked(startAgentUILogin).mockResolvedValue({ ...snapshot, agentId: "goose", method: "env_OPENAI_API_KEY", status: "succeeded", loginUrl: undefined, deviceCode: undefined });

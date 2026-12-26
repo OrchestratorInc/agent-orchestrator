@@ -203,6 +203,7 @@ type Service struct {
 	agents      AgentBinaryResolver
 	terminals   TerminalOpener
 	dataDir     string
+	secrets     SecretReader
 	// endpointProbeClient asks a custom endpoint which auth style it accepts;
 	// nil uses harnessendpoint.ProbeClient. Tests point it at a local server.
 	endpointProbeClient *http.Client

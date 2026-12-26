@@ -83,7 +83,7 @@ import {
 	splitComposerLinks,
 } from "./composerLinks";
 import { FEATURE_CHIP_PREFIX, type ComposerFeature } from "./composerFeatures";
-import { findActiveTrigger, skillCommandName, type ComposerReference, type TriggerKind } from "./composerSuggest";
+import { findActiveTrigger, skillCommandName, splitSecretMentions, type ComposerReference, type TriggerKind } from "./composerSuggest";
 import { listBackspace, listEnter, listIndent, type LinePrefixEdit } from "./composerLists";
 import { splitInlineImagePaths } from "./messageAttachments";
 import type { ComposerSentToken } from "./sentComposerTokens";
@@ -253,7 +253,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 	);
 }
 
-type TokenKind = "skill" | "file" | "image" | "person" | "team" | "bot" | "link" | "session";
+type TokenKind = "skill" | "file" | "image" | "person" | "team" | "bot" | "link" | "session" | "secret";
 
 export type ComposerTokenValue = string | ComposerMention | ComposerReference | ComposerFeature;
 
@@ -448,6 +448,7 @@ function $createTokenNode(kind: TriggerKind, value: ComposerTokenValue): Compose
 	if (typeof value === "string") return $createComposerTokenNode(kind, value);
 	if (value.kind === "link") return $createComposerTokenNode("link", value.href);
 	if (value.kind === "session") return $createSessionNode(value);
+	if (value.kind === "secret") return new ComposerTokenNode("secret", value.name, value.name, value.wire);
 	// Reads as the feature's name and sends the agent its instruction.
 	if (value.kind === "feature") return new ComposerTokenNode("skill", `${FEATURE_CHIP_PREFIX}${value.id}`, value.label, value.wire);
 	return $createMentionNode(value);
@@ -564,7 +565,7 @@ function $composerTokens(): ComposerSentToken[] {
 		.flatMap((paragraph) => ($isElementNode(paragraph) ? paragraph.getChildren() : []))
 		.flatMap<ComposerSentToken>((child) =>
 			// Mentions travel as their own tokens beside the text (see $mentionChips).
-			child instanceof ComposerTokenNode && (child.__kind === "skill" || child.__kind === "file")
+			child instanceof ComposerTokenNode && (child.__kind === "skill" || child.__kind === "file" || child.__kind === "secret")
 				? [{ kind: child.__kind, value: child.__value, display: child.__display, wire: child.__wire }]
 				: [],
 		);
@@ -773,11 +774,11 @@ function $replaceEditorText(text: string, attached: string[] = [], caret: "start
 				cursor += segment.path.length;
 				continue;
 			}
-			for (const part of split(segment.text)) {
+			for (const part of split(segment.text).flatMap<ReturnType<typeof splitSecretMentions>[number] | ComposerMention>((piece) => typeof piece === "string" ? splitSecretMentions(piece) : [piece])) {
 				if (typeof part !== "string") {
-					const mention = $createMentionNode(part);
-					paragraph.append(mention);
-					cursor += mention.getTextContent().length;
+					const chip = $createTokenNode("skill", part);
+					paragraph.append(chip);
+					cursor += chip.getTextContent().length;
 					continue;
 				}
 				const partStart = cursor;

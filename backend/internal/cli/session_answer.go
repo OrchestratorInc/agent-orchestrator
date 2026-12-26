@@ -29,7 +29,8 @@ type pendingDetail struct {
 	URL       string            `json:"url,omitempty"`
 	Decisions []pendingDecision `json:"decisions,omitempty"`
 	Schema    struct {
-		Properties map[string]questionField `json:"properties,omitempty"`
+		Properties    map[string]questionField `json:"properties,omitempty"`
+		SecretRequest map[string]any           `json:"secretRequest,omitempty"`
 	} `json:"schema,omitzero"`
 }
 
@@ -165,6 +166,9 @@ func (c *commandContext) answerPending(cmd *cobra.Command, request pendingReques
 	}
 	body := map[string]any{"action": "decline"}
 	if !decline {
+		if request.Detail.Schema.SecretRequest != nil && c.fromSession != "" {
+			return exitError{code: exitNeedsInput, err: errors.New("only the user fills in a secret card: ask them to answer it in Orchestrator, and never ask for the value")}
+		}
 		content, err := questionContent(request.Detail, answers)
 		if err != nil {
 			return usageError{err}
@@ -245,7 +249,10 @@ func questionContent(detail pendingDetail, answers []string) (map[string]any, er
 	}
 	content := map[string]any{}
 	for i, name := range names {
-		field, answer := detail.Schema.Properties[name], strings.TrimSpace(answers[i])
+		field, answer := detail.Schema.Properties[name], answers[i]
+		if detail.Schema.SecretRequest == nil {
+			answer = strings.TrimSpace(answer)
+		}
 		switch {
 		case field.Type == "array":
 			var chosen []any

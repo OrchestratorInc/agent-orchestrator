@@ -138,6 +138,7 @@ import { isLinuxPlatform, isMacPlatform } from "../../lib/platform";
 import { handleTerminalTabListKeyDown } from "../../lib/terminal-tabs";
 import { agentLabel } from "../../lib/agent-options";
 import { labelForHost } from "../../lib/host-clients";
+import { LOCAL_HOST } from "../../lib/hosts";
 import type { ApprovalMode } from "../../types/conversation";
 import type { ConversationLocalEcho, UpdateAttachmentLeases } from "../../hooks/useConversation";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
@@ -543,6 +544,8 @@ export interface ChatWorkspaceProps {
 	assetSessionId?: string;
 	/** Selected remote host, even while its connection has no proxy origin. */
 	remoteHostId?: string;
+	/** Offers /secret, which saves a private file on this chat's computer. */
+	secretsEnabled?: boolean;
 	sessionLinkSourceKind?: "cloud";
 	/** Session-level actions owned above the conversation surface. */
 	headerActions?: ReactNode;
@@ -1065,6 +1068,7 @@ function ChatWorkspaceContent({
 	assetBaseUrl,
 	assetSessionId,
 	remoteHostId,
+	secretsEnabled = false,
 	sessionLinkSourceKind,
 	headerActions,
 	sessionTabAction,
@@ -2651,9 +2655,9 @@ function ChatWorkspaceContent({
 	const composerElicitation = useMemo(
 		() =>
 			stablePendingUserInput && !questionInChat ? (
-				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
+				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} hostId={activeRemoteHostId} onResolve={onResolveInput} />
 			) : undefined,
-		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
+		[activeRemoteHostId, onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
 	const canSteerQueuedMessage =
 		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && !steerUnsupported && turn?.state === "running" && !stoppingTurn;
@@ -3587,6 +3591,7 @@ function ChatWorkspaceContent({
 										assetBaseUrl={assetBaseUrl}
 										assetSessionId={assetSessionId ?? snapshot.sessionId}
 										remoteHost={Boolean(activeRemoteHostId)}
+										secretHostId={secretsEnabled && !newWorkDisabled ? activeRemoteHostId ?? LOCAL_HOST : undefined}
 										acceptedClientMessageIds={acceptedClientMessageIds}
 										parkUnsentSends={parkUnsentSends}
 										steerOutcomes={steerOutcomes}

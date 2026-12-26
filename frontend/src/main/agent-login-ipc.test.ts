@@ -44,6 +44,14 @@ describe("requestAgentLogin", () => {
 		]);
 	});
 
+	it("sends a 1Password reference in place of a key and refuses a malformed one", async () => {
+		const fetchImpl = daemon(new Response("{}"));
+		const reference = { accountId: "personal", reference: "op://Private/OpenAI/key" };
+		await requestAgentLogin({ action: "start", agentId: "goose", method: "env_OPENAI_API_KEY", reference: { ...reference, value: "extra" } }, 3002, fetchImpl);
+		expect(fetchImpl.mock.calls[0][1]?.body).toBe(JSON.stringify({ method: "env_OPENAI_API_KEY", reference }));
+		expect(() => parseAgentLoginRequest({ action: "start", agentId: "goose", method: "env_OPENAI_API_KEY", reference: "op://Private/OpenAI/key" })).toThrow("Invalid 1Password reference.");
+	});
+
 	it("passes daemon errors through and reports an unavailable daemon", async () => {
 		const conflict = daemon(new Response(JSON.stringify({ code: "AGENT_AUTH_IN_PROGRESS" }), { status: 409 }));
 		await expect(requestAgentLogin({ action: "start", agentId: "codex", method: "browser" }, 3002, conflict))

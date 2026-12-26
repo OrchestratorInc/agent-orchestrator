@@ -378,8 +378,8 @@ func (w *Watcher) askedByParent(ctx context.Context, rec domain.SessionRecord) (
 }
 
 // fileQuestions tells the parent what a subagent asks. A chat already shows the
-// user an approval, so only a terminal, or the parent of a subagent the user
-// does not see, hears of one.
+// user an approval or a secret card, so only a terminal, or the parent of a
+// subagent the user does not see, hears of one.
 func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) error {
 	pending, err := w.store.PendingInteractions(ctx, rec.ID)
 	if err != nil {
@@ -400,7 +400,7 @@ func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) e
 		}
 	}
 	for _, item := range pending {
-		if chat && !hidden && item.Kind == domain.ActivityKindApproval {
+		if chat && !hidden && (item.Kind == domain.ActivityKindApproval || item.Secret) {
 			continue
 		}
 		note := "It asks: " + item.Summary + "\nRead the question with pending_list and sessionId " + string(rec.ID) +
@@ -409,11 +409,18 @@ func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) e
 			note = "It waits for an approval: " + item.Summary + "\nThe user does not see it. Read it with pending_list and sessionId " + string(rec.ID) +
 				". Approve it with pending_respond only when the task or the user's words clearly cover it and this session has full access; otherwise ask the user, or report it to your own parent."
 		}
+		if item.Secret {
+			note = "It asks for a secret: " + item.Summary + "\nThe user does not see the card. Decline it with pending_respond and sessionId " + string(rec.ID) +
+				", call request_secret yourself, then send it the file's path with session_send. Never ask for the value in chat."
+		}
 		if !chat {
 			note = "It asks: " + item.Summary + "\nRead the question with `ao session answer " + string(rec.ID) +
 				"`. Answer it when the answer follows from the task or from what the user said; otherwise ask the user."
 			if item.Kind == domain.ActivityKindApproval {
 				note = "It waits for an approval: " + item.Summary + "\nTell the user to switch this session to Chat and answer it in the Subagents tab."
+			}
+			if item.Secret {
+				note = "It asks for a secret: " + item.Summary + "\nTell the user to switch this session to Chat and fill in the card in the Subagents tab. Never ask for the value here."
 			}
 		}
 		if err := w.file(ctx, rec, "ask:"+item.ID, domain.ReportNeedsInput, note, w.takeStopped(rec.ID)); err != nil {

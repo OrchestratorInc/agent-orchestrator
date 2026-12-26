@@ -2045,7 +2045,9 @@ func (q *Queries) ListInterruptedSessions(ctx context.Context, jsonEach interfac
 }
 
 const listPendingInteractions = `-- name: ListPendingInteractions :many
-SELECT a.id, a.kind, a.summary FROM conversation_activities a
+SELECT a.id, a.kind, a.summary,
+    CAST(CASE WHEN json_valid(a.detail_json) THEN json_type(a.detail_json, '$.schema.secretRequest') IS NOT NULL ELSE 0 END AS BOOLEAN) AS secret
+FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
 WHERE (c.session_id = ?1 OR c.current_session_id = ?1)
   AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
@@ -2056,6 +2058,7 @@ type ListPendingInteractionsRow struct {
 	ID      string
 	Kind    domain.ActivityKind
 	Summary string
+	Secret  bool
 }
 
 // An orchestrator's conversation belongs to its project: only current_session_id names the session.
@@ -2068,7 +2071,12 @@ func (q *Queries) ListPendingInteractions(ctx context.Context, sessionID *domain
 	items := []ListPendingInteractionsRow{}
 	for rows.Next() {
 		var i ListPendingInteractionsRow
-		if err := rows.Scan(&i.ID, &i.Kind, &i.Summary); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Summary,
+			&i.Secret,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

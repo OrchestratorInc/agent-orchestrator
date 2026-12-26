@@ -2769,7 +2769,9 @@ ORDER BY MIN(m.sequence);
 
 -- name: ListPendingInteractions :many
 -- An orchestrator's conversation belongs to its project: only current_session_id names the session.
-SELECT a.id, a.kind, a.summary FROM conversation_activities a
+SELECT a.id, a.kind, a.summary,
+    CAST(CASE WHEN json_valid(a.detail_json) THEN json_type(a.detail_json, '$.schema.secretRequest') IS NOT NULL ELSE 0 END AS BOOLEAN) AS secret
+FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
 WHERE (c.session_id = sqlc.arg(session_id) OR c.current_session_id = sqlc.arg(session_id))
   AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'

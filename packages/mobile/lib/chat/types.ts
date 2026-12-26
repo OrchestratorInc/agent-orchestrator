@@ -167,6 +167,8 @@ export type InputProperty = {
 	maximum?: number;
 	minLength?: number;
 	maxLength?: number;
+	/** A secret: typed masked. */
+	writeOnly?: boolean;
 	_meta?: Record<string, unknown>;
 };
 
@@ -276,6 +278,8 @@ export type ActivityDetail = {
 		type?: "object";
 		required?: string[];
 		properties?: Record<string, InputProperty>;
+		/** Set on an agent's request_secret card. */
+		secretRequest?: { reason: string; url?: string };
 	};
 	url?: string;
 	elicitationId?: string;

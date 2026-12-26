@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
@@ -38,7 +39,7 @@ type ProviderKeyService interface {
 	ProviderKeys(context.Context) ([]agentauth.ProviderKey, error)
 	SaveProviderKey(ctx context.Context, name, secret string, device bool) (agentauth.ProviderKey, error)
 	RemoveProviderKey(ctx context.Context, name string) (agentauth.ProviderKey, error)
-	CheckProviderKey(ctx context.Context, name, secret string) (agentauth.ProviderKeyCheck, error)
+	CheckProviderKey(ctx context.Context, name, secret string, reference *domain.SecretReference) (agentauth.ProviderKeyCheck, error)
 }
 
 // AgentEndpointService manages a harness's user-supplied custom API endpoint.
@@ -203,14 +204,14 @@ func (c *AgentAuthController) startUILogin(w http.ResponseWriter, r *http.Reques
 	}
 	var result agentauth.LoginSnapshot
 	var err error
-	if req.Model != "" || req.Device != nil || req.Provider != "" {
+	if req.Model != "" || req.Device != nil || req.Provider != "" || req.Reference != nil {
 		if withOptions, ok := c.Svc.(interface {
 			StartLoginWithOptions(context.Context, string, string, string, agentauth.LoginOptions) (agentauth.LoginSnapshot, error)
 		}); ok {
-			result, err = withOptions.StartLoginWithOptions(r.Context(), chi.URLParam(r, "agent"), req.Method, req.Secret, agentauth.LoginOptions{Model: req.Model, Device: req.Device, Provider: req.Provider})
+			result, err = withOptions.StartLoginWithOptions(r.Context(), chi.URLParam(r, "agent"), req.Method, req.Secret, agentauth.LoginOptions{Model: req.Model, Device: req.Device, Provider: req.Provider, Reference: req.Reference})
 		} else if withModel, ok := c.Svc.(interface {
 			StartLoginWithModel(context.Context, string, string, string, string) (agentauth.LoginSnapshot, error)
-		}); ok && (req.Device == nil || !*req.Device) && req.Provider == "" {
+		}); ok && (req.Device == nil || !*req.Device) && req.Provider == "" && req.Reference == nil {
 			result, err = withModel.StartLoginWithModel(r.Context(), chi.URLParam(r, "agent"), req.Method, req.Secret, req.Model)
 		} else {
 			err = apierr.Invalid("AGENT_AUTH_MODEL_INVALID", "This login method does not accept these options.", nil)
@@ -348,7 +349,7 @@ func (c *AgentAuthController) checkProviderKey(w http.ResponseWriter, r *http.Re
 	if !decodeOne(w, r, &req, "key check request") {
 		return
 	}
-	result, err := svc.CheckProviderKey(r.Context(), chi.URLParam(r, "name"), req.Secret)
+	result, err := svc.CheckProviderKey(r.Context(), chi.URLParam(r, "name"), req.Secret, req.Reference)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

@@ -28,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/secrets"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 )
@@ -84,6 +85,8 @@ func Build() ([]byte, error) {
 			"Code-review runs and findings"),
 		*(&openapi31.Tag{Name: "notifications"}).WithDescription(
 			"Durable dashboard notifications"),
+		*(&openapi31.Tag{Name: "secrets"}).WithDescription(
+			"1Password accounts and the private files that keep secrets out of chat."),
 		*(&openapi31.Tag{Name: "reports"}).WithDescription(
 			"Durable worker reports"),
 		*(&openapi31.Tag{Name: "usage"}).WithDescription(
@@ -1005,6 +1008,18 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	// httpd/controllers: GitHub PAT wire envelopes
 	"ControllersPutGitHubPATRequest": "PutGitHubPATRequest",
 	"GithubpatRepo":                  "GitHubRepo",
+	// Secrets.
+	"DomainSecretReference":                        "SecretReference",
+	"SecretsAccount":                               "SecretAccount",
+	"ControllersSecretAccountIDParam":              "SecretAccountIDParam",
+	"ControllersSecretAccountsResponse":            "SecretAccountsResponse",
+	"ControllersSaveSecretAccountRequest":          "SaveSecretAccountRequest",
+	"ControllersSaveSecretFileRequest":             "SaveSecretFileRequest",
+	"ControllersSaveSecretFileResponse":            "SaveSecretFileResponse",
+	"ControllersRequestConversationSecretRequest":  "RequestConversationSecretRequest",
+	"ControllersRequestConversationSecretResponse": "RequestConversationSecretResponse",
+	"ControllersConversationSecretField":           "ConversationSecretField",
+	"ControllersConversationSecretFile":            "ConversationSecretFile",
 }
 
 // markRequestBodyRequired sets requestBody.required: true on the operation's
@@ -1179,6 +1194,7 @@ func operations() []operation {
 	ops = append(ops, shellTerminalOperations()...)
 	ops = append(ops, repoSetupOperations()...)
 	ops = append(ops, connectorOperations()...)
+	ops = append(ops, secretOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, computerUseOperations()...)
 	ops = append(ops, dictationOperations()...)
@@ -2746,6 +2762,21 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/secrets", id: "requestSessionConversationSecret", tag: "conversations",
+			summary:    "Ask the user for a secret in a private card and wait; the answer names private files, never the value",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.RequestConversationSecretRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.RequestConversationSecretResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/questions", id: "askSessionConversationQuestions", tag: "conversations",
 			summary:    "Ask the user questions in a chat session's question card and wait for the answers",
 			pathParams: []any{controllers.SessionIDParam{}},
@@ -3365,6 +3396,47 @@ func shellTerminalOperations() []operation {
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
+		},
+	}
+}
+
+func secretOperations() []operation {
+	failures := func(extra ...int) []respUnit {
+		statuses := append([]int{http.StatusForbidden, http.StatusServiceUnavailable, http.StatusNotImplemented}, extra...)
+		out := make([]respUnit, 0, len(statuses))
+		for _, status := range statuses {
+			out = append(out, respUnit{status, envelope.APIError{}})
+		}
+		return out
+	}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/secrets/accounts", id: "listSecretAccounts", tag: "secrets",
+			summary: "List the 1Password accounts added in Settings",
+			resps:   append([]respUnit{{http.StatusOK, controllers.SecretAccountsResponse{}}}, failures()...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/secrets/accounts", id: "addSecretAccount", tag: "secrets",
+			summary: "Add a 1Password account",
+			reqBody: controllers.SaveSecretAccountRequest{},
+			resps:   append([]respUnit{{http.StatusOK, secrets.Account{}}}, failures(http.StatusBadRequest)...),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/secrets/accounts/{accountId}", id: "updateSecretAccount", tag: "secrets",
+			summary: "Change a 1Password account's name or address", pathParams: []any{controllers.SecretAccountIDParam{}},
+			reqBody: controllers.SaveSecretAccountRequest{},
+			resps:   append([]respUnit{{http.StatusOK, secrets.Account{}}}, failures(http.StatusBadRequest, http.StatusNotFound)...),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/secrets/accounts/{accountId}", id: "removeSecretAccount", tag: "secrets",
+			summary: "Remove a 1Password account from Settings", pathParams: []any{controllers.SecretAccountIDParam{}},
+			resps: append([]respUnit{{http.StatusNoContent, nil}}, failures(http.StatusNotFound)...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/secrets/files", id: "saveSecretFile", tag: "secrets",
+			summary: "Save a typed secret, or one read from 1Password, in a private file kept for 24 hours",
+			reqBody: controllers.SaveSecretFileRequest{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.SaveSecretFileResponse{}}}, failures(http.StatusBadRequest, http.StatusNotFound)...),
 		},
 	}
 }

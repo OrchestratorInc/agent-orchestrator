@@ -11207,6 +11207,226 @@ paths:
         file paths
       tags:
       - sessions
+  /api/v1/secrets/accounts:
+    get:
+      operationId: listSecretAccounts
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretAccountsResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: List the 1Password accounts added in Settings
+      tags:
+      - secrets
+    post:
+      operationId: addSecretAccount
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveSecretAccountRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretAccount'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Add a 1Password account
+      tags:
+      - secrets
+  /api/v1/secrets/accounts/{accountId}:
+    delete:
+      operationId: removeSecretAccount
+      parameters:
+      - description: 1Password account ID from Settings.
+        in: path
+        name: accountId
+        required: true
+        schema:
+          description: 1Password account ID from Settings.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Remove a 1Password account from Settings
+      tags:
+      - secrets
+    put:
+      operationId: updateSecretAccount
+      parameters:
+      - description: 1Password account ID from Settings.
+        in: path
+        name: accountId
+        required: true
+        schema:
+          description: 1Password account ID from Settings.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveSecretAccountRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretAccount'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Change a 1Password account's name or address
+      tags:
+      - secrets
+  /api/v1/secrets/files:
+    post:
+      operationId: saveSecretFile
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveSecretFileRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveSecretFileResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Save a typed secret, or one read from 1Password, in a private file
+        kept for 24 hours
+      tags:
+      - secrets
   /api/v1/session-import:
     get:
       operationId: scanSessionImport
@@ -14840,6 +15060,70 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Rewrite the durable queue order for undispatched turns
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/conversation/secrets:
+    post:
+      operationId: requestSessionConversationSecret
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestConversationSecretRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestConversationSecretResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Ask the user for a secret in a private card and wait; the answer names
+        private files, never the value
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/conversation/settings:
@@ -27571,6 +27855,8 @@ components:
       type: object
     CheckProviderKeyRequest:
       properties:
+        reference:
+          $ref: '#/components/schemas/SecretReference'
         secret:
           type: string
       type: object
@@ -31870,6 +32156,33 @@ components:
           type: array
       required:
       - results
+      type: object
+    ConversationSecretField:
+      properties:
+        label:
+          type: string
+        name:
+          type: string
+        optional:
+          type: boolean
+        placeholder:
+          type: string
+        secret:
+          type:
+          - "null"
+          - boolean
+      required:
+      - name
+      - label
+      type: object
+    ConversationSecretFile:
+      properties:
+        name:
+          type: string
+        path:
+          type: string
+      required:
+      - path
       type: object
     ConversationSkillResponse:
       properties:
@@ -36259,6 +36572,10 @@ components:
           type: string
         name:
           type: string
+        reference:
+          $ref: '#/components/schemas/SecretReference'
+        unreadable:
+          type: boolean
         withdrawFailed:
           type: boolean
       required:
@@ -37260,6 +37577,44 @@ components:
       required:
       - id
       type: object
+    RequestConversationSecretRequest:
+      properties:
+        fields:
+          items:
+            $ref: '#/components/schemas/ConversationSecretField'
+          type: array
+        label:
+          type: string
+        placeholder:
+          type: string
+        reason:
+          type: string
+        url:
+          type: string
+        value:
+          type: string
+      required:
+      - label
+      - reason
+      type: object
+    RequestConversationSecretResponse:
+      properties:
+        files:
+          items:
+            $ref: '#/components/schemas/ConversationSecretFile'
+          type: array
+        requestId:
+          type: string
+        status:
+          enum:
+          - saved
+          - declined
+          - cancelled
+          - pending
+          type: string
+      required:
+      - status
+      type: object
     RequestMoveBody:
       properties:
         host:
@@ -37748,6 +38103,62 @@ components:
       required:
       - path
       - name
+      type: object
+    SaveSecretAccountRequest:
+      properties:
+        account:
+          type: string
+        name:
+          type: string
+      required:
+      - name
+      - account
+      type: object
+    SaveSecretFileRequest:
+      properties:
+        reference:
+          $ref: '#/components/schemas/SecretReference'
+        value:
+          type: string
+      type: object
+    SaveSecretFileResponse:
+      properties:
+        path:
+          type: string
+      required:
+      - path
+      type: object
+    SecretAccount:
+      properties:
+        account:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+      required:
+      - id
+      - name
+      - account
+      type: object
+    SecretAccountsResponse:
+      properties:
+        accounts:
+          items:
+            $ref: '#/components/schemas/SecretAccount'
+          type: array
+      required:
+      - accounts
+      type: object
+    SecretReference:
+      properties:
+        accountId:
+          type: string
+        reference:
+          type: string
+      required:
+      - accountId
+      - reference
       type: object
     SendConversationMessageRequest:
       properties:
@@ -40963,6 +41374,8 @@ components:
           type: string
         provider:
           type: string
+        reference:
+          $ref: '#/components/schemas/SecretReference'
         secret:
           type: string
       required:
@@ -43362,6 +43775,8 @@ tags:
   name: reviews
 - description: Durable dashboard notifications
   name: notifications
+- description: 1Password accounts and the private files that keep secrets out of chat.
+  name: secrets
 - description: Durable worker reports
   name: reports
 - description: Token usage telemetry for AO sessions

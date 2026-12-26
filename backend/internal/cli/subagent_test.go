@@ -114,7 +114,8 @@ func TestSessionAnswer(t *testing.T) {
 		{"activityKind":"user_input","status":"pending","requestId":"c","summary":"Which color?","detail":{"schema":{"properties":{
 			"color":{"type":"string","title":"Color","description":"Which color?","oneOf":[{"const":"Blue"},{"const":"Green"}]},
 			"codex_other_0":{"type":"string","title":"Color — other answer or additional details","description":"Which color?"}}}}},
-		{"activityKind":"approval","status":"pending","requestId":"a","summary":"rm","detail":{"decisions":[{"id":"allow","label":"Allow Once"}]}}]}`
+		{"activityKind":"approval","status":"pending","requestId":"a","summary":"rm","detail":{"decisions":[{"id":"allow","label":"Allow Once"}]}},
+		{"activityKind":"user_input","status":"pending","requestId":"s","summary":"Shop token","detail":{"schema":{"properties":{"secret_0":{"type":"string"}},"secretRequest":{"reason":"To deploy."}}}}]}`
 	for _, tc := range []struct {
 		name, session string
 		args          []string
@@ -130,6 +131,9 @@ func TestSessionAnswer(t *testing.T) {
 		{"several wait", "mer-1", []string{"Small", "Corn"}, "", "", 2},
 		{"a person approves", "", []string{"allow once", "--request", "a"}, "approvals/a", `{"decisionId":"allow"}`, 0},
 		{"an agent does not", "mer-1", []string{"allow", "--request", "a"}, "", "", 3},
+		{"a person gives a secret", "", []string{"hunter2", "--request", "s"}, "inputs/s", `{"action":"accept","content":{"secret_0":"hunter2"}}`, 0},
+		{"an agent gives none", "mer-1", []string{"hunter2", "--request", "s"}, "", "", 3},
+		{"an agent declines one", "mer-1", []string{"--decline", "--request", "s"}, "inputs/s", `{"action":"decline"}`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", tc.session)

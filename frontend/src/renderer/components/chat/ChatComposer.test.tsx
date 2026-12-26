@@ -5,6 +5,7 @@ import * as dictationUpgrade from "./DictationUpgradeDialog";
 import { dictationClient } from "../../lib/dictation-client";
 import type { DictationEvent } from "../../../shared/dictation";
 import { appI18n } from "../../i18n/instance";
+import { saveSecretFile } from "../../hooks/useSecretAccounts";
 import { purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
@@ -21,7 +22,7 @@ import {
 } from "./ChatComposer";
 import { SendsDirectly } from "./chatBubble";
 import { captureFileReference } from "../../../shared/chat-file-reference";
-import { sendDesktopAnnotationToChat, sendReferenceToChat } from "../../lib/chat-context-bus";
+import { sendDesktopAnnotationToChat, sendReferenceToChat, sendTextToChat } from "../../lib/chat-context-bus";
 import { attachmentURL } from "./messageAttachments";
 import { getApiBaseUrl } from "../../lib/api-client";
 import { TooltipProvider } from "../ui/tooltip";
@@ -57,6 +58,8 @@ import {
 	clearLexicalEditor,
 	drawnComposerPlaceholder as drawnPlaceholder,
 } from "../../test/lexical";
+
+vi.mock("../../hooks/useSecretAccounts", () => ({ useSecretSources: () => [], saveSecretFile: vi.fn() }));
 
 // Every button in the composer relies on the shared styled Tooltip, which needs
 // a TooltipProvider ancestor. `wrapper` survives `rerender`, so every render call
@@ -130,6 +133,52 @@ beforeEach(() => {
 	useUiStore.setState({ chatSendKeyMode: "enter", chatFollowUpMode: "queue" });
 });
 afterEach(() => clearFailedInactiveDraftWritesForTest());
+
+it("saves what follows /secret in a private file and never sends it", async () => {
+	vi.mocked(saveSecretFile).mockResolvedValue("/private/secret-1");
+	const { onSend, field } = renderComposer({ secretHostId: "local" });
+	await typeAndPressInLexicalEditor(field, "/secret sk-live-1", "Enter");
+	expect(composerWireText(field)).toBe("");
+	const dialog = await screen.findByRole("dialog");
+	expect(within(dialog).getByLabelText("Value")).toHaveAttribute("type", "password");
+	expect(within(dialog).getByLabelText("Value")).toHaveValue("sk-live-1");
+	await userEvent.type(within(dialog).getByLabelText("Name"), "API_KEY");
+	await userEvent.click(within(dialog).getByRole("button", { name: "Add to message" }));
+	await waitFor(() => expect(composerWireText(field)).toContain('API_KEY (saved in "/private/secret-1"'));
+	expect(saveSecretFile).toHaveBeenCalledWith({ value: "sk-live-1" }, "local");
+	expect(composerWireText(field)).not.toContain("sk-live-1");
+	expect(onSend).not.toHaveBeenCalled();
+});
+
+it("keeps a long paste after /secret out of the attachments", async () => {
+	const onStageAttachments = vi.fn().mockResolvedValue([".ao/attachments/attachment-a.txt"]);
+	const { field } = renderComposer({ secretHostId: "local", draftSessionId: "secret-paste", onStageAttachments });
+	await typeInLexicalEditor(field, "/Secret ");
+	fireEvent.paste(field, { clipboardData: textClipboard("k".repeat(6000)) });
+	expect(onStageAttachments).not.toHaveBeenCalled();
+	await waitFor(() => expect(composerWireText(field)).toContain("kkkk"));
+	await typeAndPressInLexicalEditor(field, "", "Enter");
+	expect(within(await screen.findByRole("dialog")).getByLabelText("Value")).toHaveValue("k".repeat(6000));
+});
+
+it("shows a secret's chip again when its draft is restored", async () => {
+	const wire = 'API_KEY (saved in "/private/secret-1"; read it inside commands and never print it)';
+	writeChatComposerText("secret-restored", `Use ${wire} now`);
+	const { field } = renderComposer({ secretHostId: "local", draftSessionId: "secret-restored" });
+	await waitFor(() => expect(field).toHaveTextContent("Use API_KEY now"));
+	expect(composerWireText(field)).toBe(`Use ${wire} now`);
+});
+
+it("never saves what follows /secret in the draft", async () => {
+	const { field } = renderComposer({ secretHostId: "local", draftSessionId: "secret-draft" });
+	await typeInLexicalEditor(field, "/secret sk-live-1");
+	fireEvent(window, new Event("blur"));
+	expect(readChatSessionDraft("secret-draft").composer.text).toBe("/secret ");
+	expect(composerWireText(field)).toBe("/secret sk-live-1");
+	act(() => { sendTextToChat("secret-draft", "Fix this comment"); });
+	expect(composerWireText(field)).toContain("Fix this comment");
+	expect(JSON.stringify(readChatSessionDraft("secret-draft"))).not.toContain("sk-live-1");
+});
 
 describe("send key preference", () => {
 	it("inserts a newline on Enter in the Cmd/Ctrl+Enter mode", async () => {

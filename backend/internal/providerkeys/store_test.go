@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestSavePersistsKeysWithoutReplacingOtherProviders(t *testing.T) {
@@ -159,4 +161,41 @@ func TestUnpublishingNeverDropsOwnershipWhileStillPublished(t *testing.T) {
 			t.Fatal("still published although the device marker was cleared first")
 		}
 	})
+}
+
+func TestLinkedKeyNeverStoresItsValue(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	reference := domain.SecretReference{AccountID: "work", Reference: "op://Work/OpenRouter/key"}
+	if err := Save(ctx, dir, "OPENROUTER_API_KEY", "typed-value"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveReference(ctx, dir, "OPENROUTER_API_KEY", reference, "vault-value"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(ctx, dir, "XAI_API_KEY", "other"); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := Load(dir)
+	if err != nil || keys["OPENROUTER_API_KEY"] != "vault-value" || keys["XAI_API_KEY"] != "other" {
+		t.Fatalf("Load = %v, %v", keys, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		data, _ := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if strings.Contains(string(data), "vault-value") || strings.Contains(string(data), "typed-value") {
+			t.Fatalf("%s holds a value of the linked key: %s", entry.Name(), data)
+		}
+	}
+	if err := Remove(ctx, dir, "OPENROUTER_API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	references, err := References(dir)
+	keys, loadErr := Load(dir)
+	if err != nil || loadErr != nil || len(references) != 0 || keys["OPENROUTER_API_KEY"] != "" {
+		t.Fatalf("after Remove: references %v, keys %v, %v, %v", references, keys, err, loadErr)
+	}
 }

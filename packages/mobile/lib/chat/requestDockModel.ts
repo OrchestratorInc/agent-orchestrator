@@ -1,5 +1,5 @@
 import { requestPresentation } from "./chatPresentation";
-import { elicitationPromptCopy, groupedQuestionInputs, humanizeInputName, inputOptions, safeHttpURL } from "./elicitationModel";
+import { elicitationPromptCopy, groupedQuestionInputs, humanizeInputName, inputOptions, safeHttpURL, secretRequestNote } from "./elicitationModel";
 import { pendingApproval, pendingInput, type ConversationActivity, type ConversationSnapshot, type InputProperty } from "./types";
 
 /**
@@ -55,7 +55,7 @@ export type RequestDockModel = {
 	requestId?: string;
 	/** Where the full card sits, for the cases the dock hands back to it. */
 	sequence: number;
-	/** Why an approval is asked, beside what it asks to run. */
+	/** Why an approval or a secret is asked for. */
 	reason?: string;
 	/** The command an approval would run, verbatim. */
 	command?: string;
@@ -106,6 +106,7 @@ export function requestDockModel(
 		title,
 		requestId: input.requestId,
 		sequence: input.sequence,
+		reason: secretRequestNote(input),
 		busy: pending.input,
 	};
 	const prompt = elicitationPromptCopy(input.detail?.message || input.detail?.schema?.description || input.summary) ?? "";
