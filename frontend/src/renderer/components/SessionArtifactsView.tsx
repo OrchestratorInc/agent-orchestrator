@@ -1270,9 +1270,11 @@ export function SessionArtifactsView({
 							/>
 							</ListedArtifactPathsContext.Provider>
 						</ArtifactZoomContext.Provider>
-					) : showingHtmlSource && hasHtmlPreview && previewVersion === null && selectedFile.data?.contentTruncated ? (
+					) : showingHtmlSource && hasHtmlPreview && previewVersion === null && selectedFile.data?.contentTruncated && !editingFile ? (
 						// Too large to read as text, so neither shown nor edited
-						// here; its page still renders.
+						// here; its page still renders. An edit already open
+						// keeps its editor, and its unsaved draft, even when a
+						// later read of the grown file is cut short.
 						<PanelMessage
 							action={(
 								<Button onClick={() => { setEditingPath(null); setHtmlSourcePath(null); }} size="sm" type="button" variant="secondary">
