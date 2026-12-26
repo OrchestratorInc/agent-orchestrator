@@ -189,6 +189,10 @@ export async function clearPendingSend(key: string, id: string): Promise<void> {
 	if ((await readPendingSend(key))?.id === id) await AsyncStorage.removeItem(key);
 }
 
+export function deliveryUncertain(cause: unknown): boolean {
+	return typeof cause === "object" && cause !== null && "deliveryUncertain" in cause && cause.deliveryUncertain === true;
+}
+
 /**
  * Whether a failed send is shown as a banner. One with files that failed in
  * this composer is still in it, text and files, and the composer says so: its

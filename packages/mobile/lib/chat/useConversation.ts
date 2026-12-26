@@ -1408,8 +1408,10 @@ function restoredPendingSend(saved: PendingSendRecord, reviewId?: string): Pendi
 	return {
 		...saved, state: "failed", restored: true,
 		error: reviewId && saved.hasAttachments
-			? "Check review history. If the reply is absent, discard it here, then reattach the files and send again."
-			: "Delivery may have succeeded. Retry with the same message or discard it after checking the conversation.",
+			? "Check the history. If the reply is missing, discard it here and attach the files again."
+			: saved.hasAttachments
+				? "Retry resends the original files only if needed."
+				: "Retry uses the original message to avoid duplicates.",
 	};
 }
 

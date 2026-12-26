@@ -19,6 +19,7 @@ import { fastPendingKey, rememberFastModel, usePendingFast } from "./learnedFast
 import { turnSettingsParts } from "./turnSettingsModel";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { AppSymbol } from "../AppSymbol";
+import { InlineBanner } from "../InlineBanner";
 import { FreshnessDot } from "../FreshnessDot";
 import { rowDividerWidth } from "../divider";
 import { FLOATING_SHADOW_TIGHT } from "../floatingShadow";
@@ -84,7 +85,7 @@ import { isReplyId } from "./messageReactions";
 import { type MessageSource, sourceOfExcerpt } from "./messageFinder";
 import { ReplyPreview } from "./ReplyPreview";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
-import { afterDraftWrites } from "./pendingSend";
+import { afterDraftWrites, deliveryUncertain } from "./pendingSend";
 import { composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { COMPOSER_MAX_CHARS, longPasteIn, pastedTextAttachment } from "./longPaste";
@@ -142,12 +143,8 @@ const DICTATION_INSET = space.md;
  */
 const sendsInFlight = new Map<string, string>();
 const failedSendListeners = new Map<string, Set<(text: string, references: ComposerReference[]) => void>>();
-/** Whether a failed send left a record the daemon may already hold (useConversation's `deliver`). */
 const SEND_AGAIN_COPY = "Send again to retry.";
 
-function deliveryUncertain(cause: unknown): boolean {
-	return typeof cause === "object" && cause !== null && (cause as { deliveryUncertain?: unknown }).deliveryUncertain === true;
-}
 function sendFailed(draftKey: string, text: string, references: ComposerReference[]) {
 	for (const listener of [...(failedSendListeners.get(draftKey) ?? [])]) listener(text, references);
 }
@@ -183,7 +180,8 @@ function Composer({
 	configOptions,
 	models,
 	steerUnavailable,
-	pending,
+	pending: sending,
+	resolvingSend,
 	interrupting,
 	disabled: disabledProp,
 	lockedPlaceholder,
@@ -271,6 +269,7 @@ function Composer({
 	models: ChatModel[];
 	steerUnavailable?: boolean;
 	pending?: boolean;
+	resolvingSend?: boolean;
 	interrupting?: boolean;
 	disabled?: boolean;
 	/**
@@ -411,6 +410,7 @@ function Composer({
 	/** Checks the machine again now: the round button's face while it can't be reached. */
 	onRetryMachine?(): void;
 }) {
+	const pending = sending || resolvingSend;
 	const locked = lockedPlaceholder !== undefined;
 	const disabled = disabledProp || locked;
 	const t = useTheme();
@@ -1229,7 +1229,7 @@ function Composer({
 		: primary === "stopTurn"
 		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"
-			? <Pressable accessibilityRole="button" accessibilityLabel={sendLabel} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
+			? <Pressable accessibilityRole="button" accessibilityLabel={sendLabel} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{!resolvingSend && (pending || submitting) ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
 			: <Pressable
 				accessibilityRole="button"
 				accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
@@ -1367,6 +1367,7 @@ function Composer({
 			</View> : null}
 		</ScrollView>
 	</Animated.View> : null;
+	const composerError = localError || attachmentNotice || voice.error;
 	return (
 		// The dock holds its resting inset at all times and rides the keyboard's own
 		// progress to close the difference, so its distance to the keyboard is
@@ -1378,18 +1379,14 @@ function Composer({
 			{chips}
 			{/* Composer-local only. Conversation and action failures are banners above
 			    the timeline; echoing them here showed one failure twice. */}
-			{heldSendId ? <View style={styles.errorRow}>
-				<Text accessibilityRole="alert" style={[styles.error, styles.errorText]}>{localError || attachmentNotice || voice.error || `${heldSendError || "Delivery failed."} ${SEND_AGAIN_COPY}`}</Text>
-				<Pressable
-					accessibilityRole="button"
-					accessibilityLabel="Discard the failed message"
-					android_ripple={buttonFeedback.android_ripple}
-					onPress={() => { haptics.tap(); setLocalError(undefined); onDiscardHeldSend?.(heldSendId); }}
-					style={({ pressed }) => [styles.errorAction, pressed && buttonFeedback.pressed]}
-				>
-					<Text style={styles.errorActionText}>Discard</Text>
-				</Pressable>
-			</View> : localError || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{localError || attachmentNotice || voice.error}</Text> : null}
+			{heldSendId ? (
+				<InlineBanner
+					inComposer tone="warning" icon="warning"
+					title={composerError || `${heldSendError || "Delivery failed."} ${SEND_AGAIN_COPY}`}
+					secondary="Discard" secondaryLabel="Discard the failed message"
+					onSecondary={() => { setLocalError(undefined); onDiscardHeldSend?.(heldSendId); }}
+				/>
+			) : composerError ? <InlineBanner inComposer tone="danger" icon="error" title={composerError} /> : null}
 			{notice}
 			{visibleQueuedMessages.length ? <View accessibilityRole="list" style={styles.queueDock}>
 				{visibleQueuedMessages.map((entry, index) => {
@@ -1555,7 +1552,7 @@ function Composer({
 							onFocus={() => { setFocused(true); keyboardSend.focused(); }}
 							onBlur={() => { setFocused(false); blurred(); }}
 							placeholder={placeholder}
-							placeholderTextColor={t.textFaint}
+							placeholderTextColor={t.textTertiary}
 							maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
 							// No height of its own: a multiline field grows with its text
 							// between the rule's min and max and then scrolls. Setting the
@@ -1691,10 +1688,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// No fill: the conversation scrolls on behind the dock, under the chips' and
 	// the composer's own glass.
 	floatingDock: { backgroundColor: "transparent" },
-	errorRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
-	errorText: { flex: 1, minWidth: 0 },
-	errorAction: { minHeight: touchTarget, justifyContent: "center", paddingHorizontal: space.xs, marginBottom: space.xs },
-	errorActionText: { fontFamily: "DMSans_600SemiBold", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600", color: t.textSecondary },
 	// Attach at one bottom corner, the round button at the other, a touch target
 	// tall: the field's row when the pill is closed, the controls row when open.
 	corner: { position: "absolute", bottom: space.xs, height: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs },

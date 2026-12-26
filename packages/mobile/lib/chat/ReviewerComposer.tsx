@@ -1,9 +1,10 @@
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { ActivityIndicator, Pressable, TextInput, View, type TextInputInstance } from "react-native";
 import Animated from "react-native-reanimated";
 import { AppSymbol } from "../AppSymbol";
+import { InlineBanner } from "../InlineBanner";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -22,6 +23,7 @@ import { COMPOSER_MAX_CHARS } from "./longPaste";
 import { useSettledField } from "./useSettledField";
 import { COMPOSER_FIELD_HEIGHT, COMPOSER_RADIUS, composerStyleRules } from "./composerStyles";
 import type { ChatImage, ChatResource } from "./types";
+import { deliveryUncertain } from "./pendingSend";
 import { composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
@@ -29,7 +31,7 @@ import { useImagePaste } from "./useImagePaste";
 const MAX_FILE_BYTES = 500_000;
 
 /** Reviewer-only composer: send/attachments/interrupt, deliberately no session actions. */
-export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnabled = true, onSend, onAcknowledgeSend, completedRetry, onInterrupt, restingInset, dockRiseOverride }: {
+export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnabled = true, onSend, onAcknowledgeSend, completedRetry, resolvingSend, onInterrupt, restingInset, dockRiseOverride }: {
 	/** Where unsent attachments live, so a pick that outlives this composer still lands (see composerAttachments.ts). */
 	attachmentKey: string;
 	busy: boolean;
@@ -37,6 +39,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 	attachmentsEnabled?: boolean;
 	onSend(text: string, images?: ChatImage[], resources?: ChatResource[]): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
+	resolvingSend?: boolean;
 	completedRetry?: { id: string; draftText: string };
 	onInterrupt(): Promise<void>;
 	/** The dock's inset with the keyboard down; see ChatComposer. */
@@ -114,7 +117,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 
 	const submit = async (from: "button" | "keyboard" = "button") => {
 		const text = latestText.current;
-		if (submitting || stopped || (!text.trim() && !attachments.length)) return;
+		if (submitting || resolvingSend || stopped || (!text.trim() && !attachments.length)) return;
 		if (from === "keyboard") keyboardSend.begin();
 		// Only what this send submitted; see ChatComposer.
 		const sentKey = attachmentKey;
@@ -125,7 +128,9 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 			setText(""); forgetComposerAttachments(sentKey, sent);
 			await onAcknowledgeSend(id);
 			haptics.success();
-		} catch (cause) { setError(cause instanceof Error ? cause.message : "Could not send this reply."); }
+		} catch (cause) {
+			if (!deliveryUncertain(cause)) setError(cause instanceof Error ? cause.message : "Could not send this reply.");
+		}
 		finally { setSubmitting(false); }
 	};
 
@@ -134,10 +139,11 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 	// inset and rides the keyboard to close the difference on the chat
 	// composer's own ride (see composerDock), so the two sit in the same place.
 	const dockRise = useComposerDockRise(restingInset, dockRiseOverride);
-	const sendDisabled = stopped || submitting || (!text.trim() && !attachments.length);
+	const sendDisabled = stopped || submitting || resolvingSend || (!text.trim() && !attachments.length);
 	const send = (from?: "keyboard") => { if (!sendDisabled) settle(() => { void submit(from); }); };
+	const composerError = error || attachmentNotice || voice.error;
 	return <Animated.View style={[styles.dock, { paddingBottom: restingInset }, dockRise]}>
-		{error || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{error || attachmentNotice || voice.error}</Text> : null}
+		{composerError ? <InlineBanner inComposer tone="danger" icon="error" title={composerError} /> : null}
 		<View style={[styles.composer, stopped && inactive]}>
 			<ComposerGlass radius={COMPOSER_RADIUS} />
 			<ComposerMenuAnchor>
@@ -151,7 +157,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 				    The wrapper holds the field's place in the row, so it hides with it.
 				    While the reviewer works there is no Send, only Stop, so Return is still
 				    taken but does nothing, rather than turning into a newline for that turn. */}
-				<HardwareReturn style={[styles.inputSlot, listening && hiddenField]} enabled={!stopped && !submitting} onReturn={() => { if (!busy) send("keyboard"); }}>
+				<HardwareReturn style={[styles.inputSlot, listening && hiddenField]} enabled={!stopped && !submitting && !resolvingSend} onReturn={() => { if (!busy) send("keyboard"); }}>
 					<TextInput
 						ref={inputRef}
 						onLayout={pasteLayout}
@@ -161,7 +167,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 						onFocus={keyboardSend.focused}
 						onBlur={blurred}
 						placeholder={stopped ? "Reviewer is stopped" : "Reply to reviewer…"}
-						placeholderTextColor={t.textFaint}
+						placeholderTextColor={t.textTertiary}
 						{...textSelectionColors(t)}
 						multiline
 						maxLength={COMPOSER_MAX_CHARS}
