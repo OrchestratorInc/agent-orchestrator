@@ -1134,7 +1134,7 @@ function EmptyArtifacts({ workspaces, illustration = true, className, triggerRef
 	if (!agentReady && !hasCloudProject) {
 		return (
 			<EmptyState
-				actions={<Button ref={triggerRef} variant="primary" size="sm" onClick={() => openGlobalSettings("harness")}>{t("artifacts.noAgent.action")}</Button>}
+				actions={<Button ref={triggerRef ? (node) => { triggerRef.current = node; } : undefined} variant="primary" size="sm" onClick={() => openGlobalSettings("harness")}>{t("artifacts.noAgent.action")}</Button>}
 				className={className}
 				description={t("artifacts.noAgent.description")}
 				title={t("artifacts.noAgent.title")}
@@ -1198,9 +1198,10 @@ function CreateArtifactMenu({
 	const hasCloudProject = projects.some((project) => project.kind === CLOUD_PROJECT_KIND);
 	const disabledReason = localBlocked && !hasCloudProject ? localDisabledReason : undefined;
 	const disabled = pending || Boolean(disabledReason);
+	const setButtonRef = disabledReason || !triggerRef ? undefined : (node: HTMLButtonElement | null) => { triggerRef.current = node; };
 	const trigger =
 		label === "new" ? (
-			<Button ref={disabledReason ? undefined : triggerRef} loading={pending} type="button" size="icon-sm"
+			<Button ref={setButtonRef} loading={pending} type="button" size="icon-sm"
 				variant="quiet"
 				className={className}
 				disabled={disabled}
@@ -1209,7 +1210,7 @@ function CreateArtifactMenu({
 				<Plus aria-hidden="true" className="size-icon-sm" />
 			</Button>
 		) : (
-			<Button ref={disabledReason ? undefined : triggerRef} loading={pending} loadingLabel={t("artifacts.creating")} size="sm" className={className} disabled={disabled}>
+			<Button ref={setButtonRef} loading={pending} loadingLabel={t("artifacts.creating")} size="sm" className={className} disabled={disabled}>
 				{t("artifacts.create")}
 				<ChevronDown aria-hidden="true" className="size-icon-sm" />
 			</Button>
@@ -1218,7 +1219,7 @@ function CreateArtifactMenu({
 		return (
 			<Tooltip>
 				<TooltipTrigger asChild>
-					<span ref={triggerRef} tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
+					<span data-artifacts-fallback="" ref={triggerRef} tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
 						{trigger}
 					</span>
 				</TooltipTrigger>
