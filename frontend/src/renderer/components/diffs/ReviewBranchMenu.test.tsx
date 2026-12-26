@@ -134,6 +134,22 @@ describe("ReviewBranchMenu", () => {
 		expect(screen.getByRole("menuitem", { name: "No matching branches" })).toBeInTheDocument();
 	});
 
+	it("finds a Greek branch whichever lowercase sigma the search uses", async () => {
+		renderMenu({ rows: [...baseRows, branchRow({ id: "local:feature/ΟΣ", name: "feature/ΟΣ" }), branchRow({ id: "local:ΟΣΑ", name: "ΟΣΑ" })] });
+		await openMenu();
+		const search = screen.getByRole("searchbox", { name: "Search branches" });
+		const found = () => screen.getAllByRole("menuitemradio").map((row) => within(row).getByText(/Σ/).textContent);
+		await userEvent.type(search, "feature/οσ");
+		expect(found()).toEqual(["feature/ΟΣ"]);
+		await userEvent.clear(search);
+		await userEvent.type(search, "feature/ος");
+		expect(found()).toEqual(["feature/ΟΣ"]);
+		// A typed capital Σ ending the query still matches it mid-word.
+		await userEvent.clear(search);
+		await userEvent.type(search, "ΟΣ");
+		expect(found()).toEqual(["feature/ΟΣ", "ΟΣΑ"]);
+	});
+
 	it("shows a cut-off branch name in full on hover, and only when it is cut off", async () => {
 		const longName = "origin/ao/dev/market-place-13/root-orchestrator";
 		// jsdom has no layout: a name wider than 20 characters overflows its row.
