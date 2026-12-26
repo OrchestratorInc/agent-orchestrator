@@ -1,9 +1,9 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { actOnAgentUILogin, cancelAgentUILogin, getAgentUILogin, startAgentUILogin, submitAgentUILoginCode, type AgentLoginSnapshot, fetchCatalogProviders, startCatalogKeyLogin } from "../../../hooks/useAgentAuth";
-import { isAgentLoginPending } from "../../../lib/agent-login-lifecycle";
+import { isAgentLoginPending, pendingAgentLogins, subscribeAgentLogins } from "../../../lib/agent-login-lifecycle";
 import { checkProviderKey, removeProviderKey } from "../../../hooks/useProviderKeys";
 import { aoBridge } from "../../../lib/bridge";
 import { HarnessLoginPanel } from "./HarnessLoginPanel";
@@ -127,6 +127,42 @@ describe("HarnessLoginPanel", () => {
 		expect(screen.getByRole("button", { name: "Save and verify" })).toBeDisabled();
 		expect(startCatalogKeyLogin).not.toHaveBeenCalled();
 	});
+	it("retries catalog discovery without reopening the panel", async () => {
+		vi.mocked(fetchCatalogProviders).mockRejectedValueOnce(new Error("Offline"))
+			.mockResolvedValueOnce([{ id: "zeta", name: "Zeta AI", env: "ZETA_API_KEY", models: 2 }]);
+		render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "provider_key", label: "Provider API key", secret: true }]} onVerify={vi.fn()} onClose={vi.fn()} />);
+		expect(await screen.findByRole("alert")).toHaveTextContent("Offline");
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(await screen.findByRole("button", { name: "Provider" })).toBeEnabled();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("closes after an immediate Codex account replacement even when Settings renders the pending task", async () => {
+		const start = vi.fn().mockResolvedValue({ ...snapshot, id: "", method: "access_token", status: "succeeded" });
+		const onClose = vi.fn();
+		function Settings() {
+			const pending = useSyncExternalStore(subscribeAgentLogins, pendingAgentLogins);
+			const [open, setOpen] = useState(true);
+			return open ? <HarnessLoginPanel agentId="codex" methods={[{ id: "access_token", label: "Access token", secret: true }]}
+				account={{ named: false, start }} onVerify={async () => true} onClose={(signedIn) => { onClose(signedIn); setOpen(false); }} />
+				: <p>{pending.size ? "Waiting" : "Account row"}</p>;
+		}
+		render(<Settings />);
+		await userEvent.type(screen.getByLabelText("Access token", { selector: "input" }), " synthetic{Enter}");
+		expect(start).toHaveBeenCalledWith("access_token", "synthetic", "", undefined);
+		expect(await screen.findByText("Account row")).toBeVisible();
+		expect(onClose).toHaveBeenCalledWith(true);
+	});
+
+	it("never moves a typed credential into another method when the plan changes", async () => {
+		const props = { agentId: "codex" as const, onVerify: vi.fn(), onClose: vi.fn() };
+		const token = { id: "access_token", label: "Access token", secret: true };
+		const view = render(<HarnessLoginPanel {...props} methods={[methods[2], token]} />);
+		await userEvent.type(screen.getByLabelText("API key"), "example");
+		view.rerender(<HarnessLoginPanel {...props} methods={[token]} />);
+		expect(screen.queryByDisplayValue("example")).toBeNull();
+	});
+
 	it("drops a model list that arrives after switching to another provider", async () => {
 		const user = userEvent.setup();
 		let answer: (value: Awaited<ReturnType<typeof checkProviderKey>>) => void = () => undefined;
@@ -716,16 +752,46 @@ describe("HarnessLoginPanel", () => {
 		expect(cancelAgentUILogin).toHaveBeenCalledWith("codex", "login-1", undefined);
 	});
 
-	it("expires a missing login operation and stops polling", async () => {
-		vi.mocked(startAgentUILogin).mockResolvedValue({ ...snapshot, method: "browser", deviceCode: undefined });
-		vi.mocked(getAgentUILogin).mockRejectedValue(Object.assign(new Error("Login no longer exists"), { code: "AGENT_AUTH_OPERATION_NOT_FOUND" }));
-		const { user } = setup();
-		await user.click(screen.getByRole("button", { name: "ChatGPT in browser" }));
-		expect(await screen.findByText("Sign-in expired. Start again to get a fresh sign-in link or code.")).toBeVisible();
-		expect(screen.getByRole("button", { name: "ChatGPT in browser" })).toBeEnabled();
-		expect(screen.queryByRole("button", { name: "Open sign-in page" })).toBeNull();
-		await new Promise((resolve) => setTimeout(resolve, 1_100));
-		expect(getAgentUILogin).toHaveBeenCalledTimes(1);
+	it("discards a poll that finishes during cancellation and keeps a failed stop retryable", async () => {
+		vi.useFakeTimers();
+		try {
+			let finishPoll!: (value: AgentLoginSnapshot) => void;
+			let rejectStop!: (reason: Error) => void;
+			vi.mocked(getAgentUILogin).mockReturnValueOnce(new Promise((resolve) => { finishPoll = resolve; }));
+			vi.mocked(cancelAgentUILogin).mockReturnValueOnce(new Promise((_, reject) => { rejectStop = reject; }));
+			const { onVerify, onClose } = setup();
+			await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Device code" })); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+			fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+			await act(async () => finishPoll({ ...snapshot, status: "succeeded" }));
+			await act(async () => rejectStop(new Error("Still stopping")));
+			await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+			expect(onVerify).not.toHaveBeenCalled();
+			expect(screen.getByRole("alert")).toHaveTextContent("Still stopping");
+			await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel" })); });
+			expect(onClose).toHaveBeenCalledWith(false);
+		} finally { vi.useRealTimers(); }
+	});
+
+	it("expires a missing login, stops polling, and lets the keyboard start a fresh operation", async () => {
+		vi.useFakeTimers();
+		try {
+			vi.mocked(getAgentUILogin).mockRejectedValueOnce(Object.assign(new Error("Gone"), { code: "AGENT_AUTH_OPERATION_NOT_FOUND" }));
+			vi.mocked(startAgentUILogin).mockResolvedValueOnce(snapshot).mockResolvedValueOnce({ ...snapshot, id: "fresh", deviceCode: "NEW-CODE" });
+			const { user, onClose } = setup();
+			await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Device code" })); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+			expect(screen.getByText("Sign-in expired. Start again to get a fresh sign-in link or code.")).toBeVisible();
+			expect(screen.queryByRole("button", { name: "Open sign-in page" })).toBeNull();
+			expect(screen.queryByText(snapshot.deviceCode!)).toBeNull();
+			expect(getAgentUILogin).toHaveBeenCalledTimes(1);
+			expect(screen.getByRole("button", { name: "Device code" })).toHaveFocus();
+			vi.useRealTimers();
+			await user.keyboard("{Enter}");
+			expect(await screen.findByText("NEW-CODE")).toBeVisible();
+			await user.keyboard("{Escape}");
+			expect(onClose).toHaveBeenCalledWith(false);
+		} finally { vi.useRealTimers(); }
 	});
 
 	it("retries a transient polling failure and still verifies completion", async () => {

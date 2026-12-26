@@ -48,6 +48,10 @@ export function HarnessSettingsSection({
 	const connected = useConnectedHosts();
 	const [selectedHostId, setSelectedHostId] = useState(hostId ?? LOCAL_HOST);
 	useEffect(() => setSelectedHostId(hostId ?? LOCAL_HOST), [hostId]);
+	const where = cloudView ? CLOUD_WHERE : selectedHostId;
+	const [loginDismissed, setLoginDismissed] = useState(false);
+	useEffect(() => setLoginDismissed(false), [startLogin, focusAgentId, hostId]);
+	const startLocalLogin = startLogin && !loginDismissed && initialView === "local" && view === "local" && selectedHostId === (hostId ?? LOCAL_HOST);
 	const remoteOffline = selectedHostId !== LOCAL_HOST && !connected.includes(selectedHostId);
 	// An open harness page replaces the list, so its search and filters step aside.
 	const [detailOpen, setDetailOpen] = useState(false);
@@ -61,6 +65,7 @@ export function HarnessSettingsSection({
 		...(remoteOffline ? [{ value: selectedHostId, label: t("remote.hostLabel", { hostId: selectedHostId }), group: t("remote.hosts") }] : []),
 	];
 	const pickWhere = (value: string) => {
+		if (startLogin && value !== where) setLoginDismissed(true);
 		const next: HarnessView = value === CLOUD_WHERE ? "cloud" : "local";
 		if (next === "local") setSelectedHostId(value);
 		setView(next);
@@ -78,7 +83,7 @@ export function HarnessSettingsSection({
 			</label>
 			{whereOptions.length > 1 ? <SettingsOptionMenu
 				aria-label={t("settings.harness.runsOn")}
-				value={cloudView ? CLOUD_WHERE : selectedHostId}
+				value={where}
 				options={whereOptions}
 				onChange={pickWhere}
 				triggerClassName="w-fit max-w-60 shrink-0"
@@ -87,7 +92,7 @@ export function HarnessSettingsSection({
 		</div>) : null}
 	>
 		{showToolbar && !cloudView && selectedHostId !== LOCAL_HOST && !remoteOffline ? <p className="text-xs text-muted-foreground">{t("settings.harness.remoteBrowserAuthNote")}</p> : null}
-		{cloudView ? <CloudHarnessContent focusAgentId={focusAgentId} search={search} onDetailChange={setDetailOpen} /> : remoteOffline ? <p className="text-xs text-error" role="alert">{t("remote.hostOffline")}</p> : <LocalHarnessContent key={selectedHostId} focusAgentId={focusAgentId} hostId={selectedHostId === LOCAL_HOST ? undefined : selectedHostId} search={search} onDetailChange={setDetailOpen} startLogin={startLogin && selectedHostId === (hostId ?? LOCAL_HOST)} showDiagnostics={selectedHostId === (hostId ?? LOCAL_HOST) ? showDiagnostics : undefined} />}
+		{cloudView ? <CloudHarnessContent focusAgentId={focusAgentId} search={search} onDetailChange={setDetailOpen} /> : remoteOffline ? <p className="text-xs text-error" role="alert">{t("remote.hostOffline")}</p> : <LocalHarnessContent key={selectedHostId} focusAgentId={focusAgentId} hostId={selectedHostId === LOCAL_HOST ? undefined : selectedHostId} search={search} onDetailChange={setDetailOpen} startLogin={startLocalLogin} showDiagnostics={selectedHostId === (hostId ?? LOCAL_HOST) ? showDiagnostics : undefined} />}
 	</SettingsSection>;
 }
 
