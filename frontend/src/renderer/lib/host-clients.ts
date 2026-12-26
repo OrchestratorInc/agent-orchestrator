@@ -10,6 +10,7 @@ const hosts = new Map<HostId, ConnectedHost>();
 const clients = new Map<HostId, ReturnType<typeof createClient<paths>>>();
 const listeners = new Set<() => void>();
 let snapshot: HostId[] = [];
+let shownLabels: ReadonlyMap<HostId, string> = new Map();
 
 function publish(): void {
 	snapshot = [...hosts.keys()];
@@ -39,7 +40,22 @@ export function isQuickTunnelHost(hostId: HostId): boolean {
 }
 
 export function labelForHost(hostId: HostId): string | undefined {
-	return hosts.get(hostId)?.label;
+	return shownLabels.get(hostId) ?? hosts.get(hostId)?.label;
+}
+
+/** Names machines show while their renames are out, by host id. */
+export function shownHostLabels(): ReadonlyMap<HostId, string> {
+	return shownLabels;
+}
+
+/** Shows `label` for the machine at once, or its saved name again without one. */
+export function showHostLabel(hostId: HostId, label?: string): void {
+	if (shownLabels.get(hostId) === label) return;
+	const next = new Map(shownLabels);
+	if (label === undefined) next.delete(hostId);
+	else next.set(hostId, label);
+	shownLabels = next;
+	publish();
 }
 
 export function clientForHost(hostId: HostId) {

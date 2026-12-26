@@ -68,6 +68,7 @@ import { type AppShortcutId, effectiveShortcutBindings, shortcutBindingKeys } fr
 import {
 	ContextMenu,
 	ContextMenuContent,
+	ContextMenuItem,
 	ContextMenuTrigger,
 } from "./ui/context-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
@@ -150,7 +151,7 @@ import { type BotWorkspace, isProjectBotWorkspace, ProjectOrchestratorsRail, sid
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
-import type { RemoteHost } from "../hooks/useRemoteHosts";
+import { renameRemoteHost, type RemoteHost } from "../hooks/useRemoteHosts";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
 import { sessionUiKey } from "../lib/hosts";
@@ -871,6 +872,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		? sessionUiKey(selection.activeRemoteSessionId, selection.activeRemoteHostId)
 		: selection.activeSessionId;
 	const expandedBots = useSidebarViewStore((state) => state.expandedBots);
+	const collapsedHostIds = useSidebarViewStore((state) => state.collapsedHostIds);
 	const setWorkersExpanded = useSidebarViewStore((state) => state.setWorkersExpanded);
 	const sessionsOpen = useSidebarViewStore((state) => state.sessionsOpen);
 	const setSessionsOpen = useSidebarViewStore((state) => state.setSessionsOpen);
@@ -897,9 +899,10 @@ export const SidebarV2 = memo(function SidebarV2({
 		const all: string[] = [];
 		for (const project of listedBots) {
 			const key = sessionUiKey(project.id, project.hostId);
+			const shown = expandedBots.get(key) && !(project.hostId && collapsedHostIds.includes(project.hostId));
 			for (const worker of workersByProject.get(key) ?? []) {
 				all.push(worker.key);
-				if (expandedBots.get(key)) visible.push(worker.key);
+				if (shown) visible.push(worker.key);
 			}
 		}
 		const sessions = listEntries.map((entry) => entry.key);
@@ -910,7 +913,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			clearSessionOrder(FLAT_SESSION_ORDER_KEY);
 			clearSessionOrder(FLAT_ATTENTION_ORDER_KEY);
 		};
-	}, [expandedBots, listedBots, listEntries, sessionsOpen, workersByProject]);
+	}, [collapsedHostIds, expandedBots, listedBots, listEntries, sessionsOpen, workersByProject]);
 	const openListEntry = useLatestCallback((entry: SidebarListEntry) => {
 		recordManualWorkerOpen(entry.key);
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
@@ -1875,42 +1878,145 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 	const away = remote && (host?.status !== "connected" || host.missedCheck === true);
 	const attempting = away && (retry.retrying || host?.status === "connecting" || host?.missedCheck === true || (!host && !listSettled));
 	const reconnecting = away && (retry.retrying || hostReconnecting(host, listSettled));
-	return (
-		<div aria-label={labelled ? label : undefined} className="flex flex-col" data-orchestrator-place={place.kind} role={labelled ? "group" : undefined}>
-			{labelled ? <div className="flex h-7 shrink-0 items-center gap-1.5 pl-2.5 pr-1 pt-1 text-caption text-passive" data-orchestrator-place-label="">
-				<span className="min-w-0 flex-1 truncate">{label}</span>
-				{attempting ? <span className="shrink-0 text-muted-foreground" role="status">{t("remote.reconnectingUnnamed")}</span> : null}
-				{away && !attempting ? (
-					<>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<span className={cn("inline-flex shrink-0 items-center gap-1", reconnecting ? "text-muted-foreground" : "text-warning")} role="status" tabIndex={0}>
-									{reconnecting ? null : <WifiOff aria-hidden="true" className="size-icon-xs" />}
-									{reconnecting ? t("remote.reconnectingUnnamed") : t("remote.offline")}
-								</span>
-							</TooltipTrigger>
-							<TooltipContent className="max-w-72">{offlineReason(host, t)}</TooltipContent>
-						</Tooltip>
-						<Tooltip>
-							<TooltipTrigger asChild>
+	const collapsed = useSidebarViewStore((state) => labelled && remote && state.collapsedHostIds.includes(place.hostId ?? ""));
+	const setHostCollapsed = useSidebarViewStore((state) => state.setHostCollapsed);
+	const [menuOpen, setMenuOpen] = useState(false);
+	const [editing, setEditing] = useState(false);
+	const [draft, setDraft] = useState("");
+	const cancelledRef = useRef(false);
+	const renamingRef = useRef(false);
+	const actions = labelled && remote && host ? host : undefined;
+	const beginRename = () => {
+		renamingRef.current = true;
+		cancelledRef.current = false;
+		setMenuOpen(false);
+		setDraft(label);
+		setEditing(true);
+	};
+	const keepRenameFocus = (event: Event) => {
+		if (!renamingRef.current) return;
+		renamingRef.current = false;
+		event.preventDefault();
+	};
+	const commitRename = () => {
+		setEditing(false);
+		if (cancelledRef.current || !actions) return;
+		void renameRemoteHost({ ...actions, label }, draft);
+	};
+	const status = (
+		<>
+			{attempting ? <span className="shrink-0 text-muted-foreground" role="status">{t("remote.reconnectingUnnamed")}</span> : null}
+			{away && !attempting ? (
+				<>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<span className={cn("inline-flex shrink-0 items-center gap-1", reconnecting ? "text-muted-foreground" : "text-warning")} role="status" tabIndex={0}>
+								{reconnecting ? null : <WifiOff aria-hidden="true" className="size-icon-xs" />}
+								{reconnecting ? t("remote.reconnectingUnnamed") : t("remote.offline")}
+							</span>
+						</TooltipTrigger>
+						<TooltipContent className="max-w-72">{offlineReason(host, t)}</TooltipContent>
+					</Tooltip>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								aria-label={t("remote.retryHost", { label })}
+								className={`size-5 ${ROW_ACTION_BUTTON_CLASS}`}
+								disabled={!retry.canRetry}
+								onClick={() => void retry.retry()}
+								size="none"
+								type="button"
+								variant="quiet"
+							>
+								<RotateCw aria-hidden="true" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>{t("remote.retry")}</TooltipContent>
+					</Tooltip>
+				</>
+			) : null}
+		</>
+	);
+	const heading = actions ? (
+		<ContextMenu>
+			<ContextMenuTrigger asChild disabled={editing}>
+				<div className="group/place-label flex h-7 shrink-0 items-center gap-1.5 pl-2.5 pr-1 pt-1 text-caption text-passive" data-orchestrator-place-label="">
+					{editing ? (
+						<input
+							aria-label={t("shell.renameSession", { title: label })}
+							autoFocus
+							className="min-w-0 flex-1 appearance-none border-0 bg-transparent! p-0 text-caption text-foreground outline-none ring-0 focus:outline-none focus:ring-0"
+							data-orchestrator-place-editor=""
+							onBlur={commitRename}
+							onChange={(event) => setDraft(event.target.value)}
+							onFocus={(event) => event.currentTarget.select()}
+							onKeyDown={(event) => {
+								if (event.key === "Enter") {
+									event.preventDefault();
+									event.currentTarget.blur();
+								} else if (event.key === "Escape") {
+									event.preventDefault();
+									cancelledRef.current = true;
+									event.currentTarget.blur();
+								}
+							}}
+							value={draft}
+						/>
+					) : (
+						<Pressable
+							aria-expanded={!collapsed}
+							className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-sm text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+							data-orchestrator-place-toggle=""
+							onClick={() => place.hostId && setHostCollapsed(place.hostId, !collapsed)}
+							type="button"
+						>
+							<span className="min-w-0 truncate">{label}</span>
+							<ChevronDown
+								aria-hidden="true"
+								className={cn("invisible size-icon-xs shrink-0 group-hover/place-label:visible group-has-[:focus-visible]/place-label:visible", collapsed && "-rotate-90")}
+							/>
+						</Pressable>
+					)}
+					{status}
+					{editing ? null : (
+						<DropdownMenu onOpenChange={setMenuOpen} open={menuOpen}>
+							<DropdownMenuTrigger asChild>
 								<Button
-									aria-label={t("remote.retryHost", { label })}
-									className={`size-5 ${ROW_ACTION_BUTTON_CLASS}`}
-									disabled={!retry.canRetry}
-									onClick={() => void retry.retry()}
+									aria-label={t("remote.hostActions", { label })}
+									className={cn(
+										"size-5 opacity-0 group-hover/place-label:opacity-100 focus-visible:opacity-100",
+										menuOpen && "opacity-100",
+										ROW_ACTION_BUTTON_CLASS,
+									)}
+									data-orchestrator-place-menu=""
 									size="none"
 									type="button"
 									variant="quiet"
 								>
-									<RotateCw aria-hidden="true" />
+									<MoreHorizontal aria-hidden="true" />
 								</Button>
-							</TooltipTrigger>
-							<TooltipContent>{t("remote.retry")}</TooltipContent>
-						</Tooltip>
-					</>
-				) : null}
-			</div> : null}
-			<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5", away && !attempting && "opacity-75")}>{children}</div>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent align="end" className="min-w-44" onCloseAutoFocus={keepRenameFocus}>
+								<DropdownMenuItem onSelect={beginRename}>{t("shell.rename")}</DropdownMenuItem>
+							</DropdownMenuContent>
+						</DropdownMenu>
+					)}
+				</div>
+			</ContextMenuTrigger>
+			<ContextMenuContent className="w-48" onCloseAutoFocus={keepRenameFocus}>
+				<ContextMenuItem onSelect={beginRename}>{t("shell.rename")}</ContextMenuItem>
+			</ContextMenuContent>
+		</ContextMenu>
+	) : labelled ? (
+		<div className="flex h-7 shrink-0 items-center gap-1.5 pl-2.5 pr-1 pt-1 text-caption text-passive" data-orchestrator-place-label="">
+			<span className="min-w-0 flex-1 truncate">{label}</span>
+			{status}
+		</div>
+	) : null;
+	return (
+		<div aria-label={labelled ? label : undefined} className="flex flex-col" data-orchestrator-place={place.kind} role={labelled ? "group" : undefined}>
+			{heading}
+			<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5", away && !attempting && "opacity-75", collapsed && "hidden")}>{children}</div>
 		</div>
 	);
 }

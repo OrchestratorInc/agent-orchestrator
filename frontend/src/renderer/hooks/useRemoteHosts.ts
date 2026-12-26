@@ -1,7 +1,9 @@
 import { listRemoteHosts } from "../lib/remote-host-list";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { fitHostLabel } from "../../../../packages/shared/hosts/host-label";
+import { appI18n } from "../i18n";
 import { aoBridge } from "../lib/bridge";
-import { connectHost, connectedHosts, disconnectHost } from "../lib/host-clients";
+import { connectHost, connectedHosts, disconnectHost, showHostLabel, shownHostLabels, subscribeConnectedHosts } from "../lib/host-clients";
 import { useCloudSession } from "../lib/cloud-session";
 import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { useSettings } from "./useSettings";
@@ -77,6 +79,44 @@ export function requestRemoteHostsRefresh(): void {
 
 export function requestRemoteHostCheck(hostId: string): void {
 	window.dispatchEvent(new CustomEvent<string>(HOST_CHECK_EVENT, { detail: hostId }));
+}
+
+const HEALTH_ERRORS = {
+	offline: "remote.hostOffline",
+	unauthorized: "remote.hostUnauthorized",
+	"not-a-daemon": "remote.hostNotDaemon",
+	incompatible: "remote.hostIncompatible",
+} as const;
+
+let renames = 0;
+const latestRename = new Map<string, number>();
+
+/**
+ * Renames a machine as Settings does: on the account when it is listed there,
+ * so every device shows the name, else on this computer only. The new name
+ * shows everywhere at once; a failure puts the old one back and says so.
+ */
+export async function renameRemoteHost(host: Pick<RemoteHost, "hostId" | "label" | "url">, name: string): Promise<boolean> {
+	const label = fitHostLabel(name);
+	if (!label || label === host.label) return false;
+	const id = ++renames;
+	latestRename.set(host.hostId, id);
+	showHostLabel(host.hostId, label);
+	try {
+		if (!await aoBridge.remotes.rename(host.url, label)) {
+			const health = await aoBridge.remotes.update(host.url, { label });
+			if (health !== "online") throw new Error(appI18n.t(HEALTH_ERRORS[health]));
+			await disconnectHost(host.hostId);
+		}
+		requestRemoteHostsRefresh();
+		return true;
+	} catch (error) {
+		if (latestRename.get(host.hostId) === id) {
+			showHostLabel(host.hostId);
+			useUiStore.getState().showGlobalToast(appI18n.t("shell.renameFailed", { name: label }), connectErrorMessage(error) || undefined, "error");
+		}
+		return false;
+	}
 }
 
 export type RemoteHost = {
@@ -291,7 +331,20 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		return () => clearInterval(timer);
 	}, [enabled, cloudBaseUrl, refresh]);
 
-	const visible = enabled ? hosts : NO_HOSTS;
+	const shownLabels = useSyncExternalStore(subscribeConnectedHosts, shownHostLabels);
+	const named = useMemo(() => {
+		if (shownLabels.size === 0) return hosts;
+		const next = hosts.map((host) => {
+			const label = shownLabels.get(host.hostId);
+			return label === undefined || label === host.label ? host : { ...host, label };
+		});
+		return next.some((host, index) => host !== hosts[index]) ? next : hosts;
+	}, [hosts, shownLabels]);
+	// A rename's name stays shown until the saved list carries it.
+	useEffect(() => {
+		for (const host of hosts) if (shownLabels.get(host.hostId) === host.label) showHostLabel(host.hostId);
+	}, [hosts, shownLabels]);
+	const visible = enabled ? named : NO_HOSTS;
 	// Searching across machines reads which saved machines exist and which are
 	// down from this snapshot, without starting connections of its own.
 	useEffect(() => publishSavedRemoteHosts(visible), [visible]);
