@@ -1206,6 +1206,7 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 	// Older daemons ignore this request field, so clients must negotiate support.
 	response.SupportsExcerpts = true
 	response.SupportsFileReferences = true
+	response.SupportsSteerExcerpts = true
 	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
@@ -1345,21 +1346,25 @@ func chatUserMessage(req SendConversationMessageRequest, sessionID string) (port
 			text = fmt.Sprintf("Attached %d item(s) for context", len(content))
 		}
 	}
-	excerpts := make([]ports.ChatExcerptReference, 0, len(req.Excerpts))
-	for _, excerpt := range req.Excerpts {
+	return ports.ChatUserMessage{
+		Text:            text,
+		Content:         content,
+		Excerpts:        chatExcerptReferences(req.Excerpts),
+		ClientMessageID: req.ClientMessageID,
+		Origin:          domain.MessageOriginHuman,
+		Continuation:    req.Continuation,
+	}, nil
+}
+
+func chatExcerptReferences(requests []ConversationExcerptReferenceRequest) []ports.ChatExcerptReference {
+	excerpts := make([]ports.ChatExcerptReference, 0, len(requests))
+	for _, excerpt := range requests {
 		excerpts = append(excerpts, ports.ChatExcerptReference{
 			ConversationID: excerpt.ConversationID, MessageID: excerpt.MessageID,
 			Revision: excerpt.Revision, Text: excerpt.Text, ID: excerpt.ID, Order: excerpt.Order, Snapshot: excerpt.Snapshot, Comment: excerpt.Comment,
 		})
 	}
-	return ports.ChatUserMessage{
-		Text:            text,
-		Content:         content,
-		Excerpts:        excerpts,
-		ClientMessageID: req.ClientMessageID,
-		Origin:          domain.MessageOriginHuman,
-		Continuation:    req.Continuation,
-	}, nil
+	return excerpts
 }
 
 // sendConversationMessageResponse reports an accepted send. An empty turn means

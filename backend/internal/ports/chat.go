@@ -623,6 +623,8 @@ type PromptSender struct {
 	SessionID       domain.SessionID
 	AutomationRunID domain.AutomationRunID
 	AutomationName  string
+	// UserTask keeps a brief SessionID wrote delivered and queued as the user's task.
+	UserTask bool
 }
 
 // MessageDeliveryOptions describes facts about the message independent of the
@@ -1114,6 +1116,8 @@ type (
 // ChatTurnRef identifies a turn the provider accepted.
 type ChatTurnRef struct {
 	ProviderTurnID string
+	// Taken reports a steer the agent had already read when the call returned, not only queued.
+	Taken bool
 }
 
 // ChatDeferredTurnStarter is implemented by protocols whose prompt call is the

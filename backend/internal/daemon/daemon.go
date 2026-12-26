@@ -1694,7 +1694,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if usageHookQueue != nil {
 		usageHooks = usageHookQueue
 	}
-	deviceSvc := newDeviceService(cfg.DataDir, sessionSvc, log)
+	deviceSvc := newDeviceService(cfg.DataDir, sessionSvc, store, log)
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		OrchestratorMode:     settingsSvc.OrchestratorMode,
@@ -2684,6 +2684,9 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 		},
 		&agentaccount.Codex{Binary: codexagent.New().ResolveBinary, Accounts: codexAccounts, DeviceHome: codexHome},
 		&agentaccount.Agy{Binary: agyagent.New().ResolveBinary, DeviceHome: geminiHome},
+		&agentaccount.Opencode{Binary: func(ctx context.Context) (string, error) {
+			return opencode.ResolveBinaryForMajor(ctx, 2)
+		}},
 	}
 	accounts := agentaccounts.New(store, providers, filepath.Join(cfg.StateDir, "agent-accounts"), nil, log)
 	// A harness on a custom endpoint sends its key, not an account's sign-in.

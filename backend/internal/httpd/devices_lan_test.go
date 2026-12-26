@@ -99,6 +99,24 @@ func TestDevicesReachablePairedPhoneOnly(t *testing.T) {
 		t.Fatalf("unpaired screenshot = %d, want 401", code)
 	}
 
+	// Installing reads any path on this computer, which no phone needs.
+	for _, path := range []string{"/device/install", "/device/install/", "/device/inst%61ll"} {
+		req, _ := http.NewRequest(http.MethodPost, lan.URL+"/api/v1/sessions/ao-1"+path, strings.NewReader(`{"path":"/etc/passwd"}`))
+		req.Header.Set("Authorization", "Bearer pairing-secret")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusNotFound {
+			t.Fatalf("paired %s = %d, want 404", path, res.StatusCode)
+		}
+	}
+
+	if isLANControlBlockedPath("/api/v1/sessions/ao-1/preview/app/api/device/install") {
+		t.Fatal("blocked a request to the previewed app")
+	}
+
 	wsURL := "ws" + strings.TrimPrefix(lan.URL, "http") + "/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/ws?device=UDID-1"
 	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bearer pairing-secret"}, "Origin": {"http://localhost"}},
