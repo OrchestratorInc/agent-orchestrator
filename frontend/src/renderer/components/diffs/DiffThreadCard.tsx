@@ -72,9 +72,8 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 		const next = focusNext.current && card?.querySelector<HTMLElement>(`[data-thread-focus="${focusNext.current}"]:not(:disabled)`);
 		if (!card || !next) return;
 		focusNext.current = undefined;
-		const active = document.activeElement;
-		// An unfinished reply takes the focus itself as its comment opens again.
-		if (active === document.body || (card.contains(active) && !active?.matches("textarea"))) next.focus({ preventScroll: true });
+		// Only when the control that had the focus is gone or off.
+		if (document.activeElement === document.body || document.activeElement?.matches(":disabled")) next.focus({ preventScroll: true });
 	});
 	const fail = (reason: unknown, fallback: string) => setError(reason instanceof Error ? reason.message : fallback);
 

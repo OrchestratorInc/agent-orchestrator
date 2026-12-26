@@ -828,16 +828,16 @@ function FileFeedbackComposer({ annotation, autoFocus, returnFocus, target }: Fe
 	};
 	// Sending disables the box's controls, so the box itself keeps the focus until it closes or fails.
 	const keepFocus = () => {
-		if (holdsFocus()) formRef.current?.focus({ preventScroll: true });
+		if (text.trim() && annotation.status !== "sending" && holdsFocus()) formRef.current?.focus({ preventScroll: true });
 	};
 	useEffect(() => {
 		if (status === "error" && document.activeElement === formRef.current) textareaRef.current?.focus({ preventScroll: true });
 	}, [status]);
-	const closeSentRef = useRef(() => {});
-	closeSentRef.current = () => {
-		if (sent && holdsFocus()) returnFocus?.();
+	const returnOnCloseRef = useRef(() => {});
+	returnOnCloseRef.current = () => {
+		if ((sending || sent) && holdsFocus()) returnFocus?.();
 	};
-	useLayoutEffect(() => () => closeSentRef.current(), []);
+	useLayoutEffect(() => () => returnOnCloseRef.current(), []);
 	const submit = () => {
 		if (!text.trim() || sending || sent) return;
 		keepFocus();
@@ -849,7 +849,7 @@ function FileFeedbackComposer({ annotation, autoFocus, returnFocus, target }: Fe
 	const submitAll = () => {
 		if (sending || sent) return;
 		annotation.setDraft(target, text);
-		if (writtenCount > 0) keepFocus();
+		keepFocus();
 		void annotation.submit();
 	};
 
