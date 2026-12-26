@@ -182,8 +182,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	plan := provisionPlan(in, reusePublishedWorkspace)
 	deferProgress := in.earlyAgent && in.preparation != nil && in.record.Metadata.WorkspacePath != "" &&
 		!slices.Contains(plan, domain.SessionProvisionStepSetup)
-	carriedWarning := len(in.record.SpawnWarnings) > 0 && !slices.Contains(plan, domain.SessionProvisionStepFetch)
-	progress := m.startProvisionProgress(ctx, id, plan, deferProgress, carriedWarning)
+	progress := m.startProvisionProgress(ctx, id, plan, deferProgress, false)
 	fail := func(cause error) {
 		if progress.deferred {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
@@ -227,6 +226,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	ctx = context.WithValue(ctx, spawnWorkspaceGateKey{}, releaseWorkspaceGate)
 	defer releaseWorkspaceGate()
 	if ws.Path == "" {
+		progress.startFetch(ctx)
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
 		baseRefs, spawnWarnings := m.refreshDefaultBranchesBestEffort(ctx, in.project, strings.TrimSpace(in.cfg.BaseBranch) != "")
 		m.recordSpawnWarnings(ctx, id, spawnWarnings)
@@ -243,6 +243,9 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 		ws, workspaceProject, err = m.createSessionWorkspace(ctx, in.project, in.cfg, id, in.branch, baseRefs)
 		created(err)
 	} else {
+		if stored, found, getErr := m.store.GetSession(ctx, id); getErr == nil && found && len(stored.SpawnWarnings) > 0 {
+			progress.carryFetchWarning(ctx)
+		}
 		m.logAsyncChatSpawnStage(id, "prepared_workspace_wait", stageStarted)
 		stageStarted = time.Now()
 	}
@@ -462,6 +465,39 @@ func (p *provisionProgress) completeWithWarning(ctx context.Context, id domain.S
 	}
 }
 
+// startFetch runs the fetch stage, whether or not the plan named it, so the
+// refresh outcome settles it.
+func (p *provisionProgress) startFetch(ctx context.Context) {
+	now := p.m.clock()
+	i := slices.IndexFunc(p.steps, func(step domain.SessionProvisionStep) bool {
+		return step.ID == domain.SessionProvisionStepFetch
+	})
+	if i >= 0 && p.steps[i].Status == domain.SessionProvisionStepRunning {
+		return
+	}
+	if i < 0 {
+		p.steps = append([]domain.SessionProvisionStep{{ID: domain.SessionProvisionStepFetch, Status: domain.SessionProvisionStepRunning, StartedAt: &now}}, p.steps...)
+	} else {
+		p.steps[i].Status, p.steps[i].StartedAt, p.steps[i].EndedAt = domain.SessionProvisionStepRunning, &now, nil
+	}
+	if !p.deferred {
+		p.publish(ctx)
+	}
+}
+
+// carryFetchWarning shows an adopted workspace's recorded fetch warning as a
+// settled fetch stage, when the plan did not run the fetch.
+func (p *provisionProgress) carryFetchWarning(ctx context.Context) {
+	if slices.ContainsFunc(p.steps, func(step domain.SessionProvisionStep) bool { return step.ID == domain.SessionProvisionStepFetch }) {
+		return
+	}
+	now := p.m.clock()
+	p.steps = append([]domain.SessionProvisionStep{{ID: domain.SessionProvisionStepFetch, Status: domain.SessionProvisionStepWarning, EndedAt: &now}}, p.steps...)
+	if !p.deferred {
+		p.publish(ctx)
+	}
+}
+
 func (p *provisionProgress) allDone() bool {
 	for _, step := range p.steps {
 		if step.Status != domain.SessionProvisionStepDone && step.Status != domain.SessionProvisionStepWarning {
@@ -567,7 +603,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionProvisioning, ""); err != nil {
 			return RestoreResult{}, false, err
 		}
-		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent}, false, false)
+		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent}, false, len(rec.SpawnWarnings) > 0)
 		if err := m.chat.DrainChatQueue(ctx, rec.ID); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
@@ -594,7 +630,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if err != nil {
 			return RestoreResult{}, false, err
 		}
-		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent}, false, false)
+		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent}, false, len(rec.SpawnWarnings) > 0)
 		fail := func(cause error) (RestoreResult, bool, error) {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
