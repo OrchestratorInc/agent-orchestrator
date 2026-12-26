@@ -5,6 +5,7 @@
 package orchestratorpolicy
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -100,26 +101,14 @@ func (p Policy) holdsHost(path string) bool {
 	})
 }
 
-// mayHost reports a glob that may name something in one of the Protected
-// folders. It reads a quoted glob as one too.
-func (p Policy) mayHost(glob string) bool {
-	if len(p.Protected) == 0 || !strings.ContainsAny(glob, "*?[{") {
-		return false
-	}
-	if matches, _ := filepath.Glob(glob); slices.ContainsFunc(matches, p.hosts) {
-		return true
-	}
-	if p.Artifacts != "" && inside(p.Artifacts, filepath.Clean(glob)) {
-		return false
-	}
-	parts := strings.Split(filepath.Clean(glob), string(filepath.Separator))
-	return slices.ContainsFunc(p.Protected, func(dir string) bool {
-		return dir != "" && (globCovers(parts, filepath.Clean(dir)) || globCovers(parts, resolveLinks(dir)))
-	})
+// globMatches reports whether part of a glob may match name. What brackets and
+// braces match is not worked out: they may match anything.
+func globMatches(part, name string) bool {
+	matched, err := filepath.Match(part, name)
+	return matched || err != nil || strings.ContainsAny(part, "[{")
 }
 
-// globCovers reports whether the first of parts may name dir. What brackets and
-// braces match is not worked out: they may match anything.
+// globCovers reports whether the first of parts may name dir.
 func globCovers(parts []string, dir string) bool {
 	for i, name := range strings.Split(dir, string(filepath.Separator)) {
 		if i == len(parts) {
@@ -128,7 +117,7 @@ func globCovers(parts []string, dir string) bool {
 		if strings.Contains(parts[i], "{") { // may hold a separator
 			return true
 		}
-		if matched, err := filepath.Match(parts[i], name); !matched && err == nil && !strings.Contains(parts[i], "[") {
+		if !globMatches(parts[i], name) {
 			return false
 		}
 	}
@@ -468,7 +457,7 @@ func (s *scan) write(target value) {
 			break
 		}
 		reason := s.policy.Edit(path)
-		if reason == "" && s.policy.mayHost(path) {
+		if reason == "" && s.mayHost(path) {
 			reason = "an orchestrator can't change Orchestrator's own files or the agent's settings, which " + path + " may match; write the path out"
 		}
 		if s.found != "" && reason == "" && inside(s.found, filepath.Clean(path)) {
@@ -484,15 +473,81 @@ func (s *scan) write(target value) {
 	}
 }
 
+// mayHost reports a glob that may name something in one of the Protected
+// folders, or that matches too much to tell. It reads a quoted glob as one too.
+func (s *scan) mayHost(glob string) bool {
+	if len(s.policy.Protected) == 0 || !strings.ContainsAny(glob, "*?[{") {
+		return false
+	}
+	matches, ok := s.expand(glob)
+	if !ok {
+		return true
+	}
+	artifacts := s.policy.Artifacts
+	exempt := func(path string) bool { return artifacts != "" && inside(resolveLinks(artifacts), path) }
+	matches = slices.DeleteFunc(matches, exempt)
+	parts := strings.Split(filepath.Clean(glob), string(filepath.Separator))
+	named := artifacts == "" || !inside(artifacts, filepath.Clean(glob))
+	return slices.ContainsFunc(s.policy.Protected, func(dir string) bool {
+		if dir == "" {
+			return false
+		}
+		resolved := resolveLinks(dir)
+		return slices.ContainsFunc(matches, func(path string) bool { return inside(resolved, path) }) ||
+			(named && (globCovers(parts, filepath.Clean(dir)) || globCovers(parts, resolved)))
+	})
+}
+
+// expand is the paths glob matches, with their links resolved, so folders that
+// link to each other are read once for each part of it. ok is false once the
+// command's globs have read maxEntries.
+func (s *scan) expand(glob string) (paths []string, ok bool) {
+	root := filepath.VolumeName(glob) + string(filepath.Separator)
+	paths = []string{root}
+	for _, part := range strings.Split(filepath.FromSlash(glob[len(filepath.VolumeName(glob)):]), string(filepath.Separator)) {
+		next := map[string]bool{}
+		for _, at := range paths {
+			if !strings.ContainsAny(part, "*?[{") {
+				next[resolveLinks(at+string(filepath.Separator)+part)] = true
+				continue
+			}
+			if *s.listed > maxEntries {
+				return nil, false
+			}
+			folder, err := os.Open(at)
+			if err != nil {
+				continue
+			}
+			entries, _ := folder.ReadDir(maxEntries - *s.listed + 1)
+			_ = folder.Close()
+			if *s.listed += len(entries); *s.listed > maxEntries {
+				return nil, false
+			}
+			for _, entry := range entries {
+				if !globMatches(part, entry.Name()) {
+					continue
+				}
+				path := filepath.Join(at, entry.Name())
+				if entry.Type()&os.ModeSymlink != 0 {
+					path = resolveLinks(path)
+				}
+				next[path] = true
+			}
+		}
+		paths = slices.Collect(maps.Keys(next))
+	}
+	return paths, true
+}
+
 // merge checks a change that may write anywhere under target, such as unpacking
 // an archive there.
 func (s *scan) merge(target value) {
 	s.write(target)
-	if len(s.policy.Protected) == 0 {
+	if len(s.policy.Protected) == 0 || s.reason != "" {
 		return
 	}
 	for _, path := range s.paths(target.text) {
-		matches, _ := filepath.Glob(path)
+		matches, _ := s.expand(path) // write blocked one with too many
 		for _, at := range append(matches, path) {
 			if s.policy.holdsHost(at) {
 				s.block("an orchestrator can't copy or unpack into a folder that holds Orchestrator's own files (" + at + "); use a folder of its own")

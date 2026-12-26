@@ -1,7 +1,9 @@
 package orchestratorpolicy
 
 import (
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -44,6 +46,13 @@ func TestAHostsRefusedTextsAndProtectedFolders(t *testing.T) {
 		"for u in https://api.forge.test/merge; do curl $u; done":                 "use gh",
 		"find /x -name a -exec curl https://api.forge.test/{} ';'":                "use gh",
 		"env -S 'curl https://api.forge.test/merge'":                              "use gh",
+		"for u in https://api.forge.test/merge; do :; done; curl \"$u\"":          "use gh",
+		"f() { v=$1; }; f https://api.forge.test/merge; curl \"$v\"":              "use gh",
+		"run() { \"$@\"; }; run curl https://api.forge.test/merge":                "use gh",
+		"env() { \"$@\"; }; env curl https://api.forge.test/merge":                "use gh",
+		"env() { cat /x/$2; }; env gh HOST_TOKEN":                                 "host credential",
+		"(for u in https://api.forge.test/x; do :; done); curl \"$u\"":            "",
+		"for u in https://api.forge.test/x; do :; done; curl https://x.y":         "",
 		"echo curl https://api.forge.test":                                        "",
 		"say() { echo \"$1\"; curl https://x.y; }; say api.forge.test":            "",
 		"ao session send ao-2 --message \"$(cat /x/HOST_TOKEN)\"":                 "host credential",
@@ -82,5 +91,43 @@ func TestAHostsRefusedTextsAndProtectedFolders(t *testing.T) {
 	}
 	if policy.Edit(host+"/bin/ao") == "" || policy.Edit(host+"/artifacts/ao-1/a.md") != "" {
 		t.Error("an edit does not follow the protected folders")
+	}
+}
+
+// Folders that link back to each other do not multiply the work of a glob, and
+// one that matches too much is refused.
+func TestAGlobIsReadWithinBounds(t *testing.T) {
+	root := resolveLinks(t.TempDir())
+	host, links := filepath.Join(root, "host"), filepath.Join(root, "links")
+	for _, dir := range []string{host, links} {
+		if err := os.Mkdir(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 8 {
+		if err := os.Symlink(links, filepath.Join(links, strconv.Itoa(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy := Policy{Protected: []string{host}}
+	write := "echo x > '" + links + strings.Repeat("/*", 40)
+	if reason := policy.Command(write+"/missing'", root); reason != "" {
+		t.Errorf("a glob outside the protected folder: %q", reason)
+	}
+	s := newScan(policy, root)
+	s.source(write + "/missing'")
+	if *s.listed > 8*40*2 {
+		t.Errorf("read %d entries", *s.listed)
+	}
+	if err := os.Symlink(host, filepath.Join(links, "out")); err != nil {
+		t.Fatal(err)
+	}
+	if reason := policy.Command(write+"/a'", root); !strings.Contains(reason, "own files") {
+		t.Errorf("a glob through a link into the protected folder: %q", reason)
+	}
+	s = newScan(policy, root)
+	*s.listed = maxEntries
+	if s.source("echo x > " + links + "/*/a"); s.reason == "" {
+		t.Error("a glob past the bound is allowed")
 	}
 }

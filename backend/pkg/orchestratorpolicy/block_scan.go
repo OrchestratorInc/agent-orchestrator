@@ -101,10 +101,11 @@ type scan struct {
 	frame  *frame                  // the innermost of them
 	loops  []*state                // what break and continue leave, for each loop being read
 	steps  *int                    // shared with subshells
+	listed *int                    // folder entries read to expand globs, shared with subshells
 	reason string
 	depth  int
 	input  string   // what the command reads, as far as known
-	passed []string // what the functions and loops being read were given (refuse)
+	passed []string // what functions and loops were given so far (refuse)
 
 	traps   []string // commands this shell runs on a signal or at its end
 	visited state    // its folders and functions since the first trap
@@ -125,7 +126,7 @@ type frame struct {
 
 func newScan(policy Policy, dir string) *scan {
 	s := &scan{
-		policy: policy, called: map[*syntax.Stmt]bool{}, frames: map[*syntax.Stmt]*frame{}, steps: new(int),
+		policy: policy, called: map[*syntax.Stmt]bool{}, frames: map[*syntax.Stmt]*frame{}, steps: new(int), listed: new(int),
 		visited: state{dead: true}, exits: state{dead: true},
 		at: state{dirs: []string{dir}, vars: map[string]string{"TMPDIR": os.TempDir()}, made: map[string]string{}, funcs: map[string][]*syntax.Stmt{}},
 	}
@@ -366,8 +367,8 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 			break
 		}
 		if bodies := s.at.funcs[args[0].text]; len(bodies) > 0 && args[0].known {
-			s.passing(n.Args[1:], func() { failed, sure = s.functions(bodies, args) })
-			return failed, sure
+			s.pass(n.Args[1:])
+			return s.functions(bodies, args)
 		}
 		return s.call(args)
 	case *syntax.Block:
@@ -397,17 +398,14 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 		s.refuse(n.Loop)
 		s.substitutions(n.Loop)
 		iter, words := n.Loop.(*syntax.WordIter)
-		var items []*syntax.Word
 		if words {
-			items = iter.Items
+			s.pass(iter.Items)
 		}
-		s.passing(items, func() {
-			s.loop(func() {
-				if words {
-					delete(s.at.vars, iter.Name.Value)
-				}
-				s.settle(s.list(n.Do))
-			})
+		s.loop(func() {
+			if words {
+				delete(s.at.vars, iter.Name.Value)
+			}
+			s.settle(s.list(n.Do))
 		})
 	case *syntax.CaseClause:
 		s.caseClause(n)

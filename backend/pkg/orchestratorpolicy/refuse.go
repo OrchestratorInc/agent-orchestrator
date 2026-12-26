@@ -46,9 +46,14 @@ func (s *scan) refuse(node syntax.Node) {
 			break
 		}
 		args := s.values(n.Args)
-		at := runs(args)
+		at := s.runs(args)
 		program := programName(args[at])
-		programs = append([]string{program}, finds(program, args[at+1:])...)
+		programs = append([]string{program}, s.finds(program, args[at+1:])...)
+		if !args[at].known { // "$@" runs what it was given
+			for _, text := range s.passed {
+				programs = append(programs, filepath.Base(text))
+			}
+		}
 		script := s.script(args, at)
 		for i, word := range n.Args {
 			// A function may take a speaker's name.
@@ -83,17 +88,20 @@ func (s *scan) refuse(node syntax.Node) {
 	}
 }
 
-// passing runs read with words as what a function's arguments or a loop's
-// variable may hold. They were checked where they are written, except for a
+// pass notes words given to a function or a loop. From here on a variable of
+// this shell may hold one. They were checked where they are written, except for a
 // Refusal with Programs, which needs the program that gets them.
-func (s *scan) passing(words []*syntax.Word, read func()) {
-	outer := s.passed
-	s.passed = slices.Clone(outer)
-	for _, word := range words {
-		s.passed = append(s.passed, source(word), s.render(word))
+func (s *scan) pass(words []*syntax.Word) {
+	if len(s.policy.Refused) == 0 {
+		return
 	}
-	read()
-	s.passed = outer
+	for _, word := range words {
+		for _, text := range []string{source(word), s.render(word)} {
+			if !slices.Contains(s.passed, text) {
+				s.passed = append(slices.Clip(s.passed), text) // subshells keep their own
+			}
+		}
+	}
 }
 
 func (s *scan) values(words []*syntax.Word) []value {
@@ -106,12 +114,14 @@ func (s *scan) values(words []*syntax.Word) []value {
 
 func programName(arg value) string { return filepath.Base(strings.TrimPrefix(arg.text, "=")) }
 
-// runs is the index of the program args run, past the wrappers before it.
-func runs(args []value) int {
+// runs is the index of the program args run, past the wrappers before it. A
+// function with a wrapper's name is no wrapper.
+func (s *scan) runs(args []value) int {
 	at := 0
 	for {
-		options, ok := wrappers[programName(args[at])]
-		if !ok {
+		name := programName(args[at])
+		options, ok := wrappers[name]
+		if !ok || len(s.at.funcs[name]) > 0 {
 			return at
 		}
 		_, inner := options.wrapped(args[at+1:])
@@ -123,12 +133,12 @@ func runs(args []value) int {
 }
 
 // finds are the programs find runs on what it finds.
-func finds(program string, args []value) []string {
+func (s *scan) finds(program string, args []value) []string {
 	var programs []string
 	for i, a := range args {
 		if program == "find" && slices.Contains([]string{"-exec", "-execdir", "-ok", "-okdir"}, a.text) && i+1 < len(args) {
 			command := args[i+1:]
-			programs = append(programs, programName(command[runs(command)]))
+			programs = append(programs, programName(command[s.runs(command)]))
 		}
 	}
 	return programs
