@@ -1928,6 +1928,8 @@ describe("CloudSessionChatSurface", () => {
 		expect(replies(toSnapshot(session, events))).toEqual(["I read the parser first."]);
 		const resumed = toSnapshot(session, [...events, start(12, 4), delta(13, 4, "acp-text-1", "Reading "), delta(14, 4, "acp-text-1", "the diff now.")]);
 		expect(replies(resumed)).toEqual(["I read the parser first.", limit, "Reading the diff now."]);
+		// Only the attempt that runs is still being written.
+		expect(resumed.items.flatMap((item) => item.kind === "message" && item.role === "assistant" ? [item.streaming] : [])).toEqual([false, false, true]);
 	});
 
 	// A control plane that holds a turn at its agent's usage limit offers it for

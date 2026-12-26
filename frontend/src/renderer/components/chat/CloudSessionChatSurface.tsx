@@ -1492,8 +1492,8 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	const turns = new Map<string, ConversationTurn>();
 	const turnEnds = new Map<string, number>();
 	const assistant = new Map<string, ConversationMessage>();
-	// Replies that only restate the failure their attempt ended in, by turn, oldest first.
-	const restatedFailures = new Map<string, ConversationMessage[]>();
+	// Replies that only restate the failure their attempt ended in, with that failure, by turn, oldest first.
+	const restatedFailures = new Map<string, { message: ConversationMessage; failure: string }[]>();
 	const approvals = new Map<string, ConversationActivity>();
 	const inputs = new Map<string, ConversationActivity>();
 	const retries = new Map<ConversationActivity, number>();
@@ -1718,13 +1718,16 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				// worker's JSON-RPC envelope or the adapter's stderr.
 				turn.errorMessage = cloudTurnFailureMessage(turn.errorMessage) || undefined;
 			}
-			if (turn.state === "failed" && turn.errorMessage) {
-				const restated = restatedFailures.get(turnID) ?? [];
-				for (const message of assistant.values()) {
-					if (message.turnId === turnID && !restated.includes(message) && sameSentence(message.text, turn.errorMessage)) restated.push(message);
+			const restated = restatedFailures.get(turnID) ?? [];
+			for (const message of assistant.values()) {
+				if (message.turnId !== turnID) continue;
+				// The attempt is over, so its replies are whole; a later attempt streams its own.
+				message.streaming = false;
+				if (turn.state === "failed" && turn.errorMessage && !restated.some((entry) => entry.message === message) && sameSentence(message.text, turn.errorMessage)) {
+					restated.push({ message, failure: turn.errorMessage });
 				}
-				restatedFailures.set(turnID, restated);
 			}
+			if (restated.length > 0) restatedFailures.set(turnID, restated);
 			// No agent started on it: its prompt is loaded with no start after it
 			// (a turn starts after its prompt), or it ended at attempt 0, never
 			// claimed, which holds on a page without its prompt too.
@@ -2073,11 +2076,13 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		if (session.provider === "codex" && text.trim() === "Reading additional input from stdin...") continue;
 		const { itemId: itemID, attempt } = eventPayload(event);
 		// A worker may name its reply items the same on every attempt of a turn, and each attempt's reply is its own.
-		const laterAttempt = typeof attempt === "number" && attempt > 1 ? `:${attempt}` : "";
-		const assistantKey = `${turnID ?? `event-${event.sequence}`}:${typeof itemID === "string" ? itemID : "reply"}${laterAttempt}`;
+		// Ahead of the turn, which never starts with it, so no item id can make two attempts' keys the same.
+		const laterAttempt = typeof attempt === "number" && attempt > 1 ? `attempt-${attempt}-` : "";
+		const assistantKey = `${laterAttempt}${turnID ?? `event-${event.sequence}`}:${typeof itemID === "string" ? itemID : "reply"}`;
 		const previous = assistant.get(assistantKey);
 		if (previous) {
 			previous.text += text;
+			previous.streaming = true;
 			previous.revision += 1;
 			lastUpdated.set(previous, event.sequence);
 			continue;
@@ -2248,7 +2253,10 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		return Boolean(turn && (turn.usageLimit || turn.state === "failed") && turn.errorMessage && sameSentence(item.text, turn.errorMessage));
 	};
 	// Attempts that each ended in the same refusal say it once, for the latest.
-	const repeatedFailures = new Set<ConversationItem>([...restatedFailures.values()].flatMap((restated) => restated.slice(0, -1)));
+	const repeatedFailures = new Set<ConversationItem>([...restatedFailures.values()].flatMap((restated) => (
+		// An older event names no attempt, so a later attempt may have added to a reply noted here.
+		restated.filter(({ message, failure }) => sameSentence(message.text, failure)).slice(0, -1).map(({ message }) => message)
+	)));
 	return {
 		conversationId: `cloud:${session.id}`, sessionId: session.id, harness: session.provider, mode: "chat",
 		controller: { state: hasRunningTurn ? "busy" : "ready" }, turns: orderedTurns, items: shownItems.filter((item) => !repeatedFailures.has(item) && !echoesLimit(item)),
