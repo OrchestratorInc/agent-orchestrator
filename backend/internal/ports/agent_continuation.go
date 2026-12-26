@@ -1,6 +1,11 @@
 package ports
 
-import "context"
+import (
+	"context"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
 
 // FreshNativeSessionIDMode describes who chooses a new provider conversation's
 // native identity.
@@ -173,6 +178,33 @@ type AgentImportedSessionPreparer interface {
 // private copies remain reopenable after updates; this gates new imports only.
 type AgentImportVersionChecker interface {
 	CheckImportVersion(context.Context) error
+}
+
+// ImportedHistory is one local conversation an adapter read from its provider's
+// own store. A listing leaves Messages empty; one that already counted them sets
+// MessageCount and OpeningText, so the conversation is not read again to list it.
+type ImportedHistory struct {
+	NativeID    string
+	CWD         string
+	Title       string
+	Path        string
+	Fingerprint string
+	OpeningText string
+	Updated     time.Time
+	Size        int64
+	// MessageCount is set only by a listing that read the conversation.
+	MessageCount int
+	Messages     []domain.ImportedMessage
+	// Shortened reports text left out to stay within the adapter's limits.
+	Shortened bool
+}
+
+// AgentImportHistoryReader is an OPTIONAL capability for adapters that read
+// their provider's local conversations for session import. Both calls only read,
+// stay inside root, and leave out conversations the provider cannot resume here.
+type AgentImportHistoryReader interface {
+	ListImportHistory(ctx context.Context, root string) ([]ImportedHistory, error)
+	ReadImportHistory(ctx context.Context, root, nativeID string) (ImportedHistory, error)
 }
 
 // ImportRefusedError reports that an imported conversation cannot be prepared
