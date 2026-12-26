@@ -163,6 +163,10 @@ type EventPayload = {
 	mentions?: unknown;
 	/** chat.user_message and chat.turn_steered: the aside a message that named people started. */
 	asideId?: unknown;
+	/** session.notice */
+	code?: unknown;
+	title?: unknown;
+	message?: unknown;
 	/** workspace.setup */
 	status?: unknown;
 	step?: unknown;
@@ -1015,6 +1019,20 @@ function modelUnavailableActivity(event: CloudCpClientEvent, sessionAgent: strin
 			: appI18n.t("chat.cloudModelUnavailableNotice", { model, agent: agentLabel(harness) }),
 		detail: { event: "session.model_unavailable" },
 		createdAt: event.createdAt,
+	};
+}
+
+const SANDBOX_REPLACED_NOTICE_CODE = "sandbox_replaced";
+
+function sandboxReplacedActivity(event: CloudCpClientEvent): ConversationActivity | undefined {
+	const payload = eventPayload(event);
+	if (payload.code !== SANDBOX_REPLACED_NOTICE_CODE || typeof payload.message !== "string" || !payload.message.trim()) return undefined;
+	const message = payload.message.trim();
+	return {
+		kind: "activity", id: `cloud-sandbox-replaced-${event.sequence}`, sequence: event.sequence, revision: 1,
+		activityKind: "system", status: "completed",
+		summary: typeof payload.title === "string" && payload.title.trim() ? payload.title.trim() : message,
+		detail: { event: "session.notice", text: message }, createdAt: event.createdAt,
 	};
 }
 
@@ -1950,6 +1968,11 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		}
 		if (event.type === "session.model_unavailable") {
 			const activity = modelUnavailableActivity(event, session.provider);
+			if (activity) items.push(activity);
+			continue;
+		}
+		if ((event.type as string) === "session.notice") {
+			const activity = sandboxReplacedActivity(event);
 			if (activity) items.push(activity);
 			continue;
 		}

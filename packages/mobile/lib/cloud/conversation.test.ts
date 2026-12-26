@@ -527,6 +527,15 @@ describe("queued messages", () => {
 	});
 });
 
+it("shows that the session moved to a new machine, and no other session notice", () => {
+	const items = cloudConversationSnapshot(session(), [
+		event("session.notice", { code: "sandbox_replaced", message: "AO moved the session to a new machine." }),
+		event("session.notice", { code: "plan_limit_paused", message: "Paused." }),
+	]).items;
+	expect(items).toEqual([expect.objectContaining({ kind: "activity", activityKind: "system", status: "completed",
+		summary: "AO moved the session to a new machine." })]);
+});
+
 it("shows the Cloud model fallback as a system notice, with plan and general wording", () => {
 	const notice = (payload: Record<string, unknown>) => cloudConversationSnapshot(session({ harness: "agy" }), [event("session.model_unavailable", payload)]);
 	const plan = notice({ model: "Gemini 4 Neon", usedModel: "Gemini 4 Hydrogen", harness: "agy", reason: "plan" });

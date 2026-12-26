@@ -3221,8 +3221,9 @@ function GenericActivityRow({
 	const revealedId = useContext(RevealedChatActivity);
 	const revealed = revealedId !== undefined
 		&& (revealedId === activity.id || repeats.some((each) => each.id === revealedId));
-	// A spawn that failed starts open: why it failed is the whole point of the row.
-	const [open, setOpen] = useState(() => stepChoices?.get(activity.id) ?? (revealed || isSpawnFailure(activity)));
+	// A failed spawn and a session notice start open: their text is the whole point of the row.
+	const [open, setOpen] = useState(() => stepChoices?.get(activity.id)
+		?? (revealed || isSpawnFailure(activity) || activity.detail?.event === "session.notice"));
 	useEffect(() => {
 		if (revealed) setOpen(true);
 	}, [revealed]);

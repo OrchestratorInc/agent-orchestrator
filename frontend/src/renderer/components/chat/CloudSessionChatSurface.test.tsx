@@ -2096,6 +2096,22 @@ describe("CloudSessionChatSurface", () => {
 		expect(plan).toMatchObject({ summary: "Gemini 4 Neon isn't on your Google plan. Running Gemini 4 Hydrogen instead." });
 	});
 
+	it("says that the session moved to a new machine, and nothing for the other notices", () => {
+		const notice = (sequence: number, payload: Record<string, unknown>) =>
+			({ sessionId: session.id, sequence, type: "session.notice", payload, createdAt: "2026-12-25T00:00:00Z" }) as unknown as CloudCpClientEvent;
+		const message = "This session's machine stopped responding, so AO moved the session to a new one.";
+		const items = toSnapshot(session, [
+			notice(1, { code: "sandbox_replaced", title: "AO moved this session to a new machine", message }),
+			notice(2, { code: "sandbox_replaced" }),
+			// Shown beside the composer, not in the transcript.
+			notice(3, { code: "plan_limit_paused", message: "Paused." }),
+		]).items;
+		expect(items).toHaveLength(1);
+		expect(items[0]).toMatchObject({ kind: "activity", activityKind: "system", status: "completed",
+			summary: "AO moved this session to a new machine", detail: { event: "session.notice", text: message } });
+		expect(items[0]?.turnId).toBeUndefined();
+	});
+
 	it("says which effort, or which reviewer model, the account could not run", () => {
 		const summaries = [
 			{ type: "session.effort_unavailable", payload: { effort: "max", model: "opus", harness: "claude-code" } },
