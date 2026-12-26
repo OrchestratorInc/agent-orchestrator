@@ -54,11 +54,47 @@ func (c *Controller) putsUserFirst(ctx context.Context) bool {
 }
 
 func (c *Controller) goesFirst(ctx context.Context, msg ports.ChatUserMessage) bool {
-	return domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) && c.putsUserFirst(ctx)
+	return typedByUser(domain.QueuedTurn{
+		Origin: normalizeOrigin(msg.Origin), SenderSessionID: msg.SenderSessionID, AuthoredByUser: msg.AuthoredByUser,
+		SenderDisplayName: msg.SenderDisplayName, ClientMessageID: msg.ClientMessageID,
+	}) && c.putsUserFirst(ctx)
 }
 
+// typedByUser leaves out what `ao send` relayed for the user: a script or another computer's agent, which only a
+// sender name tells apart. A mention from another chat and an automation's opening prompt carry a name too.
 func typedByUser(q domain.QueuedTurn) bool {
-	return domain.UserSentMessage(q.Origin, q.SenderSessionID, q.AuthoredByUser)
+	relayed := q.SenderDisplayName != "" && q.SenderSessionID == "" &&
+		!strings.HasPrefix(q.ClientMessageID, domain.BotMentionClientIDPrefix) &&
+		!strings.HasPrefix(q.ClientMessageID, domain.AutomationRunIDPrefix)
+	return !relayed && domain.UserSentMessage(q.Origin, q.SenderSessionID, q.AuthoredByUser)
+}
+
+// steerRelayedLocked records a relayed steer before steering it, so a refused one waits. It never stops the running turn.
+func (c *Controller) steerRelayedLocked(ctx context.Context, msg ports.ChatUserMessage) (SteerOrSendResult, error) {
+	turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
+	if err != nil || turn.State != domain.TurnStateQueued {
+		return SteerOrSendResult{Turn: turn}, err
+	}
+	if current, err := c.store.TurnByID(ctx, turn.ID); err != nil {
+		c.log.Warn("chat: a relayed steer stays queued", "session", c.sessionID, "turn", turn.ID, "error", err)
+		return SteerOrSendResult{Turn: turn}, nil
+	} else if current.State != domain.TurnStateQueued || !c.busy() || c.userWaits(ctx) {
+		return SteerOrSendResult{Turn: current}, nil
+	}
+	promoted, err := c.promoteQueuedTurnLocked(ctx, turn.ID, "")
+	switch {
+	case err == nil:
+		turn.State, turn.ProviderTurnID = domain.TurnStateRunning, promoted.ProviderTurnID
+		return SteerOrSendResult{
+			Steered: true, Turn: turn,
+			Steer: SteerResult{ProviderTurnID: promoted.ProviderTurnID, ActivityID: promoted.ActivityID},
+		}, nil
+	case errors.Is(err, ErrPromotionUncertain):
+		turn.State, turn.ErrorMessage = domain.TurnStateFailed, undeliveredReason
+	default:
+		c.log.Info("chat: a relayed steer waits in the queue", "session", c.sessionID, "turn", turn.ID, "error", err)
+	}
+	return SteerOrSendResult{Turn: turn}, nil
 }
 
 // resumesUser reports the user's earlier request, sent again after a newer message stopped it.
