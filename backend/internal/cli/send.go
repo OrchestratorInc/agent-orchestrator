@@ -435,6 +435,10 @@ func (c *commandContext) steerMessage(
 			result.ProviderTurnID, clientMessageID)
 		return nil
 	}
+	if result.Outcome == "accepted" {
+		_, _ = fmt.Fprintf(c.deps.Out, "Orchestrator accepted the message for %s; delivery to the agent is not confirmed.\n", strings.TrimPrefix(sessionPath, "sessions/"))
+		return nil
+	}
 	if result.Duplicate {
 		_, _ = fmt.Fprintln(c.deps.Out, "Message was already accepted; delivery state is unchanged.")
 		return nil

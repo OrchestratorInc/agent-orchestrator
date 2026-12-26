@@ -50,11 +50,12 @@ type reviewerPermissions struct {
 }
 
 func reviewerEnv(inv ports.ReviewInvocation) map[string]string {
-	profileDir := reviewerProfileDir(inv)
-	if profileDir == "" {
-		return nil
+	env := map[string]string{}
+	workeragent.KeepCursorRunning(env)
+	if profileDir := reviewerProfileDir(inv); profileDir != "" {
+		env[cursorDataDirEnv] = profileDir
 	}
-	return map[string]string{cursorDataDirEnv: profileDir}
+	return env
 }
 
 func reviewerProfileDir(inv ports.ReviewInvocation) string {
