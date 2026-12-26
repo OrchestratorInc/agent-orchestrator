@@ -74,6 +74,12 @@ var ErrAgentModelDiscoveryNoListing = errors.New("agent: provider does not list 
 // setup state, not a transient failure: nothing changes it but the user.
 var ErrAgentModelConfigurationMissing = errors.New("model configuration was not found")
 
+// ErrAgentModelConfigurationInvalid marks a model configuration that could not be parsed.
+var ErrAgentModelConfigurationInvalid = errors.New("model configuration is invalid")
+
+// ErrAgentModelConfigurationEmpty marks a model configuration that names no model.
+var ErrAgentModelConfigurationEmpty = errors.New("model configuration returned no models")
+
 // AgentAuthStatus describes the result of a short local auth probe for an
 // installed agent. It is advisory only: credentials, quota, selected model
 // availability, or CLI state can still fail at session spawn/model-call time.

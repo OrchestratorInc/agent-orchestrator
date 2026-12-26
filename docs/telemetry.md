@@ -1081,9 +1081,10 @@ is no longer running sends nothing.
   the agent answered with, when it answered with one.
 - `error_code` on the Chat, ACP and model events is `prompt_stalled`,
   `history_load_failed`, `resume_failed`, `timeout`, `auth_required`,
-  `auth_expired`, `config_missing` (an agent that lists models only from its
-  own configuration file has none), a lowercase AO API error code, or the
-  error's type
+  `auth_expired`, `config_missing`, `config_invalid` or `config_empty` (an agent
+  that lists models only from its own configuration has no model to list, its
+  file does not parse, or the file names no model), a lowercase AO API error
+  code, or the error's type
   (`exec_exit`, `network`, `filesystem`, `sqlite`, `context_deadline`,
   `api_error`, `unknown`). A prompt the agent ended with a failing stop reason
   and no error reports `stop_refusal`, `stop_max_tokens`,
