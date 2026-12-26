@@ -1904,6 +1904,33 @@ describe("CloudSessionChatSurface", () => {
 		expect(other.turns[0].usageLimit).toBeUndefined();
 	});
 
+	it("shows the plan an earlier attempt left as that attempt's work, until the new attempt sends one", () => {
+		const plan = (sequence: number, attempt: number, steps: { text: string; status: string }[]): CloudCpClientEvent => (
+			{ sessionId: session.id, sequence, type: "chat.activity", payload: { turnId: "turn-1", attempt, activity: { id: "plan", kind: "turn_plan", status: "completed", detail: { plan: { steps } } } }, createdAt: "2026-11-26T07:00:04Z" }
+		);
+		const events: CloudCpClientEvent[] = [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "review it", turnId: "turn-1" }, createdAt: "2026-11-26T07:00:00Z" },
+			{ sessionId: session.id, sequence: 2, type: "chat.turn_started", payload: { turnId: "turn-1", attempt: 1 }, createdAt: "2026-11-26T07:00:01Z" },
+			plan(3, 1, [{ text: "Read", status: "completed" }, { text: "Write", status: "in_progress" }]),
+			{ sessionId: session.id, sequence: 4, type: "chat.turn_aborted", payload: { turnId: "turn-1", attempt: 1, error: "Usage limit exceeded", reason: "usage_limit" }, createdAt: "2026-11-26T07:00:05Z" },
+		];
+		const planRows = (snapshot: ReturnType<typeof toSnapshot>) => snapshot.items.filter((item) => item.kind === "activity" && item.activityKind === "plan");
+		const limited = toSnapshot(session, events);
+		expect(limited.turns[0].plan?.earlier).toBeUndefined();
+		expect(planRows(limited)).toEqual([]);
+		const restarted: CloudCpClientEvent[] = [
+			...events,
+			{ sessionId: session.id, sequence: 5, type: "chat.turn_started", payload: { turnId: "turn-1", attempt: 2 }, createdAt: "2026-11-27T09:00:01Z" },
+			{ sessionId: session.id, sequence: 6, type: "chat.assistant_delta", payload: { turnId: "turn-1", attempt: 2, itemId: "a", text: "Reading the diff now." }, createdAt: "2026-11-27T09:00:04Z" },
+		];
+		const resumed = toSnapshot(session, restarted);
+		expect(resumed.turns[0].plan).toMatchObject({ earlier: true, steps: [{ text: "Read" }, { text: "Write" }] });
+		expect(planRows(resumed)).toMatchObject([{ turnId: "turn-1", sequence: 5, detail: { earlier: true, steps: [{ text: "Read", status: "completed" }, { text: "Write", status: "in_progress" }] } }]);
+		const replanned = toSnapshot(session, [...restarted, plan(7, 2, [{ text: "Check the tests", status: "in_progress" }])]);
+		expect(replanned.turns[0].plan).toEqual({ steps: [{ text: "Check the tests", status: "in_progress" }] });
+		expect(planRows(replanned)).toEqual([]);
+	});
+
 	// A control plane that holds a turn at its agent's usage limit offers it for
 	// Resume and auto-resume, and the queue behind it waits: nothing reads as Thinking.
 	it("offers a turn the control plane holds at its agent's usage limit, with the queue behind it waiting", () => {

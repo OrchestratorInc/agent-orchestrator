@@ -77,6 +77,22 @@ export function queuedConversationMessages(snapshot: ConversationSnapshot, openi
 	);
 }
 
+const INPUT_ANSWER_PREFIX = "input-answer:";
+
+/** The request id of the question a message or steer answers, when the daemon sent it as that answer. */
+export function answeredQuestionRequestId(item: ConversationItem): string | undefined {
+	const clientMessageId = item.kind === "message"
+		? item.role === "user" ? item.clientMessageId : undefined
+		: isSteerItem(item) ? item.detail?.clientMessageId : undefined;
+	if (!clientMessageId?.startsWith(INPUT_ANSWER_PREFIX)) return undefined;
+	return clientMessageId.slice(INPUT_ANSWER_PREFIX.length).replace(/^retry:\d+:/, "");
+}
+
+/** Request ids of the questions whose answer still waits in the queue behind the running turn. */
+export function queuedAnswerRequestIds(snapshot: ConversationSnapshot, openingTurnId?: string): Set<string> {
+	return new Set(queuedConversationMessages(snapshot, openingTurnId).flatMap(({ message }) => answeredQuestionRequestId(message) ?? []));
+}
+
 /**
  * Keep conversation signal while removing provider telemetry/noise. A queued
  * turn's PR review comments and failing CI stay: they draw as the PR's line
@@ -86,7 +102,15 @@ export function readableConversationItems(snapshot: ConversationSnapshot, openin
 	const replaced = botReplies ? replacedBotNotices(snapshot.items) : undefined;
 	const plannedTurns = new Set(snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id));
 	const queued = queuedTurnIds(snapshot, openingTurnId);
-	const readable = snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined || (botReplies && botReplyOf(item) !== undefined)).filter((item) => item.kind === "message" || (
+	// A delivered answer reads under its question, once; one that failed, was cancelled or was edited in the queue keeps its own row.
+	const questions = new Set(snapshot.items.flatMap((item) => (item.kind === "activity" && item.activityKind === "user_input" && item.requestId ? [item.requestId] : [])));
+	const undelivered = new Set(snapshot.turns.filter((turn) => turn.state === "failed" || turn.state === "cancelled").map((turn) => turn.id));
+	const edited = new Set(snapshot.items.flatMap((item) => ((item.kind === "message" ? item.revision > 0 : item.detail?.answerEdited) ? answeredQuestionRequestId(item) ?? [] : [])));
+	const shownUnderQuestion = (item: ConversationItem) => {
+		const answers = answeredQuestionRequestId(item);
+		return Boolean(answers && questions.has(answers) && !edited.has(answers) && !(item.turnId && undelivered.has(item.turnId)));
+	};
+	const readable = snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined || (botReplies && botReplyOf(item) !== undefined)).filter((item) => !shownUnderQuestion(item)).filter((item) => item.kind === "message" || (
 		item.activityKind !== "usage" &&
 		item.activityKind !== "reasoning" &&
 		// The model picker already names the model that answered.
