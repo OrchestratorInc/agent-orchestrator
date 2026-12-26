@@ -175,8 +175,8 @@ func TestWriteError_NonTransientStays500(t *testing.T) {
 		{"plain error", errors.New("boom")},
 		// A non-busy sqlite code must NOT be treated as transient.
 		{"sqlite constraint", codeErr{code: 19, msg: "UNIQUE constraint failed"}},
-		// Client cancellation is deliberately excluded from transient.
-		{"context canceled", context.Canceled},
+		// Client cancellation no longer stays 500: it maps to the
+		// client-closed status, see TestWriteError_ClientCanceledMapsToClientClosed.
 		{"apierr internal", apierr.Internal("INTERNAL", "nope")},
 	}
 	for _, tc := range cases {
@@ -186,6 +186,47 @@ func TestWriteError_NonTransientStays500(t *testing.T) {
 				t.Fatalf("status = %d, want 500", status)
 			}
 		})
+	}
+}
+
+func TestWriteError_ClientCanceledMapsToClientClosed(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"raw cancellation", context.Canceled},
+		// The daemon log shows the wrapped shape ("get session: context canceled").
+		{"wrapped cancellation", fmt.Errorf("get session: %w", context.Canceled)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/amp/update-advisory", nil)
+
+			WriteError(rec, req, tc.err)
+
+			if rec.Code != statusClientClosedRequest {
+				t.Fatalf("status = %d, want 499", rec.Code)
+			}
+			var body APIError
+			if decodeErr := json.Unmarshal(rec.Body.Bytes(), &body); decodeErr != nil {
+				t.Fatalf("decode response: %v", decodeErr)
+			}
+			if body.Code != "CLIENT_CLOSED" || body.Error != "client_closed" {
+				t.Fatalf("body = %+v, want code CLIENT_CLOSED and error client_closed", body)
+			}
+		})
+	}
+}
+
+func TestWriteErrorWithCode_ClientCanceledMapsToClientClosed(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/amp/update-advisory", nil)
+
+	WriteErrorWithCode(rec, req, context.Canceled, "REPORT_CREATE_FAILED", "Unable to create report")
+
+	if rec.Code != statusClientClosedRequest {
+		t.Fatalf("status = %d, want 499", rec.Code)
 	}
 }
 

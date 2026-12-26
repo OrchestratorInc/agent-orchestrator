@@ -152,6 +152,15 @@ func errorEnvelope(r *http.Request, err error) (int, APIError) {
 		status, kind := httpStatus(e.Kind)
 		return body(status, kind, e.Code, e.Message, e.Details)
 	}
+	// A request the client gave up on is not a server fault. The response
+	// never reaches that caller, so map it to the client-closed status
+	// (499, the nginx convention) instead of 500 INTERNAL_ERROR: the
+	// daemon log then shows a 499 with no error attached, and the 5xx
+	// telemetry and Sentry capture never run for it.
+	if errors.Is(err, context.Canceled) {
+		return body(statusClientClosedRequest, "client_closed", "CLIENT_CLOSED",
+			"Client closed the request", nil)
+	}
 	// A transient failure (the database was momentarily busy/locked, or a
 	// server-side deadline elapsed) is retryable, not a server fault. Map it to
 	// 503 with a stable code so it is not counted or alerted as an
@@ -178,7 +187,8 @@ func errorEnvelope(r *http.Request, err error) (int, APIError) {
 // Classified failures retain their existing status and client envelope.
 func WriteErrorWithCode(w http.ResponseWriter, r *http.Request, err error, code, message string) {
 	var typed *apierr.Error
-	if errors.As(err, &typed) || isTransient(err) || errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+	if errors.As(err, &typed) || isTransient(err) ||
+		errors.Is(err, ports.ErrWorkspaceRepoUnavailable) || errors.Is(err, context.Canceled) {
 		WriteError(w, r, err)
 		return
 	}
@@ -193,6 +203,11 @@ const (
 	sqliteBusy   = 5
 	sqliteLocked = 6
 )
+
+// statusClientClosedRequest is the nginx-convention status for a request the
+// client closed before the response was sent. Go's net/http defines no
+// constant for it.
+const statusClientClosedRequest = 499
 
 // isTransient reports whether err is a retryable contention/timeout condition
 // rather than a genuine server fault. It matches the SQLite driver's error via
