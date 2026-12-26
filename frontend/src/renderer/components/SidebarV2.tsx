@@ -148,7 +148,7 @@ import { observeWorkingRow, SessionActivityGlyph } from "./SessionMarkerGlyph";
 import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
 import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
-import { type BotWorkspace, isProjectBotWorkspace, orchestratorSidebarLayout, type OrchestratorPlace, ProjectOrchestratorsRail, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
+import { type BotWorkspace, isProjectBotWorkspace, orchestratorPlaceKey, orchestratorPlacesLabelled, orchestratorSidebarLayout, type OrchestratorPlace, ProjectOrchestratorsRail, shownSidebarOrchestrators, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
@@ -878,8 +878,8 @@ export const SidebarV2 = memo(function SidebarV2({
 		? sessionUiKey(selection.activeRemoteSessionId, selection.activeRemoteHostId)
 		: selection.activeSessionId;
 	const expandedBots = useSidebarViewStore((state) => state.expandedBots);
-	const collapsedHostIds = useSidebarViewStore((state) => state.collapsedHostIds);
-	const setHostCollapsed = useSidebarViewStore((state) => state.setHostCollapsed);
+	const collapsedPlaces = useSidebarViewStore((state) => state.collapsedPlaces);
+	const setPlaceCollapsed = useSidebarViewStore((state) => state.setPlaceCollapsed);
 	const setWorkersExpanded = useSidebarViewStore((state) => state.setWorkersExpanded);
 	const sessionsOpen = useSidebarViewStore((state) => state.sessionsOpen);
 	const setSessionsOpen = useSidebarViewStore((state) => state.setSessionsOpen);
@@ -895,8 +895,9 @@ export const SidebarV2 = memo(function SidebarV2({
 			if (owner) {
 				if (changed || !expandedBots.has(owner)) setWorkersExpanded(owner, true);
 				if (changed && pinnedKeys.has(owner)) setPinnedOpen(true);
-				const ownerHost = changed && !pinnedKeys.has(owner) ? listedBots.find((project) => sessionUiKey(project.id, project.hostId) === owner)?.hostId : undefined;
-				if (ownerHost && collapsedHostIds.includes(ownerHost)) setHostCollapsed(ownerHost, false);
+				const ownerProject = changed && !pinnedKeys.has(owner) ? listedBots.find((project) => sessionUiKey(project.id, project.hostId) === owner) : undefined;
+				const ownerPlace = ownerProject ? orchestratorPlaceKey(ownerProject) : undefined;
+				if (ownerPlace && collapsedPlaces.includes(ownerPlace)) setPlaceCollapsed(ownerPlace, false);
 			} else if (changed) {
 				if (!listEntries.some((entry) => entry.key === activeListKey)) {
 					lastSelection.current = undefined;
@@ -906,13 +907,14 @@ export const SidebarV2 = memo(function SidebarV2({
 			}
 		}
 		lastSelection.current = activeListKey;
-	}, [activeListKey, collapsedHostIds, expandedBots, listedBots, nestedOwners, listEntries, pinnedKeys, setHostCollapsed, setWorkersExpanded, setSessionsOpen, setPinnedOpen]);
+	}, [activeListKey, collapsedPlaces, expandedBots, listedBots, nestedOwners, listEntries, pinnedKeys, setPlaceCollapsed, setWorkersExpanded, setSessionsOpen, setPinnedOpen]);
 	useEffect(() => {
 		const visible: string[] = [];
 		const all: string[] = [];
+		const shown = new Set(shownSidebarOrchestrators(orchestratorLayout, { pinnedOpen, collapsedPlaces }).map((project) => sessionUiKey(project.id, project.hostId)));
 		for (const project of listedBots) {
 			const key = sessionUiKey(project.id, project.hostId);
-			const sectionOpen = pinnedKeys.has(key) ? pinnedOpen : !(project.hostId && collapsedHostIds.includes(project.hostId));
+			const sectionOpen = shown.has(key);
 			for (const worker of workersByProject.get(key) ?? []) {
 				all.push(worker.key);
 				if (expandedBots.get(key) && sectionOpen) visible.push(worker.key);
@@ -926,7 +928,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			clearSessionOrder(FLAT_SESSION_ORDER_KEY);
 			clearSessionOrder(FLAT_ATTENTION_ORDER_KEY);
 		};
-	}, [collapsedHostIds, expandedBots, listedBots, listEntries, pinnedKeys, pinnedOpen, sessionsOpen, workersByProject]);
+	}, [collapsedPlaces, expandedBots, listedBots, listEntries, orchestratorLayout, pinnedOpen, sessionsOpen, workersByProject]);
 	const openListEntry = useLatestCallback((entry: SidebarListEntry) => {
 		recordManualWorkerOpen(entry.key);
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
@@ -1657,7 +1659,7 @@ function OrchestratorsSection({
 	const listedIds = useMemo(() => places.flatMap((place) => place.ids), [places]);
 	const placeIds = useMemo(() => places.map((place) => placeSortableId(place.key)), [places]);
 	const setPlaceOrder = useSidebarViewStore((state) => state.setPlaceOrder);
-	const labelled = pinned.length > 0 || places.length > 1 || places[0]?.kind === "host";
+	const labelled = orchestratorPlacesLabelled({ pinned, places });
 	const placeOf = useMemo(
 		() => new Map(places.flatMap((place) => place.ids.map((id) => [id, place.key] as const))),
 		[places],
@@ -1925,9 +1927,9 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDraggin
 	const away = remote && (host?.status !== "connected" || host.missedCheck === true);
 	const attempting = away && (retry.retrying || host?.status === "connecting" || host?.missedCheck === true || (!host && !listSettled));
 	const reconnecting = away && (retry.retrying || hostReconnecting(host, listSettled));
-	const hostCollapsed = useSidebarViewStore((state) => labelled && remote && state.collapsedHostIds.includes(place.hostId ?? ""));
-	const collapsed = fold ? !fold.open : hostCollapsed;
-	const setHostCollapsed = useSidebarViewStore((state) => state.setHostCollapsed);
+	const placeCollapsed = useSidebarViewStore((state) => labelled && !fold && state.collapsedPlaces.includes(place.key));
+	const collapsed = fold ? !fold.open : placeCollapsed;
+	const setPlaceCollapsed = useSidebarViewStore((state) => state.setPlaceCollapsed);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [menuFocused, setMenuFocused] = useState(false);
 	const [editing, setEditing] = useState(false);
@@ -2026,7 +2028,7 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDraggin
 			onClick={() => {
 				if (consumeDragClick(placeId)) return;
 				if (fold) fold.toggle();
-				else if (place.hostId) setHostCollapsed(place.hostId, !collapsed);
+				else setPlaceCollapsed(place.key, !collapsed);
 			}}
 			type="button"
 		>
@@ -2101,7 +2103,7 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDraggin
 		</ContextMenu>
 	) : labelled ? (
 		<div className="group/place-label flex h-7 shrink-0 items-center gap-1.5 pl-1.5 pr-1 pt-1 text-label text-passive" data-orchestrator-place-label="">
-			{fold ? toggle : <span {...dragHandle} className="min-w-0 flex-1 truncate rounded-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring">{label}</span>}
+			{toggle}
 			{status}
 		</div>
 	) : null;

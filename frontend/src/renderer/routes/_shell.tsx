@@ -51,7 +51,7 @@ import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSugge
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
-import { orchestratorSidebarLayout, projectBotTarget, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
+import { orchestratorSidebarLayout, projectBotTarget, shownSidebarOrchestrators, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { SidebarV2 } from "../components/SidebarV2";
 import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
@@ -1469,8 +1469,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
 			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
 			const view = useSidebarViewStore.getState();
-			const { pinned, places } = orchestratorSidebarLayout(sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...view, cloudUserId: cloudMeUserId }), view.pinnedOrchestratorIds, remoteHosts, view.placeOrder);
-			const bot = [...pinned, ...places.flatMap((place) => place.projects)][index];
+			const layout = orchestratorSidebarLayout(sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...view, cloudUserId: cloudMeUserId }), view.pinnedOrchestratorIds, remoteHosts, view.placeOrder);
+			const bot = shownSidebarOrchestrators(layout, view)[index];
 			if (bot) void navigate(projectBotTarget(bot));
 			return;
 		}
