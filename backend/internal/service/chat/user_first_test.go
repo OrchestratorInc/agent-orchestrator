@@ -400,6 +400,26 @@ func TestAStopQueuesTheUsersMessageOnlyWhenTheAgentHasNotReadIt(t *testing.T) {
 	}
 }
 
+func TestAMoveTakesTheUsersMessageOnlyWhenTheAgentHasNotReadIt(t *testing.T) {
+	for _, read := range []bool{false, true} {
+		r := newUserFirstRig(t, true)
+		r.awaitTool(t, 1, domain.ActivityStatusRunning)
+		r.send(t, questionText, domain.MessageOriginHuman)
+		if read {
+			r.awaitTool(t, 1, domain.ActivityStatusCompleted)
+		}
+		var kept []domain.SessionTransferMessage
+		err := r.svc.HoldChatForMove(context.Background(), testSession, true, func(messages []domain.SessionTransferMessage) error {
+			kept = messages
+			return nil
+		})
+		took := slices.Contains(kept, domain.SessionTransferMessage{Text: questionText, AuthoredByUser: true})
+		if err != nil || took == read {
+			t.Fatalf("read %v: the move took %+v (%v)", read, kept, err)
+		}
+	}
+}
+
 // What the agent was already writing when the message arrived is not an answer to it.
 func TestTextTheAgentWasWritingDoesNotCountAsTakingTheMessage(t *testing.T) {
 	r := newUserFirstRig(t, true)

@@ -298,6 +298,7 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 			return err
 		}
 		m.logResume("resumed interrupted turn", "sessionID", id)
+		m.returnMovedQueue(id)
 		return m.noteResumedAfterQuit(id)
 	case domain.ActivityIdle:
 		// Only the launch this sweep started is owed the ask. A person who
@@ -433,6 +434,7 @@ func (m *Manager) startOrchestratorAfterRestart(ctx context.Context, id domain.S
 		return err
 	}
 	m.logResume("started orchestrator", "sessionID", id)
+	m.returnMovedQueue(id)
 	m.clearStartAfterRestart(id)
 	return nil
 }

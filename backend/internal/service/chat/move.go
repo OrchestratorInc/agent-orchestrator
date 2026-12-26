@@ -115,6 +115,9 @@ func (c *Controller) holdForMove(ctx context.Context, stopTurn bool, keep func([
 	if err != nil {
 		return err
 	}
+	if stopTurn {
+		c.returnUnreadMessages(ctx)
+	}
 	if err := keepQueueForMove(ctx, c.store, c.conversation.ID, first, keep, c.now()); err != nil {
 		return err
 	}
@@ -151,6 +154,7 @@ func (c *Controller) holdStuckChatForMove(ctx context.Context, keep func([]domai
 		return errors.Join(errors.New("the provider did not release its pending send after it was stopped"), stopErr)
 	}
 	defer c.sendMu.Unlock()
+	c.returnUnreadMessages(ctx)
 	c.interruptRunningTurns(ctx)
 	if err := keepQueueForMove(ctx, c.store, c.conversation.ID, first, keep, c.now()); err != nil {
 		return err
@@ -162,6 +166,22 @@ func (c *Controller) holdStuckChatForMove(ctx context.Context, keep func([]domai
 		c.log.Error("failed to clean up the chat a move stopped", "session", c.sessionID, "error", err)
 	}
 	return nil
+}
+
+// returnUnreadMessages queues again what the agent has not read, so the move takes it along.
+func (c *Controller) returnUnreadMessages(ctx context.Context) {
+	running, err := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
+	for _, providerTurnID := range running {
+		turn, found, turnErr := c.store.TurnStart(ctx, c.conversation.ID, providerTurnID)
+		if turnErr == nil && found {
+			turnErr = errors.Join(c.store.HoldUntakenSteers(ctx, c.conversation.ID, turn.TurnID, c.now()),
+				c.store.ReturnHeldSteers(ctx, c.conversation.ID, turn.TurnID, c.now()))
+		}
+		err = errors.Join(err, turnErr)
+	}
+	if err != nil {
+		c.log.Error("chat: return the user's unread messages", "session", c.sessionID, "error", err)
+	}
 }
 
 // interruptRunningTurns records the stop the user asked for, before the agent's exit reads as a failure.
