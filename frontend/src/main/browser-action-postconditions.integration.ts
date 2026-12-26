@@ -586,8 +586,6 @@ async function run(): Promise<void> {
 		assert.equal((getTabs(sender, viewId) as BrowserTabsState).tabs.length, 2);
 		process.stdout.write("browser popup handle, cross-origin messaging, shared browser profile and self-close integration passed\n");
 
-		const sender = { sender: shellWebContents };
-		const { viewId } = await ipcHandlers.get("browser:ensure")!(sender, "integration-session") as { viewId: string };
 		const cookies = opener.session.cookies;
 		await cookies.set({ url: fixtureURL, name: "local", value: "test" });
 		await cookies.set({ url: popupURL, name: "popup", value: "test" });
