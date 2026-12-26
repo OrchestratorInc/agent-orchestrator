@@ -288,7 +288,7 @@ import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivi
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
-import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
+import { ElicitationDock, ElicitationHistory, QueuedAnswers } from "./ElicitationDock";
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
@@ -323,6 +323,7 @@ import { SessionOwnerCrumb } from "../SessionOwnerCrumb";
 import {
 	activeTurn,
 	activityPlan,
+	answeredQuestionRequestId,
 	can,
 	isCompaction,
 	orchestratorModeMarker,
@@ -1599,6 +1600,10 @@ function ChatWorkspaceContent({
 		});
 	}, [auxiliaryTabOrder, availableTabKeys, onAuxiliaryTabOrderChange, uiSessionId]);
 	const queuedMessages = useQueuedMessages(snapshot, openingTurnId);
+	const queuedAnswers = useMemo(
+		() => new Set(queuedMessages.flatMap(({ message }) => answeredQuestionRequestId(message) ?? [])),
+		[queuedMessages],
+	);
 	const [steerStartedAt, setSteerStartedAt] = useState<ReadonlyMap<string, string>>(() => new Map());
 	const [steerErrors, setSteerErrors] = useState<Readonly<Record<string, string>>>({});
 	const [steerEchoes, setSteerEchoes] = useState<readonly SteerEcho[]>([]);
@@ -3324,6 +3329,7 @@ function ChatWorkspaceContent({
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<QueuedPromptActions.Provider value={queuedPromptActions}>
 								<BotQuestion.Provider value={botQuestion}>
+								<QueuedAnswers.Provider value={queuedAnswers}>
 								<ChatProject.Provider value={session?.workspaceId}>
 								<OpeningBriefTitle.Provider value={briefTitle}>
 								<Timeline
@@ -3406,6 +3412,7 @@ function ChatWorkspaceContent({
 								/>
 								</OpeningBriefTitle.Provider>
 								</ChatProject.Provider>
+								</QueuedAnswers.Provider>
 								</BotQuestion.Provider>
 								</QueuedPromptActions.Provider>
 						</>)}
@@ -4022,7 +4029,7 @@ function runsOf(items: ConversationItem[]): TimelineRun[] {
  */
 function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 	const plannedTurns = new Set(
-		snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id),
+		snapshot.turns.filter((turn) => turn.plan?.steps.length && !turn.plan.earlier).map((turn) => turn.id),
 	);
 	// A run's copy of a cross-turn list that a later turn superseded is still that
 	// run's work, and each turn shows its own part of the list (groupByTurn), so it
@@ -4045,7 +4052,13 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			.map((item) => item.turnId || ""),
 	);
 	const replaced = replacedBotNotices(snapshot.items);
+	// A delivered answer reads under its question, once; one queued, failed, cancelled or edited in the queue keeps its own row.
+	const questions = new Set(snapshot.items.flatMap((item) => (item.kind === "activity" && item.activityKind === "user_input" && item.requestId ? [item.requestId] : [])));
+	const undelivered = new Set(snapshot.turns.filter((turn) => turn.state === "queued" || turn.state === "failed" || turn.state === "cancelled").map((turn) => turn.id));
+	const edited = new Set(snapshot.items.flatMap((item) => ((item.kind === "message" ? item.revision > 0 : item.detail?.answerEdited) ? answeredQuestionRequestId(item) ?? [] : [])));
 	return snapshot.items.filter((item) => {
+		const answers = answeredQuestionRequestId(item);
+		if (answers && questions.has(answers) && !edited.has(answers) && !(item.turnId && undelivered.has(item.turnId))) return false;
 		if (item.kind !== "activity") return true;
 		if (replaced.has(item.id)) return false;
 		if (item.activityKind === "usage" || item.detail?.event === "steer_returned") return false;
@@ -9086,7 +9099,7 @@ const TimelineItem = memo(function TimelineItem({
 	if (item.activityKind === "plan") {
 		if (bubbleChat) return null;
 		const plan = activityPlan(item);
-		return plan ? <TurnPlan plan={plan} stateKey={item.id} /> : <ActivityRow activity={item} />;
+		return plan ? <TurnPlan plan={plan} stateKey={item.id} earlier={item.detail?.earlier === true} /> : <ActivityRow activity={item} />;
 	}
 	return <ActivityRow activity={item} />;
 });
@@ -10398,6 +10411,12 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 				// A copy a later run superseded is not shown, so that run's row shows the
 				// whole list rather than subtracting a copy the reader never saw.
 				if (current) previousSpanning = turn.plan;
+			}
+			if (turn.plan.earlier) {
+				// An earlier attempt's plan is drawn by its own row, where that attempt ended.
+				const own = group.plan;
+				group.plan = undefined;
+				group.items = group.items.flatMap((item) => (item.kind !== "activity" || !item.detail?.earlier ? [item] : own ? [ownPlanRow(item, own)] : []));
 			}
 		}
 		const orphaned = controllerStopped && turn.state === "running";

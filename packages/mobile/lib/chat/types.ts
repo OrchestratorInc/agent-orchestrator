@@ -260,6 +260,8 @@ export type ActivityDetail = {
 	attachedFiles?: MessageFile[];
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** steer: an answer to a question, edited in the queue before it went in. */
+	answerEdited?: boolean;
 	fromModel?: string;
 	toModel?: string;
 	origin?: string;

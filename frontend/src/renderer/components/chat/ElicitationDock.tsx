@@ -1,4 +1,4 @@
-import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
@@ -84,12 +84,16 @@ export function ElicitationDock({
 /** Copy (and a time) beside a question or answer bubble, shown while its row is hovered or focused. */
 export const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none";
 
+/** Request ids of the questions whose answer still waits in the queue behind the running turn. */
+export const QueuedAnswers = createContext<ReadonlySet<string>>(new Set());
+
 export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
 	const { t } = useTranslation();
 	const bubbles = useContext(BubbleReplies);
+	const queued = useContext(QueuedAnswers).has(activity.requestId ?? "");
 	const response = activity.inputResponse;
-	const answered = (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
-	const outcome = activity.status === "failed" ? "Question expired"
+	const answered = !queued && (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
+	const outcome = queued ? t("chat.input.queued") : activity.status === "failed" ? "Question expired"
 		: activity.status === "cancelled" || response?.action === "cancel" ? "Cancelled"
 			: response?.action === "decline" ? "Skipped"
 				: answered ? "Answered" : "Question closed";
