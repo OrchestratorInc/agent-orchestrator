@@ -1668,7 +1668,10 @@ func TestSwitchReviewerRestartsLivePaneWhenOnlyConfigChanges(t *testing.T) {
 	}
 }
 
-type fakeAccounts struct{ session, room string }
+type fakeAccounts struct {
+	session, room, refused string
+	refusal                error
+}
 
 func (f *fakeAccounts) ReviewerAccountID(context.Context, domain.SessionID, domain.ReviewerHarness) (string, error) {
 	return f.session, nil
@@ -1678,7 +1681,10 @@ func (f *fakeAccounts) ReviewerHandoffTarget(context.Context, domain.ReviewerHar
 	return f.room, nil
 }
 
-func (*fakeAccounts) ReviewerLaunchEnv(_ context.Context, _ domain.ReviewerHarness, id string) (map[string]string, error) {
+func (f *fakeAccounts) ReviewerLaunchEnv(_ context.Context, _ domain.ReviewerHarness, id string) (map[string]string, error) {
+	if id == f.refused {
+		return nil, f.refusal
+	}
 	return map[string]string{"CODEX_HOME": id}, nil
 }
 
@@ -1723,8 +1729,24 @@ func TestReviewerFollowsItsAccountAndKeepsItsConversation(t *testing.T) {
 	if err := eng.StopReviewersOnAccount(ctx, "work"); err != nil || launcher.destroyed {
 		t.Fatalf("removing another account: %v, stopped %v", err, launcher.destroyed)
 	}
-	if err := eng.StopReviewersOnAccount(ctx, "personal"); err != nil || !launcher.destroyed {
-		t.Fatalf("removing its account: %v, stopped %v", err, launcher.destroyed)
+	for _, harness := range []domain.ReviewerHarness{domain.ReviewerCodex, domain.ReviewerClaudeCode} {
+		if _, err := eng.TriggerWithOptions(ctx, worker.ID, TriggerOptions{Harness: harness, Rerun: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stops := launcher.destroyCalls
+	launcher.killOnDestroy, launcher.destroyErr, launcher.destroyErrCall = true, errors.New("busy"), stops+1
+	if err := eng.StopReviewersOnAccount(ctx, "personal"); err == nil || launcher.destroyCalls != stops+2 {
+		t.Fatalf("one of two reviewers cannot stop: %v after %d stops", err, launcher.destroyCalls-stops)
+	}
+	if err := eng.StopReviewersOnAccount(ctx, "personal"); err != nil {
+		t.Fatalf("removing its account: %v", err)
+	}
+	if err := eng.EvaluateSession(ctx, worker.ID); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := st.ListActiveReviewRunsBySession(ctx, worker.ID); err != nil || len(active) != 0 {
+		t.Fatalf("reviews left running after their reviewers stopped: %d, %v", len(active), err)
 	}
 }
 
@@ -1811,6 +1833,27 @@ func TestUsageLimitedReviewMovesAccountAndRetriesOnce(t *testing.T) {
 	handoff("retry still running", 2)
 	hitLimit()
 	handoff("retry hit the limit too", 2)
+
+	restore := func(refusal error) (string, error) {
+		t.Helper()
+		launcher.alive, launcher.spawned, launcher.restored = false, false, false
+		accounts.refused, accounts.refusal = "personal", refusal
+		row, _, err := st.GetReviewBySessionAndHarness(ctx, worker.ID, domain.ReviewerCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, restoreErr := eng.restoreRecoverableChatReviewer(ctx, row)
+		if row, _, err = st.GetReviewBySessionAndHarness(ctx, worker.ID, domain.ReviewerCodex); err != nil {
+			t.Fatal(err)
+		}
+		return row.AccountID, restoreErr
+	}
+	if account, err := restore(errors.New("busy")); err == nil || account != "personal" {
+		t.Fatalf("restore with its account unreadable = %q, %v, want it to stay and fail", account, err)
+	}
+	if account, err := restore(ports.ErrAgentAccountChanged); err != nil || account != "work" {
+		t.Fatalf("restore with its account being removed = %q, %v, want the session's", account, err)
+	}
 }
 
 func TestSwitchReviewerKeepsDefaultReviewerInheritanceWhenSavingConfig(t *testing.T) {

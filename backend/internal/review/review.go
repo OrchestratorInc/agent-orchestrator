@@ -1501,15 +1501,13 @@ func (e *Engine) stopSessionReviewersOnAccount(ctx stdctx.Context, id domain.Ses
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, review := range reviews {
-		if review.AccountID != accountID {
-			continue
-		}
-		if err := e.resetReviewerRuntimeLocked(ctx, id, review.Harness, true); err != nil {
-			return err
+		if review.AccountID == accountID {
+			errs = append(errs, e.resetReviewerRuntimeLocked(ctx, id, review.Harness, true))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // RestoreReviewer relaunches the reviewer terminal for a restored worker when
@@ -1632,14 +1630,15 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 	}
 	defer releaseHarness()
 	accountEnv, err := e.bindReviewerAccount(ctx, review.ID, review.Harness, review.AccountID)
-	if err != nil || review.AccountID == "" {
-		accountID, err := e.reviewerAccountID(ctx, worker.ID, review.Harness)
-		if err != nil {
+	if review.AccountID == "" || errors.Is(err, ports.ErrAgentAccountUnknown) || errors.Is(err, ports.ErrAgentAccountChanged) {
+		var accountID string
+		if accountID, err = e.reviewerAccountID(ctx, worker.ID, review.Harness); err != nil {
 			return RestoreReviewerResult{}, err
 		}
-		if accountEnv, err = e.bindReviewerAccount(ctx, review.ID, review.Harness, accountID); err != nil {
-			return RestoreReviewerResult{}, err
-		}
+		accountEnv, err = e.bindReviewerAccount(ctx, review.ID, review.Harness, accountID)
+	}
+	if err != nil {
+		return RestoreReviewerResult{}, err
 	}
 	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, AccountEnv: accountEnv, Harness: review.Harness, WorkspacePath: checkout, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
 	if err != nil {
