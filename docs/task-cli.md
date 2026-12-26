@@ -18,6 +18,21 @@ Read the actual IDs, revisions and generation from each result.
 
 Each linked project has an independent queue. Task IDs are scoped to the project's queue, so the same ID may occur in different projects. An agent's authenticated native session fixes the project and host.
 
+## Read your queue context
+
+```bash
+ao task guide --json
+```
+
+The guide comes from the queue home that answers. It gives:
+
+- `agent`: your queue identity, your role and your supervisor.
+- `permissions`: one row for each queue action, with the `ao task` commands and your permission.
+- `task_format`: the definition types and sections, the limits, the create fields and a batch example. The values come from the validation code of the running queue.
+- `instructions`: the short text that a chat gets at session start.
+- `guide`: the full reference text, with the field instructions, the error codes and the instructions of all roles.
+- `contract`: the queue contract of the home. Each queue response gives this field. A response without it comes from contract 1.
+
 ## Find work and claim it
 
 ```sh

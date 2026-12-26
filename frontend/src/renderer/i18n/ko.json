@@ -5071,5 +5071,6 @@
 	"pilot.role.approveFor": "{{name}}의 {{role}} 승인",
 	"pilot.role.denyFor": "{{name}}의 {{role}} 거부",
 	"pilot.role.picker": "에이전트 역할",
-	"pilot.role.pickerValue": "에이전트 역할: {{role}}"
+	"pilot.role.pickerValue": "에이전트 역할: {{role}}",
+	"pilot.queue.versionWarning": "큐 버전이 일치하지 않습니다. 큐 호스트는 큐 계약 {{home}}을(를) 사용합니다. 이 데스크톱은 계약 {{desktop}}을(를) 사용합니다. 에이전트가 잘못된 작업 지침을 받을 수 있습니다. 모든 컴퓨터에 같은 버전의 AO를 설치하세요."
 }

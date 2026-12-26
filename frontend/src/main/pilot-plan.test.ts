@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, it } from "vitest";
-import type { PilotTask, PlanChange, RoleChange } from "../shared/pilot-tree";
-import { canSplit } from "../shared/pilot-tree";
+import { canSplit, QUEUE_CONTRACT, type PilotTask, type PlanChange, type RoleChange } from "../shared/pilot-tree";
 import { buildTree, planArgs, roleArgs } from "./pilot-plan";
 
 const requestId = "cab1cbf3-9e60-4506-9433-34cbbb55b66d";
@@ -99,4 +100,9 @@ it("passes the assessment as data and checks it again", () => {
 		{ reason: "One.\nTwo." }, { skills: ["Go Lang"] }, { skills: ["go", "go"] }, { allowed_agents: ["--x"] }, { skills: Array(17).fill("a").map((x, i) => x + i) }]) {
 		expect(() => planArgs({ ...create, brief: "", assessment: { ...assessment, ...bad } })).toThrow();
 	}
+});
+
+it("uses the queue contract of the embedded Python queue", () => {
+	const source = readFileSync(path.resolve(process.cwd(), "../backend/internal/service/team/python/aoteam/queue.py"), "utf8");
+	expect(source.match(/^CONTRACT = (\d+)$/m)?.[1]).toBe(String(QUEUE_CONTRACT));
 });

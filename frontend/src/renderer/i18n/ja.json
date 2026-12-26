@@ -5071,5 +5071,6 @@
 	"pilot.role.approveFor": "{{name}} の {{role}} を承認",
 	"pilot.role.denyFor": "{{name}} の {{role}} を拒否",
 	"pilot.role.picker": "エージェントのロール",
-	"pilot.role.pickerValue": "エージェントのロール: {{role}}"
+	"pilot.role.pickerValue": "エージェントのロール: {{role}}",
+	"pilot.queue.versionWarning": "キューのバージョンが一致しません。キューホストはキュー契約 {{home}} を使用しています。このデスクトップは契約 {{desktop}} を使用しています。エージェントが誤ったタスク指示を受け取る可能性があります。すべてのマシンに同じバージョンの AO をインストールしてください。"
 }

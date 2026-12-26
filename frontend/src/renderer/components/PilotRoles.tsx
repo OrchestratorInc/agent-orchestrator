@@ -2,10 +2,10 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
-import { isSharedProject, QUEUE_ROLES, type QueueAgent, type QueueRole, type QueueRoles, type RoleChange, type RoleRequest } from "../../shared/pilot-tree";
+import { isSharedProject, QUEUE_CONTRACT, QUEUE_ROLES, type QueueAgent, type QueueRole, type QueueRoles, type RoleChange, type RoleRequest } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
-import { ChevronDown, MoreHorizontal } from "./app-icons";
+import { AlertTriangle, ChevronDown, MoreHorizontal } from "./app-icons";
 import { Button } from "./ui/button";
 import {
 	DropdownMenu,
@@ -108,6 +108,25 @@ export function PilotRoleMenu({ project, entry, title }: { project: string; entr
 		</DropdownMenu>
 		{error && <small role="alert" className="pilot-role-error">{error}</small>}
 	</>;
+}
+
+/** The queue contract of the queue home, or 1 for a home from before contracts. */
+export function homeContract(data: QueueRoles) {
+	return typeof data.contract === "number" ? data.contract : 1;
+}
+
+/**
+ * A warning when the queue home and this desktop have different queue
+ * contracts. Then agents can get task instructions that the home rejects.
+ */
+export function PilotQueueVersion({ project }: { project: string }) {
+	const { t } = useTranslation();
+	const { data } = useQueueRoles(project);
+	if (!data || homeContract(data) === QUEUE_CONTRACT) return null;
+	return <p role="alert" className="pilot-version-warning">
+		<AlertTriangle width={14} aria-hidden="true" />
+		<span>{t("pilot.queue.versionWarning", { home: homeContract(data), desktop: QUEUE_CONTRACT })}</span>
+	</p>;
 }
 
 /** Pending role requests from agents. Only the Principal's decision changes a role. */

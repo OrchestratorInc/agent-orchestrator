@@ -3,14 +3,14 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { PILOT_PROJECT, type QueueRoles } from "../../shared/pilot-tree";
+import { PILOT_PROJECT, QUEUE_CONTRACT, type QueueRoles } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import type { WorkspaceSession } from "../types/workspace";
 import { PilotAgentGroups } from "./PilotAgentGroups";
 
 const list = (...entries: { session: WorkspaceSession; host?: string }[]) =>
 	<PilotAgentGroups projects={[{ id: PILOT_PROJECT, name: "Shared tasks", entries }]} activeProject={PILOT_PROJECT} select={vi.fn()} />;
-import { applyRoleChoice, PilotRolePicker, PilotRoleRequests, queueRoleOf } from "./PilotRoles";
+import { applyRoleChoice, PilotQueueVersion, PilotRolePicker, PilotRoleRequests, queueRoleOf } from "./PilotRoles";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -98,4 +98,25 @@ it("gives a new chat the role from the new-agent form, and Worker needs no chang
 	// The choice applies to one chat only.
 	await applyRoleChoice(client, PILOT_PROJECT, "ao-4");
 	expect(changeRole).toHaveBeenCalledOnce();
+});
+
+it("warns the Principal when the queue home has a different queue contract", async () => {
+	const read = vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue({ ...roles, contract: QUEUE_CONTRACT + 1 });
+	wrap(<PilotQueueVersion project={PILOT_PROJECT} />);
+	const alert = await screen.findByRole("alert");
+	expect(alert.textContent).toContain(`queue contract ${QUEUE_CONTRACT + 1}`);
+	expect(alert.textContent).toContain(`This desktop uses contract ${QUEUE_CONTRACT}`);
+	cleanup();
+	// A home from before queue contracts gives no contract. It is contract 1.
+	read.mockResolvedValue(roles);
+	wrap(<PilotQueueVersion project={PILOT_PROJECT} />);
+	expect((await screen.findByRole("alert")).textContent).toContain("queue contract 1");
+});
+
+it("shows no warning when the contracts agree", async () => {
+	const read = vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue({ ...roles, contract: QUEUE_CONTRACT });
+	wrap(<PilotQueueVersion project={PILOT_PROJECT} />);
+	await vi.waitFor(() => expect(read).toHaveBeenCalled());
+	await new Promise(resolve => setTimeout(resolve, 0));
+	expect(screen.queryByRole("alert")).toBeNull();
 });

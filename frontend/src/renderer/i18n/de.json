@@ -5071,5 +5071,6 @@
 	"pilot.role.approveFor": "{{role}} für {{name}} genehmigen",
 	"pilot.role.denyFor": "{{role}} für {{name}} ablehnen",
 	"pilot.role.picker": "Agentenrolle",
-	"pilot.role.pickerValue": "Agentenrolle: {{role}}"
+	"pilot.role.pickerValue": "Agentenrolle: {{role}}",
+	"pilot.queue.versionWarning": "Queue-Versionen stimmen nicht überein. Der Queue-Host verwendet Queue-Vertrag {{home}}. Dieser Desktop verwendet Vertrag {{desktop}}. Agenten können falsche Aufgabenanweisungen erhalten. Installieren Sie auf allen Rechnern dieselbe AO-Version."
 }

@@ -184,6 +184,7 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 		command("tree [TASK]", "Show all roots or one subtree", "tree", id, "limit", "offset", "depth", "include-archived"),
 		command("archive TASK", "Archive a closed task or group", "archive", id, "rev", "request-id"),
 		command("restore TASK", "Restore an archived task or group", "restore", id, "rev", "request-id"),
+		command("guide", "Show your queue identity, role, permissions and the task format of the running queue", "guide", nil),
 		command("show TASK", "Inspect a task and direct dependencies", "show", id),
 		command("why TASK", "Explain eligibility and blockers", "why", id),
 		command("ready", "List work this agent can start", "ready", nil, "owner"),

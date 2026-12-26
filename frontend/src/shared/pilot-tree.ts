@@ -131,6 +131,12 @@ export type PlanResult = { task: PilotTask } | { error: string; code: string };
 
 // Queue roles of pilot agents. A role is also the agent's authority tier.
 export const QUEUE_ROLES = ["worker", "planner", "orchestrator"] as const;
+/**
+ * The queue contract of this desktop build. It is CONTRACT in the embedded
+ * Python queue (backend/internal/service/team/python/aoteam/queue.py). Each
+ * queue home response gives its own contract. Responses without one are contract 1.
+ */
+export const QUEUE_CONTRACT = 2;
 export type QueueRole = typeof QUEUE_ROLES[number];
 // host is the enrolled host ID ("pc" or "the-closet"). session is the chat's AO
 // session ID, or null until the chat uses the queue after this change.
@@ -139,7 +145,7 @@ export type RoleRequest = { id: string; agent: string; role: QueueRole; requeste
 	state: "pending" | "approved" | "denied" | "superseded"; decided_by: string | null; decided_at: string | null; note: string | null };
 // A role that the Principal chose for a chat before it used the queue.
 export type RolePreset = { host: string; session: string; role: QueueRole; created_at: string };
-export type QueueRoles = { actor: string; agents: QueueAgent[]; requests: RoleRequest[]; presets: RolePreset[] };
+export type QueueRoles = { actor: string; contract?: number; agents: QueueAgent[]; requests: RoleRequest[]; presets: RolePreset[] };
 export type RoleChange = { requestId: string } & (
 	| { kind: "set"; role: QueueRole; agent: string }
 	| { kind: "preset"; role: QueueRole; host: string; session: string }

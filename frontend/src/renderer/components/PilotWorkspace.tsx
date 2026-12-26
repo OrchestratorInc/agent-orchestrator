@@ -18,7 +18,7 @@ import { ProjectDialog } from "./PilotProjects";
 import { DependencyGraph } from "./PilotDependencies";
 import { PilotAgentGroups } from "./PilotAgentGroups";
 import { useShellTerminals } from "../hooks/useShellTerminals";
-import { useQueueRoles } from "./PilotRoles";
+import { PilotQueueVersion, useQueueRoles } from "./PilotRoles";
 import { canRelease, ReleaseDialog, StrandedClaims } from "./PilotRelease";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { useRequestUpdateInstall } from "../hooks/useRequestUpdateInstall";
@@ -464,6 +464,7 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 					{dialog && <ProjectDialog remoteId={remoteId} connected={connected} close={() => setDialog(undefined)} select={choose}
 						existing={dialog === "link" ? { id: project, name: projects.get(project)!, pc: !!pc, remote: !!closet } : undefined} />}
 					<div><small>Agents</small><button disabled={!pc && !online} onClick={() => newAgent()} aria-label="Start a new agent"><MessageSquarePlus width={17} /></button></div>
+					<PilotQueueVersion project={project} />
 					<PilotAgentGroups projects={agentProjects} activeProject={project} activeId={activeId} activeHost={activeHost}
 						select={(id, { session, host }) => reveal({ kind: "chat", project: id, session: session.id, host })} />
 					<SidebarUsageSummary hosts={[{ hostId: remoteId, label: "the-closet", status: connected ? "connected" : "offline" }]} />

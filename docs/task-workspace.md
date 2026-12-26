@@ -215,7 +215,7 @@ Each agent in a shared project has one queue role: **Worker**, **Planner** or **
 | --- | --- |
 | Worker | Create tasks, claim and submit work, and edit, move or change dependencies of open tasks that it created. |
 | Planner | The worker permissions, and edit, move and change dependencies of all open tasks, also tasks that you or other agents created. |
-| Orchestrator | The worker permissions. Task T-12 adds the orchestrator instructions. |
+| Orchestrator | The worker permissions. The orchestrator instructions tell the agent to monitor task states, blockers and messages and to coordinate through task messages. |
 
 Only you can archive, restore or cancel a task, release a task that another agent owns, or review a task that requests your review. A planner cannot do these actions.
 
@@ -224,6 +224,32 @@ To choose the role of a new agent, use the role list under the composer before y
 An agent can ask for a role change for itself or for another agent in the same project with `ao task role request AGENT ROLE --reason TEXT`. A request does not change the role. Pending requests show under **Role requests** above the agent list. Select **Approve** to apply the role or **Deny** to keep the current role. An agent cannot set, approve or deny a role.
 
 The queue records each request, approval, denial and direct change as an event with the actor and the time. `ao task role list --json` shows the roles, the last 50 requests and the roles that wait for an agent to use the queue.
+
+When you change the role of a chat, AO sends the new queue instructions to that chat. AO checks the roles each 15 seconds. If the chat is busy, AO sends the instructions when the chat is idle. The message replaces the queue instructions that the chat got at start.
+
+## What an agent gets at start
+
+When a Claude Code, Codex, Muse or Agy chat starts in a shared project, AO asks the queue home for the queue context of that chat. The start instructions contain:
+
+- The queue identity, the role and the supervisor of the agent.
+- The instructions for that role.
+- A table of the queue actions, the `ao task` commands and the permission of the role for each action.
+- The task format of the running queue: the definition types and sections, the limits, the create fields and the batch JSON format. The queue home makes this text from its own validation code, so the text agrees with the queue that checks the commands.
+- The Datashard memory namespace of the project and the path of its memory policy.
+
+The start text is short. The agent runs `ao task guide --json` for the full reference: the field instructions, a batch example, the error codes and the instructions of all roles. See [Read your queue context](task-cli.md#read-your-queue-context).
+
+If the queue home does not answer at start, the chat gets a short text that tells it to run `ao task guide --json` before it uses the queue.
+
+### Queue version warning
+
+Each queue response gives the queue contract of the queue home. A response without a contract comes from contract 1. When the contract of the queue home is different from the contract of this desktop, AO shows a warning above the agent list. The chat also gets a warning in its start instructions. Then some commands or task fields in the instructions can fail. Install the same AO version on all machines to remove the warning.
+
+### Project memory
+
+The repository contains `.datashard.json`. This file names the Datashard namespace of the project. It contains no machine path and no credentials. Each machine finds its memory root in `DATASHARD_MEMORY_ROOT`.
+
+At start, AO makes sure that the chat worktree has the same binding as the project checkout. If the worktree has no binding, AO copies it from the checkout. If the two bindings name different namespaces, AO does not change the worktree, and the start instructions tell the agent to tell you. The start instructions give the path of `projects/<namespace>/POLICY.md` in the memory root. If `DATASHARD_MEMORY_ROOT` is not set on the machine, the instructions say so.
 
 ## Monitor work and usage
 

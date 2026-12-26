@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import uuid
 
-from .config import BINDING_FILES, ContractError, binding_path, text
+from .config import BINDING_FILES, ContractError, binding_path, configured_memory_root, text
 
 
 def git(root, *arguments, check=True):
@@ -149,6 +149,10 @@ def commit_edits(team, wiki, root, actor, message, push=False):
 def bind_workspace(project, workspace):
     workspace = Path(workspace).resolve()
     source_binding = binding_path(project)
+    if not source_binding.exists():
+        # A committed binding reaches the worktree through Git. Then the
+        # checkout can be older than the commit and have no binding.
+        return workspace
     expected = json.loads(source_binding.read_text(encoding="utf-8"))
     targets = [workspace / name for name in BINDING_FILES if (workspace / name).exists()]
     if not targets:
@@ -164,6 +168,26 @@ def bind_workspace(project, workspace):
         if actual.get("project_id") != expected.get("project_id") or actual.get("schema") != expected.get("schema"):
             raise ContractError("Worker memory binding differs from the project namespace")
     return workspace
+
+
+def pilot_binding(project, workspace):
+    """Bind a pilot worktree to the project namespace and find its memory policy.
+
+    The worktree gets the binding of the project checkout when it has none.
+    The result names the namespace and the policy file. It never contains
+    the binding of another namespace.
+    """
+    workspace = bind_workspace(project, workspace)
+    binding = binding_path(workspace)
+    if not binding.exists():
+        return {"bound": False}
+    project_id = json.loads(binding.read_text(encoding="utf-8")).get("project_id")
+    if not isinstance(project_id, str) or not project_id:
+        raise ContractError("The memory binding has no project ID")
+    root = configured_memory_root()
+    policy = Path(root).expanduser() / "projects" / project_id / "POLICY.md" if root else None
+    return {"bound": True, "project_id": project_id, "binding": binding.name, "memory_root": bool(root),
+            "policy": str(policy) if policy and policy.is_file() else None}
 
 
 def execute(team, actor, operation, arguments):

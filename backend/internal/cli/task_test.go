@@ -75,6 +75,7 @@ func TestTaskAgentCommands(t *testing.T) {
 		{"inbox --unread", `{"action":"inbox","unread":true}`},
 		{"ack M-1", `{"action":"ack","message":"M-1"}`},
 		{"role list", `{"action":"roles"}`},
+		{"guide", `{"action":"guide"}`},
 		{"role request codex-1 planner --reason plans --request-id r1", `{"action":"role_request","agent":"codex-1","role":"planner","reason":"plans","request_id":"r1"}`},
 		{"role set orchestrator --agent codex-1", `{"action":"role_set","role":"orchestrator","agent":"codex-1"}`},
 		{"role set planner --host pc --session ao-7", `{"action":"role_set","role":"planner","host":"pc","session":"ao-7"}`},

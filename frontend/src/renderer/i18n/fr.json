@@ -5199,5 +5199,6 @@
 	"pilot.role.approveFor": "Approuver {{role}} pour {{name}}",
 	"pilot.role.denyFor": "Refuser {{role}} pour {{name}}",
 	"pilot.role.picker": "Rôle de l’agent",
-	"pilot.role.pickerValue": "Rôle de l’agent : {{role}}"
+	"pilot.role.pickerValue": "Rôle de l’agent : {{role}}",
+	"pilot.queue.versionWarning": "Les versions de la file ne correspondent pas. L’hôte de la file utilise le contrat de file {{home}}. Ce bureau utilise le contrat {{desktop}}. Les agents peuvent recevoir des instructions de tâche incorrectes. Installez la même version d’AO sur toutes les machines."
 }

@@ -5051,5 +5051,6 @@
 	"pilot.role.approveFor": "Approve {{role}} for {{name}}",
 	"pilot.role.denyFor": "Deny {{role}} for {{name}}",
 	"pilot.role.picker": "Agent role",
-	"pilot.role.pickerValue": "Agent role: {{role}}"
+	"pilot.role.pickerValue": "Agent role: {{role}}",
+	"pilot.queue.versionWarning": "Queue version mismatch. The queue home uses queue contract {{home}}. This desktop uses contract {{desktop}}. Agents can get incorrect task instructions. Install the same AO version on all machines."
 }
