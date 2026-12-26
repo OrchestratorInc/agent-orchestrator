@@ -10,7 +10,7 @@ export type ArtifactCommentsKind = ArtifactCommentsPickKind | "image" | "video";
 // The share host's rendering (control plane shareRenderOf): images and
 // videos are served as uploaded; audio, PDF and Mermaid take no comments;
 // any other file is a text or table page.
-const IMAGE_FILE = /\.(apng|avif|bmp|gif|ico|jpe?g|png|webp|svg)$/i;
+const IMAGE_FILE = /\.(apng|avif|bmp|gif|ico|jpe?g|jfif|png|webp|svg)$/i;
 const VIDEO_FILE = /\.(m4v|mov|mp4|ogv|webm|avi|mkv)$/i;
 const NO_COMMENTS_FILE = /\.(aac|flac|m4a|mp3|oga|ogg|opus|wav|pdf|mmd|mermaid)$/i;
 
