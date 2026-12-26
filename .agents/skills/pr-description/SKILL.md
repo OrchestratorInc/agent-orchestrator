@@ -91,8 +91,6 @@ After creating or updating the PR, read the published description and verify tha
 
 - its opening lines match the current GitHub diff counts and required order;
 - the impact line still matches the final change and the numbers below it;
-- every image and recording in Before / After, or in a PR comment, loads.
-- Site impact says `none`, or lists the docs pages updated in this PR and the
-  orchestrator.inc pages that need a change (with the facts that changed), and one
-  PR comment tags @somewherelostt and @illegalcall with that list (see `AGENTS.md`,
-  "Docs and orchestrator.inc pages").
+- every image and recording in Before / After, or in a PR comment, loads;
+- Site impact follows "Docs and orchestrator.inc pages" in `AGENTS.md`: `none`, or the
+  page list plus one PR comment tagging the maintainers.

@@ -30,7 +30,7 @@ Call out intentional omissions (especially vs older TypeScript behavior) when re
 
 ## Site impact
 
-Docs pages updated in this PR, and orchestrator.inc pages that need a change (the fact that changed, suggested wording, any new page proposed, the companion `ao-landing` PR if any). See `AGENTS.md`, "Docs and orchestrator.inc pages". If this isn't `none`, post one comment tagging @somewherelostt and @illegalcall with this list. Write `none` if no user-facing fact changes.
+Docs pages updated here, and orchestrator.inc pages to change with the new fact and suggested wording. Write `none` if no fact users rely on changes. See `AGENTS.md`, "Docs and orchestrator.inc pages".
 
 ## Testing
 
@@ -44,5 +44,5 @@ Docs pages updated in this PR, and orchestrator.inc pages that need a change (th
 - [ ] Follows [AGENTS.md](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/AGENTS.md) conventions and PR hygiene
 - [ ] Impact and Before / After filled in; UI changes include screenshots or a recording
 - [ ] Verification proof recorded; any permanent tests added clear the `AGENTS.md` keep bar (or `Tests kept: none`)
-- [ ] Site impact filled in; docs updated, site pages listed and maintainers tagged once (or `none`)
+- [ ] Site impact filled in and maintainers tagged in one comment (or `none`)
 - [ ] Relevant CI checks pass for the area touched (`go`, frontend, etc.)
