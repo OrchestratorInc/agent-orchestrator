@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -106,7 +107,9 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 	// Probe with the pane's environment: project env under the reviewer roots,
 	// as the launcher merges it, so project-level gateway settings count.
-	if err := r.verifySignedIn(ctx, binary, env.ConfigRoot, agentlaunch.MergeEnv(inv.ProjectEnv, envVars)); err != nil {
+	accountHome := strings.TrimSpace(inv.AccountEnv[agentagy.GeminiHomeEnv])
+	probeEnv := agentlaunch.MergeEnv(agentlaunch.MergeEnv(inv.ProjectEnv, envVars), inv.AccountEnv)
+	if err := r.verifySignedIn(ctx, binary, env.ConfigRoot, accountHome, probeEnv); err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
 	settingsJSON, err := reviewerSettingsJSON(inv.WorkerSessionID)
@@ -117,8 +120,12 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if strings.TrimSpace(inv.SystemPromptFile) != "" {
 		prompt = "Read and follow the reviewer system instructions at `" + filepath.ToSlash(inv.SystemPromptFile) + "`, then " + prompt
 	}
+	argv := interactiveArgv(binary, inv.WorkspacePath, inv.TaskPromptRoot, inv.Config.Model, settingsJSON, prompt)
+	if accountHome != "" {
+		argv = slices.Insert(argv, 1, agentagy.GeminiDirFlag(accountHome))
+	}
 	return ports.ReviewCommandSpec{
-		Argv:             interactiveArgv(binary, inv.WorkspacePath, inv.TaskPromptRoot, inv.Config.Model, settingsJSON, prompt),
+		Argv:             argv,
 		Env:              envVars,
 		WorkingDirectory: inv.WorkspacePath,
 	}, nil
@@ -168,12 +175,19 @@ const signInProbeTimeout = 20 * time.Second
 // `agy models` starts no login. It exits 0 even when signed out, so only its
 // sign-in message counts as signed out; any other result, including a probe
 // error, is inconclusive and the launch proceeds as before.
-func (r *Reviewer) verifySignedIn(ctx context.Context, binary, configRoot string, env map[string]string) error {
+func (r *Reviewer) verifySignedIn(ctx context.Context, binary, configRoot, accountHome string, env map[string]string) error {
 	probeCtx, cancel := context.WithTimeout(ctx, signInProbeTimeout)
 	defer cancel()
-	out, _ := r.run(probeCtx, env, binary, "models")
+	args := []string{"models"}
+	if accountHome != "" {
+		args = append(args, agentagy.GeminiDirFlag(accountHome))
+	}
+	out, _ := r.run(probeCtx, env, binary, args...)
 	if !strings.Contains(strings.ToLower(string(out)), "please sign in") {
 		return nil
+	}
+	if accountHome != "" {
+		return &ports.ReviewerAuthRequiredError{Guidance: "Sign in to the selected Agy account in Agent Accounts, then retry the review."}
 	}
 	home := shellQuote(configRoot)
 	bin := shellQuote(binary)

@@ -44,6 +44,33 @@ func signInReviewer(models string, modelsErr error) *Reviewer {
 	return r
 }
 
+func TestReviewCommandProbesAndLaunchesTheSavedAgyAccount(t *testing.T) {
+	dataDir := t.TempDir()
+	home := filepath.Join(dataDir, "account")
+	flag := "--gemini_dir=" + home
+	r := testReviewer(strings.Join(requiredFlags, "\n"), "1.5.18")
+	r.resolveBinary = func(context.Context) (string, error) { return filepath.Join(dataDir, "agy"), nil }
+	base := r.run
+	var probed bool
+	r.run = func(ctx context.Context, env map[string]string, binary string, args ...string) ([]byte, error) {
+		if slices.Contains(args, "models") {
+			probed = true
+			if !slices.Contains(args, flag) || env["GEMINI_HOME"] != home || env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "true" {
+				t.Fatalf("saved account probe: %v", args)
+			}
+			return []byte("model"), nil
+		}
+		return base(ctx, env, binary, args...)
+	}
+	cmd, err := r.ReviewCommand(t.Context(), ports.ReviewInvocation{
+		DataDir: dataDir, ReviewerID: "review-worker", TaskPromptRoot: dataDir,
+		AccountEnv: map[string]string{"GEMINI_HOME": home, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "true"},
+	})
+	if err != nil || !probed || !slices.Contains(cmd.Argv, flag) {
+		t.Fatalf("probe=%t, argv=%v, err=%v", probed, cmd.Argv, err)
+	}
+}
+
 func TestReviewCommandSignInProbe(t *testing.T) {
 	inv := func(dataDir string) ports.ReviewInvocation {
 		return ports.ReviewInvocation{DataDir: dataDir, ReviewerID: "review-worker-1", TaskPromptRoot: "/ao/prompts", WorkspacePath: "/worker", Prompt: "p"}
