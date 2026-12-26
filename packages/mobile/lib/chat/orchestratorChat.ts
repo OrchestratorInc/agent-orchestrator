@@ -11,7 +11,8 @@
 import { botReplyOf } from "./botMentions";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
-import type { ControllerState, ConversationActivity, ConversationItem, ConversationTurn } from "./types";
+import type { OrchestratorChat } from "./orchestratorChatContext";
+import type { ControllerState, ConversationActivity, ConversationItem, ConversationSnapshot, ConversationTurn } from "./types";
 
 export const ORCHESTRATOR_MESSAGE_EVENT = "orchestrator_message";
 
@@ -176,8 +177,7 @@ function isYours(item: ConversationItem): boolean {
  * own turns (without the prompts AO delivered on their side) and, of each turn
  * AO opened, only its tell or digest. Elsewhere the chat is unchanged.
  */
-export function orchestratorV2Items(items: readonly ConversationItem[], turns: readonly ConversationTurn[], tailV2 = true, steps: readonly ConversationItem[] = items): ConversationItem[] {
-	const eras = orchestratorEras(items, tailV2);
+export function orchestratorV2Items(items: readonly ConversationItem[], turns: readonly ConversationTurn[], tailV2 = true, steps: readonly ConversationItem[] = items, eras: readonly boolean[] = orchestratorEras(items, tailV2)): ConversationItem[] {
 	const turnById = new Map(turns.map((turn) => [turn.id, turn]));
 	// Read before anything is dropped: a hidden prompt would make a wake read as the user's.
 	const daemonTurns = new Set<string>();
@@ -237,6 +237,40 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		return [{ kind: "message", id: item.id, turnId: item.turnId, sequence: item.sequence, revision: item.revision, role: "assistant", origin: "provider", text: "", streaming: false, createdAt: item.createdAt }];
 	});
 	return list;
+}
+
+/** What only a V2 turn holds as it runs: a wake, subagents' results or a [digest] reply. */
+function isV2Turn(item: ConversationItem): boolean {
+	if (isDigestReply(item)) return true;
+	return item.kind === "message" && isDaemonLead(item) && (/^What's new:|^Why you woke: /.test(item.text) || isSubagentResults(item));
+}
+
+/**
+ * The stretches of a V2 machine's orchestrator not shown as one. Its "v2" line can
+ * be missing, late or on a page not loaded, so a turn only V2 can have written
+ * starts a stretch too. With neither, nothing is known to be V2's.
+ */
+function provenEras(items: readonly ConversationItem[]): boolean[] {
+	const turnOf = (item: ConversationItem) => item.turnId ?? item.id;
+	const ran = new Set(items.filter(isV2Turn).map(turnOf));
+	const proven = new Set([...ran, ...items.filter(isOrchestratorMessage).map(turnOf)]);
+	let v2 = orchestratorEras(items, false)[0] ?? false;
+	let wentBack = false;
+	return items.map((item) => {
+		const line = orchestratorEraMarker(item);
+		if (line) {
+			v2 = line === "v2";
+			wentBack ||= !v2;
+		// Once per turn: one that runs across a "v1" line does not undo it, nor does a message recorded after it.
+		} else if (proven.delete(turnOf(item)) && (!wentBack || ran.has(turnOf(item)))) v2 = true;
+		return v2;
+	});
+}
+
+/** A chat's items as its timeline shows them, given what the chat screen says of its orchestrator. */
+export function orchestratorChatItems(items: ConversationItem[], snapshot: Pick<ConversationSnapshot, "items" | "turns">, chat: Pick<OrchestratorChat, "v2" | "hidesWakes" | "hadOrchestrator">): ConversationItem[] {
+	if (chat.v2 || chat.hadOrchestrator) return orchestratorV2Items(items, snapshot.turns, chat.v2, snapshot.items);
+	return chat.hidesWakes ? orchestratorV2Items(items, snapshot.turns, true, snapshot.items, provenEras(items)) : items;
 }
 
 /** A turn that is only the orchestrator's message: drawn as that message, without the turn's status and actions. */

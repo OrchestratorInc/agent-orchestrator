@@ -121,6 +121,7 @@ import { MessageActionsContext, useMessageActions, useSwipeToReply } from "./mes
 import { OrchestratorChatContext } from "./orchestratorChatContext";
 import { useExperiment } from "../experiments/store";
 import { isCloudHost } from "../cloud/mapping";
+import { useOrchestratorMode } from "../orchestratorMode";
 import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
 import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
@@ -201,6 +202,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const orchestratorOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
 	const orchestratorV2 = useShownOrchestratorModes()(currentHostId) === "v2";
 	const orchestratorLink = "projectName" in session ? session : undefined;
+	const machineMode = useOrchestratorMode(currentHostId);
+	const hidesWakes = Boolean(orchestratorLink) && machineMode === "v2";
 	// Its own name and face, with the Orchestrator V2 experiment on.
 	const presentation = useOrchestratorPresentation(currentHostId, orchestratorLink?.projectName ?? "", orchestratorLink?.identity);
 	const orchestratorFace = orchestratorLink && presentation.kind === "orchestrator" ? presentation : undefined;
@@ -926,15 +929,16 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	}, [config, markable, session.id]);
 	const waitsOnAgents = useWaitsOnAgents(orchestratorFace && orchestratorLink, conversation.snapshot);
 	const orchestratorChat = useMemo(() => ({
-		on: orchestratorOn,
+		on: orchestratorOn || hidesWakes,
 		v2: Boolean(orchestratorLink) && orchestratorV2,
+		hidesWakes,
 		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
 		hadOrchestrator: orchestratorOn && !orchestratorV2 && Boolean(orchestratorLink?.identity),
 		settingUp,
 		waitsOnAgents,
 		lookOf: (projectId: string) => bots?.find((bot) => bot.projectId === projectId)?.look,
-	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme, settingUp, waitsOnAgents, bots]);
+	}), [orchestratorLink, orchestratorOn, orchestratorV2, hidesWakes, faceName, faceLook, faceCharacter, scheme, settingUp, waitsOnAgents, bots]);
 	// The composer's view of the conversation: unchanged while a reply streams,
 	// so the composer does not re-render with every word (see composerSnapshot).
 	const sentTurnId = startupView?.openingTurnId ?? wakingTurnId(conversation.snapshot, wakingId);
