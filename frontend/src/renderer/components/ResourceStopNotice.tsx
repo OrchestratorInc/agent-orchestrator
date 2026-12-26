@@ -114,10 +114,10 @@ function SessionNotice({ group, own }: { group: ResourceStopGroup; own: boolean 
 				aria-label={t("resourceStop.region")}
 				data-testid="resource-stop-session"
 				data-cause={group.cause}
-				className="animate-in fade-in-0 slide-in-from-top-1 duration-moderate flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface py-2.5 pr-2.5 pl-4"
+				className="animate-in fade-in-0 slide-in-from-top-1 duration-moderate flex flex-wrap items-center gap-x-3 gap-y-2 rounded-(--radius-chat-composer) border border-border-strong bg-surface py-2.5 pr-2.5 pl-4"
 			>
 				<TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-warning" />
-				<div role="status" className="min-w-0 flex-[1_1_16rem]">
+				<div role="status" className="min-w-0 grow basis-64">
 					<p className="text-sm font-medium leading-snug text-foreground">{copy.title}</p>
 					{copy.names ? <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-foreground">{copy.names}</p> : null}
 					<p className="mt-0.5 text-xs leading-snug text-muted-foreground">{copy.next}</p>
@@ -168,7 +168,7 @@ function SidebarNotice({ group, tabIndex }: { group: ResourceStopGroup; tabIndex
 			aria-label={t("resourceStop.region")}
 			data-testid="resource-stop-sidebar"
 			data-cause={group.cause}
-			className="flex w-full flex-col gap-1.5 rounded-lg bg-[var(--color-bg-secondary)] py-2 pr-2 pl-3"
+			className="flex w-full flex-col gap-1.5 rounded-lg bg-(--color-bg-secondary) py-2 pr-2 pl-3"
 		>
 			<div role="status" className="flex items-start gap-2">
 				<p className="min-w-0 flex-1 text-control font-medium tracking-tight text-foreground">{copy.title}</p>
