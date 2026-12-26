@@ -3349,6 +3349,7 @@
 	"files.commentNotInView": "この表示にはありません",
 	"files.changedFiles": "変更されたファイル",
 	"files.threadOn": "{{location}} のレビューコメント",
+	"files.showFoldedLines": "変更のない行をさらに表示",
 	"files.threadShow": "{{location}} の {{name}} のコメントを表示",
 	"files.threadPrevious": "前のコメント",
 	"files.threadNext": "次のコメント",

@@ -3349,6 +3349,7 @@
 	"files.commentNotInView": "이 보기에 없음",
 	"files.changedFiles": "변경된 파일",
 	"files.threadOn": "{{location}}의 리뷰 댓글",
+	"files.showFoldedLines": "변경되지 않은 줄 더 보기",
 	"files.threadShow": "{{location}}에 대한 {{name}}의 댓글 보기",
 	"files.threadPrevious": "이전 댓글",
 	"files.threadNext": "다음 댓글",

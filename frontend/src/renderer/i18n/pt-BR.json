@@ -3429,6 +3429,7 @@
 	"files.commentNotInView": "Não está nesta visão",
 	"files.changedFiles": "Arquivos alterados",
 	"files.threadOn": "Comentário de revisão em {{location}}",
+	"files.showFoldedLines": "Mostrar mais linhas inalteradas",
 	"files.threadShow": "Mostrar comentário de {{name}} em {{location}}",
 	"files.threadPrevious": "Comentário anterior",
 	"files.threadNext": "Próximo comentário",

@@ -4028,6 +4028,7 @@
 	"files.commentNotInView": "Not in this view",
 	"files.changedFiles": "Changed files",
 	"files.threadOn": "Review comment on {{location}}",
+	"files.showFoldedLines": "Show more unchanged lines",
 	"files.threadShow": "Show comment from {{name}} on {{location}}",
 	"files.threadPrevious": "Previous comment",
 	"files.threadNext": "Next comment",
