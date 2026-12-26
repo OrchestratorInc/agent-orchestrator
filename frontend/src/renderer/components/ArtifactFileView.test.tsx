@@ -1284,7 +1284,7 @@ describe("an unsaved edit", () => {
 		await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
 	});
 
-	it("shows the newer save after an abandoned edit's late reply", async () => {
+	it.each(["an abandoned edit", "an edit nothing was typed in"])("shows the newer save after a late reply to %s", async (edit) => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const older = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
 		const save = vi.fn().mockReturnValueOnce(older.promise).mockImplementationOnce(async ({ content }: { content: string }) => {
@@ -1292,13 +1292,21 @@ describe("an unsaved edit", () => {
 			return { fileFingerprint: fingerprint(content), size: content.length };
 		});
 		const first = renderWithQuery(view("sess-1", "notes.md", { save }), client);
-		await type("first");
+		const typed = edit === "an abandoned edit";
+		if (typed) await type("first");
+		else {
+			await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+			disk.set(rawUrl("sess-1", "notes.md"), "agent version");
+			await act(() => client.refetchQueries());
+		}
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
 		first.unmount();
 
 		renderWithQuery(view("sess-1", "notes.md", { save }), client);
-		await editor();
-		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		if (typed) {
+			await editor();
+			await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		}
 		await type("second");
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
 		expect(await screen.findByText("second")).toBeInTheDocument();

@@ -330,9 +330,8 @@ export function FileContentPane({
 		const detail = query.data;
 		const expectedFileFingerprint = draftFingerprint || detail?.fileFingerprint;
 		if (source.kind === "snapshot" || source.kind === "local" || !path || !expectedFileFingerprint || saving) return;
-		const kept = artifactDraft(draftKeys);
 		const fileQueryKey = sessionArtifactFileQueryOptions(sessionId, path, source.kind === "artifact" ? source.rawUrl : undefined).queryKey;
-		const draftSave = kept && beginArtifactDraftSave(kept, draft, JSON.stringify([hostId, fileQueryKey]));
+		const draftSave = beginArtifactDraftSave(artifactDraft(draftKeys), draft, JSON.stringify([hostId, fileQueryKey]));
 		setSaving(true);
 		setSaveError("");
 		try {
@@ -346,7 +345,7 @@ export function FileContentPane({
 						sessionId,
 						hostId,
 					});
-				const outcome = draftSave ? settleArtifactDraftSave(draftSave, saved.fileFingerprint) : "ended";
+				const outcome = settleArtifactDraftSave(draftSave, saved.fileFingerprint);
 				if (outcome === "superseded") {
 					await queryClient.invalidateQueries({ queryKey: fileQueryKey });
 					return;
