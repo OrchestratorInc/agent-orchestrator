@@ -3420,9 +3420,10 @@ function CloudReviewsSection({
 			queryFn: () => client.getPullRequestDetails(orgId, session.id, pr.number, pr.url),
 		})),
 	});
-	const providerPRs = openPRSummaries.map((pr, index) => {
+	// Only PRs whose Cloud details have arrived: a pending one would send the block's details read to this computer's daemon.
+	const providerPRs = openPRSummaries.flatMap((pr, index) => {
 		const details = openPRDetails[index]?.data;
-		return details ? mergeCloudPRDetails(pr, details) : pr;
+		return details?.detailsObservedAt ? [mergeCloudPRDetails(pr, details)] : [];
 	});
 	const cloudSession = {
 		...session,
