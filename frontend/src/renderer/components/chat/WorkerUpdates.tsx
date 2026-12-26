@@ -31,7 +31,7 @@ import { markdownPreviewLines } from "./AsideMarker";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import { BotMascot } from "../bots/BotMascot";
 import { projectBotTarget, useProjectOrchestratorBot } from "../projectbots/ProjectBotsSidebar";
-import { useRemoteHostWorkspacesQuery } from "../../hooks/useWorkspaceQuery";
+import { useCachedRemoteSession } from "../../hooks/useWorkspaceQuery";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { AgentAvatar } from "../AgentAvatar";
@@ -829,7 +829,7 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 		return (
 			<>
 				{remote ? (
-					<RemoteSender sessionId={remote[1]!} hostLabel={remote[2]!} createdAt={item.createdAt} queued={queued} fallback={bubble}>
+					<RemoteSender sessionId={remote[1]!} senderName={via.name} createdAt={item.createdAt} queued={queued} fallback={bubble}>
 						{body}
 					</RemoteSender>
 				) : bubble}
@@ -979,25 +979,28 @@ function OrchestratorSender({ workspace, href, kind, createdAt, fallback, childr
 	return <SenderBubble avatar={<BotMascot color={bot.color} size="sm" />} name={bot.name} href={href} kind={kind} createdAt={createdAt}>{children}</SenderBubble>;
 }
 
+// The name a sender gets once `ao send` (sender) and the daemon (senderName) have cleaned and cut it.
+function storedSenderName(name: string): string {
+	const sent = [...name.replace(/[\]#\n]/g, "")].slice(0, 60).join("");
+	return [...sent.replace(/(?![\t\r])\p{Cc}/gu, "").split(/\p{White_Space}+/u).filter(Boolean).join(" ")].slice(0, 60).join("");
+}
+
 /**
  * A message a session on one of the saved machines sent here, drawn as that
  * session's own sender (its bot's mascot and name) and opening it on that
  * machine. One the machine's last list does not have keeps `fallback`.
  */
-function RemoteSender({ sessionId, hostLabel, createdAt, queued, fallback, children }: { sessionId: string; hostLabel: string; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
+function RemoteSender({ sessionId, senderName, createdAt, queued, fallback, children }: { sessionId: string; senderName: string; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
 	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
-	const matches = hosts.filter((host) => host.label === hostLabel);
+	const matches = hosts.filter((host) => storedSenderName(`${sessionId} on ${host.label}`) === senderName);
 	if (matches.length !== 1) return <>{fallback}</>;
-	return <RemoteHostSender hostId={matches[0]!.hostId} hostLabel={hostLabel} sessionId={sessionId} createdAt={createdAt} queued={queued} fallback={fallback}>{children}</RemoteHostSender>;
+	return <RemoteHostSender hostId={matches[0]!.hostId} hostLabel={matches[0]!.label} sessionId={sessionId} createdAt={createdAt} queued={queued} fallback={fallback}>{children}</RemoteHostSender>;
 }
 
 function RemoteHostSender({ hostId, hostLabel, sessionId, createdAt, queued, fallback, children }: { hostId: string; hostLabel: string; sessionId: string; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
-	// The cached list only: the shell keeps it fresh, and this never fetches.
-	const workspaces = useRemoteHostWorkspacesQuery(hostId, { enabled: false }).data;
-	const workspace = workspaces?.find((candidate) => candidate.sessions.some((session) => session.id === sessionId));
-	const session = workspace?.sessions.find((candidate) => candidate.id === sessionId);
-	if (!workspace || !session) return <>{fallback}</>;
-	return <RemoteSessionSender hostId={hostId} hostLabel={hostLabel} workspace={workspace} session={session} createdAt={createdAt} queued={queued}>{children}</RemoteSessionSender>;
+	const listed = useCachedRemoteSession(hostId, sessionId);
+	if (!listed) return <>{fallback}</>;
+	return <RemoteSessionSender hostId={hostId} hostLabel={hostLabel} workspace={listed.workspace} session={listed.session} createdAt={createdAt} queued={queued}>{children}</RemoteSessionSender>;
 }
 
 function RemoteSessionSender({ hostId, hostLabel, workspace, session, createdAt, queued, children }: { hostId: string; hostLabel: string; workspace: WorkspaceSummary; session: WorkspaceSession; createdAt: string; queued?: boolean; children: ReactNode }) {

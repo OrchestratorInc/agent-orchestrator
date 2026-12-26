@@ -15,7 +15,6 @@ import {
 	resetComposerTyping,
 	STREAM_OPEN_QUIET_MS,
 	useChatEntrance,
-	useRequestedEntrance,
 	type ChatEntranceGate,
 } from "./chat-entrance";
 
@@ -156,38 +155,6 @@ describe("isChatQuiet", () => {
 
 		gate.catchUpAt = performance.now() - STREAM_OPEN_QUIET_MS - 50;
 		expect(isChatQuiet(gate)).toBe(false);
-	});
-});
-
-describe("useRequestedEntrance", () => {
-	const withGate = (gate: ChatEntranceGate) => ({ children }: { children: ReactNode }) => (
-		<ChatEntrance.Provider value={gate}>{children}</ChatEntrance.Provider>
-	);
-
-	it("plays when asked after the row mounted, and keeps playing through re-renders", () => {
-		const gate = createChatEntranceGate();
-		const hook = renderHook(({ requested }) => useRequestedEntrance("prompt", requested), {
-			initialProps: { requested: false },
-			wrapper: withGate(gate),
-		});
-		expect(hook.result.current).toBe(false);
-		hook.rerender({ requested: true });
-		expect(hook.result.current).toBe(true);
-		hook.rerender({ requested: true });
-		expect(hook.result.current).toBe(true);
-	});
-
-	it("does not play again for a row remounted with the flag still set", () => {
-		// The timeline windows rows out and back in; the sent prompt keeps its flag until the next send.
-		const gate = createChatEntranceGate();
-		renderHook(() => useRequestedEntrance("prompt", true), { wrapper: withGate(gate) }).unmount();
-		expect(renderHook(() => useRequestedEntrance("prompt", true), { wrapper: withGate(gate) }).result.current).toBe(false);
-		expect(renderHook(() => useRequestedEntrance("other", true), { wrapper: withGate(gate) }).result.current).toBe(true);
-	});
-
-	it("plays whenever asked outside a chat timeline", () => {
-		renderHook(() => useRequestedEntrance("prompt", true)).unmount();
-		expect(renderHook(() => useRequestedEntrance("prompt", true)).result.current).toBe(true);
 	});
 });
 

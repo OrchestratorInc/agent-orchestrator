@@ -3543,6 +3543,121 @@ describe("attachments", () => {
 		expect(screen.getByText("notes.txt")).toBeInTheDocument();
 	});
 
+	describe("reading an attached file", () => {
+		const createObjectURL = URL.createObjectURL;
+		const revokeObjectURL = URL.revokeObjectURL;
+		const blobs = new Map<string, Blob>();
+		const revoked: string[] = [];
+		const staged = ".ao/attachments/attachment-notes.txt";
+		const stagedUrl = attachmentURL("http://127.0.0.1:4000", "reader", staged);
+
+		beforeEach(() => {
+			blobs.clear();
+			revoked.length = 0;
+			URL.createObjectURL = (blob) => {
+				const url = `blob:app/${blobs.size + 1}`;
+				blobs.set(url, blob as Blob);
+				return url;
+			};
+			URL.revokeObjectURL = (url) => void revoked.push(url);
+			vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+				const url = String(input);
+				if (url.startsWith("blob:")) return revoked.includes(url) ? new Response("", { status: 404 }) : new Response(await blobs.get(url)!.text());
+				return url === `${stagedUrl}?raw=true` ? new Response("staged copy") : new Response("", { status: 404 });
+			}));
+		});
+		afterEach(() => {
+			URL.createObjectURL = createObjectURL;
+			URL.revokeObjectURL = revokeObjectURL;
+			vi.unstubAllGlobals();
+		});
+
+		it("opens an in-memory file by click, and closing keeps the draft, the file and the caret's focus", async () => {
+			const { field, onSend } = renderComposer({ draftSessionId: "reader-memory", holdAttachments: true });
+			await typeInComposer(field, "read this");
+			fireEvent.paste(field, { clipboardData: clipboardData([textFile()]) });
+			await screen.findByRole("button", { name: "Remove notes.txt" });
+			field.focus();
+			await userEvent.click(screen.getByRole("button", { name: "Open notes.txt" }));
+			const reader = await screen.findByRole("dialog", { name: "notes.txt" });
+			expect(await within(reader).findByText("hello")).toBeInTheDocument();
+			await userEvent.keyboard("{Escape}");
+			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+			await waitFor(() => expect(field).toHaveFocus());
+			expect(composerWireText(field)).toBe("read this");
+			expect(screen.getByRole("button", { name: "Remove notes.txt" })).toBeInTheDocument();
+			expect(onSend).not.toHaveBeenCalled();
+		});
+
+		it("shows nothing of an .env file until it is opened", async () => {
+			const { field } = renderComposer({ draftSessionId: "reader-secret", holdAttachments: true });
+			const file = new File(["KEY=made-up"], ".env");
+			const slice = vi.spyOn(file, "slice");
+			fireEvent.paste(field, { clipboardData: clipboardData([file]) });
+			await screen.findByRole("button", { name: "Remove .env" });
+			expect(slice).not.toHaveBeenCalled();
+			expect(screen.queryByText("KEY=made-up")).not.toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "Open .env" }));
+			expect(await within(await screen.findByRole("dialog", { name: ".env" })).findByText("KEY=made-up")).toBeInTheDocument();
+		});
+
+		it.each(["{Enter}", " "])("opens the staged copy of a restored draft with the %j key", async (key) => {
+			writeChatAttachments("reader", [{ id: "a", name: "notes.txt", mimeType: "text/plain", bytes: 11, path: staged }]);
+			const { onSend } = renderComposer({ draftSessionId: "reader", onStageAttachments: vi.fn(), assetBaseUrl: "http://127.0.0.1:4000" });
+			const open = await screen.findByRole("button", { name: "Open notes.txt" });
+			open.focus();
+			await userEvent.keyboard(key);
+			const reader = await screen.findByRole("dialog", { name: "notes.txt" });
+			expect(await within(reader).findByText("staged copy")).toBeInTheDocument();
+			await userEvent.click(within(reader).getByRole("button", { name: "Close" }));
+			await waitFor(() => expect(open).toHaveFocus());
+			expect(onSend).not.toHaveBeenCalled();
+		});
+
+		it("opens a file still uploading, stays open when it lands, and frees its URL on close", async () => {
+			const staging = deferred<string[]>();
+			const { field } = renderComposer({ draftSessionId: "reader-uploading", onStageAttachments: vi.fn(() => staging.promise), assetBaseUrl: "http://127.0.0.1:4000" });
+			fireEvent.paste(field, { clipboardData: clipboardData([textFile()]) });
+			await userEvent.click(await screen.findByRole("button", { name: "Open notes.txt" }));
+			const reader = await screen.findByRole("dialog", { name: "notes.txt" });
+			expect(await within(reader).findByText("hello")).toBeInTheDocument();
+			await act(async () => staging.resolve([staged]));
+			await waitFor(() => expect(screen.getByLabelText("Remove notes.txt")).toBeInTheDocument());
+			expect(screen.getByRole("dialog")).toBe(reader);
+			expect(within(reader).getByText("hello")).toBeInTheDocument();
+			expect(revoked).toEqual([]);
+			await userEvent.keyboard("{Escape}");
+			await waitFor(() => expect(revoked).toEqual([...blobs.keys()]));
+			expect(blobs.size).toBe(1);
+			await waitFor(() => expect(field).toHaveFocus());
+		});
+
+		it("opens audio in a player, and says when a Word file can't be read", async () => {
+			const { field } = renderComposer({ draftSessionId: "reader-kinds", holdAttachments: true });
+			fireEvent.paste(field, { clipboardData: clipboardData([
+				new File(["audio"], "memo.mp3", { type: "audio/mpeg" }),
+				new File(["not a zip"], "report.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }),
+			]) });
+			await screen.findByRole("button", { name: "Remove report.docx" });
+			await userEvent.click(screen.getByRole("button", { name: "Open memo.mp3" }));
+			expect(within(await screen.findByRole("dialog", { name: "memo.mp3" })).getByLabelText("memo.mp3")).toHaveAttribute("src", expect.stringMatching(/^blob:/));
+			await userEvent.keyboard("{Escape}");
+			await userEvent.click(await screen.findByRole("button", { name: "Open report.docx" }));
+			const reader = await screen.findByRole("dialog", { name: "report.docx" });
+			expect(await within(reader).findByRole("alert", {}, { timeout: 10_000 })).toHaveTextContent("damaged or password protected");
+		}, 20_000);
+
+		it("removes a file without opening it, and offers no reader for a type the app can't show", async () => {
+			const { field } = renderComposer({ draftSessionId: "reader-remove", onStageAttachments: vi.fn(async (files: unknown[]) => files.map((_, index) => `.ao/attachments/attachment-${index}`)) });
+			fireEvent.paste(field, { clipboardData: clipboardData([textFile(), new File(["zip"], "code.zip", { type: "application/zip" })]) });
+			await userEvent.click(await screen.findByRole("button", { name: "Remove notes.txt" }));
+			await waitFor(() => expect(screen.queryByText("notes.txt")).not.toBeInTheDocument());
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Remove code.zip" })).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Open code.zip" })).not.toBeInTheDocument();
+		});
+	});
+
 	it("retains retry attachments while the next draft is typed and removes them after acceptance", async () => {
 		const sessionId = "composer-accepted-attachment-send";
 		let acceptSend!: () => void;
