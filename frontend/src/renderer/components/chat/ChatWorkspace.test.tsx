@@ -8141,8 +8141,8 @@ describe("automation reports", () => {
 		};
 		render(<ChatWorkspace snapshot={snapshot} />);
 		const toggle = screen.getByTestId("queued-message-toggle");
-		expect(toggle).toHaveTextContent("7 waiting");
-		expect(within(toggle).getByTestId("queued-message-digest")).toHaveTextContent("#8717 (2), Planner (2), #8718, and 2 more");
+		expect(toggle).toHaveTextContent("6 waiting");
+		expect(within(toggle).getByTestId("queued-message-digest")).toHaveTextContent("#8717, Planner (2), #8718, and 2 more");
 		// Open, the rows say it themselves.
 		fireEvent.click(toggle);
 		expect(within(toggle).queryByTestId("queued-message-digest")).toBeNull();

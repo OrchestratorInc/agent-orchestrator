@@ -658,6 +658,23 @@ function SortableQueuedMessageRow({
 	);
 }
 
+/**
+ * The messages with each PR's feedback brought together at its first, so the
+ * feedback reads as one burst. Its merge conflicts go last: they keep a row of
+ * their own, and one in the middle would split the rest in two.
+ */
+function byPullRequest(messages: ConversationMessage[]): ConversationMessage[] {
+	const groups: { pr?: PullRequestRef; messages: ConversationMessage[] }[] = [];
+	for (const message of messages) {
+		const pr = pullRequestFeedbackOf(message);
+		const group = pr && groups.find((entry) => entry.pr && samePullRequest(entry.pr, pr));
+		if (group) group.messages.push(message);
+		else groups.push({ pr, messages: [message] });
+	}
+	const isConflict = (message: ConversationMessage) => automationOf(message)?.kind === "mergeConflict";
+	return groups.flatMap((group) => [...group.messages.filter((message) => !isConflict(message)), ...group.messages.filter(isConflict)]);
+}
+
 const NO_RELAYS: readonly QueuedRelay[] = [];
 
 export const QueuedMessageDock = memo(function QueuedMessageDock({
@@ -717,9 +734,9 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	steerErrors?: Readonly<Record<string, string>>;
 }) {
 	const { t, i18n } = useTranslation();
-	// Back-to-back feedback for one PR is one row, as it is one line in the chat.
+	// A PR's feedback is one row, however much of it waits and whatever waits between.
 	const relayRows = useMemo(() => {
-		const bursts = pullRequestBursts(relays.flatMap((relay) => relay.messages));
+		const bursts = pullRequestBursts(byPullRequest(relays.flatMap((relay) => relay.messages)));
 		return relays.flatMap((relay) => {
 			const lead = relay.messages.find((message) => bursts.get(message.id) !== null);
 			return lead ? [{ relay, lead, burst: bursts.get(lead.id) ?? undefined }] : [];
