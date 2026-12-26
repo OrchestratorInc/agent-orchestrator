@@ -9,6 +9,7 @@
 
 export type PilotTab =
 	| { kind: "tasks"; project: string }
+	| { kind: "memory"; project: string }
 	| { kind: "chat"; project: string; session: string; host?: string }
 	| { kind: "new"; project: string; host?: string }
 	/** A local shell. `handle` is the id of the shell on the daemon. */
@@ -23,9 +24,15 @@ export type PilotLayout = { root: PilotNode; focused: string };
 /** One new-agent form at a time: the `/new` route has one URL. */
 export function tabKey(tab: PilotTab): string {
 	if (tab.kind === "tasks") return "tasks:" + tab.project;
+	if (tab.kind === "memory") return "memory:" + tab.project;
 	if (tab.kind === "chat") return "chat:" + (tab.host ?? "") + ":" + tab.session;
 	if (tab.kind === "terminal") return "terminal:" + tab.handle;
 	return "new";
+}
+
+/** A chat or the new-agent form. Its URL names it. A Tasks or Memory tab has no URL of its own. */
+export function hasRoute(tab: PilotTab): tab is Extract<PilotTab, { kind: "chat" | "new" }> {
+	return tab.kind === "chat" || tab.kind === "new";
 }
 
 export function emptyPane(id: string): PilotPane {
@@ -279,6 +286,7 @@ function parseTab(value: unknown): PilotTab | undefined {
 	if (typeof raw.project !== "string" || !raw.project) return undefined;
 	const host = typeof raw.host === "string" && raw.host ? raw.host : undefined;
 	if (raw.kind === "tasks") return { kind: "tasks", project: raw.project };
+	if (raw.kind === "memory") return { kind: "memory", project: raw.project };
 	if (raw.kind === "chat" && typeof raw.session === "string" && raw.session) return { kind: "chat", project: raw.project, session: raw.session, host };
 	if (raw.kind === "new") return { kind: "new", project: raw.project, host };
 	if (raw.kind === "terminal" && typeof raw.handle === "string" && raw.handle) return { kind: "terminal", project: raw.project, handle: raw.handle };

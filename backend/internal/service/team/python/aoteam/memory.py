@@ -190,12 +190,30 @@ def pilot_binding(project, workspace):
             "policy": str(policy) if policy and policy.is_file() else None}
 
 
+def browse(wiki, query="", scope=None, status=None, limit=25, offset=0):
+    """List pages for a read-only browser. The status "all" includes archived and superseded pages."""
+    for name, value in (("query", query), ("scope", scope), ("status", status)):
+        if value is not None and type(value) is not str:
+            raise ContractError(name + " must be text")
+    result = wiki.search(query or "", scope=scope or None, status=None if status in (None, "", "all") else status,
+                         limit=limit, offset=offset, include_inactive=status == "all")
+    for item in result["results"]:
+        metadata = wiki.load_page(wiki.path(item["path"]))["metadata"]
+        item.update(confidence=metadata.get("confidence"), review_after=metadata.get("review_after"), tags=metadata.get("tags", []))
+    result["bound"] = True
+    return result
+
+
 def execute(team, actor, operation, arguments):
+    if operation == "memory-browse" and not binding_path(team.project).exists():
+        return {"bound": False, "results": [], "next_offset": None}
     workspace = team.request.get("workspace_path")
     wiki = team.wiki(bind_workspace(team.project, workspace)) if workspace else team.wiki()
     root = wiki.memory_root or wiki.project
     if operation == "memory-policy":
         return {"policy": wiki.path("POLICY.md").read_text(encoding="utf-8"), "project_id": wiki.project_id, "store": str(wiki.root)}
+    if operation == "memory-browse":
+        return browse(wiki, **arguments)
     read_operations = {"memory-search": wiki.search, "memory-read": wiki.read, "memory-context": wiki.context, "memory-related": wiki.related, "memory-lint": wiki.lint}
     if operation in read_operations:
         return read_operations[operation](**arguments)

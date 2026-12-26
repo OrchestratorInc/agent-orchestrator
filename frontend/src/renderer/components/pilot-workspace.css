@@ -252,3 +252,27 @@
 .pilot-stranded li span { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .pilot-stranded li small { color: var(--muted-foreground); }
 .pilot-stranded button { flex-shrink: 0; padding: 4px 8px; border-radius: 6px; background: var(--muted); }
+
+.pilot-project-row { display: flex; align-items: center; gap: 2px; }
+.pilot-projects .pilot-project-row > button { width: auto; flex: none; }
+.pilot-projects .pilot-project-row > .pilot-project { flex: 1; min-width: 0; }
+.pilot-memory { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; gap: 8px; padding: 14px; background: var(--background); }
+.pilot-memory > header, .pilot-memory-reader > header { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pilot-memory h2 { font-size: var(--font-size-base); font-weight: 600; overflow-wrap: anywhere; }
+.pilot-memory h3 { font-size: var(--font-size-sm); font-weight: 600; margin-top: 8px; }
+.pilot-memory small, .pilot-memory-facts { color: var(--muted-foreground); font-size: var(--font-size-caption); overflow-wrap: anywhere; }
+.pilot-memory-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.pilot-memory-filters label { display: grid; gap: 3px; min-width: 120px; flex: 1; }
+.pilot-memory-filters label > span { font-size: var(--font-size-caption); color: var(--muted-foreground); }
+.pilot-memory select { height: var(--control-form-height, 32px); color: var(--foreground); background: var(--input); border-radius: 6px; padding: 0 8px; }
+.pilot-memory-pages { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.pilot-memory-pages > li { border-bottom: 1px solid var(--border); }
+.pilot-memory-page { display: grid; gap: 2px; width: 100%; padding: 8px 6px; border-radius: 6px; cursor: pointer; }
+.pilot-memory-page:hover, .pilot-memory-link:hover { background: var(--muted); }
+.pilot-memory-page:focus-visible, .pilot-memory-link:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.pilot-memory-page > span { color: var(--muted-foreground); overflow-wrap: anywhere; }
+.pilot-memory-reader { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pilot-memory-body { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; padding: 10px; border-radius: 6px; background: var(--muted); }
+.pilot-memory-link { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 4px 6px; border-radius: 6px; cursor: pointer; color: var(--pilot-accent); }
+.pilot-memory-paging { display: flex; align-items: center; gap: 8px; }
+.pilot-memory ul { list-style: none; padding: 0; margin: 0; }

@@ -27,6 +27,8 @@ const approvedLiterals: Record<string, readonly string[]> = {
 	"components/DaemonStartupLoader.tsx": ["Orchestrator"],
 	// Technical branch/prefix examples moved with the common settings fields.
 	"components/ProjectSettingsEditor.tsx": ["auto", "ao"],
+	// An example scope in the Memory tab filter.
+	"components/PilotMemory.tsx": ["project/team"],
 	// Key-cap hint beside Cancel.
 	"components/QuitConfirmDialog.tsx": ["Esc"],
 	"components/RemoteDirectoryPicker.tsx": ["/home/you/code"],

@@ -5,7 +5,7 @@ import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useSta
 import { taskSections, type TaskDefinition, canPlan, canSplit, reviewOutcomeLabel, isSharedProject, PILOT_PROJECT, type PilotTask, type PlanChange } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { sortedSessions, type WorkspaceSummary } from "../types/workspace";
-import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleDashed, CircleDot, FolderTree, Laptop, MessageSquarePlus, Pencil, Plus, RefreshCw, Search, Server, X } from "./app-icons";
+import { BookOpen, ChevronDown, ChevronRight, Circle, CircleCheck, CircleDashed, CircleDot, FolderTree, Laptop, MessageSquarePlus, Pencil, Plus, RefreshCw, Search, Server, X } from "./app-icons";
 import { PlanDialog, type PlanTarget } from "./PilotPlan";
 import { SplitDialog } from "./PilotSplit";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
@@ -20,6 +20,8 @@ import { PilotAgentGroups } from "./PilotAgentGroups";
 import { useShellTerminals } from "../hooks/useShellTerminals";
 import { PilotQueueVersion, useQueueRoles } from "./PilotRoles";
 import { canRelease, ReleaseDialog, StrandedClaims } from "./PilotRelease";
+import { MemoryTab } from "./PilotMemory";
+import { Button } from "./ui/button";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { useRequestUpdateInstall } from "../hooks/useRequestUpdateInstall";
 import { SidebarUpdateRow } from "./SidebarUpdate";
@@ -387,6 +389,7 @@ type Props = {
 };
 
 export function PilotWorkspace({ routeProject, remoteId, local, remote, connected, remoteReady, activeId, activeHost, composing, sidebarOpen, onRetry, children }: Props) {
+	const { t } = useTranslation();
 	// An empty pane keeps the project of the last tab, so a split does not change the agent list.
 	const lastProject = useRef(PILOT_PROJECT);
 	const project = usePilotLayoutStore(state => activeTab(focusedPane(state.layout))?.project) ?? lastProject.current;
@@ -436,6 +439,7 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 		const projectName = projects.get(tab.project) ?? tab.project;
 		if (tab.kind === "tasks") return { title: projectName, projectName };
 		if (tab.kind === "terminal") return { title: shells?.find(shell => shell.handleId === tab.handle)?.title ?? "Terminal", projectName, machine: "PC" };
+		if (tab.kind === "memory") return { title: t("pilot.memory.tabTitle", { name: projectName }), projectName };
 		const machine = tab.host ? connected ? "the-closet" : "the-closet offline" : "PC";
 		if (tab.kind === "new") return { title: "New agent", projectName, machine };
 		const session = sessionsOn(tab.host)?.find(s => s.id === tab.session);
@@ -458,7 +462,10 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 				<aside className="pilot-rail">
 					<div><small>Projects</small><button aria-label="Add project" title="Add project" onClick={() => setDialog("add")}><Plus width={16} /></button></div>
 					<section className="pilot-projects">{[...projects].map(([id, name]) =>
-						<DragButton key={id} tab={{ kind: "tasks", project: id }} label={name} className="pilot-project" aria-current={project === id} title={name} onClick={() => choose(id)}><FolderTree width={16} /><span>{name}</span></DragButton>)}</section>
+						<div key={id} className="pilot-project-row">
+							<DragButton tab={{ kind: "tasks", project: id }} label={name} className="pilot-project" aria-current={project === id} title={name} onClick={() => choose(id)}><FolderTree width={16} /><span>{name}</span></DragButton>
+							{id !== PILOT_PROJECT && <Button type="button" variant="quiet" size="icon-xs" aria-label={t("pilot.memory.open", { name })} title={t("pilot.memory.openTitle")} onClick={() => reveal({ kind: "memory", project: id })}><BookOpen width={14} height={14} /></Button>}
+						</div>)}</section>
 					{!projects.has(project) && <small>Selected project unavailable</small>}
 					{project !== PILOT_PROJECT && connected && (!!pc !== !!closet) && <button onClick={() => setDialog("link")}>Connect {pc ? "the-closet" : "PC"}</button>}
 					{dialog && <ProjectDialog remoteId={remoteId} connected={connected} close={() => setDialog(undefined)} select={choose}
@@ -478,6 +485,8 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 			{sidebarOpen && <ResizableHandle />}
 			<ResizablePanel id="panes" minSize="350px">
 				<PilotPanes describe={describe}
+					renderMemory={tab => <MemoryTab key={tab.project} name={projects.get(tab.project) ?? tab.project}
+						project={{ id: tab.project, hostId: machinesOf(tab.project).pc ? undefined : remoteId }} />}
 					wrap={(tab, content) => <Machines.Provider value={machinesOf(tab.project)}>{content}</Machines.Provider>}
 					renderTasks={tab => {
 						const machines = machinesOf(tab.project);

@@ -229,7 +229,7 @@ var publicOperations = map[string]bool{
 	"enable": true, "status": true, "export": true, "role-add": true, "agent-add": true,
 	"agent-control": true, "mission-create": true, "task-assign": true, "submit": true,
 	"review": true, "send": true, "ack": true, "inbox": true, "block": true, "unblock": true,
-	"memory-policy": true, "memory-search": true, "memory-read": true, "memory-context": true,
+	"memory-policy": true, "memory-search": true, "memory-browse": true, "memory-read": true, "memory-context": true,
 	"memory-related": true, "memory-write": true, "memory-capture": true, "memory-lint": true, "memory-commit": true,
 	"memory-recover": true,
 	"draft-create":   true, "draft-update": true, "draft-release": true,

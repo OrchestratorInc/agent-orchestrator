@@ -20,6 +20,7 @@ The main area is a set of panes. Each pane has a row of tabs and shows one tab a
 | Tab | What it shows |
 | --- | --- |
 | Tasks | The task tree of one project |
+| Memory | The Datashard memory of one project. It is read-only. |
 | Chat | One agent. The tab shows the agent name, the project and the role. The pane header shows the machine (PC or the-closet). |
 | New agent | The form that starts an agent |
 
@@ -32,6 +33,20 @@ The main area is a set of panes. Each pane has a row of tabs and shows one tab a
 - The address follows the active tab of the focused pane. A link or a notification to an agent opens its chat with the same rule.
 
 The role on a Chat tab comes from the task queue. If the queue has no role for the agent, AO shows the session kind: Worker or Orchestrator.
+
+## Read project memory
+
+Select the book button beside a project in the sidebar to open its **Memory** tab. Each tab shows one project. The Shared tasks project has no memory tab.
+
+- The list shows the title, kind, status, confidence and review date of each page. By default it shows pages that are active or disputed.
+- Enter text and select **Search** to search the pages. Use **Scope** to show one scope, for example `project/team`. Use **Status** to show draft, superseded or archived pages, or **Any status** to show all pages.
+- Select a page to read it. The reader shows the page text as plain text and lists the pages that are related to it. Select a related page to open it in the same tab. Select **Back** to return to the previous page and then to the list. A long page loads more text when you select **Show more**.
+- The tab reads from the PC. If the project is only on the-closet, it reads from the-closet.
+- If the project has no `.datashard.json` binding, the tab says so.
+- The daemon reads memory with the team Python runtime. Set `AO_TEAM_PYTHON` to Python 3.11 or newer. With an older Python, the tab shows "Team orchestration requires Python 3.11 or newer".
+- The tab reads the memory root that Datashard resolves: `DATASHARD_MEMORY_ROOT`, then the binding, then `~/.datashard-memory`.
+
+The Memory tab cannot change memory. It has no write action, and the daemon route behind it (`GET /api/v1/projects/{projectId}/memory`) allows only the Datashard operations that read: browse, read and related. Agents continue to write memory through the team operations.
 
 ## Agent list
 

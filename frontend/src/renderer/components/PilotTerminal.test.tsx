@@ -36,6 +36,7 @@ function mount() {
 		<PilotPanes
 			describe={tab => ({ title: tab.kind === "terminal" ? shells.list.find(item => item.handleId === tab.handle)?.title ?? "Terminal" : tab.project, projectName: tab.project })}
 			renderTasks={() => <p>Tasks body</p>}
+			renderMemory={() => <p>Memory body</p>}
 			wrap={(_tab, content) => content}
 		/>
 	</PilotDragProvider></TooltipProvider></QueryClientProvider>);

@@ -14,7 +14,7 @@ _source = os.environ.get("AO_DATASHARD_SOURCE") or os.environ.get("AO_LLMWIKI_SO
 if _source:
     sys.path.insert(0, _source)
 
-from aoteam.config import ContractError
+from aoteam.config import ContractError, memory_store_class
 from aoteam.runtime import Team
 from aoteam.memory import git
 
@@ -845,6 +845,47 @@ class TeamTests(unittest.TestCase):
         with self.assertRaisesRegex(ContractError, "Only the Principal"):
             self.action("thread-close", {"thread": "explore-export"}, "explore-export")
 
+
+    def test_memory_browse_lists_filters_and_links_pages_without_writing(self):
+        source = ["user:2026-11-29:George confirmed it"]
+        first = self.action("memory-write", {"record": {"title": "Export filters", "summary": "Filters survive CSV export", "body": "Verified", "kind": "finding", "scope": "project/team", "status": "active", "sources": source, "confidence": "high", "review_after": "2027-01-15"}}, "worker")
+        second = self.action("memory-write", {"record": {"title": "Old plan", "summary": "Superseded plan", "body": "Related to " + first["id"], "kind": "decision", "scope": "project/plan", "status": "archived", "sources": source, "related": [first["id"]]}}, "worker")
+        listing = self.action("memory-browse", {})
+        self.assertTrue(listing["bound"])
+        self.assertEqual([page["title"] for page in listing["results"]], ["Export filters"])
+        page = listing["results"][0]
+        self.assertEqual((page["kind"], page["status"], page["confidence"], page["review_after"]), ("finding", "active", "high", "2027-01-15"))
+        self.assertEqual([page["title"] for page in self.action("memory-browse", {"query": "CSV"})["results"]], ["Export filters"])
+        self.assertEqual(self.action("memory-browse", {"query": "nomatchword"})["results"], [])
+        self.assertEqual([page["title"] for page in self.action("memory-browse", {"scope": "project/plan", "status": "all"})["results"]], ["Old plan"])
+        self.assertEqual(len(self.action("memory-browse", {"status": "all"})["results"]), 2)
+        self.assertEqual([page["title"] for page in self.action("memory-browse", {"status": "archived"})["results"]], ["Old plan"])
+        links = self.action("memory-related", {"memory_id": first["id"]})["results"]
+        self.assertEqual([link["id"] for link in links], [second["id"]])
+        with self.assertRaises(ContractError):
+            self.action("memory-browse", {"query": 5})
+        with self.assertRaisesRegex(Exception, "Invalid status"):
+            self.action("memory-browse", {"status": "bogus"})
+
+    def test_memory_browse_reports_a_project_without_a_binding(self):
+        project = self.root / "unbound"
+        project.mkdir()
+        state = self.root / "unbound-state"
+        request = self.request | {"project_id": "unbound", "project_path": str(project), "state_path": str(state), "operation": "memory-browse", "arguments": {}}
+        self.assertEqual(Team(request).execute(), {"bound": False, "results": [], "next_offset": None})
+        self.assertFalse(state.exists())
+
+    def test_memory_browse_reads_a_bound_project_that_has_no_team(self):
+        project = self.root / "no-team"
+        project.mkdir()
+        Wiki = memory_store_class()
+        Wiki.initialize(project, project_id="no-team-memory", memory_root=str(self.memory))
+        state = self.root / "no-team-state"
+        request = self.request | {"project_id": "no-team", "project_path": str(project), "state_path": str(state), "operation": "memory-browse", "arguments": {}}
+        with patch.dict(os.environ, {"DATASHARD_MEMORY_ROOT": str(self.memory)}):
+            result = Team(request).execute()
+        self.assertEqual((result["bound"], result["results"]), (True, []))
+        self.assertFalse(state.exists())
 
     def test_mission_agents_start_with_datashard_context_for_their_work(self):
         self.action("memory-write", {"record": {"title": "Export filters", "summary": "Filters survive CSV export", "body": "Verified", "kind": "finding", "scope": "project/team", "status": "active", "sources": ["user:2026-11-29:George confirmed it"]}}, "worker")
