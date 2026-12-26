@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CloudCpError } from "./cloud-cp";
+import { CloudCpError, type CloudCpMoveExportResponse } from "./cloud-cp";
 import { cloudReasoningEffort, MOVE_CANCELLED, MOVE_EXPORT_BUDGET_MS, MOVE_EXPORT_TIMED_OUT, MOVE_IN_PROGRESS, MoveError, moveLeftSessionAsItWas, moveSession, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveCloudRequest, type MoveDeps, type MoveHereDeps, type MoveNewProject } from "./move-session";
 
 type Reply = { data?: unknown; error?: unknown; response?: { status: number } };
@@ -872,12 +872,18 @@ describe("moveSessionHere", () => {
 		expect(moved).toMatchObject({ projectId: "cloud-app", sessionId: "cloud-9" });
 		expect(out.createProject).not.toHaveBeenCalled();
 		// Back: Cloud stops and pushes, this computer imports the branch, then Cloud's copy goes.
-		const cp = cloudFake();
+		const { model, reasoningEffort } = out.createSession.mock.calls[0][1];
+		expect({ model, reasoningEffort }).toEqual({ model: "opus", reasoningEffort: "high" });
+		const returned: CloudCpMoveExportResponse = {
+			...cloudExport,
+			manifest: { ...cloudExport.manifest, sourceSessionId: moved.sessionId, model, effort: reasoningEffort },
+		};
+		const cp = cloudFake({ exportSessionMove: async () => returned });
 		const local = daemon(ok({ session: { id: "local-9" } }));
 		const back = await moveSessionHere({ ...input, cloudSessionId: moved.sessionId, moveId: "m-back" }, { daemon: local, cloud: cp });
 		expect(back).toMatchObject({ projectId: "proj-1", sessionId: "local-9", conversation: "transcript" });
 		expect(cp.exportSessionMove).toHaveBeenCalledWith("org-1", "cloud-9", {});
-		expect((local.POST as ReturnType<typeof vi.fn>).mock.calls[0][1].body).toMatchObject({ projectId: "proj-1", moveId: "m-back", manifest: { branch: "feat/login", tip } });
+		expect((local.POST as ReturnType<typeof vi.fn>).mock.calls[0][1].body).toMatchObject({ projectId: "proj-1", moveId: "m-back", manifest: { branch: "feat/login", tip, model: "opus", effort: "high" } });
 		expect(cp.deleteSession).toHaveBeenCalledWith("org-1", "cloud-9");
 	});
 
@@ -1070,15 +1076,18 @@ describe("moveSessionHere", () => {
 
 		it("is asked for again, honoring Retry-After within 3 to 5 s, until it answers with the move", async () => {
 			const cp = cloudFake({ exportSessionMove: async () => running(10_000) });
-			cp.getSessionMoveExport.mockResolvedValueOnce(running()).mockResolvedValueOnce(running(3_500)).mockResolvedValueOnce(cloudExport);
+			const reset: CloudCpMoveExportResponse = { ...cloudExport, manifest: { ...cloudExport.manifest, effort: "" } };
+			cp.getSessionMoveExport.mockResolvedValueOnce(running()).mockResolvedValueOnce(running(3_500)).mockResolvedValueOnce(reset);
+			const local = daemon(ok({ session: { id: "local-9" } }));
 			const delays: number[] = [];
 			const moves: (string | undefined)[] = [];
 			const onExportRunning = vi.fn();
 			const result = await moveSessionHere({ ...input, branch: "feat/login" }, {
-				daemon: daemon(ok({ session: { id: "local-9" } })), cloud: cp, onExportRunning,
+				daemon: local, cloud: cp, onExportRunning,
 				onExportMove: (id) => moves.push(id), wait: async (ms) => { delays.push(ms); },
 			});
 			expect(result).toMatchObject({ sessionId: "local-9" });
+			expect((local.POST as ReturnType<typeof vi.fn>).mock.calls[0][1].body.manifest).toHaveProperty("effort", "");
 			expect(delays).toEqual([5_000, 4_000, 3_500]);
 			expect(cp.getSessionMoveExport).toHaveBeenCalledWith("org-1", "cloud-1", "exp-1");
 			expect(onExportRunning).toHaveBeenCalledTimes(3);

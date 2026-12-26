@@ -6025,6 +6025,8 @@ export interface components {
                 wip: boolean;
                 harness: string;
                 model?: string;
+                /** @description The session's reasoning effort. An empty string selects the provider default. An older export may omit the field, leaving effort unspecified. */
+                effort?: string;
                 displayName?: string;
                 /**
                  * @description The session's approval mode, which the moved session keeps; for a session in Chat, the mode its last turn ran with. Absent when the session has none of its own.

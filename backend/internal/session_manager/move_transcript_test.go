@@ -94,14 +94,17 @@ func TestSpawnTransferResumesOrFallsBackToTheNote(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name       string
-		harness    domain.AgentHarness
-		archive    string
-		wantResume string
+		name        string
+		harness     domain.AgentHarness
+		archive     string
+		wantResume  string
+		resetEffort bool
+		wantEffort  string
 	}{
-		{"placed", domain.HarnessClaudeCode, archive, id},
-		{"codex placed", domain.HarnessCodex, rollout, codexID},
-		{"archive missing", domain.HarnessClaudeCode, filepath.Join(t.TempDir(), "missing.tgz"), ""},
+		{"placed", domain.HarnessClaudeCode, archive, id, true, ""},
+		{"legacy export", domain.HarnessClaudeCode, archive, id, false, "high"},
+		{"codex placed", domain.HarnessCodex, rollout, codexID, true, ""},
+		{"archive missing", domain.HarnessClaudeCode, filepath.Join(t.TempDir(), "missing.tgz"), "", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
@@ -119,14 +122,14 @@ func TestSpawnTransferResumesOrFallsBackToTheNote(t *testing.T) {
 				LookPath:  func(string) (string, error) { return "/bin/true", nil },
 			})
 			rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
-				ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness, MovedHere: true,
+				ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness, MovedHere: true, EffortOverride: tc.resetEffort,
 				Transfer: &ports.SpawnTransfer{NativeArchive: tc.archive, FallbackPrompt: "NOTE", SystemNote: "MOVE-WIP-NOTE"},
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if agent.lastConfig.Model != "" || agent.lastConfig.Effort != "" || rec.Metadata.Model != "" || rec.Metadata.Effort != "" {
-				t.Fatalf("move inherited local choices: launch %+v, saved %q/%q", agent.lastConfig, rec.Metadata.Model, rec.Metadata.Effort)
+			if agent.lastConfig.Model != "" || agent.lastConfig.Effort != tc.wantEffort || rec.Metadata.Model != "" || rec.Metadata.Effort != tc.wantEffort {
+				t.Fatalf("launch %+v, saved %q/%q, want default model with effort %q", agent.lastConfig, rec.Metadata.Model, rec.Metadata.Effort, tc.wantEffort)
 			}
 			if want := tc.wantResume; want != "" {
 				if agent.restoreCalls != 1 || agent.launchCalls != 0 || agent.lastRestore.Session.Metadata[ports.MetadataKeyAgentSessionID] != want {

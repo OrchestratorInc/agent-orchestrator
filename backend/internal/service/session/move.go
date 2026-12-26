@@ -70,7 +70,7 @@ type MoveManifest struct {
 	WIP                bool                   `json:"wip"`
 	Harness            domain.AgentHarness    `json:"harness"`
 	Model              string                 `json:"model,omitempty"`
-	Effort             string                 `json:"effort,omitempty"`
+	Effort             *string                `json:"effort,omitempty" nullable:"false"`
 	Permissions        domain.PermissionMode  `json:"permissions,omitempty"`
 	Mode               domain.SessionMode     `json:"mode,omitempty"`
 	DisplayName        string                 `json:"displayName,omitempty"`
@@ -203,9 +203,13 @@ func (s *Service) exportMove(ctx context.Context, id domain.SessionID, in MoveEx
 }
 
 func moveManifest(rec domain.SessionRecord, label string, prs []string) MoveManifest {
+	var effort *string
+	if rec.Metadata.Effort != "" {
+		effort = new(rec.Metadata.Effort)
+	}
 	return MoveManifest{
 		SourceSessionID: rec.ID, SourceLabel: label,
-		Harness: rec.Harness, Model: rec.Metadata.Model, Effort: rec.Metadata.Effort,
+		Harness: rec.Harness, Model: rec.Metadata.Model, Effort: effort,
 		Permissions: rec.Metadata.Permissions, Mode: rec.Mode, DisplayName: rec.DisplayName,
 		IssueID: rec.IssueID, RequestedOutput: rec.RequestedOutput, PullRequests: prs,
 		AutoReview: rec.AutoReviewEnabled, TerminateOnPRMerge: rec.TerminateOnPRMerge,
@@ -479,11 +483,12 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 	if notice != "" && (len(m.Repositories) > 0 || !strings.Contains(prompt, m.Tip)) {
 		prompt += "\n\n" + notice
 	}
+	effort, effortOverride := optionalTuningValue(m.Effort)
 	cfg := ports.SpawnConfig{
 		ProjectID: in.ProjectID, IssueID: m.IssueID, ClientRequestID: in.MoveID, ClientRequestHash: hash,
 		Kind: domain.KindWorker, Harness: m.Harness, Branch: m.Branch, Prompt: prompt, MovedHere: true,
-		AgentConfig:     domain.AgentConfig{Model: m.Model, Effort: m.Effort, Permissions: m.Permissions},
-		EffortOverride:  m.Effort != "",
+		AgentConfig:     domain.AgentConfig{Model: m.Model, Effort: effort, Permissions: m.Permissions},
+		EffortOverride:  effortOverride,
 		RequestedMode:   m.Mode,
 		RequestedOutput: m.RequestedOutput,
 		// The session's own name outranks the title Claude Code gives its terminal.
