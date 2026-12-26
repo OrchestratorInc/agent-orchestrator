@@ -8126,5 +8126,6 @@
 	"sessionsMenu.search": "Rechercher des sessions",
 	"newTabMenu.moreAgents": "Plus d’agents",
 	"newTabMenu.moreSessions": "Plus de sessions",
-	"sessionsMenu.empty": "Aucune autre session à ouvrir"
+	"sessionsMenu.empty": "Aucune autre session à ouvrir",
+	"files.pdf.page": "Page {{page}}"
 }

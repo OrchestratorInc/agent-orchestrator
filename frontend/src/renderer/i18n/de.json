@@ -7847,5 +7847,6 @@
 	"sessionsMenu.search": "Sitzungen durchsuchen",
 	"newTabMenu.moreAgents": "Weitere Agents",
 	"newTabMenu.moreSessions": "Weitere Sitzungen",
-	"sessionsMenu.empty": "Keine weiteren Sitzungen zum Öffnen"
+	"sessionsMenu.empty": "Keine weiteren Sitzungen zum Öffnen",
+	"files.pdf.page": "Seite {{page}}"
 }

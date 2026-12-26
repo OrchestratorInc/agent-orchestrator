@@ -7827,5 +7827,6 @@
 	"sessionsMenu.search": "Oturumlarda ara",
 	"newTabMenu.moreAgents": "Diğer ajanlar",
 	"newTabMenu.moreSessions": "Diğer oturumlar",
-	"sessionsMenu.empty": "Açılacak başka oturum yok"
+	"sessionsMenu.empty": "Açılacak başka oturum yok",
+	"files.pdf.page": "Sayfa {{page}}"
 }

@@ -8397,5 +8397,6 @@
 	"sessionsMenu.search": "Поиск сеансов",
 	"newTabMenu.moreAgents": "Другие агенты",
 	"newTabMenu.moreSessions": "Другие сессии",
-	"sessionsMenu.empty": "Нет других сеансов для открытия"
+	"sessionsMenu.empty": "Нет других сеансов для открытия",
+	"files.pdf.page": "Страница {{page}}"
 }
