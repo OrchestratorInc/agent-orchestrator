@@ -131,15 +131,13 @@ func modelConfigPaths(agentID, workingDir string, env map[string]string) []strin
 		}
 	case "deepseek-harness":
 		// DeepSeek Harness's catalog comes from a live `dsh --profile acp`
-		// session, and the profile decides the model route, so the profile's own
-		// files are the configuration discovery consults. Without them the
-		// fingerprint would be the dsh binary alone, and a route changed in the
-		// web setup flow would leave the day's cached choices in place —
-		// including choices the new session rejects.
-		if root := deepseekProfileDir(home, env); root != "" {
+		// session, which reads the profile and the Harness home .env.
+		if root := deepseekHomeDir(home, env); root != "" {
+			profile := filepath.Join(root, "profiles", "acp")
 			for _, name := range [...]string{"cordis.yml", "cordis.patch.yml", "package.json"} {
-				paths = append(paths, filepath.Join(root, name))
+				paths = append(paths, filepath.Join(profile, name))
 			}
+			paths = append(paths, filepath.Join(root, ".env"))
 		}
 	case "minimax-code":
 		// `mcode provider list` reads the profile's providers and models from
@@ -329,17 +327,15 @@ func qwenConfigHome(home string, env map[string]string) string {
 	return root
 }
 
-// deepseekProfileDir resolves the ACP profile directory, honouring DSH_HOME the
-// way DeepSeek Harness itself does (its home-paths package falls back to ~/.dsh).
-func deepseekProfileDir(home string, env map[string]string) string {
-	root := strings.TrimSpace(env["DSH_HOME"])
+func deepseekHomeDir(home string, env map[string]string) string {
+	root := envValue(env, "DSH_HOME")
 	if root == "" {
 		if home == "" {
 			return ""
 		}
 		root = filepath.Join(home, ".dsh")
 	}
-	return filepath.Join(root, "profiles", "acp")
+	return root
 }
 
 // miniMaxProfileDir resolves the profile MiniMax Code reads, in the CLI's
