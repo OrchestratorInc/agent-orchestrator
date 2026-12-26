@@ -594,7 +594,7 @@ func readWorktreeRevision(ctx context.Context, root, rel string) ([]byte, int64,
 			if ok {
 				return data, int64(len(data)), true, false, nil
 			}
-			if retryableGitRead(linkErr) {
+			if linkErr != nil {
 				return nil, 0, false, false, linkErr
 			}
 		}
@@ -616,74 +616,91 @@ func readWorktreeRevision(ctx context.Context, root, rel string) ([]byte, int64,
 }
 
 func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, bool, bool, error) {
-	sizeOut, err := gitWorkspaceOutput(ctx, root, "cat-file", "-s", spec)
-	if err != nil {
-		if data, ok, _ := gitlinkRevision(ctx, root, spec); ok {
-			return data, int64(len(data)), true, false, nil
+	absent := func(err error) ([]byte, int64, bool, bool, error) {
+		if retryableGitRead(err) {
+			return nil, 0, false, false, err
 		}
-		//nolint:nilerr // A path missing from this comparison side is an absent revision.
 		return nil, 0, false, false, nil
 	}
-	size, err := strconv.ParseInt(strings.TrimSpace(sizeOut), 10, 64)
+	entry, found, err := readGitEntry(ctx, root, spec)
+	if err != nil || !found {
+		return absent(err)
+	}
+	if entry.kind == "commit" {
+		data := []byte("Subproject commit " + entry.object + "\n")
+		return data, int64(len(data)), true, false, nil
+	}
+	if entry.kind != "blob" {
+		return absent(nil)
+	}
+	if entry.size == "" {
+		if entry.size, err = gitWorkspaceOutput(ctx, root, "cat-file", "-s", entry.object); err != nil {
+			return absent(err)
+		}
+	}
+	size, err := strconv.ParseInt(strings.TrimSpace(entry.size), 10, 64)
 	if err != nil {
 		return nil, 0, false, false, errors.Errorf("parse workspace revision size: %w", err)
 	}
 	if size > maxWorkspaceRevisionBytes {
 		return nil, size, true, true, nil
 	}
-	out, err := gitWorkspaceOutput(ctx, root, "cat-file", "blob", spec)
+	out, err := gitWorkspaceOutput(ctx, root, "cat-file", "blob", entry.object)
 	if err != nil {
-		if data, ok, _ := gitlinkRevision(ctx, root, spec); ok {
-			return data, int64(len(data)), true, false, nil
-		}
-		//nolint:nilerr // A disappearing object is surfaced as an absent stale side.
-		return nil, 0, false, false, nil
+		return absent(err)
 	}
 	return []byte(out), size, true, false, nil
 }
 
-// gitlinkRevision is Git's own "Subproject commit <id>" diff text when spec's
-// exact tree or index entry is a submodule gitlink. The ID comes from the parent
-// repository, so the submodule's commit never has to be fetched or read as a blob.
-func gitlinkRevision(ctx context.Context, root, spec string) ([]byte, bool, error) {
+// gitEntry is a tree or index entry; the index does not record a size.
+type gitEntry struct{ kind, object, size string }
+
+// readGitEntry finds the entry at exactly spec's path, never one below it.
+func readGitEntry(ctx context.Context, root, spec string) (gitEntry, bool, error) {
 	rev, path, _ := strings.Cut(spec, ":")
 	if path == "" {
-		return nil, false, nil
+		return gitEntry{}, false, nil
 	}
-	// <mode> SP <type> SP <object> TAB <path> NUL
-	args := []string{"--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--", path}
-	object := 2
+	args := []string{"--literal-pathspecs", "ls-tree", "-l", "-z", "--full-tree", rev, "--", path}
 	if rev == "" {
-		// <mode> SP <object> SP <stage> TAB <path> NUL
 		args = []string{"--literal-pathspecs", "ls-files", "-s", "-z", "--full-name", "--", path}
-		object = 1
 	}
 	out, err := gitWorkspaceOutput(ctx, root, args...)
 	if err != nil {
-		return nil, false, err
+		return gitEntry{}, false, err
 	}
-	meta, entry, ok := strings.Cut(strings.TrimSuffix(out, "\x00"), "\t")
+	meta, name, _ := strings.Cut(strings.TrimSuffix(out, "\x00"), "\t")
 	fields := strings.Fields(meta)
-	if !ok || entry != path || len(fields) != 3 || fields[0] != "160000" || (rev == "" && fields[2] != "0") {
-		return nil, false, nil
+	switch {
+	case name != path:
+		return gitEntry{}, false, nil
+	case rev != "" && len(fields) == 4:
+		return gitEntry{kind: fields[1], object: fields[2], size: fields[3]}, true, nil
+	case rev == "" && len(fields) == 3 && fields[2] == "0":
+		kind := "blob"
+		if fields[0] == "160000" {
+			kind = "commit"
+		}
+		return gitEntry{kind: kind, object: fields[1]}, true, nil
+	default:
+		return gitEntry{}, false, nil
 	}
-	return []byte("Subproject commit " + fields[object] + "\n"), true, nil
 }
 
-// worktreeGitlinkRevision is the pointer a checked-out submodule is at, as
-// git diff prints it, or its index entry when it is not checked out. A directory
-// that only contains submodules is not one. Diffing from the empty tree always
-// prints the pointer, so an index change while reading cannot hide it, and the
-// raw record of the same diff proves the pointer is rel's own.
+// worktreeGitlinkRevision is the pointer git diff prints for a submodule's working tree.
 func worktreeGitlinkRevision(ctx context.Context, root, rel string) ([]byte, bool, error) {
-	if _, ok, err := gitlinkRevision(ctx, root, ":"+rel); !ok {
+	entry, found, err := readGitEntry(ctx, root, ":"+rel)
+	if !found || entry.kind != "commit" {
+		if retryableGitRead(err) {
+			return nil, false, err
+		}
+		return nil, false, nil
+	}
+	emptyTree, err := workspaceEmptyTree(ctx, root)
+	if err != nil {
 		return nil, false, err
 	}
-	emptyTree, ok := workspaceEmptyTree(ctx, root)
-	if !ok {
-		return nil, false, ctx.Err()
-	}
-	// Git's default for untracked files, whatever ignore setting is configured.
+	// Against the empty tree the pointer always prints, even if the index changes meanwhile.
 	out, _, err := gitWorkspaceOutputCapped(ctx, root, maxGitlinkDiffBytes, "--literal-pathspecs", "diff", "--raw", "--patch", "-z", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "--ignore-submodules=untracked", emptyTree, "--", rel)
 	if err != nil {
 		return nil, false, err
