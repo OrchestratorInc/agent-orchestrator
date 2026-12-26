@@ -137,6 +137,7 @@ describe("SlackSection", () => {
 		expect(await screen.findByRole("button", { name: "Remove: Mini" })).toBeInTheDocument();
 		expect(cloud.client.createSlackBot).toHaveBeenCalledWith("org-1", { projectId: "b", hostId: "h2" });
 
+		expect(screen.getByText(/It can't answer until its computer is linked again/)).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Remove: Gone" }));
 		await user.click(screen.getByRole("button", { name: "Remove" }));
 		await waitFor(() => expect(screen.queryByRole("button", { name: "Remove: Gone" })).toBeNull());

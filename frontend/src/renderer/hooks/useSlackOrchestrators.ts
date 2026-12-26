@@ -11,7 +11,7 @@ import { useOrchestratorMode } from "./useOrchestratorMode";
 import { useSettings } from "./useSettings";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "./useWorkspaceQuery";
 
-/** The computer an orchestrator runs on, and whether it is linked to the signed-in account. */
+/** The computer an orchestrator runs on, and whether it is linked to the signed-in account: true while that cannot be read, so the control plane decides. */
 export type SlackComputer = { label: string; here: boolean; linked: boolean };
 
 /** An orchestrator that can have a Slack bot. place is missing while this computer's id is unknown. */
@@ -36,7 +36,7 @@ export function useSlackOrchestrators(orgId: string) {
 		const listed = accountHosts.data?.find((host) => host.hostId === (hostId ?? hereId));
 		return {
 			here,
-			linked: listed !== undefined && !(here && thisComputer.data && heldByAnotherAccount(thisComputer.data, accountId)),
+			linked: (listed !== undefined || accountHosts.data === undefined) && !(here && thisComputer.data && heldByAnotherAccount(thisComputer.data, accountId)),
 			label: here ? t("remote.thisComputer") : (hostId && labelForHost(hostId)) || listed?.label || t("settings.slack.unlinkedComputer"),
 		};
 	};
@@ -60,6 +60,6 @@ export function useSlackOrchestrators(orgId: string) {
 		orchestrators,
 		computer,
 		loading: local.isLoading || thisComputer.isLoading || accountHosts.isLoading,
-		error: local.error ?? thisComputer.error ?? accountHosts.error,
+		error: local.error ?? thisComputer.error,
 	};
 }
