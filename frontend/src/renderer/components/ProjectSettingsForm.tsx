@@ -1,3 +1,4 @@
+import { projectQueryKey } from "../lib/project-query-key";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -40,8 +41,6 @@ type ProjectConfig = components["schemas"]["ProjectConfig"];
 type TrackerIntakeConfig = components["schemas"]["TrackerIntakeConfig"];
 
 const DEFAULT_BRANCH_AUTO = "auto";
-
-const projectQueryKey = (id: string, hostId?: string) => hostId ? ["project", hostId, id] as const : ["project", id] as const;
 
 /** "sandbox" exists only for Cloud projects; "pullRequests" only in Orchestrator V2 settings. */
 export type ProjectSettingsSection = "general" | "agents" | "sandbox" | "pullRequests";
