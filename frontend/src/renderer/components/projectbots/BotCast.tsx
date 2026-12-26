@@ -245,7 +245,7 @@ function ChatPage({ bot, chat }: { bot: (typeof CAST)[number]; chat: Chat }) {
 				<div key={scene} data-bubble-stack="" className="flex flex-col">
 					{ask && chat.asked ? (
 						<div data-bubble-user="" className="flex justify-end">
-							<div className={cn("chat-human-message-enter", humanBubbleClass())}>{t(ask)}</div>
+							<div className={humanBubbleClass()}>{t(ask)}</div>
 						</div>
 					) : null}
 					<SceneReplies scene={scene} step={chat.step} />
