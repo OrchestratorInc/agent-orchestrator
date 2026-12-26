@@ -423,8 +423,10 @@ const api = {
 			};
 		},
 		onQuitConfirmRequest: (listener: (request: QuitConfirmRequest) => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, request?: Partial<QuitConfirmRequest>) =>
+			const wrapped = async (_event: Electron.IpcRendererEvent, request?: Partial<QuitConfirmRequest>) => {
+				if (request?.work && !await ipcRenderer.invoke(QUIT_CONFIRM_REQUEST_CHANNEL, request.work.requestId)) return;
 				listener({ keepsRunning: request?.keepsRunning === true, work: request?.work });
+			};
 			ipcRenderer.on(QUIT_CONFIRM_REQUEST_CHANNEL, wrapped);
 			ipcRenderer.send(QUIT_CONFIRM_REQUEST_CHANNEL);
 			return () => {

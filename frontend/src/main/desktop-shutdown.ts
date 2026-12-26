@@ -48,7 +48,8 @@ export async function readQuitRisk(options: DesktopDaemon, request: typeof fetch
 		const tasks = (reading?.tasks ?? [])
 			.filter((task) => task.state === "running" || task.state === "paused")
 			.map((task) => task.description || task.id);
-		const uncertain = (session && session.statusReadiness !== "ready") || (reading && reading.availability !== "ready");
+		const expectsTasks = session?.mode === "chat" && !session.hibernatedAt && !session.needsResume && session.status !== "exited";
+		const uncertain = (session && session.statusReadiness !== "ready") || (reading ? reading.availability !== "ready" : expectsTasks);
 		if (uncertain) incomplete = true;
 		else if (!tasks.length && !(session && TURN_MAY_BE_IN_FLIGHT.has(session.status))) return;
 		const title = session?.terminalTitle || session?.displayName || session?.issueId || id;

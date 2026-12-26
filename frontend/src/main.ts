@@ -631,7 +631,7 @@ const quitConfirm = createQuitConfirmController({
 		const request = { keepsRunning: !work && process.platform === "darwin" && trayController !== null, work };
 		if (work) focusMainWindow();
 		const shell = getShellWebContents();
-		if (work && (!shell || !quitConfirmReady)) {
+		if (work) {
 			queuedQuitConfirm = request;
 			if (shell?.isCrashed()) shell.reload();
 			setTimeout(() => {
@@ -639,7 +639,7 @@ const quitConfirm = createQuitConfirmController({
 				queuedQuitConfirm = undefined;
 				void confirmWithoutShell(work);
 			}, 10_000).unref();
-			return;
+			if (!quitConfirmReady) return;
 		}
 		shell?.focus();
 		shell?.send(QUIT_CONFIRM_REQUEST_CHANNEL, request);
@@ -4204,14 +4204,17 @@ ipcMain.on(SET_APP_MENU_AVAILABILITY_CHANNEL, (event, availability: unknown) => 
 ipcMain.on(QUIT_CONFIRM_REQUEST_CHANNEL, (event) => {
 	if (event.sender !== getShellWebContents()) return;
 	quitConfirmReady = true;
-	if (queuedQuitConfirm) {
-		event.sender.send(QUIT_CONFIRM_REQUEST_CHANNEL, queuedQuitConfirm);
-		queuedQuitConfirm = undefined;
-	}
+	if (queuedQuitConfirm) event.sender.send(QUIT_CONFIRM_REQUEST_CHANNEL, queuedQuitConfirm);
+});
+
+ipcMain.handle(QUIT_CONFIRM_REQUEST_CHANNEL, (event, requestId: unknown) => {
+	if (event.sender !== getShellWebContents() || typeof requestId !== "number" || requestId !== queuedQuitConfirm?.work?.requestId) return false;
+	queuedQuitConfirm = undefined;
+	return true;
 });
 
 ipcMain.on(QUIT_CONFIRM_RESULT_CHANNEL, (event, confirmed: unknown, requestId?: number) => {
-	if (event.sender !== getShellWebContents() || typeof confirmed !== "boolean") return;
+	if (event.sender !== getShellWebContents() || typeof confirmed !== "boolean" || queuedQuitConfirm || quitFallback) return;
 	resolveQuitConfirm(confirmed, requestId);
 });
 
@@ -6281,8 +6284,9 @@ app.on("before-quit", (event) => {
 		!quitTeardownActive &&
 		!systemSessionEnding &&
 		!shouldPreserveAgentsOnQuit() &&
-		daemonStatus.state === "ready" &&
-		quitConfirm.interceptStop(daemonAttachmentGeneration, () => readQuitRisk(desktopDaemonForQuit(), fetch))
+		quitConfirm.interceptStop(daemonAttachmentGeneration, daemonStatus.state === "ready"
+			? () => readQuitRisk(desktopDaemonForQuit(), fetch)
+			: undefined)
 	) {
 		event.preventDefault();
 		return;

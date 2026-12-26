@@ -34,9 +34,10 @@ export function createQuitConfirmController(options: {
 			pending = options.hasUnsavedFiles?.() ? "files" : "menu";
 			options.requestConfirm();
 		},
-		interceptStop(generation: number, read: () => Promise<QuitRisk>): boolean {
+		interceptStop(generation: number, read?: () => Promise<QuitRisk>): boolean {
 			if (pending === "approved" && generation === checkedGeneration) return false;
 			if (pending === "checking" || pending === "files" || typeof pending === "object") return true;
+			if (!read) return false;
 			checkedGeneration = generation;
 			pending = "checking";
 			const requestId = ++nextId;
