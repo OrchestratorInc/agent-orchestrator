@@ -33,7 +33,7 @@ import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
 import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
-import { relayToRemoteBots, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
+import { relayToRemoteBots, remoteRelay, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
@@ -1514,9 +1514,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
 					if (botMentions.length && (resetContext || displayedSwitch)) throw new AoError("BOT_MENTION_UNSUPPORTED", t("mention.bot.notHere"));
+					const remoteBot = remoteBots[0];
+					const relay = remoteBot ? await remoteRelay(text, { name: orchestratorProject?.identity?.name || session.workspaceId, sessionId: session.id }) : undefined;
+					if (remoteBot && !relay) throw new AoError("BOT_MESSAGE_TOO_LONG", t("mention.bot.remoteTooLong", { name: remoteBot.name, host: remoteBot.host }));
 					const sent = await sendThroughPick(message);
-					if (remoteBots.length) {
-						void relayToRemoteBots(remoteBots, text, { name: orchestratorProject?.identity?.name || session.workspaceId, sessionId: session.id, clientMessageId }).then((missed) => {
+					if (relay) {
+						void relayToRemoteBots(remoteBots, relay, clientMessageId).then((missed) => {
 							for (const bot of missed) useUiStore.getState().showGlobalToast(t("mention.bot.remoteNotDelivered", { name: bot.name, host: bot.host }), undefined, "error");
 						});
 					}

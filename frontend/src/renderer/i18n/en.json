@@ -6703,6 +6703,7 @@
 	"mention.bot.notHere": "Send this without @ mentioning an orchestrator, or mention it in a normal message.",
 	"mention.bot.remoteUnavailable": "{{name}} on {{host}} is not available. Open its chat to start it, or remove the mention and send again.",
 	"mention.bot.remoteNotDelivered": "Your message did not reach {{name}} on {{host}}. Send it to its chat again.",
+	"mention.bot.remoteTooLong": "This message is too long to send to {{name}} on {{host}}. Shorten it and send again.",
 	"mention.section.sessions": "Sessions",
 	"mention.section.pullRequests": "Pull requests",
 	"chat.botReply.noAnswer": "{{name}} didn't answer",

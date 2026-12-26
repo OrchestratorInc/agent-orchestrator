@@ -6630,6 +6630,7 @@
 	"mention.bot.notHere": "오케스트레이터 @ 멘션 없이 보내거나 일반 메시지에서 멘션하세요.",
 	"mention.bot.remoteUnavailable": "{{host}}의 {{name}}을(를) 사용할 수 없습니다. 채팅을 열어 시작하거나 멘션을 지우고 다시 보내세요.",
 	"mention.bot.remoteNotDelivered": "메시지가 {{host}}의 {{name}}에 전달되지 않았습니다. 해당 채팅에 다시 보내세요.",
+	"mention.bot.remoteTooLong": "메시지가 너무 길어 {{host}}의 {{name}}에 보낼 수 없습니다. 줄여서 다시 보내세요.",
 	"mention.section.sessions": "세션",
 	"mention.section.pullRequests": "풀 리퀘스트",
 	"chat.botReply.noAnswer": "{{name}}의 답변이 없습니다",

@@ -6630,6 +6630,7 @@
 	"mention.bot.notHere": "Sende dies ohne @-Erwähnung eines Orchestrators oder erwähne ihn in einer normalen Nachricht.",
 	"mention.bot.remoteUnavailable": "{{name}} auf {{host}} ist nicht verfügbar. Öffne den Chat, um ihn zu starten, oder entferne die Erwähnung und sende erneut.",
 	"mention.bot.remoteNotDelivered": "Deine Nachricht hat {{name}} auf {{host}} nicht erreicht. Sende sie erneut in seinen Chat.",
+	"mention.bot.remoteTooLong": "Diese Nachricht ist zu lang für {{name}} auf {{host}}. Kürze sie und sende sie erneut.",
 	"mention.section.sessions": "Sitzungen",
 	"mention.section.pullRequests": "Pull Requests",
 	"chat.botReply.noAnswer": "{{name}} hat nicht geantwortet",

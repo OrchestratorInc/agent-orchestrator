@@ -6555,6 +6555,7 @@
 	"mention.bot.notHere": "Bunu bir orkestratörü @ ile anmadan gönderin veya normal bir mesajda anın.",
 	"mention.bot.remoteUnavailable": "{{host}} üzerindeki {{name}} kullanılamıyor. Başlatmak için sohbetini açın veya anmayı kaldırıp yeniden gönderin.",
 	"mention.bot.remoteNotDelivered": "Mesajınız {{host}} üzerindeki {{name}} adresine ulaşmadı. Sohbetine yeniden gönderin.",
+	"mention.bot.remoteTooLong": "Bu mesaj {{host}} üzerindeki {{name}} için çok uzun. Kısaltıp yeniden gönderin.",
 	"mention.section.sessions": "Oturumlar",
 	"mention.section.pullRequests": "Çekme istekleri",
 	"chat.botReply.noAnswer": "{{name}} yanıt vermedi",

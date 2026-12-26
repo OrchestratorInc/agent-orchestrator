@@ -4,20 +4,18 @@ import { aoBridge } from "./bridge";
 import { clientForHost } from "./host-clients";
 
 export type RemoteBotTarget = { hostId: string; sessionId: string; name: string; host: string };
+export type RemoteRelay = { message: string; sender: string };
 
+const MAX_SEND_BYTES = 4096;
 const senderText = (value: string) => value.replace(/[\]#\n]/g, "").slice(0, 60);
 const relayed = new Set<string>();
 
 /**
- * Sends a message the user wrote to their bots on other machines, as `ao send
- * --host` does: the message arrives there from this chat's bot, with how to
- * answer it here. Resolves with the bots it did not reach.
+ * The message the user's bots on other machines receive, as `ao send --host`
+ * sends it: from this chat's bot, with how to answer it here. Undefined when
+ * it is over the send limit of those machines.
  */
-export async function relayToRemoteBots(targets: readonly RemoteBotTarget[], text: string, origin: { name: string; sessionId: string; clientMessageId?: string }): Promise<RemoteBotTarget[]> {
-	if (origin.clientMessageId) {
-		if (relayed.has(origin.clientMessageId)) return [];
-		relayed.add(origin.clientMessageId);
-	}
+export async function remoteRelay(text: string, origin: { name: string; sessionId: string }): Promise<RemoteRelay | undefined> {
 	const [identity, computer] = await Promise.all([
 		apiClient.GET("/api/v1/identity").catch(() => undefined),
 		aoBridge.remotes.computerName().catch(() => ""),
@@ -26,11 +24,20 @@ export async function relayToRemoteBots(targets: readonly RemoteBotTarget[], tex
 	const hostId = identity?.data?.hostId;
 	const reply = hostId ? `\n\n(To answer in that chat: ao send --host ${hostId} --session ${origin.sessionId} "<reply>")` : "";
 	const message = `[via ${sender}] ${text}${reply}`;
+	return new TextEncoder().encode(message).length > MAX_SEND_BYTES ? undefined : { message, sender };
+}
+
+/** Sends a relay to each bot once per message. Resolves with the bots it did not reach. */
+export async function relayToRemoteBots(targets: readonly RemoteBotTarget[], relay: RemoteRelay, clientMessageId?: string): Promise<RemoteBotTarget[]> {
+	if (clientMessageId) {
+		if (relayed.has(clientMessageId)) return [];
+		relayed.add(clientMessageId);
+	}
 	const results = await Promise.all(targets.map(async (target) => {
 		try {
 			const sent = await clientForHost(target.hostId).POST("/api/v1/sessions/{sessionId}/send", {
 				params: { path: { sessionId: target.sessionId } },
-				body: { message, senderName: sender, userAuthored: true },
+				body: { message: relay.message, senderName: relay.sender, userAuthored: true },
 			});
 			return sent.response.ok ? undefined : target;
 		} catch {
