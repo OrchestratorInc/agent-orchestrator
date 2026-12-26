@@ -8435,7 +8435,7 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: List a project's open orchestrator follow-ups and those that fired
-        into its chat in the last 30 days (V2)
+        into its chat in the last 30 days, without the orchestrator's own (V2)
       tags:
       - projects
   /api/v1/projects/{id}/follow-ups/{followUpId}/cancel:
@@ -31683,6 +31683,8 @@ components:
           type: string
         senderDisplayName:
           type: string
+        senderHost:
+          $ref: '#/components/schemas/MessageSenderHost'
         senderProjectId:
           type: string
         senderSessionId:
@@ -32349,6 +32351,14 @@ components:
           description: The notification, question or digest item a user follow-up
             is about.
           maxLength: 200
+          type: string
+        requestedBy:
+          description: 'Whose idea it is: user when the user asked for this reminder
+            or watch, orchestrator for the orchestrator''s own check, which the user
+            is not shown. Shown when omitted.'
+          enum:
+          - user
+          - orchestrator
           type: string
         state:
           description: Report state to watch for (silent fires when the worker stops
@@ -33518,6 +33528,12 @@ components:
         relatedRef:
           description: What a user follow-up is about, or the watched PR as owner/repo#12.
           type: string
+        requestedBy:
+          description: Whose idea it was. Empty when it was not recorded.
+          enum:
+          - user
+          - orchestrator
+          type: string
         state:
           type: string
         status:
@@ -33950,6 +33966,9 @@ components:
           - timeout
           - not_found_after_install
           - verify_failed
+          - version_unreadable
+          - version_unsupported
+          - login_rejected
           - node_missing
           - npm_missing
           - brew_missing
@@ -34889,6 +34908,23 @@ components:
       - method
       - status
       - stateChangedAt
+      type: object
+    MessageSenderHost:
+      properties:
+        hostId:
+          maxLength: 128
+          minLength: 1
+          type: string
+        projectId:
+          maxLength: 128
+          type: string
+        sessionId:
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+      - hostId
+      - sessionId
       type: object
     MobileDeviceResponse:
       properties:
@@ -37838,6 +37874,8 @@ components:
           maxLength: 4096
           minLength: 1
           type: string
+        senderHost:
+          $ref: '#/components/schemas/MessageSenderHost'
         senderName:
           maxLength: 60
           type: string
@@ -41142,6 +41180,8 @@ components:
           type: array
         recoverOnly:
           type: boolean
+        senderHost:
+          $ref: '#/components/schemas/MessageSenderHost'
         senderName:
           maxLength: 60
           type: string

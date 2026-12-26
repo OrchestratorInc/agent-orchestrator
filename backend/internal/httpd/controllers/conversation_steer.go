@@ -59,6 +59,7 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 			Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID,
 			SenderSessionID: req.SenderSessionID, Origin: domain.MessageOriginHuman,
 			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
+			SenderHost:        senderHost(r, req.SenderHost, req.SenderSessionID),
 		},
 		req.RecoverOnly,
 	)
@@ -138,6 +139,7 @@ func (c *ConversationsController) steer(w http.ResponseWriter, r *http.Request) 
 			SenderSessionID:   req.SenderSessionID,
 			Origin:            domain.MessageOriginHuman,
 			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
+			SenderHost:        senderHost(r, req.SenderHost, req.SenderSessionID),
 		})
 	if err != nil {
 		writeSteerError(w, r, err)

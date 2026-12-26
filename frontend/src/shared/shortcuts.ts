@@ -138,8 +138,8 @@ export const APP_SHORTCUTS: readonly ShortcutDefinition[] = [
 	{ id: "previous-tab", label: "Previous tab", category: "Navigation" },
 	{ id: "next-tab", label: "Next tab", category: "Navigation" },
 	{ id: "new-shell-terminal", label: "New terminal", category: "Session" },
-	{ id: "split-shell-terminal", label: "New terminal on the right", category: "Session" },
-	{ id: "split-shell-terminal-down", label: "New terminal below", category: "Session" },
+	{ id: "split-shell-terminal", label: "Split right", category: "Session" },
+	{ id: "split-shell-terminal-down", label: "Split down", category: "Session" },
 	{ id: "close-shell-terminal", label: "Close tab", category: "Session" },
 	{ id: "reopen-closed-tab", label: "Reopen closed tab", category: "Session" },
 	{ id: "archive-session", label: "Archive session", category: "Session" },
@@ -252,8 +252,8 @@ export function defaultShortcutBindings(id: AppShortcutId, isMac: boolean): read
 			return [isMac ? binding("c", { meta: true, shift: true }) : binding("l", { ctrl: true, shift: true })];
 		case "model-picker":
 			return [binding("m", { ...primary, shift: true })];
-		// ⌘D splits a new terminal to the right and ⌘⇧D one below, as in macOS
-		// terminals. Elsewhere Ctrl+D is end-of-input in a terminal and
+		// ⌘D opens the new-tab menu into a split on the right and ⌘⇧D below.
+		// Elsewhere Ctrl+D is end-of-input in a terminal and
 		// Alt+Shift switches keyboard layouts, so they take Ctrl+Alt+Shift.
 		case "split-shell-terminal":
 			return [isMac ? binding("d", { meta: true }) : binding("d", { ctrl: true, alt: true, shift: true })];

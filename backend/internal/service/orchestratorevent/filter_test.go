@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -524,6 +525,71 @@ func TestFollowUpRemembersTheTurnsThatSetAndFiredIt(t *testing.T) {
 	if listed, err := svc.ListProject(f.ctx, "proj"); err != nil || len(listed) != 0 {
 		t.Fatalf("listed long after = %+v, %v", listed, err)
 	}
+}
+
+func TestTheUserSeesOnlyFollowUpsTheOrchestratorDidNotSetForItself(t *testing.T) {
+	f := newFlow(t)
+	orchestrator := f.orchestratorID()
+	if _, err := f.store.CreateConversation(f.ctx, "conv_o", domain.ConversationScopeProject, "proj", orchestrator, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AdoptProviderTurn(f.ctx, "conv_o", orchestrator, "gen", "turn-user", "p1", f.now); err != nil {
+		t.Fatal(err)
+	}
+	worker := f.session(domain.KindWorker)
+	svc := f.followUps()
+	set := func(by domain.FollowUpRequester, in CreateFollowUpInput) domain.OrchestratorFollowUp {
+		t.Helper()
+		in.SessionID, in.RequestedBy = orchestrator, by
+		fu, err := svc.Create(f.ctx, in)
+		if err != nil || fu.CreatedTurnID != "turn-user" || fu.RequestedBy != by {
+			t.Fatalf("created = %+v, %v; want %q in the user's turn", fu, err, by)
+		}
+		return fu
+	}
+	own := set(domain.FollowUpRequestedByOrchestrator, CreateFollowUpInput{Delay: 2 * time.Hour, WorkerID: worker, State: "done", Instruction: "check the claimed PRs"})
+	ownWatch := set(domain.FollowUpRequestedByOrchestrator, CreateFollowUpInput{WorkerID: worker, State: "blocked", Instruction: "unblock it"})
+	asked := set(domain.FollowUpRequestedByUser, CreateFollowUpInput{Delay: 2 * time.Hour, Instruction: "remind the user to debug this"})
+	dropped := set(domain.FollowUpRequestedByUser, CreateFollowUpInput{Delay: 3 * time.Hour, Instruction: "another reminder"})
+	unknown := set("", CreateFollowUpInput{Delay: 4 * time.Hour, Instruction: "from an older CLI"})
+	if _, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: orchestrator, Delay: time.Hour, Instruction: "x", RequestedBy: "worker"}); err == nil {
+		t.Fatal("an unknown requester was accepted")
+	}
+	shown := func(want ...string) {
+		t.Helper()
+		listed, err := svc.ListProject(f.ctx, "proj")
+		var got []string
+		for _, fu := range listed {
+			got = append(got, fu.ID)
+		}
+		if slices.Sort(got); err != nil || !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+			t.Fatalf("shown = %v, %v; want %v", got, err, want)
+		}
+	}
+	shown(asked.ID, dropped.ID, unknown.ID)
+	if all, err := svc.List(f.ctx, orchestrator, false); err != nil || len(all) != 5 {
+		t.Fatalf("the orchestrator lists %d, %v; want all 5", len(all), err)
+	}
+	if _, err := svc.CancelProject(f.ctx, "proj", dropped.ID); err != nil {
+		t.Fatal(err)
+	}
+	shown(asked.ID, unknown.ID)
+
+	f.now = f.now.Add(2*time.Hour + time.Minute)
+	if err := f.filter.Handle(f.ctx, domain.FollowUpDueEvent(own, f.now)); err != nil {
+		t.Fatal(err)
+	}
+	f.report(worker, domain.ReportStuck, "need a key")
+	f.runDue()
+	for _, fu := range []domain.OrchestratorFollowUp{own, asked, ownWatch} {
+		if got, _, err := f.store.GetOrchestratorFollowUp(f.ctx, fu.ID); err != nil || got.Status != domain.FollowUpFired || got.FiredTurnID == "" {
+			t.Errorf("%q = %+v, %v; want it fired into a turn", fu.Instruction, got, err)
+		}
+		if !slices.ContainsFunc(f.delivery.sent, func(s submission) bool { return strings.Contains(s.message, fu.Instruction) }) {
+			t.Errorf("no wake carried %q", fu.Instruction)
+		}
+	}
+	shown(asked.ID, unknown.ID)
 }
 
 func TestFollowUpsBelongToV2Orchestrators(t *testing.T) {

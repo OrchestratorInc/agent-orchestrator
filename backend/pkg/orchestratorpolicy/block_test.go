@@ -1,17 +1,25 @@
-package localshell
+package orchestratorpolicy
 
 import (
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
 )
+
+// testAO stands for a host's ao commands.
+var testAO = orchestratorshell.New(map[string][]string{
+	"artifact": {"get"}, "pane": {"split"}, "pr": nil, "project": nil, "render": nil, "session": nil, "spawn": nil, "token": {"list"},
+})
 
 // blockFixture is an orchestrator's workspace, a worker's repo and its artifacts.
 func blockFixture(t *testing.T) (policy Policy, expand func(string) string) {
 	t.Helper()
 	root := t.TempDir()
-	policy = Policy{WorkDir: filepath.Join(root, "work"), Artifacts: filepath.Join(root, "repo", "artifacts", "ao-1")}
+	policy = Policy{WorkDir: filepath.Join(root, "work"), Artifacts: filepath.Join(root, "repo", "artifacts", "ao-1"),
+		AO: testAO, Merge: "merge pull requests with ao pr merge"}
 	for _, dir := range []string{policy.WorkDir, policy.Artifacts, filepath.Join(root, "repo", ".git"), filepath.Join(root, "repo", "src"), filepath.Join(root, "notes"), filepath.Join(root, "deep", "1", "2", "3", "4", "app", ".git")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)

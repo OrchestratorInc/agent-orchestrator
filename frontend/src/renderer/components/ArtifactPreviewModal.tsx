@@ -227,10 +227,8 @@ function ArtifactPreviewBody({ artifact, live, onSent, publishedFile, publishedS
 	}), [artifact.id, artifact.updatedAt, previousPaths, published, renamed.pathShared]);
 	// The preview has no file menu: Add feedback is not offered here.
 	const menuActions = useRef<ArtifactMenuAction[]>([]);
-	// A file the agent rewrites while it is open shows the new content. The
-	// change stream is this computer's daemon's, so a remote host's file is
-	// not followed.
-	useArtifactFileChanges({ id: artifact.sessionId, cloud: artifact.cloud }, !artifact.hostId);
+	// A file the agent rewrites while it is open shows the new content.
+	useArtifactFileChanges({ id: artifact.sessionId, cloud: artifact.cloud, hostId: artifact.hostId }, true);
 	// A page with its comments, on its elements or the whole of it, as in its session's viewer.
 	const withPageComments = (frame: ReactNode, sendMessage?: (message: string) => Promise<void>) => (
 		<ArtifactPageFeedback artifact={identity} canSend={live} hostId={notesHost} menuActions={menuActions} name={artifact.name} noFeedback={!takesNotes} onSent={openSent} path={artifact.path} publishedSlug={publishedSlug} sendMessage={sendMessage} sessionId={artifact.sessionId}>
