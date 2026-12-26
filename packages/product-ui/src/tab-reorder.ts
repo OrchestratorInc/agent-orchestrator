@@ -19,12 +19,11 @@ export function startTabReorder(
 	const startX = event.clientX;
 	let x = startX;
 	let dragging = false;
-	let next: string[] | null = null;
 	let scrollFrame: number | null = null;
 	let done = false;
 
 	const tabs = () => Array.from(group?.children ?? []).filter((child): child is HTMLElement => child instanceof HTMLElement && child.dataset.terminalTabKey !== undefined);
-	const resolve = () => {
+	const computeOrder = () => {
 		const all = tabs();
 		const ids = all.map((tab) => tab.dataset.terminalTabKey ?? "");
 		const others = all.filter((tab) => tab !== item);
@@ -34,7 +33,10 @@ export function startTabReorder(
 		});
 		const order = others.map((tab) => tab.dataset.terminalTabKey ?? "");
 		order.splice(index < 0 ? order.length : index, 0, tabKey);
-		next = order.some((id, i) => id !== ids[i]) ? order : null;
+		return { ids, others, next: order.some((id, i) => id !== ids[i]) ? order : null };
+	};
+	const resolve = () => {
+		const { ids, others, next } = computeOrder();
 		const slot = dropSlot(ids, next, tabKey);
 		const target = slot ? others.find((tab) => tab.dataset.terminalTabKey === slot.id) : undefined;
 		if (slot && target) showDropLine(target, slot.edge, "x");
@@ -78,7 +80,9 @@ export function startTabReorder(
 		onDragging(false);
 		window.addEventListener("click", swallowClick, { capture: true, once: true });
 		setTimeout(() => window.removeEventListener("click", swallowClick, true), 0);
-		if (commit && next) strip.current.onReorder(next);
+		if (!commit || !item.isConnected) return;
+		const { next } = computeOrder();
+		if (next) strip.current.onReorder(next);
 	};
 	const up = (upEvent: PointerEvent) => {
 		if (upEvent.pointerId === pointerId) finish(true);
