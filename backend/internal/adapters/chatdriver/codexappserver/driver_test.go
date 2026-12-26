@@ -391,18 +391,26 @@ func TestReconnectInitializesAHostThatNeverWas(t *testing.T) {
 
 func TestReconnectedPoolChecksFreshThreadWorkspace(t *testing.T) {
 	for _, test := range []struct {
-		name            string
-		fallback, match bool
+		name                   string
+		fallback, match, alias bool
 	}{
-		{"wrong workspace", false, false},
-		{"fallback in wrong workspace", true, false},
-		{"same workspace", false, true},
+		{name: "wrong workspace"},
+		{name: "fallback in wrong workspace", fallback: true},
+		{name: "workspace alias", alias: true},
+		{name: "fallback with workspace alias", fallback: true, alias: true},
+		{name: "same workspace", match: true},
+		{name: "fallback in same workspace", fallback: true, match: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			d, srv := newTestDriver(t)
 			workspace, reported := t.TempDir(), t.TempDir()
 			if test.match {
 				reported = workspace
+			} else if test.alias {
+				reported = filepath.Join(reported, "alias")
+				if err := os.Symlink(workspace, reported); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
 			}
 			proc, err := d.spawn(t.Context(), "codex", reported, nil)
 			if err != nil {
