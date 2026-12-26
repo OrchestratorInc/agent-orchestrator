@@ -77,6 +77,9 @@ func (s *Service) DeleteKeepingArtifacts(ctx context.Context, id domain.SessionI
 		return err
 	}
 	if err := deleter.DeleteSession(ctx, id, cleanup); err != nil {
+		if _, stillExists, lookupErr := s.store.GetSession(ctx, id); lookupErr == nil && stillExists {
+			s.forgetKeptArtifacts(ctx, id)
+		}
 		return toAPIError(err)
 	}
 	s.cancelTitleRefinement(id)

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,77 @@ import (
 type storeDeletingCommander struct {
 	*fakeCommander
 	store *sqlitestore.Store
+}
+
+type refusingDeleteCommander struct{ *fakeCommander }
+
+func (c *refusingDeleteCommander) DeleteSession(context.Context, domain.SessionID, bool) error {
+	return errors.New("synthetic delete refusal")
+}
+
+type lookupErrorKeptStore struct {
+	*sqlitestore.Store
+	lookupError bool
+}
+
+func (s *lookupErrorKeptStore) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	if s.lookupError {
+		return domain.SessionRecord{}, false, errors.New("synthetic lookup failure")
+	}
+	return s.Store.GetSession(ctx, id)
+}
+
+type deleteThenRefuseCommander struct {
+	*fakeCommander
+	store *sqlitestore.Store
+}
+
+type lookupErrorRefusingCommander struct {
+	*fakeCommander
+	store *lookupErrorKeptStore
+}
+
+type gatedDeleteCommander struct {
+	*fakeCommander
+	store        *sqlitestore.Store
+	mu           sync.Mutex
+	calls        int
+	winnerInside chan struct{}
+	release      chan struct{}
+	loserInside  chan struct{}
+}
+
+func (c *gatedDeleteCommander) DeleteSession(ctx context.Context, id domain.SessionID, _ bool) error {
+	c.mu.Lock()
+	c.calls++
+	call := c.calls
+	c.mu.Unlock()
+	if call == 1 {
+		close(c.winnerInside)
+		<-c.release
+		deleted, err := c.store.DeleteTerminatedSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !deleted {
+			return errors.New("synthetic winner found no session")
+		}
+		return nil
+	}
+	close(c.loserInside)
+	return errors.New("synthetic operation in progress")
+}
+
+func (c *lookupErrorRefusingCommander) DeleteSession(context.Context, domain.SessionID, bool) error {
+	c.store.lookupError = true
+	return errors.New("synthetic delete refusal")
+}
+
+func (c *deleteThenRefuseCommander) DeleteSession(ctx context.Context, id domain.SessionID, _ bool) error {
+	if _, err := c.store.DeleteTerminatedSession(ctx, id); err != nil {
+		return err
+	}
+	return errors.New("synthetic post-delete error")
 }
 
 func (c *storeDeletingCommander) DeleteSession(ctx context.Context, id domain.SessionID, _ bool) error {
@@ -178,6 +250,130 @@ func TestDeleteKeepingArtifactsKeepsTheFilesUntilEachIsDeleted(t *testing.T) {
 	}
 	if _, _, err := f.svc.ArtifactSession(ctx, id); !isNotFound(err) {
 		t.Fatalf("ArtifactSession after the last delete err = %v, want not found", err)
+	}
+}
+
+func TestDeleteKeepingArtifactsRollsBackKeptRecordWhenSessionDeleteFails(t *testing.T) {
+	ctx := context.Background()
+	f := newKeptFixture(t)
+	id := f.archivedSession(t, "Report", "report.md")
+	f.svc.manager = &refusingDeleteCommander{fakeCommander: &fakeCommander{}}
+
+	err := f.svc.DeleteKeepingArtifacts(ctx, id, false)
+	if err == nil {
+		t.Fatal("DeleteKeepingArtifacts succeeded despite synthetic delete refusal")
+	}
+	if _, found, getErr := f.store.GetSession(ctx, id); getErr != nil || !found {
+		t.Fatalf("session after refusal: found=%v err=%v", found, getErr)
+	}
+	rows, getErr := f.store.ListKeptArtifacts(ctx, id)
+	if getErr != nil || len(rows) != 0 {
+		t.Fatalf("kept artifact copy after refusal: rows=%+v err=%v", rows, getErr)
+	}
+	sets, listErr := f.svc.ListKeptArtifacts(ctx)
+	if listErr != nil || len(sets) != 0 {
+		t.Fatalf("kept sets after refusal = %+v, %v; want none", sets, listErr)
+	}
+}
+
+func TestDeleteKeepingArtifactsFailurePreservesOtherKeptRecords(t *testing.T) {
+	ctx := context.Background()
+	f := newKeptFixture(t)
+	keptID := f.archivedSession(t, "Already kept", "kept.md")
+	if err := f.svc.DeleteKeepingArtifacts(ctx, keptID, false); err != nil {
+		t.Fatal(err)
+	}
+	id := f.archivedSession(t, "Report", "report.md")
+	f.svc.manager = &refusingDeleteCommander{fakeCommander: &fakeCommander{}}
+	if err := f.svc.DeleteKeepingArtifacts(ctx, id, false); err == nil {
+		t.Fatal("DeleteKeepingArtifacts succeeded despite synthetic delete refusal")
+	}
+	if _, found, err := f.store.GetKeptArtifactSession(ctx, keptID); err != nil || !found {
+		t.Fatalf("preexisting kept record: found=%v err=%v", found, err)
+	}
+}
+
+func TestDeleteKeepingArtifactsFailureLeavesKeptCopyWhenSessionLookupFails(t *testing.T) {
+	ctx := context.Background()
+	f := newKeptFixture(t)
+	id := f.archivedSession(t, "Report", "report.md")
+	store := &lookupErrorKeptStore{Store: f.store}
+	f.svc.store = store
+	f.svc.manager = &lookupErrorRefusingCommander{fakeCommander: &fakeCommander{}, store: store}
+
+	if err := f.svc.DeleteKeepingArtifacts(ctx, id, false); err == nil {
+		t.Fatal("DeleteKeepingArtifacts succeeded despite synthetic delete refusal")
+	}
+	if _, found, err := f.store.GetSession(ctx, id); err != nil || !found {
+		t.Fatalf("session after refusal: found=%v err=%v", found, err)
+	}
+	rows, err := f.store.ListKeptArtifacts(ctx, id)
+	if err != nil || len(rows) != 1 || rows[0].Path != "report.md" {
+		t.Fatalf("kept copy after lookup failure = %+v, %v; want report.md", rows, err)
+	}
+}
+
+func TestDeleteKeepingArtifactsPreservesKeptCopyWhenDeleteReturnsAfterRemoval(t *testing.T) {
+	ctx := context.Background()
+	f := newKeptFixture(t)
+	id := f.archivedSession(t, "Report", "report.md")
+	f.svc.manager = &deleteThenRefuseCommander{fakeCommander: &fakeCommander{}, store: f.store}
+
+	if err := f.svc.DeleteKeepingArtifacts(ctx, id, false); err == nil {
+		t.Fatal("DeleteKeepingArtifacts succeeded despite synthetic post-delete error")
+	}
+	if _, found, err := f.store.GetSession(ctx, id); err != nil || found {
+		t.Fatalf("session after post-delete error: found=%v err=%v", found, err)
+	}
+	if _, found, err := f.store.GetKeptArtifactSession(ctx, id); err != nil || !found {
+		t.Fatalf("kept record after post-delete error: found=%v err=%v", found, err)
+	}
+}
+
+func TestDeleteKeepingArtifactsConcurrentLoserDoesNotEraseWinnerCopy(t *testing.T) {
+	ctx := context.Background()
+	f := newKeptFixture(t)
+	id := f.archivedSession(t, "Report", "report.md")
+	gate := &gatedDeleteCommander{
+		fakeCommander: &fakeCommander{}, store: f.store,
+		winnerInside: make(chan struct{}), release: make(chan struct{}), loserInside: make(chan struct{}),
+	}
+	f.svc.manager = gate
+	winnerResult := make(chan error, 1)
+	go func() { winnerResult <- f.svc.DeleteKeepingArtifacts(ctx, id, false) }()
+	<-gate.winnerInside
+	loserResult := make(chan error, 1)
+	go func() { loserResult <- f.svc.DeleteKeepingArtifacts(ctx, id, false) }()
+	<-gate.loserInside
+	if err := <-loserResult; err == nil {
+		t.Fatal("losing delete succeeded")
+	}
+	close(gate.release)
+	if err := <-winnerResult; err != nil {
+		t.Fatalf("winning delete: %v", err)
+	}
+	rows, err := f.store.ListKeptArtifacts(ctx, id)
+	if err != nil || len(rows) != 1 || rows[0].Path != "report.md" {
+		t.Fatalf("kept copy after winning delete = %+v, %v; want report.md", rows, err)
+	}
+}
+
+func TestDeleteKeepingArtifactsFailurePreservesPreexistingSameSessionCopy(t *testing.T) {
+	ctx := context.Background()
+	f := newKeptFixture(t)
+	id := f.archivedSession(t, "Report", "report.md")
+	if err := f.store.KeepSessionArtifacts(ctx, domain.KeptArtifactSession{
+		SessionID: id, ProjectID: "mer", Title: "earlier kept snapshot", KeptAt: f.now.Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.manager = &refusingDeleteCommander{fakeCommander: &fakeCommander{}}
+	if err := f.svc.DeleteKeepingArtifacts(ctx, id, false); err == nil {
+		t.Fatal("DeleteKeepingArtifacts succeeded despite synthetic delete refusal")
+	}
+	rows, err := f.store.ListKeptArtifacts(ctx, id)
+	if err != nil || len(rows) != 1 || rows[0].Path != "report.md" {
+		t.Fatalf("kept copy after refusal = %+v, %v; want preexisting report.md", rows, err)
 	}
 }
 
