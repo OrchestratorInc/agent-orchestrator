@@ -33,7 +33,9 @@ translatedFrom: 3c3d3a6282e6
 <span id="add-the-repository" />
 ### リポジトリを追加する
 
-Orchestrator を開き、**Add project** を選んで、ローカルのリポジトリを選択します。デスクトップアプリはリポジトリを登録し、元のチェックアウトはそのまま残します。
+Orchestrator を開き、**New project** を選んでから **Open a local folder** を選び、ローカルのリポジトリを選択します。リモートのリポジトリから始める場合は **Import a repo** を選ぶと、Orchestrator が先にクローンします。デスクトップアプリはプロジェクトを登録し、元のチェックアウトはそのまま残します。
+
+<Annotated src="/docs/images/desktop/new-project.jpg" alt="New project ダイアログ：Import a repo、Open a local folder、Open a workspace、Start a standalone agent" width={1280} height={800} />
 
 </Step>
 <Step>
@@ -50,6 +52,8 @@ Orchestrator を開き、**Add project** を選んで、ローカルのリポジ
 
 Orchestrator は、選択したコントローラーを起動する前に、そのセッション用の分離された git ワークツリーとブランチを作成します。
 
+<Annotated src="/docs/images/desktop/new-task.jpg" alt="新しいタスク：入力欄にプロンプトを入力し、その下でプロジェクトを選んだ状態" width={1900} height={600} />
+
 </Step>
 <Step>
 
@@ -60,6 +64,8 @@ Orchestrator は、選択したコントローラーを起動する前に、そ�
 
 Orchestrator は、active、idle、入力待ち、blocked、終了といったアクティビティと、プルリクエストの情報を組み合わせて、セッションの状態を表示します。
 
+<Annotated src="/docs/images/desktop/session-chat.jpg" alt="完了した Chat のターン：プロンプト、折りたたまれた Worked for の行、エージェントの返信" width={2160} height={1350} />
+
 </Step>
 <Step>
 
@@ -68,7 +74,7 @@ Orchestrator は、active、idle、入力待ち、blocked、終了といった�
 
 追加の指示には、Chat の入力欄またはセッションのメッセージ操作を使います。修正の指示は具体的にしてください。
 
-```text
+```text title="Prompt"
 Keep this change limited to the API route. Do not refactor the shared client.
 ```
 
@@ -84,6 +90,8 @@ TUI セッションでは、直接やり取りが必要なときのためにタ�
 
 Orchestrator は、未コミットの変更があるワークツリーを強制的に削除することはありません。セッションのワークスペースを安全に削除できない場合、クリーンアップはユーザーの作業を残します。
 
+<Annotated src="/docs/images/desktop/session-summary.jpg" alt="インスペクターの Summary タブ：チェックは成功、変更が求められ、まだマージできないプルリクエスト" width={2160} height={1350} />
+
 </Step>
 </Steps>
 
@@ -98,6 +106,8 @@ ao preview http://127.0.0.1:5173
 
 リポジトリに `.ao/launch.json` がある場合は、`ao preview start` で設定済みの開発サーバーを起動できます。Browser タブには、選択した対象が表示されます。ワーカーがあるというだけで、Orchestrator がプレビューの対象を推測することはありません。
 
+<Annotated src="/docs/images/desktop/session-browser.jpg" alt="ワーカーのローカルアプリをターミナルの横に表示した Browser タブ" width={2160} height={1350} />
+
 <span id="try-switching-interfaces" />
 ## インターフェースの切り替えを試す
 
@@ -108,7 +118,7 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 任意の CLI
 
-CLI は、アプリが管理するデーモンに接続する薄いクライアントです。スクリプトやターミナル中心の作業に便利ですが、通常のデスクトップでの利用には必要ありません。`ao` はアプリに同梱されています。Homebrew cask を使うと `PATH` に追加され、それ以外の場合の場所は[インストール](/installation#where-ao-is)に記載しています。コーディングエージェントに Orchestrator のセットアップと操作を任せるには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
+CLI は、アプリが管理するデーモンに接続する薄いクライアントです。スクリプトやターミナル中心の作業に便利ですが、通常のデスクトップでの利用には必要ありません。`ao` はアプリに同梱されており、可能な場合は初回起動時に `PATH` にリンクされます。Homebrew cask を使うと必ず `PATH` に追加されます。それ以外の場合の場所は[インストール](/installation#where-ao-is)に記載しています。コーディングエージェントに Orchestrator のセットアップと操作を任せるには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
 
 ```bash
 ao status

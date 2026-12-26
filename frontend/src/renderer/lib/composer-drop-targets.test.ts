@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { composerDropTargetFor, noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "./composer-drop-targets";
+import { composerDropTargetFor, composerReferenceTargetFor, noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "./composer-drop-targets";
+import type { DraggedReference } from "./reference-drag";
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -61,5 +62,69 @@ describe("composerDropTargetFor", () => {
 		expect(composerDropTargetFor(element(pane))).toBe(visible);
 		cleanups.splice(0).forEach((cleanup) => cleanup());
 		expect(composerDropTargetFor(element(pane))).toBeUndefined();
+	});
+});
+
+describe("file drops and composers that take no files", () => {
+	it("never sends a file to a composer that takes none", () => {
+		const pane = element(document.body);
+		const form = element(pane);
+		cleanups.push(registerComposerDropTarget({ element: () => form, takesFiles: () => false, accepts: () => true, attach: () => true, setDragging: () => undefined }));
+		expect(composerDropTargetFor(element(pane))).toBeUndefined();
+	});
+});
+
+describe("composerReferenceTargetFor", () => {
+	const pr: DraggedReference = { kind: "link", href: "https://github.com/o/r/pull/1" };
+
+	function chat(parent: HTMLElement): HTMLElement {
+		const surface = element(parent);
+		surface.className = "cursor-chat-surface";
+		return surface;
+	}
+
+	function referenceComposer(form: HTMLElement, accepts: (reference: DraggedReference) => boolean = () => true): ComposerDropTarget {
+		const target: ComposerDropTarget = { element: () => form, accepts: () => true, attach: () => true, setDragging: () => undefined, acceptsReference: accepts };
+		cleanups.push(registerComposerDropTarget(target));
+		return target;
+	}
+
+	it("sends a reference anywhere over a chat to that chat's composer", () => {
+		const left = chat(document.body);
+		const right = chat(document.body);
+		const leftMessages = element(left);
+		const leftComposer = referenceComposer(element(left));
+		const rightComposer = referenceComposer(element(right));
+		expect(composerReferenceTargetFor(leftMessages, pr)).toBe(leftComposer);
+		expect(composerReferenceTargetFor(right, pr)).toBe(rightComposer);
+	});
+
+	it("has no fallback outside every chat", () => {
+		const sidebar = element(document.body);
+		const focused = referenceComposer(element(chat(document.body)));
+		noteComposerDropTargetFocus(focused);
+		expect(composerReferenceTargetFor(sidebar, pr)).toBeUndefined();
+	});
+
+	it("takes the innermost chat when chats nest", () => {
+		const outer = chat(document.body);
+		referenceComposer(element(outer));
+		const inner = chat(outer);
+		const innerComposer = referenceComposer(element(inner));
+		expect(composerReferenceTargetFor(element(inner), pr)).toBe(innerComposer);
+	});
+
+	it("is only the composer itself where it has no chat around it", () => {
+		const page = element(document.body);
+		const form = element(page);
+		const target = referenceComposer(form);
+		expect(composerReferenceTargetFor(element(form), pr)).toBe(target);
+		expect(composerReferenceTargetFor(page, pr)).toBeUndefined();
+	});
+
+	it("skips a composer that does not take the reference", () => {
+		const surface = chat(document.body);
+		referenceComposer(element(surface), (reference) => reference.kind !== "link");
+		expect(composerReferenceTargetFor(surface, pr)).toBeUndefined();
 	});
 });

@@ -15,7 +15,8 @@ export const FOCUS_VISIBLE_WITHIN = "data-focus-visible-within";
 
 let focused: Element | null = null;
 let marked: Element[] = [];
-let watch: ReturnType<typeof setInterval> | undefined;
+let watch: ReturnType<typeof setTimeout> | undefined;
+let observer: MutationObserver | undefined;
 
 function keyboardFocused(doc: Document): Element | null {
 	const active = doc.activeElement;
@@ -32,8 +33,12 @@ function clear(): void {
 	marked = [];
 	focused = null;
 	if (watch !== undefined) {
-		clearInterval(watch);
+		clearTimeout(watch);
 		watch = undefined;
+	}
+	if (observer !== undefined) {
+		observer.disconnect();
+		observer = undefined;
 	}
 }
 
@@ -50,9 +55,18 @@ export function syncFocusVisibleWithin(doc: Document = document): void {
 		element.setAttribute(FOCUS_VISIBLE_WITHIN, "");
 		marked.push(element);
 	}
-	// A focused element that is removed or moved fires no focus event, but
-	// :has() would let go of its old ancestors at once. Check while one is marked.
-	watch = setInterval(() => syncFocusVisibleWithin(doc), 200);
+	if (typeof MutationObserver !== "undefined") {
+		observer = new MutationObserver(() => {
+			if (!focused || !focused.isConnected || focused.parentElement !== marked[0]) syncFocusVisibleWithin(doc);
+		});
+		for (const element of marked) observer.observe(element, { childList: true });
+		const rootParent = marked[marked.length - 1]?.parentElement ?? next.parentElement;
+		if (rootParent) observer.observe(rootParent, { childList: true });
+	}
+	watch = setTimeout(() => {
+		watch = undefined;
+		syncFocusVisibleWithin(doc);
+	}, 200);
 }
 
 let installed = false;
@@ -61,11 +75,15 @@ export function installFocusVisibleWithin(doc: Document = document): void {
 	if (installed) return;
 	installed = true;
 	const sync = () => syncFocusVisibleWithin(doc);
+	const syncAsync = () => queueMicrotask(sync);
 	doc.addEventListener("focusin", sync, true);
 	// Focus leaving to nothing fires only focusout, and activeElement settles after it.
-	doc.addEventListener("focusout", () => queueMicrotask(sync), true);
+	doc.addEventListener("focusout", syncAsync, true);
 	// A key press can turn a mouse-focused control focus-visible without moving focus.
 	doc.addEventListener("keydown", sync, true);
+	doc.addEventListener("pointerdown", syncAsync, true);
+	doc.addEventListener("visibilitychange", sync);
+	doc.defaultView?.addEventListener("blur", sync);
 	sync();
 }
 

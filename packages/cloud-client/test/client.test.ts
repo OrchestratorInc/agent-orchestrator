@@ -11,6 +11,16 @@ import {
 } from "../src/index.js";
 
 describe("CloudClient", () => {
+  it("redeems a workspace ticket with the same pane request ID", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ ticket: "issued" }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    const terminalId = "26558454-8abe-41df-9363-b661eeafce23";
+    const { ticket } = await client.createTerminalTicket("org", "session", "workspace", { terminalId });
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ kind: "workspace", terminalId }));
+    const ordinary = "wss://cloud.test/api/cloud/v1/terminal?ticket=issued&after=0&kind=workspace";
+    expect(client.terminalUrl(ticket)).toBe(ordinary);
+    expect(client.terminalUrl(ticket, { terminalId })).toBe(ordinary + "&terminalId=" + terminalId);
+  });
   it("loads normalized project settings and preserves PATCH omissions", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ project: { id: "project" } }));
     const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
@@ -21,6 +31,45 @@ describe("CloudClient", () => {
     expect(fetchMock.mock.calls[1]?.[1]?.body).toBe(JSON.stringify({ config: { reviewers: [{ harness: "claude-code", agentConfig: { model: "review-model", effort: "high", permissions: "auto" } }] } }));
     await client.updateProjectSettings("org/1", "project/1", { config: { worker: null, orchestrator: null } });
     expect(fetchMock.mock.calls[2]?.[1]?.body).toBe('{"config":{"worker":null,"orchestrator":null}}');
+  });
+  it("creates orchestrators and changes their identity, repositories and chat", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ project: { id: "project" }, repositories: [] }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    await client.createOrchestrator("org/1", { name: "Nova", color: "violet", orchestratorId: "6b1f1c1e-0000-4000-8000-000000000001" }, { idempotencyKey: "key-1" });
+    await client.setOrchestratorIdentity("org/1", "project/1", { objective: "Ship it", setUp: true });
+    await client.setOrchestratorMode("org/1", "project/1", "v2");
+    await client.listProjectRepositories("org/1", "project/1");
+    await client.addProjectRepository("org/1", "project/1", { githubRepositoryId: "42" });
+    await client.removeProjectRepository("org/1", "project/1", "api/v2");
+    await client.ensureChatOrchestrator("org/1", "project/1", { harness: "codex" });
+    const calls = fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", String(url)]);
+    expect(calls).toEqual([
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/orchestrators"],
+      ["PATCH", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/identity"],
+      ["PATCH", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/orchestrator-mode"],
+      ["GET", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
+      ["DELETE", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos/api%2Fv2"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/orchestrator/ensure-chat"],
+    ]);
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("Idempotency-Key")).toBe("key-1");
+    expect(fetchMock.mock.calls[2]?.[1]?.body).toBe('{"mode":"v2"}');
+    expect(fetchMock.mock.calls[4]?.[1]?.body).toBe('{"githubRepositoryId":"42"}');
+  });
+  it("lists and decides repository requests", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ repositoryRequests: [] }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    await client.listProjectRepositoryRequests("org/1", "project/1");
+    await client.listProjectRepositoryRequests("org/1", "project/1", { status: "pending", sessionId: "s/1" });
+    await client.approveRepositoryRequest("org/1", "request/1");
+    await client.declineRepositoryRequest("org/1", "request/1");
+    const calls = fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", String(url)]);
+    expect(calls).toEqual([
+      ["GET", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repository-requests"],
+      ["GET", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repository-requests?status=pending&sessionId=s%2F1"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/repository-requests/request%2F1/approve"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/repository-requests/request%2F1/decline"],
+    ]);
   });
   it("loads the authenticated account and organization memberships", async () => {
     const account = {
@@ -679,6 +728,50 @@ describe("CloudClient", () => {
     expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ retentionDays: 30, dryRun: true }) });
     expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ retentionDays: 30, dryRun: false }) });
     expect(fetchMock.mock.calls[3]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ retentionDays: null }) });
+  });
+
+  it("edits the profile, uploads its picture and deletes the account", async () => {
+    const profile = {
+      id: "00000000-0000-4000-8000-000000000001", email: "ada@example.com", displayName: "Ada", providerDisplayName: "Ada L",
+      displayNameCustom: true, avatarUrl: null, avatarSource: "none",
+      avatarUpload: { enabled: true, maxBytes: 2097152, maxDimension: 4096, contentTypes: ["image/png", "image/jpeg", "image/webp"] },
+    };
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse({ ...profile, avatarSource: "uploaded" }))
+      .mockResolvedValueOnce(jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse({ status: "finishing", deletedAt: "2026-12-18T10:00:00Z" }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+
+    await expect(client.getProfile()).resolves.toEqual(profile);
+    await client.updateProfile({ displayName: "Ada" });
+    const image = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" });
+    await expect(client.putProfileAvatar(image)).resolves.toMatchObject({ avatarSource: "uploaded" });
+    await client.deleteProfileAvatar();
+    await expect(client.deleteAccount({ confirmation: "ada@example.com" })).resolves.toMatchObject({ status: "finishing" });
+
+    expect(fetchMock.mock.calls.map(([url, init]) => `${init?.method} ${String(url)}`)).toEqual([
+      "GET https://cloud.test/api/cloud/v1/me/profile",
+      "PATCH https://cloud.test/api/cloud/v1/me/profile",
+      "PUT https://cloud.test/api/cloud/v1/me/profile/avatar",
+      "DELETE https://cloud.test/api/cloud/v1/me/profile/avatar",
+      "POST https://cloud.test/api/cloud/v1/me/deletion",
+    ]);
+    const upload = fetchMock.mock.calls[2]?.[1];
+    expect(new Headers(upload?.headers).get("Content-Type")).toBe("image/png");
+    expect(new Headers(upload?.headers).get("Authorization")).toBe("Bearer token");
+    expect(upload?.body).toBe(image);
+    expect(fetchMock.mock.calls[4]?.[1]).toMatchObject({ body: JSON.stringify({ confirmation: "ada@example.com" }) });
+  });
+
+  it("records the default worker session interface", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ interfaceMode: "chat" }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+
+    await expect(client.putDefaultInterface({ interfaceMode: "chat" })).resolves.toEqual({ interfaceMode: "chat" });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cloud.test/api/cloud/v1/me/default-interface");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ interfaceMode: "chat" }) });
   });
 
   it("surfaces a refused data retention change as a typed error", async () => {

@@ -34,7 +34,7 @@ func (s *Service) computeWorkspaceManifest(ctx context.Context, id domain.Sessio
 	}
 	switch projectKind {
 	case domain.ProjectKindScratch:
-		files, truncated, err := scratchWorkspaceFiles(rec.Metadata.WorkspacePath)
+		files, truncated, err := scratchWorkspaceFiles(ctx, rec.Metadata.WorkspacePath)
 		if err != nil {
 			return WorkspaceManifest{}, err
 		}

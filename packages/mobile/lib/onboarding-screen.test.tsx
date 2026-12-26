@@ -15,6 +15,8 @@ const fixtures = vi.hoisted(() => ({
 	complete: vi.fn(),
 	alert: vi.fn(),
 	push: vi.fn(),
+	replace: vi.fn(),
+	offerPush: false,
 	listeners: new Set<() => void>(),
 	focused: true,
 }));
@@ -41,7 +43,7 @@ vi.mock("expo-router", async () => {
 	return {
 		useIsFocused: () => useSyncExternalStore(subscribe, () => fixtures.focused),
 		useNavigation: () => ({ dispatch: vi.fn(), isFocused: () => fixtures.focused }),
-		useRouter: () => ({ push: fixtures.push }),
+		useRouter: () => ({ push: fixtures.push, replace: fixtures.replace }),
 	};
 });
 vi.mock("../lib/account", async () => {
@@ -58,8 +60,12 @@ vi.mock("../lib/account", async () => {
 vi.mock("../lib/accountHosts", () => ({ syncAccountHosts: fixtures.sync }));
 vi.mock("../lib/AppSymbol", () => ({ AppSymbol: host("AppSymbol") }));
 vi.mock("../lib/hosts", () => ({ loadHosts: async () => fixtures.hosts }));
+vi.mock("../lib/push", () => ({ shouldOfferPushPrompt: async () => fixtures.offerPush }));
 vi.mock("../lib/onboardingNavigation", () => ({ completeOnboarding: fixtures.complete }));
-vi.mock("../lib/store", () => ({ useApp: () => ({ reloadConfig: fixtures.reloadConfig }) }));
+vi.mock("../lib/store", () => ({
+	useApp: () => ({ reloadConfig: fixtures.reloadConfig }),
+	useAppSelector: (selector: (s: { reloadConfig: typeof fixtures.reloadConfig }) => unknown) => selector({ reloadConfig: fixtures.reloadConfig }),
+}));
 vi.mock("../lib/cloud/CloudProvider", () => ({
 	useCloud: () => ({ client: { getMe: async () => { if (!fixtures.cloud) throw new Error("no cloud"); return {}; } } }),
 }));
@@ -91,7 +97,8 @@ beforeEach(() => {
 	fixtures.hosts = [];
 	fixtures.cloud = false;
 	fixtures.focused = true;
-	for (const mock of [fixtures.sync, fixtures.reloadConfig, fixtures.complete, fixtures.alert, fixtures.push]) mock.mockClear();
+	fixtures.offerPush = false;
+	for (const mock of [fixtures.sync, fixtures.reloadConfig, fixtures.complete, fixtures.alert, fixtures.push, fixtures.replace]) mock.mockClear();
 	fixtures.loadAccount.mockReset().mockImplementation(async () => fixtures.stored);
 	fixtures.signIn.mockReset();
 });
@@ -133,6 +140,15 @@ it("goes on to the board when an account signs in while it is up", async () => {
 	expect(fixtures.sync).toHaveBeenCalledWith(B);
 	expect(fixtures.reloadConfig).toHaveBeenCalledOnce();
 	expect(fixtures.complete).toHaveBeenCalledOnce();
+});
+
+it("offers notifications before the board to a phone that hasn't answered the OS prompt", async () => {
+	fixtures.offerPush = true;
+	fixtures.hosts = [{ id: "h_b" }];
+	await mount();
+	await setAccount({ kind: "signed-in", account: B });
+	expect(fixtures.replace).toHaveBeenCalledExactlyOnceWith("/allow-notifications");
+	expect(fixtures.complete).not.toHaveBeenCalled();
 });
 
 it("goes on to the board for an account with Cloud and no machine", async () => {

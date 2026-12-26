@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -50,7 +51,7 @@ func (s *Service) ResolveWorkspacePath(ctx context.Context, id domain.SessionID,
 	if trimmed == "" {
 		return WorkspacePathResolution{}, apierr.Invalid("INVALID_WORKSPACE_PATH", "path is required", nil)
 	}
-	target := expandHomePath(trimmed)
+	target := trimSlashBeforeDrive(runtime.GOOS, expandHomePath(trimmed))
 	if !filepath.IsAbs(target) {
 		// A rooted path that is not absolute here (a Unix path on a Windows
 		// daemon, a Windows drive or UNC path on a Unix one, or a drive-relative
@@ -96,9 +97,22 @@ func expandHomePath(raw string) string {
 	return home + strings.TrimPrefix(raw, "~")
 }
 
+const absoluteDrivePrefix = `[A-Za-z]:[\\/]`
+
+var slashPrefixedDrivePath = regexp.MustCompile(`^/` + absoluteDrivePrefix)
+
+// trimSlashBeforeDrive drops the slash a URL path puts before a Windows drive
+// (/C:/x). On other hosts /C:/x is an ordinary rooted path and is kept.
+func trimSlashBeforeDrive(goos, p string) string {
+	if goos == "windows" && slashPrefixedDrivePath.MatchString(p) {
+		return p[1:]
+	}
+	return p
+}
+
 // foreignAbsolutePath matches Windows drive (C:\x, C:/x) and UNC (\\host\share)
 // spellings, which filepath does not treat as absolute on other platforms.
-var foreignAbsolutePath = regexp.MustCompile(`^(?:[A-Za-z]:[\\/]|\\\\)`)
+var foreignAbsolutePath = regexp.MustCompile(`^(?:` + absoluteDrivePrefix + `|\\\\)`)
 
 // relativeWithinRoot reports target relative to root when target is strictly
 // inside it. Both are resolved the way the filesystem reads them, so a link

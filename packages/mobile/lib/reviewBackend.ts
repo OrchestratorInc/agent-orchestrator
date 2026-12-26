@@ -3,6 +3,8 @@ import { useMemo } from "react";
 import { useCloudSessionOrg } from "./cloud/sessionOrg";
 import {
 	cancelSessionReview,
+	changePRState,
+	dequeuePR,
 	getAgentModels,
 	getAgents,
 	getProject,
@@ -24,6 +26,9 @@ import {
 	triggerSessionReview,
 	type AgentModelCatalog,
 	type DashboardSession,
+	type PRChangedState,
+	type PRMergeMethod,
+	type PRStateAction,
 	type ReviewerAgentConfig,
 	type ReviewRun,
 	type SessionPRSummary,
@@ -66,7 +71,12 @@ export type ReviewBackend = {
 	messageMaxBytes?: number;
 	/** Sends a finished Orchestrator review to the worker (Cloud sends its stored run, and records it). */
 	sendRun(sessionId: string, run: ReviewRun): Promise<void>;
-	merge(sessionId: string, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">): Promise<void>;
+	/** Merges with the method given (squash when not), or adds it to the queue a repository requires: `queued` says which. Cloud squashes. */
+	merge(sessionId: string, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">, options?: { method?: PRMergeMethod }): Promise<{ queued: boolean }>;
+	/** Close, reopen, ready or draft, resolving to the state the daemon reports. Only a machine's daemon offers it; Cloud and guests leave it to GitHub. */
+	changeState?(pr: { number: number; url: string }, action: PRStateAction): Promise<PRChangedState | undefined>;
+	/** Takes the PR out of the merge queue; a machine's daemon only. */
+	dequeue?(pr: { number: number; url: string }): Promise<void>;
 	/**
 	 * Reached through a share from another organization: the page reads the
 	 * session's reviews and pull requests but leaves acting on them to the
@@ -123,7 +133,9 @@ export function daemonReviewBackend(config: ServerConfig): ReviewBackend {
 		cancel: (sessionId) => cancelSessionReview(config, sessionId),
 		sendToWorker: async (sessionId, text) => { await sendMessage(config, sessionId, text, { userAuthored: true }); },
 		sendRun: async (sessionId, run) => { await sendMessage(config, sessionId, formatReviewSummaryMessage(run), { userAuthored: true }); },
-		merge: (_sessionId, pr) => mergeSessionPR(config, pr),
+		merge: (_sessionId, pr, options) => mergeSessionPR(config, pr, options),
+		changeState: (pr, action) => changePRState(config, pr, action),
+		dequeue: (pr) => dequeuePR(config, pr),
 		restoreReviewer: (sessionId) => restoreSessionReviewer(config, sessionId),
 		killReviewer: (sessionId) => killSessionReviewer(config, sessionId),
 		settings: async (sessionId) => {
@@ -205,6 +217,7 @@ export function cloudReviewBackend(client: CloudClient, orgId: string, guest = f
 		merge: inCloudWords(async (sessionId, pr) => {
 			if (!pr.headSha) throw new Error(`PR #${pr.number} has no head commit yet; refresh and try again.`);
 			await client.mergePullRequest(orgId, sessionId, pr.number, pr.url, pr.headSha);
+			return { queued: false };
 		}),
 		// The reviewers the control plane can run for this session, and its
 		// settings. The control plane names the reviewer it would use when the
@@ -238,6 +251,7 @@ export function cloudReviewBackend(client: CloudClient, orgId: string, guest = f
  * no amount of waiting fixes.
  */
 export function useReviewBackend(): { backend: ReviewBackend | null; signedOut: boolean } {
+	// Read via useApp() so review requests queue ahead of selector-driven covered chats on resume.
 	const { config, currentHostId } = useApp();
 	const { client, status } = useCloud();
 	const cloud = isCloudHost(currentHostId);

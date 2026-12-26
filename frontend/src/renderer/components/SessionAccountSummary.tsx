@@ -1,10 +1,10 @@
 import { LoaderCircle } from "@/components/app-icons";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AccountBadge } from "./AccountBadge";
 import { accountLetters } from "../lib/account-identity";
 import { agentAccountChoiceOption, agentAccountProviderFor, oneRowPerLogin, useAgentAccountActions, useAgentAccountLabel, useAgentAccounts, useSessionAgentAccounts } from "../hooks/useAgentAccounts";
-import { cloudAgentAccountName, CLOUD_ACCOUNT_SWITCH_HARNESSES, useCloudAgentAccountActions, useCloudAgentAccounts, useCloudSessionAgentAccount } from "../hooks/useCloudAgentAccounts";
+import { cloudAgentAccountName, CLOUD_ACCOUNT_SWITCH_HARNESSES, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts, useCloudSessionAgentAccount } from "../hooks/useCloudAgentAccounts";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
@@ -12,8 +12,9 @@ import { LOCAL_HOST } from "../lib/hosts";
 import type { WorkspaceSession } from "../types/workspace";
 import type { AccountChoice } from "./chat/AgentSwitchPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { AccountLimits } from "./settings/AgentAccountsSection";
+import { AccountLimits, LimitMeters } from "./settings/AgentAccountsSection";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { cloudWindowLabel } from "./usage/CloudUsageLimits";
 
 /** The account a session's agent runs under, and the move to another account.
  * A move is the session's durable controller handoff: the agent restarts in the
@@ -87,10 +88,14 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 	};
 
 
+	const movedFrom = settledPhase === "completed" && accountMove?.targetAccountId === currentId && !messagedSinceMove
+		? label(accountMove?.sourceAccountId)
+		: "";
+	const movedTo = movedFrom ? label(currentId) : "";
 	const status = moving
 		? t("settings.agentAccounts.switching", { email: label(accountMove?.targetAccountId) })
-		: settledPhase === "completed" && accountMove?.targetAccountId === currentId && !messagedSinceMove
-			? t("settings.agentAccounts.moved", { from: label(accountMove?.sourceAccountId), to: label(currentId) })
+		: movedFrom && movedFrom !== movedTo
+			? t("settings.agentAccounts.moved", { from: movedFrom, to: movedTo })
 			: settledPhase === "failed" || settledPhase === "recovery_required"
 				? accountMove?.errorDetail || t("settings.agentAccounts.switchFailed")
 				: "";
@@ -105,9 +110,9 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 			options: options.map((option) => agentAccountChoiceOption(option, options, t, letters)),
 			value: currentId,
 			onPick: (id) => void moveRef.current(id),
-			disabled: moving || options.length < 2,
+			disabled: moving || options.length < (currentId && !account ? 1 : 2),
 		};
-	}, [currentId, letters, moving, options, provider, shown, t]);
+	}, [account, currentId, letters, moving, options, provider, shown, t]);
 
 	const dialog = confirming ? <ConfirmDialog open
 		title={t("settings.agentAccounts.stopAndMoveTitle")}
@@ -119,7 +124,9 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 		onOpenChange={(open) => { if (!open) setConfirming(null); }}
 	/> : null;
 
-	return { shown, choice, account, moving, status, dialog, error: message, clearError: () => setMessage("") };
+	const clearError = useCallback(() => setMessage(""), []);
+	const loading = shown && (accounts.isLoading || current.isLoading);
+	return { shown, loading, choice, account, moving, status, dialog, error: message, clearError };
 }
 
 /** The account the session's agent runs under, its limits, and the move to
@@ -136,7 +143,7 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
 
 	return <section className="mt-3 border-t border-(--color-border-settings-input) pt-3" data-testid="session-account-summary">
 		<div className="flex items-center justify-between gap-3">
-			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionAccount")}</p>
+			<p className="text-xs text-muted-foreground" data-session-account-label="">{t("settings.agentAccounts.sessionAccount")}</p>
 			<div className="flex min-w-0 items-center gap-2">
 				{moving ? <LoaderCircle className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" /> : null}
 				{choice.options.length < 2
@@ -264,10 +271,14 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 		moveRef.current = move;
 	});
 
+	const movedFrom = settledPhase === "completed" && accountMove?.targetAccountId === currentId && !messagedSinceMove
+		? label(accountMove?.sourceAccountId)
+		: "";
+	const movedTo = movedFrom ? label(currentId) : "";
 	const status = moving
 		? t("settings.agentAccounts.switching", { email: label(accountMove?.targetAccountId) })
-		: settledPhase === "completed" && accountMove?.targetAccountId === currentId && !messagedSinceMove
-			? t("settings.agentAccounts.moved", { from: label(accountMove?.sourceAccountId), to: label(currentId) })
+		: movedFrom && movedFrom !== movedTo
+			? t("settings.agentAccounts.moved", { from: movedFrom, to: movedTo })
 			: settledPhase === "failed" || settledPhase === "recovery_required"
 				? accountMove?.errorDetail || t("settings.agentAccounts.switchFailed")
 				: "";
@@ -276,7 +287,7 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 		options,
 		value: currentId,
 		onPick: (id) => void moveRef.current(id),
-		disabled: moving || options.length < 2,
+		disabled: moving || options.length < (currentId && !options.some((option) => option.id === currentId) ? 1 : 2),
 	} : undefined, [currentId, moving, options, shown]);
 
 	const dialog = confirming ? <ConfirmDialog open
@@ -289,18 +300,31 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 		onOpenChange={(open) => { if (!open) setConfirmation(undefined); }}
 	/> : null;
 
-	return { shown, choice, label, moving, status, dialog, error: message, clearError: () => setFailure((current) => current?.owner === owner ? undefined : current) };
+	const clearError = useCallback(
+		() => setFailure((current) => current?.owner === owner ? undefined : current),
+		[owner],
+	);
+	const loading = shown && (accounts.isLoading || current.isLoading);
+	return { shown, loading, choice, label, moving, status, dialog, error: message, clearError };
 }
 
 function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) {
 	const { t } = useTranslation();
 	const { shown, choice, moving, status, dialog, error } = useCloudSessionAccountSwitch(session);
+	const limits = useCloudAgentAccountLimits(shown);
+	const reading = limits.data?.find((r) => r.accountId === choice?.value);
+	// A window that has reset since the reading starts again from nothing, as in Usage → Cloud.
+	const windows = (reading?.windows ?? []).map((w) => ({
+		...w,
+		label: cloudWindowLabel(w, session.provider, t),
+		usedPercent: w.resetsAt && Date.parse(w.resetsAt) <= Date.now() ? 0 : w.usedPercent,
+	}));
 	if (!shown || !choice) return null;
 	const current = choice.options.find((option) => option.id === choice.value);
 	const line = status || error;
 	return <section className="mt-3 border-t border-(--color-border-settings-input) pt-3" data-testid="session-account-summary">
 		<div className="flex items-center justify-between gap-3">
-			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionAccount")}</p>
+			<p className="text-xs text-muted-foreground" data-session-account-label="">{t("settings.agentAccounts.sessionAccount")}</p>
 			<div className="flex min-w-0 items-center gap-2">
 				{moving ? <LoaderCircle className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" /> : null}
 				{choice.options.length < 2
@@ -308,12 +332,22 @@ function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) 
 					: <Select value={choice.value ?? ""} disabled={moving} onValueChange={choice.onPick}>
 						<SelectTrigger size="sm" className="max-w-56" aria-label={t("settings.agentAccounts.sessionAccount")}><SelectValue /></SelectTrigger>
 						<SelectContent align="end">
-							{choice.options.map((option) => <SelectItem key={option.id} value={option.id} disabled={option.disabled}>{option.label}</SelectItem>)}
+							{choice.options.map((option) => <SelectItem key={option.id} value={option.id} textValue={option.label} disabled={option.disabled}>
+								<span className="flex min-w-0 items-center gap-2">
+									{/* The badge marks the account at a glance, as a local row's does; its
+									    label beside it already names the account to a screen reader. */}
+									<span aria-hidden="true" className="inline-flex shrink-0">
+										<AccountBadge provider={session.provider} accountProvider={agentAccountProviderFor(session.provider) ?? undefined} name={option.name} email={option.email} color={option.color} letters={option.letters} />
+									</span>
+									<span className="truncate">{option.label}</span>
+								</span>
+							</SelectItem>)}
 						</SelectContent>
 					</Select>}
 			</div>
 		</div>
 		{line ? <p className="mt-2 text-xs text-muted-foreground" role="status">{line}</p> : null}
+		{windows.length ? <LimitMeters windows={windows} /> : null}
 		{dialog}
 	</section>;
 }

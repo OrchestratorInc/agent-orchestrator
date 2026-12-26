@@ -18,5 +18,6 @@ export function pageHidden(): boolean {
  * Environments without `checkVisibility` (jsdom) count as rendered.
  */
 export function notRendered(element: Element): boolean {
+	if (element.isConnected && element.clientWidth > 0 && element.clientHeight > 0) return false;
 	return typeof element.checkVisibility === "function" && !element.checkVisibility();
 }

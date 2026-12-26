@@ -16,7 +16,7 @@ func TestSettingsFromConfigOptionsKeepsClaudeModelAndEffortAcrossRestart(t *test
 	}, []ports.ChatConfigOption{
 		{ID: "model", Category: "model", Current: ports.ChatConfigOptionValue{Select: "sonnet"}},
 		{ID: "effort", Category: "thought_level", Current: ports.ChatConfigOptionValue{Select: "high"}},
-	})
+	}, false)
 	if !changed {
 		t.Fatal("settings should change")
 	}
@@ -35,7 +35,7 @@ func TestPermissionConfigOptions(t *testing.T) {
 		if got[0].Choices[0].PermissionMode != tc.want {
 			t.Fatalf("%s mapping = %q", tc.value, got[0].Choices[0].PermissionMode)
 		}
-		settings, _ := settingsFromConfigOptions(domain.HarnessClaudeCode, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAuto}, got)
+		settings, _ := settingsFromConfigOptions(domain.HarnessClaudeCode, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAuto}, got, false)
 		want := tc.want
 		if want == "" {
 			want = domain.PermissionModeAuto
@@ -89,7 +89,7 @@ func TestPermissionConfigOptionsMapsCommandCodeModes(t *testing.T) {
 	}
 	settings, _ := settingsFromConfigOptions(
 		domain.HarnessCommandCode,
-		domain.ConversationSettings{ApprovalMode: domain.PermissionModeBypassPermissions}, got)
+		domain.ConversationSettings{ApprovalMode: domain.PermissionModeBypassPermissions}, got, false)
 	if settings.ApprovalMode != domain.PermissionModeDefault {
 		t.Fatalf("selecting native default kept approval = %q, want %q",
 			settings.ApprovalMode, domain.PermissionModeDefault)
@@ -128,7 +128,7 @@ func TestPermissionConfigOptionsLabelsOpenCodeTiers(t *testing.T) {
 				}
 				settings, _ := settingsFromConfigOptions(
 					harness,
-					domain.ConversationSettings{ApprovalMode: domain.PermissionModeDefault}, got)
+					domain.ConversationSettings{ApprovalMode: domain.PermissionModeDefault}, got, false)
 				want := tc.mode
 				if want == "" {
 					want = domain.PermissionModeDefault
@@ -378,7 +378,7 @@ func TestSettingsFromConfigOptionsMapsAgyAcceptEditsAndKeepsAutoTiers(t *testing
 				Choices: []ports.ChatConfigOptionChoice{{Value: "accept-edits", Name: "Accept Edits"}},
 			}}
 			got := permissionConfigOptions(domain.HarnessAgy, input)
-			settings, _ := settingsFromConfigOptions(domain.HarnessAgy, domain.ConversationSettings{ApprovalMode: tc.previous}, got)
+			settings, _ := settingsFromConfigOptions(domain.HarnessAgy, domain.ConversationSettings{ApprovalMode: tc.previous}, got, false)
 			if mode, ok := explicitModeApproval(got, tc.selectedMode); ok {
 				settings.ApprovalMode = mode
 			}
@@ -433,11 +433,45 @@ func TestPermissionConfigOptionsMapsAgyModesOntoApprovalTiers(t *testing.T) {
 			t.Fatalf("choice %q = (%q, %q), want (%q, %q)", choice.Value, choice.PermissionMode, choice.Name, want[i].mode, want[i].name)
 		}
 	}
-	settings, _ := settingsFromConfigOptions(domain.HarnessAgy, domain.ConversationSettings{}, got)
+	settings, _ := settingsFromConfigOptions(domain.HarnessAgy, domain.ConversationSettings{}, got, false)
 	if settings.ApprovalMode != domain.PermissionModeAuto {
 		t.Fatalf("settings approval = %q, want auto for yolo", settings.ApprovalMode)
 	}
 	if input[0].Choices[3].Name != "YOLO" {
 		t.Fatal("mutated provider catalog")
+	}
+}
+
+func TestPermissionConfigOptionsMapsAgyACPModesOntoApprovalTiers(t *testing.T) {
+	got := permissionConfigOptions(domain.HarnessAgy, []ports.ChatConfigOption{{
+		ID:      "mode",
+		Current: ports.ChatConfigOptionValue{Select: "accept-edits"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "accept-edits"}, {Value: "auto"}, {Value: "plan"}},
+	}})
+	want := []domain.PermissionMode{domain.PermissionModeDefault, domain.PermissionModeAcceptEdits, domain.PermissionModeAuto, ""}
+	for i, choice := range got[0].Choices {
+		if choice.PermissionMode != want[i] {
+			t.Fatalf("choice %q = %q, want %q", choice.Value, choice.PermissionMode, want[i])
+		}
+	}
+	settings, _ := settingsFromConfigOptions(domain.HarnessAgy, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAuto}, got, false)
+	if settings.ApprovalMode != domain.PermissionModeAuto {
+		t.Fatalf("settings approval = %q, want auto kept over the accept-edits echo", settings.ApprovalMode)
+	}
+}
+
+func TestPermissionConfigOptionsAddsAutoApproveWhenAgyACPHasNoAutoMode(t *testing.T) {
+	got := permissionConfigOptions(domain.HarnessAgy, []ports.ChatConfigOption{{
+		ID:      "mode",
+		Current: ports.ChatConfigOptionValue{Select: "accept-edits"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "accept-edits"}, {Value: "plan"}},
+	}})
+	last := got[0].Choices[len(got[0].Choices)-1]
+	if len(got[0].Choices) != 4 || last.Value != agyAOApprovalChoice || last.PermissionMode != domain.PermissionModeAuto {
+		t.Fatalf("choices = %+v, want AO's Auto-approve appended", got[0].Choices)
+	}
+	settings, _ := settingsFromConfigOptions(domain.HarnessAgy, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAuto}, got, false)
+	if settings.ApprovalMode != domain.PermissionModeAuto {
+		t.Fatalf("settings approval = %q, want auto kept over the accept-edits echo", settings.ApprovalMode)
 	}
 }

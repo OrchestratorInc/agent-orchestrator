@@ -1,7 +1,12 @@
 import { artifactFilePath, artifactFilesPath, contentRangeTotal, parseArtifacts, sortArtifacts, type SessionArtifact } from "./artifacts";
+import { parseOrchestratorIdentity, type OrchestratorIdentity } from "./orchestrator/identity";
+import { parseEnsureChat, type EnsureChatAnswer } from "./orchestrator/ensureChat";
+import { claimOrchestratorModeRefresh, parseOrchestratorMode, releaseOrchestratorModeRefresh, setOrchestratorMode, type OrchestratorMode } from "./orchestratorMode";
 import { resolveArtifactReference } from "./artifactPageInliner";
-import { parseVersion, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
+import { parseVersion, parseVersionHistory, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
 import type { ArchiveSummary } from "./archive/archiveSummary";
+import type { PRCheck, PRCheckStatus, PRMergeQueueFacts } from "../../shared/pr/pr-readiness";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { authHeaders, httpBase, normalizeServerHost, type ServerConfig } from "./config";
 import type { DesktopTelemetryIdentity } from "./telemetry/telemetry";
 import { cachedInstallId, getInstallId } from "./installId";
@@ -72,6 +77,8 @@ export type SessionProvisionStep = {
 export type DashboardSession = {
 	id: string;
 	projectId: string;
+	/** The session that started this one: in Orchestrator V2, its project's orchestrator. */
+	parentSessionId?: string;
 	/** Opaque daemon runtime handle used only for terminal mux operations. */
 	terminalHandleId?: string;
 	status: string | null;
@@ -108,6 +115,13 @@ export type DashboardSession = {
 	 * read it through `eventAtOf`, which falls back.
 	 */
 	lastEventAt?: string;
+	/** When a person or the project's orchestrator last messaged the worker: the board's order, as on desktop. */
+	lastInteractionAt?: string | null;
+	lastUserMessageAt?: string | null;
+	/** When the agent last finished a turn; read state from the daemon, absent on older ones. */
+	replyAt?: string | null;
+	readAt?: string | null;
+	unread?: boolean;
 	pr?: DashboardPR | null;
 	prs?: DashboardPR[];
 	metadata?: Record<string, string>;
@@ -173,6 +187,17 @@ export type OrchestratorLink = {
 	hasRuntime?: boolean;
 	isTerminal?: boolean;
 	isRestorable?: boolean;
+	/** Its project's Orchestrator V2 identity; absent from a daemon before V2. */
+	identity?: OrchestratorIdentity;
+	/** The chat's latest message, the person's or the agent's. */
+	latestMessage?: string;
+	/** A reply the person hasn't read yet. */
+	unread?: boolean;
+	replyAt?: string | null;
+	/** The reply position a client last reported as read. */
+	readAt?: string | null;
+	/** When the chat last moved: its latest message either way, else its last event. */
+	activityAt?: string | null;
 };
 
 export type ProjectInfo = {
@@ -182,6 +207,14 @@ export type ProjectInfo = {
 	sessionPrefix?: string;
 	/** The checkout's git origin URL (https or ssh). Cloud projects carry it in the list; a machine's only in the detail. */
 	repo?: string;
+	/** How Orchestrator V2 shows the project; absent from a daemon before V2. */
+	identity?: OrchestratorIdentity;
+	/** The folder is Orchestrator's own (a V2-made orchestrator's), holding no repo. */
+	rootManaged?: boolean;
+	/** The caller's own Cloud orchestrator, still run as V1: opening it in Orchestrator V2 switches it. */
+	opensInV2?: boolean;
+	/** The project's folder on its machine; absent for one Orchestrator owns. */
+	path?: string;
 };
 
 export type ProjectDetail = ProjectInfo & {
@@ -195,6 +228,8 @@ export type ProjectDetail = ProjectInfo & {
 		worker?: { agent?: string; agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string } };
 		reviewers?: { harness?: string; agentConfig?: { model?: string; mode?: string; effort?: string } }[];
 	};
+	/** The repos a workspace project's agents work in. */
+	workspaceRepos?: { name: string; sourcePath?: string; repo?: string }[];
 };
 
 export type DashboardStats = {
@@ -283,6 +318,7 @@ type WireSession = {
 	// Absent for a standalone agent session: the daemon marks the field
 	// omitempty and a standalone session has no project to name.
 	projectId?: string;
+	parentSessionId?: string;
 	terminalHandleId?: string;
 	issueId?: string;
 	kind?: string; // worker | orchestrator
@@ -306,6 +342,13 @@ type WireSession = {
 	createdAt?: string;
 	updatedAt?: string;
 	lastEventAt?: string;
+	lastInteractionAt?: string | null;
+	lastUserMessageAt?: string | null;
+	replyAt?: string | null;
+	readAt?: string | null;
+	unread?: boolean;
+	/** The chat's latest message, the person's or the agent's. */
+	latestMessage?: string;
 	previewUrl?: string;
 	isPinned?: boolean;
 	pinnedAt?: string | null;
@@ -322,6 +365,9 @@ type WireProject = {
 	name: string;
 	kind?: string;
 	sessionPrefix?: string;
+	identity?: unknown;
+	rootManaged?: boolean;
+	path?: string;
 };
 
 function mapProjectKind(kind?: string): ProjectInfo["kind"] {
@@ -380,6 +426,7 @@ function mapSession(s: WireSession): DashboardSession {
 		// "" rather than undefined: every consumer treats the id as a string, and
 		// `shortLabel(undefined)` threw inside render and took the whole board down.
 		projectId: s.projectId ?? "",
+		...(s.parentSessionId ? { parentSessionId: s.parentSessionId } : {}),
 		terminalHandleId: s.terminalHandleId,
 		status: s.status ?? null,
 		kanbanColumn: isKanbanColumn(s.kanbanColumn) ? s.kanbanColumn : null,
@@ -398,6 +445,11 @@ function mapSession(s: WireSession): DashboardSession {
 		createdAt: s.createdAt ?? "",
 		lastActivityAt: activityLastAt(s.activity) ?? s.updatedAt ?? s.createdAt ?? "",
 		lastEventAt: s.lastEventAt || undefined,
+		lastInteractionAt: s.lastInteractionAt || null,
+		lastUserMessageAt: s.lastUserMessageAt || null,
+		replyAt: s.replyAt || null,
+		readAt: s.readAt || null,
+		...(typeof s.unread === "boolean" ? { unread: s.unread } : {}),
 		pr: prs[0] ?? null,
 		prs,
 		previewUrl: s.previewUrl ?? null,
@@ -419,8 +471,9 @@ function mapSession(s: WireSession): DashboardSession {
 	};
 }
 
-function mapOrchestrator(s: WireSession, projectName: string): OrchestratorLink {
+function mapOrchestrator(s: WireSession, projectName: string, identity?: OrchestratorIdentity): OrchestratorLink {
 	return {
+		...(identity ? { identity } : {}),
 		id: s.id,
 		projectId: s.projectId ?? "",
 		terminalHandleId: s.terminalHandleId,
@@ -433,7 +486,24 @@ function mapOrchestrator(s: WireSession, projectName: string): OrchestratorLink 
 		hasRuntime: !s.isTerminated,
 		isTerminal: !!s.isTerminated,
 		isRestorable: !!s.isTerminated,
+		...(s.latestMessage?.trim() ? { latestMessage: s.latestMessage.trim() } : {}),
+		...(typeof s.unread === "boolean" ? { unread: s.unread } : {}),
+		replyAt: s.replyAt || null,
+		readAt: s.readAt || null,
+		// Messages first: a restart or a status change moves its event times, not its conversation.
+		activityAt: latestOf(s.replyAt, s.lastInteractionAt, s.lastUserMessageAt) ?? latestOf(s.lastEventAt, s.updatedAt),
 	};
+}
+
+/** The newest of some ISO times, or null when none is set. */
+function latestOf(...times: Array<string | null | undefined>): string | null {
+	let best: string | null = null;
+	let bestAt = -Infinity;
+	for (const time of times) {
+		const at = time ? Date.parse(time) : NaN;
+		if (!Number.isNaN(at) && at > bestAt) { best = time as string; bestAt = at; }
+	}
+	return best;
 }
 
 // ---- Low-level fetch with friendly errors ----------------------------------
@@ -443,9 +513,10 @@ const DISCONNECT_REQUEST_TIMEOUT_MS = 2000;
 // The daemon gives attachment uploads 10 minutes; allow time for its response.
 export const ATTACHMENT_REQUEST_TIMEOUT_MS = 11 * 60_000;
 // Opening a device can boot it after shutting idle ones down to make room:
-// outlast the daemon's 4 min cap on a boot, so a slow cold boot is not read
-// as a failure.
-export const DEVICE_OPEN_TIMEOUT_MS = 5 * 60_000;
+// outlast the daemon's caps, up to 4 min to make a new one and 4 min to boot
+// it, so a slow one is not read as a failure.
+export const DEVICE_OPEN_TIMEOUT_MS = 10 * 60_000;
+export const SESSION_SWITCH_TIMEOUT_MS = 45_000;
 // A spawn, an orchestrator start, a restore and a resume run the project's
 // Setup inside the request, and the daemon bounds them by Setup's own step
 // limits (30 minutes each by default) on top of a 2-minute base. Hanging up
@@ -674,18 +745,44 @@ export async function getProjects(cfg: ServerConfig, init?: Pick<RequestInit, "s
 	const res = await req(cfg, `${API}/projects`, init);
 	const data = await res.json();
 	const projects = Array.isArray(data?.projects) ? data.projects : [];
-	return projects.map((p: WireProject) => ({
-		id: p.id,
-		name: p.name,
-		kind: mapProjectKind(p.kind),
-		sessionPrefix: p.sessionPrefix,
-	}));
+	return projects.map((p: WireProject) => {
+		const identity = parseOrchestratorIdentity(p.identity);
+		return {
+			id: p.id,
+			name: p.name,
+			kind: mapProjectKind(p.kind),
+			sessionPrefix: p.sessionPrefix,
+			...(identity ? { identity } : {}),
+			...(p.rootManaged ? { rootManaged: true } : {}),
+			...(typeof p.path === "string" && p.path && !p.rootManaged ? { path: p.path } : {}),
+		};
+	});
 }
 
 export async function getProject(cfg: ServerConfig, id: string): Promise<ProjectDetail> {
 	const res = await req(cfg, `${API}/projects/${encodeURIComponent(id)}`);
 	const data = await res.json();
-	return (data?.project ?? data) as ProjectDetail;
+	const project = (data?.project ?? data) as ProjectDetail & { identity?: unknown };
+	if (!project || typeof project !== "object") return project;
+	const identity = parseOrchestratorIdentity(project.identity);
+	const { identity: _raw, ...rest } = project;
+	return identity ? { ...rest, identity } : rest;
+}
+
+/**
+ * Asks the machine which way it shows its projects (see orchestratorMode.ts),
+ * at most once a minute. Never fails the poll: a machine that cannot answer
+ * keeps the mode it had.
+ */
+async function refreshOrchestratorMode(cfg: ServerConfig): Promise<void> {
+	const hostId = cfg.hostId;
+	if (!hostId || !claimOrchestratorModeRefresh(hostId)) return;
+	try {
+		const settings = await getSettings(cfg);
+		setOrchestratorMode(hostId, settings.orchestratorMode ?? "v1");
+	} catch {
+		releaseOrchestratorModeRefresh(hostId);
+	}
 }
 
 export async function getSessions(cfg: ServerConfig, _projectId?: string, init?: Pick<RequestInit, "signal">): Promise<SessionsResponse> {
@@ -730,9 +827,11 @@ export async function getSessions(cfg: ServerConfig, _projectId?: string, init?:
 	const [orchRes, projects] = await Promise.all([
 		req(cfg, `${API}/orchestrators`, init),
 		getProjects(cfg, init).catch(() => null),
+		refreshOrchestratorMode(cfg),
 	]);
 	const orchData = await orchRes.json();
 	const nameOf = new Map((projects ?? []).map((p) => [p.id, p.name]));
+	const identityOf = new Map((projects ?? []).flatMap((p) => (p.identity ? [[p.id, p.identity] as const] : [])));
 
 	const rawSessions: WireSession[] = Array.isArray(sessData?.sessions) ? sessData.sessions : [];
 	const rawOrchestrators: WireSession[] = Array.isArray(orchData?.sessions) ? orchData.sessions : [];
@@ -755,7 +854,7 @@ export async function getSessions(cfg: ServerConfig, _projectId?: string, init?:
 		if (!cur || cur.isTerminated) bestByProject.set(s.projectId, s);
 	}
 	const orchestrators = [...bestByProject.values()].map((s) =>
-		mapOrchestrator(s, nameOf.get(s.projectId ?? "") ?? s.projectId ?? ""),
+		mapOrchestrator(s, nameOf.get(s.projectId ?? "") ?? s.projectId ?? "", identityOf.get(s.projectId ?? "")),
 	);
 
 	return { sessions, orchestrators, orchestratorId: null, stats: {}, projects, archive };
@@ -841,7 +940,16 @@ export type SessionDeviceLease = {
 	sessionId: string;
 	provider: string;
 	reason: string;
-	device: { id: string; name: string; platform: "ios" | "android"; version?: string; booted: boolean };
+	device: {
+		id: string;
+		name: string;
+		platform: "ios" | "android";
+		version?: string;
+		booted: boolean;
+		/** A real phone connected to the desktop, not a simulator or emulator: never started or shut down from AO. */
+		physical?: boolean;
+		problem?: "unauthorized" | "offline" | "disconnected" | "no_permission";
+	};
 	/** The device was shut down after going unused; the lease still holds it, and opening it starts it again. */
 	suspended?: boolean;
 	/** AO is booting the device now. */
@@ -888,8 +996,9 @@ export type DeviceStatus = {
 	enabled: boolean;
 	state: "off" | "installing" | "ready" | "error";
 	error?: string;
-	platforms: { platform: "ios" | "android"; available: boolean; reason?: string }[];
-	devices: DeviceSummary[];
+	platforms: { platform: "ios" | "android"; available: boolean; reason?: string; phones?: boolean; canCreate?: boolean }[];
+	/** `madeFor` is the session a device was made for. */
+	devices: (DeviceSummary & { madeFor?: string })[];
 	leases: { sessionId: string; device: { id: string } }[];
 };
 
@@ -924,8 +1033,8 @@ export async function getSessionDevices(cfg: ServerConfig, id: string, init?: Pi
 	return { lease, leases };
 }
 
-/** Leases (and boots, when it is off) a device for the session. */
-export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
+/** Leases (and boots, when it is off) a device for the session: a listed one, or one made for it (see `creatableDevices`). */
+export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" } | { own: true; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS, { priority: "long" });
 	const data = await res.json();
 	return (data?.lease ?? null) as SessionDeviceLease | null;
@@ -1028,6 +1137,23 @@ export async function getArtifactSize(cfg: ServerConfig, sessionId: string, path
 		return Number.isInteger(length) && length >= 0 ? length : undefined;
 	} catch (cause) {
 		if (cause instanceof ApiError && cause.status === 416) return 0;
+		throw cause;
+	}
+}
+
+/**
+ * The machine's stamp for an artifact (its ETag: size and modified time), which
+ * changes whenever the file does: for a file the session does not list, whose
+ * version the list would give. One byte is asked for, as getArtifactSize does.
+ */
+export async function getArtifactStamp(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<string | undefined> {
+	const route = artifactFilePath(sessionId, path, { raw: true });
+	if (!route) return undefined;
+	try {
+		const res = await req(cfg, route, { ...init, headers: { Range: "bytes=0-0" } });
+		return res.headers.get("etag")?.trim() || undefined;
+	} catch (cause) {
+		if (cause instanceof ApiError && cause.status === 416) return undefined;
 		throw cause;
 	}
 }
@@ -1185,9 +1311,24 @@ function artifactVersionsPath(sessionId: string): string {
 
 /** One file's kept versions, newest first; the first is current. Only reads. */
 export async function listArtifactVersions(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactVersionSummary[]> {
+	return (await listArtifactVersionHistory(cfg, sessionId, path, init)).versions;
+}
+
+/** The versions, and whether this daemon keeps versions of media files too. */
+export async function listArtifactVersionHistory(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<{ versions: ArtifactVersionSummary[]; media: boolean }> {
 	const res = await req(cfg, `${artifactVersionsPath(sessionId)}?path=${encodeURIComponent(path)}`, init);
-	const data = await res.json();
-	return parseVersionSummaries(data?.versions);
+	return parseVersionHistory(await res.json());
+}
+
+/**
+ * A kept version's bytes, for a media file's player or image, on a daemon that
+ * keeps media versions: the preview route reads `artifactVersion`, as the
+ * desktop's History preview loads it.
+ */
+export function artifactSavedVersionSource(cfg: ServerConfig, sessionId: string, path: string, version: number): { uri: string; headers: Record<string, string> } | undefined {
+	const route = artifactFilePath(sessionId, path, { raw: true });
+	if (!route) return undefined;
+	return { uri: `${httpBase(cfg)}${route}&artifactVersion=${version}`, headers: authHeaders(cfg) };
 }
 
 /**
@@ -1249,6 +1390,7 @@ export type AgentCatalog = {
 };
 
 export type AgentModelInfo = {
+	unavailableReason?: string;
 	id: string;
 	label: string;
 	isDefault?: boolean;
@@ -1256,6 +1398,8 @@ export type AgentModelInfo = {
 	/** The effort levels this model takes, lowest first; absent for one that takes none. */
 	efforts?: string[];
 	defaultEffort?: string;
+	/** The model can run on the provider's faster tier, so a new task may start in Fast mode. */
+	supportsFast?: boolean;
 };
 export type AgentModelCatalog = {
 	agentId: string;
@@ -1269,12 +1413,24 @@ export type AgentModelCatalog = {
 	refreshRecommended?: boolean;
 	refreshState?: "idle" | "queued" | "refreshing" | "error";
 	warning?: string;
+	/** Cloud starts a session on the default row itself when none is sent. */
+	cloudAppliesDefault?: boolean;
 };
 
 export type AOSettings = {
 	defaultSessionMode: SessionMode;
 	chatHarnesses: string[];
+	/** Undefined for a machine from before Orchestrator V2. */
+	orchestratorMode?: OrchestratorMode;
+	/** What an orchestrator notifies about, on this machine. Undefined before V2. */
+	orchestratorNotifications?: OrchestratorNotifications;
+	/** The agent, model and effort Settings names as the machine's default; undefined where none is set. */
+	standaloneDefault?: { agent: string; model?: string; effort?: string };
+	/** Each agent's default permission mode from Settings, where one is set. */
+	harnessPermissions?: Record<string, string>;
 };
+
+export type OrchestratorNotifications = { needsYou: boolean; routines: boolean };
 
 export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
 	const res = await req(cfg, `${API}/settings`);
@@ -1282,7 +1438,36 @@ export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
 	return {
 		defaultSessionMode: data?.defaultSessionMode === "tui" ? "tui" : "chat",
 		chatHarnesses: Array.isArray(data?.chatHarnesses) ? data.chatHarnesses.filter((value: unknown): value is string => typeof value === "string") : [],
+		orchestratorMode: parseOrchestratorMode(data?.orchestratorMode),
+		orchestratorNotifications: parseOrchestratorNotifications(data?.orchestratorNotifications),
+		standaloneDefault: parseStandaloneDefault(data?.standaloneDefault),
+		harnessPermissions: parseHarnessPermissions(data?.harnessDefaults),
 	};
+}
+
+function parseHarnessPermissions(value: unknown): Record<string, string> | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const entries = Object.entries(value as Record<string, { permissions?: unknown } | null>).flatMap(([agent, entry]) => (typeof entry?.permissions === "string" && entry.permissions ? [[agent, entry.permissions] as const] : []));
+	return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+function parseStandaloneDefault(value: unknown): AOSettings["standaloneDefault"] {
+	const raw = value as { agent?: unknown; model?: unknown; effort?: unknown } | null | undefined;
+	if (typeof raw?.agent !== "string" || !raw.agent) return undefined;
+	return { agent: raw.agent, ...(typeof raw.model === "string" && raw.model ? { model: raw.model } : {}), ...(typeof raw.effort === "string" && raw.effort ? { effort: raw.effort } : {}) };
+}
+
+function parseOrchestratorNotifications(value: unknown): OrchestratorNotifications | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const raw = value as { needsYou?: unknown; routines?: unknown };
+	return { needsYou: raw.needsYou !== false, routines: raw.routines === true };
+}
+
+/** Switches what this machine's orchestrators notify about; answers the saved choice. */
+export async function setOrchestratorNotifications(cfg: ServerConfig, update: Partial<OrchestratorNotifications>): Promise<OrchestratorNotifications> {
+	const res = await req(cfg, `${API}/settings/orchestrator-notifications`, { method: "PATCH", body: JSON.stringify(update) });
+	const data = await res.json().catch(() => undefined);
+	return parseOrchestratorNotifications(data?.orchestratorNotifications) ?? { needsYou: true, routines: false, ...update };
 }
 
 /**
@@ -1366,6 +1551,17 @@ export async function getAgentModels(cfg: ServerConfig, agent: string, projectId
 }
 
 /**
+ * The permission modes each agent's chat runs in, as the machine checked them
+ * (desktop's useChatPermissionModes): what a switch to that agent can start
+ * in. An agent whose check has not finished is left out.
+ */
+export async function getChatPermissionModes(cfg: ServerConfig, agents: readonly string[]): Promise<Map<string, ApprovalMode[]>> {
+	const res = await req(cfg, `${API}/agents/chat/permission-modes?agents=${encodeURIComponent(agents.join(","))}`);
+	const body = await res.json() as { agents?: { agent: string; modes: ApprovalMode[] }[] };
+	return new Map((body.agents ?? []).map((entry) => [entry.agent, entry.modes]));
+}
+
+/**
  * The skills an agent offers in a project before any session of it runs, read
  * by the machine from the agent's own skill folders: the new task page's "/"
  * list. Without a project only the user's own skills come back. A machine on a
@@ -1395,7 +1591,15 @@ export async function refreshAgentModels(cfg: ServerConfig, agent: string, proje
 // its dispatcher can deliver OS push notifications. Keyed daemon-side by install ID.
 export async function registerPushDevice(
 	cfg: ServerConfig,
-	device: { token: string; platform?: string; deviceName?: string; hostName?: string },
+	device: {
+		token: string;
+		platform?: string;
+		deviceName?: string;
+		hostName?: string;
+		onlyHost?: boolean;
+		/** What this phone wants pushed from the machine; an older daemon ignores it. */
+		notifications?: { enabled: boolean; mutedKinds: string[] };
+	},
 ): Promise<void> {
 	const installId = await getInstallId();
 	await req(cfg, `${API}/push/devices`, {
@@ -1470,7 +1674,8 @@ export type NotificationType =
 	| "pr_closed_unmerged"
 	| "review_completed"
 	| "review_changes_requested"
-	| "browser_approval";
+	| "turn_finished"
+	| "orchestrator_message";
 
 export type NotificationRecord = {
 	id: string;
@@ -1531,6 +1736,8 @@ export async function markAllNotificationsRead(cfg: ServerConfig, ids?: string[]
 // 8s poll. Shape mirrors SessionPRSummary in
 // backend/internal/httpd/controllers/dto.go.
 
+export type { PRCheck, PRCheckStatus };
+export type PRMergeQueueEntry = PRMergeQueueFacts;
 export type PRFailingCheck = { name: string; status?: string; conclusion?: string; url?: string };
 export type PRConflictFile = { path: string; url?: string };
 export type PRReviewCommentLink = {
@@ -1583,7 +1790,12 @@ export type SessionPRSummary = {
 	additions: number;
 	deletions: number;
 	changedFiles: number;
-	ci: { state: "unknown" | "pending" | "passing" | "failing"; failingChecks: PRFailingCheck[] };
+	ci: {
+		state: "unknown" | "pending" | "passing" | "failing";
+		failingChecks: PRFailingCheck[];
+		/** Every check on the head commit, once details load; absent from Cloud, which lists only failures. */
+		checks?: PRCheck[];
+	};
 	review: {
 		decision: "none" | "approved" | "changes_requested" | "review_required";
 		hasUnresolvedHumanComments: boolean;
@@ -1606,14 +1818,55 @@ export type SessionPRSummary = {
 		conflictFiles?: PRConflictFile[];
 	};
 	updatedAt?: string;
+	/** Its place in the base branch's merge queue, while it waits there. */
+	mergeQueue?: PRMergeQueueEntry | null;
+	/** The base branch merges through a queue: merging adds the PR to it. */
+	mergeQueueRequired?: boolean;
+	/** The PR's body as the forge has it, markdown; cut short when descriptionTruncated. */
+	description?: string;
+	descriptionTruncated?: boolean;
+	createdAt?: string;
+	commitCount?: number;
 };
 
-/** Squash-merges a session PR the way desktop does, fenced to the head commit on screen. */
-export async function mergeSessionPR(cfg: ServerConfig, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">): Promise<void> {
-	if (!pr.headSha) throw new Error(`PR #${pr.number} has no head commit yet; refresh and try again.`);
-	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/merge`, {
+export type PRMergeMethod = "squash" | "merge" | "rebase";
+
+/**
+ * Merges a session PR the way desktop does, fenced to the head commit on
+ * screen: squash unless told otherwise. A PR whose repository needs a merge
+ * queue joins it instead, and `queued` says so. allowNoChecks lets the daemon
+ * merge a PR nothing checks, which the page only offers once it has settled.
+ */
+export async function mergeSessionPR(cfg: ServerConfig, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">, options: { method?: PRMergeMethod } = {}): Promise<{ queued: boolean }> {
+	if (!pr.headSha) throw new AoError("PR_HEAD_UNKNOWN", `PR #${pr.number} has no head commit yet; refresh and try again.`);
+	const res = await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/merge`, {
 		method: "POST",
-		body: JSON.stringify({ prUrl: pr.url, expectedHeadSha: pr.headSha }),
+		body: JSON.stringify({ prUrl: pr.url, expectedHeadSha: pr.headSha, method: options.method ?? "squash", allowNoChecks: true }),
+	});
+	const data = await res.json().catch(() => undefined);
+	return { queued: Boolean(data?.queue) };
+}
+
+export type PRStateAction = "close" | "reopen" | "ready" | "draft";
+
+/** Closes, reopens, marks ready or converts to draft, as desktop's state menu does. */
+/** The state the change left the PR in, as the daemon says: reopening a closed draft leaves a draft. */
+export async function changePRState(cfg: ServerConfig, pr: { number: number; url: string }, action: PRStateAction): Promise<PRChangedState | undefined> {
+	const res = await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/state`, {
+		method: "POST",
+		body: JSON.stringify({ prUrl: pr.url, action }),
+	});
+	const state: unknown = (await res.json().catch(() => undefined))?.state;
+	return state === "open" || state === "draft" || state === "closed" ? state : undefined;
+}
+
+export type PRChangedState = "open" | "draft" | "closed";
+
+/** Takes the PR out of its base branch's merge queue. */
+export async function dequeuePR(cfg: ServerConfig, pr: { number: number; url: string }): Promise<void> {
+	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/dequeue`, {
+		method: "POST",
+		body: JSON.stringify({ prUrl: pr.url }),
 	});
 }
 
@@ -1815,6 +2068,16 @@ export async function unpinSession(cfg: ServerConfig, id: string): Promise<void>
 	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/pin`, { method: "DELETE" });
 }
 
+/** Reads a session up to the reply the app showed; a newer reply stays unread. */
+export async function markSessionRead(cfg: ServerConfig, id: string, upTo: string): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ upTo }) });
+}
+
+/** Marks a session's last reply unread again. */
+export async function markSessionUnread(cfg: ServerConfig, id: string): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ unread: true }) });
+}
+
 /** Automatically launch a review whenever this session's PR head changes. */
 export async function setSessionAutoReview(cfg: ServerConfig, id: string, enabled: boolean): Promise<DashboardSession> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/auto-review`, {
@@ -1918,7 +2181,7 @@ export async function sendMessage(cfg: ServerConfig, id: string, message: string
 
 export async function spawnSession(
 	cfg: ServerConfig,
-	opts: { projectId?: string; prompt?: string; issueId?: string; harness?: string; model?: string; effort?: string; approvalMode?: ApprovalMode; mode?: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
+	opts: { projectId?: string; prompt?: string; issueId?: string; harness?: string; model?: string; effort?: string; fastMode?: boolean; approvalMode?: ApprovalMode; mode?: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
 ): Promise<DashboardSession> {
 	const res = await setupReq(cfg, `${API}/sessions`, {
 		method: "POST",
@@ -1932,6 +2195,9 @@ export async function spawnSession(
 			harness: opts.harness || undefined,
 			model: opts.model || undefined,
 			effort: opts.effort || undefined,
+			// Sent only when on, as desktop sends it: the daemon refuses Fast mode
+			// for a model without a faster tier, and off is the default anyway.
+			fastMode: opts.fastMode || undefined,
 			accountId: opts.accountId || undefined,
 			// Omitted keeps the project's policy (Auto when it names none).
 			approvalMode: opts.approvalMode || undefined,
@@ -1968,7 +2234,7 @@ export async function getSession(cfg: ServerConfig, id: string): Promise<Dashboa
 
 export async function delegateTask(
 	cfg: ServerConfig,
-	opts: { projectId: string; brief: string; agent?: string; model?: string; effort?: string; approvalMode?: ApprovalMode; mode: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
+	opts: { projectId: string; brief: string; agent?: string; model?: string; effort?: string; fastMode?: boolean; approvalMode?: ApprovalMode; mode: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
 ): Promise<DashboardSession> {
 	const res = await setupReq(cfg, `${API}/orchestrators/delegate`, {
 		method: "POST",
@@ -1979,6 +2245,8 @@ export async function delegateTask(
 			agent: opts.agent || undefined,
 			model: opts.model || undefined,
 			effort: opts.effort || undefined,
+			// Only when on, as spawnSession sends it.
+			fastMode: opts.fastMode || undefined,
 			accountId: opts.accountId || undefined,
 			approvalMode: opts.approvalMode || undefined,
 			mode: opts.mode,
@@ -2015,12 +2283,132 @@ export async function launchOrchestrator(
 		projectId: o.projectId ?? projectId,
 		projectName: o.projectName ?? projectId,
 		// Legacy mobile presentation field: here this means "the orchestrator is
-		// active", not that a Chat session owns a tmux runtime handle.
+		// active", not that a Chat session owns a terminal.
 		hasRuntime: true,
 		isTerminal: false,
 		// The daemon's reply names no mode; the next board refresh carries the one it chose.
 		mode: o.mode === "tui" ? "tui" : o.mode === "chat" ? "chat" : mode ?? "chat",
 	};
+}
+
+/** Gets a V2 project orchestrator's home session into Chat: one step, asked again until it answers ready. */
+export async function ensureOrchestratorChat(cfg: ServerConfig, projectId: string): Promise<EnsureChatAnswer> {
+	const res = await setupReq(cfg, `${API}/projects/${encodeURIComponent(projectId)}/orchestrator/ensure-chat`, { method: "POST", body: "{}" });
+	return parseEnsureChat(await res.json());
+}
+
+/** What a new orchestrator is made with: its name, look token ("violet.listener"), objective and the agent it runs. */
+export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string; agent?: { id: string; model?: string; mode?: string; effort?: string } };
+
+/**
+ * Creates a V2 orchestrator on a machine: a project in a folder Orchestrator
+ * owns, with no repos yet, its identity already set up. Answers its project id.
+ */
+export async function createOrchestratorProject(cfg: ServerConfig, input: NewOrchestratorInput): Promise<string> {
+	const name = input.name.trim();
+	const objective = input.objective?.trim();
+	const orchestrator = input.agent ? orchestratorRole(input.agent) : undefined;
+	const res = await setupReq(cfg, `${API}/projects`, {
+		method: "POST",
+		body: JSON.stringify({
+			path: "",
+			name,
+			repos: [],
+			config: { identity: { name, color: input.color, setUp: true, ...(objective ? { objective, ...(input.objectiveTemplate ? { objectiveTemplate: input.objectiveTemplate } : {}) } : {}) }, ...(orchestrator ? { orchestrator } : {}) },
+		}),
+	});
+	const data = (await res.json()) as { project?: { id?: unknown } };
+	if (typeof data.project?.id !== "string") throw new AoError("ORCHESTRATOR_CREATE_NO_ID", "The machine didn't say which orchestrator it made.");
+	return data.project.id;
+}
+
+function orchestratorRole(agent: NonNullable<NewOrchestratorInput["agent"]>) {
+	return { agent: agent.id, agentConfig: { ...(agent.model ? { model: agent.model } : {}), ...(agent.mode ? { mode: agent.mode } : {}), ...(agent.effort ? { effort: agent.effort } : {}) } };
+}
+
+/** Sets the agent an orchestrator runs, or its machine's default when none. */
+export async function setOrchestratorAgent(cfg: ServerConfig, projectId: string, agent: NewOrchestratorInput["agent"]): Promise<void> {
+	const path = `${API}/projects/${encodeURIComponent(projectId)}`;
+	const { project } = (await (await req(cfg, path)).json()) as { project?: { config?: Record<string, unknown>; configRevision?: string } };
+	const { orchestrator: _previous, ...config } = project?.config ?? {};
+	await req(cfg, `${path}/config`, {
+		method: "PUT",
+		body: JSON.stringify({ config: agent ? { ...config, orchestrator: orchestratorRole(agent) } : config, ...(project?.configRevision ? { baseRevision: project.configRevision } : {}) }),
+	});
+}
+
+/** Changes any of an orchestrator's name, look, objective, its template and rules. */
+/** Saves the identity; resolves to the identity the machine stored, or undefined when its answer names none. */
+export async function setOrchestratorIdentity(cfg: ServerConfig, projectId: string, body: { name?: string; color?: string; objective?: string; objectiveTemplate?: string; objectiveRules?: string; setUp?: boolean }): Promise<OrchestratorIdentity | undefined> {
+	const path = `${API}/projects/${encodeURIComponent(projectId)}/identity`;
+	let res: Response;
+	try {
+		res = await req(cfg, path, { method: "PATCH", body: JSON.stringify(body) });
+	} catch (cause) {
+		// A daemon from before objectiveTemplate refuses the field; the objective still saves without it.
+		if (body.objectiveTemplate === undefined || !(cause instanceof ApiError) || cause.code !== "INVALID_JSON") throw cause;
+		const { objectiveTemplate: _template, ...rest } = body;
+		res = await req(cfg, path, { method: "PATCH", body: JSON.stringify(rest) });
+	}
+	const answer = await res.json().catch(() => undefined) as { project?: { identity?: unknown } } | undefined;
+	return parseOrchestratorIdentity(answer?.project?.identity);
+}
+
+const MAX_REPO_NAME_ATTEMPTS = 50;
+/** The daemon's limit on a repo's name. */
+const MAX_REPO_NAME_LENGTH = 64;
+
+/**
+ * Adds a folder on the machine to a project; one already in it is not an error.
+ * A taken name is tried again as name-2, as the desktop does: the daemon checks
+ * names first, so only a free one shows that the folder itself is already there.
+ */
+export async function addProjectRepo(cfg: ServerConfig, projectId: string, path: string): Promise<void> {
+	const base = path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+	for (let attempt = 1; ; attempt += 1) {
+		const suffix = `-${attempt}`;
+		const body = attempt === 1 ? { path } : { path, name: `${base.slice(0, MAX_REPO_NAME_LENGTH - suffix.length)}${suffix}` };
+		try {
+			await setupReq(cfg, `${API}/projects/${encodeURIComponent(projectId)}/repos`, { method: "POST", body: JSON.stringify(body) });
+			return;
+		} catch (cause) {
+			const code = cause instanceof ApiError ? cause.code : undefined;
+			if (code === "PROJECT_REPO_ALREADY_ADDED") return;
+			if (code !== "PROJECT_REPO_NAME_TAKEN" || attempt >= MAX_REPO_NAME_ATTEMPTS) throw cause;
+		}
+	}
+}
+
+/** A repo an orchestrator's agents work in. One that came with its folder can't be removed. */
+export type ProjectRepo = { name: string; path?: string; fixed: boolean };
+
+export async function listProjectRepos(cfg: ServerConfig, projectId: string): Promise<ProjectRepo[]> {
+	const res = await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/repos`);
+	const data = (await res.json()) as { repos?: { name: string; sourcePath?: string; relativePath?: string; origin?: string }[] };
+	return (data.repos ?? []).map((repo) => ({ name: repo.name, path: repo.sourcePath || repo.relativePath, fixed: repo.origin !== "added" }));
+}
+
+export async function removeProjectRepo(cfg: ServerConfig, projectId: string, name: string): Promise<void> {
+	await setupReq(cfg, `${API}/projects/${encodeURIComponent(projectId)}/repos/${encodeURIComponent(name)}`, { method: "DELETE" });
+}
+
+/** Work an orchestrator does on a schedule. */
+export type OrchestratorRoutine = { id: string; name: string; scheduleText: string; paused: boolean; lastResult?: string };
+
+/** The routines a user gave it, without those Orchestrator runs for its objective. A machine too old for routines lists none. */
+export async function listProjectRoutines(cfg: ServerConfig, projectId: string): Promise<OrchestratorRoutine[]> {
+	try {
+		const res = await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/routines`);
+		const { routines = [] } = (await res.json()) as { routines?: (OrchestratorRoutine & { objectiveManaged?: boolean })[] };
+		return routines.filter((routine) => !routine.objectiveManaged);
+	} catch (cause) {
+		if (cause instanceof ApiError && (cause.status === 404 || cause.status === 501)) return [];
+		throw cause;
+	}
+}
+
+export async function setRoutinePaused(cfg: ServerConfig, projectId: string, routineId: string, paused: boolean): Promise<void> {
+	await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/routines/${encodeURIComponent(routineId)}/pause`, { method: "POST", body: JSON.stringify({ paused }) });
 }
 
 export async function mergePR(cfg: ServerConfig, pr: DashboardPR): Promise<void> {
@@ -2039,17 +2427,3 @@ export async function pingServer(cfg: ServerConfig): Promise<number> {
 // Derived status helpers live in sessionStatus.ts so pure modules can import
 // them; re-exported here because call sites reach for them via api.
 export { attentionOf, isTerminalStatus, sessionTitle } from "./sessionStatus";
-
-// Project ids carry a generated hash suffix (`my-app_98d163a851`), which is
-// wider than a phone card. Middle-truncate: a plain tail-cut would drop the hash
-// and make two projects sharing a base name render identically, so keep the head
-// (the readable part) AND the tail (the part that disambiguates).
-const MAX_LABEL = 20;
-
-export function shortLabel(value: string, max = MAX_LABEL): string {
-	if (value.length <= max) return value;
-	const keep = max - 1; // room for the ellipsis
-	const head = Math.ceil(keep / 2);
-	const tail = Math.floor(keep / 2);
-	return `${value.slice(0, head)}…${value.slice(value.length - tail)}`;
-}
