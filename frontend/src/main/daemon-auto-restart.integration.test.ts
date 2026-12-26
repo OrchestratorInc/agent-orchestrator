@@ -5,7 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { daemonExitWasUngraceful, planDaemonAutoRestart } from "./daemon-auto-restart";
+import { daemonExitWasUngraceful, daemonOutputIndicatesRequestedStop, planDaemonAutoRestart } from "./daemon-auto-restart";
 import { keepDaemonAlive } from "./daemon-owner";
 import { createListenPortScanner, parseRunFile } from "../shared/daemon-discovery";
 import { resolveDaemonFromPort, type DaemonProbe, type DaemonProber } from "../shared/daemon-attach";
@@ -113,7 +113,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		spawn, daemonEnv, browserRuntimeToken: "test-only", createListenPortScanner,
 		RUN_FILE_FRESHNESS_SKEW_MS: 1000, RUN_FILE_POLL_MS: 100, PORT_DISCOVERY_TIMEOUT_MS: 5000, DAEMON_PROBE_TIMEOUT_MS: 2000,
 		DAEMON_RESTART_STOP_TIMEOUT_MS: 5000, appendDaemonOutput: vi.fn(), slowDaemonStartupStatus: () => ({ state: "starting" }),
-		planDaemonAutoRestart, daemonExitWasUngraceful, disposeBrowserRuntimeLink: vi.fn(), captureSideChatState: async () => undefined,
+		planDaemonAutoRestart, daemonExitWasUngraceful, daemonOutputIndicatesRequestedStop, disposeBrowserRuntimeLink: vi.fn(), captureSideChatState: async () => undefined,
 		desktopQuit: { handleBeforeQuit: () => false }, exitFeedbackGate: { intercept: () => false }, chatDraftFlushGate: { intercept: () => false }, chatDraftRisks: [], chatDraftQuitConfirmed: false, browserCleanupComplete: true,
 		disposeBrowserStreamLink: vi.fn(), trayLifecycle: { dispose: vi.fn() }, launchTiming: { mark: vi.fn() },
 		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, shutdownDaemonForDesktopQuit,
@@ -135,6 +135,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		},
 		setShellEnvReady(promise: Promise<void>) { shellEnvReady = promise; },
 		setMarker(value: string | Error) { marker = value; },
+		setOutput(value: string) { vm.runInContext(`daemonOutput = ${JSON.stringify(value)}`, context); },
 		quitTelemetry, shutdownDaemonForDesktopQuit,
 		setUpdateRestart(value: boolean) { updateRestart = value; },
 		markPreserveAgentsOnQuit: () => vm.runInContext("preserveAgentsOnQuit = true", context),
@@ -617,10 +618,16 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		expect(h.spawn).toHaveBeenCalledTimes(2);
 		expect(h.lifecycleLog).toHaveBeenCalledWith("daemon_restart_decision", expect.objectContaining({ code: 1, decision: "restart", cause: "scope_launch_failed", fallback: "oom_score_adj" }));
 		expect(h.lifecycleLog).toHaveBeenCalledWith("daemon_spawn", expect.objectContaining({ trigger: "scope_fallback" }));
-		// The retry is not a scoped launch, so a second early exit is an ordinary failure.
+		// The retry is not a scoped launch, so a second early exit is an ordinary failure
+		// (not an immediate scope fallback).
 		h.crash(1, null);
-		await vi.advanceTimersByTimeAsync(5000);
+		await vi.advanceTimersByTimeAsync(0);
 		expect(h.spawn).toHaveBeenCalledTimes(2);
+		expect(h.lifecycleLog).toHaveBeenCalledWith("daemon_restart_decision", expect.objectContaining({
+			code: 1, decision: "restart", cause: "ungraceful_exit",
+		}));
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(h.spawn).toHaveBeenCalledTimes(3);
 	});
 
 	it("keeps an automatic restart's intent when its scoped launch falls back", async () => {
@@ -674,15 +681,33 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		expect(h.lifecycleLog).toHaveBeenCalledWith("daemon_restart_decision", expect.objectContaining({ cause: "ungraceful_exit", decision: "restart" }));
 	});
 
-	it("labels a nonzero exit without a run file distinctly from a graceful one", async () => {
+	it("auto-restarts a nonzero exit without a run file", async () => {
 		const h = setup();
 		await h.start();
 		h.setMarker(Object.assign(new Error("missing"), { code: "ENOENT" }));
+		h.setOutput("acceptex: The I/O operation has been aborted because of either a thread exit or an application request.\n");
 		h.crash(1, null);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.lifecycleLog).toHaveBeenCalledWith("daemon_restart_decision", expect.objectContaining({
+			code: 1, runFilePresent: false, decision: "restart", cause: "ungraceful_exit",
+		}));
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(h.spawn).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		{ name: "already_running output", code: 1, output: "daemon already running (pid 99, port 3001); refusing to start\n" },
+		{ name: "data_dir_locked exit code", code: 75, output: "" },
+	])("does not restart a nonzero exit without a run file when $name indicates another daemon is running", async ({ code, output }) => {
+		const h = setup();
+		await h.start();
+		h.setMarker(Object.assign(new Error("missing"), { code: "ENOENT" }));
+		h.setOutput(output);
+		h.crash(code, null);
 		await vi.advanceTimersByTimeAsync(2000);
 		expect(h.spawn).toHaveBeenCalledTimes(1);
 		expect(h.lifecycleLog).toHaveBeenCalledWith("daemon_restart_decision", expect.objectContaining({
-			code: 1, decision: "no_restart", cause: "nonzero_exit_without_run_file",
+			code, runFilePresent: false, decision: "no_restart", cause: "another_daemon_running",
 		}));
 	});
 
@@ -753,13 +778,18 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		}
 	});
 
-	it("honors a graceful nonzero CLI stop", async () => {
+	it("does not restart after a keep-alive CLI stop times out with empty output", async () => {
 		const h = setup();
+		h.env.AO_KEEP_DAEMON = "1";
 		await h.start();
 		h.setMarker(Object.assign(new Error("missing"), { code: "ENOENT" }));
-		h.crash(1);
+		h.setOutput("");
+		h.crash(76);
 		await vi.advanceTimersByTimeAsync(2000);
 		expect(h.spawn).toHaveBeenCalledTimes(1);
+		expect(h.lifecycleLog).toHaveBeenCalledWith("daemon_restart_decision", expect.objectContaining({
+			code: 76, runFilePresent: false, decision: "no_restart", cause: "requested_stop",
+		}));
 	});
 
 	it("manual Start cancels a pending timer and resets the crash budget", async () => {

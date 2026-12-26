@@ -3,6 +3,7 @@ package httpd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -562,5 +566,257 @@ func TestBindIPv6LoopbackOnlyForTheLoopbackHost(t *testing.T) {
 	if ln := bindIPv6Loopback(config.Config{Host: "localhost"}, primary, discardLogger()); ln != nil {
 		_ = ln.Close()
 		t.Fatal("bound [::1] for a non-loopback-IP host; want nothing")
+	}
+}
+
+type scriptedAcceptListener struct {
+	net.Listener
+	mu        sync.Mutex
+	errors    []error
+	permanent error
+	onError   func()
+}
+
+func (l *scriptedAcceptListener) Accept() (net.Conn, error) {
+	l.mu.Lock()
+	if len(l.errors) > 0 {
+		err := l.errors[0]
+		l.errors = l.errors[1:]
+		cb := l.onError
+		l.mu.Unlock()
+		if cb != nil {
+			cb()
+		}
+		return nil, err
+	}
+	perm := l.permanent
+	cb := l.onError
+	l.mu.Unlock()
+	if perm != nil {
+		if cb != nil {
+			cb()
+		}
+		return nil, perm
+	}
+	return l.Listener.Accept()
+}
+
+func (l *scriptedAcceptListener) pushErrors(errs ...error) {
+	l.mu.Lock()
+	l.errors = append(l.errors, errs...)
+	l.mu.Unlock()
+}
+
+func TestServerRecoversFromTransientAcceptErrors(t *testing.T) {
+	acceptexAbort := &net.OpError{
+		Op:  "accept",
+		Net: "tcp",
+		Err: &os.SyscallError{Syscall: "acceptex", Err: syscall.Errno(995)},
+	}
+	connAbort := &net.OpError{
+		Op:  "accept",
+		Net: "tcp",
+		Err: os.NewSyscallError("accept", syscall.ECONNABORTED),
+	}
+
+	runPath := filepath.Join(t.TempDir(), "running.json")
+	cfg := config.Config{
+		Host:            "127.0.0.1",
+		Port:            0,
+		ShutdownTimeout: 5 * time.Second,
+		RunFilePath:     runPath,
+	}
+	srv, err := NewWithDeps(cfg, discardLogger(), nil, APIDeps{})
+	if err != nil {
+		t.Fatalf("NewWithDeps: %v", err)
+	}
+
+	flaky4 := &scriptedAcceptListener{
+		Listener: srv.listen,
+		errors:   []error{acceptexAbort, connAbort},
+	}
+	srv.listen = flaky4
+
+	var flaky6 *scriptedAcceptListener
+	if srv.listen6 != nil {
+		flaky6 = &scriptedAcceptListener{
+			Listener: srv.listen6,
+			errors:   []error{acceptexAbort, connAbort},
+		}
+		srv.listen6 = flaky6
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	runErr := make(chan error, 1)
+	go func() { runErr <- srv.Run(ctx) }()
+
+	base4 := "http://" + srv.Addr().String()
+	waitForHealth(t, base4)
+
+	// Confirm the consecutive-error budget resets after a successful accept.
+	flaky4.pushErrors(acceptexAbort)
+	waitForHealth(t, base4)
+
+	if flaky6 != nil {
+		base6 := fmt.Sprintf("http://[::1]:%d", srv.boundPort())
+		waitForHealth(t, base6)
+		flaky6.pushErrors(acceptexAbort)
+		waitForHealth(t, base6)
+	}
+
+	cancel()
+	select {
+	case err := <-runErr:
+		if err != nil {
+			t.Fatalf("Run returned error after transient accept recovery: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after context cancel")
+	}
+	if after, _ := runfile.Read(runPath); after != nil {
+		t.Error("run-file still present after clean shutdown; want it removed")
+	}
+}
+
+func TestServerStopsOnPermanentIPv4AcceptError(t *testing.T) {
+	permanentErr := errors.New("permanent accept failure")
+	runPath := filepath.Join(t.TempDir(), "running.json")
+	cfg := config.Config{
+		Host:            "127.0.0.1",
+		Port:            0,
+		ShutdownTimeout: 5 * time.Second,
+		RunFilePath:     runPath,
+	}
+	srv, err := NewWithDeps(cfg, discardLogger(), nil, APIDeps{})
+	if err != nil {
+		t.Fatalf("NewWithDeps: %v", err)
+	}
+	srv.listen = &scriptedAcceptListener{
+		Listener:  srv.listen,
+		permanent: permanentErr,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runErr := make(chan error, 1)
+	go func() { runErr <- srv.Run(ctx) }()
+
+	select {
+	case err := <-runErr:
+		if !errors.Is(err, permanentErr) {
+			t.Fatalf("Run error = %v, want %v", err, permanentErr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not stop on permanent IPv4 accept failure")
+	}
+	if after, _ := runfile.Read(runPath); after != nil {
+		t.Error("run-file still present after permanent listener failure; want it removed")
+	}
+}
+
+func TestServerStopsWhenIPv6ListenerFails(t *testing.T) {
+	requireIPv6Loopback(t)
+	runPath := filepath.Join(t.TempDir(), "running.json")
+	cfg := config.Config{
+		Host:            "127.0.0.1",
+		Port:            0,
+		ShutdownTimeout: 5 * time.Second,
+		RunFilePath:     runPath,
+	}
+	srv, err := NewWithDeps(cfg, discardLogger(), nil, APIDeps{})
+	if err != nil {
+		t.Fatalf("NewWithDeps: %v", err)
+	}
+	if srv.listen6 == nil {
+		closeListeners(srv)
+		t.Skip("IPv6 loopback listener unavailable")
+	}
+	srv.listen6 = &scriptedAcceptListener{
+		Listener:  srv.listen6,
+		permanent: errors.New("permanent ipv6 accept failure"),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runErr := make(chan error, 1)
+	go func() { runErr <- srv.Run(ctx) }()
+
+	select {
+	case err := <-runErr:
+		if err == nil || !strings.Contains(err.Error(), "permanent ipv6 accept failure") {
+			t.Fatalf("Run error = %v, want IPv6 listener failure", err)
+		}
+	case <-time.After(10 * time.Second):
+		cancel()
+		t.Fatal("Run did not stop after IPv6 listener failure")
+	}
+	if info, err := runfile.Read(runPath); err != nil {
+		t.Fatalf("read run-file after IPv6 failure: %v", err)
+	} else if info != nil {
+		t.Fatal("run-file remains after IPv6 listener failure")
+	}
+}
+
+func TestServerPreservesRequestedStopWhenIPv6ListenerFails(t *testing.T) {
+	requireIPv6Loopback(t)
+	runPath := filepath.Join(t.TempDir(), "running.json")
+	srv, err := NewWithDeps(config.Config{Host: "127.0.0.1", Port: 0, ShutdownTimeout: time.Second, RunFilePath: runPath}, discardLogger(), nil, APIDeps{})
+	if err != nil {
+		t.Fatalf("NewWithDeps: %v", err)
+	}
+	if srv.listen6 == nil {
+		closeListeners(srv)
+		t.Skip("IPv6 loopback listener unavailable")
+	}
+	srv.listen6 = &scriptedAcceptListener{Listener: srv.listen6, permanent: errors.New("permanent ipv6 accept failure")}
+	srv.shutdownIntent.Store(true)
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.Run(context.Background()) }()
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, ErrRequestedShutdownTimeout) {
+			t.Fatalf("Run error = %v, want requested-shutdown outcome", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not stop after IPv6 listener failure")
+	}
+}
+
+func TestServerCleanShutdownDuringAcceptBackoff(t *testing.T) {
+	runPath := filepath.Join(t.TempDir(), "running.json")
+	cfg := config.Config{
+		Host:            "127.0.0.1",
+		Port:            0,
+		ShutdownTimeout: 5 * time.Second,
+		RunFilePath:     runPath,
+	}
+	srv, err := NewWithDeps(cfg, discardLogger(), nil, APIDeps{})
+	if err != nil {
+		t.Fatalf("NewWithDeps: %v", err)
+	}
+
+	firstErr := make(chan struct{})
+	var once sync.Once
+	srv.listen = &scriptedAcceptListener{
+		Listener:  srv.listen,
+		permanent: errors.New("transient accept failure"),
+		onError:   func() { once.Do(func() { close(firstErr) }) },
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	runErr := make(chan error, 1)
+	go func() { runErr <- srv.Run(ctx) }()
+
+	<-firstErr
+	cancel()
+
+	select {
+	case err := <-runErr:
+		if err != nil {
+			t.Fatalf("Run returned error during backoff shutdown: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return promptly on shutdown during accept backoff")
 	}
 }

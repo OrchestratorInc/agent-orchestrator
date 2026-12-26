@@ -34,8 +34,9 @@ import (
 // ControlDeps carries the daemon-control hooks the router exposes, such as the
 // callback that requests a graceful shutdown.
 type ControlDeps struct {
-	RequestShutdown      func()
-	RequestAgentShutdown func(appRunID string) bool
+	RequestShutdown       func()
+	MarkShutdownRequested func()
+	RequestAgentShutdown  func(appRunID string) bool
 	// IPv6Loopback reports that the daemon also serves [::1] at its port; the
 	// health probes carry it as ipv6Loopback.
 	IPv6Loopback bool
@@ -238,6 +239,9 @@ func mountControl(r chi.Router, deps ControlDeps) {
 				envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", "DAEMON_OWNER_CHANGED", "This desktop no longer owns the daemon", nil)
 				return
 			}
+		}
+		if deps.MarkShutdownRequested != nil {
+			deps.MarkShutdownRequested()
 		}
 		envelope.WriteJSON(w, http.StatusAccepted, map[string]any{
 			"status":  "shutting_down",
