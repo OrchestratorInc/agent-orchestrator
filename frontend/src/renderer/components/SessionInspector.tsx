@@ -62,6 +62,7 @@ import { SessionArtifactsView, type ArtifactOpenRequest } from "./SessionArtifac
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
+import { PilotTasksForPR } from "./PilotTaskLinks";
 import { openPRTab, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
@@ -1051,7 +1052,11 @@ function BranchWorkElsewhere({ branchPR }: { branchPR: SessionPRSummary }) {
  * while that Developer mode preview is on, else the card as it was before it.
  */
 export function PRSummaryCard(props: ComponentProps<typeof PRViewSummaryCard>) {
-	return usePRViewEnabled() ? <PRViewSummaryCard {...props} /> : <ClassicPRSummaryCard {...props} />;
+	const prView = usePRViewEnabled();
+	return <>
+		{prView ? <PRViewSummaryCard {...props} /> : <ClassicPRSummaryCard {...props} />}
+		<PilotTasksForPR project={props.projectId} url={props.pr.url || props.pr.htmlUrl} />
+	</>;
 }
 
 function PRViewSummaryCard({

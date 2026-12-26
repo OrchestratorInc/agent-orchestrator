@@ -113,7 +113,11 @@ func homeHandler(project string, home *team.PilotHome) http.Handler {
 		execute := home.Worker(peer, hex.EncodeToString(digest[:]))
 		label := r.URL.Query().Get("label")
 		if provider := r.PathValue("provider"); provider != "" {
-			execute = home.NativeWorker(peer, hex.EncodeToString(digest[:]), provider, r.PathValue("session"), label)
+			native := home.NativeWorker
+			if r.PathValue("operation") == "prs" {
+				native = home.NativePullRequestSync
+			}
+			execute = native(peer, hex.EncodeToString(digest[:]), provider, r.PathValue("session"), label)
 		}
 		if execute == nil {
 			envelope.WriteAPIError(w, r, 403, "forbidden", "TASK_FORBIDDEN", "Worker enrollment denied", nil)
@@ -127,7 +131,11 @@ func homeHandler(project string, home *team.PilotHome) http.Handler {
 			}
 			execute = current.Worker(peer, hex.EncodeToString(digest[:]))
 			if provider := r.PathValue("provider"); provider != "" {
-				execute = current.NativeWorker(peer, hex.EncodeToString(digest[:]), provider, r.PathValue("session"), label)
+				native := current.NativeWorker
+				if r.PathValue("operation") == "prs" {
+					native = current.NativePullRequestSync
+				}
+				execute = native(peer, hex.EncodeToString(digest[:]), provider, r.PathValue("session"), label)
 			}
 		}
 		select {
@@ -152,7 +160,14 @@ func homeHandler(project string, home *team.PilotHome) http.Handler {
 		envelope.WriteJSON(w, 200, map[string]json.RawMessage{"result": result})
 	}
 	mux.HandleFunc("POST /worker/v1/{project}/queue", handler)
-	mux.HandleFunc("POST /worker/v1/{project}/sessions/{provider}/{session}/queue", handler)
+	mux.HandleFunc("POST /worker/v1/{project}/sessions/{provider}/{session}/{operation}", func(w http.ResponseWriter, r *http.Request) {
+		switch r.PathValue("operation") {
+		case "queue", "prs":
+			handler(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	})
 	return mux
 }
 

@@ -12,7 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -155,6 +157,16 @@ func TestTeamTaskQueueEmbedded(t *testing.T) {
 	result := queue("worker", `{"action":"next","request_id":"pick"}`)
 	if !strings.Contains(result, `"owner": "worker"`) || !strings.Contains(result, strings.ToLower(host)) {
 		t.Fatal(result)
+	}
+	event := cdc.Event{Type: cdc.EventPRCreated, ProjectID: "demo", SessionID: "session-worker", CreatedAt: time.Now().UTC(),
+		Payload: json.RawMessage(`{"url":"https://github.com/owner/repo/pull/17","state":"open","ci":"pending"}`)}
+	if err := svc.syncPRChange(ctx, nil, event); err != nil {
+		t.Fatal(err)
+	}
+	linked := queue("lead", `{"action":"show","task":"T-1"}`)
+	if !strings.Contains(linked, `"pull_requests": [{"task_id": "T-1", "url": "https://github.com/owner/repo/pull/17"`) ||
+		!strings.Contains(linked, `"ci": "pending"`) {
+		t.Fatalf("missing automatic link and CI state: %s", linked)
 	}
 	_, err = svc.Execute(ctx, "demo", Request{Operation: "queue", SessionID: "session-lead", Arguments: json.RawMessage(`{"action":"claim","task":"T-1"}`)})
 	var conflict *apierr.Error

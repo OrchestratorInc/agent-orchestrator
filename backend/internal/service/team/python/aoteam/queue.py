@@ -5,6 +5,8 @@ import hashlib
 import json
 import re
 import uuid
+from datetime import datetime, timezone
+from urllib.parse import urlsplit, urlunsplit
 
 from .authority import PRINCIPAL, authorize, is_principal
 from .config import ContractError, text
@@ -49,6 +51,16 @@ CREATE TABLE IF NOT EXISTS queue_runs (
  PRIMARY KEY(task,generation)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS queue_active_run ON queue_runs(task) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS queue_runs_by_session ON queue_runs(owner,session,started_at);
+CREATE TABLE IF NOT EXISTS queue_pr_links (
+ task TEXT NOT NULL REFERENCES queue_tasks(id), url TEXT NOT NULL,
+ number INTEGER NOT NULL, repository TEXT NOT NULL,
+ session TEXT, host TEXT NOT NULL, actor TEXT NOT NULL, removed INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(task,url)
+);
+CREATE TABLE IF NOT EXISTS queue_pr_facts (
+ url TEXT PRIMARY KEY, state TEXT NOT NULL, ci TEXT NOT NULL, observed_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS queue_history (
  task TEXT NOT NULL REFERENCES queue_tasks(id), revision INTEGER NOT NULL,
  actor TEXT NOT NULL, created_at TEXT NOT NULL, action TEXT NOT NULL, snapshot TEXT NOT NULL,
@@ -76,13 +88,14 @@ CREATE TABLE IF NOT EXISTS queue_receipts (
 READS = {"list", "show", "tree", "ready", "why", "deps", "thread", "roles"}
 WRITES = {"create", "batch", "split", "edit", "move", "dep_add", "dep_remove", "claim", "next",
           "release", "submit", "review", "cancel", "archive", "restore", "post", "reply", "inbox", "ack",
-          "role_request", "role_set", "role_approve", "role_deny"}
+          "role_request", "role_set", "role_approve", "role_deny", "link_pr", "unlink_pr", "sync_pr"}
 # Queue roles of pilot agents. Each role is also the agent's authority tier.
 QUEUE_ROLES = ("worker", "planner", "orchestrator")
 # Actions that the Principal's desktop can take through its planner certificate.
 # "release" lets the Principal free a claim that a stopped session still holds.
 DESKTOP_ACTIONS = {"list", "show", "tree", "deps", "create", "split", "edit", "move", "dep_add", "dep_remove",
-                   "review", "cancel", "release", "archive", "restore", "roles", "role_set", "role_approve", "role_deny"}
+                   "review", "cancel", "release", "archive", "restore", "roles", "role_set", "role_approve", "role_deny",
+                   "link_pr", "unlink_pr"}
 PRIORITIES = ("P0", "P1", "P2", "P3")
 # Assessment of a task. The levels are coarse on purpose: no points or numbers.
 LEVELS = ("low", "medium", "high")
@@ -314,6 +327,46 @@ def links(db, task, reverse=False, transitive=False, *, effective=False):
     return [r[0] for r in db.execute(walk + " ORDER BY 1", (task,))]
 
 
+def pr_reference(value):
+    try:
+        url = urlsplit(text(value, "PR URL", 2048))
+        port = url.port
+    except ValueError as error:
+        raise ContractError("Supply a valid HTTPS pull request URL") from error
+    parts = url.path.rstrip("/").split("/")[1:]
+    scope = parts[:-2] if parts[-2:-1] == ["pull"] else parts[:-3] if parts[-3:-1] == ["-", "merge_requests"] else []
+    if (url.scheme != "https" or not url.hostname or url.username is not None or url.password is not None
+            or (port is not None and port <= 0) or not re.fullmatch(r"[a-zA-Z0-9.-]+", url.hostname)
+            or len(scope) < 2 or not all(re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", part) for part in scope)
+            or not re.fullmatch(r"[1-9][0-9]{0,8}", parts[-1])):
+        raise ContractError("Supply a valid HTTPS pull request URL")
+    address = url.hostname.lower() + (f":{port}" if port not in (None, 443) else "")
+    if parts[-2] == "pull":
+        address = "github.com" if address == "www.github.com" else address
+        scope = [part.lower() for part in scope]
+    path = "/" + "/".join(scope + parts[len(scope):])
+    return urlunsplit(("https", address, path, "", "")), int(parts[-1]), "/".join(scope)
+
+
+def pr_links(db, task=None):
+    result = {}
+    ancestors = {}
+    for child, parent in db.execute("SELECT task,ancestor FROM queue_split_ancestors WHERE ? IS NULL OR ancestor=? ORDER BY depth",
+                                    (task, task)):
+        ancestors.setdefault(child, []).append(parent)
+    for row in db.execute("""SELECT p.task AS task_id,p.url,p.number,p.repository,p.session,p.host,p.actor,
+                         COALESCE(f.state,'unknown') AS state, COALESCE(f.ci,'unknown') AS ci
+                         FROM queue_pr_links p LEFT JOIN queue_pr_facts f ON f.url=p.url
+                         JOIN queue_tasks t ON t.id=p.task WHERE p.removed=0
+                         AND (? IS NULL OR p.task=? OR p.task IN (SELECT task FROM queue_split_ancestors WHERE ancestor=?))
+                         ORDER BY t.seq,p.url""", (task, task, task)):
+        link = dict(row)
+        child = link["task_id"]
+        for target in (child, *ancestors.get(child, [])):
+            result.setdefault(target, []).append(link)
+    return result
+
+
 def decode(row):
     item = dict(row)
     item["hosts"] = json.loads(item["hosts"])
@@ -451,13 +504,15 @@ def apply_preset(store, db, host, label, agent):
 
 
 class TaskQueue:
-    def __init__(self, store, actor, host, session, hosts=None, *, planner=False):
+    def __init__(self, store, actor, host, session, hosts=None, *, planner=False, display_session=None, pr_sync=False):
         self.store = store
         self.actor = actor
         self.host = text(host, "execution host", 253).lower()
         self.session = session
         self.hosts = hosts
         self.planner = planner
+        self.display_session = display_session or session
+        self.pr_sync = pr_sync
 
     def placement(self, hosts):
         ids = host_list(hosts)
@@ -477,6 +532,8 @@ class TaskQueue:
         request_id = args.pop("request_id", None)
         if action not in READS | WRITES:
             raise ContractError("Unknown queue action")
+        if (action == "sync_pr") != self.pr_sync:
+            raise QueueError("TASK_FORBIDDEN", "Only the session daemon can send pull request state")
         write = action in WRITES
         if request_id is not None:
             text(request_id, "request ID", 128)
@@ -508,7 +565,7 @@ class TaskQueue:
                                   (self.actor, self.session)).fetchone():
                     raise QueueError("TASK_FORBIDDEN", "Agent session is no longer attached")
                 agent = self.store.get(db, "agents", self.actor)
-                if agent["cancelled"] or not agent["enabled"]:
+                if action != "sync_pr" and (agent["cancelled"] or not agent["enabled"]):
                     raise QueueError("TASK_FORBIDDEN", "Agent is paused or cancelled")
             if request_id:
                 digest = hashlib.sha256(json.dumps(arguments, sort_keys=True).encode()).hexdigest()
@@ -546,7 +603,7 @@ class TaskQueue:
         self.store.record(db, decision, "queue." + action, {
             "id": task, "revision": item["revision"], "generation": item["generation"],
             "owner": item["owner"], "state": item["state"], **extra})
-        return {"task": item}
+        return {"task": dict(item, pull_requests=pr_links(db, task).get(task, []))}
 
     def create(self, db, **fields):
         if {"split_parent", "stacked_on"} & fields.keys():
@@ -750,7 +807,8 @@ class TaskQueue:
                    for row in db.execute("SELECT * FROM queue_history WHERE task=? ORDER BY revision", (task,))]
         direct = links(db, task)
         inherited = sorted(set(links(db, task, effective=True)) - set(direct))
-        return {"task": get_task(db, task), "history": history, "dependencies": direct,
+        return {"task": dict(get_task(db, task), pull_requests=pr_links(db, task).get(task, [])),
+                "history": history, "dependencies": direct,
                 "inherited_dependencies": inherited,
                 "dependents": links(db, task, reverse=True)}
 
@@ -782,7 +840,7 @@ class TaskQueue:
             size = min(limit, remaining) if levels else 0
             rows = db.execute("""SELECT * FROM queue_tasks WHERE parent IS ? AND (? OR archived_at IS NULL) ORDER BY seq
                                LIMIT ? OFFSET ?""", (parent, include_archived, size+1, start)).fetchall()
-            children = [decode(row) for row in rows[:size]]
+            children = [dict(decode(row), pull_requests=pull_requests.get(row["id"], [])) for row in rows[:size]]
             remaining -= len(children)
             result["children"] = children
             if len(rows) > size:
@@ -791,8 +849,10 @@ class TaskQueue:
                 expand(child, levels-1)
             return result
 
+        pull_requests = pr_links(db)
         if task is not None:
             root = get_task(db, task)
+            root["pull_requests"] = pull_requests.get(task, [])
             expand(root, depth, offset)
             return {"tasks": [root]}
         root = expand(None, depth, offset)
@@ -812,8 +872,10 @@ class TaskQueue:
         for task, prerequisite in db.execute("SELECT task, prerequisite FROM queue_deps ORDER BY task, prerequisite"):
             prerequisites.setdefault(task, []).append(prerequisite)
         levels = dict(db.execute("SELECT task, 1+max(depth) FROM queue_split_ancestors GROUP BY task"))
+        pull_requests = pr_links(db)
         return {"tasks": [dict(decode(r), dependencies=prerequisites.get(r["id"], []), split_level=levels.get(r["id"], 1),
-                               split_allowed=planner or r["creator"] == self.actor)
+                               split_allowed=planner or r["creator"] == self.actor,
+                               pull_requests=pull_requests.get(r["id"], []))
                           for r in rows if (state is None or r["state"] == state)
                           and (archive == "all" or bool(r["archived_at"]) == (archive == "archived"))
                           and (owner == "any" or r["owner"] == who)
@@ -844,7 +906,7 @@ class TaskQueue:
                 db.execute("UPDATE queue_tasks SET archived_at=?,revision=revision+1 WHERE id=?",
                            (stamp, row["id"]))
                 self.record(db, decision, "archived" if archive else "restored", row["id"])
-        return {"task": get_task(db, task)}
+        return {"task": dict(get_task(db, task), pull_requests=pr_links(db, task).get(task, []))}
 
     def candidates(self, db, task=None):
         # Reads and claims use exactly the same snapshot and eligibility rules.
@@ -855,10 +917,12 @@ class TaskQueue:
                LEFT JOIN queue_tasks p ON p.id=d.prerequisite
                WHERE p.state IS NOT 'done' ORDER BY d.prerequisite"""):
             blocked.setdefault(edge[0], []).append(edge[1])
+        pull_requests = pr_links(db, task)
         items = [get_task(db, task)] if task is not None else (
             decode(row) for row in db.execute(
                 "SELECT * FROM queue_tasks WHERE state='open' AND summary=0 AND split=0 ORDER BY priority,seq"))
         for item in items:
+            item["pull_requests"] = pull_requests.get(item["id"], [])
             reasons = []
             if item["summary"]:
                 reasons.append("summary")
@@ -958,15 +1022,21 @@ class TaskQueue:
                    revision=revision+1,generation=generation+1 WHERE id=?""", (task,))
         return self.record(db, decision, "released", task, reason=text(reason, "reason"))
 
-    def submit(self, db, task, revision, result, evidence):
+    def submit(self, db, task, revision, result, evidence=None, pr=None):
         item, decision = self.transition(db, task, revision, "submit", ("running",))
         if item["execution_host"] != self.host:
             raise QueueError("TASK_FORBIDDEN", "Submit from the owning execution host")
         if high_risk(item["assessment"]) and not item["reviewer"]:
             raise QueueError("TASK_REVIEW_REQUIRED", "A high-risk task needs a review by the principal or by a reviewer that the principal selected")
+        if pr is not None:
+            self.set_pr_link(db, task, pr, restore=True)
+        proof = [text(evidence, "evidence")] if evidence is not None else []
+        supplied = set(proof[0].splitlines()) if proof else set()
+        proof.extend(row[0] for row in db.execute(
+            "SELECT url FROM queue_pr_links WHERE task=? AND removed=0 ORDER BY url", (task,)) if row[0] not in supplied)
         state = "review" if item["reviewer"] else "done"
         db.execute("UPDATE queue_tasks SET state=?,result=?,evidence=?,feedback=NULL,revision=revision+1 WHERE id=?",
-                   (state, text(result, "result"), text(evidence, "evidence"), task))
+                   (state, text(result, "result"), text("\n".join(proof), "evidence"), task))
         response = self.record(db, decision, "submitted", task)
         if state == "done":
             self.complete_parents(db, item, decision)
@@ -996,6 +1066,52 @@ class TaskQueue:
                 AND NOT EXISTS (SELECT 1 FROM queue_tasks WHERE parent=? AND state<>'done')""",
                                     (parent, parent)).rowcount:
             parent = self.record(db, decision, "split_completed", parent)["task"]["parent"]
+
+    def set_pr_link(self, db, task, value, *, restore=False):
+        url, number, repository = pr_reference(value)
+        db.execute("""INSERT INTO queue_pr_links(task,url,number,repository,session,host,actor)
+            VALUES(?,?,?,?,?,?,?) ON CONFLICT(task,url) DO NOTHING""",
+                   (task, url, number, repository, self.display_session, self.host, self.actor))
+        if restore:
+            db.execute("""UPDATE queue_pr_links SET removed=0,session=?,host=?,actor=?
+                WHERE task=? AND url=? AND removed=1""", (self.display_session, self.host, self.actor, task, url))
+        return url
+
+    def link_pr(self, db, task, url):
+        item = get_task(db, task)
+        decision = self.permit(db, "link_pr", item)
+        if item["summary"]:
+            raise ContractError("Link the pull request to a task")
+        return self.record(db, decision, "pr_linked", task, url=self.set_pr_link(db, task, url, restore=True))
+
+    def unlink_pr(self, db, task, url):
+        decision = self.permit(db, "link_pr", get_task(db, task))
+        url, _, _ = pr_reference(url)
+        if not db.execute("UPDATE queue_pr_links SET removed=1 WHERE task=? AND url=? AND removed=0", (task, url)).rowcount:
+            raise ContractError("The task has no link to this pull request")
+        return self.record(db, decision, "pr_unlinked", task, url=url)
+
+    def sync_pr(self, db, url, state, ci, observed_at, associated_at=None):
+        url, _, _ = pr_reference(url)
+        if state not in ("open", "draft", "merged", "closed") or ci not in ("unknown", "passing", "pending", "failing"):
+            raise ContractError("Invalid pull request state")
+        at = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+        if at.tzinfo is None:
+            raise ContractError("Expected a pull request observation time with an offset")
+        stamp = at.astimezone(timezone.utc).isoformat(timespec="microseconds")
+        db.execute("""INSERT INTO queue_pr_facts VALUES(?,?,?,?) ON CONFLICT(url) DO UPDATE SET
+            state=excluded.state, ci=excluded.ci, observed_at=excluded.observed_at
+            WHERE excluded.observed_at >= queue_pr_facts.observed_at""", (url, state, ci, stamp))
+        if associated_at is not None:
+            at = datetime.fromisoformat(associated_at.replace("Z", "+00:00"))
+            for run in db.execute("""SELECT task,started_at,ended_at FROM queue_runs
+                    WHERE owner=? AND session=? AND host=? ORDER BY started_at DESC""",
+                                  (self.actor, self.session, self.host)):
+                if datetime.fromisoformat(run["started_at"]) <= at and (
+                        not run["ended_at"] or at < datetime.fromisoformat(run["ended_at"])):
+                    self.set_pr_link(db, run["task"], url)
+                    break
+        return {}
 
     def cancel(self, db, task, revision, reason):
         item = get_task(db, task)

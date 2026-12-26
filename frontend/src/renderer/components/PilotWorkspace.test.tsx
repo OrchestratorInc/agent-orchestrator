@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { aoBridge } from "../lib/bridge";
-import { PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
+import { PILOT_PROJECT, type PilotTask, type PilotTaskPR } from "../../shared/pilot-tree";
 import type { WorkspaceSummary } from "../types/workspace";
 import { PilotMachinePicker, PilotWorkspace, filterTasks } from "./PilotWorkspace";
 
@@ -270,6 +270,21 @@ it("removes the data of the old manual agent groups", async () => {
 	await screen.findByText("Local chat");
 	expect(localStorage.getItem("ao.pilot.agent-groups." + PILOT_PROJECT)).toBeNull();
 	expect(screen.queryByRole("button", { name: "Add group" })).toBeNull();
+});
+
+it("shows PR and CI state on a task and opens that task from its session", async () => {
+	const request: PilotTaskPR = {
+		task_id: "T-2", url: "https://github.com/owner/repo/pull/17", number: 17, repository: "owner/repo",
+		session: "same", host: "pc", state: "open", ci: "pending",
+	};
+	const task = { ...leaf, pull_requests: [request] };
+	mount(true, undefined, "principal", [{ ...group, children: [task] }]);
+	const link = await screen.findByRole("link", { name: "owner/repo #17" });
+	expect(link).toHaveAttribute("href", request.url);
+	expect(screen.getByText("Open · Pending")).toBeVisible();
+	fireEvent.click(screen.getByText("Local chat"));
+	fireEvent.click(await screen.findByRole("button", { name: "T-2 · Run native check" }));
+	expect(screen.getByText(task.title).closest("button")).toHaveAttribute("aria-current", "true");
 });
 
 it("lists orchestrator sessions in the agent list with an Orchestrator label", async () => {

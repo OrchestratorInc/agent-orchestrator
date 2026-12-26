@@ -150,13 +150,17 @@ func (s *Service) call(ctx context.Context, project domain.ProjectID, session, o
 	}
 	input := map[string]any{"project_id": project, "project_path": resolved.Project.Path,
 		"state_path": state, "session_id": session, "operation": operation, "arguments": arguments}
-	if operation == "queue" {
+	if operation == "queue" || operation == "queue-pr-sync" {
 		// Placement comes from the execution daemon, never from a CLI flag.
 		host, err := os.Hostname()
 		if err != nil {
 			return nil, err
 		}
 		input["execution_host"] = host
+		if operation == "queue-pr-sync" {
+			input["operation"] = "queue"
+			input["queue_pr_sync"] = true
+		}
 	}
 	if session != "" {
 		record, err := s.sessions.GetRecord(ctx, domain.SessionID(session))

@@ -13,6 +13,7 @@ import { CenterPanelShell } from "./CenterPanelShell";
 import { LazyChunkBoundary } from "./LazyChunkBoundary";
 import { Button } from "./ui/button";
 import { chatRole, queueRoleOf, useQueueRoles, useRoleLabel } from "./PilotRoles";
+import { PilotTasksForPR } from "./PilotTaskLinks";
 import { Pressable } from "./ui/pressable";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "./ui/context-menu";
 import { DragTab, PaneDropZones, useTabRowDrop } from "./PilotDrag";
@@ -156,6 +157,7 @@ function SessionTab({ tab }: { tab: Exclude<PilotTab, { kind: "tasks" | "termina
 	const sending = useUiStore(state => state.newChatSending);
 	return <CenterPanelShell className="center-panel-shell--session" notifications topbar={tab.kind === "chat" || sending}>
 		<div className="relative flex min-h-0 flex-1 flex-col">
+			{tab.kind === "chat" && <PilotTasksForPR project={tab.project} session={tab.session} host={tab.host} />}
 			<LazyChunkBoundary>
 				<Suspense fallback={null}>
 					{tab.kind === "chat" ?

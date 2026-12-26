@@ -128,6 +128,10 @@
 .pilot-filters select { background: var(--background); }
 .pilot-tree > ul { overflow: auto; padding: 0 8px 16px; }
 .pilot-tree ul ul { margin-left: 15px; border-left: 1px solid var(--border); padding-left: 4px; }
+.pilot-workspace .pilot-task-links { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 3px 12px; font-size: 12px; }
+.pilot-tree ul .pilot-task-links { margin: 0; border: 0; padding-inline-start: 38px; }
+.pilot-task-links li { display: flex; align-items: baseline; gap: 8px; }
+.pilot-task-links small { color: var(--muted-foreground); }
 .pilot-tree > ul > li + li { border-top: 1px solid var(--border); }
 .pilot-tree .pilot-row { width: 100%; padding: 10px 6px; text-align: left; }
 .pilot-row svg { flex-shrink: 0; }

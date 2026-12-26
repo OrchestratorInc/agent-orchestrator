@@ -517,7 +517,9 @@ class Team:
                 actor, session = self.desktop_actor()
             return TaskQueue(self.store, actor, self.request["execution_host"], session,
                              self.request.get("enrolled_hosts"),
-                             planner=self.request.get("pilot_planner") is True).execute(arguments)
+                             planner=self.request.get("pilot_planner") is True,
+                             display_session=self.request.get("desktop_label"),
+                             pr_sync=self.request.get("queue_pr_sync") is True).execute(arguments)
         if operation == "enable":
             return self.enable(actor, **arguments)
         if operation == "status":

@@ -58,6 +58,9 @@ that checks the parent acceptance criteria. Make it wait for the work it checks.
 If you claim a subtask, read its parent specification with ao task show.
 Open one pull request per implementation subtask. Use main as the base unless
 stacked_on gives an earlier subtask ID. Read that task and use its pull request branch.
+Put a line with Task: T-N in each pull request description. Use your task ID in place of T-N.
+The daemon links tracked pull requests to the task you claimed. Use ao task link-pr
+TASK URL to add a link. Use ao task submit --pr URL to link a pull request at submission.
 Other agents can change only open tasks that they created. Only the principal can archive,
 cancel or review a task, or change a role. To ask for a role change for yourself or another
 agent, run ao task role request AGENT ROLE --reason TEXT. The role changes only after
@@ -128,19 +131,27 @@ func (s *Service) forwardQueue(ctx context.Context, project domain.ProjectID, r 
 	if err != nil {
 		return nil, err
 	}
-	if record.ProjectID != project || !s.linked.matches(project) || record.IsTaskPreparation || record.Mode != domain.SessionModeChat || !queueHarness(record.Harness) {
+	if record.ProjectID != project || !s.linked.matches(project) || !linkedQueueSession(record) {
 		return nil, apierr.Forbidden("TASK_FORBIDDEN", "Only Claude Code, Codex, Muse and Agy chats in the linked project can use this queue")
 	}
+	return s.linked.forward(ctx, record, "queue", r.Arguments)
+}
+
+func linkedQueueSession(record domain.SessionRecord) bool {
+	return !record.IsTaskPreparation && record.Mode == domain.SessionModeChat && queueHarness(record.Harness)
+}
+
+func (q *linkedQueue) forward(ctx context.Context, record domain.SessionRecord, endpoint string, arguments json.RawMessage) (json.RawMessage, error) {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", record.ProjectID, record.ID, record.CreatedAt.UnixNano())))
 	// The label lets the Principal's desktop find the queue role of this chat.
 	// The home never uses it to select the queue identity.
-	url := fmt.Sprintf("%s%s/sessions/%s/%x/queue?label=%s", s.linked.base, project, record.Harness, sum[:16], neturl.QueryEscape(string(record.ID)))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(r.Arguments))
+	url := fmt.Sprintf("%s%s/sessions/%s/%x/%s?label=%s", q.base, record.ProjectID, record.Harness, sum[:16], endpoint, neturl.QueryEscape(string(record.ID)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(arguments))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.linked.client.Do(req)
+	resp, err := q.client.Do(req)
 	offline := apierr.Unavailable("TASK_HOME_UNAVAILABLE", "Queue home unavailable. Retry with the same request ID.")
 	if err != nil {
 		return nil, offline
