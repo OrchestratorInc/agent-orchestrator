@@ -28,11 +28,14 @@ function startRefresh<T>(
 	};
 	signal.addEventListener("abort", clear, { once: true });
 	const run = async () => {
+		const target = { queryKey: key, exact: true };
+		const current = client.getQueryState(key);
+		if (current?.data !== undefined && current.fetchStatus !== "idle") void client.cancelQueries(target);
 		let data: T;
 		try {
 			data = await read(signal);
 			if (signal.aborted) return;
-			await client.cancelQueries({ queryKey: key, exact: true });
+			await client.cancelQueries(target);
 		} catch (error) {
 			if (signal.aborted) return;
 			void reload?.().catch(() => {});

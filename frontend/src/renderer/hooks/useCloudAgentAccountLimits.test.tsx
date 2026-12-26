@@ -139,10 +139,12 @@ describe("usage refresh scope", () => {
 	const local = { id: "local", provider: "codex" };
 	const cloudKey = cloudAgentAccountLimitsQueryKey("https://cloud.test", "user");
 
-	function setup(cloud: boolean) {
+	function setup(cloud: boolean, cached = true) {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000 } } });
-		client.setQueryData(agentAccountsQueryKey, [local]);
-		client.setQueryData(cloudKey, [reading]);
+		if (cached) {
+			client.setQueryData(agentAccountsQueryKey, [local]);
+			client.setQueryData(cloudKey, [reading]);
+		}
 		const hook = renderHook((isCloud: boolean) => {
 			const accounts = useAgentAccounts(!isCloud);
 			const limits = useCloudAgentAccountLimits(isCloud);
@@ -244,22 +246,88 @@ describe("usage refresh scope", () => {
 			expect(client.getQueryData(key)).toEqual([]);
 		});
 
-		it.each(["before", "after"])(`keeps the ${name} refresh when a poll resolves %s it`, async (order) => {
-			const { result, client } = setup(cloud);
+		it.each(["poll first", "manual first", "manual first across environments"])(`keeps the ${name} refresh with an older poll (%s)`, async (order) => {
+			const { result, client, rerender } = setup(cloud);
 			const older = Promise.withResolvers<unknown>();
 			const newer = Promise.withResolvers<unknown>();
 			request.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
 			const poll = client.refetchQueries({ queryKey: key, exact: true });
+			const signal = request.mock.calls[0][1].signal;
 			const refresh = result.current.refresh();
-			if (order === "before") {
+			if (cloud) expect(request.mock.calls[0][0]).toBeUndefined();
+			else expect(request.mock.calls[0][1].params.query).toEqual({ cached: true });
+			if (order === "poll first") {
 				older.resolve(previous);
 				await poll;
 			}
+			if (order === "manual first across environments") rerender(!cloud);
 			newer.resolve(empty);
 			await refresh;
-			older.resolve(previous);
+			if (order !== "poll first") older.resolve(previous);
 			await poll;
 			expect(client.getQueryData(key)).toEqual([]);
+			if (order === "manual first across environments") {
+				expect(result.current.data).toEqual(cloud ? [local] : [reading]);
+				rerender(cloud);
+			}
+			await waitFor(() => expect(result.current.data).toEqual([]));
+			expect(signal?.aborted).toBe(true);
+			expect(request).toHaveBeenCalledTimes(2);
+		});
+
+		it(`preserves the first ${name} load if a simultaneous manual refresh fails`, async () => {
+			const first = Promise.withResolvers<unknown>();
+			request.mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error("offline"));
+			const { result, client } = setup(cloud, false);
+			await expect(result.current.refresh()).rejects.toThrow("offline");
+			expect(request.mock.calls[0][1].signal?.aborted).not.toBe(true);
+			first.resolve(previous);
+			await waitFor(() => expect(client.getQueryData(key)).toEqual(original));
+			expect(request).toHaveBeenCalledTimes(2);
+		});
+
+		it.each(["success", "failure"])(`cancels the older ${name} poll when manual refresh starts and ignores its late %s`, async (outcome) => {
+			const { result, client } = setup(cloud);
+			const older = Promise.withResolvers<unknown>();
+			const manual = Promise.withResolvers<unknown>();
+			request.mockReturnValueOnce(older.promise).mockReturnValueOnce(manual.promise);
+			const poll = client.refetchQueries({ queryKey: key, exact: true });
+			const signal = request.mock.calls[0][1].signal;
+			const refresh = result.current.refresh();
+			const abortedAtStart = signal?.aborted;
+			if (outcome === "success") older.resolve(empty);
+			else older.reject(new Error("late poll"));
+			await poll;
+			const during = client.getQueryState(key);
+			manual.reject(new Error("manual failed"));
+			await expect(refresh).rejects.toThrow("manual failed");
+			expect(during?.status).toBe("success");
+			expect(during?.data).toEqual(original);
+			expect(client.getQueryData(key)).toEqual(original);
+			expect(abortedAtStart).toBe(true);
+			request.mockResolvedValueOnce(empty);
+			await result.current.refresh();
+			expect(client.getQueryData(key)).toEqual([]);
+			expect(request).toHaveBeenCalledTimes(3);
+		});
+
+		it.each(["success", "failure"])(`discards a ${name} poll started during a manual refresh even if it ignores abort with late %s`, async (outcome) => {
+			const { result, client } = setup(cloud);
+			const manual = Promise.withResolvers<unknown>();
+			const pollReply = Promise.withResolvers<unknown>();
+			request.mockReturnValueOnce(manual.promise).mockReturnValueOnce(pollReply.promise);
+			const refresh = result.current.refresh();
+			const poll = client.refetchQueries({ queryKey: key, exact: true });
+			const signal = request.mock.calls[1][1].signal;
+			manual.resolve(empty);
+			await refresh;
+			if (outcome === "success") pollReply.resolve(previous);
+			else pollReply.reject(new Error("late poll"));
+			await poll;
+			expect(client.getQueryData(key)).toEqual([]);
+			expect(client.getQueryState(key)?.status).toBe("success");
+			expect(signal?.aborted).toBe(true);
+			expect(request).toHaveBeenCalledTimes(2);
 		});
 
 		it.each(["success", "failure"])(`discards stale ${name} %s after changing identity and returning`, async (outcome) => {
