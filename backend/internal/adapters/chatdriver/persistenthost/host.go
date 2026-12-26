@@ -493,17 +493,17 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		}
 		d, err := readDescriptor(cfg.DataDir, cfg.SessionID)
 		if err == nil {
-			if compatibleErr := validateDescriptor(cfg, d); compatibleErr != nil {
-				return nil, compatibleErr
+			if err = validateDescriptor(cfg, d); err != nil && processalive.Alive(d.PID) {
+				return nil, err
 			}
-			transport, attachErr := attachSession(ctx, d, false, cfg.newSession)
-			if attachErr == nil {
+		}
+		if err == nil {
+			var transport *Transport
+			if transport, err = attachSession(ctx, d, false, cfg.newSession); err == nil {
 				return transport, nil
 			}
-			lastErr = attachErr
-		} else {
-			lastErr = err
 		}
+		lastErr = err
 		time.Sleep(5 * time.Millisecond)
 	}
 	if d, readErr := readDescriptor(cfg.DataDir, cfg.SessionID); readErr == nil && processalive.Alive(d.PID) {

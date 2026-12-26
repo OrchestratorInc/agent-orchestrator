@@ -664,14 +664,14 @@ func TestExitAgentsOnAccountStopsOnlyThatAccountsRunningAgents(t *testing.T) {
 			ID: domain.SessionID(id), ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
 			Activity: domain.Activity{State: state},
 			Metadata: domain.SessionMetadata{
-				WorkspacePath: "/ws/" + id, RuntimeHandleID: "tmux-" + id, RuntimeLaunchID: "launch-" + id, AgentSessionID: "native-" + id,
+				WorkspacePath: "/ws/" + id, RuntimeHandleID: "pane-" + id, RuntimeLaunchID: "launch-" + id, AgentSessionID: "native-" + id,
 			},
 		}
 	}
 	st.sessions["mer-1"] = session("mer-1", domain.ActivityIdle)
 	st.sessions["mer-2"] = session("mer-2", domain.ActivityIdle)
 	st.sessions["mer-3"] = session("mer-3", domain.ActivityExited)
-	runtime.aliveByHandle = map[string]bool{"tmux-mer-1": true, "tmux-mer-2": true}
+	runtime.aliveByHandle = map[string]bool{"pane-mer-1": true, "pane-mer-2": true}
 	var log []string
 	accounts := newTransitionAccounts(&log)
 	accounts.bound = map[domain.SessionID]string{"mer-1": "acct-b", "mer-2": "device-claude", "mer-3": "acct-b"}
@@ -680,7 +680,7 @@ func TestExitAgentsOnAccountStopsOnlyThatAccountsRunningAgents(t *testing.T) {
 	if err := m.ExitAgentsOnAccount(ctx, "acct-b"); err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(runtime.destroyedIDs) != "[tmux-mer-1]" {
+	if fmt.Sprint(runtime.destroyedIDs) != "[pane-mer-1]" {
 		t.Fatalf("stopped = %v, want only the running agent on the account", runtime.destroyedIDs)
 	}
 	if got := st.sessions["mer-1"]; got.IsTerminated || got.Activity.State != domain.ActivityExited {
@@ -864,7 +864,7 @@ func TestExitAgentsOnAccountRefusesWhileAResumeIsStarting(t *testing.T) {
 	st.sessions["mer-1"] = domain.SessionRecord{
 		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
 		Activity: domain.Activity{State: domain.ActivityExited},
-		Metadata: domain.SessionMetadata{RuntimeHandleID: "tmux-mer-1", RuntimeLaunchID: "launch-1"},
+		Metadata: domain.SessionMetadata{RuntimeHandleID: "pane-mer-1", RuntimeLaunchID: "launch-1"},
 	}
 	var log []string
 	accounts := newTransitionAccounts(&log)

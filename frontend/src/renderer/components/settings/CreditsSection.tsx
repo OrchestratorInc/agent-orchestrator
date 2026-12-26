@@ -15,6 +15,7 @@ import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
 import { formatMoney } from "../../lib/cloud-billing-format";
+import { usageLimitReached } from "../../lib/plan-usage";
 
 /**
  * Usage credits on the Usage page's AO Cloud view: the balance, Top up (any whole number
@@ -45,9 +46,7 @@ export function CreditsSection({ orgId, summary, canChangeOverflow = true, onChe
 	const [error, setError] = useState<string | null>(null);
 	if (!credits?.enabled) return null;
 	const usage = summary.usage;
-	const limitReached = Boolean(usage && (
-		(usage.windowLimitMinutes > 0 && usage.windowUsedMinutes >= usage.windowLimitMinutes) ||
-		(usage.weeklyLimitMinutes > 0 && usage.weeklyUsedMinutes >= usage.weeklyLimitMinutes)));
+	const limitReached = Boolean(usage && usageLimitReached(usage));
 	// Running on credits extends a plan: an account without one (Free) pauses at
 	// the limit either way, so it is offered no switch, unless one is still on.
 	const overflowShown = canChangeOverflow && (summary.entitled || credits.overflowEnabled);
@@ -95,7 +94,7 @@ export function CreditsSection({ orgId, summary, canChangeOverflow = true, onChe
 				<p className="settings-content-row text-control leading-4 text-settings-muted">{t("settings.credits.topUpUnavailable")}</p>
 			) : null}
 			{overflowShown && summary.entitled && limitReached && !credits.overflowEnabled ? (
-				<SettingsRow label={t("settings.credits.limitReached")} description={t("settings.credits.limitReachedDetail")}>
+				<SettingsRow label={t("settings.credits.limitReached")} description={t("settings.credits.limitReachedDetail")} activatesControl={false}>
 					<Button size="sm" variant="secondary" loading={saving} loadingLabel={t("settings.agentAccounts.saving")} onClick={() => void continueOnCredits()}>
 						{t("settings.credits.continueOnCredits")}
 					</Button>

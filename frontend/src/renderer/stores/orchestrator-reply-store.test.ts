@@ -6,6 +6,8 @@ import type { WorkspaceSession } from "../types/workspace";
 import { useOrchestratorReplyState, useOrchestratorReplyStore } from "./orchestrator-reply-store";
 
 const fetchRecentConversation = vi.hoisted(() => vi.fn());
+const mode = vi.hoisted(() => ({ current: "v1" }));
+vi.mock("../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => mode.current }));
 vi.mock("../hooks/useConversation", () => ({ fetchRecentConversation }));
 
 function orchestrator(state: "active" | "idle" | "waiting_input" | "exited", at: string, id = "orch-1", mode: "chat" | "tui" = "chat") {
@@ -19,6 +21,18 @@ function workerTurn(reply: string): ConversationSnapshot {
 		items: [
 			{ kind: "message", id: "m1", turnId: "t1", sequence: 1, revision: 0, role: "user", origin: "automation", streaming: false, createdAt: "2026-11-08T10:05:00Z", text: "Reports since your previous turn:\n\n[done] [Menus](ao://sessions/proj/proj-285)\nMenus render." },
 			{ kind: "message", id: "m2", turnId: "t1", sequence: 2, revision: 0, role: "assistant", origin: "provider", streaming: false, createdAt: "2026-11-08T10:05:30Z", text: reply },
+		],
+	};
+}
+
+function carriedPlan(worked: boolean): ConversationSnapshot {
+	const quiet = workerTurn("Noted.");
+	const plan = (step: { text: string; status: "completed"; worked?: boolean }) => ({ spansTurns: true, steps: [step] });
+	return {
+		...quiet,
+		turns: [
+			{ id: "t0", state: "completed", hasHumanPrompt: true, requestedAt: "2026-11-08T09:58:00Z", completedAt: "2026-11-08T09:59:00Z", plan: plan({ text: "Strip the palette", status: "completed" }) },
+			...quiet.turns.map((turn) => ({ ...turn, plan: plan({ text: "Strip the palette", status: "completed", ...(worked ? { worked } : {}) }) })),
 		],
 	};
 }
@@ -255,6 +269,48 @@ describe("useOrchestratorReplyState", () => {
 		await waitFor(() => expect(hook.result.current).toBe("unread"));
 	});
 
+	it("lights up when worker traffic ticks off the plan", async () => {
+		const ticked = workerTurn("Close-out sent.");
+		fetchRecentConversation.mockResolvedValue({ ...ticked, turns: ticked.turns.map((turn) => ({ ...turn, plan: { steps: [{ text: "Strip the palette", status: "completed" }] } })) });
+		const hook = afterYourReply();
+		hook.rerender({ orchestrator: orchestrator("idle", "2026-11-08T10:05:30Z"), viewing: false, projectId: "project-a" });
+		await waitFor(() => expect(hook.result.current).toBe("unread"));
+	});
+
+	it("stays quiet when worker traffic only re-sends steps an earlier turn finished", async () => {
+		fetchRecentConversation.mockResolvedValue(carriedPlan(false));
+		const hook = afterYourReply();
+		hook.rerender({ orchestrator: orchestrator("idle", "2026-11-08T10:05:30Z"), viewing: false, projectId: "project-a" });
+		await waitFor(() => expect(fetchRecentConversation).toHaveBeenCalled());
+		await act(async () => {});
+		expect(hook.result.current).toBeNull();
+	});
+
+	it("stays quiet when worker traffic only re-sends steps that work outside any turn finished", async () => {
+		const carried = carriedPlan(false);
+		const steps = [{ text: "Strip the palette", status: "completed" as const }, { text: "Update the docs", status: "completed" as const }];
+		fetchRecentConversation.mockResolvedValue({
+			...carried,
+			turns: carried.turns.map((turn) => (turn.id === "t1" ? { ...turn, plan: { spansTurns: true, steps } } : turn)),
+			items: [
+				{ kind: "activity", id: "p0", sequence: 0, revision: 0, activityKind: "plan", status: "completed", summary: "Plan", createdAt: "2026-11-08T09:59:30Z", detail: { spansTurns: true, superseded: true, steps } },
+				...carried.items,
+			],
+		});
+		const hook = afterYourReply();
+		hook.rerender({ orchestrator: orchestrator("idle", "2026-11-08T10:05:30Z"), viewing: false, projectId: "project-a" });
+		await waitFor(() => expect(fetchRecentConversation).toHaveBeenCalled());
+		await act(async () => {});
+		expect(hook.result.current).toBeNull();
+	});
+
+	it("lights up when worker traffic reopens and finishes a step an earlier turn finished", async () => {
+		fetchRecentConversation.mockResolvedValue(carriedPlan(true));
+		const hook = afterYourReply();
+		hook.rerender({ orchestrator: orchestrator("idle", "2026-11-08T10:05:30Z"), viewing: false, projectId: "project-a" });
+		await waitFor(() => expect(hook.result.current).toBe("unread"));
+	});
+
 	it("lights up when the turn that just ended is not recorded yet", async () => {
 		const quiet = workerTurn("Noted.");
 		fetchRecentConversation.mockResolvedValue({ ...quiet, turns: [...quiet.turns, { id: "t2", state: "running", requestedAt: "2026-11-08T10:05:40Z" }] });
@@ -404,6 +460,10 @@ describe("useOrchestratorReplyState", () => {
 		const hook = setup(sent("idle", "2026-11-08T10:00:30Z"));
 		hook.rerender({ orchestrator: sent("active", "2026-11-08T10:01:02Z"), viewing: false, projectId: "project-a" });
 		expect(hook.result.current).toBe("working");
+		mode.current = "v2";
+		hook.rerender({ orchestrator: { ...sent("active", "2026-11-08T10:01:03Z"), kind: "orchestrator" }, viewing: false, projectId: "project-a" });
+		expect(hook.result.current).toBeNull();
+		mode.current = "v1";
 	});
 
 	it("lights up when the settled turns cannot be read", async () => {

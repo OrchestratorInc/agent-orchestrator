@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
 	chatdriveracp "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/claudeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/dockeragentacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeacp"
@@ -49,6 +50,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attention"
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserstream"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
@@ -85,9 +87,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentmcp"
 	awakesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/awake"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/botmention"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudsuggest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/codexplugins"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
 	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
@@ -433,7 +437,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// attach Stream and liveness; the CDC broadcaster feeds the session-state channel. The manager
 	// is handed to httpd, which mounts it at /mux. Raw PTY bytes never flow
 	// through the CDC change_log -- only session-state events do.
-	runtimeAdapter := runtimeselect.New(log, cfg.RunFilePath)
+	runtimeAdapter := runtimeselect.New(cfg.RunFilePath)
+	runtimeselect.StopTmuxPanes(ctx, cfg.DataDir, log)
 	managedPreview := previewserver.New(log, cfg.DataDir)
 	termMgr := terminal.NewManager(runtimeAdapter, cdcPipe.Broadcaster, log)
 	// Agents split the desktop window's panes through this relay; the window
@@ -713,6 +718,14 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		CodexModels: func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatModel, error) {
 			return codexModelDriver.DiscoverModels(listCtx, request.WorkingDir, request.Env)
 		},
+		ACPModelEffortProbes: map[string]modelcatalog.ACPModelEffortProbeFunc{
+			"opencode": func(probeCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+				return opencodeacp.ProbeModelConfigOptions(probeCtx, request, log)
+			},
+			"opencode-v2": func(probeCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+				return opencodev2acp.ProbeModelConfigOptions(probeCtx, request, log)
+			},
+		},
 		ACPOptions: map[string]modelcatalog.ACPOptionListFunc{
 			"opencode": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
 				return opencodeacp.DiscoverConfigOptions(listCtx, request, log)
@@ -856,7 +869,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
 	sessionSvc.SetRemoteHandoffNote(func(ctx context.Context, rec domain.SessionRecord, source string) (string, error) {
-		return chatSvc.MoveNote(ctx, rec, source, "", 0)
+		return chatSvc.MoveNote(ctx, rec, source, "", false, 0)
 	})
 	// Deferred after the sink's Close was registered, so the shutdown rollup is
 	// queued before the exporter drains.
@@ -875,11 +888,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			roots := []int{os.Getpid()}
 			if p := os.Getppid(); p > 1 && os.Getenv("AO_OWNER") == "app" {
 				roots = append(roots, p)
-			}
-			// The tmux server behind AO's sessions detaches and reparents to
-			// init, so it is a descendant of neither of the above.
-			if pid, ok := runtimeAdapter.ServerPID(context.Background()); ok {
-				roots = append(roots, pid)
 			}
 			return roots
 		},
@@ -1065,7 +1073,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
 	lcStack.LCM.SetArchiveOnMergeEnabled(settingsSvc.ArchiveOnMergeEnabled)
 	archiveMergedWorkers := func() {
-		sessions, err := store.ListAllSessions(ctx)
+		sessions, err := store.ListLiveSessions(ctx)
 		if err != nil {
 			log.Warn("archive on merge: list sessions", "err", err)
 			return
@@ -1105,7 +1113,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	reportCoordinator := reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
 		Store:    store,
-		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
+		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store, delivered: chatSvc},
 		Held:     orchestratorevent.PausedCheck(store, settingsSvc.OrchestratorMode),
 		ArtifactDir: func(id domain.SessionID) string {
 			return sessionartifacts.Dir(cfg.DataDir, id)
@@ -1128,13 +1136,29 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	followUpSvc := orchestratorevent.NewFollowUps(store, settingsSvc.OrchestratorMode, func(ctx context.Context, id domain.SessionID, message string) error {
 		return sessionSvc.Send(ctx, id, message, nil)
 	}, nil)
+	followUpSvc.SetSerialize(reportCoordinator.Exclusive)
 	chatSvc.SetReportCoordinator(reportCoordinator)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
 	subagentSessions, ok := sessMgr.(subagentsvc.Sessions)
 	if !ok {
 		return errors.New("wire subagents: session manager cannot end them")
 	}
-	subagents := subagentsvc.New(subagentsvc.Deps{Store: store, Chat: chatSvc, Sessions: subagentSessions, Reports: reportSvc, Logger: log})
+	subagents := subagentsvc.New(subagentsvc.Deps{Store: store, Chat: chatSvc, Sessions: subagentSessions, Reports: reportSvc, Logger: log,
+		Hidden: func(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+			for seen := map[domain.SessionID]bool{}; rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" && !seen[rec.ID]; {
+				seen[rec.ID] = true
+				parent, ok, err := store.GetSession(ctx, rec.ParentSessionID)
+				if err != nil || !ok {
+					return false, err
+				}
+				rec = parent
+			}
+			if rec.Kind != domain.KindOrchestrator {
+				return false, nil
+			}
+			mode, err := settingsSvc.LoadOrchestratorMode(ctx)
+			return mode == domain.OrchestratorModeV2, err
+		}})
 	unsubscribeSubagents := cdcPipe.Broadcaster.Subscribe(subagents.Observe)
 	subagentsDone := subagents.Start(ctx)
 	healthLoop := orchestratorevent.NewHealthLoop(store, wakeFilter.Handle, settingsSvc.OrchestratorMode, nil, log)
@@ -1147,7 +1171,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		ArtifactDir:   func(id domain.SessionID) string { return sessionartifacts.Dir(cfg.DataDir, id) },
 	})
 	reportCoordinator.SetWakeComposer(wakeOutcomes)
-	chatSvc.SetOrchestratorUserMessage(wakeOutcomes.UserMessage)
+	botMentions := botmention.New(botmention.Deps{Store: store, Chat: chatSvc, Mode: settingsSvc.OrchestratorMode, Logger: log})
+	chatSvc.SetOrchestratorUserMessage(joinUserMessageNotes(wakeOutcomes.UserMessage, botMentions.UserMessage))
+	chatSvc.SetOrchestratorReply(wakeOutcomes.TurnReplied)
+	botMentionsDone := botMentions.Start(ctx)
 	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
 	healthLoop.AddTickHook(wakeOutcomes)
 	lcStack.SetOrchestratorTurnEnded(func(rec domain.SessionRecord) { wakeOutcomes.TurnEnded(ctx, rec) })
@@ -1159,6 +1186,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		stop()
 		<-reportDeliveryDone
 		<-subagentsDone
+		<-botMentionsDone
 		<-healthDone
 	}()
 	lcStack.trackerDone = startTrackerIntake(ctx, cfg, store, sessionSvc, tracker, log)
@@ -1334,6 +1362,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// terminal mux) as session panes, but keep their own ids, storage, and
 	// lifetime — see internal/service/shellterm.
 	shellTermSvc := startShellTerminals(ctx, cfg, runtimeAdapter, store, projectSvc, sessionSvc, termMgr, log)
+	if agentSvc != nil {
+		shellTermSvc.SetAgentResolver(agentSvc)
+	}
 	var shellTrackers []shelltermsvc.TerminalTracker
 	// Agents started by hand in a shell give its tab their logo and status.
 	if rt, ok := runtimeAdapter.(shellagent.Runtime); ok {
@@ -1353,6 +1384,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	systemChecks.SetGitHubAuthTerminalOpener(shellTermSvc)
 	agentAuthSvc := agentauth.NewWithAgentResolver(hostCommands, agentSvc, shellTermSvc, cfg.DataDir)
 	defer agentAuthSvc.Close()
+	agentAuthSvc.SetEndpointChanged(func(string) { agentAccountSvc.NotifyCustomEndpointChanged() })
 	agentSvc.SetCodexAccountLoginTerminalOpener(shellTermSvc)
 	agentAccountSvc.SetTerminals(shellTermSvc)
 	agentAccountSvc.SetUILogin(accountUILogin{auth: agentAuthSvc})
@@ -1634,7 +1666,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// for a notification the desktop is already showing.
 	if pushDevices != nil && hostIdentity.HostID != "" {
 		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log).
-			WithAttention(desktopAttention)
+			WithAttention(desktopAttention).
+			WithOrchestrators(pushOrchestrators{sessions: store, settings: settingsSvc, identities: projectSvc}).
+			WithPullRequests(store)
 		dispatcher.SetTelemetry(notificationTelemetry)
 		go func() {
 			defer sentryobs.RecoverBackground()
@@ -1666,9 +1700,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if usageHookQueue != nil {
 		usageHooks = usageHookQueue
 	}
-	deviceSvc := newDeviceService(cfg.DataDir, sessionSvc, log)
-	// Devices are a Developer mode preview: the desktop turns them on through
-	// PUT /devices/availability, and only then do new sessions hear of them.
+	deviceSvc := newDeviceService(cfg.DataDir, sessionSvc, store, log)
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		OrchestratorMode:     settingsSvc.OrchestratorMode,
@@ -1720,6 +1752,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Connectors:         connectorSvc,
 		AOMCP:              aoMCP,
 		AgentAuth:          agentAuthSvc,
+		CodexPlugins: codexplugins.New(codexappserver.NewPluginFactory(func(resolveCtx context.Context) (string, error) {
+			return codexagent.New().ResolveBinary(resolveCtx)
+		}, codexHome, log)),
 		AgentMCP: agentmcp.New(agentmcp.Deps{
 			Binary: func(ctx context.Context, h domain.AgentHarness) (string, error) {
 				if h == domain.HarnessCodex {
@@ -1737,6 +1772,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
 		GitHubRepos:        githubRepos,
 		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr, subagents: subagents},
+		BotMentions:        botMentions,
 		ConversationSearch: store,
 		TaskStatus:         taskStatus,
 		Settings:           settingsSvc,
@@ -1760,6 +1796,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		SessionSteps:       lcStack.LCM,
 		LatestMessages:     store,
 		SessionReads:       store,
+		Notify:             notificationWriter.Notify,
 		Telemetry:          telemetrySink,
 		TelemetryIdentity:  telemetryIdentity,
 		LifetimeSessions:   store.LifetimeSessions,
@@ -1793,6 +1830,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		SessionSearch:            sessionSearchSvc,
 		PreviewServer:            managedPreview,
 		Devices:                  deviceSvc,
+		Storage:                  deviceSvc,
 		SessionCapabilities:      browserAuthority,
 		ShellPreviewCapabilities: shellTermSvc,
 	})
@@ -1864,6 +1902,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		lan.SetDaemonPort(tcp.Port)
 	}
 	bs.LAN = lan
+	box.Use(box.Config{Launcher: claudeacp.SandboxLauncher})
 
 	// Restore Connect Mobile across a daemon restart: if the bridge was left
 	// enabled, re-arm the listener on its last port with the same password
@@ -1910,6 +1949,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	runErr := srv.RunWithReady(ctx, func() {
 		steps.done(stepListen)
 		emitStartupSteps(telemetrySink, daemonReadyEvent, steps, daemonReadyTotal)
+		deviceSvc.Start()
 		// Agent-readiness warming is advisory and idempotent, and request paths
 		// lazily Ensure on demand. Kick it here, after the listener is live, so its
 		// bounded subprocess probes no longer contend with the synchronous
@@ -1986,6 +2026,17 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 					}
 					chatSvc.RefreshStaleEndpoints(ctx)
 				}
+			}
+		}()
+		go func() {
+			defer sentryobs.RecoverBackground()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return
+			}
+			if err := sessMgr.RefreshOrchestratorPromptsAfterStart(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("refresh orchestrator prompts after start", "err", err)
 			}
 		}()
 		go func() {
@@ -2246,14 +2297,13 @@ func (s sessionConversationService) Interrupt(ctx context.Context, id domain.Ses
 
 // InterruptTurn leaves the subagents alone when the turn had already ended: a newer turn may have started them.
 func (s sessionConversationService) InterruptTurn(ctx context.Context, id domain.SessionID, turnID string) error {
-	err := s.Service.InterruptTurn(ctx, id, turnID)
-	switch {
-	case errors.Is(err, chatsvc.ErrTurnAlreadyStopped):
+	err := s.InterruptTurnWithCleanup(ctx, id, turnID, func() error {
+		return s.withSubagents(ctx, id, nil)
+	})
+	if errors.Is(err, chatsvc.ErrTurnAlreadyStopped) {
 		return nil
-	case err != nil:
-		return err
 	}
-	return s.withSubagents(ctx, id, nil)
+	return err
 }
 
 // withSubagents stops the subagents of a chat whose own turn was stopped, or had already ended.
@@ -2310,6 +2360,9 @@ type reportSemanticDelivery struct {
 	store    interface {
 		GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	}
+	delivered interface {
+		DeliveredTurnID(context.Context, domain.SessionID, string) (string, bool, error)
+	}
 }
 
 func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID, message, idempotencyKey string) (string, error) {
@@ -2317,6 +2370,12 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 		return "", reportsvc.ErrReportDeliveryModeUnsupported
 	}
 	turnID, err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
+	if errors.Is(err, domain.ErrClientMessageConflict) && d.delivered != nil {
+		// An earlier attempt already delivered this id; only its wake text was newer.
+		if delivered, found, lookupErr := d.delivered.DeliveredTurnID(ctx, id, idempotencyKey); lookupErr == nil && found {
+			return delivered, nil
+		}
+	}
 	if errors.Is(err, sessionmanager.ErrComposerBusy) {
 		return "", errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 	}
@@ -2349,7 +2408,7 @@ func (d reportSemanticDelivery) Interrupt(ctx context.Context, id domain.Session
 	if d.chat == nil {
 		return reportsvc.ErrReportDeliveryModeUnsupported
 	}
-	err = d.chat.Interrupt(ctx, id)
+	err = d.chat.InterruptPreservingQueue(ctx, id)
 	if errors.Is(err, chatsvc.ErrNoActiveTurn) {
 		return nil
 	}
@@ -2631,6 +2690,9 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 		},
 		&agentaccount.Codex{Binary: codexagent.New().ResolveBinary, Accounts: codexAccounts, DeviceHome: codexHome},
 		&agentaccount.Agy{Binary: agyagent.New().ResolveBinary, DeviceHome: geminiHome},
+		&agentaccount.Opencode{Binary: func(ctx context.Context) (string, error) {
+			return opencode.ResolveBinaryForMajor(ctx, 2)
+		}},
 	}
 	accounts := agentaccounts.New(store, providers, filepath.Join(cfg.StateDir, "agent-accounts"), nil, log)
 	// A harness on a custom endpoint sends its key, not an account's sign-in.

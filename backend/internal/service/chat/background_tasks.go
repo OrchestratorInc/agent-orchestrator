@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -125,6 +126,8 @@ func (s *Service) notifyChatDelta(c *Controller, delta domain.ChatDeltaEvent) {
 		select {
 		case ch <- delta:
 		default:
+			delete(s.deltaSubscribers, ch)
+			close(ch)
 		}
 	}
 }
@@ -161,6 +164,7 @@ func (s *Service) BackgroundTasks(ctx context.Context, id domain.SessionID) (Bac
 	var tasks []ports.ChatBackgroundTask
 	var sampledAt time.Time
 	var partial bool
+	var providerErr error
 	watcher, _ := controller.conv.(ports.ChatBackgroundTaskWatcher)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -180,15 +184,12 @@ func (s *Service) BackgroundTasks(ctx context.Context, id domain.SessionID) (Bac
 		unsupported := errors.Is(controller.backgroundErr, ports.ErrBackgroundTasksUnsupported)
 		current := unsupported || s.now().Sub(controller.backgroundSampledAt) < cacheFor
 		if !controller.backgroundSampledAt.IsZero() && current {
-			readErr := controller.backgroundErr
+			providerErr = controller.backgroundErr
 			tasks = append([]ports.ChatBackgroundTask(nil), controller.backgroundTasks...)
 			sampledAt, partial = controller.backgroundSampledAt, controller.backgroundPartial
 			controller.backgroundMu.Unlock()
 			if unsupported {
 				return out, nil
-			}
-			if readErr != nil {
-				return out, readErr
 			}
 			break
 		}
@@ -245,6 +246,11 @@ func (s *Service) BackgroundTasks(ctx context.Context, id domain.SessionID) (Bac
 	if !found || fresh.IsTerminated || fresh.Mode != domain.SessionModeChat || fresh.HibernatedAt != nil ||
 		fresh.Metadata.ControllerGeneration != out.Generation || current != controller || controller.State() == ports.ChatControllerStopped {
 		return out, nil
+	}
+	if providerErr != nil {
+		unavailable := apierr.Unavailable("BACKGROUND_TASKS_UNAVAILABLE", "the agent did not report its background tasks")
+		unavailable.Cause = providerErr
+		return out, unavailable
 	}
 	out.Availability = "ready"
 	if partial {

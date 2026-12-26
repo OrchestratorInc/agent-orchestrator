@@ -22,10 +22,11 @@ import {
 	type KeyedSessionLookup,
 } from "../../lib/session/sessionRoute";
 import { HostScope, useAppSelector, useAppSnapshot } from "../../lib/store";
-import { useSessionSurface } from "../../lib/telemetry/useSessionSurface";
+import { useSessionLoading, useSessionSurface } from "../../lib/telemetry/useSessionSurface";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import type { Theme } from "../../lib/theme";
 import { Button, EmptyState } from "../../lib/ui";
+import { PUSH_SETTLE_FALLBACK_MS } from "../../lib/usePushSettled";
 
 /**
  * The committed session mode is daemon-authoritative, including after an
@@ -35,19 +36,36 @@ import { Button, EmptyState } from "../../lib/ui";
  * `sessionRouteView`, and when the route asks is `sessionLookupDue`.
  */
 export default function MobileSessionRoute() {
-	const { id, hostId, orgId } = useLocalSearchParams<{ id: string; hostId?: string; orgId?: string }>();
+	const { id, hostId, orgId, made } = useLocalSearchParams<{ id: string; hostId?: string; orgId?: string; made?: string }>();
+	const justMade = useJustMade(made);
 	// A page a link or a notification opens before the app's first frame is
 	// under the launch, though its chat mounts only after that frame (see
 	// launchFrame). Noted on the first render, which is before that frame.
 	const sessionId = String(id ?? "");
 	useState(() => noteSessionPageOpening(sessionId));
 	useEffect(() => () => forgetSessionPageOpening(sessionId), [sessionId]);
-	useSessionSurface(isCloudHost(hostId) ? "cloud" : null, `${hostId ?? ""}|${id ?? ""}`);
+	// Unknown until Cloud's list has the session, as after a push that starts the app.
+	const cloudKind = useAppSelector((state) => !isCloudHost(hostId) ? undefined
+		: state.cloud?.orchestrators.some((item) => item.id === id) ? "orchestrator" as const
+			: state.cloud?.sessions.some((item) => item.id === id) ? "worker" as const : undefined);
+	useSessionSurface(isCloudHost(hostId) ? "cloud" : null, `${hostId ?? ""}|${id ?? ""}`, cloudKind);
 	// Orchestrator Cloud sessions open the same route with the cloud host: their chat and
 	// terminal come from the control plane rather than a paired daemon.
 	// A session shared from another organization names it (`orgId`).
-	if (isCloudHost(hostId)) return <CloudSessionScreen key={String(id ?? "")} sessionId={String(id ?? "")} orgId={typeof orgId === "string" && orgId ? orgId : undefined} />;
-	return hostId ? <HostScope key={hostId} hostId={hostId}><SessionRouteContent /></HostScope> : <SessionRouteContent />;
+	if (isCloudHost(hostId)) return <CloudSessionScreen key={String(id ?? "")} sessionId={String(id ?? "")} orgId={typeof orgId === "string" && orgId ? orgId : undefined} justMade={justMade} />;
+	return hostId ? <HostScope key={hostId} hostId={hostId}><SessionRouteContent justMade={justMade} /></HostScope> : <SessionRouteContent justMade={justMade} />;
+}
+
+/** The page took the place of the one that made its orchestrator, with no slide; dropped once it shows, so Back slides. */
+function useJustMade(made: string | undefined): boolean {
+	const router = useRouter();
+	const [justMade] = useState(Boolean(made));
+	useEffect(() => {
+		if (!made) return;
+		const timer = setTimeout(() => router.setParams({ made: undefined }), PUSH_SETTLE_FALLBACK_MS);
+		return () => clearTimeout(timer);
+	}, [made, router]);
+	return justMade;
 }
 
 function sameSessionItem<T>(a: T | undefined, b: T | undefined): boolean {
@@ -56,7 +74,7 @@ function sameSessionItem<T>(a: T | undefined, b: T | undefined): boolean {
 	return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function SessionRouteContent() {
+function SessionRouteContent({ justMade }: { justMade: boolean }) {
 	// `archived` is set by an archived row: the session opens read-only, with Restore.
 	const { id: rawId, hostId: routeHostId, archived } = useLocalSearchParams<{ id: string; hostId?: string; archived?: string }>();
 	const id = String(rawId ?? "");
@@ -170,7 +188,12 @@ function SessionRouteContent() {
 	const projectListed = useAppSelector((state) => Boolean(shownProjectId && state.projects.some((project) => project.id === shownProjectId)));
 	const rememberedProjectId = projectListed ? shownProjectId : undefined;
 	useFocusEffect(useCallback(() => { rememberLastProject(currentHostId, rememberedProjectId); }, [currentHostId, rememberedProjectId]));
-	useSessionSurface(view.kind === "screen" ? view.session.mode : null, `${routeHostId ?? currentHostId ?? ""}|${id}`);
+	// A listed orchestrator is a link, which has no `kind` and names its project.
+	const orchestrator = view.kind === "screen" && ("projectName" in view.session || view.session.kind === "orchestrator");
+	const surfaceHostId = routeHostId ?? currentHostId;
+	const surfaceKey = `${surfaceHostId ?? ""}|${id}`;
+	useSessionSurface(view.kind === "screen" ? view.session.mode : null, surfaceKey, orchestrator ? "orchestrator" : "worker");
+	useSessionLoading(view.kind !== "screen" && surfaceHostId ? surfaceKey : null);
 
 	switch (view.kind) {
 		case "screen":
@@ -179,7 +202,7 @@ function SessionRouteContent() {
 					{showsArchivedChat(view.session, archived) ? (
 						<ArchivedChatScreen session={view.session} />
 					) : view.session.mode === "chat" ? (
-						<ChatSessionScreen session={view.session} />
+						<ChatSessionScreen session={view.session} justMade={justMade} />
 					) : (
 						<TerminalSessionScreen session={view.session} />
 					)}

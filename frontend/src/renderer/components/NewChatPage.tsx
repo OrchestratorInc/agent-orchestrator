@@ -17,13 +17,17 @@ import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
 import { chatDraftScopeKey, getChatComposerMutation, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
 import { labelForHost } from "../lib/host-clients";
-import { LOCAL_HOST } from "../lib/hosts";
+import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { hostsWithRepo } from "../lib/repo-hosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { refreshAfterCreate } from "../lib/created-session";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, isScratchpadWorkspace, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
+import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
+import { isOwnOrchestrator, sidebarOrchestrators } from "./projectbots/ProjectBotsSidebar";
+import { BotMascot } from "./bots/BotMascot";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { STANDALONE_AGENTS_FEATURE } from "../lib/cloud-offering";
 import { standaloneAgentProjectId } from "../lib/cloud-standalone-agents";
@@ -41,12 +45,13 @@ import { sessionUiKey } from "../lib/hosts";
 import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
 import { hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar, withUltracode } from "./chat/TurnSettingsBar";
+import { DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "./ui/dropdown-menu";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { fetchDevices, isPhone, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { useUiStore } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
 import { CloudMark } from "./CloudMark";
-import { HomeRecents } from "./HomeRecents";
+import { HomeRecents, useOpenOrchestratorShortcut } from "./HomeRecents";
 import { ProjectIcon } from "./ProjectIcon";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
@@ -101,6 +106,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	// The session's own composer shortcuts, before the session exists.
 	useSessionShortcut("model-picker", () => { openComposerModelPicker(); });
 	useSessionShortcut("dictate", toggleComposerDictation);
+	useOpenOrchestratorShortcut(projectId, hostId);
 	const mounted = useRef(true);
 	useEffect(() => {
 		mounted.current = true;
@@ -113,6 +119,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const { baseUrl: remoteBase } = useHostConnection(hostId);
 	const draftId = `new-chat:${hostKey}`;
 	const developerMode = useUiStore((state) => state.developerMode);
+	const orchestrators = useOrchestratorMode() === "v2";
 	const draftRevision = useUiStore((state) => state.newChatDraftRevision);
 	const draftScope = useMemo(() => newChatDraftScope(hostId), [hostId]);
 	// Drafts are kept per computer, so the typed brief follows the switch and
@@ -124,14 +131,16 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			showGlobalToast(t("chat.draft.saveFailed"), undefined, "error");
 			return;
 		}
-		const { text, attachments } = readChatSessionDraft(draftScope).composer;
-		const nextScope = newChatDraftScope(nextHost);
-		const waiting = readChatSessionDraft(nextScope).composer.text;
-		if (text && waiting !== text && !writeChatComposerText(nextScope, waiting.trim() ? `${waiting}\n\n${text}` : text).ok) {
-			showGlobalToast(t("chat.draft.saveFailed"), undefined, "error");
-			return;
+		if (nextHost !== hostId) {
+			const { text, attachments } = readChatSessionDraft(draftScope).composer;
+			const nextScope = newChatDraftScope(nextHost);
+			const waiting = readChatSessionDraft(nextScope).composer.text;
+			if (text && waiting !== text && !writeChatComposerText(nextScope, waiting.trim() ? `${waiting}\n\n${text}` : text).ok) {
+				showGlobalToast(t("chat.draft.saveFailed"), undefined, "error");
+				return;
+			}
+			if (attachments.length > 0) showGlobalToast(t("newTask.attachmentsStay", { count: attachments.length }));
 		}
-		if (attachments.length > 0) showGlobalToast(t("newTask.attachmentsStay", { count: attachments.length }));
 		void navigate({ to: pagePath, search: { project: nextProject, host: nextHost }, replace: true });
 	};
 	const [echo, setEcho] = useState<ConversationLocalEcho>();
@@ -371,10 +380,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		if (!taskRef.current.isCloudProject) await refreshAfterCreate(queryClient, sessionId, target.hostId);
 		// A Cloud standalone agent opens in the project the control plane made for it.
 		const sessionProjectId = target.projectId === CLOUD_STANDALONE_WORKSPACE_ID ? standaloneAgentProjectId(sessionId) : target.projectId;
-		// After the composer settles this send, so its draft never outlives the page.
-		// Someone who has since left, or opened another new task, stays where they are.
-		setTimeout(() => {
-			// Nobody is watching a background start, so its follow-up waits unsent in the session's box.
+		const finishOpen = () => {
 			if (live?.detached) {
 				if (sessionChat && live.followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), { ...live.followUp, send: false });
 				return;
@@ -382,17 +388,19 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			if (!mounted.current) return;
 			const here = targetRef.current;
 			if (here.projectId === target.projectId && here.hostId === target.hostId) {
-				// What was typed meanwhile, sent or not, waits in the session's composer.
 				const followUp = sessionChat ? composerRef.current?.takeDraft() : undefined;
 				if (followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), followUp);
 				void navigate({ ...sessionNavigateTarget(sessionProjectId, sessionId, target.hostId), replace: true });
 				return;
 			}
-			// The page now shows another project: the task is in the sidebar, and this
-			// page is a fresh new chat again.
 			setEcho(undefined);
 			setLaunched(undefined);
-		}, 0);
+		};
+		if (live?.detached || !live?.settled) {
+			finishOpen();
+		} else {
+			void live.settled.then(() => scheduleImmediateTask(finishOpen));
+		}
 	};
 
 	// Files sent with the brief show in it at once, under the paths the daemon
@@ -439,9 +447,11 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			release,
 		};
 		liveSend.current = live;
-		return Promise.race([startTask(text, attachments, clientMessageId, live), released]).finally(() => {
+		const settled = Promise.race([startTask(text, attachments, clientMessageId, live), released]).finally(() => {
 			if (liveSend.current === live) liveSend.current = null;
 		});
+		live.settled = settled;
+		return settled;
 	};
 	const detach = (live: LiveSend) => {
 		// A retry of a send whose answer was lost keeps its request id on this page, so it cannot start twice.
@@ -469,7 +479,11 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			if (saved && saved.projectId !== target.projectId) throw new Error(t("newTask.unableToStart"));
 			// A send right after opening waits for the project and agents to load,
 			// unless loading has already failed or the page has gone.
-			if (!(await until(() => !mounted.current || taskRef.current.canSubmit || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !taskRef.current.canSubmit) {
+			const readyNow = taskRef.current.canSubmit;
+			if (!readyNow && !taskRef.current.remoteLoadError) {
+				await until(() => !mounted.current || taskRef.current.canSubmit || Boolean(taskRef.current.remoteLoadError), 10_000);
+			}
+			if (!mounted.current || !taskRef.current.canSubmit) {
 				// The composer shows this reason with the returned brief, so the notice below steps aside.
 				setReportedLoadError(taskRef.current.remoteLoadError);
 				throw Object.assign(new Error(taskRef.current.remoteLoadError ?? t("newTask.unableToStart")), { code: "TASK_NOT_READY" });
@@ -484,14 +498,14 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			const settings = saved?.settings ?? barRef.current;
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
-			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
 			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
+			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			live.inFlight = true;
 			if (live.resetRequested) detach(live);
 			const sessionId = await launching;
 			opening.showInSession(sessionId);
-			resolveLaunch(clientMessageId);
+			clearPendingLaunch(hostKey, clientMessageId);
 			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target, live);
 		} catch (error) {
 			if (live.detached) {
@@ -607,12 +621,15 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		if (!report && !frozen) dropReportPrompt(draftScope);
 	}, [draftScope, frozen, report]);
 	pendingRef.current = pending;
+	const startingStandaloneTitle = echo && !hostId && projectId === STANDALONE_WORKSPACE_ID
+		? briefName(echo.text) || t("chat.startup.startingSession")
+		: undefined;
 	// From the send on, the shell gives this page the session's top bar, before the
 	// first message paints, so the message sits where the session shows it.
 	useLayoutEffect(() => {
-		useUiStore.getState().setNewChatSending(pending);
+		useUiStore.getState().setNewChatSending(pending, startingStandaloneTitle);
 		return () => useUiStore.getState().setNewChatSending(false);
-	}, [pending]);
+	}, [pending, startingStandaloneTitle]);
 	// After a refused send the composer shows the load error itself, so the notice
 	// drops the text and keeps only the action, which the composer cannot show.
 	const loadErrorInComposer = task.remoteLoadError === reportedLoadError;
@@ -630,6 +647,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 					className="min-w-0 max-w-40 rounded border border-current bg-background px-2 py-1 text-foreground"
 				/> : null}
 				<Button size="sm" variant="ghost" disabled={Boolean(task.errorAction.input && !task.errorAction.input.value.trim())} onClick={task.errorAction.onClick}>{task.errorAction.label}</Button>
+				{task.fallbackAction ? <Button size="sm" variant="secondary" disabled={attachmentsPreparing} onClick={() => void sendFallback()}>{task.fallbackLabel}</Button> : null}
 			</div> : null}
 		</div>
 	) : task.status ? (
@@ -713,8 +731,8 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				emptyComposerPlaceholder={task.isCloudProject ? t("chat.welcome.cloudPlaceholder") : undefined}
 				composerTray={
 					<>
-						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: pagePath, search: { project, host: hostId }, replace: true })} />
-						{developerMode ? <NewChatHostPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={switchHost} /> : null}
+						<NewChatProjectPicker orchestrators={orchestrators} projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={switchHost} />
+						{developerMode && !orchestrators ? <NewChatHostPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={switchHost} /> : null}
 						{hostId ? null : <MobileConnected />}
 					</>
 				}
@@ -798,6 +816,7 @@ function draftProviderOptions(options: ChatConfigOption[], harness: string, mode
 	if (!modelValue) return undefined;
 	out.push({ ...model, choices: modelChoices, currentValue: modelValue });
 	const effort = grouped.effort[0];
+	if (!effort && chosen?.efforts?.some((value) => value !== "default")) return undefined;
 	if (effort) {
 		// Efforts belong to a model; the template's list must match the chosen one's.
 		const offered = new Set(chosen?.efforts ?? []);
@@ -851,6 +870,7 @@ type LiveSend = {
 	detached: boolean;
 	followUp?: ComposerHandoff;
 	release: () => void;
+	settled?: Promise<unknown>;
 };
 
 function briefName(text: string): string {
@@ -943,86 +963,130 @@ function catalogModelFor(choice: { value: string; name: string }, harness: strin
 		models.find((item) => agentModelDisplayLabel(harness, item.displayName) === choice.name);
 }
 
-function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { projectId: string; hostId?: string; disabled?: boolean; onChange: (projectId: string) => void }) {
+function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onChange }: { orchestrators: boolean; projectId: string; hostId?: string; disabled?: boolean; onChange: (hostId: string | undefined, projectId: string) => void }) {
 	const { t } = useTranslation();
-	const orchestrators = useOrchestratorMode() === "v2";
 	const localWorkspaces = useWorkspaceQuery().data ?? [];
 	const remoteWorkspaces = useRemoteWorkspaces().data ?? [];
-	const workspaces = hostId ? remoteWorkspaces.filter((workspace) => workspace.hostId === hostId) : localWorkspaces;
-	// A Cloud standalone agent is offered beside the local scratchpad wherever
-	// this machine's Cloud workspace starts them.
-	const offering = useCloudOffering(!hostId);
-	const cloudStandalone = !hostId && offering.ready && Boolean(offering.org) && offering.features.includes(STANDALONE_AGENTS_FEATURE);
-	// Local and Cloud projects together, wherever the chat starts, most recently
-	// active first; projects with no activity keep their listed order at the end.
-	// Scratchpads, the local one and Cloud standalone agents' projects, are not projects to pick,
-	// nor a Cloud project shared from another organization: a new task launches only in
-	// the person's own Cloud projects (useTaskLaunch).
-	const projects = workspaces
-		.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !isScratchpadWorkspace(workspace) && !workspace.shared)
-		.map((workspace) => ({ workspace, at: projectActivityAt(workspace) }))
-		.sort((left, right) => right.at - left.at)
-		.map(({ workspace }) => workspace);
-	const cloudProjectIds = new Set([
-		CLOUD_STANDALONE_WORKSPACE_ID,
-		...projects.filter((project) => project.kind === CLOUD_PROJECT_KIND).map((project) => project.id),
-	]);
-	const projectOptions = [
-		{ value: STANDALONE_WORKSPACE_ID, label: t("standalone.sessionOption") },
+	const workspaces = orchestrators ? [...localWorkspaces, ...remoteWorkspaces]
+		: hostId ? remoteWorkspaces.filter((workspace) => workspace.hostId === hostId) : localWorkspaces;
+	const offering = useCloudOffering(orchestrators || !hostId);
+	const cloudStandalone = (orchestrators || !hostId) && offering.ready && Boolean(offering.org) && offering.features.includes(STANDALONE_AGENTS_FEATURE);
+	const cloudUserId = useCloudMeUserId(orchestrators);
+	const [machine, setMachine] = useState("");
+	const orchestratorProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
+	const orchestratorOrder = useSidebarViewStore((state) => state.orchestratorOrder);
+	const orchestratorSort = useSidebarViewStore((state) => state.orchestratorSort);
+	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
+	const pinnedOrchestratorIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
+	const projects = workspaces.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !isScratchpadWorkspace(workspace) && !workspace.shared);
+	const choices = orchestrators
+		? sidebarOrchestrators(projects, [], { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId })
+			.filter((project) => isOwnOrchestrator(project, cloudUserId))
+		: projects
+			.map((workspace) => ({ workspace, at: projectActivityAt(workspace) }))
+			.sort((left, right) => right.at - left.at)
+			.map(({ workspace }) => workspace);
+	const destination = (id: string, host: string | undefined, label: string, project?: WorkspaceSummary) => ({
+		value: refKey({ host: host ?? LOCAL_HOST, id }), id, host, label, project,
+		machine: project?.kind === CLOUD_PROJECT_KIND || id === CLOUD_STANDALONE_WORKSPACE_ID ? "cloud" : host ?? LOCAL_HOST,
+	});
+	const options = [
+		...(orchestrators && hostId ? [destination(STANDALONE_WORKSPACE_ID, undefined, t("standalone.sessionOption"))] : []),
+		destination(STANDALONE_WORKSPACE_ID, hostId, t("standalone.sessionOption")),
 		...(cloudStandalone || projectId === CLOUD_STANDALONE_WORKSPACE_ID
-			? [{ value: CLOUD_STANDALONE_WORKSPACE_ID, label: t("standalone.cloudWorkspaceName") }]
+			? [destination(CLOUD_STANDALONE_WORKSPACE_ID, undefined, t("standalone.cloudWorkspaceName"))]
 			: []),
-		...projects.map((project) => ({ value: project.id, label: project.name })),
+		...choices.map((project) => destination(project.id, project.hostId, orchestrators ? project.identity?.name ?? project.name : project.name, project)),
 	];
-	// A project that is not (or not yet) listed, such as one still loading or deleted,
-	// reads as unselected rather than as the scratchpad.
-	const selectedProjectName = projectId === STANDALONE_WORKSPACE_ID
-		? t("standalone.sessionOption")
-		: projectId === CLOUD_STANDALONE_WORKSPACE_ID
-			? t("standalone.cloudWorkspaceName")
-			: projects.find((project) => project.id === projectId)?.name ?? t(orchestrators ? "newTask.selectOrchestrator" : "newTask.selectProject");
+	const byKey = new Map(options.map((option) => [option.value, option]));
+	const value = refKey({ host: hostId ?? LOCAL_HOST, id: projectId });
+	const selected = byKey.get(value);
+	const current = selected?.project ?? projects.find((project) => project.id === projectId && project.hostId === hostId);
+	const selectedProjectName = selected?.label ?? current?.name ?? t(orchestrators ? "newTask.selectOrchestrator" : "newTask.selectProject");
 	const hostLabel = hostId ? labelForHost(hostId) ?? hostId : undefined;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
-	const projectAvatars = useProjectAvatars(projects);
-	const projectIcon = (id: string, size: string, className?: string) => {
-		const project = projects.find((candidate) => candidate.id === id);
+	const projectAvatars = useProjectAvatars(orchestrators ? [] : projects);
+	const projectIcon = (id: string, project: WorkspaceSummary | undefined, size: string, className?: string) => {
+		if (orchestrators && project?.identity) return <BotMascot color={project.identity.color} size="xs" className={size} />;
 		return <NewChatProjectIcon project={project} projectId={id} avatarUrl={project ? projectAvatars.get(projectAvatarKey(project)) : undefined} size={size} className={className} />;
+	};
+	const machines = new Set(options.map((option) => option.machine));
+	const showFilter = orchestrators && machines.size > 1;
+	const filter = showFilter && machines.has(machine) ? machine : "";
+	const machineName = (id: string) => {
+		if (!id) return t("artifacts.locationAll");
+		if (id === LOCAL_HOST) return t("remote.thisComputer");
+		if (id === "cloud") return t("shell.cloudProjectBadge");
+		return labelForHost(id) ?? id;
 	};
 	return (
 		<SettingsOptionMenu
 			aria-label={`${t(orchestrators ? "newTask.orchestrator" : "newTask.project")}: ${selectedProjectName}`}
-			value={projectId}
-			options={projectOptions}
-			onChange={onChange}
+			value={value}
+			options={filter ? options.filter((option) => option.machine === filter) : options}
+			onChange={(key) => {
+				const option = byKey.get(key);
+				if (option) onChange(option.host, option.id);
+			}}
+			onCloseAutoFocus={() => setMachine("")}
+			menuHeader={showFilter && (
+				<>
+					<DropdownMenuSub>
+						<DropdownMenuSubTrigger>
+							<span className="flex-1">{t("createProject.machine")}</span>
+							<span className="max-w-36 truncate ps-4">{machineName(filter)}</span>
+						</DropdownMenuSubTrigger>
+						<DropdownMenuSubContent>
+							<DropdownMenuRadioGroup value={filter} onValueChange={setMachine}>
+								{["", ...machines].map((id) => (
+									<DropdownMenuRadioItem key={id} value={id} onSelect={(event) => event.preventDefault()}>
+										{machineName(id)}
+									</DropdownMenuRadioItem>
+								))}
+							</DropdownMenuRadioGroup>
+						</DropdownMenuSubContent>
+					</DropdownMenuSub>
+					<DropdownMenuSeparator />
+				</>
+			)}
 			disabled={disabled}
 			menuAlign="start"
-			menuClassName="menu-keeps-icons w-48 max-h-72"
+			menuClassName={cn("menu-keeps-icons max-h-72", showFilter ? "w-72" : "w-48")}
 			triggerVariant="ghost"
 			triggerClassName={cn(TRIGGER_CLASS, "w-fit shrink-0")}
 			showCaret={false}
 			// Icon and label share the row's colour, so hover changes both together.
 			menuItemClassName="gap-2! [&_svg]:text-current!"
 			// Adding a project opens the local Add Project flow, so remote hosts skip it.
-			action={hostId ? undefined : {
+			action={hostId || (filter && filter !== LOCAL_HOST) ? undefined : {
 				label: t("newTask.createNew"),
 				icon: <Plus aria-hidden="true" className="size-icon-sm shrink-0" />,
 				onSelect: requestCreateProject,
 			}}
 			renderTrigger={() => (
 				<span className="inline-flex min-w-0 items-center gap-1.5">
-					{projectIcon(projectId, "size-icon-sm", "text-muted-foreground")}
+					{projectIcon(projectId, current, "size-icon-sm", "text-muted-foreground")}
 					<span className="min-w-0 truncate">{selectedProjectName}</span>
-					{cloudProjectIds.has(projectId) && projectId !== CLOUD_STANDALONE_WORKSPACE_ID ? <CloudMark /> : null}
+					{current?.kind === CLOUD_PROJECT_KIND ? <CloudMark /> : null}
 					{hostLabel ? <span className="shrink-0 text-muted-foreground">· {hostLabel}</span> : null}
 				</span>
 			)}
-			renderMenuItem={(option) => (
-				<>
-					{projectIcon(option.value, "size-icon-md")}
-					<span className="min-w-0 truncate">{option.label}</span>
-					{cloudProjectIds.has(option.value) && option.value !== CLOUD_STANDALONE_WORKSPACE_ID ? <CloudMark className="ml-auto" /> : null}
-				</>
-			)}
+			renderMenuItem={({ value }) => {
+				const option = byKey.get(value);
+				if (!option) return null;
+				return (
+					<>
+						{projectIcon(option.id, option.project, "size-icon-md")}
+						<span className="min-w-0 truncate">{option.label}</span>
+						{option.project?.kind === CLOUD_PROJECT_KIND ? <CloudMark className="ml-auto" /> : null}
+						{showFilter && option.host ? (
+							<DropdownMenuShortcut className="max-w-1/2">
+								<span className="block truncate">{machineName(option.host)}</span>
+							</DropdownMenuShortcut>
+						) : null}
+					</>
+				);
+			}}
 		/>
 	);
 }
@@ -1033,8 +1097,8 @@ function NewChatHostPicker({ projectId, hostId, disabled, onChange }: { projectI
 	const local = useWorkspaceQuery().data ?? [];
 	const remote = useRemoteWorkspaces().data ?? [];
 	const current = hostId ?? LOCAL_HOST;
-	const repoKey = (hostId ? remote.filter((workspace) => workspace.hostId === hostId) : local).find((workspace) => workspace.id === projectId)?.repoKey;
-	const hosts = hostsWithRepo(local, remote, repoKey);
+	const source = (hostId ? remote.filter((workspace) => workspace.hostId === hostId) : local).find((workspace) => workspace.id === projectId);
+	const hosts = hostsWithRepo(local, remote, source);
 	if (hosts.length < 2) return null;
 	const label = (host: string) => (host === LOCAL_HOST ? t("remote.thisComputer") : labelForHost(host) ?? host);
 	return (
@@ -1078,6 +1142,20 @@ function NewChatProjectIcon({ project, projectId, avatarUrl, size, className }: 
 			<ProjectIcon avatarUrl={avatarUrl} expanded={false} name={project.name} seed={project.path || project.id} />
 		</span>
 	);
+}
+
+function scheduleImmediateTask(task: () => void): void {
+	if (typeof MessageChannel === "function") {
+		const channel = new MessageChannel();
+		channel.port1.onmessage = () => {
+			channel.port1.close();
+			channel.port2.close();
+			task();
+		};
+		channel.port2.postMessage(undefined);
+		return;
+	}
+	queueMicrotask(task);
 }
 
 function scheduleAfterPaint(task: () => void): () => void {

@@ -566,27 +566,6 @@ describe("bot chat style preference", () => {
 	});
 });
 
-describe("bot panel", () => {
-	beforeEach(() => {
-		useUiStore.setState({ botPanels: {} });
-	});
-
-	it("keeps each bot's panel open or closed apart, starting closed", () => {
-		expect(useUiStore.getState().botPanels.b1 ?? false).toBe(false);
-		useUiStore.getState().setBotPanelOpen("b1", true);
-		useUiStore.getState().setBotPanelOpen("b2", true);
-		useUiStore.getState().setBotPanelOpen("b2", false);
-		expect(useUiStore.getState().botPanels).toEqual({ b1: true, b2: false });
-	});
-
-	it("leaves the state alone when nothing changes, so no page redraws", () => {
-		useUiStore.getState().setBotPanelOpen("b1", true);
-		const before = useUiStore.getState().botPanels;
-		useUiStore.getState().setBotPanelOpen("b1", true);
-		expect(useUiStore.getState().botPanels).toBe(before);
-	});
-});
-
 describe("Cloud review persistence", () => {
 	beforeEach(() => {
 		useUiStore.setState({ inspectorSessions: {} });
@@ -692,23 +671,19 @@ describe("open orchestrator on project click", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
 		vi.resetModules();
-		useUiStore.setState({ openOrchestratorOnProjectClick: false, projectClickOrchestratorNoticeSeen: false });
+		useUiStore.setState({ openOrchestratorOnProjectClick: false });
 	});
 
 	it("is on by default and persists changes across restarts", async () => {
 		let store = await bootStore();
 		expect(store.getState().openOrchestratorOnProjectClick).toBe(true);
-		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(false);
 
 		store.getState().setOpenOrchestratorOnProjectClick(false);
-		store.getState().markProjectClickOrchestratorNoticeSeen();
 		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
-		expect(window.localStorage.getItem("ao.projectClickOrchestratorNoticeSeen")).toBe("true");
 
 		vi.resetModules();
 		store = await bootStore();
 		expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
-		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
 	});
 
 	it("still updates in-memory state when localStorage.setItem throws", async () => {
@@ -718,10 +693,8 @@ describe("open orchestrator on project click", () => {
 		});
 		try {
 			expect(() => store.getState().setOpenOrchestratorOnProjectClick(false)).not.toThrow();
-			expect(() => store.getState().markProjectClickOrchestratorNoticeSeen()).not.toThrow();
 			expect(() => store.getState().markArchiveOnMergeNoticeSeen()).not.toThrow();
 			expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
-			expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
 			expect(store.getState().archiveOnMergeNoticeSeen).toBe(true);
 		} finally {
 			setItemSpy.mockRestore();
@@ -738,22 +711,6 @@ describe("open orchestrator on project click", () => {
 		vi.resetModules();
 		store = await bootStore();
 		expect(store.getState().archiveOnMergeNoticeSeen).toBe(true);
-	});
-});
-
-describe("left sidebar v2 switch", () => {
-	it("still switches when localStorage.setItem throws", () => {
-		useUiStore.setState({ leftSidebarV2: false });
-		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-			throw new DOMException("QuotaExceededError");
-		});
-		try {
-			expect(() => useUiStore.getState().setLeftSidebarV2(true)).not.toThrow();
-			expect(useUiStore.getState().leftSidebarV2).toBe(true);
-		} finally {
-			setItemSpy.mockRestore();
-			useUiStore.setState({ leftSidebarV2: false });
-		}
 	});
 });
 

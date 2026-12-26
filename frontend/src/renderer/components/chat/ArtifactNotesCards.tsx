@@ -47,12 +47,12 @@ export function takeSessionArtifactComments(sessionId: string, hostId: string | 
 		.filter((entry) => entry.notes.length > 0);
 	if (entries.length === 0) return null;
 	// A note longer than a message's comment takes (a whole thread) goes as several, and only whole.
-	const parts = entries.map(({ notes }) => notes.map((note) => feedbackParts(note.feedback)));
+	const parts = entries.map(({ notes }) => notes.map((note) => feedbackParts(note.feedback, undefined, note.shared)));
 	const format = (chosen: readonly number[]) => formatArtifactBatchesWithMessage(
 		entries.flatMap(({ artifact, notes }, index) => (chosen[index] ? [{
 			path: artifact.path,
 			name: artifact.name,
-			comments: notes.slice(0, chosen[index]).flatMap(({ place }, at) => parts[index]![at]!.map((feedback) => ({ place, feedback }))),
+			comments: notes.slice(0, chosen[index]).flatMap(({ place, shared }, at) => parts[index]![at]!.map((feedback) => ({ place, feedback, shared }))),
 		}] : [])),
 		typed,
 		maxBytes,
@@ -80,11 +80,11 @@ export function takeSessionArtifactComments(sessionId: string, hostId: string | 
 }
 
 function noteMessage(artifact: PendingArtifact, note: PendingArtifactComment, parts: readonly string[], maxBytes: number) {
-	return formatArtifactBatchesWithMessage([{ path: artifact.path, name: artifact.name, comments: parts.map((feedback) => ({ place: note.place, feedback })) }], "", maxBytes);
+	return formatArtifactBatchesWithMessage([{ path: artifact.path, name: artifact.name, comments: parts.map((feedback) => ({ place: note.place, feedback, shared: note.shared })) }], "", maxBytes);
 }
 
 function fitsOneMessage(artifact: PendingArtifact, note: PendingArtifactComment, maxBytes: number): boolean {
-	const parts = feedbackParts(note.feedback);
+	const parts = feedbackParts(note.feedback, undefined, note.shared);
 	return noteMessage(artifact, note, parts, maxBytes)?.counts[0] === parts.length;
 }
 
@@ -97,7 +97,7 @@ export function longArtifactNoteMessages(artifact: PendingArtifact, note: Pendin
 	const room = maxBytes - byteLength(noteMessage(artifact, note, [""], Number.POSITIVE_INFINITY)!.message);
 	if (room < MIN_PART_BYTES) return null;
 	const messages: string[] = [];
-	for (let rest = feedbackParts(note.feedback, room); rest.length > 0;) {
+	for (let rest = feedbackParts(note.feedback, room, note.shared); rest.length > 0;) {
 		const next = noteMessage(artifact, note, rest, maxBytes);
 		if (!next) return null;
 		messages.push(next.message);
@@ -114,8 +114,19 @@ const FEEDBACK_MAX_LENGTH = 1800;
 const CONTINUED = "(continued) ";
 const FEEDBACK_PART_LENGTH = FEEDBACK_MAX_LENGTH - CONTINUED.length;
 
-/** A note's feedback in parts that each fit one comment: whole paragraphs where they fit, a long one cut. */
-export function feedbackParts(feedback: string, maxBytes = Number.POSITIVE_INFINITY): string[] {
+/** The most of an author's name the rest of their cut comment repeats: a part always has room for some of the comment. */
+const CONTINUED_AUTHOR_LENGTH = 30;
+
+/** What the rest of a published comment starts with: its author's name again, which its line starts with (threadNoteText). */
+function continuedBy(line: string): string {
+	const end = line.indexOf(": ");
+	if (end < 0) return CONTINUED;
+	const name = [...line.slice(0, end)];
+	return `${name.length > CONTINUED_AUTHOR_LENGTH ? `${name.slice(0, CONTINUED_AUTHOR_LENGTH).join("")}…` : name.join("")}: ${CONTINUED}`;
+}
+
+/** A note's feedback in parts that each fit one comment: whole paragraphs where they fit, a long one cut. With `shared`, every part starts with the name of whoever wrote it. */
+export function feedbackParts(feedback: string, maxBytes = Number.POSITIVE_INFINITY, shared = false): string[] {
 	const text = feedback.trim();
 	if (text.length <= FEEDBACK_MAX_LENGTH && byteLength(text) <= maxBytes) return [text];
 	const partBytes = maxBytes - CONTINUED.length;
@@ -134,12 +145,13 @@ export function feedbackParts(feedback: string, maxBytes = Number.POSITIVE_INFIN
 			} else {
 				const start = startWithin(piece, partBytes);
 				parts.push(start);
-				piece = piece.slice(start.length);
+				// Without its author's name, the rest could pass for a line by whoever it names.
+				piece = (shared ? continuedBy(piece) : "") + piece.slice(start.length);
 			}
 		}
 	}
 	if (current) parts.push(current);
-	return parts.map((part, index) => (index === 0 ? part : CONTINUED + part));
+	return parts.map((part, index) => (index === 0 || shared ? part : CONTINUED + part));
 }
 
 /** As much of the start of `text` as one part takes, never half a character. */

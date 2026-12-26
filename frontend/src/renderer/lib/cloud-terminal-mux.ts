@@ -35,7 +35,7 @@ export interface CloudTerminalMuxOptions {
 	wsBaseUrl: string;
 	/** "agent" attaches the running coding agent; "workspace" opens a shell. */
 	kind: "agent" | "workspace";
-	/** Dedicated agent terminal to attach, rather than the session's primary agent terminal. */
+	/** Reviewer terminal ID or pending Cloud pane request ID. */
 	terminalId?: string;
 	/** Mints a fresh single-use terminal ticket (goes through the CP proxy). */
 	mintTicket: (kind: "agent" | "workspace") => Promise<string>;

@@ -43,7 +43,7 @@ type ChatLauncher interface {
 	// StartChatTurn delivers the initial prompt as a normal turn. There is no
 	// paste-and-Enter equivalent in chat mode: the provider either accepts the
 	// turn or reports why.
-	StartChatTurn(ctx context.Context, id domain.SessionID, text string) (string, error)
+	StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender ports.PromptSender) (string, error)
 	// RelaySessionChatTurn preserves delivery identity, authorship, and acceptance
 	// time. A durable clientMessageID makes queued retries idempotent.
 	RelaySessionChatTurn(ctx context.Context, id domain.SessionID, text, clientMessageID string, options ports.MessageDeliveryOptions) (string, error)
@@ -56,8 +56,7 @@ type ChatLauncher interface {
 	// QueueChatPrompt records the opening prompt as a queued turn instead of
 	// sending it. An asynchronous spawn has no controller yet; DrainChatQueue
 	// delivers this turn, and anything the user typed after it, in order.
-	// sender is the session whose agent wrote it, or empty.
-	QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error)
+	QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender ports.PromptSender) (string, error)
 	// DrainChatQueue dispatches what accumulated while the session had no
 	// controller.
 	DrainChatQueue(ctx context.Context, id domain.SessionID) error
@@ -239,6 +238,7 @@ type chatSpawn struct {
 // first so no app-server process is left behind holding the worktree.
 func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domain.SessionRecord, error) {
 	id := in.record.ID
+	promptKey := m.builtPromptKey(id)
 	rollbackWorkspace := func() {
 		if !in.keepWorkspace {
 			m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
@@ -371,6 +371,9 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			)
 			completionErr = commitErr
 			controllerCommitted = completionErr == nil
+			if commitErr == nil {
+				m.recordPromptLaunch(ctx, id, started.ControllerGeneration, promptKey, started.LiveReconnect)
+			}
 			if commitErr == nil && !started.LiveReconnect {
 				m.recordChatUsageRoute(id, in.cfg.Harness, started.ProviderConversationID, started.ControllerGeneration, routeTracker.current())
 			}
@@ -411,7 +414,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 				if _, stateErr := m.setProvisionState(cleanupCtx, id, domain.SessionProvisionProvisioning, ""); stateErr != nil {
 					preserved = false
 					err = errors.Join(err, stateErr)
-				} else if _, queueErr := m.chat.QueueChatPrompt(cleanupCtx, id, in.prompt, ""); queueErr != nil {
+				} else if _, queueErr := m.chat.QueueChatPrompt(cleanupCtx, id, in.prompt, queuedOpeningPromptSender(in.cfg)); queueErr != nil {
 					preserved = false
 					err = errors.Join(err, queueErr)
 				}
@@ -454,7 +457,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	// paste-and-Enter equivalent here, and no "deliver after start" variant: the
 	// provider either accepts the turn or reports why.
 	if in.prompt != "" && !in.promptQueued {
-		if _, err := m.chat.StartChatTurn(ctx, id, in.prompt); err != nil {
+		if _, err := m.chat.StartChatTurn(ctx, id, in.prompt, openingPromptSender(in.cfg, in.record)); err != nil {
 			m.stopChatAfterSpawnFailure(ctx, id)
 			m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, in.record, in.workspace, in.workspaceProject, true)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
@@ -463,6 +466,34 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	}
 
 	return m.getRecord(ctx, id)
+}
+
+// openingPromptSender is who wrote a spawn's opening prompt: its automation or the
+// parent that started it, unless the prompt continues a moved or forked conversation.
+func openingPromptSender(cfg ports.SpawnConfig, rec domain.SessionRecord) ports.PromptSender {
+	if cfg.Transfer != nil || cfg.MovedHere || cfg.Fork != nil {
+		return ports.PromptSender{}
+	}
+	sender := automationPromptSender(cfg)
+	sender.SessionID = rec.ParentSessionID
+	return sender
+}
+
+// queuedOpeningPromptSender is who wrote an asynchronous spawn's opening prompt:
+// its automation, or the session whose agent ran `ao spawn`.
+func queuedOpeningPromptSender(cfg ports.SpawnConfig) ports.PromptSender {
+	sender := automationPromptSender(cfg)
+	if cfg.SenderSessionID != "" && cfg.Transfer == nil && !cfg.MovedHere && cfg.Fork == nil {
+		sender.SessionID, sender.UserTask = cfg.SenderSessionID, true
+	}
+	return sender
+}
+
+func automationPromptSender(cfg ports.SpawnConfig) ports.PromptSender {
+	if cfg.AutomationRunID == nil {
+		return ports.PromptSender{}
+	}
+	return ports.PromptSender{AutomationRunID: *cfg.AutomationRunID, AutomationName: cfg.DisplayName}
 }
 
 // SetAOMCP configures the loopback Streamable HTTP MCP endpoint for the built-in "ao" tool server.
@@ -627,25 +658,58 @@ func (m *Manager) stopChatBestEffort(ctx context.Context, id domain.SessionID) {
 // a refusal — the controller queues a mid-turn message, which is strictly better
 // than the terminal path's habit of dropping a nudge it cannot safely deliver.
 func (m *Manager) sendChat(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) (string, bool, error) {
+	turnID, handled, _, err := m.sendChatState(ctx, id, message, clientMessageID, options)
+	return turnID, handled, err
+}
+
+// chatRelayStateLauncher is a ChatLauncher that also reports the state its
+// relay left the turn in. A launcher without it reports nothing, and the send
+// is then only accepted.
+type chatRelayStateLauncher interface {
+	RelaySessionChatTurnState(ctx context.Context, id domain.SessionID, text, clientMessageID string, options ports.MessageDeliveryOptions) (string, domain.TurnState, error)
+}
+
+// sendChatState is sendChat that also reports what is known about delivery.
+func (m *Manager) sendChatState(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) (string, bool, ports.MessageDeliveryState, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return "", false, errors.Errorf("send %s: session: %w", id, err)
+		return "", false, "", errors.Errorf("send %s: session: %w", id, err)
 	}
 	if !ok || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
-		return "", false, nil
+		return "", false, "", nil
 	}
 	if m.chat == nil {
-		return "", true, errors.Errorf("send %s: %w: chat mode is not available in this build",
+		return "", true, "", errors.Errorf("send %s: %w: chat mode is not available in this build",
 			id, ports.ErrChatUnsupported)
 	}
 	if rec.IsTerminated {
-		return "", true, errors.Errorf("send %s: %w", id, ErrTerminated)
+		return "", true, "", errors.Errorf("send %s: %w", id, ErrTerminated)
 	}
-	turnID, relayErr := m.chat.RelaySessionChatTurn(ctx, id, message, clientMessageID, options)
+	var turnID string
+	var state domain.TurnState
+	var relayErr error
+	if launcher, ok := m.chat.(chatRelayStateLauncher); ok {
+		turnID, state, relayErr = launcher.RelaySessionChatTurnState(ctx, id, message, clientMessageID, options)
+	} else {
+		turnID, relayErr = m.chat.RelaySessionChatTurn(ctx, id, message, clientMessageID, options)
+	}
 	if relayErr != nil {
-		return "", true, errors.Errorf("send %s: %w", id, relayErr)
+		return "", true, "", errors.Errorf("send %s: %w", id, relayErr)
 	}
-	return turnID, true, nil
+	return turnID, true, chatDeliveryState(state), nil
+}
+
+// chatDeliveryState maps the state a relay left its turn in. A duplicate of an
+// already recorded message carries no state, so it reports only acceptance.
+func chatDeliveryState(state domain.TurnState) ports.MessageDeliveryState {
+	switch state {
+	case domain.TurnStateQueued:
+		return ports.MessageDeliveryQueued
+	case domain.TurnStateRunning:
+		return ports.MessageDeliveryDispatched
+	default:
+		return ports.MessageDeliveryAccepted
+	}
 }
 
 // SessionModeDefaults supplies the daemon-owned defaults for new sessions.
@@ -744,6 +808,15 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		return RestoreResult{}, errors.Errorf("%s %s: %w: chat mode is not available in this build",
 			operation, rec.ID, ports.ErrChatUnsupported)
 	}
+	if !reconnectOnly {
+		moved, releaseMove, err := m.moveToOpenCode2(ctx, operation, rec, project, ws.Path)
+		if err != nil {
+			return RestoreResult{}, err
+		}
+		defer releaseMove()
+		prepareRestoredWorkspace = prepareRestoredWorkspace || moved.Harness != rec.Harness
+		rec = moved
+	}
 	// Recorded only once the controller is live: a failed resume keeps the account.
 	commitComputerLogin, releaseComputerLogin := m.beginImportedComputerLogin(ctx, rec)
 	defer releaseComputerLogin()
@@ -759,6 +832,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("system prompt", errors.Errorf("%s %s: system prompt: %w", operation, rec.ID, err))
 	}
+	promptKey := m.builtPromptKey(rec.ID)
 	agentConfig := restoredAgentConfig(rec, project.Config)
 	agentConfig.Permissions = m.importedChatPermissions(ctx, rec, agentConfig.Permissions)
 	folderOwner := rec
@@ -961,6 +1035,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				started.CommitProviderHistory, providerHandoff, started.LiveReconnect,
 			)
 			if commitErr == nil {
+				m.recordPromptLaunch(ctx, rec.ID, started.ControllerGeneration, promptKey, started.LiveReconnect)
 				// A new provider process has this launch's environment; an
 				// adopted live one keeps the launch it was recorded with.
 				if !started.LiveReconnect {

@@ -18,13 +18,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
-	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
@@ -89,8 +89,8 @@ func servesHarness(provider ports.AgentAccountProviderCLI, p domain.AgentAccount
 	if scoped, ok := provider.(harnessScoped); !ok || !scoped.HarnessScoped() {
 		return true
 	}
-	own, ok := domain.AgentHarnessFor(p)
-	return ok && own == harness
+	own, ok := domain.AgentAccountProviderFor(harness)
+	return ok && own == p
 }
 
 // Service is the account catalog, its cached readings, and the per-session
@@ -114,14 +114,16 @@ type Service struct {
 
 	backgroundWaiters map[string]bool
 	// removing prevents launches and refreshes while removal is in progress.
-	removing       map[string]bool
-	removed        map[string]bool
-	lastOrg        map[string]seenOrg
-	defaultChanged func(domain.AgentAccountProvider)
-	loginConfirmed func(domain.AgentAccount, time.Time)
-	keyCheck       KeyCheck
-	uiLogin        UILogin
-	customEndpoint func(domain.AgentAccountProvider) bool
+	removing          map[string]bool
+	removed           map[string]bool
+	lastOrg           map[string]seenOrg
+	defaultChanged    func(domain.AgentAccountProvider)
+	loginConfirmed    func(domain.AgentAccount, time.Time)
+	keyCheck          KeyCheck
+	uiLogin           UILogin
+	customEndpoint    func(domain.AgentAccountProvider) bool
+	endpointPolicy    map[domain.AgentAccountProvider]bool
+	defaultByProvider map[domain.AgentAccountProvider]string
 
 	// keyMu serializes changes to an API key account's key with each other and
 	// with removing an account, apart from mu so a key check never holds it.
@@ -137,6 +139,8 @@ type Service struct {
 	// once: every account lookup needs them, and only saveIdentity changes them.
 	deviceLabelsMu sync.Mutex
 	deviceLabels   map[string]domain.AgentAccountLabel
+
+	defaultRevision atomic.Uint64
 }
 
 // reading is the last identity and limits read for one account.
@@ -503,12 +507,21 @@ func markSameLogin(views []AccountView) {
 			continue
 		}
 		for _, saved := range views {
-			if !saved.Account.Device() && saved.Account.Provider == device.Account.Provider && saved.SignedIn && strings.EqualFold(saved.Account.Email, device.Account.Email) && sameOrg(saved.OrgID, device.OrgID) {
-				device.SameLoginAs = saved.Account.ID
-				break
+			if !saved.Account.Device() && saved.Account.Provider == device.Account.Provider && saved.SignedIn && sameAccountLogin(device.Account.Email, device.OrgID, saved.Account.Email, saved.OrgID) {
+				if saved.OrgID == device.OrgID {
+					device.SameLoginAs = saved.Account.ID
+					break
+				}
+				if device.SameLoginAs == "" {
+					device.SameLoginAs = saved.Account.ID
+				}
 			}
 		}
 	}
+}
+
+func sameAccountLogin(emailA, orgA, emailB, orgB string) bool {
+	return emailA != "" && strings.EqualFold(emailA, emailB) && sameOrg(orgA, orgB)
 }
 
 func sameOrg(a, b string) bool {
@@ -848,6 +861,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		}
 	}
 	s.readings[account.ID] = r
+	s.bumpDefaultRevision()
 	if err == nil && usable(account, r) && r.identity.OrgID != "" && !account.Device() {
 		s.lastOrg[account.ID] = seenOrg{id: r.identity.OrgID, name: r.identity.OrgName}
 	}
@@ -1071,8 +1085,36 @@ func (s *Service) SetLoginConfirmed(confirmed func(domain.AgentAccount, time.Tim
 	s.loginConfirmed = confirmed
 }
 
-func (s *Service) notifyDefaultChanged(p domain.AgentAccountProvider) {
+// DefaultAccountRevision returns a monotonic token that changes whenever the
+// account selected for a new default-account session may change.
+func (s *Service) DefaultAccountRevision(harness domain.AgentHarness) uint64 {
+	p, ok := domain.AgentAccountProviderFor(harness)
+	if !ok {
+		return s.defaultRevision.Load() + 1
+	}
+	active, rev := s.observeEndpointPolicy(p)
+	if !active && s.defaultReadingExpired(p) {
+		return 0
+	}
+	return rev
+}
+
+func (s *Service) defaultReadingExpired(p domain.AgentAccountProvider) bool {
 	s.mu.Lock()
+	def := s.defaultByProvider[p]
+	r := s.readings[def]
+	s.mu.Unlock()
+	return r.knownUnusable() && s.now().Sub(r.at) > freshFor
+}
+
+func (s *Service) bumpDefaultRevision() {
+	s.defaultRevision.Add(1)
+}
+
+func (s *Service) notifyDefaultChanged(p domain.AgentAccountProvider) {
+	s.bumpDefaultRevision()
+	s.mu.Lock()
+	delete(s.defaultByProvider, p)
 	changed := s.defaultChanged
 	s.mu.Unlock()
 	if changed != nil {
@@ -1116,13 +1158,24 @@ func (s *Service) newSessionAccountChecked(ctx context.Context, p domain.AgentAc
 	if err != nil {
 		return domain.AgentAccount{}, nil, err
 	}
+	s.mu.Lock()
+	if s.defaultByProvider == nil {
+		s.defaultByProvider = map[domain.AgentAccountProvider]string{}
+	}
+	s.defaultByProvider[p] = def
+	s.mu.Unlock()
 	account, err := s.find(ctx, def)
 	if err != nil {
 		return domain.AgentAccount{}, nil, err
 	}
 	// A custom Codex model provider, or a custom endpoint set for the
 	// provider's harness, does not use the account's sign-in.
-	if (p == domain.AgentAccountProviderCodex && codexagent.UsesCustomModelProvider()) || s.usesCustomEndpoint(p) {
+	if active, _ := s.observeEndpointPolicy(p); active {
+		return account, nil, nil
+	}
+	// OpenCode runs its free models without a Console login; the Go usage
+	// reading names the subscription, not whether the CLI can launch.
+	if p == domain.AgentAccountProviderOpencode {
 		return account, nil, nil
 	}
 	r := s.cachedReading(account.ID)
@@ -1562,11 +1615,13 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	// account, usable again.
 	s.mu.Lock()
 	s.removing[accountID] = true
+	s.bumpDefaultRevision()
 	stop := s.stopAgents
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.removing, accountID)
+		s.bumpDefaultRevision()
 		s.mu.Unlock()
 	}()
 	if stop != nil {
@@ -1641,6 +1696,9 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 		if err != nil {
 			return err
 		}
+		if existing, bound, getErr := s.store.GetSessionAgentAccount(ctx, id, p); getErr == nil && bound && existing == account.ID {
+			return nil
+		}
 		if err := s.prepare(s.providers[p], account.Home); err != nil {
 			return err
 		}
@@ -1649,6 +1707,9 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 	account, err := s.pick(ctx, harness, accountID)
 	if err != nil {
 		return err
+	}
+	if existing, bound, getErr := s.store.GetSessionAgentAccount(ctx, id, p); getErr == nil && bound && existing == account.ID {
+		return nil
 	}
 	return s.store.BindSessionAgentAccount(ctx, id, p, account.ID, s.now())
 }
@@ -1694,6 +1755,12 @@ func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, account
 	}
 	if account.Provider != p {
 		return domain.AgentAccount{}, ports.ErrAgentAccountProviderMismatch
+	}
+	if p == domain.AgentAccountProviderOpencode && account.Device() {
+		if err := s.prepare(s.providers[p], account.Home); err != nil {
+			return domain.AgentAccount{}, err
+		}
+		return account, nil
 	}
 	s.mu.Lock()
 	r := s.readings[account.ID]
@@ -1814,16 +1881,26 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	if err != nil {
 		return "", err
 	}
+	readings := make([]*reading, len(accounts))
 	headroom := make([]float64, len(accounts))
+	var currentReading *reading
 	var wg sync.WaitGroup
+	hasCandidate := false
 	for i, account := range accounts {
 		if account.Provider != p || account.ID == current.ID || account.Device() || account.PerToken() || s.beingRemoved(account.ID) {
 			continue
 		}
+		hasCandidate = true
 		wg.Go(func() {
 			if r := s.read(ctx, account); r != nil && r.identityErr == "" && r.identity.SignedIn && r.limitsErr == "" && r.limits != nil {
+				readings[i] = r
 				headroom[i], _ = r.limits.HandoffHeadroom(p, model)
 			}
+		})
+	}
+	if hasCandidate {
+		wg.Go(func() {
+			currentReading = s.read(ctx, current)
 		})
 	}
 	wg.Wait()
@@ -1835,9 +1912,17 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	} else if after.ID != current.ID {
 		return "", ports.ErrAgentAccountChanged
 	}
+	currentEmail, currentOrg := s.accountIdentity(current, currentReading)
 	best := -1
 	for i, room := range headroom {
-		if room > 0 && (best < 0 || room > headroom[best]) {
+		if room <= 0 {
+			continue
+		}
+		candidateEmail, candidateOrg := s.accountIdentity(accounts[i], readings[i])
+		if sameAccountLogin(currentEmail, currentOrg, candidateEmail, candidateOrg) {
+			continue
+		}
+		if best < 0 || room > headroom[best] {
 			best = i
 		}
 	}
@@ -1847,6 +1932,31 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	}
 	s.log.Info("account handoff: target", "session", id, "model", model, "target", accounts[best].ID)
 	return accounts[best].ID, nil
+}
+
+func (s *Service) accountIdentity(account domain.AgentAccount, r *reading) (email, orgID string) {
+	email = account.Email
+	s.mu.Lock()
+	orgID = s.lastOrg[account.ID].id
+	cached := s.readings[account.ID]
+	s.mu.Unlock()
+	if cached != nil && cached.identity.SignedIn {
+		if email == "" {
+			email = cached.identity.Email
+		}
+		if orgID == "" {
+			orgID = cached.identity.OrgID
+		}
+	}
+	if r != nil && r.identity.SignedIn {
+		if r.identity.Email != "" {
+			email = r.identity.Email
+		}
+		if r.identity.OrgID != "" {
+			orgID = r.identity.OrgID
+		}
+	}
+	return email, orgID
 }
 
 func (s *Service) boundAccount(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider) (domain.AgentAccount, error) {

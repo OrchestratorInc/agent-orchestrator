@@ -116,6 +116,7 @@ export function useSpawnPickers({ agents, agentModels, harness, modelSelection, 
 			choose: chooseModel,
 			toggleSetting: noSetting,
 			onBrowse: browseModels,
+			active: focused,
 		},
 		permissions: { slider: permissionSlider, choices: permissionChoices, choose: choosePermission },
 		/** For a trigger: put the others away ("harness", the agent menu, puts all three away). */

@@ -47,7 +47,11 @@ vi.mock("react-native", async () => ({
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("expo-router", () => ({ useNavigation: () => fixtures.navigation, useRouter: () => fixtures.router }));
 vi.mock("../api", () => ({ mobileReachablePreviewURL: () => undefined }));
-vi.mock("../store", () => ({ useApp: () => fixtures.app }));
+vi.mock("../store", () => ({
+	useApp: () => fixtures.app,
+	useAppSnapshot: () => () => fixtures.app,
+	useAppSelector: <T,>(selector: (state: typeof fixtures.app) => T) => selector(fixtures.app),
+}));
 vi.mock("../haptics", () => ({ haptics: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../divider", () => ({ rowDividerWidth: 1 }));

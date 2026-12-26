@@ -102,13 +102,6 @@ type spawnFunc func(ctx context.Context, bin, workdir string, env []string) (*pr
 type versionProbeFunc func(context.Context, string) (string, error)
 type persistentConnectFunc func(context.Context, persistenthost.Config) (*persistenthost.Transport, error)
 
-type fixedCodexPlugin string
-
-func (p fixedCodexPlugin) ResolveBinary(context.Context) (string, error) { return string(p), nil }
-func (fixedCodexPlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
-	return ports.AgentAuthStatusUnknown, nil
-}
-
 // Driver opens Codex conversations over `codex app-server`.
 type Driver struct {
 	LiveHostSessions persistenthost.LiveSessions
@@ -133,18 +126,6 @@ func New(plugin codexPlugin, log *slog.Logger) *Driver {
 		plugin: plugin, log: log, spawn: spawnAppServer,
 		versionProbe: installedCodexVersion, persistent: true, connectHost: persistenthost.ConnectOrStart,
 	}
-}
-
-// DiscoverModels performs the same bounded app-server model/list read as a live
-// conversation without creating a provider thread.
-func DiscoverModels(ctx context.Context, binary, workdir string, env map[string]string) ([]ports.ChatModel, error) {
-	driver := New(fixedCodexPlugin(binary), slog.New(slog.DiscardHandler))
-	conv, err := driver.connect(ctx, workdir, env, "")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = conv.Close() }()
-	return conv.ListModels(ctx)
 }
 
 var _ ports.ChatDriver = (*Driver)(nil)
@@ -228,8 +209,9 @@ func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 	}
 	minimum, _ := parseCodexVersion(minimumCodexVersion)
 	if installed.less(minimum) {
-		return nil, errors.Errorf("%w: Codex %s is older than Orchestrator's tested minimum %s",
-			ports.ErrChatDriverIncompatible, installed, minimumCodexVersion)
+		return nil, errors.WithStack(&ports.ChatAgentVersionError{
+			Harness: domain.HarnessCodex, Product: "Codex", Installed: installed.String(), Minimum: minimumCodexVersion,
+		})
 	}
 
 	// Binary presence is not protocol compatibility. Complete the same initialize
@@ -1078,12 +1060,11 @@ func launchApprovalSettings(mode ports.PermissionMode, readOnly, noFileEdits boo
 	return policy, sandbox, approvalReviewer(mode)
 }
 
-// noFileEditsApproval is the posture of an orchestrator that writes only its
-// artifacts, in every mode: the read-only sandbox, and untrusted approvals the
-// user answers (never Codex's own reviewer). Every patch reaches AO, which
-// applies it only inside the artifacts folder, and so does every command
-// Codex does not know to be read-only, which AO runs only when an orchestrator
-// may (orchestratorshell): the sandbox alone would let a network write through.
+// noFileEditsApproval is the posture of an orchestrator that may not change a
+// repo, in every mode: the read-only sandbox, and untrusted approvals (never
+// Codex's own reviewer). Every patch, and every command Codex does not know to
+// be read-only, reaches AO, which answers it (localshell.Policy): the sandbox
+// alone would let a push through.
 func noFileEditsApproval() (policy, sandbox, reviewer string) {
 	return "untrusted", "read-only", "user"
 }
@@ -1179,7 +1160,7 @@ func spawnAppServer(ctx context.Context, bin, workdir string, env []string) (*pr
 //
 // The merge is the point. AO's map is an OVERLAY -- session id, project id, the
 // HookPATH-pinned PATH -- not a whole environment; the terminal path gets away
-// with treating it as one only because tmux inherits the daemon's env underneath.
+// with treating it as one only because the terminal host inherits the daemon's env underneath.
 // Using it as a replacement launched the provider with eight variables and no
 // HOME, USER, TMPDIR, LANG or SSH_AUTH_SOCK. The provider itself survived that
 // (its home-directory lookup falls back to the passwd database), which is why it

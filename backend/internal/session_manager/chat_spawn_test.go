@@ -52,6 +52,7 @@ func newChatManager(t testing.TB, chat ChatLauncher) (*Manager, *fakeStore, *fak
 		DataDir:   t.TempDir(),
 		LookPath:  lookPath,
 	})
+	m.taskNamingDelay = 0
 	return m, st, rt
 }
 
@@ -108,14 +109,15 @@ type recordingLauncher struct {
 
 	// The asynchronous spawn path records the opening prompt instead of sending
 	// it, then drains once the controller is live.
-	queued    []string
-	queueErr  error
-	queueHook func()
-	drainErr  error
-	drained   []domain.SessionID
+	queued        []string
+	queuedSenders []ports.PromptSender
+	queueErr      error
+	queueHook     func()
+	drainErr      error
+	drained       []domain.SessionID
 }
 
-func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
+func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	if l.queueErr != nil {
 		return "", l.queueErr
 	}
@@ -123,6 +125,7 @@ func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionI
 		l.queueHook()
 	}
 	l.queued = append(l.queued, text)
+	l.queuedSenders = append(l.queuedSenders, sender)
 	return "turn-1", nil
 }
 
@@ -232,7 +235,7 @@ func (l *recordingLauncher) StartChat(ctx context.Context, cfg ChatStart) (ChatS
 	return started, nil
 }
 
-func (l *recordingLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string) (string, error) {
+func (l *recordingLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ ports.PromptSender) (string, error) {
 	l.turns = append(l.turns, text)
 	return "turn-1", l.turnErr
 }
@@ -244,7 +247,7 @@ func (l *recordingLauncher) RelaySessionChatTurn(_ context.Context, _ domain.Ses
 	return "turn-relay", l.turnErr
 }
 
-func (l *recordingLauncher) StopChat(_ context.Context, id domain.SessionID) error { //nolint:unparam
+func (l *recordingLauncher) StopChat(_ context.Context, id domain.SessionID) error { //nolint:unparam // implements the launcher interface
 
 	l.stopped = append(l.stopped, id)
 	return nil
@@ -1409,6 +1412,34 @@ func TestDefaultChatSpawnFallsBackToTUIWhenUnavailable(t *testing.T) {
 	}
 }
 
+func TestDefaultChatSpawnAsksToUpdateAnAgentTooOldForChat(t *testing.T) {
+	tooOld := &ports.ChatAgentVersionError{Harness: domain.HarnessCodex, Product: "Codex", Installed: "0.1.0", Minimum: "0.146.0"}
+	for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {
+		t.Run(string(kind), func(t *testing.T) {
+			launcher := &recordingLauncher{preflightErr: tooOld}
+			mgr, _, runtime := newChatManager(t, launcher)
+			mgr.defaults = fixedSessionModeDefaults(domain.SessionModeChat)
+			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID: chatTestProject,
+				Kind:      kind,
+				Harness:   domain.HarnessCodex,
+			})
+			if kind == domain.KindOrchestrator {
+				if err != nil || rec.Mode != domain.SessionModeTUI {
+					t.Fatalf("orchestrator Spawn = %q, %v; want TUI fallback", rec.Mode, err)
+				}
+				return
+			}
+			if !errors.Is(err, ports.ErrChatAgentUpdateRequired) {
+				t.Fatalf("Spawn error = %v, want update required", err)
+			}
+			if runtime.created != 0 || len(launcher.started) != 0 {
+				t.Fatalf("refused spawn started a runtime (%d) or controller (%d)", runtime.created, len(launcher.started))
+			}
+		})
+	}
+}
+
 func TestDefaultChatSpawnFallbackSkipsChatTuningResolution(t *testing.T) {
 	launcher := &recordingLauncher{preflightErr: ports.ErrChatDriverUnavailable}
 	mgr, store, runtime := newChatManager(t, launcher)
@@ -2280,6 +2311,37 @@ func TestSendRoutesIntoTheChatConversation(t *testing.T) {
 	if launcher.relayed[last] != "AO review done: approved" || launcher.relayIDs[last] != "review-done:run-1:0" {
 		t.Fatalf("relay = %q under %q, want the notice under its attempt id", launcher.relayed[last], launcher.relayIDs[last])
 	}
+
+	// A launcher that cannot report the turn's state leaves only acceptance.
+	if state, err := mgr.SendWithDeliveryState(ctx, rec.ID, "no state", nil, ports.MessageDeliveryOptions{}); err != nil || state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery = %q (%v), want accepted from a launcher without turn state", state, err)
+	}
+	for _, tc := range []struct {
+		turn domain.TurnState
+		want ports.MessageDeliveryState
+	}{
+		{domain.TurnStateQueued, ports.MessageDeliveryQueued},
+		{domain.TurnStateRunning, ports.MessageDeliveryDispatched},
+		// A duplicate of an already recorded message comes back with no turn.
+		{"", ports.MessageDeliveryAccepted},
+	} {
+		mgr.chat = stateRelayLauncher{recordingLauncher: launcher, state: tc.turn}
+		if state, err := mgr.SendWithDeliveryState(ctx, rec.ID, "with state", nil, ports.MessageDeliveryOptions{}); err != nil || state != tc.want {
+			t.Errorf("turn %q: delivery = %q (%v), want %q", tc.turn, state, err, tc.want)
+		}
+	}
+}
+
+// stateRelayLauncher is a recordingLauncher whose relay also reports the state
+// it left the turn in.
+type stateRelayLauncher struct {
+	*recordingLauncher
+	state domain.TurnState
+}
+
+func (l stateRelayLauncher) RelaySessionChatTurnState(ctx context.Context, id domain.SessionID, text, clientMessageID string, options ports.MessageDeliveryOptions) (string, domain.TurnState, error) {
+	turnID, err := l.RelaySessionChatTurn(ctx, id, text, clientMessageID, options)
+	return turnID, l.state, err
 }
 
 // A terminated chat session cannot receive a message, matching the terminal path.
@@ -2317,7 +2379,7 @@ type deadlineConsumingChatLauncher struct {
 	cancel context.CancelFunc
 }
 
-func (l *deadlineConsumingChatLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string) (string, error) {
+func (l *deadlineConsumingChatLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ ports.PromptSender) (string, error) {
 	l.turns = append(l.turns, text)
 	l.cancel()
 	return "", context.DeadlineExceeded
@@ -2363,7 +2425,7 @@ func TestChatSpawn_RollbackGivesEachCleanupStepAFreshDeadline(t *testing.T) {
 	}
 }
 
-func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ domain.SessionID) (string, error) {
+func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ ports.PromptSender) (string, error) {
 	return "", nil
 }
 

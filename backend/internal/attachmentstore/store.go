@@ -400,6 +400,24 @@ func (s *Store) ImportWorkspace(ctx context.Context, id domain.SessionID, worksp
 	return nil
 }
 
+// HasCanonical reports whether id has a canonical attachment directory on disk.
+func (s *Store) HasCanonical(id domain.SessionID) (bool, error) {
+	if s == nil || s.dataDir == "" {
+		return false, nil
+	}
+	if err := validateSessionID(id); err != nil {
+		return false, err
+	}
+	_, err := os.Stat(filepath.Join(s.dataDir, durableDir, string(id)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("stat canonical attachment root: %w", err)
+	}
+	return true, nil
+}
+
 // MaterializeWorkspace projects every canonical attachment into a restored
 // worktree before its controller is relaunched. beforeWrite runs once, only
 // when a file exists, and must succeed before any file becomes visible there.

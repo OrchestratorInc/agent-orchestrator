@@ -1866,4 +1866,89 @@ describe("board PR summaries and kept artifacts", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("catches a closed orchestrator chat up as its events land, so it reopens current", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const key = ["conversation", "orch-chat"] as const;
+		client.setQueryData(["workspaces"], [{ id: "ao", name: "ao", sessions: [{ id: "orch-chat", kind: "orchestrator", mode: "chat" }] }]);
+		client.setQueryData(key, {
+			pages: [{
+				conversationId: "conv-orch",
+				sessionId: "orch-chat",
+				harness: "claude-code",
+				mode: "chat",
+				controller: { state: "idle" },
+				turns: [],
+				items: [],
+				latestSequence: 1,
+				oldestSequence: 1,
+				hasMoreBefore: false,
+				settings: {},
+				activeBranchId: "b1",
+				nativeForkAvailableAfterSequence: 0,
+			}],
+			pageParams: [undefined],
+		});
+		remoteGetMock.mockResolvedValue({ data: {
+			conversationId: "conv-orch", sessionId: "orch-chat", mode: "chat", controller: "idle",
+			latestSequence: 3, messages: [], activities: [],
+		} });
+		const disconnect = createEventTransport(client).connect();
+		try {
+			emitLocal("session_updated", { sessionId: "orch-chat", payload: { conversationId: "conv-orch" } });
+			await vi.advanceTimersByTimeAsync(200);
+			expect(remoteGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", expect.objectContaining({ params: expect.objectContaining({ path: { sessionId: "orch-chat" } }) }));
+			expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+			expect((client.getQueryData(key) as { pages: Array<{ latestSequence: number }> }).pages[0].latestSequence).toBe(3);
+		} finally {
+			disconnect();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
+
+	it("marks a closed cached conversation stale once instead of repeatedly invalidating on bursts", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const key = ["conversation", "bg-chat"] as const;
+		client.setQueryData(key, {
+			pages: [{
+				conversationId: "conv-bg",
+				sessionId: "bg-chat",
+				harness: "claude-code",
+				mode: "chat",
+				controller: { state: "busy" },
+				turns: [],
+				items: [],
+				latestSequence: 1,
+				oldestSequence: 1,
+				hasMoreBefore: false,
+				settings: {},
+				activeBranchId: "b1",
+				nativeForkAvailableAfterSequence: 0,
+			}],
+			pageParams: [undefined],
+		});
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const emitBg = () => emitLocal("session_updated", { sessionId: "bg-chat", payload: { conversationId: "conv-bg" } });
+			emitBg();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(invalidate).toHaveBeenCalledTimes(1);
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+
+			for (let i = 0; i < 6; i += 1) {
+				emitBg();
+				await vi.advanceTimersByTimeAsync(200);
+			}
+			expect(invalidate).toHaveBeenCalledTimes(1);
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+		} finally {
+			disconnect();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
 });

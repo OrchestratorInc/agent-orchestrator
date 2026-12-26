@@ -6,6 +6,7 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { appI18n } from "../i18n";
+import { registerCloudPane } from "../lib/cloud-pane";
 import { resumeCloudSession } from "../lib/cloud-lifecycle";
 import { withQueryFields } from "../lib/query-result";
 import { useUiStore } from "../stores/ui-store";
@@ -21,6 +22,7 @@ import {
 } from "./optimistic-renames";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
 import { paneTerminalGridHint } from "../lib/terminal-grid-hint";
+import { bindTerminalTypeAhead, releaseTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import type { components } from "../../api/schema";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -183,7 +185,16 @@ export function adoptedShellHandle(handleId: string): string | undefined {
 	return adoptedShellHandles.get(handleId);
 }
 
-const isPendingShellHandle = (handleId: string) => handleId.startsWith(PENDING_SHELL_PREFIX);
+export const isPendingShellHandle = (handleId: string) => handleId.startsWith(PENDING_SHELL_PREFIX);
+
+/** The tab a shell belongs to: the pending tab it was opened from, or its own handle. */
+export function shellTabIdentity(handleId: string): string {
+	for (const [pending, adopted] of adoptedShellHandles) {
+		if (adopted === handleId && isPendingShellHandle(pending)) return pending;
+	}
+	return handleId;
+}
+
 const hostKey = (hostId?: HostId) => (hostId && hostId !== LOCAL_HOST ? hostId : LOCAL_HOST);
 
 const reopeningShells = new Set<string>();
@@ -274,10 +285,12 @@ export function useShellTerminals(hostId?: HostId) {
 }
 
 export type OpenShellTerminalInput = {
+	paneRequestId?: string;
 	projectId?: string;
 	sessionId?: string;
 	shell?: string;
 	cloud?: { orgId: string };
+	agent?: string;
 };
 
 function nextCloudShellTitle(terminals: ShellTerminal[], sessionId: string): string {
@@ -353,7 +366,9 @@ export function useOpenShellTerminal(hostId?: HostId) {
 		sessionId,
 		shell,
 		cloud,
+		paneRequestId,
 		optimisticShell,
+		agent,
 	}: OpenShellTerminalMutationInput): Promise<ShellTerminal> => {
 		if (usePreviewData && !remote) {
 			previewShellSeq += 1;
@@ -384,6 +399,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 				createdAt: new Date().toISOString(),
 				cloud,
 			};
+			if (paneRequestId) registerCloudPane(shell.handleId, paneRequestId);
 			setCloudShellTerminals([...cloudShellTerminals, shell]);
 			return shell;
 		}
@@ -404,6 +420,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 		if (optimisticShell) body.title = optimisticShell.title;
 		if (projectId) body.projectId = projectId;
 		if (sessionId) body.sessionId = sessionId;
+		if (agent) body.agent = agent;
 		if (remote && shell) body.shell = shell;
 		if (!remote) {
 			await useTerminalShellStore.getState().load();
@@ -468,7 +485,10 @@ export function useOpenShellTerminal(hostId?: HostId) {
 			// A tab the person closed while it was being created is no longer
 			// pending (see useCloseShellTerminal); it stays closed.
 			const optimisticShell = handleId ? pendingShells.get(handleId) : undefined;
-			if (handleId) settlePendingShell(handleId);
+			if (handleId) {
+				settlePendingShell(handleId);
+				releaseTerminalTypeAhead(handleId);
+			}
 			if (handleId && optimisticShell) {
 				// Keep the tab, marked failed, so its pane says why no terminal
 				// opened and offers a retry. Removing it left the person with a tab
@@ -505,6 +525,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 			queryClient.getQueryData<ShellTerminal[]>(queryKey) ?? [],
 			hostId,
 		);
+		bindTerminalTypeAhead(optimisticShell.handleId);
 		// Send the create request before anything renders. The click's state
 		// updates render synchronously in a microtask, ahead of the mutation's own
 		// async steps, so a request started by mutationFn waited for a full
@@ -542,8 +563,8 @@ export function useOpenShellTerminal(hostId?: HostId) {
 /** The part of an open request that is sent again on retry. */
 function retryableOpenInput(input: OpenShellTerminalMutationInput | undefined): OpenShellTerminalInput {
 	if (!input) return {};
-	const { projectId, sessionId, shell, cloud } = input;
-	return { projectId, sessionId, shell, cloud };
+	const { projectId, sessionId, shell, cloud, paneRequestId, agent } = input;
+	return { projectId, sessionId, shell, cloud, paneRequestId, agent };
 }
 
 /** Closes a shell and destroys its PTY. */
@@ -578,6 +599,7 @@ export function useCloseShellTerminal(hostId?: HostId) {
 		onMutate: async (handleId) => {
 			// A failed tab has no shell behind it: closing it only forgets it.
 			failedShells.delete(handleId);
+			releaseTerminalTypeAhead(shellTabIdentity(handleId));
 			if (isPendingShellHandle(handleId) && pendingShells.delete(handleId)) {
 				cancelledPendingShells.add(handleId);
 			}
