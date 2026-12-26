@@ -29,6 +29,9 @@ import (
 // timeout (postSetupJSON).
 const commandTimeout = 2 * time.Minute
 
+// killTimeout outlasts the daemon's own time limits for each step of a kill.
+const killTimeout = 10 * time.Minute
+
 // maxDrainedBodyBytes bounds how much of an unused response body the CLI
 // discards for keep-alive reuse without an unbounded read.
 const maxDrainedBodyBytes = 4 << 10
