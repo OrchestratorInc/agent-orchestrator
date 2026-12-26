@@ -215,9 +215,30 @@ func TestDeleteExpiredKeepsArtifactsOfTheSessionsItDeletes(t *testing.T) {
 	f := newKeptFixture(t)
 	withFiles := f.archivedSession(t, "Report", "report.md")
 	without := f.archivedSession(t, "Nothing")
-	// The store stamps archived_at with the wall clock, so expiry is measured from it, not from the fixture's date.
-	f.svc.clock = func() time.Time { return time.Now().AddDate(0, 0, 60) }
+	// The store stamps terminated_at with the database's clock, not the
+	// fixture's, so measure expiry from the time it recorded.
+	archived, err := f.store.ListReleasedArchivedSessions(ctx)
+	if err != nil || len(archived) != 2 {
+		t.Fatalf("archived sessions = %+v, %v", archived, err)
+	}
+	var lastArchived time.Time
+	for _, sess := range archived {
+		if sess.ArchivedAt.After(lastArchived) {
+			lastArchived = sess.ArchivedAt
+		}
+	}
 
+	f.svc.clock = func() time.Time { return lastArchived.AddDate(0, 0, 29) }
+	if err := f.svc.DeleteExpired(ctx, 30); err != nil {
+		t.Fatalf("DeleteExpired inside the window: %v", err)
+	}
+	for _, id := range []domain.SessionID{withFiles, without} {
+		if _, found, _ := f.store.GetSession(ctx, id); !found {
+			t.Fatalf("session %s deleted before it expired", id)
+		}
+	}
+
+	f.svc.clock = func() time.Time { return lastArchived.AddDate(0, 0, 31) }
 	if err := f.svc.DeleteExpired(ctx, 30); err != nil {
 		t.Fatalf("DeleteExpired: %v", err)
 	}
