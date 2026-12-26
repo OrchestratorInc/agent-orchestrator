@@ -1,43 +1,31 @@
-Code changes: +<added> -<deleted>\
-Tests: +<added> -<deleted>\
-Others: +<added> -<deleted>
+<!-- Readable in a minute: about 150 words above Notes. Delete what you don't use. Guide: https://github.com/OrchestratorInc/agent-orchestrator/blob/main/.agents/skills/pr-description/SKILL.md -->
 
-**Impact:** What gets better, by how much, and what it costs.
-
-## What
-
-Brief description of the change.
-
-## Why
-
-Problem this solves / issue it closes (e.g. `Fixes #123`).
-
-## Before / After
+**Impact: High | Medium | Low.** What was wrong or missing, what happens now, and for whom, with a measured number if there is one. Fixes #123.
 
 | Before | After |
 | --- | --- |
-| Screenshot, recording, or behavior before the change | The same view or behavior after the change |
+| Screenshot, recording, output or number | The same after |
 
-- UI changes: add a screenshot of each changed state, or a short recording for flows and animations.
-  Put MP4/MOV recordings on their own line below the table so GitHub shows the player.
-- Other changes: compare output, API responses, errors, or numbers.
-- Nothing visible: write `No user-visible change` and why.
+## Merge friction: Low | Medium | High
 
-## How
-
-Key implementation decisions, trade-offs, or areas reviewers should focus on.
-Call out intentional omissions (especially vs older TypeScript behavior) when relevant.
+- **Regression risk: Low | Medium | High.** Why, what could break, and how to undo it if a plain revert is not enough.
+- **Objective | Partly subjective | Subjective.** Why, or the choice the reviewer is making.
+- **Why merge:** The strongest reason.
+- **Why not merge:** The strongest honest reason against.
 
 ## Testing
 
-- **Proof:** How you verified the change (commands, repro, temporary test, logs, or captures).
-- **Tests kept:** Permanent CI tests added/updated and why they clear the `AGENTS.md` keep bar (write `none` when verification proof is enough).
+- What was run and the result, one line each.
+- Not tested: what was not.
 
-## Checklist
+## Notes
 
-- [ ] Branched from `main` (or continuing an existing PR branch)
-- [ ] One focused change; links the related issue when applicable
-- [ ] Follows [AGENTS.md](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/AGENTS.md) conventions and PR hygiene
-- [ ] Impact and Before / After filled in; UI changes include screenshots or a recording
-- [ ] Verification proof recorded; any permanent tests added clear the `AGENTS.md` keep bar (or `Tests kept: none`)
-- [ ] Relevant CI checks pass for the area touched (`go`, frontend, etc.)
+Optional: merge order, decisions, omissions, where to start reading.
+
+<details><summary>Implementation detail</summary>
+
+Optional.
+
+</details>
+
+Size: code +0 -0, tests +0 -0, other +0 -0

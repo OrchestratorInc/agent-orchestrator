@@ -102,5 +102,5 @@ test('formatSummary handles PRs with no test changes cleanly', () => {
   const report = analyzeTestDelta([{ filename: 'AGENTS.md', status: 'modified', additions: 10, deletions: 2 }]);
   assert.equal(report.totalTestFiles, 0);
   assert.equal(report.flagged, false);
-  assert.match(formatSummary(report), /Tests kept: none/);
+  assert.match(formatSummary(report), /No test files changed/);
 });

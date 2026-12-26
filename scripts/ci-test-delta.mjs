@@ -161,7 +161,7 @@ function signed(n) {
 
 export function formatSummary(report) {
   if (report.totalTestFiles === 0) {
-    return '### PR test delta\n\nNo test files changed (`Tests kept: none`).\n';
+    return '### PR test delta\n\nNo test files changed.\n';
   }
 
   const lines = [
@@ -203,7 +203,7 @@ export function formatSummary(report) {
 
 export function formatNotice(report) {
   if (!report.flagged) return '';
-  return `::notice title=Test growth review::${report.reasons.join('; ')}. Confirm permanent tests clear the AGENTS.md keep bar (or record proof in PR Testing with Tests kept: none).`;
+  return `::notice title=Test growth review::${report.reasons.join('; ')}. Confirm permanent tests clear the AGENTS.md keep bar (or drop them and keep one line of proof under Testing in the PR).`;
 }
 
 function readGitHubPullRequestFiles(repo, prNumber) {
