@@ -206,31 +206,23 @@ func (s *Service) WarmReadiness() <-chan struct{} {
 }
 
 func (s *Service) withReadinessUsage(ctx context.Context, snapshots []domain.AgentReadinessSnapshot) (Readiness, error) {
-	if s.sessions == nil {
+	if s.sessions == nil || len(snapshots) == 0 {
 		return Readiness{Agents: snapshots}, nil
 	}
-	records, err := s.sessions.ListAllSessions(ctx)
+	harnesses := make([]domain.AgentHarness, len(snapshots))
+	for i := range snapshots {
+		harnesses[i] = domain.AgentHarness(snapshots[i].ID)
+	}
+	usageByAgent, err := s.sessions.ListHarnessSessionUsage(ctx, harnesses)
 	if err != nil {
 		return Readiness{}, errors.Errorf("list sessions for agent usage: %w", err)
 	}
-	usageByAgent := make(map[string]sessionUsage)
-	for _, record := range records {
-		if record.Harness == "" {
-			continue
-		}
-		usage := usageByAgent[string(record.Harness)]
-		usage.count++
-		if record.CreatedAt.After(usage.lastUsedAt) {
-			usage.lastUsedAt = record.CreatedAt
-		}
-		usageByAgent[string(record.Harness)] = usage
-	}
-	for i := range snapshots {
-		usage := usageByAgent[snapshots[i].ID]
-		snapshots[i].UsageCount = usage.count
-		if !usage.lastUsedAt.IsZero() {
-			lastUsedAt := usage.lastUsedAt
-			snapshots[i].LastUsedAt = &lastUsedAt
+	for i, harness := range harnesses {
+		usage := usageByAgent[harness]
+		snapshots[i].UsageCount = usage.Count
+		snapshots[i].LastUsedAt = nil
+		if !usage.LastUsedAt.IsZero() {
+			snapshots[i].LastUsedAt = &usage.LastUsedAt
 		}
 	}
 	return Readiness{Agents: snapshots}, nil
@@ -293,11 +285,6 @@ func (s *Service) FindInstalledBinary(ctx context.Context) (Info, Presence) {
 		return Info{}, search
 	}
 	return readinessInfo(snapshot), PresenceFound
-}
-
-type sessionUsage struct {
-	count      int
-	lastUsedAt time.Time
 }
 
 // Probe is the legacy projection of a targeted launch ensure. Explicit probes

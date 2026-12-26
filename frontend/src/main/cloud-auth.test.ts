@@ -478,6 +478,70 @@ describe("native WorkOS authentication", () => {
       });
     });
 
+    const cancelLogin = () => {
+      const cancel = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:cancelProviderAuth")![1];
+      return cancel({});
+    };
+
+    it("cancels a provider login while the Cloud session is still loading", async () => {
+      const save = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+      const login = connect();
+      await cancelLogin();
+      await expect(login).rejects.toThrow("cancelled");
+      expect(mocks.providerAuthenticate).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it("keeps the replacement login cancellable after the previous adapter settles late", async () => {
+      const save = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+      const start = async () => {
+        let finish!: () => void;
+        let started!: (signal: AbortSignal) => void;
+        const ready = new Promise<AbortSignal>((resolve) => { started = resolve; });
+        mocks.providerAuthenticate.mockImplementationOnce((_dir: string, signal: AbortSignal) => new Promise((resolve) => {
+          started(signal);
+          finish = () => resolve({ provider: "claude-code", credentialType: "oauth_token", secret: "old-test-token" });
+        }));
+        const result = connect().catch((err: unknown) => err);
+        return { result, signal: await ready, finish };
+      };
+      const first = await start();
+      const next = await start();
+      expect(first.signal.aborted).toBe(true);
+      first.finish();
+      const oldResult = await first.result;
+      await cancelLogin();
+      next.finish();
+      const nextResult = await next.result;
+      expect(next.signal.aborted).toBe(true);
+      expect(oldResult).toMatchObject({ message: "Login was cancelled." });
+      expect(nextResult).toMatchObject({ message: "Login was cancelled." });
+      expect(save).not.toHaveBeenCalled();
+      await connect();
+      expect(save).toHaveBeenCalledTimes(1);
+      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+    });
+
+    it("ignores a late Cloud save after a cancelled Claude login and a successful retry", async () => {
+      let sent!: (signal: AbortSignal) => void;
+      const saving = new Promise<AbortSignal>((resolve) => { sent = resolve; });
+      let answer!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => { answer = resolve; });
+      vi.spyOn(globalThis, "fetch").mockImplementationOnce((_url, init) => {
+        sent(init?.signal as AbortSignal);
+        return pending;
+      }).mockResolvedValueOnce(new Response("{}"));
+      mocks.providerAuthenticate.mockResolvedValueOnce({ provider: "claude-code", credentialType: "oauth_token", secret: "old-test-token" });
+      const first = connect();
+      const signal = await saving;
+      await cancelLogin();
+      await connect();
+      answer(new Response("{}"));
+      await expect(first).rejects.toThrow("cancelled");
+      expect(signal.aborted).toBe(true);
+      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+    });
+
     it("keeps the local token once the cloud credential is saved", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
       await connect();
