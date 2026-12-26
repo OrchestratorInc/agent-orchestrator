@@ -38,13 +38,14 @@ func (s *Service) ReadLinkedKeys(ctx context.Context) {
 		defer done()
 		values := s.secrets.ReadAll(ctx, wanted)
 		for name, reference := range references {
-			s.activateLinkedKey(name, reference, strings.TrimSpace(values[reference]))
+			s.activateLinkedKey(name, reference, strings.TrimSpace(values[reference]), false)
 		}
 	}()
 }
 
 // activateLinkedKey uses value for name if name is still linked to reference.
-func (s *Service) activateLinkedKey(name string, reference domain.SecretReference, value string) {
+// Without replace it leaves a value saved since the read began.
+func (s *Service) activateLinkedKey(name string, reference domain.SecretReference, value string, replace bool) {
 	if value == "" {
 		return
 	}
@@ -52,6 +53,9 @@ func (s *Service) activateLinkedKey(name string, reference domain.SecretReferenc
 	defer s.keysMu.Unlock()
 	references, err := providerkeys.References(s.dataDir)
 	if err != nil || references[name] != reference {
+		return
+	}
+	if keys, err := providerkeys.Load(s.dataDir); !replace && (err != nil || keys[name] != "") {
 		return
 	}
 	if !providerkeys.SetLinkedValue(s.dataDir, name, value) {
@@ -78,7 +82,7 @@ func (s *Service) refreshLinkedKey(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	s.activateLinkedKey(name, reference, value)
+	s.activateLinkedKey(name, reference, value, true)
 	return nil
 }
 

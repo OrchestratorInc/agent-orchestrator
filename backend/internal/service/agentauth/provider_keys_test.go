@@ -551,6 +551,13 @@ func TestKeyInOnePasswordStaysLinkedAndIsReadAgainAtStart(t *testing.T) {
 	if err != nil || inject["OPENROUTER_API_KEY"] != "vault-value-1234567" {
 		t.Fatalf("session keys = %v, %v", inject, err)
 	}
+	reader.values = map[domain.SecretReference]string{reference: "older-value-7654321"}
+	restarted.ReadLinkedKeys(ctx)
+	providerkeys.AwaitLinked(ctx, dir, "goose")
+	<-reader.reads
+	if inject, _, err = providerkeys.ForSession(dir, "goose"); err != nil || inject["OPENROUTER_API_KEY"] != "vault-value-1234567" {
+		t.Fatalf("a slow read at start replaced a newer key: %v, %v", inject, err)
+	}
 	if err := restarted.UnlinkAccount(ctx, "work"); err != nil {
 		t.Fatal(err)
 	}
