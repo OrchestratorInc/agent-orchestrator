@@ -9,7 +9,9 @@ import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelin
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
-import type { ConversationActivity } from "../../types/conversation";
+import { SecretRequestForm, SecretRequestHistory } from "./SecretRequestForm";
+import { apiErrorMessage } from "../../lib/api-client";
+import { secretRequest, type ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
@@ -28,9 +30,11 @@ const ANSWER = "input[data-elicitation-answer]";
 export function ElicitationDock({
 	activity,
 	harness,
+	hostId,
 	onResolve,
 }: {
 	activity: ConversationActivity;
+	hostId?: string;
 	/** The session's agent. Antigravity's question fields are read only when it asked. */
 	harness?: string;
 	onResolve?: (
@@ -52,7 +56,7 @@ export function ElicitationDock({
 			await onResolve(requestId, action, content);
 			forgetQuestionDraft(activity.id);
 		} catch (reason) {
-			setError(reason instanceof Error ? reason.message : "The answer could not be sent.");
+			setError(apiErrorMessage(reason, "The answer could not be sent."));
 		} finally {
 			setSubmitting(false);
 		}
@@ -65,7 +69,9 @@ export function ElicitationDock({
 			data-testid="elicitation-dock"
 			className="elicitation-dock animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
 		>
-			{activity.detail?.inputMode === "url" ? (
+			{secretRequest(activity) ? (
+				<SecretRequestForm activity={activity} hostId={hostId} submitting={submitting} disabled={submitting || unavailable} onResolve={resolve} />
+			) : activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (
 				<FormRequest submitting={submitting} activity={activity} harness={harness} disabled={submitting || unavailable} onResolve={resolve} />
@@ -86,6 +92,7 @@ export const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity
 export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
 	const { t } = useTranslation();
 	const bubbles = useContext(BubbleReplies);
+	if (secretRequest(activity)) return <SecretRequestHistory activity={activity} />;
 	const response = activity.inputResponse;
 	const answered = (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
 	const outcome = activity.status === "failed" ? "Question expired"

@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
@@ -489,5 +491,68 @@ func TestKeyLoginReportsAWithdrawalThatFailed(t *testing.T) {
 	}
 	if found, err := svc.Login(t.Context(), "goose", off.ID); err != nil || !found.WithdrawFailed {
 		t.Fatalf("polled login = %+v, %v; want the warning kept", found, err)
+	}
+}
+
+type fakeSecretReader struct {
+	values map[domain.SecretReference]string
+	reads  chan int
+}
+
+func (f *fakeSecretReader) Read(_ context.Context, reference domain.SecretReference) (string, error) {
+	return f.values[reference], nil
+}
+
+func (f *fakeSecretReader) ReadAll(_ context.Context, references []domain.SecretReference) map[domain.SecretReference]string {
+	f.reads <- len(references)
+	return f.values
+}
+
+func TestKeyInOnePasswordStaysLinkedAndIsReadAgainAtStart(t *testing.T) {
+	stubDeviceEnvironment(t)
+	t.Setenv("OPENROUTER_API_KEY", "")
+	ctx, dir := t.Context(), t.TempDir()
+	reference := domain.SecretReference{AccountID: "work", Reference: "op://Work/OpenRouter/key"}
+	reader := &fakeSecretReader{values: map[domain.SecretReference]string{reference: "vault-value-1234567"}, reads: make(chan int, 1)}
+	svc := NewWithAgentResolver(nil, nil, nil, dir)
+	svc.SetSecretReader(reader)
+	if _, err := svc.storeProviderKeyReporting(ctx, "OPENROUTER_API_KEY", "vault-value-1234567", &reference, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveProviderKey(ctx, "OPENROUTER_API_KEY", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveProviderKey(ctx, "OPENROUTER_API_KEY", "", true); err == nil {
+		t.Fatal("a key kept in 1Password was shared with other apps")
+	}
+	stored, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range stored {
+		if data, _ := os.ReadFile(filepath.Join(dir, file.Name())); strings.Contains(string(data), "vault-value") {
+			t.Fatalf("%s holds the key: %s", file.Name(), data)
+		}
+	}
+
+	providerkeys.SetLinkedValue(dir, "OPENROUTER_API_KEY", "")
+	restarted := NewWithAgentResolver(nil, nil, nil, dir)
+	if key, err := restarted.providerKey(ctx, "OPENROUTER_API_KEY"); err != nil || !key.Configured || !key.Unreadable || *key.Reference != reference {
+		t.Fatalf("before the read = %+v, %v", key, err)
+	}
+	restarted.SetSecretReader(reader)
+	providerkeys.AwaitLinked(dir)
+	if count := <-reader.reads; count != 1 {
+		t.Fatalf("read %d keys at start, want 1", count)
+	}
+	inject, _, err := providerkeys.ForSession(dir, "opencode")
+	if err != nil || inject["OPENROUTER_API_KEY"] != "vault-value-1234567" {
+		t.Fatalf("session keys = %v, %v", inject, err)
+	}
+	if err := restarted.UnlinkAccount(ctx, "work"); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := restarted.providerKey(ctx, "OPENROUTER_API_KEY"); err != nil || key.Configured {
+		t.Fatalf("after its account was removed = %+v, %v", key, err)
 	}
 }

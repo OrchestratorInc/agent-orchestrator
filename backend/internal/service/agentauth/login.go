@@ -230,6 +230,9 @@ type LoginOptions struct {
 	Device *bool
 	// Provider is the catalog provider a provider_key login configures.
 	Provider string
+	// Reference is where a provider key lives in 1Password, instead of a typed
+	// credential. AO then stores the reference, never the key.
+	Reference *domain.SecretReference
 	// AccountEnv runs the login in an account folder AO keeps (its
 	// CLAUDE_CONFIG_DIR or CODEX_HOME) instead of the computer's own login.
 	// Only the CLI's own sign-in methods take it, and a success leaves the
@@ -293,11 +296,26 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 	if _, ok := environmentMethod(agentID, method); !ok && opts.sharesDevice() {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_DEVICE_INVALID", "Only provider keys can be added to the device environment.", nil)
 	}
-	if name, ok := environmentMethod(agentID, method); ok && strings.TrimSpace(secret) == "" {
+	if name, ok := environmentMethod(agentID, method); ok && strings.TrimSpace(secret) == "" && opts.Reference == nil {
 		// Reuse the saved key, for example to choose another model.
-		if keys, err := providerkeys.Load(s.dataDir); err == nil {
+		if references, err := providerkeys.References(s.dataDir); err == nil {
+			if reference, linked := references[name]; linked {
+				opts.Reference = &reference
+			}
+		}
+		if keys, err := providerkeys.Load(s.dataDir); err == nil && opts.Reference == nil {
 			secret = keys[name]
 		}
+	}
+	if opts.Reference != nil {
+		if !linkableMethod(agentID, method) || account || secret != "" {
+			return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_REFERENCE_UNSUPPORTED", "This sign-in method needs the key itself, not a 1Password reference.", nil)
+		}
+		value, err := s.readReference(ctx, *opts.Reference)
+		if err != nil {
+			return LoginSnapshot{}, err
+		}
+		secret = value
 	}
 	needsModel := (agentID == "qwen" || agentID == "openhands" || agentID == "continue" && method != "env_CONTINUE_API_KEY") && strings.HasPrefix(method, "env_")
 	if model != "" && !needsModel {
@@ -1706,7 +1724,7 @@ func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret, m
 	// store saves an AO-managed key and notes when AO could not take its copy
 	// back out of the OS user environment, so the panel can say so.
 	store := func(name, value string, share *bool, harness string) error {
-		failed, storeErr := s.storeProviderKeyReporting(ctx, name, value, share, harness)
+		failed, storeErr := s.storeProviderKeyReporting(ctx, name, value, opts.Reference, share, harness)
 		*withdrawFailed = *withdrawFailed || failed
 		return storeErr
 	}

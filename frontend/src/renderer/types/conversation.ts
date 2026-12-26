@@ -487,6 +487,7 @@ export interface UserInputDetail {
 		type?: "object";
 		required?: string[];
 		properties?: Record<string, Record<string, unknown>>;
+		secretRequest?: { reason: string; url?: string };
 	};
 	url?: string;
 	elicitationId?: string;
@@ -1281,6 +1282,11 @@ export function providerLive(snapshot: ConversationSnapshot): boolean {
 /** An ask_user question: the daemon, not the turn that asked it, waits for the answer. */
 export function outlivesTurn(item: ConversationActivity): boolean {
 	return Boolean(item.requestId?.startsWith("ao-ask-"));
+}
+
+/** An agent's request_secret card. Only the daemon's own cards count, so another tool's form cannot claim to be private. */
+export function secretRequest(item: ConversationActivity) {
+	return outlivesTurn(item) ? item.detail?.schema?.secretRequest : undefined;
 }
 
 /**

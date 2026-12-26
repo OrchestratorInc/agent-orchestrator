@@ -18,6 +18,7 @@ export const REMOVE_CONFIRM_MS = 4_000;
 /** "Saved, ending 1234 · Also set outside AO", or undefined while no key is saved. */
 export function savedKeySummary(t: TFunction, key?: ProviderKey): string | undefined {
 	if (!key?.configured) return undefined;
+	if (key.reference) return t(key.unreadable ? "settings.apiKeys.linkedUnreadable" : "settings.apiKeys.linked");
 	return [
 		key.hint ? t("settings.apiKeys.savedHint", { hint: key.hint }) : t("settings.apiKeys.saved"),
 		key.device ? t("settings.apiKeys.outsideAo") : "",

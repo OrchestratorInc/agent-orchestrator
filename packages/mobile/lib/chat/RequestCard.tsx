@@ -353,9 +353,10 @@ function FormRequest({ model, growth, glide, onResolveInput, onDismiss }: Reques
 			glide={glide}
 			error={error}
 			footer={<View style={styles.buttons}>
-				<CardButton label="Send" primary disabled={busy} sending={sending === "accept"} onPress={send} />
+				<CardButton label={model.reason ? "Save securely" : "Send"} primary disabled={busy} sending={sending === "accept"} onPress={send} />
 			</View>}
 		>
+			{model.reason ? <Text selectable maxFontSizeMultiplier={fontScaleCap.body} style={styles.reason}>{model.reason}</Text> : null}
 			<View style={styles.form}>
 				{fields.map(({ name, property, required }) => <ElicitationInputField
 					key={name}

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
+import type { SecretReference } from "./useSecretAccounts";
 
 export type ProviderKey = components["schemas"]["ProviderKey"];
 export type ProviderKeyCheck = components["schemas"]["ProviderKeyCheck"];
@@ -33,13 +34,26 @@ export async function removeProviderKey(name: string, hostId?: string): Promise<
 	return data;
 }
 
-/** Asks the provider whether it accepts secret, or the saved key when secret is empty. */
-export async function checkProviderKey(name: string, secret: string, hostId?: string): Promise<ProviderKeyCheck> {
+/** A key typed in, or where it lives in 1Password. */
+export type KeyCredential = string | SecretReference;
+
+export function credentialFields(credential: KeyCredential): { secret?: string; reference?: SecretReference } {
+	if (typeof credential !== "string") return { reference: credential };
+	return credential ? { secret: credential } : {};
+}
+
+/** Asks the provider whether it accepts credential, or the saved key when it is empty. */
+export async function checkProviderKey(name: string, credential: KeyCredential, hostId?: string): Promise<ProviderKeyCheck> {
 	const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/agents/provider-keys/{name}/check", {
-		params: { path: { name } }, body: secret ? { secret } : {},
+		params: { path: { name } }, body: credentialFields(credential),
 	});
 	if (error || !data) throw apiErrorException(error, "Could not check the key.");
 	return data;
+}
+
+/** Whether a login method saves its key only in Orchestrator, so the key can stay in 1Password. */
+export function providerKeyLinkable(agentId: string, methodId: string): boolean {
+	return methodId.startsWith("env_") && (agentId !== "continue" || methodId === "env_CONTINUE_API_KEY");
 }
 
 /** The environment variable behind an `env_<NAME>` login method. */

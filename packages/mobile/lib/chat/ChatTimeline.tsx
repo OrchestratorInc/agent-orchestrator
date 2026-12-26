@@ -83,6 +83,7 @@ import {
 	initialInputValue,
 	inputProblem,
 	safeHttpURL,
+	secretRequestNote,
 } from "./elicitationModel";
 import { previewFilePath } from "../api";
 import { ImageViewer } from "../ImageViewer";
@@ -2713,6 +2714,7 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 	const hasNextQuestion = Boolean(questionGroups && activeQuestion < questionGroups.length - 1);
 	const step = elicitationStepPresentation(activeQuestion, questionGroups?.length ?? 1);
 	const promptCopy = elicitationPromptCopy(activity.detail?.message || schema?.description || activity.summary);
+	const secretNote = pending ? secretRequestNote(activity) : undefined;
 	if (pending && handledBelow) return <RequestEcho title={step.status} detail={promptCopy} />;
 	const resolve = async (action: "accept" | "decline" | "cancel", content?: Record<string, unknown>) => {
 		if (submitting || !activity.requestId) return;
@@ -2740,6 +2742,7 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 	return <View style={pending ? styles.inputRequest : [styles.requestCard, styles.requestCardResolved]}>
 		<View style={styles.inputRequestStatus}><View style={[styles.inputRequestDot, { backgroundColor: pending ? t.amber : t.textFaint }]} /><Text style={styles.inputRequestStatusText}>{pending ? step.status : "Input resolved"}</Text></View>
 		{promptCopy ? <Text style={styles.requestCopy}>{promptCopy}</Text> : null}
+		{secretNote ? <Text selectable style={styles.requestCopy}>{secretNote}</Text> : null}
 		{pending && activity.detail?.inputMode === "url" ? <View style={styles.urlBox}><Text selectable style={styles.urlText}>{url?.href ?? "The provider supplied an unsafe or invalid URL."}</Text></View> : null}
 		{pending && activity.detail?.inputMode !== "url" && schema?.properties ? <View style={styles.form}>
 			{visibleProperties.map(([name, property]) => <ElicitationInputField key={name} name={name} property={property} required={schema.required?.includes(name) ?? false} value={values[name]} onChange={(value) => { setValidationError(undefined); setValues((old) => ({ ...old, [name]: value })); }} />)}

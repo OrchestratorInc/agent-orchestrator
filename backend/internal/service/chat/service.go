@@ -92,6 +92,7 @@ type Service struct {
 	renders           RenderFiles
 	media             MediaFiles
 	dataDir           string
+	secretFiles       SecretFiles
 	skillSharing      func(context.Context) bool
 	reconcileOutput   func(context.Context, domain.SessionID) error
 	renderCheck       RenderCheck

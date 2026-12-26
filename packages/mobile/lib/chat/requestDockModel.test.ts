@@ -32,6 +32,16 @@ describe("requestDockModel", () => {
 		expect(requestDockModel(undefined, idle)).toBeNull();
 	});
 
+	it("promises privacy only on the daemon's own secret card", () => {
+		const card = (requestId: string) => requestDockModel(snapshot([activity({
+			activityKind: "user_input",
+			requestId,
+			detail: { message: "Stripe key", schema: { secretRequest: { reason: "To run the seed" }, required: ["secret_0"], properties: { secret_0: { type: "string", writeOnly: true } } } },
+		})]), idle);
+		expect(card("ao-ask-1")).toMatchObject({ canAnswerInline: true, reason: expect.stringMatching(/^To run the seed\n\nKept out of chat/) });
+		expect(card("provider-1")?.reason).toBeUndefined();
+	});
+
 	describe("approvals", () => {
 		it("shows the command beside the reason, with the decisions", () => {
 			const model = requestDockModel(

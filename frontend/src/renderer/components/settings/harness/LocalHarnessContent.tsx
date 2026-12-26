@@ -37,6 +37,7 @@ import {
 } from "../../../hooks/useHarnessUpdates";
 import { useRefreshAfterEndpointChange } from "../../../hooks/useAgentEndpoint";
 import { useInvalidateProviderKeys, useProviderKeys } from "../../../hooks/useProviderKeys";
+import { useSecretSources } from "../../../hooks/useSecretAccounts";
 import { shellTerminalsQueryKeyForHost, type ShellTerminal } from "../../../hooks/useShellTerminals";
 import { AgentCheckError } from "../../../lib/agent-check-error";
 import { agentLoginKey, isAgentLoginPending, pendingAgentLogins, subscribeAgentLogins } from "../../../lib/agent-login-lifecycle";
@@ -208,6 +209,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const providerKeys = useProviderKeys(hostId, Boolean(uiLoginAgent && agentAuthPlans.get(uiLoginAgent)?.methods?.some((method) => method.id.startsWith("env_") || method.id === "gemini_api_key"))
 		|| Boolean(selectedAgentId && agents.data && !agents.error && !installed.has(selectedAgentId)));
 	const invalidateProviderKeys = useInvalidateProviderKeys(hostId);
+	const secretAccounts = useSecretSources(hostId, Boolean(uiLoginAgent));
 	const refreshModelsOnOpen = (agentId: AgentId) => {
 		if (!installed.has(agentId) || (needsAuthentication(agentId) && !MULTI_PROVIDER_HARNESSES.has(agentId))) return;
 		const options = agentModelsQueryOptions(agentId, "", hostId, true);
@@ -867,6 +869,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				methods={authPlan?.methods ?? []}
 				hostId={hostId}
 				providerKeys={providerKeys.data}
+				secretAccounts={secretAccounts}
 				providerKeysError={providerKeys.isError ? providerKeys.error.message : undefined}
 				onRetryProviderKeys={() => void providerKeys.refetch()}
 				onProviderKeysChanged={() => void invalidateProviderKeys()}

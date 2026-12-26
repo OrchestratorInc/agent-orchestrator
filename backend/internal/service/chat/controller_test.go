@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/secretrequest"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -8131,5 +8132,83 @@ func TestUnconfirmedAnswerKeepsReceiptOnRetry(t *testing.T) {
 	}
 	if !errors.Is(outcome, ports.ErrChatReplyUnconfirmed) {
 		t.Fatalf("duplicate send reported as %v", outcome)
+	}
+}
+
+type secretFiles struct {
+	vault   map[string]string
+	saved   []string
+	removed []string
+}
+
+func (f *secretFiles) Read(_ context.Context, reference domain.SecretReference) (string, error) {
+	if value := f.vault[reference.Reference]; value != "" {
+		return value, nil
+	}
+	return "", errors.New("1Password is locked")
+}
+
+func (f *secretFiles) SaveFile(_ context.Context, value string) (string, error) {
+	f.saved = append(f.saved, value)
+	return fmt.Sprintf("/private/%d", len(f.saved)), nil
+}
+
+func (f *secretFiles) RemoveFiles(paths ...string) { f.removed = append(f.removed, paths...) }
+
+func TestRequestSecretKeepsTheValueOutOfTheChat(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	files := &secretFiles{vault: map[string]string{}}
+	login := secretrequest.Request{Label: "Shop login", Reason: "To sign in.", Fields: []secretrequest.Field{{Name: "email", Label: "Email"}, {Name: "password", Label: "Password"}}}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "turn-1"})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Turns) == 1 })
+
+	answered := make(chan secretrequest.Response, 1)
+	go func() {
+		response, err := h.ctrl.RequestSecret(ctx, login, files, time.Minute)
+		if err != nil {
+			t.Error(err)
+		}
+		answered <- response
+	}()
+	shown := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 })
+	accept := func(id string, content map[string]any) error {
+		return h.ctrl.ResolveInput(ctx, id, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: content})
+	}
+	if err := accept(shown.Activities[0].RequestID, map[string]any{"secret_0": "ada@example.com"}); err == nil {
+		t.Fatal("a card with a required value missing was accepted")
+	}
+	if err := accept(shown.Activities[0].RequestID, map[string]any{"secret_0": "ada@example.com", "secret_1": "hunter2"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-answered; got.Status != secretrequest.StatusSaved || !slices.Equal(got.Files, []secretrequest.File{{Name: "email", Path: "/private/1"}, {Name: "password", Path: "/private/2"}}) {
+		t.Fatalf("answer = %+v", got)
+	}
+
+	reference := domain.SecretReference{AccountID: "work", Reference: "op://Work/Shop/token"}
+	fromVault := map[string]any{"onePassword": map[string]any{"accountId": reference.AccountID, "reference": reference.Reference}}
+	late, err := h.ctrl.RequestSecret(ctx, secretrequest.Request{Label: "Shop token", Reason: "To deploy."}, files, 0)
+	if err != nil || late.Status != secretrequest.StatusPending {
+		t.Fatalf("unanswered request = %+v, %v", late, err)
+	}
+	if err := accept(late.RequestID, fromVault); err == nil || !strings.Contains(err.Error(), "locked") {
+		t.Fatalf("locked 1Password = %v", err)
+	}
+	files.vault[reference.Reference] = "vault-token"
+	var asMessage *ports.ChatInputAnswerMessage
+	if err := accept(late.RequestID, fromVault); !errors.As(err, &asMessage) || !strings.Contains(asMessage.Text, "/private/3") {
+		t.Fatalf("late answer = %v, want the file as the next message", err)
+	}
+	if !slices.Equal(files.saved, []string{"ada@example.com", "hunter2", "vault-token"}) {
+		t.Fatalf("saved = %v", files.saved)
+	}
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 2 && s.Activities[1].Status == domain.ActivityStatusResolved
+	})
+	history := fmt.Sprintf("%+v %s", snapshot, asMessage.Text)
+	for _, value := range append(files.saved, reference.Reference) {
+		if strings.Contains(history, value) {
+			t.Fatalf("the chat holds %q", value)
+		}
 	}
 }

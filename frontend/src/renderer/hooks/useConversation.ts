@@ -75,6 +75,7 @@ import type {
 	TurnSettings,
 	TurnState,
 } from "../types/conversation";
+import { secretRequest } from "../types/conversation";
 import { sessionIsActive, type WorkspaceSummary } from "../types/workspace";
 
 type WireSnapshot = components["schemas"]["ConversationSnapshotResponse"];
@@ -2761,7 +2762,7 @@ export function useConversationCommands(
 				},
 			);
 			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
-			settleAnsweredRequest(queryClient, key, error ? undefined : answered, () => ({ inputResponse: { action: input.action, content: input.content } }));
+			settleAnsweredRequest(queryClient, key, error ? undefined : answered, (activity) => ({ inputResponse: { action: input.action, content: secretRequest(activity) ? undefined : input.content } }));
 		},
 		onSettled: hostId ? invalidate : undefined,
 		onSuccess: hostId ? undefined : invalidate,

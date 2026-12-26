@@ -3,7 +3,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../../api/schema";
 import { actOnAgentUILogin, cancelAgentUILogin, fetchCatalogProviders, getAgentUILogin, startAgentUILogin, startCatalogKeyLogin, submitAgentUILoginCode, type AgentLoginSnapshot, type CatalogProvider } from "../../../hooks/useAgentAuth";
-import { checkProviderKey, providerKeyName, removeProviderKey, type ProviderKey } from "../../../hooks/useProviderKeys";
+import { checkProviderKey, providerKeyLinkable, providerKeyName, removeProviderKey, type KeyCredential, type ProviderKey } from "../../../hooks/useProviderKeys";
+import type { SecretAccount } from "../../../hooks/useSecretAccounts";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { apiErrorCode } from "../../../lib/api-client";
 import { disposeAgentLogin, retainAgentLoginDisposal, runAgentLoginTask } from "../../../lib/agent-login-lifecycle";
@@ -13,6 +14,7 @@ import { Button } from "../../ui/button";
 import type { AgentAccountColor } from "../../../hooks/useAgentAccounts";
 import { AccountColorPicker } from "../AccountColorPicker";
 import { Input } from "../../ui/input";
+import { SECRET_REFERENCE_PLACEHOLDER, SecretSourceMenu } from "../../SecretFields";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import type { AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
 import { CatalogProviderPickerSkeleton } from "./CatalogProviderPicker";
@@ -54,7 +56,7 @@ export type EndpointLoginOption = {
 	onChanged: () => void | Promise<void>;
 };
 
-export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, providerKeysError, onRetryProviderKeys, onProviderKeysChanged, onVerify, onClose, onTerminal, documentationUrl, account, endpoint }: {
+export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, secretAccounts = [], providerKeysError, onRetryProviderKeys, onProviderKeysChanged, onVerify, onClose, onTerminal, documentationUrl, account, endpoint }: {
 	agentId: AgentId;
 	/** Offers a custom base URL beside the API keys. */
 	endpoint?: EndpointLoginOption;
@@ -64,6 +66,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	hostId?: string;
 	/** Saved provider keys, without values, for this host. Undefined while loading or after a failed load. */
 	providerKeys?: ProviderKey[];
+	/** The 1Password accounts a provider key can be read from. */
+	secretAccounts?: SecretAccount[];
 	/** Why the saved provider keys could not be loaded. */
 	providerKeysError?: string;
 	onRetryProviderKeys?: () => void;
@@ -86,6 +90,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	// own; opening it or a method closes the other.
 	const [endpointOpen, setEndpointOpen] = useState(Boolean(endpoint?.initiallyOpen));
 	const [secret, setSecret] = useState("");
+	// The 1Password account the key is read from; secret then holds its op:// reference.
+	const [source, setSource] = useState("");
 	// The label of a new account added with a key or token.
 	const [accountName, setAccountName] = useState("");
 	const [accountColor, setAccountColor] = useState<AgentAccountColor | undefined>();
@@ -140,6 +146,9 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const keyStateUnknown = (id?: string) => Boolean(!account && id && providerKeyName(id) && !providerKeys);
 	const selectedKey = providerKeyFor(selectedMethodId);
 	const savedKey = selectedKey?.configured ? selectedKey : undefined;
+	const keepsSavedKey = Boolean(savedKey && !savedKey.reference && !source);
+	const missingSecret = !secret.trim() && !keepsSavedKey;
+	const credential = (): KeyCredential => source ? { accountId: source, reference: secret.trim() } : secret.trim();
 	// The AO-stored key this method can remove. Gemini's own key method also
 	// saves GEMINI_API_KEY in AO's store for its sessions, so it can be removed
 	// here too, though that method takes no device setting and no empty save.
@@ -148,6 +157,14 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		: undefined);
 	// Start from the saved device setting so saving again never withdraws it silently.
 	useEffect(() => { setDevice(selectedKey?.device ?? false); }, [selectedKey?.name, selectedKey?.device]);
+	const savedReference = !account && selectedMethodId && providerKeyLinkable(agentId, selectedMethodId) ? selectedKey?.reference : undefined;
+	useEffect(() => {
+		if (!savedReference || secret) return;
+		setSource(savedReference.accountId);
+		setSecret(savedReference.reference);
+	// Only when the saved link itself changes, never while the field is edited.
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [selectedKey?.name, savedReference?.accountId, savedReference?.reference]);
 	const needsModel = providerKeyNeedsModel(agentId, selectedMethodId);
 	const running = operation?.status === "running";
 	const locked = busy || running || verifying;
@@ -258,31 +275,31 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		const targetNeedsModel = providerKeyNeedsModel(agentId, target?.id);
 		const targetKey = providerKeyFor(target?.id);
 		const targetCatalog = target?.id === CATALOG_METHOD;
-		if (pending.current || locked || !target || keyStateUnknown(target.id) || (target.secret && !secret.trim() && !targetKey?.configured) || (targetNeedsModel && !model.trim()) || (targetCatalog && !catalogProvider)) return;
+		if (pending.current || locked || !target || keyStateUnknown(target.id) || (target.secret && missingSecret) || (targetNeedsModel && !model.trim()) || (targetCatalog && !catalogProvider)) return;
 		pending.current = true;
 		setBusy(true);
 		setError("");
 		setCopied(false);
-		const credential = target.secret ? secret.trim() : "";
-		setSecret("");
+		const key = target.secret ? credential() : "";
+		if (!source) setSecret("");
 		setLoginCode("");
 		try {
 			// A new provider key is checked first so a mistyped key is never saved.
-			if (credential && targetKey?.checkable) {
+			if (key && targetKey?.checkable) {
 				let rejected = false;
 				try {
-					rejected = (await checkProviderKey(targetKey.name, credential, hostId)).status === "invalid";
+					rejected = (await checkProviderKey(targetKey.name, key, hostId)).status === "invalid";
 				} catch (err) {
 					// The check itself failed: keep the typed key so the user can retry.
 					if (mounted.current) {
-						setSecret(credential);
+						setSecret(secret);
 						setError(err instanceof Error ? err.message : t("settings.apiKeys.checkFailed"));
 					}
 					return;
 				}
 				if (rejected) {
 					if (mounted.current) {
-						setSecret(credential);
+						setSecret(secret);
 						setError(t("settings.apiKeys.rejected"));
 					}
 					return;
@@ -293,14 +310,14 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				// The device choice is sent only where it is shown; otherwise the
 				// key keeps its current setting.
 				const next = account
-					? await account.start(target.id, credential, accountName.trim(), account.colorMethod === target.id ? accountColor : undefined)
+					? await account.start(target.id, secret.trim(), accountName.trim(), account.colorMethod === target.id ? accountColor : undefined)
 					: targetCatalog
-					? await startCatalogKeyLogin(agentId, catalogProvider, credential, hostId)
-					: targetKey?.deviceAvailable
-					? await startAgentUILogin(agentId, target.id, credential, hostId, targetNeedsModel ? model.trim() : undefined, device)
+					? await startCatalogKeyLogin(agentId, catalogProvider, secret.trim(), hostId)
+					: targetKey?.deviceAvailable && !source
+					? await startAgentUILogin(agentId, target.id, key, hostId, targetNeedsModel ? model.trim() : undefined, device)
 					: targetNeedsModel
-					? await startAgentUILogin(agentId, target.id, credential, hostId, model.trim())
-					: await startAgentUILogin(agentId, target.id, credential, hostId);
+					? await startAgentUILogin(agentId, target.id, key, hostId, model.trim())
+					: await startAgentUILogin(agentId, target.id, key, hostId);
 				if (!mounted.current) {
 					if (!next.id) return;
 					const dispose = () => cancelAgentUILogin(agentId, next.id, hostId);
@@ -319,7 +336,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		} catch (err) {
 			if (mounted.current) {
 				// An account's key or token refused by the daemon stays typed, to fix and retry.
-				if (account) setSecret(credential);
+				if (account) setSecret(secret);
 				setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
 			}
 		} finally {
@@ -416,6 +433,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		// Clicking an open credential row again collapses it.
 		setMethodId(item.secret && selectedMethodId === item.id ? "" : item.id);
 		setSecret("");
+		setSource("");
 		setModel("");
 		setModels([]);
 		discardModelRequest();
@@ -449,6 +467,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 			const result = await removeProviderKey(removableKey.name, hostId);
 			if (!mounted.current) return;
 			setSecret("");
+			setSource("");
 			setDevice(false);
 			setRemoved(result.withdrawFailed
 				? { warn: true, text: t("settings.apiKeys.removedWithdrawFailed") }
@@ -478,13 +497,13 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const act = (action: () => Promise<unknown>) => void action().catch(() => setError(t("settings.harness.authFailed")));
 	// Fills the model picker from the provider, using the typed or saved key.
 	const loadModels = async () => {
-		if (!selectedKey || loadingModels || (!secret.trim() && !savedKey)) return;
+		if (!selectedKey || loadingModels || missingSecret) return;
 		const request = ++modelRequest.current;
 		const current = () => mounted.current && modelRequest.current === request;
 		setLoadingModels(true);
 		setError("");
 		try {
-			const result = await checkProviderKey(selectedKey.name, secret.trim(), hostId);
+			const result = await checkProviderKey(selectedKey.name, credential(), hostId);
 			if (!current()) return;
 			if (result.status === "valid" && result.models?.length) {
 				setModels(result.models);
@@ -605,7 +624,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 					const selected = selectedMethodId === item.id;
 					const open = item.secret && selected;
 					// Save sits beside the last field: the key, or the model when one follows it.
-					const saveButton = <Button loading={busy && !confirmRemove} loadingLabel={t("settings.agentAccounts.saving")} type="submit" disabled={busy || keyStateUnknown(item.id) || (!secret.trim() && !savedKey) || (needsModel && !model.trim()) || (item.id === CATALOG_METHOD && !catalogProvider)}>
+					const saveButton = <Button loading={busy && !confirmRemove} loadingLabel={t("settings.agentAccounts.saving")} type="submit" disabled={busy || keyStateUnknown(item.id) || missingSecret || (needsModel && !model.trim()) || (item.id === CATALOG_METHOD && !catalogProvider)}>
 						{t("settings.harness.loginUi.save")}
 					</Button>;
 					// One line per method. A sign-in's hint only restates its label, so it is
@@ -639,10 +658,14 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 							<span id={titleId + "-color"} className={fieldLabelClass}>{t("settings.agentAccounts.colorLabel")}</span>
 							<AccountColorPicker value={accountColor} onChange={(color) => { setAccountColor(color); setError(""); }} taken={account.takenColors} disabled={locked} labelledBy={titleId + "-color"} />
 						</>}
+						{!account && providerKeyLinkable(agentId, item.id) && (secretAccounts.length > 0 || source) ? <>
+							<span className={fieldLabelClass}>{t("secret.source")}</span>
+							<SecretSourceMenu value={source} sources={secretAccounts} disabled={locked} onChange={(next) => { setSource(next); if (!next || !source) setSecret(""); setModels([]); discardModelRequest(); setError(""); }} />
+						</> : null}
 						<>
 							<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{secretLabel(item.id)}</label>
 							<div className="flex min-w-0 items-center gap-2">
-							<Input id={titleId + "-secret"} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} type="password" value={secret} disabled={locked} autoComplete="off" spellCheck={false} maxLength={16384} aria-invalid={error ? true : undefined} placeholder={savedKey ? t("settings.apiKeys.keepSaved") : secretPlaceholder(item.id) ?? (item.id === CATALOG_METHOD ? chosenProvider?.env : selectedKey?.name)} onChange={(event) => { setSecret(event.target.value); setModels([]); discardModelRequest(); setError(""); }} />
+							<Input id={titleId + "-secret"} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} type={source ? "text" : "password"} value={secret} disabled={locked} autoComplete="off" spellCheck={false} maxLength={16384} aria-invalid={error ? true : undefined} placeholder={source ? SECRET_REFERENCE_PLACEHOLDER : keepsSavedKey ? t("settings.apiKeys.keepSaved") : secretPlaceholder(item.id) ?? (item.id === CATALOG_METHOD ? chosenProvider?.env : selectedKey?.name)} onChange={(event) => { setSecret(event.target.value); setModels([]); discardModelRequest(); setError(""); }} />
 							{needsModel ? null : saveButton}
 							</div>
 						</>
@@ -652,7 +675,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 								{models.length > 0
 									? <SettingsOptionMenu aria-label={t("settings.apiKeys.model")} value={model} options={models.map((id) => ({ value: id, label: id }))} onChange={setModel} searchable searchPlaceholder={t("settings.apiKeys.searchModels")} disabled={locked} triggerClassName={`${fieldTriggerClass} min-w-0 flex-1 font-mono`} menuAlign="start" menuClassName="w-(--radix-dropdown-menu-trigger-width)" />
 									: <Input aria-labelledby={titleId + "-model"} className={`${KEY_FIELD_CLASS} min-w-0 flex-1 placeholder:font-sans`} value={model} disabled={locked} autoComplete="off" spellCheck={false} maxLength={256} placeholder={t("settings.models.custom")} onChange={(event) => setModel(event.target.value)} />}
-								{selectedKey?.checkable && models.length === 0 && <Button loading={loadingModels} loadingLabel={t("common.loading")} type="button" variant="outline" disabled={locked || loadingModels || (!secret.trim() && !savedKey)} onClick={() => void loadModels()}>
+								{selectedKey?.checkable && models.length === 0 && <Button loading={loadingModels} loadingLabel={t("common.loading")} type="button" variant="outline" disabled={locked || loadingModels || missingSecret} onClick={() => void loadModels()}>
 									{t("settings.apiKeys.loadModels")}
 								</Button>}
 								{saveButton}
@@ -668,7 +691,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 								{onRetryProviderKeys && <Button type="button" size="sm" variant="ghost" className="-my-1" onClick={onRetryProviderKeys}>{t("settings.harness.retry")}</Button>}
 							</div>
 							: <p role="status" className="col-start-2 flex items-center gap-2 text-xs leading-4 text-settings-muted"><LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />{t("settings.apiKeys.loading")}</p>)}
-						{selectedKey?.deviceAvailable ? <DeviceEnvToggle className="col-start-2" checked={device} disabled={locked} onChange={setDevice} /> : null}
+						{selectedKey?.deviceAvailable && !source ? <DeviceEnvToggle className="col-start-2" checked={device} disabled={locked} onChange={setDevice} /> : null}
 						{removableKey ? <div className="col-start-2 flex justify-end">
 							<Button loading={busy && confirmRemove} loadingLabel={t("settings.agentAccounts.removing")} type="button" size="sm" variant="destructive-ghost" disabled={locked} onClick={() => void removeSavedKey()}>
 								{t(confirmRemove ? "settings.apiKeys.confirmRemove" : "settings.apiKeys.remove")}

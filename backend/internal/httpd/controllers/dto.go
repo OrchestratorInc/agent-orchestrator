@@ -19,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/secrets"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
@@ -263,6 +264,8 @@ type StartAgentUILoginRequest struct {
 	Device *bool `json:"device,omitempty"`
 	// Provider is the catalog provider a provider_key login configures.
 	Provider string `json:"provider,omitempty"`
+	// Reference is where a provider key lives in 1Password, instead of secret.
+	Reference *domain.SecretReference `json:"reference,omitempty"`
 }
 
 // CatalogProviderParam names one provider in a harness's own catalog.
@@ -304,9 +307,11 @@ type SaveProviderKeyRequest struct {
 	Device bool   `json:"device"`
 }
 
-// CheckProviderKeyRequest checks secret, or the saved key when omitted.
+// CheckProviderKeyRequest checks secret, the key at a 1Password reference, or
+// the saved key when both are omitted.
 type CheckProviderKeyRequest struct {
-	Secret string `json:"secret,omitempty"`
+	Secret    string                  `json:"secret,omitempty"`
+	Reference *domain.SecretReference `json:"reference,omitempty"`
 }
 
 // AgentLoginActionRequest selects a fixed navigation action, or a digit 1-9
@@ -4628,6 +4633,69 @@ type AskConversationQuestionsResponse struct {
 type AskConversationQuestionAnswer struct {
 	Question string   `json:"question"`
 	Answers  []string `json:"answers"`
+}
+
+// RequestConversationSecretRequest is an agent's request_secret call: a private
+// card asking the user for one value, or for several named ones.
+type RequestConversationSecretRequest struct {
+	Label       string                    `json:"label"`
+	Reason      string                    `json:"reason"`
+	URL         string                    `json:"url,omitempty"`
+	Placeholder string                    `json:"placeholder,omitempty"`
+	Fields      []ConversationSecretField `json:"fields,omitempty"`
+	Value       string                    `json:"value,omitempty"`
+}
+
+// ConversationSecretField is one input of a card that asks for several values.
+type ConversationSecretField struct {
+	Name        string `json:"name"`
+	Label       string `json:"label"`
+	Placeholder string `json:"placeholder,omitempty"`
+	Secret      *bool  `json:"secret,omitempty"`
+	Optional    bool   `json:"optional,omitempty"`
+}
+
+// RequestConversationSecretResponse names the private files that hold the
+// values, never the values. A pending card's answer is sent to the agent as
+// the user's next message.
+type RequestConversationSecretResponse struct {
+	Status    string                   `json:"status" enum:"saved,declined,cancelled,pending"`
+	RequestID string                   `json:"requestId,omitempty"`
+	Files     []ConversationSecretFile `json:"files,omitempty"`
+}
+
+// ConversationSecretFile is one saved value's private file.
+type ConversationSecretFile struct {
+	Name string `json:"name,omitempty"`
+	Path string `json:"path"`
+}
+
+// SecretAccountIDParam names one 1Password account added in Settings.
+type SecretAccountIDParam struct {
+	AccountID string `path:"accountId" description:"1Password account ID from Settings."`
+}
+
+// SecretAccountsResponse lists the 1Password accounts added in Settings.
+type SecretAccountsResponse struct {
+	Accounts []secrets.Account `json:"accounts"`
+}
+
+// SaveSecretAccountRequest adds or changes a 1Password account.
+type SaveSecretAccountRequest struct {
+	Name    string `json:"name"`
+	Account string `json:"account"`
+}
+
+// SaveSecretFileRequest saves a typed value, or the one at a 1Password
+// reference, in a private file.
+type SaveSecretFileRequest struct {
+	Value     string                  `json:"value,omitempty"`
+	Reference *domain.SecretReference `json:"reference,omitempty"`
+}
+
+// SaveSecretFileResponse is the private file's path. It is deleted after 24 hours.
+type SaveSecretFileResponse struct {
+	Path string `json:"path"`
 }
 
 // CompactConversationResponse reports a compaction the provider accepted.

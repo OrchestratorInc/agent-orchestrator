@@ -1,4 +1,4 @@
-import type { InputProperty } from "./types";
+import type { ConversationActivity, InputProperty } from "./types";
 
 export type InputPropertyEntry = readonly [string, InputProperty];
 
@@ -6,6 +6,16 @@ export function elicitationPromptCopy(value?: string): string | undefined {
 	const copy = value?.trim();
 	if (!copy || /^please answer the following questions\.?$/i.test(copy)) return undefined;
 	return copy;
+}
+
+/**
+ * Why an agent asks for a secret and where the answer goes. Only the daemon's
+ * own card says so: another tool's form cannot pass itself off as private.
+ */
+export function secretRequestNote(activity: ConversationActivity): string | undefined {
+	const request = activity.detail?.schema?.secretRequest;
+	if (!request || !activity.requestId?.startsWith("ao-ask-")) return undefined;
+	return [request.reason, safeHttpURL(request.url)?.href, "Kept out of chat, in a private file this agent's commands can read for 24 hours."].filter(Boolean).join("\n\n");
 }
 
 export function elicitationStepPresentation(index: number, total: number) {

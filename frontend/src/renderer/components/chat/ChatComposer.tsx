@@ -84,6 +84,7 @@ import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
 import { chatDraftAnnotations, writeChatFileReferences } from "../../lib/chat-drafts";
+import { AddSecretDialog, mentionedSecretNames } from "./AddSecretDialog";
 import { BotReplyPreview, REPLY_PREFIX } from "./BotMessageActions";
 import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
 import { UnsentMessageStrip } from "./UnsentMessageStrip";
@@ -209,6 +210,7 @@ import { EASE_OUT, MOTION_S } from "@/lib/motion";
  * the model behind the menu, so AO's command takes its place.
  */
 const MODEL_COMMAND = "model";
+const SECRET_COMMAND = "secret";
 
 const DEFINITIVE_SEND_REJECTIONS = new Set<string>(SEND_REJECTION_CODES);
 
@@ -579,6 +581,7 @@ export const ChatComposer = memo(function ChatComposer({
 	handoffSessionId,
 	assetBaseUrl,
 	remoteHost = false,
+	secretHostId,
 	assetSessionId,
 	acceptedClientMessageIds,
 	emptyPlaceholder,
@@ -825,6 +828,8 @@ export const ChatComposer = memo(function ChatComposer({
 	assetBaseUrl?: string;
 	/** The session belongs to a remote host, even if its proxy is disconnected. */
 	remoteHost?: boolean;
+	/** The computer /secret saves its private file on. Without it /secret is not offered. */
+	secretHostId?: string;
 	/** Daemon wire session ID when draft storage uses a host-scoped identity. */
 	assetSessionId?: string;
 	/** Client ids already present in daemon-authoritative conversation history. */
@@ -1491,10 +1496,13 @@ export const ChatComposer = memo(function ChatComposer({
 			attachment.stagedPath ? [] : attachmentPayload(attachment)), fileAttachments.preparing);
 	}, [fileAttachments.attachments, fileAttachments.preparing, holdAttachments, onHeldAttachmentsChange]);
 
+	const { t } = useTranslation();
 	// The model menu lives in the settings row, so /model is AO's where one is shown.
 	// A queued message being edited keeps `/model` as text, as it does /compact.
 	const offersClearCommand = freshSessionEnabled && Boolean(draftScope) && !editingQueuedTurnId;
 	const offersModelCommand = Boolean(settings) && !editingQueuedTurnId;
+	const offersSecretCommand = Boolean(secretHostId) && !editingQueuedTurnId;
+	const [secretDraft, setSecretDraft] = useState<string>();
 	const slashCommands = useMemo<ChatSkill[]>(() => {
 		const offersCompact = Boolean(onCompact) && compactUnavailable !== "This agent cannot compact its history";
 		const own: ChatSkill[] = [
@@ -1511,10 +1519,16 @@ export const ChatComposer = memo(function ChatComposer({
 				description: "Choose the agent, model and effort",
 				source: "AO",
 			}] : []),
+			...(offersSecretCommand ? [{
+				name: SECRET_COMMAND,
+				displayName: SECRET_COMMAND,
+				description: t("secret.command"),
+				source: "AO",
+			}] : []),
 		];
 		if (own.length === 0) return skills;
 		return [...own, ...skills.filter((skill) => !own.some((command) => command.name === skill.name))];
-	}, [compactDescription, compactUnavailable, offersClearCommand, offersModelCommand, onCompact, skills]);
+	}, [compactDescription, compactUnavailable, offersClearCommand, offersModelCommand, offersSecretCommand, onCompact, skills, t]);
 	// The tree lists Orchestrator's own commands on its top level and the rest under Skills.
 	const ownCommandNames = useMemo(() => new Set(slashCommands.filter((skill) => skill.source === "AO").map((skill) => skill.name)), [slashCommands]);
 
@@ -1532,7 +1546,6 @@ export const ChatComposer = memo(function ChatComposer({
 		[offersModelCommand],
 	);
 
-	const { t } = useTranslation();
 	const mentionCandidates = mentionSource?.candidates;
 	const mentionWorkspaceName = mentionSource?.workspaceName;
 	const mentionSelf = mentionSource?.selfUserId;
@@ -2906,6 +2919,15 @@ export const ChatComposer = memo(function ChatComposer({
 		handle.insertText(before === "" || /\s$/.test(before) ? "@" : " @");
 	}, []);
 
+	const insertSecretMention = useCallback((mention: string) => {
+		const handle = editor.current;
+		if (!handle) return;
+		handle.focus();
+		const { text, caret } = handle.getSnapshot();
+		const at = caret ?? text.length;
+		handle.insertText(`${/(^|\s)$/.test(text.slice(0, at)) ? "" : " "}${mention}${/^\s/.test(text.slice(at)) ? "" : " "}`);
+	}, []);
+
 	const stageReset = useCallback(() => {
 		if (!draftScope) return;
 		flushPendingDraftPersist();
@@ -2945,7 +2967,8 @@ export const ChatComposer = memo(function ChatComposer({
 		else markMentionPick();
 		const clearsContext = offersClearCommand && currentTrigger.kind === "skill" && value === "clear";
 		const opensModelMenu = currentTrigger.kind === "skill" && value === MODEL_COMMAND && modelMenuUsable();
-		if (clearsContext || opensModelMenu || chosen.artifact) editor.current?.removeTrigger(currentTrigger);
+		const opensSecretDialog = offersSecretCommand && currentTrigger.kind === "skill" && value === SECRET_COMMAND;
+		if (clearsContext || opensModelMenu || opensSecretDialog || chosen.artifact) editor.current?.removeTrigger(currentTrigger);
 		else editor.current?.insertToken(currentTrigger, chosen.feature ?? chosen.mention ?? chosen.reference ?? value);
 		if (chosen.artifact) artifactSource.current?.attach(chosen.artifact, attachArtifactsRef.current);
 		triggerRef.current = undefined;
@@ -2957,7 +2980,8 @@ export const ChatComposer = memo(function ChatComposer({
 		setDismissedKey(null);
 		if (clearsContext) stageReset();
 		if (opensModelMenu) openModelMenu();
-	}, [goToLevel, levelFor, markMentionPick, markSlashPick, modelMenuUsable, offersClearCommand, openModelMenu, stageReset, suggestionsFor]);
+		if (opensSecretDialog) setSecretDraft("");
+	}, [goToLevel, levelFor, markMentionPick, markSlashPick, modelMenuUsable, offersClearCommand, offersSecretCommand, openModelMenu, stageReset, suggestionsFor]);
 
 	useEffect(() => {
 		if (isComposing || !trigger || trigger.kind !== "skill" || trigger.key === dismissedKey) return;
@@ -2968,8 +2992,8 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!query) return;
 		const exact = slashCommands.find((skill) => skill.name.toLowerCase() === query);
 		if (!exact || features.some((feature) => feature.id.toLowerCase().startsWith(query))) return;
-		// /model runs on Enter, like a sent command; typing its name only selects it.
-		if ((offersModelCommand && exact.name === MODEL_COMMAND) || (offersClearCommand && exact.name === "clear")) return;
+		// /model and /secret run on Enter, like a sent command; typing the name only selects it.
+		if ((offersModelCommand && exact.name === MODEL_COMMAND) || (offersSecretCommand && exact.name === SECRET_COMMAND) || (offersClearCommand && exact.name === "clear")) return;
 
 		// Do not eagerly accept a skill whose full name is also the start of another
 		// skill. The user must still be able to type `/review-pr` when `/review`
@@ -2979,7 +3003,7 @@ export const ChatComposer = memo(function ChatComposer({
 			return name.length > query.length && name.startsWith(query);
 		});
 		if (!hasLongerPrefix && editor.current?.getSnapshot().trigger?.query.toLowerCase() === query) pick(exact.name);
-	}, [dismissedKey, features, isComposing, offersClearCommand, offersModelCommand, pick, slashCommands, trigger]);
+	}, [dismissedKey, features, isComposing, offersClearCommand, offersModelCommand, offersSecretCommand, pick, slashCommands, trigger]);
 
 	useLayoutEffect(() => {
 		if (submitting || !restoreFocusAfterSubmission.current) return;
@@ -3031,6 +3055,13 @@ export const ChatComposer = memo(function ChatComposer({
 				openModelMenu();
 				return CONSUME_TRIGGER;
 			}
+			if (offersSecretCommand && currentTrigger.kind === "skill" && chosen.value === SECRET_COMMAND) {
+				triggerRef.current = undefined;
+				setTrigger(undefined);
+				setHighlighted(0);
+				setSecretDraft("");
+				return CONSUME_TRIGGER;
+			}
 			if (chosen.artifact) {
 				// The typed `@` goes; the artifact attaches like one picked from the + menu.
 				const key = chosen.artifact;
@@ -3042,7 +3073,7 @@ export const ChatComposer = memo(function ChatComposer({
 			}
 			return chosen.feature ?? chosen.mention ?? chosen.reference ?? chosen.value;
 		},
-		[goToLevel, levelFor, markMentionPick, markSlashPick, modelMenuUsable, offersClearCommand, onCompact, openModelMenu, skills, stageReset, suggestionsFor],
+		[goToLevel, levelFor, markMentionPick, markSlashPick, modelMenuUsable, offersClearCommand, offersSecretCommand, onCompact, openModelMenu, skills, stageReset, suggestionsFor],
 	);
 
 	function submit(event?: FormEvent, forceSteer?: boolean, input?: SendInput): Promise<void> {
@@ -3097,6 +3128,16 @@ export const ChatComposer = memo(function ChatComposer({
 			draftCaretRef.current = 0;
 			onDraftInput?.("", 0);
 			openModelMenu();
+			return Promise.resolve();
+		}
+		// `/secret sk-…` moves what was typed into the dialog, so it is never sent.
+		const typedSecret = offersSecretCommand ? /^\/secret(?:\s+([\s\S]*))?$/.exec(textRef.current.trim()) : null;
+		if (typedSecret) {
+			clearEditorView();
+			persistComposerText("");
+			draftCaretRef.current = 0;
+			onDraftInput?.("", 0);
+			setSecretDraft(typedSecret[1] ?? "");
 			return Promise.resolve();
 		}
 		// One send names at most MAX_MENTIONS people and teams; past that it waits.
@@ -4270,6 +4311,15 @@ export const ChatComposer = memo(function ChatComposer({
 					{notice}
 				</div>
 				{form}
+				{secretHostId && secretDraft !== undefined ? (
+					<AddSecretDialog
+						hostId={secretHostId}
+						initialValue={secretDraft}
+						takenNames={mentionedSecretNames(textRef.current)}
+						onAdd={insertSecretMention}
+						onClose={() => setSecretDraft(undefined)}
+					/>
+				) : null}
 			</div>
 		);
 

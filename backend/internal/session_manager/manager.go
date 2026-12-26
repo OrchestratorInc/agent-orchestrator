@@ -9092,6 +9092,7 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		return false
 	}
 	if m.dataDir != "" {
+		providerkeys.AwaitLinked(m.dataDir)
 		keys, _, err := providerkeys.ForSession(m.dataDir, string(harness))
 		if err != nil {
 			m.logger.Warn("provider environment unavailable", "error", err)

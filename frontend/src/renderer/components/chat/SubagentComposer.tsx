@@ -36,7 +36,7 @@ export function SubagentComposer({ sessionId, hostId, snapshot }: {
 				commandError={commands.error}
 				emptyPlaceholder={t("chat.subagent.messagePlaceholder")}
 				approval={approval ? <ApprovalCard activity={approval} onDecide={commands.resolve} busy={commands.busy} embedded /> : undefined}
-				elicitation={question ? <ElicitationDock key={question.id} activity={question} harness={snapshot.harness} onResolve={commands.resolveInput} /> : undefined}
+				elicitation={question ? <ElicitationDock key={question.id} activity={question} harness={snapshot.harness} hostId={hostId} onResolve={commands.resolveInput} /> : undefined}
 			/>
 		</div>
 	);
