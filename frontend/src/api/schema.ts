@@ -11488,7 +11488,7 @@ export interface components {
             server: string;
         };
         FinishWakeRequest: {
-            /** @description Why, for the log; required for silent when the user asked for the work. */
+            /** @description Why, for the log. */
             reason?: string;
             /**
              * @description Whether and how the user hears about the wake.

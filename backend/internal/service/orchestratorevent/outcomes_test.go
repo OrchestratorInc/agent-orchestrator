@@ -1226,9 +1226,9 @@ func (r *outcomeRig) lastWakeKey() string {
 	return key
 }
 
-func (r *outcomeRig) finish(key string, show domain.WakeShow, text string, reason ...string) string {
+func (r *outcomeRig) finish(key string, show domain.WakeShow, text string) string {
 	r.t.Helper()
-	err := r.o.FinishWake(r.ctx, FinishWakeInput{SessionID: r.orchestratorID(), WakeKey: key, Show: show, Text: text, Reason: strings.Join(reason, " ")})
+	err := r.o.FinishWake(r.ctx, FinishWakeInput{SessionID: r.orchestratorID(), WakeKey: key, Show: show, Text: text})
 	var e *apierr.Error
 	if errors.As(err, &e) {
 		return e.Code
@@ -1253,9 +1253,6 @@ func TestAskedSubagentResultReachesTheUser(t *testing.T) {
 	if msg := r.delivery.sent[0].message; !strings.Contains(msg, "The user asked for this: yes") || !strings.Contains(msg, "finish_wake") {
 		t.Fatalf("wake:\n%s", msg)
 	}
-	if code := r.finish(key, domain.WakeShowSilent, ""); code != "FINISH_WAKE_USER_ASKED" {
-		t.Fatalf("silent = %q, want refused", code)
-	}
 	if code := r.finish(key, domain.WakeShowNow, "Use Decimal for money."); code != "" {
 		t.Fatalf("now = %q", code)
 	}
@@ -1268,11 +1265,10 @@ func TestAskedSubagentResultReachesTheUser(t *testing.T) {
 	}
 }
 
-func TestSilentIsAllowedWhileOtherAskedWorkRuns(t *testing.T) {
+func TestSilentIsAcceptedForWorkTheUserAskedFor(t *testing.T) {
 	r := newOutcomeRig(t)
 	key := r.askedWake()
-	r.askedSubagent(domain.ActivityActive)
-	if code := r.finish(key, domain.WakeShowSilent, "", "the other helper is still running"); code != "" {
+	if code := r.finish(key, domain.WakeShowSilent, ""); code != "" {
 		t.Fatalf("silent = %q, want allowed", code)
 	}
 	r.endWakeTurn("still going")
@@ -1281,7 +1277,7 @@ func TestSilentIsAllowedWhileOtherAskedWorkRuns(t *testing.T) {
 	}
 }
 
-func TestSilentNeedsAReasonForAnythingTheUserAskedFor(t *testing.T) {
+func TestWakeSaysWhetherTheUserAskedForAnythingBehindIt(t *testing.T) {
 	worker := func(r *outcomeRig, createdAt time.Time) {
 		rec, err := r.store.CreateSession(r.ctx, domain.SessionRecord{
 			ProjectID: "proj", Kind: domain.KindWorker, ParentSessionID: r.orchestratorID(), Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
@@ -1334,19 +1330,8 @@ func TestSilentNeedsAReasonForAnythingTheUserAskedFor(t *testing.T) {
 			tc.wake(r, asked, r.now)
 			r.afterGather()
 			r.runDue()
-			key := r.lastWakeKey()
 			if got := strings.Contains(r.delivery.sent[0].message, "The user asked for this: yes"); got != tc.asked {
 				t.Fatalf("marked asked = %v, want %v:\n%s", got, tc.asked, r.delivery.sent[0].message)
-			}
-			want := ""
-			if tc.asked {
-				want = "FINISH_WAKE_REASON_REQUIRED"
-			}
-			if got := r.finish(key, domain.WakeShowSilent, ""); got != want {
-				t.Fatalf("silent = %q, want %q", got, want)
-			}
-			if got := r.finish(key, domain.WakeShowSilent, "", "review is still running"); got != "" {
-				t.Fatalf("silent with a reason = %q", got)
 			}
 		})
 	}
@@ -1374,16 +1359,25 @@ func TestFinishWakeChoices(t *testing.T) {
 			t.Errorf("finish %s %s = %q, want %q", tc.key, tc.show, got, tc.want)
 		}
 	}
-	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = false })
-	if got := r.finish(key, domain.WakeShowDigest, "CI is slow"); got != "FINISH_WAKE_DIGEST_OFF" {
-		t.Errorf("digest while off = %q, want refused", got)
-	}
 	if got := r.finish(key, domain.WakeShowAsk, "Retry the migration"); got != "" {
 		t.Errorf("ask = %q", got)
 	}
 	r.endWakeTurn("")
 	if got := r.noteTexts(); got != "Retry the migration" || len(r.alerts) != 1 {
 		t.Fatalf("told = %q, alerts = %+v, want the ask shown and notified", got, r.alerts)
+	}
+}
+
+func TestDigestChoiceShowsNowWhileTheDigestIsOff(t *testing.T) {
+	r := newOutcomeRig(t)
+	key := r.askedWake()
+	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = false })
+	if got := r.finish(key, domain.WakeShowDigest, "CI is slow"); got != "" {
+		t.Fatalf("digest while off = %q, want accepted", got)
+	}
+	r.endWakeTurn("")
+	if got := r.noteTexts(); got != "CI is slow" {
+		t.Fatalf("told = %q, want the text shown now", got)
 	}
 }
 

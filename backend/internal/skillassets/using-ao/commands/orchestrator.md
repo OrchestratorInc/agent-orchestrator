@@ -145,8 +145,8 @@ paused. The finer timing:
   the user's digest when the digest is on. You still get it with your next wake.
 
 The digest is off by default and the user turns it on in the orchestrator's
-settings. While it is off, `finish_wake` refuses `digest`: use `now` if the user
-needs it, or `silent` if they do not. Text with a question mark always goes to the
+settings. While it is off, `finish_wake` shows `digest` text now, so use `silent`
+if the user does not need it. Text with a question mark always goes to the
 chat, so it waits while the user is writing and follows the pause rules above.
 
 ## Examples

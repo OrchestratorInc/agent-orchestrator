@@ -55,21 +55,14 @@ func (o *Outcomes) FinishWake(ctx context.Context, in FinishWakeInput) error {
 	if err != nil {
 		return err
 	}
-	switch in.Show {
-	case domain.WakeShowSilent:
-		if owed, err := o.owed(ctx, wake); err != nil {
+	if in.Show == domain.WakeShowDigest {
+		on, err := o.digestOn(ctx, wake.ProjectID)
+		if err != nil {
 			return err
-		} else if owed {
-			return apierr.Conflict("FINISH_WAKE_USER_ASKED", "The user asked for this work and none of it is still running, so silent is not allowed. Call finish_wake again with show now and the result as text.", nil)
 		}
-		if wake.Asked && strings.TrimSpace(in.Reason) == "" {
-			return apierr.Conflict("FINISH_WAKE_REASON_REQUIRED", "The user asked for something behind this wake. Call finish_wake again with show now, or with show silent and the reason they do not need to hear about it yet.", nil)
-		}
-	case domain.WakeShowDigest:
-		if on, err := o.digestOn(ctx, wake.ProjectID); err != nil {
-			return err
-		} else if !on {
-			return apierr.Conflict("FINISH_WAKE_DIGEST_OFF", "The user's digest is off, so this would be lost. Call finish_wake again with show now if they need it, or silent if they do not.", nil)
+		if !on {
+			// With no digest to keep it for later, the text would be lost.
+			in.Show = domain.WakeShowNow
 		}
 	}
 	o.mu.Lock()
@@ -100,8 +93,8 @@ func (o *Outcomes) findOpenWake(id domain.SessionID, key string) (openWake, erro
 	return openWake{}, apierr.NotFound("WAKE_NOT_OPEN", "No open wake has that key. Your open wakes: "+strings.Join(keys, ", "))
 }
 
-// owed reports a wake that must reach the user: they asked for the subagent work that ended in it, and nothing the
-// orchestrator started since they asked is still working.
+// owed reports a wake the user should hear of even when the orchestrator says nothing about it: they asked for the
+// subagent work that ended in it, and nothing the orchestrator started since they asked is still working.
 func (o *Outcomes) owed(ctx context.Context, w openWake) (bool, error) {
 	if w.AskedAt.IsZero() {
 		return false, nil
@@ -241,15 +234,16 @@ func (o *Outcomes) decide(ctx context.Context, w *openWake, answered bool, reply
 		return notice(w, owed), "turn gave no answer", false, nil
 	}
 	line, marked := digestLine(reply)
-	undecided := reply == ""
-	if marked && owed && !undecided {
+	if marked && owed && line != "" {
 		on, err := o.digestOn(ctx, w.ProjectID)
 		if err != nil {
 			return "", "", false, err
 		}
-		undecided = line == "" || !on && !domain.MentionsQuestion(line)
+		if !on {
+			return line, "digest off for work the user asked for", false, nil
+		}
 	}
-	if !undecided || (o.d.Remind == nil && !owed) {
+	if reply != "" || (o.d.Remind == nil && !owed) {
 		return reply, "final reply", false, nil
 	}
 	if w.TurnID != "" {
@@ -260,9 +254,6 @@ func (o *Outcomes) decide(ctx context.Context, w *openWake, answered bool, reply
 	}
 	if wait, err = o.remind(ctx, w, sessions, turnEnd, now); wait || err != nil {
 		return "", "", wait, err
-	}
-	if line != "" {
-		return line, "digest off for work the user asked for", false, nil
 	}
 	return notice(w, owed), "no choice made", false, nil
 }
