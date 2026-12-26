@@ -9,6 +9,7 @@ import { DEFAULT_LOCALE, type SupportedLocale } from "@/i18n/locales";
 import { localePath } from "@/i18n/paths";
 import { visibleProductName } from "@/lib/branding";
 import { COMPANY } from "@/lib/constants";
+import { faqEntries } from "@/lib/faq";
 import { markdownPath, sourceUrl } from "@/lib/llms";
 import { articleStructuredData, OG_IMAGE_SIZE, OG_LOCALES, ogImagePath } from "@/lib/seo";
 import { source } from "@/lib/source";
@@ -18,6 +19,8 @@ import { PageEyebrow } from "./docs-shell";
 import { lastModified } from "@/lib/last-modified";
 import { ArticleFooter, BottomBar, PageActions, PageToc } from "./page-actions";
 import { EnglishArticleNotice, LocalizedTitle } from "./page-locale";
+
+const FAQ_SLUG = "faq";
 
 type Props = { params: Promise<{ slug?: string[] }> };
 
@@ -43,6 +46,7 @@ export function articleRoute(locale: SupportedLocale) {
     const page = getArticle(slug, locale);
     const MDX = page.data.body;
     const RelativeLink = createRelativeLink(source, page);
+    const faq = page.slugs.join("/") === FAQ_SLUG ? faqEntries(await page.data.getText("raw")) : undefined;
 
     const markdown = markdownPath(page.slugs);
     const githubUrl = sourceUrl(page);
@@ -90,7 +94,7 @@ export function articleRoute(locale: SupportedLocale) {
           <BottomBar />
         </article>
         {!full && <PageToc toc={page.data.toc} />}
-        <JsonLd data={articleStructuredData({ title: page.data.title, description: page.data.description, slugs: page.slugs, url: page.url, locale, path: page.path })} />
+        <JsonLd data={articleStructuredData({ title: page.data.title, description: page.data.description, slugs: page.slugs, url: page.url, locale, path: page.path, faq })} />
       </div>
     );
   }

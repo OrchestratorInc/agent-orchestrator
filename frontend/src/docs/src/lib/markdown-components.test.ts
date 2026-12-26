@@ -1,3 +1,13 @@
+// @vitest-environment node
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { remarkLLMs } from "fumadocs-core/mdx-plugins/remark-llms";
+import type { Nodes } from "mdast";
+import { toString } from "mdast-util-to-string";
+import remarkGfm from "remark-gfm";
+import remarkMdx from "remark-mdx";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { describe, expect, it, vi } from "vitest";
 import { DESKTOP_DOWNLOADS, downloadUrl } from "./downloads";
 import { expandComponents, installDownloadsMarkdown } from "./markdown-components";
@@ -277,9 +287,74 @@ describe("expandComponents", () => {
     );
   });
 
-  it("points site links at Markdown copies and leaves file links alone", () => {
-    expect(expandComponents("See [forks](/guides/session-forks#at-a-turn) and ![b](/docs/images/b.png).")).toBe(
-      "See [forks](https://docs.orchestrator.inc/guides/session-forks.md#at-a-turn) and ![b](/docs/images/b.png).",
+  it("makes article, section and file links absolute, but not inside code", () => {
+    const input = "See [forks](/guides/session-forks#at-a-turn), [`ao`](#setup), ![b](/docs/images/b.png) and ``[a](#a) ` &#x2A;``.\n\n```md\n[a](#a)\n```";
+    expect(expandComponents(input, "/guides/cloud/")).toBe(
+      "See [forks](https://docs.orchestrator.inc/guides/session-forks.md#at-a-turn), [`ao`](https://docs.orchestrator.inc/guides/cloud.md#setup), ![b](https://docs.orchestrator.inc/docs/images/b.png) and ``[a](#a) ` &#x2A;``.\n\n```md\n[a](#a)\n```",
     );
+  });
+
+  it("restores bold text the serializer escaped", () => {
+    expect(expandComponents("Open the &#x2A;*⋮** menu, then **Stop turn*&#x2A; now.")).toBe("Open the **⋮** menu, then **Stop turn** now.");
+  });
+});
+
+const contentDir = fileURLToPath(new URL("../../content/", import.meta.url));
+
+/** Every English article: its site path and its source without frontmatter. Translations are not exported. */
+const ARTICLES = readdirSync(contentDir, { recursive: true, encoding: "utf8" })
+  .map((file) => file.replaceAll("\\", "/"))
+  .filter((file) => /^[^.]+\.mdx$/.test(file))
+  .map((file) => ({
+    page: `/${file.replace(/\.mdx$/, "").replace(/(^|\/)index$/, "")}`,
+    source: readFileSync(`${contentDir}${file}`, "utf8").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ""),
+  }));
+
+const mdx = () => unified().use(remarkParse).use(remarkMdx).use(remarkGfm);
+
+function walk(node: Nodes, visit: (node: Nodes) => void) {
+  visit(node);
+  if ("children" in node) for (const child of node.children) walk(child as Nodes, visit);
+}
+
+describe("English articles", () => {
+  it("export without JSX, HTML, broken bold or site-relative links outside code", async () => {
+    const problems: string[] = [];
+    for (const { page, source } of ARTICLES) {
+      const processor = mdx().use(remarkLLMs, { headingIds: false, _data: true });
+      const file = { value: source, data: {} as { markdown?: string } };
+      await processor.run(processor.parse(source), file as never);
+      expect(file.data.markdown).toBeTruthy();
+      walk(unified().use(remarkParse).use(remarkGfm).parse(expandComponents(file.data.markdown!, page)), (node) => {
+        if (node.type === "html" || (node.type === "text" && /<\/?[A-Z][A-Za-z]*[\s/>]|\*\*/.test(node.value))) problems.push(`${page}: ${node.value}`);
+        if ("url" in node && /^[/#]/.test(node.url)) problems.push(`${page}: ${node.url}`);
+      });
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it("link only to headings that exist, since old ids kept as anchors are not exported", () => {
+    const headings = new Map<string, Set<string>>();
+    const links: { page: string; href: string }[] = [];
+    for (const { page, source } of ARTICLES) {
+      const ids = new Set<string>();
+      headings.set(page, ids);
+      walk(mdx().parse(source), (node) => {
+        if (node.type === "heading") ids.add(toString(node).toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-"));
+        if (node.type === "link") links.push({ page, href: node.url });
+        if (node.type !== "mdxJsxFlowElement" && node.type !== "mdxJsxTextElement") return;
+        for (const attr of node.attributes) {
+          if (attr.type !== "mdxJsxAttribute" || typeof attr.value !== "string") continue;
+          if (attr.name === "href") links.push({ page, href: attr.value });
+          if (attr.name === "id" && node.name === "SectionHeader") ids.add(attr.value);
+        }
+      });
+    }
+    const broken = links.filter(({ page, href }) => {
+      const [, path, id] = /^(\/[^#]*)?#(.+)$/.exec(href) ?? [];
+      const target = headings.get(path ? path.replace(/(.)\/$/, "$1") : page);
+      return id && target && !target.has(id);
+    });
+    expect(broken).toEqual([]);
   });
 });

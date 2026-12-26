@@ -42,10 +42,11 @@ function platformSupportMarkdown(tag: string): string {
   return ["Platform support:", "", ...lines, ...(note ? ["", note] : [])].join("\n");
 }
 
-/** Absolute docs links point at the Markdown copy, so a reader can keep following them. */
+/** Absolute docs links point at the Markdown copy, so a reader can keep following them; files keep their path. */
 function docsHref(href: string): string {
   if (!href.startsWith("/")) return href;
   const [path = "", hash] = href.split("#");
+  if (/\.[a-z0-9]+$/i.test(path)) return `${COMPANY.DOCS_URL}${href}`;
   const trimmed = path.replace(/\/+$/, "");
   return `${COMPANY.DOCS_URL}${trimmed ? trimmed : "/index"}.md${hash ? `#${hash}` : ""}`;
 }
@@ -244,8 +245,8 @@ function convertTag(name: string, tag: string): string | null {
   }
 }
 
-/** Turns MDX components into Markdown, leaving fenced code blocks untouched. */
-export function expandComponents(markdown: string): string {
+/** Turns the MDX components of the article at `page` into Markdown, leaving fenced code blocks untouched. */
+export function expandComponents(markdown: string, page = "/"): string {
   const lines = markdown.split("\n");
   const out: string[] = [];
   let fence: Fence | undefined;
@@ -302,7 +303,7 @@ export function expandComponents(markdown: string): string {
     const block = /^<Annotated\b/.test(trimmed) ? annotatedMarkdown : /^<Diagram\b/.test(trimmed) ? diagramMarkdown : undefined;
     if (block) {
       const converted = block(lines, index);
-      out.push(markdownLinks(converted.markdown));
+      out.push(markdownLinks(converted.markdown, page));
       index = converted.end;
       continue;
     }
@@ -352,16 +353,20 @@ export function expandComponents(markdown: string): string {
     else if (trimmed === "</Cards>") inCards = false;
     // Blank lines between cards would split the list into separate paragraphs.
     else if (inCards && trimmed === "") continue;
-    else out.push(markdownLinks(line));
+    else out.push(markdownLinks(line, page));
   }
   return out.join("\n");
 }
 
-/** Site-relative links to articles point at their Markdown copies; links to files stay as they are. */
-function markdownLinks(text: string): string {
-  return text.replace(/\]\((\/[^)\s]*)\)/g, (match, href: string) =>
-    /\.[a-z0-9]+$/i.test(href.split("#")[0]!) ? match : `](${docsHref(href)})`,
-  );
+/**
+ * Makes site links absolute, `#section` links included, and undoes the
+ * serializer's `&#x2A;` escapes, which break bold text. Code spans stay as written.
+ */
+function markdownLinks(text: string, page: string): string {
+  return text.replace(/(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)|\]\(([/#][^)\s]*)\)|&#x2A;/g, (match, _ticks, href?: string) => {
+    if (match === "&#x2A;") return "*";
+    return href ? `](${docsHref(href.startsWith("#") ? `${page}${href}` : href)})` : match;
+  });
 }
 
 /** Components and HTML blocks whose content the serializer indents; it is dedented so it doesn't read as code. */

@@ -5,7 +5,7 @@ description: Common questions about the current Orchestrator desktop product.
 
 <Accordions expandAll>
 	<Accordion title="How is Orchestrator different from several agent terminals?">
-		Orchestrator adds isolated worktrees, durable session identity, Chat or TUI control, pull-request observation, lifecycle reactions, review runs, notifications, and browser previews around those agents.
+		Orchestrator adds isolated worktrees, durable session identity, Chat or TUI control, pull-request observation, lifecycle reactions, review runs, notifications, and browser previews around those agents. For side-by-side comparisons with other agent tools, see the [Orchestrator.inc comparisons](https://orchestrator.inc/compare/).
 	</Accordion>
 
 	<Accordion title="Do I have to use Claude Code?">
@@ -29,7 +29,7 @@ description: Common questions about the current Orchestrator desktop product.
 	</Accordion>
 
 	<Accordion title="Where does Orchestrator store data?">
-		Under `~/.ao` by default. Durable daemon state is SQLite under `~/.ao/data`; the same Orchestrator home also contains the run file, managed worktrees (`~/.ao/data/worktrees`) and metadata, Electron data, mobile configuration, and a CLI-only install under `~/.ao/host`. `AO_DATA_DIR` and `AO_RUN_FILE` point the daemon at a different data directory and run file. A new `AO_DATA_DIR` starts a separate, empty instance; it does not move existing data, and copying `~/.ao/data` elsewhere does not relocate existing worktrees. See [where Orchestrator stores data](/installation#where-ao-stores-data).
+		Under `~/.ao` by default. Durable daemon state is SQLite under `~/.ao/data`; the same Orchestrator home also contains the run file, managed worktrees (`~/.ao/data/worktrees`) and metadata, Electron data, mobile configuration, and a CLI-only install under `~/.ao/host`. `AO_DATA_DIR` and `AO_RUN_FILE` point the daemon at a different data directory and run file. A new `AO_DATA_DIR` starts a separate, empty instance; it does not move existing data, and copying `~/.ao/data` elsewhere does not relocate existing worktrees. See [where Orchestrator stores data](/installation#where-orchestrator-stores-data).
 	</Accordion>
 
 	<Accordion title="Can I expose Orchestrator on a remote server?">
@@ -49,7 +49,7 @@ description: Common questions about the current Orchestrator desktop product.
 	</Accordion>
 
 	<Accordion title="Can I still install Orchestrator from npm?">
-		The legacy `@aoagents/ao` package remains available, but `0.10.3` is its final release and it will not receive updates. Prefer the [desktop download](/installation), or the [CLI installer](/installation#install-the-cli-only) for `ao` without the app. Existing npm users can run `ao start` to fetch and open the desktop build.
+		The legacy `@aoagents/ao` package remains available, but `0.10.3` is its final release and it will not receive updates. Prefer the [desktop download](https://orchestrator.inc/download/), or the [CLI installer](/installation#install-the-cli-only) for `ao` without the app. Existing npm users can run `ao start` to fetch and open the desktop build.
 	</Accordion>
 
 	<Accordion title="Can Chat and Terminal UI run at the same time for one session?">

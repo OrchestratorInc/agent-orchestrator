@@ -11,6 +11,8 @@ On your phone, install [Orchestrator Mobile for iPhone or iPad](https://apps.app
 
 The desktop app is the recommended install. It runs the local daemon, needs no global `ao` command, and checks for updates on launch and while it is running. To change how it updates, open **Settings → Updates**: **Automatic updates** downloads updates in the background and installs them when you quit, **Updates channel** chooses Stable, Release Candidate, or Nightly, and **Check for updates** checks now.
 
+Still choosing a setup? The [Orchestrator.inc comparisons](https://orchestrator.inc/compare/) explain how Orchestrator differs from plain terminals, Git worktrees, and single-vendor agent apps.
+
 <span id="install-the-cli-only" />
 ## Install the CLI only
 
@@ -179,7 +181,7 @@ You can also start a projectless standalone task for work that needs no reposito
 
 <div className="ao-legacy-cli-details__content">
 
-`0.10.3` is the final npm release. The package remains a legacy bridge for existing users and will not receive new product features. Running `ao start` from that install fetches and opens the desktop build. The `ao` it leaves on your `PATH` is still `0.10.3` and doesn't match the current app, so prefer the [bundled `ao`](#where-ao-is) or the [CLI installer](#install-the-cli-only), and remove the old one with `npm uninstall -g @aoagents/ao`.
+`0.10.3` is the final npm release. The package remains a legacy bridge for existing users and will not receive new product features. Running `ao start` from that install fetches and opens the desktop build. The `ao` it leaves on your `PATH` is still `0.10.3` and doesn't match the current app, so prefer the [bundled `ao`](#where-the-ao-command-is) or the [CLI installer](#install-the-cli-only), and remove the old one with `npm uninstall -g @aoagents/ao`.
 
 If you already have it installed, run `ao start` to fetch and open the desktop build. New users should install the desktop app or the CLI directly instead.
 
@@ -204,7 +206,7 @@ All Orchestrator application state lives under `~/.ao` by default, including the
 		Orchestrator runs each session in its own native terminal host and needs no extra terminal tool. Read the error shown when the session starts, run `ao doctor`, and confirm the agent starts in a normal terminal. See [Runtime](/plugins/runtimes).
 	</Accordion>
 	<Accordion title="The `ao` command is not found">
-		The desktop app does not require it. The app bundles `ao` and links it onto your `PATH` on first launch when it can; see [where the `ao` command is](#where-ao-is). The official Homebrew cask always links it. After the CLI installer, open a new terminal or add `~/.local/bin` to your `PATH` as the installer printed. If an older `ao` from the legacy npm package comes first on your `PATH`, `ao doctor` reports which `ao` it found, and **Settings → General** offers **Use this app's ao**.
+		The desktop app does not require it. The app bundles `ao` and links it onto your `PATH` on first launch when it can; see [where the `ao` command is](#where-the-ao-command-is). The official Homebrew cask always links it. After the CLI installer, open a new terminal or add `~/.local/bin` to your `PATH` as the installer printed. If an older `ao` from the legacy npm package comes first on your `PATH`, `ao doctor` reports which `ao` it found, and **Settings → General** offers **Use this app's ao**.
 	</Accordion>
 	<Accordion title="macOS says the developer cannot be verified">
 		In Finder, right-click Orchestrator, choose Open, then choose Open again in the confirmation dialog. On macOS 15 and later, open **System Settings → Privacy & Security** instead and choose **Open Anyway**. If macOS still blocks the app, run these diagnostics and include the output when opening an issue:
