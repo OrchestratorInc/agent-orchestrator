@@ -626,7 +626,7 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput, SessionCommandRun, SessionCommandRunList, RunSessionCommandInput, ToolConnection, ToolConnectionList, CreateToolConnectionInput, StartToolSignInInput, ToolSignIn, ToolSignInRequest, ToolSignInRequestList } from "../../../../../packages/cloud-client/src/types";
 export type { ProjectRoutineList as CloudCpProjectRoutineList, ProjectFollowUpList as CloudCpProjectFollowUpList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -638,6 +638,16 @@ export type CloudCpSecretMode = SecretMode;
 export type CloudCpSecretInjection = SecretInjection;
 export type CloudCpCreateSecretRequest = CreateSecretInput;
 export type CloudCpUpdateSecretRequest = UpdateSecretInput;
+export type CloudCpCommandRun = SessionCommandRun;
+export type CloudCpCommandRunList = SessionCommandRunList;
+export type CloudCpRunCommandRequest = RunSessionCommandInput;
+export type CloudCpToolConnection = ToolConnection;
+export type CloudCpToolConnectionList = ToolConnectionList;
+export type CloudCpCreateToolConnectionRequest = CreateToolConnectionInput;
+export type CloudCpStartToolSignInRequest = StartToolSignInInput;
+export type CloudCpToolSignIn = ToolSignIn;
+export type CloudCpToolSignInRequest = ToolSignInRequest;
+export type CloudCpToolSignInRequestList = ToolSignInRequestList;
 /** Whose secrets: a project's, by id, or the signed-in person's own in the org. */
 export type CloudCpSecretScope = { projectId: string } | "me";
 export type CloudCpProjectIntakeStatus = ProjectIntakeStatus;
@@ -2492,6 +2502,8 @@ export interface CloudCpSendMessageRequest {
 	mentions?: CloudCpMentionToken[];
 	/** Continues the turn a Stop interrupted (offering turn-continue); else 409 CONTINUATION_UNAVAILABLE. */
 	continuation?: boolean;
+	/** The command run whose output `text` quotes (offering session.commandRuns). */
+	quotedCommandRunId?: string;
 }
 
 /** POST /orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/steer. */
@@ -3187,6 +3199,8 @@ export interface CloudCpSessionLive {
 	canConfigure: boolean;
 	/** Changes whenever a merge request in the project is asked for or decided. */
 	mergeRequestsVersion?: string;
+	/** Changes whenever the session's agent asks for a tool sign-in or one is answered. */
+	toolSignInRequestsVersion?: string;
 	/** Work the agent left running, and tasks that just failed; absent while there is none and from an older control plane. */
 	backgroundTasks?: CloudCpBackgroundTask[];
 }

@@ -26,6 +26,7 @@ import { useNavigateToSession } from "../lib/navigate-to-session";
 import { useStartSessionFromArtifact } from "../hooks/useStartSessionFromArtifact";
 import type { PublishedFile } from "../lib/published-revision";
 import { cn } from "../lib/utils";
+import { quotesComment } from "../lib/worker-message";
 import { useUiStore } from "../stores/ui-store";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { ArtifactActionsMenu } from "./ArtifactActionsMenu";
@@ -245,7 +246,7 @@ function ArtifactPreviewBody({ artifact, live, onSent, publishedFile, publishedS
 			pinned.repin();
 			void access.refetch();
 		};
-		const sendMessage = async (message: string) => { await cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }); };
+		const sendMessage = async (message: string) => { await cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }, { quotesOthers: quotesComment(message) }); };
 		if (artifact.kind === "html") return withPageComments(<CloudArtifactFrame cacheGroup={`cloud:${artifact.sessionId}:${artifact.path}`} cacheKey={`cloud:${artifact.sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={accessRefused} owner={{ sessionId: artifact.sessionId, path: artifact.path, cloud: true }} title={artifact.name} url={pinned.url} />, sendMessage);
 		return <ArtifactFileView artifact={identity} artifactName={artifact.name} artifactRoot={pinned.root} canSend={live} cloud noFeedback={!takesNotes} onAccessRefused={accessRefused} onSent={openSent} path={artifact.path} publishedSlug={publishedSlug} rawUrl={pinned.url} readOnly sendMessage={sendMessage} sessionId={artifact.sessionId} />;
 	}

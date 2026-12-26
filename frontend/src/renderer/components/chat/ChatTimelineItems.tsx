@@ -166,7 +166,8 @@ import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
 import { BubbleCopyMenu, BubbleMoreMenu } from "./BubbleCopyMenu";
 import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS, tightBubbleRef } from "./chatBubble";
-import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
+import { CommandRunOutput, CommandSourceContext, RunCommandButton, useCommandSourceId } from "./CommandRuns";
+import { commandLines, commandToRun, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { WorkingSweep } from "./WorkingSweep";
 import { BotWorkingBubble, workingPhrase } from "./BotWorkingBubble";
@@ -1682,7 +1683,7 @@ export const TurnCommandRuns = createContext<readonly { command: string; failed:
  * carries the terminal mark and how its last run in this turn ended; any other
  * line, such as a file path, is plain.
  */
-function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?: boolean }) {
+function ReplyCodeCard({ line: command, plain = false, action }: { line: string; plain?: boolean; action?: ReactNode }) {
 	const { t } = useTranslation();
 	const runs = useContext(TurnCommandRuns);
 	// The agent often runs it from another folder, as `cd app && npm run build`.
@@ -1698,7 +1699,23 @@ function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?:
 					{t(run.failed ? "pr.checks.status.failed" : "pr.checks.status.passed")}
 				</span>
 			) : null}
+			{action}
 		</div>
+	);
+}
+
+/** A block's lines as cards. Its commands run together: a later line can depend on an earlier one. */
+function ReplyCodeCards({ lines, block, plain, start }: { lines: readonly string[]; block: string; plain: boolean; start: number }) {
+	const [fence = "", ...body] = block.split("\n");
+	const sourceId = useCommandSourceId(start, /^[`~]+\s*([\w+#-]+)/.exec(fence)?.[1]);
+	const command = commandToRun(body.slice(0, -1).join("\n"));
+	const run = sourceId ? <RunCommandButton command={command} sourceId={sourceId} /> : null;
+	return (
+		<>
+			{lines.map((line, at) => <ReplyCodeCard key={at} line={line} plain={plain} action={lines.length === 1 ? run : undefined} />)}
+			{run && lines.length > 1 ? <div className="flex justify-end empty:hidden">{run}</div> : null}
+			{sourceId ? <CommandRunOutput command={command} sourceId={sourceId} /> : null}
+		</>
 	);
 }
 
@@ -2412,6 +2429,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 			) : null}
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 			<div className={bubble ? "flex items-center gap-1" : "contents"}>
+			<CommandSourceContext.Provider value={renderingStreaming ? undefined : message.id}>
 			<ArtifactLinkReport.Provider value={bubble ? reportArtifact : undefined}>
 			{bubbleParts ? (
 				// A long reply reads as several small bubbles, and a table as a bubble of its own.
@@ -2430,7 +2448,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 							{cards ? (
 								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
 								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
-									{cards.map((line, at) => <ReplyCodeCard key={at} line={line} plain={part.kind !== "command"} />)}
+									<ReplyCodeCards lines={cards} block={part.text} plain={part.kind !== "command"} start={part.start} />
 								</div>
 							) : (
 							<BubbleMenu text={part.kind === "text" || part.kind === "table" ? part.text : undefined}>
@@ -2476,6 +2494,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 			</div>
 			)}
 			</ArtifactLinkReport.Provider>
+			</CommandSourceContext.Provider>
 			</div>
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
 			{showActions ? (

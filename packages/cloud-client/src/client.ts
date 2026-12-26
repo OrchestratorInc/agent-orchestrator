@@ -56,6 +56,15 @@ import type {
   CreateSecretInput,
   Secret,
   SecretList,
+  ToolConnection,
+  ToolConnectionList,
+  CreateToolConnectionInput,
+  StartToolSignInInput,
+  ToolSignIn,
+  ToolSignInRequestList,
+  SessionCommandRun,
+  SessionCommandRunList,
+  RunSessionCommandInput,
   UpdateSecretInput,
   ProjectIntakeStatus,
   Cue,
@@ -418,6 +427,55 @@ export class CloudClient {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/environment`), {
       method: "PUT", body: input, signal: options.signal,
     });
+  }
+
+  /** Tool sign-ins never come back with their tokens. scope is a project id, or "me" for the caller's own. */
+  listToolConnections(orgId: string, scope: SecretScope, options: RequestOptions = {}): Promise<ToolConnectionList> {
+    return this.request(this.orgPath(orgId, toolConnectionsPath(scope)), options);
+  }
+
+  createToolConnection(orgId: string, scope: SecretScope, input: CreateToolConnectionInput, options: RequestOptions = {}): Promise<ToolConnection> {
+    return this.request(this.orgPath(orgId, toolConnectionsPath(scope)), { method: "POST", body: input, signal: options.signal });
+  }
+
+  async deleteToolConnection(orgId: string, scope: SecretScope, connectionId: string, options: RequestOptions = {}): Promise<void> {
+    await this.request<unknown>(this.orgPath(orgId, `${toolConnectionsPath(scope)}/${encodeURIComponent(connectionId)}`), { method: "DELETE", signal: options.signal });
+  }
+
+  /** Starts the caller's own sign-in on the tool's page; poll getToolSignIn every pollSeconds. */
+  startToolSignIn(orgId: string, input: StartToolSignInInput, options: RequestOptions = {}): Promise<ToolSignIn> {
+    return this.request(this.orgPath(orgId, "/me/tool-sign-ins"), { method: "POST", body: input, signal: options.signal });
+  }
+
+  getToolSignIn(orgId: string, signInId: string, options: RequestOptions = {}): Promise<ToolSignIn> {
+    return this.request(this.orgPath(orgId, `/me/tool-sign-ins/${encodeURIComponent(signInId)}`), options);
+  }
+
+  listToolSignInRequests(orgId: string, sessionId: string, options: RequestOptions = {}): Promise<ToolSignInRequestList> {
+    return this.request(this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/tool-sign-in-requests`), options);
+  }
+
+  async declineToolSignInRequest(orgId: string, sessionId: string, requestId: string, options: RequestOptions = {}): Promise<void> {
+    await this.request<unknown>(this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/tool-sign-in-requests/${encodeURIComponent(requestId)}/decline`), { method: "POST", signal: options.signal });
+  }
+
+  /** Commands people ran from a session's chat, and whether the caller may run one. */
+  listCommandRuns(orgId: string, sessionId: string, options: RequestOptions = {}): Promise<SessionCommandRunList> {
+    return this.request(this.orgPath(orgId, commandRunsPath(sessionId)), options);
+  }
+
+  runCommand(orgId: string, sessionId: string, input: RunSessionCommandInput, options: IdempotentRequestOptions): Promise<SessionCommandRun> {
+    return this.request(this.orgPath(orgId, commandRunsPath(sessionId)), {
+      method: "POST", body: input, idempotencyKey: options.idempotencyKey, signal: options.signal,
+    });
+  }
+
+  getCommandRun(orgId: string, sessionId: string, runId: string, options: RequestOptions = {}): Promise<SessionCommandRun> {
+    return this.request(this.orgPath(orgId, `${commandRunsPath(sessionId)}/${encodeURIComponent(runId)}`), options);
+  }
+
+  stopCommandRun(orgId: string, sessionId: string, runId: string, options: RequestOptions = {}): Promise<SessionCommandRun> {
+    return this.request(this.orgPath(orgId, `${commandRunsPath(sessionId)}/${encodeURIComponent(runId)}`), { method: "DELETE", signal: options.signal });
   }
 
   /** Secrets never come back with their values. scope is a project id, or "me" for the caller's own. */
@@ -2083,6 +2141,14 @@ async function readJSONResponse<T>(response: Response): Promise<T> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function toolConnectionsPath(scope: SecretScope): string {
+  return scope === "me" ? "/me/tool-connections" : `/projects/${encodeURIComponent(scope.projectId)}/tool-connections`;
+}
+
+function commandRunsPath(sessionId: string): string {
+  return `/sessions/${encodeURIComponent(sessionId)}/command-runs`;
 }
 
 /** Whose secrets: a project's, by id, or the caller's own. */

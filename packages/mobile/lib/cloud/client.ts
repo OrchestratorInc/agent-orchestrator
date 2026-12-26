@@ -587,8 +587,8 @@ export function createCloudClient(options: CloudClientOptions) {
 		 */
 		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; types?: string; signal?: AbortSignal }) =>
 			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500, types: query.types }, signal: query.signal }),
-		sendMessage: (orgId: string, sessionId: string, input: CloudSendMessageInput, idempotencyKey = options.newKey()) =>
-			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { body: input, idempotencyKey, timeZone: deviceTimeZone() }),
+		sendMessage: (orgId: string, sessionId: string, input: CloudSendMessageInput, idempotencyKey = options.newKey(), quotesOthers = false) =>
+			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { query: { quotesOthers: quotesOthers || undefined }, body: input, idempotencyKey, timeZone: deviceTimeZone() }),
 		/** Stop or turn back on the run, at its reset, of a turn its agent's own usage limit holds. */
 		setAgentUsageLimitAutoResume: (orgId: string, sessionId: string, turnId: string, enabled: boolean) =>
 			json<{ sessionId: string }>("PUT", `${session(orgId, sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled } }),

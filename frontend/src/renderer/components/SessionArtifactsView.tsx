@@ -28,6 +28,7 @@ import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { useHasChatSurface } from "../lib/chat-context-bus";
 import type { PublishedFile } from "../lib/published-revision";
 import { cn } from "../lib/utils";
+import { quotesComment } from "../lib/worker-message";
 import { useUiStore, type RememberedArtifactsView, type ScrollPosition } from "../stores/ui-store";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AppBrowserLinkContext } from "./AppLink";
@@ -866,7 +867,7 @@ export function SessionArtifactsView({
 	// A cloud session's worker gets feedback from the control plane, not the daemon.
 	const sendCloudFeedback = useCallback(async (message: string) => {
 		if (!cloudOrgId) throw new Error(t("files.feedbackError"));
-		await cloudClient.sendSessionMessage(cloudOrgId, session.id, { text: message });
+		await cloudClient.sendSessionMessage(cloudOrgId, session.id, { text: message }, { quotesOthers: quotesComment(message) });
 	}, [cloudClient, cloudOrgId, session.id, t]);
 	const dockSend = useMemo(() => (cloud ? sendCloudFeedback : daemonSessionSender(session.id, hostId, t("remote.sendFailed"))), [cloud, hostId, sendCloudFeedback, session.id, t]);
 

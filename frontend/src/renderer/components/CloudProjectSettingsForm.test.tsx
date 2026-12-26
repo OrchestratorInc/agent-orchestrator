@@ -548,6 +548,35 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { workersRequestReview: true } }));
 	});
 
+	it("shows no default branch switch while the control plane does not refuse such pushes", async () => {
+		mount("general");
+		await screen.findByRole("switch", { name: "Add Orchestrator as a commit co-author" });
+		await waitFor(() => expect(mocks.me).toHaveBeenCalled());
+		expect(screen.queryByRole("switch", { name: "Allow agents to push to the default branch" })).not.toBeInTheDocument();
+	});
+
+	it("keeps default branch pushes off until someone turns them on, and says agents can still push when the control plane lacks the setting", async () => {
+		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: ["project.defaultBranchPush"] } });
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("unsupported or null config.allowDefaultBranchPush", { status: 422, code: "validation_error" }));
+		useUiStore.setState({ globalToast: null, globalToasts: [] });
+		mount("general");
+		const toggle = await screen.findByRole("switch", { name: "Allow agents to push to the default branch" });
+		expect(toggle).not.toBeChecked();
+		await userEvent.click(toggle);
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowDefaultBranchPush: true } }));
+		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "This Orchestrator Cloud server does not have this setting yet, so agents can still push to the default branch.", tone: "error",
+		}));
+		await waitFor(() => expect(toggle).not.toBeChecked());
+	});
+
+	it("locks default branch pushes for a member, who may not change it", async () => {
+		mocks.me.mockResolvedValue({ organizations: [{ id: "org", name: "Org", role: "member" }], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: ["project.defaultBranchPush"] } });
+		mount("general");
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Allow agents to push to the default branch" })).toBeDisabled());
+		expect(screen.getByRole("switch", { name: "Add Orchestrator as a commit co-author" })).toBeEnabled();
+	});
+
 	it("puts issue intake back when the control plane does not support the label yet", async () => {
 		project.config = { ...project.config, trackerIntake: { enabled: true, assignee: "octo" } };
 		mocks.patch.mockRejectedValueOnce(new CloudCpError("unsupported or null trackerIntake.label", { status: 422, code: "validation_error" }));

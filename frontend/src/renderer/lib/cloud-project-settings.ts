@@ -17,6 +17,8 @@ export type CloudProjectSettingsDraft = {
 	workersRequestReview: boolean;
 	/** Agent commits name the AO GitHub App as a co-author; on unless turned off. */
 	coAuthorCommits: boolean;
+	/** Agents may push to the default branch; off unless an admin turns it on. */
+	allowDefaultBranchPush: boolean;
 	/** Orchestrator V2: the chat shows a "While you were away" summary. */
 	digestEnabled: boolean;
 	intake: { enabled: boolean; repo: string; assignee: string; label: string };
@@ -56,6 +58,7 @@ export function cloudProjectSettingsDraft(project: CloudCpProject): CloudProject
 		autoReview: config.autoReview ?? false,
 		workersRequestReview: config.workersRequestReview ?? false,
 		coAuthorCommits: config.coAuthorCommits ?? true,
+		allowDefaultBranchPush: config.allowDefaultBranchPush ?? false,
 		digestEnabled: config.digest?.enabled ?? false,
 		intake: { enabled: intake.enabled ?? false, repo: intake.repo ?? "", assignee: intake.assignee ?? "", label: intake.label ?? "" },
 	};
@@ -79,6 +82,7 @@ export function cloudProjectSettingsPatch(before: CloudProjectSettingsDraft, aft
 	if (before.autoReview !== after.autoReview) config.autoReview = after.autoReview;
 	if (before.workersRequestReview !== after.workersRequestReview) config.workersRequestReview = after.workersRequestReview;
 	if (before.coAuthorCommits !== after.coAuthorCommits) config.coAuthorCommits = after.coAuthorCommits;
+	if (before.allowDefaultBranchPush !== after.allowDefaultBranchPush) config.allowDefaultBranchPush = after.allowDefaultBranchPush;
 	if (before.digestEnabled !== after.digestEnabled) config.digest = { enabled: after.digestEnabled };
 	const intake: NonNullable<typeof config.trackerIntake> = {};
 	if (before.intake.enabled && !after.intake.enabled) intake.enabled = false;

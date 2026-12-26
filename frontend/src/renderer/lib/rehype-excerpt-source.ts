@@ -37,7 +37,8 @@ function textSpan(text: Text, base: number): ElementContent {
 
 /** Preserve source positions before React custom renderers/highlighters transform it. */
 export function rehypeExcerptSource({ offset }: { offset: number }) {
-	return (tree: Root) => {
+	return (tree: Root, file: { toString(): string }) => {
+		const source = String(file);
 		function walk(parent: Root | Element) {
 			const only = parent.children.length === 1 ? parent.children[0] : undefined;
 			if (parent.type === "element" && only?.type === "text" &&
@@ -54,6 +55,7 @@ export function rehypeExcerptSource({ offset }: { offset: number }) {
 				if (start !== undefined && end !== undefined) {
 					child.properties["data-excerpt-start"] = offset + start;
 					child.properties["data-excerpt-end"] = offset + end;
+					if (child.tagName === "pre" && !/\n[ \t>]*(?:`{3,}|~{3,})[ \t]*$/.test(source.slice(start, end))) child.properties["data-fence-open"] = true;
 				}
 				// Code text is transformed by React; its renderer owns the final mapping.
 				if (child.tagName !== "pre" && child.tagName !== "code") walk(child);

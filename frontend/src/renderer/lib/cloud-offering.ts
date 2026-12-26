@@ -56,6 +56,12 @@ export const AUTOMATION_CALLS_FEATURE = "automations.call";
 export const SERVICE_KEYS_FEATURE = "service-keys";
 /** The control plane keeps write-only secrets for Cloud sessions (AO_CLOUD_SECRETS). */
 export const SECRETS_FEATURE = "secrets";
+/** Offering feature of a control plane that runs a command the agent wrote once a person confirms it (/command-runs). */
+export const COMMAND_RUNS_FEATURE = "session.commandRuns";
+/** Offering feature of a control plane that signs Cloud sessions in to command-line tools (/tool-connections). */
+export const TOOL_SIGN_INS_FEATURE = "toolSignIns";
+/** Offering feature of a control plane that refuses agents' pushes to a default branch unless the project allows them. */
+export const DEFAULT_BRANCH_PUSH_FEATURE = "project.defaultBranchPush";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
  * and titles such a session from its prompt once it starts. Only then may a

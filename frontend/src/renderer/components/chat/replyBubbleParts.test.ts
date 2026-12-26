@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
+import { commandLines, commandToRun, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 
 const kinds = (text: string) => replyBubbleParts(text).map((part) => part.kind);
 /** The parts without where each starts, which most cases don't care about. */
@@ -93,6 +93,27 @@ describe("replyBubbleParts", () => {
 
 	it("reads each line of a shell block as a command, without its prompt", () => {
 		expect(commandLines("```sh\n$ npm ci\nnpm test\n```")).toEqual(["npm ci", "npm test"]);
+	});
+
+	it.each([
+		["as it was written", "printf '%s\\n' 'first\n  $ second'", "printf '%s\\n' 'first\n  $ second'"],
+		["without its prompts", "# Install\n$ npm ci\n\n$ npm test -- \\\n  --run", "# Install\nnpm ci\n\nnpm test -- \\\n  --run"],
+		["with a quoted # before a continuation", "$ printf '%s\\n' 'issue #42' \\\n  'done'", "printf '%s\\n' 'issue #42' \\\n  'done'"],
+		["with a prompt inside a quoted value", "$ printf '%s\\n' 'first\n  $ second'\n$ ls", "printf '%s\\n' 'first\n  $ second'\nls"],
+		["with a continuation after a substitution", "$ echo \"$(printf '\"')\" \\\n  done", "echo \"$(printf '\"')\" \\\n  done"],
+		["not at all when it may hold output", "$ ls\nREADME.md", ""],
+		["not at all when a comment's backslash precedes output", "$ printf 'echo a' # \\\necho a", ""],
+		["not at all when an escaped backslash precedes output", "$ echo \\\\\n\\", ""],
+		["not at all when a comment after a substitution precedes output", "$ printf 'echo a' \"$(printf '\"')\" # \\\necho a", ""],
+		["not at all when a comment after an escaped dollar precedes output", "$ printf 'echo a' \\$'foo\\' # \\\necho a", ""],
+		["not at all when a terminal's continuation prompt would write a file", "$ echo a \\\n> b", ""],
+		["not at all when a prompt comes after a line without one", "cd app\n$ npm test", ""],
+		["not at all when output follows a prompt after a line without one", "cd app\n$ npm test\n> vitest", ""],
+		["not at all when output follows a blank line after what can't be told apart", "$ echo \"Node: `node -v`\"\n\nNode: v22.1.0", ""],
+		["not at all when output follows a comment after what can't be told apart", "$ echo \"${OUT:-$PWD}\"\n# prints:\ntouch some-file", ""],
+		["not at all when a prompt comes after what can't be told apart", "echo `date`\n$ npm test", ""],
+	])("runs a shell block %s", (_name, body, command) => {
+		expect(commandToRun(body)).toBe(command);
 	});
 
 	it("reads other code, and scripts, as code and not as commands", () => {
