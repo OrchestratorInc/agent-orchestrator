@@ -3044,6 +3044,114 @@ describe("CloudSessionChatSurface", () => {
 		expect(saved).not.toHaveProperty("fastMode");
 	});
 
+	it("resolves an explicitly empty currentModel to the catalog default before history fallback when the worker list is unavailable", async () => {
+		const message = (sequence: number, payload: Record<string, unknown>): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type: "chat.user_message", payload: { text: `message ${sequence}`, ...payload }, createdAt: "2026-10-31T07:00:00Z",
+		});
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({
+			events: [message(1, { model: "opus", reasoningEffort: "high" }), message(2, {})], hasMore: false, nextAfter: 2,
+		});
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		cloudMocks.resumeSession.mockReset().mockResolvedValue({});
+		cloudMocks.listUserAgentModels.mockResolvedValue({ models: [
+			{ id: "sonnet", displayName: "Sonnet", default: true },
+			{ id: "opus", displayName: "Opus", supportsFast: true },
+		] });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		cloudMocks.chatProps.mockClear();
+		const emptyRender = render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{
+					...session,
+					provider: "claude-code",
+					runtimeConnected: false,
+					cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "" },
+				}} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const option = (id: string) => props().configOptions?.find((entry: { id: string }) => entry.id === id);
+		await waitFor(() => expect(props().models).toHaveLength(2));
+		await waitFor(() => expect(option("model")?.currentValue).toBe("sonnet"));
+		expect(option("fast")).toBeUndefined();
+		await props().onSend("default turn", [], "empty-before-history-1");
+		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("model");
+		emptyRender.unmount();
+
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{
+					...session,
+					provider: "claude-code",
+					runtimeConnected: false,
+					cloud: { orgId: "org-1", permissionMode: "trusted" },
+				}} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(option("model")?.currentValue).toBe("opus"));
+		expect(option("fast")).toMatchObject({ type: "boolean", currentBoolean: false });
+	});
+
+	it("keeps approval-mode capability aligned between composer and turn for an unlisted currentModel", async () => {
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [
+			{ id: "sonnet", displayName: "Sonnet", default: true, approvalModes: ["default", "accept-edits", "bypass-permissions"] },
+			{ id: "haiku", displayName: "Haiku" },
+		] });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+				<CloudSessionChatSurface session={{
+					...session,
+					provider: "claude-code",
+					cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "claude-opus-5-6" },
+				}} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(props().configOptions?.find((option: { id: string }) => option.id === "model")?.currentValue).toBe("claude-opus-5-6"));
+		expect(props().approvalModes).toContain("auto");
+		act(() => props().onChooseSettings({ approvalMode: "auto" }, "approvalMode"));
+		expect(props().snapshot.settings.approvalMode).toBe("auto");
+		await props().onSend("unlisted auto turn", [], "unlisted-auto-1");
+		const body = cloudMocks.sendSessionMessage.mock.lastCall?.[2];
+		expect(body).toMatchObject({ text: "unlisted auto turn", mode: "trusted", approvalMode: "auto" });
+		expect(body).not.toHaveProperty("model");
+	});
+
+	it("preserves an explicit native model pick matching fallbackModel while stripping untouched fallback on other edits", async () => {
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [
+			{ id: "gpt-6-luna", displayName: "GPT-6-Luna", default: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+			{ id: "gpt-5.6-terra", displayName: "GPT-5.6-Terra", default: false, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+		] });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+				<CloudSessionChatSurface session={{
+					...session,
+					provider: "codex",
+					cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "gpt-5.6-terra", currentReasoningEffort: "low" },
+				}} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(props().snapshot.settings).toMatchObject({ model: "gpt-5.6-terra", reasoningEffort: "low" }));
+		act(() => props().onChooseSettings({ ...props().snapshot.settings, reasoningEffort: "high" }));
+		expect(JSON.parse(localStorage.getItem("cloud-chat-settings:org-1:session-1:codex") ?? "{}")).not.toHaveProperty("model");
+		await props().onSend("effort only", [], "codex-effort-only-1");
+		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "effort only", reasoningEffort: "high" });
+		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("model");
+
+		act(() => props().onChooseSettings({ ...props().snapshot.settings, model: "gpt-5.6-terra", reasoningEffort: undefined }, "model"));
+		expect(JSON.parse(localStorage.getItem("cloud-chat-settings:org-1:session-1:codex") ?? "{}")).toMatchObject({ model: "gpt-5.6-terra" });
+		await props().onSend("explicit same model", [], "codex-explicit-same-1");
+		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "explicit same model", model: "gpt-5.6-terra" });
+	});
+
 	it("replaces the catalog with the worker's own list once it answers", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listUserAgentModels.mockResolvedValue({ models: [{ id: "sonnet", displayName: "Sonnet", default: true }] });

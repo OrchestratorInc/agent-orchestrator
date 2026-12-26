@@ -136,7 +136,7 @@ describe.each(["native", "ACP submenu", "ACP standalone"] as const)("%s model se
 		expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
 		await user.click(screen.getByRole("menuitemradio", { name: "Model 99" }));
 		if (path === "native") {
-			expect(onChange).toHaveBeenCalledWith({ model: "provider-1/model-99", reasoningEffort: undefined, approvalMode: "accept-edits" });
+			expect(onChange).toHaveBeenCalledWith({ model: "provider-1/model-99", reasoningEffort: undefined, approvalMode: "accept-edits" }, "model");
 		} else {
 			expect(onChange).toHaveBeenCalledWith("model", { value: "provider-1/model-99" });
 		}

@@ -463,7 +463,7 @@ export function TurnSettingsBar({
 					model: id,
 					reasoningEffort: undefined,
 					fastMode: displayModels.find((model) => model.id === id)?.supportsFast ? settings.fastMode : undefined,
-				});
+				}, "model");
 			},
 			efforts: efforts.map((value) => ({ value, label: formatEffortLabel(value, t) })),
 			effort: effortLabel,
@@ -766,7 +766,7 @@ function ModelEffortPicker({
 }: {
 	models: ChatModel[];
 	settings: TurnSettings;
-	onChange: (next: TurnSettings) => void;
+	onChange: (next: TurnSettings, picked?: keyof TurnSettings) => void;
 	disabled?: boolean;
 	modelLabel: string;
 	groupLabel: string;
@@ -785,10 +785,11 @@ function ModelEffortPicker({
 	const { t } = useTranslation();
 	const picker = useModelPickerTelemetry();
 	// Any applied choice is a pick; a different model is also a model change.
-	const change = (next: TurnSettings) => {
+	const change = (next: TurnSettings, picked?: keyof TurnSettings) => {
 		picker.markPick();
 		if (next.model !== settings.model) uiUsage.modelChanged();
-		onChange(next);
+		if (picked) onChange(next, picked);
+		else onChange(next);
 	};
 	const catalog = useMemo(() => models.map((model) => ({ ...model, label: model.displayName })), [models]);
 	const effortChoices = useMemo(() => efforts.map((value) => ({ value })), [efforts]);
@@ -828,7 +829,7 @@ function ModelEffortPicker({
 									searchActive={model.id === searchActiveID}
 									radio
 									disabled={Boolean(model.unavailableReason)}
-									onSelect={() => change({ ...settings, model: model.id, reasoningEffort: undefined })}
+									onSelect={() => change({ ...settings, model: model.id, reasoningEffort: undefined }, "model")}
 									className={cn("text-xs", model.id === settings.model ? "text-foreground" : "text-muted-foreground")}
 								>
 									<UnavailableLabel label={model.displayName} reason={model.unavailableReason} />
