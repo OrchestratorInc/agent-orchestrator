@@ -358,6 +358,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 	// A rename's name stays shown until the saved list carries it, or a newer name once it is saved.
 	useEffect(() => {
 		for (const host of hosts) {
+			if (unsettledRenames.has(host.hostId)) continue;
 			const before = savedRenames.get(host.hostId);
 			if (shownLabels.get(host.hostId) !== host.label && (before === undefined || before === host.label)) continue;
 			savedRenames.delete(host.hostId);
