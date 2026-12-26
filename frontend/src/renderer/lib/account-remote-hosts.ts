@@ -37,12 +37,6 @@ export async function listAccountRemoteHosts(baseUrl: string): Promise<AccountRe
 	return (await readAccountHostDirectory(baseUrl)).hosts;
 }
 
-/** The account's machines as Settings shows them: the cache never holds other hosts' tokens. */
-export const accountHostsQuery = (baseUrl: string) => ({
-	queryKey: ["account-remote-hosts", baseUrl] as const,
-	queryFn: async () => (await listAccountRemoteHosts(baseUrl)).map(({ hostId, label, cloudAccess }) => ({ hostId, label, cloudAccess })),
-});
-
 /** A host saved without a url is listed at its fixed address: AO Cloud knows it from the host id. */
 /** Lists this computer under the account; its own token, which the renderer may hold. */
 export async function saveAccountRemoteHost(baseUrl: string, account: string, host: Omit<AccountRemoteHost, "url"> & { url?: string; token: string; hostKey?: string }): Promise<void> {
