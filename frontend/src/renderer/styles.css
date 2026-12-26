@@ -953,7 +953,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	margin-inline-end: var(--floating-tab-gap);
 }
 
-/* Modular inspector tabs wrap reorderable items in a Reorder.Group inside the
+/* Modular inspector tabs wrap reorderable items in a group inside the
  * scroll strip. */
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > :last-child > [data-terminal-tab-key]:last-child [data-terminal-tab-frame],
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > [data-terminal-tab-key]:last-child [data-terminal-tab-frame] {
@@ -970,14 +970,9 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	padding-inline-start: 0;
 }
 
-/* Draggable tab wrappers are opaque so a dragged tab hides the tabs it
- * crosses; on the floating bar that fill is the chrome, and only while dragging. */
+/* Tab wrappers take the strip's fill; on the floating bar that fill is the chrome. */
 .center-panel-shell--floating-topbar [data-terminal-tab-key] {
 	background: transparent;
-}
-
-.center-panel-shell--floating-topbar [data-terminal-tab-key][data-dragging] {
-	background: var(--color-bg-sidebar);
 }
 
 /* The bars themselves carry no fill or divider: the frame's top edge is the
@@ -1956,6 +1951,11 @@ textarea,
 @layer base {
 	body {
 		cursor: default;
+	}
+
+	/* The ring follows the control's own corners; one without any gets these. */
+	[data-keyboard-focus]:focus-visible {
+		border-radius: var(--radius-sm);
 	}
 
 	input,
@@ -3677,12 +3677,11 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	}
 }
 
-/* Keep keyboard focus visible without adding a ring to the sidebar chrome.
+/* Sidebar rows wash on keyboard focus, under the ring.
    Opt out elements that own their own fill (icon actions, brand, folder toggle,
    NavRowHighlight hosts) so each new control does not need another !important. */
 .sidebar-focusless :focus-visible:not(.sidebar-icon-action):not(.group\/button):not([data-sidebar-brand]):not([data-project-folder]) {
 	background-color: var(--color-interactive-hover) !important;
-	outline: none !important;
 	box-shadow: none !important;
 }
 
@@ -3703,8 +3702,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	background-color: transparent !important;
 }
 
-/* Brand → home is opted out of the wash above; still needs a keyboard cue.
-   Beats the global `:focus-visible { outline: none !important }` via specificity. */
+/* Brand → home is opted out of the wash above; still needs a keyboard cue. */
 .sidebar-focusless [data-sidebar-brand]:focus-visible {
 	outline: 2px solid color-mix(in oklab, var(--color-ring) 55%, transparent) !important;
 	outline-offset: 2px !important;
@@ -3893,18 +3891,40 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	pointer-events: none;
 }
 
-/* No blue focus rings anywhere — hover/active carry interaction feedback.
-   !important beats Tailwind focus / focus-visible ring and outline utilities. */
+/* Focus shows nothing unless a key press moved it there (lib/focus-visible-within.ts). The ring is not !important, so a control that draws its own can opt out. */
 :focus,
 :focus-visible {
-	outline: none !important;
-	outline-offset: 0 !important;
 	--tw-ring-shadow: 0 0 #0000 !important;
 	--tw-ring-offset-shadow: 0 0 #0000 !important;
 	--tw-ring-color: transparent !important;
 }
+:focus:not([data-keyboard-focus]) {
+	outline: none !important;
+	outline-offset: 0 !important;
+}
 :focus-visible {
 	box-shadow: none !important;
+}
+:where([data-keyboard-focus]):focus-visible {
+	outline: 2px solid var(--color-ring);
+	outline-offset: -2px;
+}
+/* Rows and tabs squared off at rest still get a rounded ring, like every other control. */
+[data-keyboard-focus]:focus-visible:is(.rounded-none, .settings-grouped-rows .settings-row-bar) {
+	border-radius: var(--radius-sm);
+}
+/* A filled control wears the ring outside its fill, as button.css and switch.css ask. */
+:where([data-keyboard-focus]):focus-visible:where(.button-raised, [role="switch"], [role="checkbox"]) {
+	outline-offset: 2px;
+}
+/* Text entry keeps its caret and field edge. A non-widget that only a script can focus shows nothing. */
+:where([data-keyboard-focus]):focus-visible:where(
+	input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="reset"], [type="file"], [type="color"], [type="image"]),
+	textarea,
+	[contenteditable]:not([contenteditable="false"]),
+	[tabindex="-1"]:not(a, button, summary, select, input, [role="button"], [role="link"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="option"], [role^="menuitem"], [role="treeitem"], [role="row"], [role="gridcell"], [role="slider"], [role="separator"])
+) {
+	outline: none;
 }
 .pr-tab-scroll:focus-visible {
 	outline: 2px solid var(--color-ring) !important;
@@ -3950,15 +3970,6 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	background: var(--color-bg-primary);
 }
 
-/* Chat: no accent focus rings. Hover/active already cue interactivity; the blue
- * outline on activity rows and shared Button chrome reads as noise in the timeline. */
-.cursor-chat-surface :focus {
-	outline: none;
-}
-.cursor-chat-surface :focus-visible {
-	outline: none !important;
-	box-shadow: none !important;
-}
 .cursor-chat-surface .group\/button:focus-visible {
 	/* Undo focus-visible:border-ring from the shared Button primitive. */
 	border-color: transparent !important;
@@ -4511,10 +4522,9 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 }
 
 /* When an in-flow notice sits directly above the composer (UsageLimitNotice,
-   RolledBackNotice, connectorDock, McpServerBanner), keep the stack in flow
-   below that notice so floating controls never cover its actions, and skip the
-   transcript padding and jump-to-latest lift since the stack no longer overlaps
-   the transcript. */
+   RolledBackNotice, connectorDock), keep the stack in flow below that notice so
+   floating controls never cover its actions, and skip the transcript padding and
+   jump-to-latest lift since the stack no longer overlaps the transcript. */
 [data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box] .chat-composer-floating-stack,
 [data-composer-placement="dock"] [data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack] .chat-composer-floating-stack {
 	position: static;
@@ -5469,7 +5479,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
    one keeps its dashed outline. */
 /* A message sent while the agent worked is drawn by its own bubble, the last selector. */
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]),
-:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]),
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised {
 	background: var(--color-chat-user-bubble);
 	border-color: transparent;
@@ -5479,7 +5488,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 /* Skills, files, mentions and pull requests inside that bubble take its text colour, on a
    faint tint of it: the chips' page colours do not read on the bubble's fill. */
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip], [data-pr-chip]),
-:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip], [data-pr-chip]),
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised :is([data-message-token], [data-mention-chip], [data-pr-chip]) {
 	background: color-mix(in oklch, currentColor 10%, transparent);
 	color: inherit;
@@ -5488,7 +5496,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 /* A pull request's state colour is made for the page: on the bubble it leans
    toward the bubble's text, so open, merged and closed still read. */
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) [data-pr-chip] > svg,
-:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]) [data-pr-chip] > svg,
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised [data-pr-chip] > svg {
 	stroke: color-mix(in oklch, currentColor 60%, var(--color-chat-user-bubble-foreground));
 }
@@ -7631,40 +7638,6 @@ html[data-shell-linux] body > .files-popout-overlay {
 	mask-image: none;
 }
 
-.browser-panel__tab--drag-placeholder {
-	opacity: 0;
-	pointer-events: none;
-}
-
-/* The dragged tab: its hover pill on the panel's fill, so it hides the tabs
- * it crosses, as a dragged session tab does. */
-.browser-panel__tab--drag-overlay {
-	width: 100%;
-	min-width: 0;
-	flex: none;
-	height: 100%;
-	background: var(--bg);
-	cursor: grabbing;
-	pointer-events: none;
-}
-
-.browser-panel__tab--drag-overlay [data-terminal-tab-frame] {
-	margin-inline-end: 0;
-}
-
-.browser-panel__tab--drag-overlay [data-terminal-tab-frame]::after {
-	content: none;
-}
-
-.browser-panel__tab--drag-overlay [data-terminal-tab-frame]::before {
-	background-color: var(--color-interactive-hover);
-}
-
-.browser-panel__tab-new--dragging {
-	visibility: hidden;
-	pointer-events: none;
-}
-
 .browser-panel__url-wrap {
 	display: flex;
 	align-items: center;
@@ -8800,6 +8773,36 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 }
 
 /* ── Reference drag: a sidebar session lifted toward a chat ──────────────── */
+/* Set by product-ui's drop-line.ts: rows stay put, the cursor and one accent line show the drag. */
+:root[data-row-drag],
+:root[data-row-drag] * {
+	cursor: grabbing !important;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+:root[data-row-drag="none"],
+:root[data-row-drag="none"] * {
+	cursor: not-allowed !important;
+}
+
+:root[data-row-drag] iframe,
+:root[data-row-drag] webview {
+	pointer-events: none;
+}
+
+.drop-line {
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: calc(var(--z-overlay) + 1);
+	border-radius: 1px;
+	background: var(--bridge-accent);
+	pointer-events: none;
+	contain: strict;
+	visibility: hidden;
+}
+
 /* Set by lib/reference-drag.ts. Only the cursor shows the drag; it turns to
  * copy over a chat that takes it, whose composer lights itself. */
 :root[data-reference-drag],
@@ -10137,6 +10140,14 @@ html[data-new-desktop-ui] [data-composer-suggest-menu] [role="option"][aria-sele
 html[data-new-desktop-ui] .settings-menu-surface :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"])[class*="before:absolute"] {
 	border-radius: 0;
 }
+/* So the focus ring goes on the highlight too. */
+.settings-menu-surface :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"])[class*="before:absolute"][data-keyboard-focus]:focus-visible {
+	outline: none;
+}
+.settings-menu-surface :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"])[class*="before:absolute"][data-keyboard-focus]:focus-visible::before {
+	outline: 2px solid var(--color-ring);
+	outline-offset: -2px;
+}
 
 /* A segmented switch inside an overlay (the model picker's Auto/200k/1M):
  * its 8px track has 2px of padding, so each segment takes 6px. */
@@ -10147,7 +10158,7 @@ html[data-new-desktop-ui] .settings-menu-surface [role="radiogroup"].rounded-md 
 /* One overlay family. Selects, option menus, popovers and hover cards take
  * the action menu's edge, and select rows its rows: 28px, full-strength
  * labels and the same 12% highlight. Cmd+K's edge and highlight follow. */
-html[data-new-desktop-ui] :is([data-slot="select-content"], .settings-menu-surface, [data-slot="popover-content"], [data-slot="hover-card-content"]),
+html[data-new-desktop-ui] :is([data-slot="select-content"], .settings-menu-surface, [data-slot="popover-content"], [data-slot="popover-arrow"], [data-slot="hover-card-content"]),
 html[data-new-desktop-ui] [role="dialog"]:has(> [data-slot="command"]) {
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
@@ -10624,11 +10635,6 @@ html[data-new-desktop-ui] [data-dialog-layout="confirm"] {
 /* A confirm that carries reading material (release notes) gets more room. */
 html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="wide"] {
 	width: min(700px, calc(100vw - 24px));
-}
-
-/* A confirm with a picture of the page beside its words (the Orchestrator V2 pop-up). */
-html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="split"] {
-	width: min(940px, calc(100vw - 24px));
 }
 
 html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-header"] {

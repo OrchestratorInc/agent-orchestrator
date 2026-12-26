@@ -116,7 +116,7 @@ export function stepElapsedMs(step: SessionProvisionStep, now: number): number |
 /** A finished step keeps a tenth of a second; a running one ticks whole seconds. */
 export function formatStepDuration(ms: number, running = false): string {
 	const seconds = ms / 1000;
-	if (seconds < 10 && !running) return `${seconds.toFixed(1)}s`;
+	if (seconds < 10 && !running) return ms >= 9_950 ? "10s" : `${seconds.toFixed(1)}s`;
 	if (seconds < 60) return `${Math.floor(seconds)}s`;
 	return `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`;
 }

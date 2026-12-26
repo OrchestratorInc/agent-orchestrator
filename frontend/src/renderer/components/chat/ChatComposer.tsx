@@ -176,7 +176,7 @@ import {
 	type DraftClearResult,
 } from "../../lib/chat-drafts";
 import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
-import { CanvasCommentTile, ComposerArtifactTile, ComposerAttachmentTile, ComposerPendingTile, ComposerTileRemove } from "./ComposerAttachmentTile";
+import { CanvasCommentTile, ComposerArtifactTile, ComposerAttachmentTile, ComposerPendingTile, ComposerFileReader, type ComposerFileSource, ComposerTileRemove } from "./ComposerAttachmentTile";
 import { MediaGalleryProvider } from "../MediaViewer";
 import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
 import { confirmCanvasCommentsSent, holdCanvasComments as holdComments, resolveCanvasComments, sessionCanvasQueryKey, storeCanvas, useComposerCanvas, useHeldCanvasComments, type SessionCanvas } from "../../hooks/useSessionCanvas";
@@ -1811,8 +1811,8 @@ export const ChatComposer = memo(function ChatComposer({
 			// while they are in memory, else as a file.
 			const preview = file.dataUrl ?? (path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && IMAGE_ATTACHMENT_PATH.test(path)
 				? attachmentURL(assetOrigin, previewSessionId, path) : undefined);
-			// Videos, PDFs and text files preview from the staged copy once the picked file is gone.
-			const mediaUrl = path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && attachmentPreviewKind(path)
+			// A file the app can show previews from the staged copy once the picked file is gone.
+			const mediaUrl = path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && (attachmentPreviewKind(file.name) ?? attachmentPreviewKind(path))
 				? attachmentURL(assetOrigin, previewSessionId, path) : undefined;
 			return { file, path, preview, mediaUrl };
 		}),
@@ -1822,6 +1822,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// or, from another session, by its link, as an artifact link in a message does.
 	const chipSources = useContext(ComposerChipSourcesContext);
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
+	const [openedFile, setOpenedFile] = useState<ComposerFileSource>();
 	const artifactOpener = (row: ArtifactRow): (() => void) | undefined => {
 		if (row.sessionId === artifactSessionId) return () => requestWorkspaceFileOpen(row.sessionId, row.path, row.hostId, "artifact");
 		const open = chipSources.openSession;
@@ -4082,7 +4083,13 @@ export const ChatComposer = memo(function ChatComposer({
 		if (editorDisabled || approval) return false;
 		if (reference.kind === "artifact") return Boolean(artifactPicker) && acceptsFiles();
 		if (reference.kind === "session") return !artifactSessionId || parseSessionLink(reference.href)?.sessionId !== artifactSessionId;
+		if (reference.kind === "bot") return droppedBot(reference) !== undefined;
 		return true;
+	}
+
+	// Only a bot the `@` menu offers here, so a bot's own row is not dropped into its chat.
+	function droppedBot(reference: Extract<DraggedReference, { kind: "bot" }>): ComposerBot | undefined {
+		return offeredBots?.find((bot) => bot.id === reference.projectId && bot.hostId === reference.hostId);
 	}
 
 	function addReference(reference: DraggedReference): void {
@@ -4100,7 +4107,12 @@ export const ChatComposer = memo(function ChatComposer({
 			setDroppedArtifacts((rows) => [...rows, reference.row]);
 			return;
 		}
-		editor.current?.insertChip(reference.kind === "session" ? withListedSession(reference) : reference);
+		if (reference.kind === "bot") {
+			const bot = droppedBot(reference);
+			if (bot) editor.current?.insertChip({ kind: "bot", ...bot });
+		} else {
+			editor.current?.insertChip(reference.kind === "session" ? withListedSession(reference) : reference);
+		}
 		editor.current?.focus();
 	}
 
@@ -4273,6 +4285,7 @@ export const ChatComposer = memo(function ChatComposer({
 					{notice}
 				</div>
 				{form}
+				{openedFile ? <ComposerFileReader source={openedFile} onClose={() => setOpenedFile(undefined)} /> : null}
 			</div>
 		);
 
@@ -4469,6 +4482,7 @@ export const ChatComposer = memo(function ChatComposer({
 											removeDisabled={removeDisabled}
 											removeBusy={removeBusy}
 											onRemove={onRemove}
+											onOpenFile={setOpenedFile}
 										/>
 									);
 								})}
@@ -4496,9 +4510,11 @@ export const ChatComposer = memo(function ChatComposer({
 											key={file.id}
 											name={file.name}
 											mimeType={file.mimeType}
+											file={file.file}
 											statusLabel={statusLabel}
 											cancelLabel={cancelLabel}
 											onCancel={onCancel}
+											onOpenFile={setOpenedFile}
 										/>
 									);
 								})}

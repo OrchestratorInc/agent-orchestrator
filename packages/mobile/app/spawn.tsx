@@ -62,6 +62,7 @@ import { agentAccountOptions, useAgentAccounts } from "../lib/agentAccounts";
 import { AccountUsageAvatar } from "../lib/AccountUsageAvatar";
 import { chatSheetRoute, type AccountPickerState } from "../lib/chat/chatSheetRegistry";
 import { useValueFeed } from "../lib/useValueFeed";
+import { wheelAccounts } from "../lib/model-wheel-accounts";
 import { SpawnAccountButton } from "../lib/SpawnAccountButton";
 import { useComposerDockRise } from "../lib/chat/composerDock";
 import { FloatingComposerLayout } from "../lib/chat/FloatingComposerLayout";
@@ -1295,6 +1296,14 @@ function SpawnPage() {
 		}));
 	};
 	const openAccounts = useCallback(() => openAccountsRef.current(), []);
+	const reloadSpawnAccounts = spawnAccounts.reload;
+	const pickerAccounts = useMemo(() => wheelAccounts({
+		agent: harness,
+		accounts: spawnAccounts.accounts,
+		selected: shownAccountId,
+		onPick: (id) => { setError(errorAfterEdit); setAccountPick(id); },
+		onOpen: () => void reloadSpawnAccounts().catch(() => undefined),
+	}), [harness, reloadSpawnAccounts, shownAccountId, spawnAccounts.accounts]);
 	// Before the list lands the seed can name a project the picker doesn't list
 	// yet. It shows under its id, the name it was created with, so Start never
 	// sends a task somewhere the picker calls "Choose project".
@@ -1364,6 +1373,7 @@ function SpawnPage() {
 					onSelectEffort={edited(selectEffort)}
 					fast={fastToggle}
 					settingsTemplate={settingsTemplate}
+					accounts={pickerAccounts}
 					focused={pageFocused}
 					ultracode={ultracodeToggle}
 					onChoosePhoto={edited(() => { void pickPhotos(); })}
