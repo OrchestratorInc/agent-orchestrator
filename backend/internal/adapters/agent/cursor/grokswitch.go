@@ -39,7 +39,13 @@ func RunsGrok(path string) bool {
 	if runtime.GOOS != "windows" {
 		return false
 	}
-	file, err := os.Open(path) //nolint:gosec // a resolved launcher, read only for its marker.
+	// While an agent runs, Cursor stages the switched launcher here and applies it at the next start.
+	pending := filepath.Join(filepath.Dir(path), "versions", "pending-launchers", filepath.Base(path)+".pending")
+	return hasGrokMarker(path) || hasGrokMarker(pending)
+}
+
+func hasGrokMarker(path string) bool {
+	file, err := os.Open(path) //nolint:gosec // a Cursor launcher, read only for its marker.
 	if err != nil {
 		return false
 	}

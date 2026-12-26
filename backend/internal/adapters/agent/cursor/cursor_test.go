@@ -50,7 +50,8 @@ func TestSwitchedCursorCommandNeverRunsGrok(t *testing.T) {
 	versions := filepath.Join(home, ".local", "share", "cursor-agent", "versions")
 	release := func(name string) string { return filepath.Join(versions, name, "cursor-agent") }
 	grok := filepath.Join(home, ".grok", "bin", "agent-host")
-	for _, path := range []string{release("2026.12.15-99da7c2"), release("2026.11.30-fffffff"), grok} {
+	otherCopy := filepath.Join(home, ".bun", "bin", "cursor-agent")
+	for _, path := range []string{release("2026.12.15-99da7c2"), release("2026.11.30-fffffff"), grok, otherCopy} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -80,11 +81,6 @@ func TestSwitchedCursorCommandNeverRunsGrok(t *testing.T) {
 
 	point(release("2026.12.15-99da7c2"))
 	expect("not switched", launcher)
-	for _, path := range []string{"/usr/local/bin/cursor-agent", "/opt/homebrew/bin/cursor-agent"} {
-		if _, err := os.Stat(path); err == nil {
-			t.Skip("a Cursor CLI outside the test home is installed")
-		}
-	}
 	point(grok)
 	expect("switched while the daemon runs", release("2026.12.15-99da7c2"))
 	if err := os.MkdirAll(filepath.Dir(release("2026.12.23-045d656")), 0o755); err != nil {
@@ -97,9 +93,20 @@ func TestSwitchedCursorCommandNeverRunsGrok(t *testing.T) {
 	point(release("2026.12.23-045d656"))
 	expect("switched back", launcher)
 
+	point(grok + "-removed")
+	expect("Grok removed while switched", release("2026.12.23-045d656"))
 	point(grok)
 	if err := os.RemoveAll(versions); err != nil {
 		t.Fatal(err)
+	}
+	expect("only another copy left", otherCopy)
+	if err := os.Remove(otherCopy); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/usr/local/bin/cursor-agent", "/opt/homebrew/bin/cursor-agent"} {
+		if _, err := os.Stat(path); err == nil {
+			t.Skip("a Cursor CLI outside the test home is installed")
+		}
 	}
 	if got, err := plugin.ResolveBinary(t.Context()); !errors.Is(err, ports.ErrAgentBinaryNotFound) {
 		t.Fatalf("only Grok installed: ResolveBinary() = %q, %v; want ErrAgentBinaryNotFound", got, err)

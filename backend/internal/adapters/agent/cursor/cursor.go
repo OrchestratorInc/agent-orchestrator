@@ -161,7 +161,7 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 // ResolveCursorBinary returns the path to the Cursor CLI on this machine,
 // searching PATH, then a handful of well-known install locations. The Cursor
 // CLI can switch its own commands to Grok's build; those are skipped, and the
-// Cursor release still in its install folder is used instead.
+// newest Cursor release still in its install folder is used instead.
 func ResolveCursorBinary(ctx context.Context) (string, error) {
 	path, _, err := resolveCursorBinary(ctx)
 	return path, err
@@ -188,23 +188,33 @@ func resolveCursorBinary(ctx context.Context) (path string, switched bool, err e
 		)
 	}
 
+	otherCopy := ""
 	for _, name := range names {
 		if found, err := exec.LookPath(name); err == nil && found != "" {
-			if !RunsGrok(found) {
+			switch {
+			case RunsGrok(found):
+				switched = true
+			case !switched:
 				return found, false, nil
+			case otherCopy == "":
+				otherCopy = found
 			}
-			switched = true
 		}
 		if err := ctx.Err(); err != nil {
 			return "", false, err
 		}
 	}
 	for _, candidate := range candidates {
-		if hookutil.IsExecutableFile(candidate) {
-			if !RunsGrok(candidate) {
+		// A switched link still counts after Grok is removed and it leads nowhere.
+		if RunsGrok(candidate) {
+			switched = true
+		} else if hookutil.IsExecutableFile(candidate) {
+			if !switched {
 				return candidate, false, nil
 			}
-			switched = true
+			if otherCopy == "" {
+				otherCopy = candidate
+			}
 		}
 		if err := ctx.Err(); err != nil {
 			return "", false, err
@@ -214,6 +224,9 @@ func resolveCursorBinary(ctx context.Context) (path string, switched bool, err e
 	if switched {
 		if installed, ok := newestInstalledCursor(); ok {
 			return installed, true, nil
+		}
+		if otherCopy != "" {
+			return otherCopy, true, nil
 		}
 		return "", true, errors.Errorf("cursor: cursor-agent runs the Grok CLI and no Cursor CLI is installed: %w", ports.ErrAgentBinaryNotFound)
 	}
