@@ -245,7 +245,7 @@ function closesFence(line: string, opener: string, maxIndent: number): boolean {
 	return Boolean(fence) && fence![1].length <= maxIndent && fence![2][0] === opener[0] && fence![2].length >= opener.length && !fence![3].trim();
 }
 
-const INLINE_MARKERS = ["`", "**", "~~"] as const;
+const INLINE_MARKERS = ["`", "**", "__", "~~"] as const;
 
 /**
  * Ends an unfinished inline span in a reply that is still streaming, so the
@@ -290,7 +290,7 @@ export function repairStreamingInline(text: string): string {
 	for (let dropped = true; dropped;) {
 		dropped = false;
 		for (const marker of INLINE_MARKERS) {
-			if (body.endsWith(marker) && body[body.length - marker.length - 1] !== "\\" && unmatched(body, marker)) {
+			if (body.endsWith(marker) && body[body.length - marker.length - 1] !== "\\" && justOpened(body, marker)) {
 				body = body.slice(0, -marker.length);
 				dropped = true;
 			}
@@ -299,8 +299,16 @@ export function repairStreamingInline(text: string): string {
 	// Close the code span first, then the spans around it, the latest opened first.
 	const closeCode = unmatched(body, "`") ? "`" : "";
 	const prose = outsideCode(body + closeCode);
-	const closers = (["**", "~~"] as const)
-		.filter((marker) => countUnescaped(prose, marker) % 2 === 1)
+	const closers = (["**", "__", "~~"] as const)
+		.filter((marker) => {
+			// A synthetic closer would show up as extra literal text unless a run can take it.
+			const at = openedAt(prose, marker);
+			if (at === -1) return false;
+			// Half of a `__` closer has arrived: adding two more would leave all three literal.
+			if (marker === "__" && prose[at + 2] !== "_" && /[^_]_$/.test(prose)) return false;
+			// A run of three is bold only once the italics it starts with have closed.
+			return prose[at + 2] !== marker[0] || /^(?:\*\*\*[^*\n]*[^*\s]\*(?!\*)|___[^_\n]*[^_\s]_(?!_))/.test(prose.slice(at));
+		})
 		.sort((a, b) => prose.lastIndexOf(b) - prose.lastIndexOf(a));
 	return text.slice(0, start) + body + closeCode + closers.join("") + trailing;
 }
@@ -310,10 +318,47 @@ function unmatched(text: string, marker: string): boolean {
 	return countUnescaped(marker === "`" ? text : outsideCode(text), marker) % 2 === 1;
 }
 
-/** `text` without its code spans, including one still open at the end; `\`` is a literal backtick, not a span. */
+/** Whether the marker ending `text` has just arrived, rather than closing a span. */
+function justOpened(text: string, marker: string): boolean {
+	if (marker.length === 1) return unmatched(text, marker);
+	const prose = outsideCode(text);
+	if (!prose.endsWith(marker) || prose.endsWith(marker + marker)) return false;
+	const before = prose.slice(0, -marker.length);
+	if (openedAt(before, marker) !== -1) return !/\S$/.test(before);
+	if (marker === "__" && /\w$/.test(before)) return false;
+	const last = before.replaceAll(`\\${marker}`, "\u0000\u0000\u0000").lastIndexOf(marker);
+	// The other half of a literal pair, as in `~~ a ~~`, stays.
+	return !(last !== -1 && /\s/.test(before[last + marker.length] ?? "") && openedAt(before.slice(0, last), marker) === -1);
+}
+
+/**
+ * Where a two-character marker is still open in `prose`, or -1. As the renderer
+ * reads it, a run beside a space cannot open or close on that side.
+ */
+function openedAt(prose: string, marker: string): number {
+	let open = -1;
+	for (let at = prose.indexOf(marker); at !== -1; at = prose.indexOf(marker, at + marker.length)) {
+		if (prose[at - 1] === "\\") continue;
+		// A run of four or more, as in `sk-******`, can end a span but never open one.
+		const long = /^(.)\1{3,}/.exec(prose.slice(at));
+		if (long) {
+			open = -1;
+			at += long[0].length - marker.length;
+			continue;
+		}
+		// Underscores inside a word neither open nor close, as the renderer reads them.
+		const inWord = (char = "") => marker === "__" && /\w/.test(char);
+		if (open !== -1 && /\S/.test(prose[at - 1]) && !inWord(prose[at + marker.length])) open = -1;
+		else open = /\S/.test(prose[at + marker.length] ?? "") && !inWord(prose[at - 1]) ? at : -1;
+	}
+	return open;
+}
+
+/** Mask closed code spans and omit any still open at the end. */
 function outsideCode(text: string): string {
-	// A placeholder, not nothing: deleting `\`` would join `*\`*` into a `**` that is not there.
-	const closed = text.replace(/\\`/g, "\u0000").replace(/`[^`]*`/g, "");
+	// A placeholder keeps separate runs apart and counts as non-whitespace
+	// next to an opener that touches inline code.
+	const closed = text.replace(/\\`/g, "\u0000").replace(/`[^`]*`/g, "\u0000");
 	const open = closed.indexOf("`");
 	return open === -1 ? closed : closed.slice(0, open);
 }
