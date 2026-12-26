@@ -1881,6 +1881,7 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 	const collapsed = useSidebarViewStore((state) => labelled && remote && state.collapsedHostIds.includes(place.hostId ?? ""));
 	const setHostCollapsed = useSidebarViewStore((state) => state.setHostCollapsed);
 	const [menuOpen, setMenuOpen] = useState(false);
+	const [menuFocused, setMenuFocused] = useState(false);
 	const [editing, setEditing] = useState(false);
 	const [draft, setDraft] = useState("");
 	const cancelledRef = useRef(false);
@@ -1968,7 +1969,7 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 					) : (
 						<Pressable
 							aria-expanded={!collapsed}
-							className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-sm text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+							className="group/place-toggle flex h-full min-w-0 flex-1 items-center gap-1 rounded-sm text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
 							data-orchestrator-place-toggle=""
 							onClick={() => place.hostId && setHostCollapsed(place.hostId, !collapsed)}
 							type="button"
@@ -1976,19 +1977,22 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, children }: {
 							<span className="min-w-0 truncate">{label}</span>
 							<ChevronDown
 								aria-hidden="true"
-								className={cn("invisible size-icon-xs shrink-0 group-hover/place-label:visible group-has-[:focus-visible]/place-label:visible", collapsed && "-rotate-90")}
+								className={cn("invisible size-icon-xs shrink-0 group-hover/place-label:visible group-focus-visible/place-toggle:visible", collapsed && "-rotate-90")}
 							/>
 						</Pressable>
 					)}
 					{status}
 					{editing ? null : (
 						<DropdownMenu onOpenChange={setMenuOpen} open={menuOpen}>
-							<span className={cn("flex shrink-0 opacity-0 group-hover/place-label:opacity-100 has-[:focus-visible]:opacity-100", menuOpen && "opacity-100")}>
+							<span className={cn("flex shrink-0 opacity-0 group-hover/place-label:opacity-100", (menuOpen || menuFocused) && "opacity-100")}>
 								<DropdownMenuTrigger asChild>
 									<Button
 										aria-label={t("remote.hostActions", { label })}
+										// oxlint-disable-next-line shadcn/no-restyle -- the sidebar's shared row-action class, as on this heading's Retry and every orchestrator row's ⋯ button
 										className={`size-5 ${ROW_ACTION_BUTTON_CLASS}`}
 										data-orchestrator-place-menu=""
+										onBlur={() => setMenuFocused(false)}
+										onFocus={(event) => setMenuFocused(event.currentTarget.matches(":focus-visible"))}
 										size="none"
 										type="button"
 										variant="quiet"
