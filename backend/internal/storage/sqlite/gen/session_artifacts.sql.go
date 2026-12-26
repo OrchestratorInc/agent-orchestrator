@@ -73,7 +73,7 @@ func (q *Queries) ForgetSessionArtifact(ctx context.Context, arg ForgetSessionAr
 
 const getSessionArtifactID = `-- name: GetSessionArtifactID :one
 SELECT id FROM session_artifacts
-WHERE folder = ?1 AND path = ?2
+WHERE folder = ?1 AND path = ?2 AND session_id IS NOT NULL
 `
 
 type GetSessionArtifactIDParams struct {
@@ -81,6 +81,7 @@ type GetSessionArtifactIDParams struct {
 	Path      string
 }
 
+// Finds nothing for an artifact kept after its session was deleted.
 func (q *Queries) GetSessionArtifactID(ctx context.Context, arg GetSessionArtifactIDParams) (string, error) {
 	row := q.db.QueryRowContext(ctx, getSessionArtifactID, arg.SessionID, arg.Path)
 	var id string

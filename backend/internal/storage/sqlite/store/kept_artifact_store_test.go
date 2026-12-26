@@ -93,6 +93,11 @@ func TestKeptArtifactsOutliveTheirSession(t *testing.T) {
 	if len(after) != 2 || after["report.html"].ID != before["report.html"].ID || after["report.html"].RegisteredAt == nil || after["unsaved.bin"].ID != before["unsaved.bin"].ID {
 		t.Fatalf("kept rows = %+v; want both, unchanged", after)
 	}
+	if _, _, err := s.AppendSessionArtifactVersion(ctx, domain.SessionArtifactVersion{
+		SessionID: sess.ID, Path: "report.html", SHA256: "late", Size: 1, ContentType: "text/plain", ModTime: now, CreatedAt: now,
+	}, 0); err == nil {
+		t.Fatal("a save that began before the delete added a version after it")
+	}
 	if got := versionSums(t, s, sess.ID, "report.html"); !slices.Equal(got, []string{"2:two"}) {
 		t.Fatalf("versions of the saved artifact = %v, want only its newest", got)
 	}

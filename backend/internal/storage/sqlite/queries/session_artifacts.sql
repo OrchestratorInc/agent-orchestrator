@@ -35,8 +35,9 @@ SET registered_at = COALESCE(registered_at, sqlc.arg(registered_at)),
 WHERE folder = sqlc.arg(session_id) AND path = sqlc.arg(path);
 
 -- name: GetSessionArtifactID :one
+-- Finds nothing for an artifact kept after its session was deleted.
 SELECT id FROM session_artifacts
-WHERE folder = sqlc.arg(session_id) AND path = sqlc.arg(path);
+WHERE folder = sqlc.arg(session_id) AND path = sqlc.arg(path) AND session_id IS NOT NULL;
 
 -- name: ListRegisteredSessionArtifactPaths :many
 SELECT path FROM session_artifacts

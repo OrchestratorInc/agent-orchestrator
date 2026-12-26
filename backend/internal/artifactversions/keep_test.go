@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 func (h *harness) archive() {
@@ -107,6 +108,67 @@ func TestKeepingArtifactsKeepsTheFinalVersionOfEachFile(t *testing.T) {
 	}
 	if h.blobCount() != 0 {
 		t.Fatal("content of deleted kept files is still stored")
+	}
+}
+
+// A program can put new content into a file and set its old time again.
+func TestKeepingArtifactsReadsAFileWhoseSizeAndTimeAreUnchanged(t *testing.T) {
+	h := newHarness(t)
+	h.write("report.html", "draft")
+	if err := h.cap.SnapshotSession(h.ctx, h.sess); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(h.dir, "report.html")
+	if err := os.WriteFile(path, []byte("final"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, h.mtime, h.mtime); err != nil {
+		t.Fatal(err)
+	}
+	h.archive()
+	h.deleteKeeping()
+	if got := h.bodies("report.html"); !slices.Equal(got, []string{"final"}) {
+		t.Fatalf("kept content = %q, want the file's", got)
+	}
+}
+
+// renamingStore runs rename once, after the final save of a file.
+type renamingStore struct {
+	*sqlite.Store
+	saved  bool
+	rename func()
+}
+
+func (s *renamingStore) AppendSessionArtifactVersion(ctx context.Context, v domain.SessionArtifactVersion, keep int) (domain.SessionArtifactVersion, []string, error) {
+	s.saved = true
+	return s.Store.AppendSessionArtifactVersion(ctx, v, keep)
+}
+
+func (s *renamingStore) ListSessionArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error) {
+	if s.saved {
+		s.saved = false
+		s.rename()
+	}
+	return s.Store.ListSessionArtifacts(ctx, id)
+}
+
+// Anything that lists the session's artifacts meanwhile notices the rename.
+func TestAFileRenamedDuringTheKeepKeepsItsFinalVersion(t *testing.T) {
+	h := newHarness(t)
+	h.write("draft.html", "one")
+	draft := h.register("draft.html")
+	h.archive()
+	h.cap.store = &renamingStore{Store: h.store, rename: func() {
+		if err := os.Rename(filepath.Join(h.dir, "draft.html"), filepath.Join(h.dir, "report.html")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.cap.Track(h.ctx, h.sess, []domain.SessionArtifactRecord{h.row("draft.html")}); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	h.deleteKeeping()
+	if got := h.row("report.html"); got.ID != draft.ID || !slices.Equal(h.bodies("report.html"), []string{"one"}) {
+		t.Fatalf("report.html = %+v with %q, want artifact %s and its final version", got, h.bodies("report.html"), draft.ID)
 	}
 }
 

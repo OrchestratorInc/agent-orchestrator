@@ -259,35 +259,35 @@ func (c *Capturer) track(ctx context.Context, sess domain.SessionRecord, rows []
 	return observation.Apply(rows), nil
 }
 
-// capture snapshots one file and returns the sha256 of the content it read. It
-// reports false when the content equals the latest version, which records
+// capture snapshots one file and returns the version that holds the content it
+// read. It reports false when that is the latest version already, which records
 // nothing.
-func (c *Capturer) capture(ctx context.Context, id domain.SessionID, dir string, blobs blobStore, relPath string, obs observation, last domain.SessionArtifactVersion, hasLast bool, w writer) (string, bool, error) {
+func (c *Capturer) capture(ctx context.Context, id domain.SessionID, dir string, blobs blobStore, relPath string, obs observation, last domain.SessionArtifactVersion, hasLast bool, w writer) (domain.SessionArtifactVersion, bool, error) {
 	file, info, _, err := previewutil.OpenWorkspaceFile(dir, relPath)
 	if err != nil {
-		return "", false, err
+		return domain.SessionArtifactVersion{}, false, err
 	}
 	defer func() { _ = file.Close() }()
 	if info.Size() != obs.size || info.ModTime().UnixNano() != obs.mtime {
-		return "", false, ErrUnsettled
+		return domain.SessionArtifactVersion{}, false, ErrUnsettled
 	}
 	if info.Size() > MaxFileBytes {
-		return "", false, ErrTooLarge
+		return domain.SessionArtifactVersion{}, false, ErrTooLarge
 	}
 	staged, err := blobs.stage(file, MaxFileBytes)
 	if err != nil {
-		return "", false, err
+		return domain.SessionArtifactVersion{}, false, err
 	}
 	if after, err := file.Stat(); err != nil || after.Size() != obs.size || after.ModTime().UnixNano() != obs.mtime {
 		blobs.discard(staged)
-		return "", false, ErrUnsettled
+		return domain.SessionArtifactVersion{}, false, ErrUnsettled
 	}
 	if hasLast && last.SHA256 == staged.sum {
 		blobs.discard(staged)
-		return staged.sum, false, nil
+		return last, false, nil
 	}
 	if err := blobs.commit(staged); err != nil {
-		return "", false, err
+		return domain.SessionArtifactVersion{}, false, err
 	}
 	// A rename between the copy and the append would leave this version at the
 	// old path, so append only while the file is still there, under trackMu.
@@ -295,9 +295,9 @@ func (c *Capturer) capture(ctx context.Context, id domain.SessionID, dir string,
 	defer c.trackMu.Unlock()
 	if now, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(relPath))); err != nil || !os.SameFile(now, info) {
 		c.removeUnreferenced(ctx, id, blobs, staged.sum)
-		return "", false, ErrUnsettled
+		return domain.SessionArtifactVersion{}, false, ErrUnsettled
 	}
-	_, pruned, err := c.store.AppendSessionArtifactVersion(ctx, domain.SessionArtifactVersion{
+	recorded, pruned, err := c.store.AppendSessionArtifactVersion(ctx, domain.SessionArtifactVersion{
 		SessionID:    id,
 		Path:         relPath,
 		SHA256:       staged.sum,
@@ -311,12 +311,12 @@ func (c *Capturer) capture(ctx context.Context, id domain.SessionID, dir string,
 	}, MaxVersionsPerFile)
 	if err != nil {
 		c.removeUnreferenced(ctx, id, blobs, staged.sum)
-		return "", false, errors.Errorf("%w: %w", errNotRecorded, err)
+		return domain.SessionArtifactVersion{}, false, errors.Errorf("%w: %w", errNotRecorded, err)
 	}
 	for _, sum := range pruned {
 		c.removeUnreferenced(ctx, id, blobs, sum)
 	}
-	return staged.sum, true, nil
+	return recorded, true, nil
 }
 
 // removeUnreferenced deletes the blob named by sum when no version row of the
@@ -379,7 +379,8 @@ func (c *Capturer) Snapshot(ctx context.Context, sess domain.SessionRecord, relP
 func (c *Capturer) snapshotScanned(ctx context.Context, sess domain.SessionRecord, relPath string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.recordScanned(ctx, sess, relPath, writer{source: domain.ArtifactVersionSourceAgent, harness: sess.Harness}, 0)
+	v, err := c.recordScanned(ctx, sess, relPath, writer{source: domain.ArtifactVersionSourceAgent, harness: sess.Harness}, 0, false)
+	return v.SHA256, err
 }
 
 // SnapshotSession keeps every artifact file of sess as it is now, with no
@@ -409,20 +410,23 @@ func (c *Capturer) recordNow(ctx context.Context, sess domain.SessionRecord, rel
 	if _, err := c.scan(ctx, sess); err != nil {
 		return "", err
 	}
-	return c.recordScanned(ctx, sess, relPath, w, settle)
+	v, err := c.recordScanned(ctx, sess, relPath, w, settle, false)
+	return v.SHA256, err
 }
 
-// recordScanned is recordNow once a scan has run. The caller holds mu.
-func (c *Capturer) recordScanned(ctx context.Context, sess domain.SessionRecord, relPath string, w writer, settle time.Duration) (string, error) {
+// recordScanned is recordNow once a scan has run, returning the version itself.
+// reread reads the file even when its size and time are those of its latest
+// version. The caller holds mu.
+func (c *Capturer) recordScanned(ctx context.Context, sess domain.SessionRecord, relPath string, w writer, settle time.Duration, reread bool) (domain.SessionArtifactVersion, error) {
 	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return "", errors.Errorf("%w for %s: %w", ErrScanFailed, sess.ID, err)
+		return domain.SessionArtifactVersion{}, errors.Errorf("%w for %s: %w", ErrScanFailed, sess.ID, err)
 	}
 	defer func() { _ = root.Close() }()
 	rows, err := c.store.ListSessionArtifactVersions(ctx, sess.ID, relPath)
 	if err != nil {
-		return "", errors.Errorf("%w: %w", errNotRecorded, err)
+		return domain.SessionArtifactVersion{}, errors.Errorf("%w: %w", errNotRecorded, err)
 	}
 	var last domain.SessionArtifactVersion
 	if len(rows) > 0 {
@@ -430,22 +434,22 @@ func (c *Capturer) recordScanned(ctx context.Context, sess domain.SessionRecord,
 	}
 	info, err := root.Stat(filepath.FromSlash(relPath))
 	if err != nil {
-		return "", err
+		return domain.SessionArtifactVersion{}, err
 	}
-	if len(rows) > 0 && last.Size == info.Size() && last.ModTime.UnixNano() == info.ModTime().UnixNano() {
+	if !reread && len(rows) > 0 && last.Size == info.Size() && last.ModTime.UnixNano() == info.ModTime().UnixNano() {
 		// Unchanged since its latest version: nothing to record, and no need to read it.
-		return last.SHA256, nil
+		return last, nil
 	}
 	if settle > 0 && c.now().Sub(info.ModTime()) < settle {
-		return "", nil
+		return domain.SessionArtifactVersion{}, nil
 	}
 	obs := observation{size: info.Size(), mtime: info.ModTime().UnixNano()}
-	sum, _, err := c.capture(ctx, sess.ID, dir, blobStore{root: root}, relPath, obs, last, len(rows) > 0, w)
+	v, _, err := c.capture(ctx, sess.ID, dir, blobStore{root: root}, relPath, obs, last, len(rows) > 0, w)
 	if err != nil {
-		return "", err
+		return domain.SessionArtifactVersion{}, err
 	}
 	delete(c.observed[sess.ID], relPath)
-	return sum, nil
+	return v, nil
 }
 
 // List returns every kept version of one artifact path, newest first.
