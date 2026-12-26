@@ -202,6 +202,7 @@ import {
 } from "../../lib/chat-draft-boundary";
 import { subscribeChatComposerDesktopAnnotation, subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, watchComposerHandoff, type ComposerHandoff, type DesktopAnnotationResult } from "../../lib/chat-context-bus";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
+import { isWebApp } from "../../lib/web-app";
 
 /**
  * AO's own `/model`: it opens the composer's agent and model menu instead of
@@ -990,7 +991,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (typingLocked) detachDictation();
 	}, [detachDictation, typingLocked]);
 	// Dictation records on this machine, so a session on another host never offers it.
-	const canDictate = useUiStore((state) => state.dictation) && !remoteHost;
+	const canDictate = useUiStore((state) => state.dictation) && !remoteHost && !isWebApp;
 	// A model download carries on in the background: the mic button shows how far along it is.
 	const dictationInstall = useDictationInstall();
 	useEffect(() => {

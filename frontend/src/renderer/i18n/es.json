@@ -8111,5 +8111,16 @@
 	"sessionsMenu.search": "Buscar sesiones",
 	"newTabMenu.moreAgents": "Más agentes",
 	"newTabMenu.moreSessions": "Más sesiones",
-	"sessionsMenu.empty": "No hay otras sesiones para abrir"
+	"sessionsMenu.empty": "No hay otras sesiones para abrir",
+	"webApp.title": "Orchestrator en la web",
+	"webApp.description": "Tus sesiones de Cloud, tus equipos y todo lo que comparten contigo, en este navegador.",
+	"webApp.signInFailed": "El inicio de sesión no terminó. Inténtalo de nuevo.",
+	"webApp.unavailable": "No se puede acceder a Orchestrator Cloud en este momento. Inténtalo de nuevo en un momento.",
+	"webApp.browserNeedsDesktop": "El navegador integrado necesita la app de escritorio.",
+	"webApp.openPage": "Abrir página",
+	"webApp.startTitle": "Empieza en Cloud o en uno de tus equipos",
+	"webApp.startDescription": "Crea un proyecto de Cloud. Los equipos de tu cuenta aparecen aquí solos.",
+	"webApp.noMachines": "Aún no hay equipos en tu cuenta.",
+	"webApp.machinesHint": "Esta lista viene de tu cuenta. Para añadir un equipo, abre Orchestrator en él y activa «{{setting}}» en Ajustes.",
+	"webApp.machineRefused": "Este equipo ya no acepta tu cuenta. Abre Orchestrator en él e inicia sesión de nuevo."
 }

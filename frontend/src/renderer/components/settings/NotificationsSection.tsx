@@ -8,6 +8,7 @@ import { Switch } from "../ui/switch";
 import { ManageNotificationsPage, NotificationsSettingsSection } from "./NotificationSettings";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { isWebApp } from "../../lib/web-app";
 
 /**
  * Settings › Notifications: this computer's notifications (the master switch,
@@ -58,7 +59,7 @@ export function NotificationsSection(_props: { titleHidden: boolean }) {
 				onManage={() => setManagePage("open")}
 				focusManage={managePage === "returned"}
 			/>
-			<p className="px-(--settings-row-inset) text-control text-settings-muted">{t("settings.notifications.deviceNote")}</p>
+			{isWebApp ? null : <p className="px-(--settings-row-inset) text-control text-settings-muted">{t("settings.notifications.deviceNote")}</p>}
 			{mentions ? (
 				<div className="contents" ref={mentionsRef}>
 				<SettingsSection title={asides ? t("settings.notifications.mentionsAndAsides") : t("settings.notifications.mentions")} sectionId="notifications" grouped>

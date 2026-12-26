@@ -63,7 +63,6 @@ function SidebarProvider({
 	keyboardShortcut?: boolean;
 }) {
 	const isMobile = useIsMobile();
-	const [openMobile, setOpenMobile] = React.useState(false);
 
 	// This is the internal state of the sidebar.
 	// We use openProp and setOpenProp for control from outside the component.
@@ -91,6 +90,11 @@ function SidebarProvider({
 		},
 		[setOpenProp, open],
 	);
+
+	// A sidebar controlled from outside keeps one open state at every width.
+	const [ownOpenMobile, setOwnOpenMobile] = React.useState(false);
+	const openMobile = setOpenProp ? open : ownOpenMobile;
+	const setOpenMobile = setOpenProp ? setOpen : setOwnOpenMobile;
 
 	// Helper to toggle the sidebar.
 	const toggleSidebar = React.useCallback(() => {
@@ -231,7 +235,11 @@ function Sidebar({
 					data-sidebar="sidebar"
 					data-slot="sidebar"
 					data-mobile="true"
-					className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
+					onOpenAutoFocus={(event) => {
+						event.preventDefault();
+						(event.currentTarget as HTMLElement).focus();
+					}}
+					className="w-(--sidebar-width) bg-sidebar p-0 outline-none text-sidebar-foreground [&>button]:hidden"
 					style={
 						{
 							"--sidebar-width": SIDEBAR_WIDTH_MOBILE,

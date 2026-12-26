@@ -7812,5 +7812,16 @@
 	"sessionsMenu.search": "Oturumlarda ara",
 	"newTabMenu.moreAgents": "Diğer ajanlar",
 	"newTabMenu.moreSessions": "Diğer oturumlar",
-	"sessionsMenu.empty": "Açılacak başka oturum yok"
+	"sessionsMenu.empty": "Açılacak başka oturum yok",
+	"webApp.title": "Web'de Orchestrator",
+	"webApp.description": "Cloud oturumların, makinelerin ve seninle paylaşılan her şey bu tarayıcıda.",
+	"webApp.signInFailed": "Oturum açma tamamlanmadı. Tekrar dene.",
+	"webApp.unavailable": "Orchestrator Cloud'a şu anda ulaşılamıyor. Birazdan tekrar dene.",
+	"webApp.browserNeedsDesktop": "Yerleşik tarayıcı için masaüstü uygulaması gerekir.",
+	"webApp.openPage": "Sayfayı aç",
+	"webApp.startTitle": "Cloud'da veya makinelerinden birinde başla",
+	"webApp.startDescription": "Bir Cloud projesi oluştur. Hesabındaki makineler burada kendiliğinden görünür.",
+	"webApp.noMachines": "Hesabında henüz makine yok.",
+	"webApp.machinesHint": "Bu liste hesabından gelir. Bilgisayar eklemek için o bilgisayarda Orchestrator'ı aç ve Ayarlar'da “{{setting}}” seçeneğini etkinleştir.",
+	"webApp.machineRefused": "Bu makine artık hesabını kabul etmiyor. O makinede Orchestrator'ı açıp yeniden oturum aç."
 }

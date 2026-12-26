@@ -1,0 +1,22 @@
+{
+  "name": "@aoagents/web-gateway",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Edge gateway that serves Orchestrator in a browser and holds its credentials",
+  "type": "module",
+  "scripts": {
+    "build:web": "npm --prefix ../../frontend run build:web",
+    "dev": "npm run build:web && wrangler dev --env staging",
+    "deploy:staging": "npm run build:web && wrangler deploy --env staging",
+    "deploy:production": "npm run build:web && wrangler deploy --env production",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261223.1",
+    "typescript": "~5.9.2",
+    "vitest": "^4.1.10",
+    "wrangler": "4.177.0"
+  },
+  "license": "Apache-2.0"
+}

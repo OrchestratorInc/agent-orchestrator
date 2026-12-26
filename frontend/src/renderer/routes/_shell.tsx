@@ -77,6 +77,7 @@ import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
 import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
+import { useBrowserBackClosesSettings } from "../hooks/useBrowserBackClosesSettings";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
@@ -102,13 +103,10 @@ import { handleModifierLinkClick } from "../lib/external-link-policy";
 import { recordProjectOpened } from "../lib/project-history";
 import { composerDropTargetFor, type ComposerDropTarget } from "../lib/composer-drop-targets";
 import { cn } from "../lib/utils";
-import {
-	isLinuxPlatform,
-	isMacPlatform,
-	isWindowsPlatform,
-	hidesShellTopbar,
-} from "../lib/platform";
+import { hidesShellTopbar } from "../lib/platform";
+import { hasLinuxWindowChrome, hasMacWindowChrome, hasWindowsWindowChrome } from "../lib/window-chrome";
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
+import { useDrawerSidebar } from "../hooks/useDrawerSidebar";
 import { useFollowSystemTheme } from "../hooks/useFollowSystemTheme";
 import { LAST_PROJECT_KEY, lastProjectId } from "../lib/last-project";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
@@ -351,9 +349,9 @@ export function createProjectConfig(input: CreateProjectConfigInput, defaults: P
 // banner instead of staying gated forever on a hung spawn.
 const PROVISIONING_TIMEOUT_MS = 120_000;
 
-const isMac = isMacPlatform();
-const isWindows = isWindowsPlatform();
-const isLinux = isLinuxPlatform();
+const isMac = hasMacWindowChrome();
+const isWindows = hasWindowsWindowChrome();
+const isLinux = hasLinuxWindowChrome();
 const macTrafficLightBand = hidesShellTopbar();
 
 /**
@@ -430,6 +428,7 @@ function ShellLayout() {
 	const router = useRouter();
 	const sidebarV2 = useLeftSidebarV2Enabled();
 	const settingsPage = useSettingsPage();
+	useBrowserBackClosesSettings(settingsPage?.close);
 	const LeftSidebar = sidebarV2 ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();
 	// One string, so a session switch (same kind of route) does not re-render the shell
@@ -2099,6 +2098,7 @@ function ShellSidebarFrame({
 	afterContent: React.ReactNode;
 	titlebarNav: React.ReactNode;
 }) {
+	useDrawerSidebar();
 	const isSidebarOpen = useUiStore(sidebarIsVisible);
 	const sidebarHasLayout = useUiStore(sidebarOccupiesLayout);
 	useLayoutEffect(() => {

@@ -8,6 +8,8 @@ const { state } = vi.hoisted(() => ({
 	state: { mode: undefined as "v1" | "v2" | undefined, connected: [] as string[], hosts: {} as Record<string, FakeHost> },
 }));
 
+const { web } = vi.hoisted(() => ({ web: { on: false } }));
+vi.mock("../lib/web-app", () => ({ get isWebApp() { return web.on; } }));
 vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { orchestratorMode: state.mode } }) }));
 vi.mock("./useHostConnection", () => ({ useConnectedHosts: () => state.connected }));
 vi.mock("./useWorkspaceQuery", () => ({ workspaceQueryKeyForHost: (hostId: string) => ["remote-workspaces", hostId] }));
@@ -41,6 +43,7 @@ describe("useOrchestratorModeHostSync", () => {
 		state.hosts = { a: { mode: "v1", patches: [] }, b: { mode: "v1", patches: [] } };
 	});
 	afterEach(() => {
+		web.on = false;
 		vi.useRealTimers();
 		vi.restoreAllMocks();
 	});
@@ -57,6 +60,15 @@ describe("useOrchestratorModeHostSync", () => {
 		state.connected = ["a"];
 		rerender();
 		await waitFor(() => expect(state.hosts.a.mode).toBe("v1"));
+	});
+
+	it("never switches a machine from the web app, which only shows V2", async () => {
+		web.on = true;
+		const { rerender } = start();
+		state.mode = "v2";
+		rerender();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(state.hosts.a.patches).toEqual([]);
 	});
 
 	it("can still switch a machine back when storage is blocked", async () => {

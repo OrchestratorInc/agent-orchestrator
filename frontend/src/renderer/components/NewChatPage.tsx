@@ -50,6 +50,7 @@ import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { fetchDevices, isPhone, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { useUiStore } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
+import { isWebApp } from "../lib/web-app";
 import { CloudMark } from "./CloudMark";
 import { HomeRecents, useOpenOrchestratorShortcut } from "./HomeRecents";
 import { ProjectIcon } from "./ProjectIcon";
@@ -991,8 +992,8 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 		machine: project?.kind === CLOUD_PROJECT_KIND || id === CLOUD_STANDALONE_WORKSPACE_ID ? "cloud" : host ?? LOCAL_HOST,
 	});
 	const options = [
-		...(orchestrators && hostId ? [destination(STANDALONE_WORKSPACE_ID, undefined, t("standalone.sessionOption"))] : []),
-		destination(STANDALONE_WORKSPACE_ID, hostId, t("standalone.sessionOption")),
+		...(orchestrators && hostId && !isWebApp ? [destination(STANDALONE_WORKSPACE_ID, undefined, t("standalone.sessionOption"))] : []),
+		...(isWebApp && !hostId ? [] : [destination(STANDALONE_WORKSPACE_ID, hostId, t("standalone.sessionOption"))]),
 		...(cloudStandalone || projectId === CLOUD_STANDALONE_WORKSPACE_ID
 			? [destination(CLOUD_STANDALONE_WORKSPACE_ID, undefined, t("standalone.cloudWorkspaceName"))]
 			: []),

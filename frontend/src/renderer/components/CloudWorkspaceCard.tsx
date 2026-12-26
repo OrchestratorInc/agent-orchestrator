@@ -73,6 +73,7 @@ import { CloseButton } from "./ui/close-button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { isWebApp } from "../lib/web-app";
 
 /** One repository of the workspace being built. */
 export type WorkspaceMember =
@@ -431,10 +432,10 @@ export function CloudWorkspaceCard({
 							<Plus aria-hidden="true" className="size-icon-sm" />
 							{t("cloudWorkspace.addRepository", { defaultValue: "Add a repository" })}
 						</Button>
-						<Button type="button" variant="secondary" size="sm" disabled={isCreating || atLimit || !github.appConnected} onClick={() => void addFolder()}>
+						{isWebApp ? null : <Button type="button" variant="secondary" size="sm" disabled={isCreating || atLimit || !github.appConnected} onClick={() => void addFolder()}>
 							<FolderPlus aria-hidden="true" className="size-icon-sm" />
 							{t("cloudWorkspace.addFolder", { defaultValue: "Add a local folder" })}
-						</Button>
+						</Button>}
 					</div>
 					{addError ? <div role="alert">
 						<p className={onboardingFieldErrorClass}>{addError.message}</p>

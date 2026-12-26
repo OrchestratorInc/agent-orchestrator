@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { aoBridge } from "../lib/bridge";
-import { isMacPlatform } from "../lib/platform";
+import { hasMacWindowChrome } from "../lib/window-chrome";
 
 /**
  * Whether the Electron BrowserWindow is in native fullscreen. macOS-only: used
@@ -10,7 +10,7 @@ import { isMacPlatform } from "../lib/platform";
 export function useWindowFullScreen(): boolean {
 	const [fullScreen, setFullScreen] = useState(false);
 	useEffect(() => {
-		if (!isMacPlatform()) return;
+		if (!hasMacWindowChrome()) return;
 
 		let live = true;
 		// Push events bump the version so a late isFullScreen() seed cannot

@@ -150,6 +150,7 @@ import { type BotWorkspace, isProjectBotWorkspace, ProjectOrchestratorsRail, sid
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
+import { isWebApp } from "../lib/web-app";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
@@ -1296,7 +1297,7 @@ export const SidebarV2 = memo(function SidebarV2({
 								onOpenUsage={selection.goUsage}
 								tabIndex={isCollapsed ? -1 : 0}
 							/>
-							<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />
+							{isWebApp ? null : <FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />}
 							{footerBell}
 							<SidebarStripButton data-telemetry-id="sidebar.settings" label={t("shell.settings")} onClick={() => selection.goGlobalSettings()} shortcut="open-settings" tooltipSide="top">
 								<Settings aria-hidden="true" />
@@ -1322,11 +1323,11 @@ export const SidebarV2 = memo(function SidebarV2({
 						/>
 						<CloudSignInRailButton tabIndex={isCollapsed ? 0 : -1} />
 						<CloudAccountRailButton tabIndex={isCollapsed ? 0 : -1} />
-						<FooterDevicesMenu
+						{isWebApp ? null : <FooterDevicesMenu
 							onOpenDevicesPage={selection.goMobileDevices}
 							rail
 							tabIndex={isCollapsed ? 0 : -1}
-						/>
+						/>}
 						{railBell}
 						<Tooltip>
 							<TooltipTrigger asChild>
@@ -2598,7 +2599,7 @@ function SessionsViewMenu({
 					<DropdownMenuSub>
 						<DropdownMenuSubTrigger>{t("column.archive")}</DropdownMenuSubTrigger>
 						<DropdownMenuSubContent data-sessions-archive-hosts="">
-							<DropdownMenuItem onSelect={() => onOpenArchive()}>{t("remote.thisComputer")}</DropdownMenuItem>
+							<DropdownMenuItem onSelect={() => onOpenArchive()}>{t(isWebApp ? "shell.cloudProjectBadge" : "remote.thisComputer")}</DropdownMenuItem>
 							{archiveHosts.map((host) => (
 								<DropdownMenuItem key={host.hostId} onSelect={() => onOpenArchive(host.hostId)}>{host.label}</DropdownMenuItem>
 							))}

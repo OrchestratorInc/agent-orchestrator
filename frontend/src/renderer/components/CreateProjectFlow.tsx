@@ -73,6 +73,7 @@ import {
 	onboardingPanelDescriptionClass,
 	onboardingPanelTitleClass,
 } from "../lib/onboarding-ui";
+import { isWebApp } from "../lib/web-app";
 import { cn } from "../lib/utils";
 import type { ProjectKind } from "../types/workspace";
 import { CreateProjectAgentSheet, type CreateProjectSetup } from "./CreateProjectAgentSheet";
@@ -1809,7 +1810,7 @@ function PlacementTiles({ tile, hasRemoteHosts, onLocal, onCloud }: { tile: Plac
 	};
 	return (
 		<>
-			{tile(
+			{isWebApp && !hasRemoteHosts ? null : tile(
 				"local",
 				<Laptop className="size-icon-display" aria-hidden="true" />,
 				// With remote machines connected, the machine picker lives behind this tile.
@@ -2007,7 +2008,10 @@ function ImportSourcePicker({
 						key={placementShowing.current.count}
 						tile={tile}
 						hasRemoteHosts={hasRemoteHosts}
-						onLocal={() => onLocalChosenChange(true)}
+						onLocal={() => {
+							if (isWebApp) onSelectHost?.(remoteHosts.find((host) => host.status === "connected")?.hostId);
+							onLocalChosenChange(true);
+						}}
 						onCloud={onCloudSelect}
 					/>
 				</motion.div>
@@ -2018,7 +2022,7 @@ function ImportSourcePicker({
 						<Select value={hostId ?? "__local__"} onValueChange={(value) => onSelectHost(value === "__local__" ? undefined : value)}>
 							<SelectTrigger id="create-project-machine" className="max-w-[65%]"><SelectValue /></SelectTrigger>
 							<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
-								<SelectItem value="__local__">{t("settings.harness.thisComputer")}</SelectItem>
+								{isWebApp ? null : <SelectItem value="__local__">{t("settings.harness.thisComputer")}</SelectItem>}
 								{remoteHosts.map((host) => <SelectItem key={host.hostId} value={host.hostId} disabled={host.status !== "connected"}>{host.label}</SelectItem>)}
 							</SelectContent>
 						</Select>

@@ -7814,5 +7814,16 @@
 	"sessionsMenu.search": "搜索会话",
 	"newTabMenu.moreAgents": "更多代理",
 	"newTabMenu.moreSessions": "更多会话",
-	"sessionsMenu.empty": "没有其他可打开的会话"
+	"sessionsMenu.empty": "没有其他可打开的会话",
+	"webApp.title": "Orchestrator 网页版",
+	"webApp.description": "在此浏览器中使用你的 Cloud 会话、你的机器以及所有与你共享的内容。",
+	"webApp.signInFailed": "登录未完成，请重试。",
+	"webApp.unavailable": "目前无法连接 Orchestrator Cloud，请稍后重试。",
+	"webApp.browserNeedsDesktop": "内置浏览器需要桌面应用。",
+	"webApp.openPage": "打开页面",
+	"webApp.startTitle": "在 Cloud 或你的机器上开始",
+	"webApp.startDescription": "创建一个 Cloud 项目。你账户中的机器会自动显示在这里。",
+	"webApp.noMachines": "你的账户中还没有机器。",
+	"webApp.machinesHint": "此列表来自你的账户。要添加电脑，请在那台电脑上打开 Orchestrator，并在设置中开启“{{setting}}”。",
+	"webApp.machineRefused": "这台机器不再接受你的账户。请在那台机器上打开 Orchestrator 并重新登录。"
 }

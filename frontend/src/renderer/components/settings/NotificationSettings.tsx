@@ -40,6 +40,7 @@ import { Pressable } from "../ui/pressable";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { isWebApp } from "../../lib/web-app";
 
 const KIND_COPY: Record<NotificationKindId, { icon: AppIcon; label: MessageKey; description: MessageKey }> = {
 	needs_input: {
@@ -266,7 +267,7 @@ export function ManageNotificationsPage({ onBack, onMentions }: { onBack: () => 
 	}, []);
 
 	const machines: { source: NotificationSource; icon: AppIcon; label: string }[] = [
-		{ source: "local", icon: Laptop, label: t("settings.notifications.thisComputer") },
+		...(isWebApp ? [] : [{ source: "local" as const, icon: Laptop, label: t("settings.notifications.thisComputer") }]),
 		...remoteHosts.map((host) => ({ source: remoteNotificationSource(host.hostId), icon: Server, label: host.label })),
 		...(cloudEnabled ? [{ source: "cloud" as const, icon: Cloud, label: t("settings.notifications.cloud") }] : []),
 	];

@@ -20,6 +20,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before choosing an issue. Then read the 
 | `packages/mobile/` | Expo iOS/Android app, a thin client of the daemon |
 | `packages/product-ui/`, `packages/shared/` | Presentation code shared by desktop and web; plain TypeScript shared by desktop and mobile |
 | `packages/cloud-client/`, `contracts/cloud/` | Typed client and API contract for AO Cloud. The control plane is private (`OrchestratorInc/ao-control-plane`); code here reaches it only through this contract, and `scripts/check-public-boundary.sh` enforces that |
+| `packages/web-gateway/` | Cloudflare Worker that serves the desktop renderer to browsers and holds their credentials. Read its [README](packages/web-gateway/README.md) before changing it or `frontend/src/web/` |
 | `packages/ao*` | Frozen npm packages (see Distribution) |
 | `integrations/grok-bot/` | Grok Bot integration. Never edit or delete anything under its `published/` folder |
 | `scripts/`, `.github/` | Installers, CI helpers and workflows |
@@ -41,6 +42,7 @@ Run the narrowest check first, then the full one for each area you touched. `npm
 | Desktop UI | `cd frontend && npx vitest run <test file>` and `npm run typecheck` | `npm test` and `npm run lint:design` in `frontend/` |
 | `packages/product-ui/` | `npm run product-ui:check` from the root | Same |
 | `packages/cloud-client/`, `contracts/cloud/` | `npm run cloud:check` from the root | Same |
+| `packages/web-gateway/` | `cd packages/web-gateway && npm run typecheck && npm test` | Same, and `npm run build:web` in `frontend/` when the page changed |
 | `packages/mobile/` | `cd packages/mobile && npm run typecheck && npm test` | Same |
 | Public manual | `cd frontend/src/docs && npm test` | `npm run check:i18n` and `npm run build` there |
 | Docs, `AGENTS.md`, `README.md` | `node scripts/check-doc-links.mjs` | Same |

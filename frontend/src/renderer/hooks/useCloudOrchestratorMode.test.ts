@@ -6,6 +6,8 @@ import type { CloudCpProject } from "../lib/cloud-cp/types";
 
 const { cloud } = vi.hoisted(() => ({ cloud: { projects: [] as unknown[], calls: [] as string[], release: undefined as undefined | ((error?: Error) => void) } }));
 
+const { web } = vi.hoisted(() => ({ web: { on: false } }));
+vi.mock("../lib/web-app", () => ({ get isWebApp() { return web.on; } }));
 vi.mock("./useWorkspaceQuery", () => ({
 	cloudProjectsQueryKey: ["cloud-projects"],
 	useCloudProjectsQuery: () => ({ refetch: async () => ({ data: cloud.projects }) }),
@@ -94,6 +96,19 @@ describe("switching my Cloud projects", () => {
 			await act(() => result.current("org", "theirs"));
 			expect(cloud.calls).toEqual([]);
 			expect(cloud.release).toBeUndefined();
+		});
+
+		it("never switches a project opened in the web app, which only shows V2", async () => {
+			web.on = true;
+			try {
+				const { result } = open();
+				act(() => void result.current("org", "mine"));
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				expect(cloud.release).toBeUndefined();
+				expect(cloud.calls).toEqual([]);
+			} finally {
+				web.on = false;
+			}
 		});
 
 		it("does nothing once the desktop is back on V1", async () => {

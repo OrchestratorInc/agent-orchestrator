@@ -37,6 +37,7 @@ import { type CloudRepoSources, cloudReposProblem, useCloudRepoSources } from ".
 import { RepoMultiPicker } from "./RepoMultiPicker";
 import { GitHubIcon } from "../GitHubIcon";
 import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
+import { isWebApp } from "../../lib/web-app";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 /** A question, open or answered, as a card in the bot's message. */
@@ -639,10 +640,10 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 		}
 		footerStart = sources ? (
 			<>
-				<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy || sources.busy} onClick={sources.openFolder}>
+				{isWebApp ? null : <Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy || sources.busy} onClick={sources.openFolder}>
 					<FolderOpen aria-hidden="true" />
 					{t("bots.repos.openFolder")}
-				</Button>
+				</Button>}
 				{sources.needsAuthorization ? null : (
 					<Button variant={sources.connected ? "quiet" : "secondary"} size="sm" className={sources.connected ? "text-muted-foreground" : undefined} disabled={busy || sources.connecting} onClick={sources.connect}>
 						<GitHubIcon className="size-icon-sm" />

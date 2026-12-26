@@ -55,6 +55,7 @@ import {
 	repositoryOwner,
 	type CreatedFolderRepository,
 } from "../lib/cloud-folder-upload";
+import { isWebApp } from "../lib/web-app";
 
 type LoadedProps = { project: CloudCpProject; readOnly: boolean; onSaveState?: (state: ProjectSettingsSaveState) => void };
 
@@ -507,7 +508,7 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 					: t("cloudWorkspace.newPrivateRepository", { defaultValue: "Uploaded to a new private repository" })}
 			</p>
 			{pending.leftOut?.length ? <p className="text-pretty text-xs text-settings-muted [overflow-wrap:anywhere]">{leftOutNotice(t, pending.leftOut)}</p> : null}
-		</div> : <Button type="button" variant="secondary" size="sm" disabled={disabled || atLimit || choosing !== null} onClick={() => void choose()}>
+		</div> : isWebApp ? null : <Button type="button" variant="secondary" size="sm" disabled={disabled || atLimit || choosing !== null} onClick={() => void choose()}>
 			<FolderPlus aria-hidden="true" className="size-icon-sm" />
 			{t("cloudWorkspace.addFolder", { defaultValue: "Add a local folder" })}
 		</Button>}

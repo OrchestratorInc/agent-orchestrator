@@ -8111,5 +8111,16 @@
 	"sessionsMenu.search": "Rechercher des sessions",
 	"newTabMenu.moreAgents": "Plus d’agents",
 	"newTabMenu.moreSessions": "Plus de sessions",
-	"sessionsMenu.empty": "Aucune autre session à ouvrir"
+	"sessionsMenu.empty": "Aucune autre session à ouvrir",
+	"webApp.title": "Orchestrator sur le web",
+	"webApp.description": "Vos sessions Cloud, vos machines et tout ce qui est partagé avec vous, dans ce navigateur.",
+	"webApp.signInFailed": "La connexion n'a pas abouti. Réessayez.",
+	"webApp.unavailable": "Orchestrator Cloud est inaccessible pour le moment. Réessayez dans un instant.",
+	"webApp.browserNeedsDesktop": "Le navigateur intégré nécessite l'application de bureau.",
+	"webApp.openPage": "Ouvrir la page",
+	"webApp.startTitle": "Commencez dans Cloud ou sur l'une de vos machines",
+	"webApp.startDescription": "Créez un projet Cloud. Les machines de votre compte apparaissent ici d'elles-mêmes.",
+	"webApp.noMachines": "Aucune machine sur votre compte pour l'instant.",
+	"webApp.machinesHint": "Cette liste provient de votre compte. Pour ajouter un ordinateur, ouvrez-y Orchestrator et activez « {{setting}} » dans les réglages.",
+	"webApp.machineRefused": "Cette machine n'accepte plus votre compte. Ouvrez-y Orchestrator et reconnectez-vous."
 }

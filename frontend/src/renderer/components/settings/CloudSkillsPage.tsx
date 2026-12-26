@@ -17,6 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSearch } from "./SettingsSearch";
 import { SettingsSection } from "./SettingsSection";
+import { isWebApp } from "../../lib/web-app";
 
 function megabytes(bytes: number): string {
 	return (bytes / (1 << 20)).toFixed(1);
@@ -216,7 +217,7 @@ export function CloudSkillsPage({ onBack }: { onBack: () => void }) {
 				action={data ? <span className="text-control tabular-nums text-settings-muted">{t("settings.cloudSkills.usage", { used: megabytes(data.usedBytes), limit: megabytes(data.limitBytes) })}</span> : null}
 				toolbar={
 					<>
-						<SettingsSearch value={query} onChange={setQuery} placeholder={t("settings.cloudSkills.search")} aria-label={t("settings.cloudSkills.search")} trailing={addMenu} />
+						<SettingsSearch value={query} onChange={setQuery} placeholder={t("settings.cloudSkills.search")} aria-label={t("settings.cloudSkills.search")} trailing={isWebApp ? undefined : addMenu} />
 						{data && !data.enabled ? (
 							<p className="-mt-1 pb-3 text-control text-settings-muted" data-cloud-skills-off="">{t("settings.cloudSkills.offNote")}</p>
 						) : null}
@@ -234,7 +235,7 @@ export function CloudSkillsPage({ onBack }: { onBack: () => void }) {
 					<div className="settings-content-row flex flex-col items-center gap-1 py-8 text-center" data-cloud-skills-empty="">
 						<Box className="size-icon-display text-settings-muted" aria-hidden="true" />
 						<span className="mt-1 text-sm font-medium text-settings-label">{t("settings.cloudSkills.emptyTitle")}</span>
-						<span className="text-control text-settings-muted">{t("settings.cloudSkills.emptyBody")}</span>
+						{isWebApp ? null : <span className="text-control text-settings-muted">{t("settings.cloudSkills.emptyBody")}</span>}
 					</div>
 				) : shown.length === 0 ? (
 					<div className="settings-content-row text-control text-settings-muted">{t("settings.cloudSkills.noMatches")}</div>

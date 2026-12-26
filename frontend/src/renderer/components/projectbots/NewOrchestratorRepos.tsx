@@ -43,6 +43,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { OnboardingBack, OnboardingDialog, PreviewMascot } from "./OnboardingDialog";
+import { isWebApp } from "../../lib/web-app";
 
 /** A repo the orchestrator will coordinate: a folder (or, in Cloud, a GitHub URL) and its name. */
 export type PickedRepo = { path: string; name: string };
@@ -571,7 +572,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						</Button>
 					</div>
 				)}
-				{folderRow(sources.openFolder, busy || sources.busy)}
+				{isWebApp ? null : folderRow(sources.openFolder, busy || sources.busy)}
 			</>
 		);
 	} else {
@@ -697,14 +698,14 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				</>
 			)}
 		>
-			{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} machines={hosts.length > 0} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={(value) => update({ cloud: value })} /> : null}
+			{(cloudEnabled || cloudLoading) && (!isWebApp || hosts.length > 0) ? <PlaceCards cloud={cloud} machines={hosts.length > 0} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={(value) => update({ cloud: value, ...(isWebApp && !value && !hostId ? { hostId: hosts.find((item) => item.status === "connected")?.hostId ?? hosts[0]?.hostId } : {}) })} /> : null}
 			{!cloud && (hosts.length > 0 || hostId) ? (
 				<div className="mt-3 flex items-center justify-between gap-3">
 					<Label htmlFor="new-orchestrator-machine">{t("createProject.machine")}</Label>
 					<Select value={hostId ?? LOCAL_HOST} disabled={busy || Boolean(made) || Boolean(toSetUp)} onValueChange={pickMachine}>
 						<SelectTrigger id="new-orchestrator-machine" className="max-w-[65%]"><SelectValue /></SelectTrigger>
 						<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
-							<SelectItem value={LOCAL_HOST}>{t("settings.harness.thisComputer")}</SelectItem>
+							{isWebApp ? null : <SelectItem value={LOCAL_HOST}>{t("settings.harness.thisComputer")}</SelectItem>}
 							{hosts.map((item) => <SelectItem key={item.hostId} value={item.hostId} disabled={item.status !== "connected"}>{item.label}</SelectItem>)}
 						</SelectContent>
 					</Select>

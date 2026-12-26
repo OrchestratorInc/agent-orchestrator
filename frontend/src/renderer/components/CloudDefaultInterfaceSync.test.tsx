@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
 	settings: { defaultSessionMode: "chat" } as { defaultSessionMode: string } | undefined,
 }));
 
+const { web } = vi.hoisted(() => ({ web: { on: false } }));
+vi.mock("../lib/web-app", () => ({ get isWebApp() { return web.on; } }));
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: { putDefaultInterface: mocks.put }, ready: mocks.ready, baseUrl: "https://cp.test", userId: "u1" }),
 }));
@@ -28,6 +30,13 @@ describe("CloudDefaultInterfaceSync", () => {
 		view.rerender(<CloudDefaultInterfaceSync />);
 		expect(mocks.put).toHaveBeenCalledTimes(2);
 		expect(mocks.put.mock.calls[1][0]).toEqual({ interfaceMode: "tui" });
+	});
+
+	it("keeps the account's saved default when the web app opens", () => {
+		web.on = true;
+		render(<CloudDefaultInterfaceSync />).unmount();
+		web.on = false;
+		expect(mocks.put).not.toHaveBeenCalled();
 	});
 
 	it("sends nothing before sign-in or before the setting loads, and ignores a refusal", () => {
