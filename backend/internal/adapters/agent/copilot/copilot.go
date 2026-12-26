@@ -215,6 +215,9 @@ func ResolveCopilotBinary(ctx context.Context) (string, error) {
 			candidates = append(candidates, filepath.Join(home, ".copilot", "bin", "copilot.exe"))
 		}
 		candidates = append(candidates, binaryutil.WindowsPackageManagerBinCandidates("copilot")...)
+		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+			candidates = append(candidates, filepath.Join(localAppData, "GitHubCopilotCLI", "copilot.exe"))
+		}
 		for _, candidate := range candidates {
 			if hookutil.IsExecutableFile(candidate) {
 				return candidate, nil
@@ -288,14 +291,22 @@ func copilotManagedNativeBinary(launcher string) string {
 // Copilot Chat extension puts on its terminals' PATH.
 const vsCodeCopilotLauncherScript = "copilotCLIShim.js"
 
+// vsCodeCopilotShimDir holds the native launcher that VS Code 1.143 and later
+// puts on the system PATH on Windows and Linux.
+const vsCodeCopilotShimDir = "copilot-shim"
+
 // isVSCodeCopilotLauncher reports whether path is VS Code's launcher, which only
-// forwards to a `copilot` elsewhere on PATH and, with none, stops at "Install
-// GitHub Copilot CLI? [y/N]". It never shows that the CLI is installed.
+// forwards to a `copilot` elsewhere on PATH and, with none, asks to install the
+// CLI or, without a terminal, exits 127. It never shows that the CLI is installed.
 func isVSCodeCopilotLauncher(path string) bool {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
-	_, err := os.Stat(filepath.Join(filepath.Dir(path), vsCodeCopilotLauncherScript))
+	dir := filepath.Dir(path)
+	if strings.EqualFold(filepath.Base(dir), vsCodeCopilotShimDir) {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(dir, vsCodeCopilotLauncherScript))
 	return err == nil
 }
 

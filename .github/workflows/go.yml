@@ -295,6 +295,9 @@ jobs:
       - name: Test OpenCode Windows npm shim version probe
         run: go test -race -count=1 -run '^TestResolveBinaryForMajorAcceptsSlowShim$' ./internal/adapters/agent/opencode
 
+      - name: Test Copilot binary lookup skips VS Code's launcher
+        run: go test -race -count=1 -run '^TestResolveCopilotBinaryIgnoresVSCodeNativeShim$' ./internal/adapters/agent/copilot
+
       - name: Test Goose readiness and inventory
         run: go test -race -count=1 -timeout=10m -run '^Test(FindInstalledBinary|WarmReadinessAndFindInstalled|PresslyGoose|Refresh|Probe|ReadinessCoordinator)' ./internal/service/agent
 
