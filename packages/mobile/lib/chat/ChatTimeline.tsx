@@ -1822,6 +1822,7 @@ const TimelineItem = memo(function TimelineItem({
 			// Reports the daemon folded in while the orchestrator was busy are drawn as
 			// the worker rows they are, above what the user typed.
 			const reports = piggybackedUpdates(item);
+			const embedded = item.content?.filter((content) => content.type === "resource" && content.name) ?? [];
 			const { body, attachments } = stagedAttachmentParts(humanVisibleText(item.text));
 			if (reports.length > 0 && reactionOf(item)) return <WorkerUpdateRows updates={reports} />;
 			const content = (
@@ -1830,6 +1831,7 @@ const TimelineItem = memo(function TimelineItem({
 					{body ? <SentText style={[styles.userText, tintedText]} text={body} /> : null}
 					{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}
 					{item.files?.length ? <MessageFiles files={item.files} spaced={Boolean(body) || attachments.length > 0} /> : null}
+					{embedded.length > 0 ? <View style={[styles.attachments, Boolean(body) && styles.attachmentsSpaced]}>{embedded.map((file, index) => <StagedAttachment key={index} name={file.name!} tileSize={0} />)}</View> : null}
 					{delivery ? <Text style={styles.delivery}>{delivery}</Text> : null}
 				</>
 			);
