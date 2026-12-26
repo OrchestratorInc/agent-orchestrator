@@ -640,6 +640,7 @@ func TestServeForegroundCreatesMarkerDirOnFreshHome(t *testing.T) {
 func TestServeEnvScrubsCallerSession(t *testing.T) {
 	base := []string{
 		"PATH=/bin", "HOME=/h",
+		"GIT_DIR=.git", "GIT_WORK_TREE=/other", "GIT_COMMON_DIR=/other/.git", "GIT_CONFIG_GLOBAL=/h/.gitconfig",
 		"CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=cli", "CLAUDE_CODE_SESSION_ID=s1",
 		"CLAUDE_CODE_MESSAGING_TOKEN=secret", "CLAUDE_CODE_USE_BEDROCK=1",
 		"CODEX_THREAD_ID=t", "GEMINI_CLI=1", "CURSOR_AGENT=1", "OPENCODE=1", "AI_AGENT=claude",
@@ -647,12 +648,12 @@ func TestServeEnvScrubsCallerSession(t *testing.T) {
 		"AO_DATA_DIR=/d", "AO_RUN_FILE=/r.json", "AO_PORT=3101",
 	}
 	env := envMap(serveEnv(base, 0, false, "dev"))
-	for _, k := range []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_TOKEN", "CODEX_THREAD_ID", "GEMINI_CLI", "CURSOR_AGENT", "OPENCODE", "AI_AGENT", "AO_SESSION_ID", "AO_SESSION", "AO_PROJECT_ID", "AO_OWNER", "AO_APP_RUN_ID"} {
+	for _, k := range []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_TOKEN", "CODEX_THREAD_ID", "GEMINI_CLI", "CURSOR_AGENT", "OPENCODE", "AI_AGENT", "AO_SESSION_ID", "AO_SESSION", "AO_PROJECT_ID", "AO_OWNER", "AO_APP_RUN_ID", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"} {
 		if v, ok := env[k]; ok {
 			t.Errorf("%s=%q reached the daemon", k, v)
 		}
 	}
-	for k, want := range map[string]string{"PATH": "/bin", "HOME": "/h", "CLAUDE_CODE_USE_BEDROCK": "1", "AO_DATA_DIR": "/d", "AO_RUN_FILE": "/r.json", "AO_PORT": "3101"} {
+	for k, want := range map[string]string{"PATH": "/bin", "HOME": "/h", "GIT_CONFIG_GLOBAL": "/h/.gitconfig", "CLAUDE_CODE_USE_BEDROCK": "1", "AO_DATA_DIR": "/d", "AO_RUN_FILE": "/r.json", "AO_PORT": "3101"} {
 		if env[k] != want {
 			t.Errorf("%s = %q, want %q kept", k, env[k], want)
 		}
