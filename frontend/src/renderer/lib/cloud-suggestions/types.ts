@@ -49,6 +49,12 @@ export interface MemorySignal {
 	pressure?: "normal" | "warn" | "critical";
 }
 
+/** The tightest disk local agents use, as the daemon reads it. */
+export interface DiskSignal {
+	freeGb: number;
+	totalGb: number;
+}
+
 export interface PowerSignal {
 	/** Undefined when neither the main process nor the Battery API can tell. */
 	onBattery?: boolean;
@@ -129,6 +135,7 @@ export interface SuggestionHistory {
 /** Every signal the built-in providers produce, by id. */
 export interface SignalValues {
 	memory: MemorySignal;
+	disk: DiskSignal;
 	power: PowerSignal;
 	thermal: "nominal" | "fair" | "serious" | "critical";
 	lidClosedKeepAwake: boolean;
@@ -153,6 +160,7 @@ export type SignalSnapshot = Partial<SignalValues>;
 /** The structured reason a card shows, rendered by the surface in the user's language. */
 export interface SuggestionReason {
 	memoryUsedPct?: number;
+	diskFreeGb?: number;
 	onBattery?: boolean;
 	batteryPct?: number;
 	runMinutes?: number;

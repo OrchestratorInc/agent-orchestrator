@@ -5,10 +5,14 @@ package cli
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentexit"
 )
 
 func TestAgentProcessSuperviseReportsExitAndPreservesOutput(t *testing.T) {
@@ -128,5 +132,44 @@ func TestAgentProcessSuperviseReportsReviewExitWithSessionIdentity(t *testing.T)
 	}
 	if capture.path != "/api/v1/reviews/review-7/activity" {
 		t.Fatalf("exit report path = %q, want review activity endpoint", capture.path)
+	}
+}
+
+// The daemon is told how a crashed agent ended. Without a daemon that waits in the data folder, and when nothing can be
+// written there either, on the terminal the agent ran in. An agent that ended normally leaves nothing.
+func TestAgentProcessSuperviseKeepsHowACrashedAgentEnded(t *testing.T) {
+	supervise := func(exit string) string {
+		t.Helper()
+		_, errOut, err := executeCLI(t, Deps{In: strings.NewReader("")},
+			"agent-process", "supervise", "--session", "ao-7", "--launch", "launch-3", "--", "sh", "-c", exit)
+		if err != nil {
+			t.Fatalf("supervise: %v\nstderr=%s", err, errOut)
+		}
+		return errOut
+	}
+	cfg := setConfigEnv(t)
+	supervise("exit 0")
+	var got []agentexit.Report
+	drain := func() []agentexit.Report {
+		got = nil
+		agentexit.Drain(cfg.dataDir, time.Now(), func(r agentexit.Report) { got = append(got, r) })
+		return got
+	}
+	if left := drain(); len(left) != 0 {
+		t.Fatalf("a normal end left %+v", left)
+	}
+	supervise("kill -KILL $$")
+	if left := drain(); len(left) != 1 || left[0].SessionID != "ao-7" || left[0].LaunchID != "launch-3" || left[0].Signal != 9 {
+		t.Fatalf("a killed agent left %+v", left)
+	}
+
+	blocked := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AO_DATA_DIR", filepath.Join(blocked, "data"))
+	r, ok := agentexit.ParseUndelivered(supervise("exit 23"))
+	if !ok || r.LaunchID != "launch-3" || r.ExitCode != 23 {
+		t.Fatalf("on screen = %+v, %v", r, ok)
 	}
 }

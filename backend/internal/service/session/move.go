@@ -164,9 +164,13 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 	if _, err := sessionmove.RefuseDefaultBranch(ctx, wt, project.Config.WorktreeBaseBranch()); err != nil {
 		return MoveExport{}, s.moveAPIError(ctx, err)
 	}
-	c, err := sessionmove.CaptureWorktree(ctx, sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks})
+	capture := sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks}
+	if err := s.moveSpaceRefusal(ctx, capture); err != nil {
+		return MoveExport{}, err
+	}
+	c, err := sessionmove.CaptureWorktree(ctx, capture)
 	if err != nil {
-		return MoveExport{}, s.moveAPIError(ctx, err)
+		return MoveExport{}, s.moveCaptureError(ctx, err, capture)
 	}
 	if err := sessionmove.RefuseUnpushedBranch(ctx, wt, rec.Metadata.Branch); err != nil {
 		return MoveExport{}, s.moveAPIError(ctx, err)
@@ -191,7 +195,7 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 		return MoveExport{}, err
 	}
 	if err := sessionmove.PushBranch(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
-		return MoveExport{}, s.moveAPIError(ctx, err)
+		return MoveExport{}, s.movePushError(ctx, err, capture)
 	}
 	return out, nil
 }
@@ -282,9 +286,9 @@ type cloudTranscripts interface {
 
 // PreviewMove captures the session's worktree as ExportMove would, without
 // pushing or moving its branch, so the app can show what a move publishes,
-// and any refusal, before the agent stops. It contacts origin once, with a
-// dry-run push, to check that this machine may push the branch. repositories
-// is MoveExportInput.Repositories.
+// and any refusal, before the agent stops. It leaves the repository as it was.
+// It contacts origin once, with a dry-run push, to check that this machine may
+// push the branch. repositories is MoveExportInput.Repositories.
 func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID, repositories bool) (MovePreview, error) {
 	rec, project, _, err := s.moveSource(ctx, id, false)
 	if err != nil {
@@ -301,10 +305,15 @@ func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID, reposito
 	if err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
-	c, err := sessionmove.CaptureWorktree(ctx, sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks})
-	if err != nil {
-		return MovePreview{}, s.moveAPIError(ctx, err)
+	capture := sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks, Temporary: true}
+	if err := s.moveSpaceRefusal(ctx, capture); err != nil {
+		return MovePreview{}, err
 	}
+	c, err := sessionmove.CaptureWorktree(ctx, capture)
+	if err != nil {
+		return MovePreview{}, s.moveCaptureError(ctx, err, capture)
+	}
+	defer c.Discard()
 	if err := sessionmove.RefuseUnpushedBranch(ctx, wt, rec.Metadata.Branch); err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
@@ -669,21 +678,46 @@ func (s *Service) AbandonMove(ctx context.Context, id domain.SessionID, moveID s
 const moveNoticeTimeout = 30 * time.Second
 
 func (s *Service) tellOrchestrator(ctx context.Context, rec domain.SessionRecord, d domain.SessionMove) {
-	if rec.ProjectID == "" {
-		return
+	msg := fmt.Sprintf("Worker %s moved to the cloud as session %s and continues there. Do not respawn it.", rec.ID, d.SessionID)
+	if err := s.TellOrchestrators(ctx, rec.ProjectID, nil, msg); err != nil && !errors.Is(err, ErrNoOrchestrator) {
+		s.moveLog().WarnContext(ctx, "tell orchestrator about a session move", "session", rec.ID, "err", err)
+	}
+}
+
+// ErrNoOrchestrator means no orchestrator was there to tell.
+var ErrNoOrchestrator = errors.New("no orchestrator is running")
+
+// TellOrchestrators sends msg to projectID's live orchestrators other than skip. It fails only when none of them took
+// it. One whose terminal got the text without confirming it counts: sending again would repeat it.
+func (s *Service) TellOrchestrators(ctx context.Context, projectID domain.ProjectID, skip []domain.SessionID, msg string) error {
+	if projectID == "" {
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, moveNoticeTimeout)
 	defer cancel()
-	orchestrators, err := s.activeOrchestrators(ctx, rec.ProjectID)
+	orchestrators, err := s.activeOrchestrators(ctx, projectID)
 	if err != nil {
-		return
+		return err
 	}
-	msg := fmt.Sprintf("Worker %s moved to the cloud as session %s and continues there. Do not respawn it.", rec.ID, d.SessionID)
+	var errs []error
+	told := false
 	for _, o := range orchestrators {
-		if err := s.manager.Send(ctx, o.ID, msg, nil); err != nil {
-			s.moveLog().WarnContext(ctx, "tell orchestrator about a session move", "orchestrator", o.ID, "err", err)
+		if slices.Contains(skip, o.ID) {
+			continue
 		}
+		if err := s.manager.Send(ctx, o.ID, msg, nil); err != nil && !errors.Is(err, sessionmanager.ErrDeliveryUnconfirmed) {
+			errs = append(errs, errors.Errorf("orchestrator %s: %w", o.ID, err))
+			continue
+		}
+		told = true
 	}
+	switch {
+	case told:
+		return nil
+	case len(errs) == 0:
+		return ErrNoOrchestrator
+	}
+	return errors.Join(errs...)
 }
 
 // defaultMoveSource names this computer in a moved session's note when the

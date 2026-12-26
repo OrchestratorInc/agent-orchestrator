@@ -1,4 +1,5 @@
 import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestionSidebarBanner";
+import { ResourceStopSidebarNotice } from "./ResourceStopNotice";
 import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
@@ -96,7 +97,7 @@ import { nestStackedSessions, reorderById, type SidebarStackPlacement } from "..
 import { isArchivedSession } from "../lib/standalone-archive";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useEdgeFade } from "../hooks/useEdgeFade";
-import { canResumeAgent, resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
+import { canResumeAgent, useCanResumeAgent, warmUpStoppedAgent } from "../hooks/useCanResumeAgent";
 import { cloudSessionsQueryKey, sameActivityIgnoringClock, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useMoveProject, useMoveTargets } from "../hooks/useMoveSession";
@@ -1545,7 +1546,9 @@ export const Sidebar = memo(function Sidebar({
 					className="sidebar-expanded-chrome relative flex w-full min-w-46.5 flex-col"
 				>
 					<div className={FOOTER_UPDATES_CLASS}>
-						<CloudSuggestionSidebarBanner tabIndex={isCollapsed ? -1 : 0} />
+						<ResourceStopSidebarNotice tabIndex={isCollapsed ? -1 : 0}>
+							<CloudSuggestionSidebarBanner tabIndex={isCollapsed ? -1 : 0} />
+						</ResourceStopSidebarNotice>
 						<SidebarUpdateRow
 							onRequestInstall={openUpdateInstallPrompt}
 							status={updateStatus}
@@ -3370,7 +3373,7 @@ const SessionRow = memo(function SessionRow({
 	// on the row so the chat is ready when it opens; opening joins this request.
 	const warmUpAgent = () => {
 		if (!canPrefetch || isListDraggingRef?.current || session.needsResume || !hasTrustedApiBaseUrl() || !canResumeAgent(session)) return;
-		void resumeAgentOnOpen(session.id)
+		void warmUpStoppedAgent(queryClient, session.id)
 			.catch(() => {})
 			.finally(() => {
 				void refreshWorkspaces();

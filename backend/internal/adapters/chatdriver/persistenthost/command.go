@@ -3,8 +3,12 @@ package persistenthost
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentexit"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/helpererrors"
 )
@@ -27,12 +31,37 @@ func RunCommand(ctx context.Context, args []string) error {
 		}
 	}()
 	cfg.Env = os.Environ()
+	var reports sync.WaitGroup
+	cfg.providerExited = func(r agentexit.Report) { reports.Go(func() { reportExit(ctx, cfg, r) }) }
 	err = Run(ctx, cfg)
+	// The host has let go of the session by now, so waiting here holds nothing up.
+	reports.Wait()
 	// Another host already serving the session is a lost race, not a fault.
 	if !errors.Is(err, ErrHostExists) {
 		helpererrors.WriteError(cfg.DataDir, helpererrors.ProcessChatHost, err)
 	}
 	return err
+}
+
+// exitRetryEvery is how often an exit that neither a daemon nor the disk took is offered again.
+var exitRetryEvery = 10 * time.Second
+
+// reportExit tells the daemon how the provider ended. With no daemon and no room for a note, the host stays to try
+// again for as long as it would have waited for a daemon anyway.
+func reportExit(ctx context.Context, cfg Config, r agentexit.Report) {
+	dataDir := cfg.DataDir
+	if cfg.Protocol == protocolCodexPool || cfg.Protocol == protocolClaudePool {
+		dataDir = filepath.Dir(dataDir)
+	}
+	runFile := os.Getenv("AO_RUN_FILE")
+	deadline := time.Now().Add(detachedLimit)
+	for agentexit.Deliver(ctx, runFile, dataDir, r) != nil && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(exitRetryEvery):
+		}
+	}
 }
 
 func commandConfig(args []string) (Config, error) {

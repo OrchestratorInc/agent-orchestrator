@@ -6,6 +6,9 @@
 import type { CloudSuggestion, SessionFact, SignalSnapshot } from "./types";
 import type { CloudSuggestionsConfig } from "./config";
 
+/** Reported as the rule when an agent that ran out of disk or memory is offered the cloud. */
+export const AGENT_STOPPED = "agent_stopped";
+
 export type GateId =
 	| "user_switch_off"
 	| "cloud_unavailable"
@@ -178,6 +181,13 @@ export const GATES: readonly Gate[] = [
 	midTurnGate,
 ];
 
+/**
+ * The gates of an offer to move an agent that has already stopped: whether the
+ * person wants to be asked and whether the move can work. Snoozes, caps and
+ * turns are about interrupting someone, which the stop already did.
+ */
+const STOPPED_AGENT_GATES: readonly Gate[] = [userSwitchGate, cloudOfferingGate, remoteHostGate, inCloudGate, githubRemoteGate];
+
 export type GateResult = { pass: true; suggestion: CloudSuggestion } | { pass: false; gate: GateId };
 
 /** Runs every gate; the suggestion that passes carries only the sessions the gates kept. */
@@ -189,6 +199,14 @@ export function applyGates(suggestion: CloudSuggestion, ctx: GateContext, gates:
 		if (outcome.targets) current = { ...current, targetSessionIds: outcome.targets, workers: current.workers === undefined ? undefined : outcome.targets.length };
 	}
 	return { pass: true, suggestion: current };
+}
+
+/** Of these stopped sessions, the ones Orchestrator Cloud can be offered for now. */
+export function stoppedAgentTargets(signals: SignalSnapshot, sessionIds: readonly string[], now: number): string[] {
+	if (!signals.config || sessionIds.length === 0) return [];
+	const probe: CloudSuggestion = { ruleId: AGENT_STOPPED, surface: "session_banner", priority: 0, targetSessionIds: [...sessionIds], reason: {} };
+	const result = applyGates(probe, { now, config: signals.config, signals, openKeys: new Set(), appShown: {} }, STOPPED_AGENT_GATES);
+	return result.pass ? result.suggestion.targetSessionIds : [];
 }
 
 /** Accepting needs a Cloud sign-in first. */

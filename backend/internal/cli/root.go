@@ -142,7 +142,14 @@ func ExitCode(err error) int {
 
 func refusedByGrant(err error) bool {
 	var apiErr apiResponseError
-	return errors.As(err, &apiErr) && (apiErr.ErrorBody.Code == "GRANT_REFUSED" || apiErr.ErrorBody.Code == "AGENT_TOKEN_INVALID" || apiErr.ErrorBody.Code == "SERVICE_KEY_FORBIDDEN")
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	switch apiErr.ErrorBody.Code {
+	case "GRANT_REFUSED", "AGENT_TOKEN_INVALID", "SERVICE_KEY_FORBIDDEN", "CLOUD_OFFLOAD_REQUIRES_USER":
+		return true
+	}
+	return false
 }
 
 // Deps holds the small set of side effects the CLI needs. Tests replace these
@@ -493,7 +500,19 @@ func (c *commandContext) emitCLIInvoked(ctx context.Context, cmd *cobra.Command)
 		"command":     cmd.Name(),
 		"commandPath": cmd.CommandPath(),
 		"actorType":   cliInvocationActorType(cmd),
+		"host":        c.invocationHost(),
 	})
+}
+
+// invocationHost is where the command runs: this computer, another of the account's machines, or Orchestrator Cloud.
+func (c *commandContext) invocationHost() string {
+	switch {
+	case c.onCloud():
+		return "cloud"
+	case strings.TrimSpace(c.host) != "":
+		return "machine"
+	}
+	return "local"
 }
 
 func cliInvocationActorType(cmd *cobra.Command) string {

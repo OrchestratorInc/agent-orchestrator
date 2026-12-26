@@ -80,7 +80,7 @@ func CheckPushAccess(ctx context.Context, worktree string, c Capture) error {
 	dryRun, cancel := context.WithTimeout(ctx, pushAccessTimeout)
 	defer cancel()
 	ref := "refs/heads/" + c.Branch
-	out, err := runGitEndingTree(dryRun, worktree, "push", "--dry-run", "--porcelain", "--no-verify", "origin", c.Tip()+":"+ref)
+	out, err := runGitEndingTree(dryRun, worktree, c.objectsEnv(), "push", "--dry-run", "--porcelain", "--no-verify", "origin", c.Tip()+":"+ref)
 	if err == nil {
 		return nil
 	}
@@ -108,7 +108,7 @@ func ReleaseBranch(ctx context.Context, worktree string) error {
 // LFS files, files over maxFileBytes, or submodule commits not on their
 // remote, in commits origin does not have.
 func CheckPush(ctx context.Context, worktree string, c Capture, maxFileBytes int64) error {
-	big, lfs, err := unpushedBlobs(ctx, worktree, c.Tip(), maxFileBytes)
+	big, lfs, err := unpushedBlobs(ctx, worktree, c.objectsEnv(), c.Tip(), maxFileBytes)
 	if err != nil {
 		return err
 	}
@@ -119,7 +119,7 @@ func CheckPush(ctx context.Context, worktree string, c Capture, maxFileBytes int
 	if len(big) > 0 {
 		return &FileTooLargeError{Limit: maxFileBytes, Files: big}
 	}
-	subs, err := unpushedSubmodules(ctx, worktree, c.Tip())
+	subs, err := unpushedSubmodules(ctx, worktree, c.objectsEnv(), c.Tip())
 	if err != nil {
 		return err
 	}
@@ -132,9 +132,9 @@ func CheckPush(ctx context.Context, worktree string, c Capture, maxFileBytes int
 // unpushedSubmodules lists the submodules that commits origin lacks point at
 // a commit the submodule's remote does not have. A push sends only this
 // repository, so the target could not check those commits out.
-func unpushedSubmodules(ctx context.Context, worktree, tip string) ([]string, error) {
+func unpushedSubmodules(ctx context.Context, worktree string, env []string, tip string) ([]string, error) {
 	// -z keeps paths unquoted: each entry is ":<modes> <ids> <status>" then the path.
-	out, err := runGit(ctx, worktree, nil, nil, "log", "--format=", "--raw", "-z", "--no-abbrev", "--no-renames", tip, "--not", "--remotes=origin")
+	out, err := runGit(ctx, worktree, env, nil, "log", "--format=", "--raw", "-z", "--no-abbrev", "--no-renames", tip, "--not", "--remotes=origin")
 	if err != nil {
 		return nil, err
 	}

@@ -6,7 +6,7 @@ import { config, NOW, session, signals } from "./fixtures";
 describe("state report for ao cloud advise", () => {
 	it("reports coarse signals, thresholds and the strain verdict", () => {
 		const report = buildStateReport(
-			signals({ memory: { usedPct: 90, pressure: "warn" }, power: { onBattery: true, batteryPct: 40, charging: false }, thermal: "fair", lidClosedKeepAwake: true, runningLocalSessions: 3, entitlement: { entitled: false, freeCloud: { enabled: true, eligible: true, minutesTotal: 60, minutesUsed: 10, minutesLeft: 50, exhausted: false, idlePauseMinutes: 5 } } }),
+			signals({ memory: { usedPct: 90, pressure: "warn" }, disk: { freeGb: 3.26, totalGb: 500 }, power: { onBattery: true, batteryPct: 40, charging: false }, thermal: "fair", lidClosedKeepAwake: true, runningLocalSessions: 3, entitlement: { entitled: false, freeCloud: { enabled: true, eligible: true, minutesTotal: 60, minutesUsed: 10, minutesLeft: 50, exhausted: false, idlePauseMinutes: 5 } } }),
 			config(),
 			NOW,
 			[],
@@ -26,8 +26,21 @@ describe("state report for ao cloud advise", () => {
 			strained: true,
 			strainMemory: true,
 			strainBattery: true,
+			diskFreeGb: 3.3,
+			strainDisk: true,
 		});
-		expect(report.config).toMatchObject({ enabled: true, userEnabled: true, workersMin: 4, memoryUsedPct: 85, maxPerSession: 1 });
+		expect(report.config).toMatchObject({ enabled: true, userEnabled: true, workersMin: 4, memoryUsedPct: 85, diskFreeGb: 5, maxPerSession: 1 });
+	});
+
+	it.each([
+		["a large disk under the threshold", { freeGb: 4.9, totalGb: 500 }, true],
+		["a large disk with room", { freeGb: 5, totalGb: 500 }, false],
+		["a small disk mostly free", { freeGb: 1, totalGb: 2 }, false],
+		["a small disk nearly full", { freeGb: 0.1, totalGb: 2 }, true],
+		["a disk the daemon did not read", undefined, false],
+	])("counts %s", (_name, disk, strained) => {
+		const report = buildStateReport(signals({ disk }), config(), NOW, []);
+		expect(report.signals).toMatchObject({ strained, strainDisk: strained, strainMemory: false });
 	});
 
 	it("says, per running local session, whether a suggestion would show, ignoring its own turn", () => {

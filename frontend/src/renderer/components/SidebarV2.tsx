@@ -1,5 +1,6 @@
 import { WorkerLabelContext, useWorkerLabels } from "./WorkerLabelContext";
 import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestionSidebarBanner";
+import { ResourceStopSidebarNotice } from "./ResourceStopNotice";
 import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
@@ -45,7 +46,7 @@ import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./
 import { isArchivedSession } from "../lib/standalone-archive";
 import { hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useEdgeFade } from "../hooks/useEdgeFade";
-import { canResumeAgent, resumeAgentOnOpen } from "../hooks/useCanResumeAgent";
+import { canResumeAgent, warmUpStoppedAgent } from "../hooks/useCanResumeAgent";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
@@ -1269,7 +1270,9 @@ export const SidebarV2 = memo(function SidebarV2({
 					className="sidebar-expanded-chrome relative flex w-full min-w-46.5 flex-col"
 				>
 					<div className={FOOTER_UPDATES_CLASS}>
-						<CloudSuggestionSidebarBanner tabIndex={isCollapsed ? -1 : 0} />
+						<ResourceStopSidebarNotice tabIndex={isCollapsed ? -1 : 0}>
+							<CloudSuggestionSidebarBanner tabIndex={isCollapsed ? -1 : 0} />
+						</ResourceStopSidebarNotice>
 						<SidebarUpdateRow
 							onRequestInstall={openUpdateInstallPrompt}
 							status={updateStatus}
@@ -3103,7 +3106,7 @@ const SessionRow = memo(function SessionRow({
 	// on the row so the chat is ready when it opens; opening joins this request.
 	const warmUpAgent = () => {
 		if (!canPrefetch || session.needsResume || !hasTrustedApiBaseUrl() || !canResumeAgent(session)) return;
-		void resumeAgentOnOpen(session.id)
+		void warmUpStoppedAgent(queryClient, session.id)
 			.catch(() => {})
 			.finally(() => {
 				void refreshWorkspaces();

@@ -2610,6 +2610,7 @@ func (c *Controller) dispatch(
 		c.cancelSnapshot()
 		waitBaseline()
 		captureChatFault(ctx, err, c.harness, "chat_turn", "send")
+		c.observeFailure(ctx, err)
 		failFollowers("batch delivery to provider is uncertain: " + err.Error())
 		c.mu.Lock()
 		if c.dispatchingTurnID == turnID {
@@ -4509,6 +4510,7 @@ func (c *Controller) projectUnit(
 		c.log.Error("persistent chat projection stopped; provider retained for replay",
 			"session", c.sessionID, "kind", event.Kind, "error", err)
 		captureChatFault(ctx, err, c.harness, "chat_projection", "stop")
+		c.observeOwnWrite(ctx, err)
 		c.mu.Lock()
 		c.preserveProviderOnStop = true
 		c.state = ports.ChatControllerStopped
@@ -4526,7 +4528,14 @@ func (c *Controller) projectUnit(
 		c.log.Error("failed to project chat event",
 			"session", c.sessionID, "kind", event.Kind, "error", err)
 		captureChatFault(ctx, err, c.harness, "chat_projection", "")
+		if event.Kind == ports.ChatEventTurnCompleted {
+			c.observeOwnWrite(ctx, err)
+		}
 	} else if projected {
+		if event.Kind == ports.ChatEventTurnCompleted && settledTurnState(event) == domain.TurnStateFailed &&
+			(event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID()) {
+			c.observeFailure(ctx, event.Err)
+		}
 		c.afterProject(ctx, event, primaryTurn)
 	}
 	if lifecycle {

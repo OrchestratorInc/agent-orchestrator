@@ -94,6 +94,7 @@ import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFiles } from "./SessionFiles";
 import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
+import { ResourceStopSessionNotice } from "./ResourceStopNotice";
 import { FilesTopbarHostContext } from "./files-topbar-host";
 import { CloudFileContentPane } from "./CloudWorkspaceDiff";
 import { CloudSessionStartupError } from "./CloudSessionStartupError";
@@ -194,6 +195,7 @@ import { useSessionSwitchStore } from "../stores/session-switch-store";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useHostConnection } from "../hooks/useHostConnection";
+import { stoppedForResource } from "../lib/resource-stops";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
 import { localFileDetailFromInspect, resolveSessionWorkspacePath, sessionLocalFileQueryKey, sessionWorkspaceFilesQueryOptions, type FilesSource, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
@@ -945,6 +947,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		mutationKey: ["resume-agent", hostId ?? "local", sessionId],
 		mutationFn: async (id: string) => {
 			const opening = openedSession.current;
+			// Out of disk space or memory it would stop the same way, and take the reason off the screen.
+			if (!hostId && (await stoppedForResource(queryClient, id))) return;
 			try {
 				await resumeAgentOnOpen(id, hostId);
 			} catch (error) {
@@ -3605,6 +3609,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useEffect(() => {
 		if (floatingDetailsSession && (canDockQuickDetails || !quickDetailsShown || !floatingDetailsOpen)) setFloatingDetailsSession(undefined);
 	}, [canDockQuickDetails, floatingDetailsOpen, floatingDetailsSession, quickDetailsShown]);
+	const quickDetailsDocked = hasInspector && quickDetailsWanted && canDockQuickDetails ? "" : undefined;
 	const quickDetailsOffered = Boolean(session) && !session?.cloudOrigin;
 	const isQuickDetailsVisible = quickDetailsOffered && quickDetailsShown && (canDockQuickDetails || floatingDetailsOpen) && !quickDetailsEntering;
 
@@ -3947,6 +3952,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							data-testid="session-topbar-host"
 						/>
 						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body">
+						{/* Notices keep clear of a docked Quick Details card as the content below them does. */}
+						<div
+							className="flex shrink-0 flex-col"
+							data-slot="session-notices"
+							data-session-content=""
+							data-quick-details-docked={quickDetailsDocked}
+							data-quick-details-shown={isQuickDetailsVisible ? "" : undefined}
+							style={{ "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties}
+						>
 						{session ? <MoveBanner session={session} /> : null}
 						{session?.cloudOrigin && sessionIsActive(session) ? (
 							<BannerRow icon={<CloudMark />} title={t(session.cloudOrigin.walled ? "session.cloudOrigin.walled" : "remote.cloudAgents.full")} detail={t("session.cloudOrigin.startedBy", { name: session.cloudOrigin.name, project: session.cloudOrigin.projectName })}>
@@ -3955,8 +3969,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						) : null}
 						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
 						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
-						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}
+						{session && !session.cloud && !hostId ? (
+							<ResourceStopSessionNotice session={session}>
+								<CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} />
+							</ResourceStopSessionNotice>
+						) : null}
 						{session && freeCloudReason ? <FreeCloudUsedDock session={session} reason={freeCloudReason} /> : null}
+						</div>
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"
 							data-slot="session-content"
@@ -3964,7 +3983,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							// A docked Quick Details card makes room below the topbar only
 							// (styles.css pads this while the rail is closed; the rail trades
 							// it for its own column frame by frame across a handover).
-							data-quick-details-docked={hasInspector && quickDetailsWanted && canDockQuickDetails ? "" : undefined}
+							data-quick-details-docked={quickDetailsDocked}
 							// Shown with the inspector closed, in the same commit as the rail, so a
 							// session switch never paints the room beside an open sidebar.
 							data-quick-details-shown={isQuickDetailsVisible ? "" : undefined}

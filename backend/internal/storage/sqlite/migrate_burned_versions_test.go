@@ -376,6 +376,7 @@ var shippedMigrations = map[int64]string{
 	20261221150535087: "20261221150535087_session_cloud_origin.sql",
 	20261222063955221: "20261222063955221_orchestrator_prompt_launches.sql",
 	20261222090000782: "20261222090000782_bot_mentions.sql",
+	20261222174512104: "20261222174512104_cloud_offload.sql",
 	20261223095155257: "20261223095155257_allow_perplexity_harness.sql",
 	20261223150657288: "20261223150657288_session_search_stamp_indexes.sql",
 	20261223155716666: "20261223155716666_session_browser_temporary.sql",
@@ -384,6 +385,7 @@ var shippedMigrations = map[int64]string{
 	20261224165821249: "20261224165821249_orchestrator_open_wakes.sql",
 	20261224171214639: "20261224171214639_follow_up_turns.sql",
 	20261224200401603: "20261224200401603_transition_message_sender_name.sql",
+	20261224203705066: "20261224203705066_cloud_offload_plan_limit.sql",
 	20261225053208824: "20261225053208824_artifact_versions_by_artifact_id.sql",
 	20261225210433599: "20261225210433599_project_default_colors.sql",
 }
@@ -440,6 +442,9 @@ func burnedVersion(v int64) bool {
 		// 20261217180000000 and 20261218054600000 were drop_bots' draft numbers
 		// before main's migrations through 20261219190000000 landed above them.
 		v == 20261217180000000 || v == 20261218054600000 ||
+		// 20261216194917000 was cloud_offload's draft number before main's
+		// migrations through 20261221090000000 landed above it.
+		v == 20261216194917000 ||
 		// Draft numbers of the Freebuff harness migration.
 		v == 20261216120000000 || v == 20261217225826186 || v == 20261219171000000 ||
 		v == 20261219191000000 || v == 20261219201000000

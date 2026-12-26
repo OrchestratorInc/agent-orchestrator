@@ -231,6 +231,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSettingsResponse":                          "SettingsResponse",
 	"ControllersDesktopWorkspaceLocationResponse":          "DesktopWorkspaceLocationResponse",
 	"ControllersDesktopArtifactLocationResponse":           "DesktopArtifactLocationResponse",
+	"ControllersResourceStop":                              "ResourceStop",
+	"ControllersResourceDisk":                              "ResourceDisk",
+	"ControllersResourceStopsResponse":                     "ResourceStopsResponse",
+	"ControllersAgentExitRequest":                          "AgentExitRequest",
 	"ControllersCloudSuggestionSignals":                    "CloudSuggestionSignals",
 	"ControllersCloudSuggestionConfig":                     "CloudSuggestionConfig",
 	"ControllersCloudSuggestionSessionState":               "CloudSuggestionSessionState",
@@ -259,6 +263,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
 	"ControllersUpdateArchiveOnMergeRequest":               "UpdateArchiveOnMergeRequest",
+	"ControllersCloudOffloadSettings":                      "CloudOffloadSettings",
+	"ControllersUpdateCloudOffloadRequest":                 "UpdateCloudOffloadRequest",
 	"ControllersConversationSnapshotResponse":              "ConversationSnapshotResponse",
 	"ControllersConversationTurnResponse":                  "ConversationTurnResponse",
 	"ControllersConversationUsageLimitResponse":            "ConversationUsageLimitResponse",
@@ -1841,6 +1847,33 @@ func cloudSuggestionOperations() []operation {
 			resps:      append([]respUnit{{http.StatusAccepted, controllers.CloudSuggestionSubmitResponse{}}}, agentErrors...),
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/desktop/resource-stops", id: "listResourceStops", tag: "sessions",
+			summary: "List local agents that stopped because this computer ran out of disk space or memory",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ResourceStopsResponse{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/desktop/resource-stops/{sessionId}", id: "dismissResourceStop", tag: "sessions",
+			summary:    "Dismiss the notice about a session's stop",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/desktop/resource-stops/exits", id: "reportAgentExit", tag: "sessions",
+			summary: "Report how an agent process ended, from the helper that ran it",
+			reqBody: controllers.AgentExitRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPut, path: "/api/v1/desktop/cloud-suggestions/state", id: "reportCloudSuggestionState", tag: "sessions",
 			summary: "Report the desktop app's view of this computer and its suggestion verdicts",
 			reqBody: controllers.CloudSuggestionStateRequest{},
@@ -2416,6 +2449,18 @@ func shellTerminalOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/cloud-offload", id: "updateCloudOffload", tag: "settings",
+			summary: "Choose whether orchestrators may start cloud workers themselves, and how many",
+			reqBody: controllers.UpdateCloudOffloadRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},

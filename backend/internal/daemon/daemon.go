@@ -1255,6 +1255,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	sessMgr.SetComputerUseRemote(computerUse.CurrentTarget)
 	sessMgr.SetOrchestratorMode(settingsSvc.LoadOrchestratorMode)
+	// Orchestrator instructions do not depend on this setting: advise reads it live, so a change needs no restart.
+	settingsSvc.SetCloudOffloadObserver(func(_ context.Context, value settingssvc.CloudOffload, source string) {
+		emitCloudOffloadChanged(telemetrySink, value, source)
+	})
 	settingsSvc.SetOrchestratorModeChanged(func(context.Context, domain.OrchestratorMode) {
 		go func() {
 			refreshCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -1687,6 +1691,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		nativeSessions, _ = codewhaleAgent.(ports.AgentNativeSessionResolver)
 	}
 
+	resourceStops, resourceStopsDone := startResourceStops(ctx, cfg.DataDir, store, runtimeAdapter, sessMgr.SessionMutationInProgress, sessionSvc, settingsSvc, log)
+	lcStack.LCM.SetResourceStops(resourceStops)
+	defer func() {
+		stop()
+		<-resourceStopsDone
+	}()
+
 	// Terminal hooks pass the hook process gate: a Claude process other than
 	// the session's own must not replace its activity or transcript.
 	hookActivity := hookprocess.New(lcStack.LCM, store, runtimeAdapter, nil, log)
@@ -1819,6 +1830,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		BrowserChrome:            browserChrome,
 		Panes:                    paneBroker,
 		CloudSuggestions:         cloudsuggest.NewBroker(),
+		ResourceStops:            resourceStops,
 		LinkPreview:              linkpreviewsvc.New(nil),
 		PRPreview:                prPreview,
 		SessionSearch:            sessionSearchSvc,

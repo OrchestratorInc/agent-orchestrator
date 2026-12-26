@@ -24,6 +24,8 @@ export interface StateReport {
 		strained: boolean;
 		strainMemory: boolean;
 		strainBattery: boolean;
+		diskFreeGb?: number;
+		strainDisk: boolean;
 	};
 	config: Omit<CloudSuggestionsConfig, "lidClosed"> & { userEnabled: boolean };
 	sessions: { sessionId: string; wouldShow: boolean; blockedBy?: string; showing?: string }[];
@@ -79,12 +81,14 @@ export function buildStateReport(
 			strained: strain.strained,
 			strainMemory: strain.memory,
 			strainBattery: strain.battery,
+			strainDisk: strain.disk,
 		},
 		config: {
 			enabled: config.enabled,
 			userEnabled: signals.userEnabled !== false,
 			workersMin: config.workersMin,
 			memoryUsedPct: config.memoryUsedPct,
+			diskFreeGb: config.diskFreeGb,
 			onBattery: config.onBattery,
 			parallelSessionsMin: config.parallelSessionsMin,
 			longSessionMinutes: config.longSessionMinutes,
@@ -98,6 +102,7 @@ export function buildStateReport(
 	const out = report.signals;
 	if (signals.memory) out.memoryUsedPct = signals.memory.usedPct;
 	if (signals.memory?.pressure) out.memoryPressure = signals.memory.pressure;
+	if (signals.disk) out.diskFreeGb = Math.round(signals.disk.freeGb * 10) / 10;
 	if (signals.power?.onBattery !== undefined) out.onBattery = signals.power.onBattery;
 	if (signals.power?.batteryPct !== undefined) out.batteryPct = signals.power.batteryPct;
 	if (signals.power?.charging !== undefined) out.charging = signals.power.charging;

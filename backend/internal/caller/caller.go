@@ -15,6 +15,10 @@ import (
 // Header names the calling AO session on a CLI request to the daemon.
 const Header = "X-AO-Caller-Session"
 
+// AgentHeader says an agent's session made the call from another machine (--host). Its session id is not sent there: it
+// could be the id of one of that machine's own sessions.
+const AgentHeader = "X-AO-Caller-Agent"
+
 // HostHeader carries --host to a daemon whose run-file says it is hosted.
 const HostHeader = "X-AO-Host"
 

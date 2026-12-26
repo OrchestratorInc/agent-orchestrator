@@ -5,6 +5,7 @@ import type { EntitlementSignal } from "../types";
 import { emptyHistory } from "../history";
 import { cloudAccountSignal } from "../signals/cloud-account";
 import { configSignal } from "../signals/config";
+import { diskSignal } from "../signals/disk";
 import { entitlementSignal } from "../signals/entitlement";
 import type { SignalEnvironment, SignalProvider } from "../signals/environment";
 import { lidClosedSignal } from "../signals/lid-closed";
@@ -59,6 +60,11 @@ describe("signal providers", () => {
 		await expect(read(memorySignal, env())).resolves.toBeUndefined();
 	});
 
+	it("disk: the daemon's reading, in GiB", () => {
+		expect(read(diskSignal, env({ disk: { freeBytes: 2 * 1024 ** 3, totalBytes: 100 * 1024 ** 3 } }))).toEqual({ freeGb: 2, totalGb: 100 });
+		expect(read(diskSignal, env())).toBeUndefined();
+	});
+
 	it("power: powerMonitor for the source, the Battery API for level and charging", async () => {
 		const readSystemLoad = async () => ({ memory: { usedPct: 1, source: "free" as const }, onBattery: true, readAt: NOW });
 		await expect(read(powerSignal, env({ readSystemLoad, readBattery: async () => ({ level: 0.184, charging: false }) }))).resolves.toEqual({ onBattery: true, batteryPct: 18, charging: false });
@@ -76,6 +82,12 @@ describe("signal providers", () => {
 	it("lid closed: the keep-awake setting", () => {
 		expect(read(lidClosedSignal, env({ lidClosedKeepAwake: true }))).toBe(true);
 		expect(read(lidClosedSignal, env())).toBeUndefined();
+	});
+
+	it("sessions: a move left unfinished with its agent stopped is moving only while its dialog is open", () => {
+		const left = ws({ id: "w1", moveStarted: "m1", activity: { state: "exited" } as WorkspaceSession["activity"] });
+		expect(sessionFact(left, "p1", new Set())).toMatchObject({ running: false, moving: false });
+		expect(sessionFact(left, "p1", new Set(["w1"])).moving).toBe(true);
 	});
 
 	it("sessions: local facts, cloud projects left out", () => {

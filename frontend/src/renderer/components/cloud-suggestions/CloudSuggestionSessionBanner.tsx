@@ -39,7 +39,7 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 				{plan ? (
 					<div className="min-w-0 flex-[1_1_16rem]">
 						<p className="text-sm font-medium leading-snug text-foreground">{copy.title}</p>
-						<p className="mt-0.5 text-xs leading-snug text-muted-foreground">{copy.reason}</p>
+						{copy.reason ? <p className="mt-0.5 text-xs leading-snug text-muted-foreground">{copy.reason}</p> : null}
 						{copy.price ? (
 							<p className="mt-0.5 text-xs tabular-nums text-muted-foreground" data-testid="cloud-suggestion-price">
 								{copy.price}

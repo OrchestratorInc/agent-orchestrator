@@ -203,6 +203,8 @@ type AppSetting struct {
 	OrchestratorNeedsYouNotifications bool
 	OrchestratorRoutineNotifications  bool
 	StandaloneDefault                 string
+	CloudOffload                      bool
+	CloudOffloadWorkerLimit           sql.NullInt64
 }
 
 type Automation struct {

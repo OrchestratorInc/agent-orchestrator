@@ -6445,6 +6445,76 @@ paths:
       summary: Report the desktop app's view of this computer and its suggestion verdicts
       tags:
       - sessions
+  /api/v1/desktop/resource-stops:
+    get:
+      operationId: listResourceStops
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceStopsResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List local agents that stopped because this computer ran out of disk
+        space or memory
+      tags:
+      - sessions
+  /api/v1/desktop/resource-stops/{sessionId}:
+    delete:
+      operationId: dismissResourceStop
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Dismiss the notice about a session's stop
+      tags:
+      - sessions
+  /api/v1/desktop/resource-stops/exits:
+    post:
+      operationId: reportAgentExit
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentExitRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report how an agent process ended, from the helper that ran it
+      tags:
+      - sessions
   /api/v1/desktop/sessions/{sessionId}/artifacts:
     get:
       operationId: getDesktopSessionArtifacts
@@ -22908,6 +22978,50 @@ paths:
         on, or off'
       tags:
       - settings
+  /api/v1/settings/cloud-offload:
+    patch:
+      operationId: updateCloudOffload
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCloudOffloadRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Choose whether orchestrators may start cloud workers themselves, and
+        how many
+      tags:
+      - settings
   /api/v1/settings/cloud-skills/local:
     get:
       operationId: listLocalSkills
@@ -25539,6 +25653,33 @@ components:
       - defaultAuthStyle
       - supportsModel
       type: object
+    AgentExitRequest:
+      properties:
+        at:
+          format: date-time
+          type: string
+        exitCode:
+          format: int64
+          type: integer
+        launchId:
+          description: The terminal launch that ended; absent for a chat.
+          type: string
+        memoryCritical:
+          description: Memory was critical just after the exit.
+          type: boolean
+        output:
+          description: The end of the process's error output.
+          type: string
+        sessionId:
+          type: string
+        signal:
+          description: The Unix signal that ended it.
+          type: integer
+      required:
+      - sessionId
+      - exitCode
+      - at
+      type: object
     AgentInfo:
       properties:
         authStatus:
@@ -27800,7 +27941,7 @@ components:
           $ref: '#/components/schemas/CloudSuggestionRequestView'
           description: This session's latest request and what the user did with it.
         reasons:
-          description: 'Why it would help: memory_high, on_battery, many_sessions,
+          description: 'Why it would help: memory_high, disk_low, on_battery, many_sessions,
             battery_low.'
           items:
             type: string
@@ -27828,6 +27969,25 @@ components:
       - recommend
       - reasons
       - wouldShow
+      type: object
+    CloudOffloadSettings:
+      properties:
+        enabled:
+          description: Orchestrators may start worker sessions in Orchestrator Cloud
+            themselves when this computer is busy, within the person's plan. Off by
+            default.
+          type: boolean
+        maxCloudWorkers:
+          description: 'The person''s own limit on cloud worker sessions at once.
+            Null, the default: no limit besides their plan''s.'
+          maximum: 20
+          minimum: 1
+          type:
+          - "null"
+          - integer
+      required:
+      - enabled
+      - maxCloudWorkers
       type: object
     CloudSpawnOrigin:
       properties:
@@ -27892,6 +28052,10 @@ components:
       properties:
         batteryLowPct:
           type: integer
+        diskFreeGb:
+          description: Free space under this many GiB, or under a tenth of a smaller
+            disk, counts as strain.
+          type: integer
         enabled:
           description: Cloud suggestions are on for the organization.
           type: boolean
@@ -27910,8 +28074,8 @@ components:
         snoozeDays:
           type: integer
         userEnabled:
-          description: 'The user''s switch: Suggest Orchestrator Cloud when this Mac
-            is busy.'
+          description: The user's choice for when this computer is busy is not to
+            do nothing.
           type: boolean
         workersMin:
           type: integer
@@ -27927,6 +28091,7 @@ components:
       - snoozeDays
       - maxPerSession
       - requireGithubRemote
+      - diskFreeGb
       type: object
     CloudSuggestionOutcomeRequest:
       properties:
@@ -28038,6 +28203,11 @@ components:
           type:
           - "null"
           - boolean
+        diskFreeGb:
+          description: Room left, in GiB, on the tightest disk local agents use.
+          type:
+          - "null"
+          - number
         entitled:
           description: The Cloud organization has a plan that runs cloud sessions.
           type:
@@ -28080,12 +28250,15 @@ components:
         strainBattery:
           description: On battery, and running on battery counts as strain.
           type: boolean
+        strainDisk:
+          description: That disk is under the threshold.
+          type: boolean
         strainMemory:
           description: Memory is at or over the threshold.
           type: boolean
         strained:
           description: 'This computer counts as strained: memory at or over the threshold,
-            or on battery when that counts.'
+            a disk under its threshold, or on battery when that counts.'
           type: boolean
         thermal:
           description: macOS thermal state.
@@ -28101,6 +28274,7 @@ components:
       - strained
       - strainMemory
       - strainBattery
+      - strainDisk
       type: object
     CloudSuggestionStateRequest:
       properties:
@@ -37334,6 +37508,54 @@ components:
       required:
       - state
       type: object
+    ResourceDisk:
+      properties:
+        freeBytes:
+          description: What a program can still write, counting space the system frees
+            by itself.
+          format: int64
+          type: integer
+        totalBytes:
+          format: int64
+          type: integer
+      required:
+      - freeBytes
+      - totalBytes
+      type: object
+    ResourceStop:
+      properties:
+        cause:
+          enum:
+          - out_of_disk
+          - out_of_memory
+          type: string
+        name:
+          description: The session's name when it stopped.
+          type: string
+        projectId:
+          type: string
+        sessionId:
+          type: string
+        stoppedAt:
+          format: date-time
+          type: string
+      required:
+      - sessionId
+      - cause
+      - stoppedAt
+      type: object
+    ResourceStopsResponse:
+      properties:
+        disk:
+          $ref: '#/components/schemas/ResourceDisk'
+          description: Absent when free space could not be read.
+        stops:
+          items:
+            $ref: '#/components/schemas/ResourceStop'
+          type: array
+      required:
+      - stops
+      type: object
     RestoreArtifactVersionRequest:
       properties:
         path:
@@ -40010,6 +40232,8 @@ components:
           type: string
         cloudEnabled:
           type: boolean
+        cloudOffload:
+          $ref: '#/components/schemas/CloudOffloadSettings'
         commitAttribution:
           description: 'Beta: new sessions add a Co-authored-by: orchestrator-inc[bot]
             trailer to commits and an Generated by Orchestrator line to PR bodies,
@@ -40087,6 +40311,7 @@ components:
       - orchestratorNotifications
       - archiveOnMerge
       - sessionRetentionDays
+      - cloudOffload
       - cloudEnabled
       - cloudControlPlaneUrl
       - trackerIntakeEnabled
@@ -41879,6 +42104,30 @@ components:
           - boolean
       required:
       - enabled
+      type: object
+    UpdateCloudOffloadRequest:
+      properties:
+        enabled:
+          description: 'Turn offload on or off. Only the person may turn it on: a
+            request from an agent session is refused.'
+          type:
+          - "null"
+          - boolean
+        maxCloudWorkers:
+          description: 'The person''s own cloud worker limit. Null removes it, leaving
+            the plan''s; absent keeps it. Only the person may raise or remove it:
+            a request from an agent session may only lower it.'
+          maximum: 20
+          minimum: 1
+          type:
+          - "null"
+          - integer
+        source:
+          description: Where the change was made, reported in telemetry.
+          enum:
+          - app
+          - cli
+          type: string
       type: object
     UpdateCommitAttributionRequest:
       properties:

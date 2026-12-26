@@ -33,6 +33,7 @@ var jsonRefused = map[string]string{
 	"ao artifact":                jsonRefusedGroup,
 	"ao service":                 jsonRefusedGroup,
 	"ao task":                    jsonRefusedGroup,
+	"ao cloud offload":           jsonRefusedGroup,
 	"ao daemon":                  jsonRefusedInternal,
 	"ao pty-host":                jsonRefusedInternal,
 	"ao chat-host":               jsonRefusedInternal,

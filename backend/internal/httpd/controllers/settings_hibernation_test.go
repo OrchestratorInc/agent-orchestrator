@@ -18,7 +18,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/skillbridge"
 )
@@ -417,5 +420,99 @@ func TestSettingsCommitAttributionRequiresBoolean(t *testing.T) {
 	var got SettingsResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || !got.CommitAttribution || !svc.commitAttribution {
 		t.Fatalf("status=%d response=%+v err=%v", w.Code, got, err)
+	}
+}
+
+type cloudOffloadSettingsService struct {
+	hibernationSettingsService
+	changes []settingssvc.CloudOffloadChange
+	err     error
+}
+
+func (s *cloudOffloadSettingsService) SetCloudOffload(_ context.Context, change settingssvc.CloudOffloadChange) (settingssvc.Snapshot, error) {
+	s.changes = append(s.changes, change)
+	if s.err != nil {
+		return settingssvc.Snapshot{}, s.err
+	}
+	value := settingssvc.CloudOffload{Enabled: true, MaxWorkers: 2}
+	if change.MaxWorkers != nil {
+		value.MaxWorkers = *change.MaxWorkers
+	}
+	if change.ClearMaxWorkers {
+		value.MaxWorkers = 0
+	}
+	return settingssvc.Snapshot{CloudOffload: value}, nil
+}
+
+// A null limit removes it and an absent one keeps it; the answer says null for no limit.
+func TestSettingsCloudOffloadTellsANullLimitFromAnAbsentOne(t *testing.T) {
+	for body, want := range map[string]struct {
+		clear bool
+		max   string
+	}{
+		`{"enabled":true}`:                           {false, `"maxCloudWorkers":2`},
+		`{"enabled":true,"maxCloudWorkers":5}`:       {false, `"maxCloudWorkers":5`},
+		`{"maxCloudWorkers":null}`:                   {true, `"maxCloudWorkers":null`},
+		`{"maxCloudWorkers": null, "enabled": true}`: {true, `"maxCloudWorkers":null`},
+	} {
+		svc := &cloudOffloadSettingsService{}
+		w := httptest.NewRecorder()
+		(&SettingsController{Svc: svc}).setCloudOffload(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/cloud-offload", strings.NewReader(body)))
+		if w.Code != http.StatusOK || len(svc.changes) != 1 || svc.changes[0].ClearMaxWorkers != want.clear || !strings.Contains(w.Body.String(), want.max) {
+			t.Fatalf("%s: status=%d changes=%+v body=%s", body, w.Code, svc.changes, w.Body.String())
+		}
+	}
+}
+
+// The service refuses an agent's change that turns offload on, so the route
+// must mark every agent caller: a session's CLI, its browser capability, and an agent token.
+func TestSettingsCloudOffloadMarksAgentCallersAndTheSource(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		header     string
+		token      bool
+		source     string
+		wantAgent  bool
+		wantSource string
+	}{
+		{name: "the app", source: "app", wantSource: "app"},
+		{name: "the CLI outside a session", source: "cli", wantSource: "cli"},
+		{name: "an agent session's CLI", header: caller.Header, source: "cli", wantAgent: true, wantSource: "cli"},
+		{name: "an agent session's capability", header: browserCapabilityHeader, wantAgent: true, wantSource: "other"},
+		{name: "an agent session on another machine", header: caller.AgentHeader, source: "cli", wantAgent: true, wantSource: "cli"},
+		{name: "an agent token", token: true, source: "anything", wantAgent: true, wantSource: "other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &cloudOffloadSettingsService{}
+			c := &SettingsController{Svc: svc}
+			req := httptest.NewRequest(http.MethodPatch, "/api/v1/settings/cloud-offload", strings.NewReader(`{"enabled":true,"source":"`+tc.source+`"}`))
+			if tc.header != "" {
+				req.Header.Set(tc.header, "aa-orchestrator")
+			}
+			if tc.token {
+				req = req.WithContext(access.WithCaller(req.Context(), access.Caller{Kind: access.CallerToken, ID: "tok"}))
+			}
+			w := httptest.NewRecorder()
+			c.setCloudOffload(w, req)
+			var got SettingsResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || !got.CloudOffload.Enabled || got.CloudOffload.MaxCloudWorkers == nil || *got.CloudOffload.MaxCloudWorkers != 2 {
+				t.Fatalf("status=%d body=%s err=%v", w.Code, w.Body.String(), err)
+			}
+			if len(svc.changes) != 1 || svc.changes[0].FromAgent != tc.wantAgent || svc.changes[0].Source != tc.wantSource {
+				t.Fatalf("changes = %+v, want fromAgent=%v source=%s", svc.changes, tc.wantAgent, tc.wantSource)
+			}
+		})
+	}
+}
+
+func TestSettingsCloudOffloadAnswersTheRefusalAsForbidden(t *testing.T) {
+	svc := &cloudOffloadSettingsService{err: apierr.Forbidden("CLOUD_OFFLOAD_REQUIRES_USER", "only the user")}
+	c := &SettingsController{Svc: svc}
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/settings/cloud-offload", strings.NewReader(`{"enabled":true}`))
+	req.Header.Set(caller.Header, "aa-orchestrator")
+	c.setCloudOffload(w, req)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "CLOUD_OFFLOAD_REQUIRES_USER") {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 }

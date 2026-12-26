@@ -714,7 +714,7 @@ the report. Re-running skips rows that already exist.
 | `ao session ls`                     | `GET /api/v1/sessions` plus per-session PR summaries; shows branch, PR, CI, review, unresolved threads, activity, and age. `--mine` (inside a session) adds `parentSessionId=$AO_SESSION_ID`. |
 | `ao session get <id>`               | `GET /api/v1/sessions/{id}`. `--transcript N` also reads `GET /api/v1/sessions/{id}/conversation` for chat sessions on the local daemon. |
 | `ao session interrupt <id>`         | `POST /api/v1/sessions/{id}/conversation/interrupt` |
-| `ao session kill <id>`              | `POST /api/v1/sessions/{id}/kill`              |
+| `ao session kill <id>`              | `POST /api/v1/sessions/{id}/kill`; with `--host cloud`, Orchestrator Cloud's `DELETE /orgs/{org}/sessions/{id}` |
 | `ao session restore <id>`           | `POST /api/v1/sessions/{id}/restore`           |
 | `ao session exit-agent <id>`        | `POST /api/v1/sessions/{id}/exit-agent`        |
 | `ao session resume-agent <id>`      | `POST /api/v1/sessions/{id}/resume-agent`      |
@@ -747,7 +747,9 @@ the report. Re-running skips rows that already exist.
 | `ao artifact shares [<session>]`    | `GET /api/v1/share-links`, then Orchestrator Cloud's `GET /me/artifact-shares` and each link's grants |
 | `ao render <file.html>`             | `POST /api/v1/sessions/{id}/renders` (`/renders/check` validates first) |
 | `ao pane ls/split/run/read/send/close/interrupt/remove/ungroup/focus` | `/api/v1/sessions/{id}/panes`, `/panes/input`, `/panes/output` |
-| `ao cloud advise [--workers N]`     | `GET /api/v1/desktop/cloud-suggestions/sessions/{id}/advice`; needs the session capability |
+| `ao cloud advise [--workers N]`     | `GET /api/v1/settings`, then `GET /api/v1/desktop/cloud-suggestions/sessions/{id}/advice`; needs the session capability. A disk that is running low counts as strain (`strainDisk`, `diskFreeGb`), as low memory does. While cloud offload is on, its `offload` block also reads Orchestrator Cloud's `/billing` (one call, at most 15 s) with the `ao login` sign-in |
+| `ao cloud offload on/off/status [--max N\|none]` | `GET /api/v1/settings`, `PATCH /api/v1/settings/cloud-offload`. By default the plan alone limits the cloud workers: `--max N` (1 to 20) sets a lower limit, `--max none` sends `maxCloudWorkers: null`, which removes it, and without `--max` it stays as it is. Turning it on, or raising or removing `--max`, from inside an agent session is refused (exit `5`) |
+| `ao task start --worker --host cloud` (inside an agent session, cloud offload on) | Under the machine-wide `cloud-offload.lock` in the data dir: `GET /billing`, then `POST /sessions` only if the plan has room (`plan_full` otherwise) and, when the person set `maxCloudWorkers`, the account's live cloud workers (every one, billed to the plan or not) are under it (`user_limit` otherwise); a control plane that does not report that count refuses as `cloud_unavailable`, unless neither the plan nor the person sets a limit; otherwise refused (exit `5`) and nothing is created |
 | `ao cloud suggest --reason ...`     | `POST /api/v1/desktop/cloud-suggestions/sessions/{id}/requests`; the desktop app applies its gates and caps |
 | `ao device setup/status`            | `POST /api/v1/devices/setup`, `GET /api/v1/devices` |
 | `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}`. `install` without a path runs the project's `@expo/fingerprint` and installs the build saved for that native code; `launch --dev-server <port>` points a debug app at that port |

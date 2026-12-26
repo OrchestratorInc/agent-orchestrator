@@ -7,6 +7,7 @@ package gen
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -14,7 +15,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default, cloud_offload, cloud_offload_worker_limit FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -43,6 +44,8 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.OrchestratorNeedsYouNotifications,
 		&i.OrchestratorRoutineNotifications,
 		&i.StandaloneDefault,
+		&i.CloudOffload,
+		&i.CloudOffloadWorkerLimit,
 	)
 	return i, err
 }
@@ -128,6 +131,21 @@ type SetClaudeInChromeParams struct {
 
 func (q *Queries) SetClaudeInChrome(ctx context.Context, arg SetClaudeInChromeParams) error {
 	_, err := q.db.ExecContext(ctx, setClaudeInChrome, arg.ClaudeInChrome, arg.UpdatedAt)
+	return err
+}
+
+const setCloudOffload = `-- name: SetCloudOffload :exec
+UPDATE app_settings SET cloud_offload = ?, cloud_offload_worker_limit = ?, updated_at = ? WHERE id = 1
+`
+
+type SetCloudOffloadParams struct {
+	CloudOffload            bool
+	CloudOffloadWorkerLimit sql.NullInt64
+	UpdatedAt               time.Time
+}
+
+func (q *Queries) SetCloudOffload(ctx context.Context, arg SetCloudOffloadParams) error {
+	_, err := q.db.ExecContext(ctx, setCloudOffload, arg.CloudOffload, arg.CloudOffloadWorkerLimit, arg.UpdatedAt)
 	return err
 }
 

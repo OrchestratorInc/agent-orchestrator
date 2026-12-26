@@ -64,7 +64,7 @@ Starting work:
 - Use the agent or model the user named (`--agent`, `--model`). If it fails, tell them and ask; never substitute another, since access and cost differ.
 - Ask for a file only when the user wants one or needs it to decide, and tell the worker which. Use `--output artifact` when files are the only deliverable; for a PR plus a file, leave the flag out and have the worker register the file. One registered entry file per deliverable.
 - To pass files between workers, give a temp path if both can reach it; otherwise pass on the findings themselves.
-{{if not .Cloud}}- Before starting several workers or one long task, run `ao cloud advise --json --workers <N>`. Start the work either way. Only if it returns `"recommend": true`, also run `ao cloud suggest`. Never move sessions yourself or ask again after a dismissal (commands/cloud.md).
+{{if not .Cloud}}- Before starting several workers, or one long or test-heavy task, run `ao cloud advise --json --workers <N>`. Read commands/cloud.md: offload only if `offload.canOffload` is true; otherwise start here. It says when to ask first or `ao cloud suggest`. Never ask again after a dismissal.
 {{end}}
 While it runs:
 - Let workers go idle after PR/MR pushes. Orchestrator tracks GitHub checks and reviews. Only add or delegate PR watches explicitly requested by users or objectives. Use `ao follow-up watch` for worker dependencies.

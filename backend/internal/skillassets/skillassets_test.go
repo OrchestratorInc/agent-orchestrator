@@ -459,3 +459,25 @@ func TestEmbeddedOrchestratorV2CatalogIsScoped(t *testing.T) {
 		}
 	}
 }
+
+// The V2 orchestrator's prompt only names cloud offload; the rules it works by
+// are in this guide.
+func TestEmbeddedCloudGuidanceHoldsTheOffloadRules(t *testing.T) {
+	body, err := files.ReadFile("using-ao/commands/cloud.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guide := strings.Join(strings.Fields(string(body)), " ")
+	for _, want := range []string{
+		"Only then, and only when `offload.reason` is `not_enabled`, run `ao cloud suggest`.",
+		"`workersLeft`: how many more cloud workers you may start now",
+		"run advise again before each further offload",
+		"Ask the user first, once for all such tasks, in two cases: they asked for the cloud, or the `reason` is `plan_full` or `user_limit` and this computer is strained.",
+		"By default the plan alone limits the cloud workers.",
+		"Only the user turns offload on, sets a higher limit of their own",
+	} {
+		if !strings.Contains(guide, want) {
+			t.Errorf("cloud guide is missing %q", want)
+		}
+	}
+}

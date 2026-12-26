@@ -2149,6 +2149,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/desktop/resource-stops": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List local agents that stopped because this computer ran out of disk space or memory */
+        get: operations["listResourceStops"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/resource-stops/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Dismiss the notice about a session's stop */
+        delete: operations["dismissResourceStop"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/resource-stops/exits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report how an agent process ended, from the helper that ran it */
+        post: operations["reportAgentExit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/desktop/sessions/{sessionId}/artifacts": {
         parameters: {
             query?: never;
@@ -7221,6 +7272,23 @@ export interface paths {
         patch: operations["updateClaudeInChrome"];
         trace?: never;
     };
+    "/api/v1/settings/cloud-offload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Choose whether orchestrators may start cloud workers themselves, and how many */
+        patch: operations["updateCloudOffload"];
+        trace?: never;
+    };
     "/api/v1/settings/cloud-skills/local": {
         parameters: {
             query?: never;
@@ -8337,6 +8405,21 @@ export interface components {
             models?: string[];
             supportsModel: boolean;
         };
+        AgentExitRequest: {
+            /** Format: date-time */
+            at: string;
+            /** Format: int64 */
+            exitCode: number;
+            /** @description The terminal launch that ended; absent for a chat. */
+            launchId?: string;
+            /** @description Memory was critical just after the exit. */
+            memoryCritical?: boolean;
+            /** @description The end of the process's error output. */
+            output?: string;
+            sessionId: string;
+            /** @description The Unix signal that ended it. */
+            signal?: number;
+        };
         AgentInfo: {
             /**
              * @description Auth probe result. authorized means a provider round-trip accepted the credential; configured means a credential exists locally but was never validated, and must not be presented as ready; spawn remains the authoritative validation point.
@@ -9249,7 +9332,7 @@ export interface components {
             config?: components["schemas"]["CloudSuggestionConfig"];
             /** @description This session's latest request and what the user did with it. */
             lastRequest?: components["schemas"]["CloudSuggestionRequestView"];
-            /** @description Why it would help: memory_high, on_battery, many_sessions, battery_low. */
+            /** @description Why it would help: memory_high, disk_low, on_battery, many_sessions, battery_low. */
             reasons: string[];
             /** @description Moving this work to Orchestrator Cloud would help and a suggestion would show: run ao cloud suggest. */
             recommend: boolean;
@@ -9261,6 +9344,12 @@ export interface components {
             signals?: components["schemas"]["CloudSuggestionSignals"];
             /** @description A suggestion would show if asked now. */
             wouldShow: boolean;
+        };
+        CloudOffloadSettings: {
+            /** @description Orchestrators may start worker sessions in Orchestrator Cloud themselves when this computer is busy, within the person's plan. Off by default. */
+            enabled: boolean;
+            /** @description The person's own limit on cloud worker sessions at once. Null, the default: no limit besides their plan's. */
+            maxCloudWorkers: null | number;
         };
         CloudSpawnOrigin: {
             name: string;
@@ -9285,6 +9374,8 @@ export interface components {
         };
         CloudSuggestionConfig: {
             batteryLowPct: number;
+            /** @description Free space under this many GiB, or under a tenth of a smaller disk, counts as strain. */
+            diskFreeGb: number;
             /** @description Cloud suggestions are on for the organization. */
             enabled: boolean;
             longSessionMinutes: number;
@@ -9294,7 +9385,7 @@ export interface components {
             parallelSessionsMin: number;
             requireGithubRemote: boolean;
             snoozeDays: number;
-            /** @description The user's switch: Suggest Orchestrator Cloud when this Mac is busy. */
+            /** @description The user's choice for when this computer is busy is not to do nothing. */
             userEnabled: boolean;
             workersMin: number;
         };
@@ -9345,6 +9436,8 @@ export interface components {
             batteryPct?: null | number;
             /** @description The battery is charging. */
             charging?: null | boolean;
+            /** @description Room left, in GiB, on the tightest disk local agents use. */
+            diskFreeGb?: null | number;
             /** @description The Cloud organization has a plan that runs cloud sessions. */
             entitled?: null | boolean;
             /** @description Free Orchestrator Cloud minutes left, when the organization has a free allowance. */
@@ -9366,9 +9459,11 @@ export interface components {
             signedIn: boolean;
             /** @description On battery, and running on battery counts as strain. */
             strainBattery: boolean;
+            /** @description That disk is under the threshold. */
+            strainDisk: boolean;
             /** @description Memory is at or over the threshold. */
             strainMemory: boolean;
-            /** @description This computer counts as strained: memory at or over the threshold, or on battery when that counts. */
+            /** @description This computer counts as strained: memory at or over the threshold, a disk under its threshold, or on battery when that counts. */
             strained: boolean;
             /**
              * @description macOS thermal state.
@@ -13022,6 +13117,30 @@ export interface components {
             /** @enum {string} */
             state: "unchanged" | "changed" | "unavailable" | "moved";
         };
+        ResourceDisk: {
+            /**
+             * Format: int64
+             * @description What a program can still write, counting space the system frees by itself.
+             */
+            freeBytes: number;
+            /** Format: int64 */
+            totalBytes: number;
+        };
+        ResourceStop: {
+            /** @enum {string} */
+            cause: "out_of_disk" | "out_of_memory";
+            /** @description The session's name when it stopped. */
+            name?: string;
+            projectId?: string;
+            sessionId: string;
+            /** Format: date-time */
+            stoppedAt: string;
+        };
+        ResourceStopsResponse: {
+            /** @description Absent when free space could not be read. */
+            disk?: components["schemas"]["ResourceDisk"];
+            stops: components["schemas"]["ResourceStop"][];
+        };
         RestoreArtifactVersionRequest: {
             /** @description Artifact-directory-relative file path, as listed in the session's artifactFiles. */
             path: string;
@@ -14052,6 +14171,7 @@ export interface components {
             client: string;
             cloudControlPlaneUrl: string;
             cloudEnabled: boolean;
+            cloudOffload: components["schemas"]["CloudOffloadSettings"];
             /** @description Beta: new sessions add a Co-authored-by: orchestrator-inc[bot] trailer to commits and an Generated by Orchestrator line to PR bodies, unless the project turns them off. */
             commitAttribution: boolean;
             /** @description New chat sessions get tools to drive desktop apps through Cua Driver (Settings, Computer use agents). */
@@ -14788,6 +14908,17 @@ export interface components {
         };
         UpdateChatHibernationRequest: {
             enabled: null | boolean;
+        };
+        UpdateCloudOffloadRequest: {
+            /** @description Turn offload on or off. Only the person may turn it on: a request from an agent session is refused. */
+            enabled?: null | boolean;
+            /** @description The person's own cloud worker limit. Null removes it, leaving the plan's; absent keeps it. Only the person may raise or remove it: a request from an agent session may only lower it. */
+            maxCloudWorkers?: null | number;
+            /**
+             * @description Where the change was made, reported in telemetry.
+             * @enum {string}
+             */
+            source?: "app" | "cli";
         };
         UpdateCommitAttributionRequest: {
             enabled: null | boolean;
@@ -23692,6 +23823,105 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CloudSuggestionStateRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listResourceStops: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceStopsResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    dismissResourceStop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    reportAgentExit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentExitRequest"];
             };
         };
         responses: {
@@ -43491,6 +43721,66 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateCloudOffload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCloudOffloadRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

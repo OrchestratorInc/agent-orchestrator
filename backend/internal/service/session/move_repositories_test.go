@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
+	"github.com/aoagents/agent-orchestrator/backend/internal/diskspace"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -431,6 +432,69 @@ func TestMoveRetriesAfterAPushFailedHalfWay(t *testing.T) {
 		if repo.Directory == "web" && originBranch(t, origins, "web", movedBranch) != repo.Tip {
 			t.Fatalf("web = %+v is not on origin", repo)
 		}
+	}
+}
+
+func TestMoveOfSeveralRepositoriesNeedsRoomForAllOfThem(t *testing.T) {
+	origins := newOrigins(t)
+	c := newComputer(t, origins)
+	c.start("ws-1", movedBranch, false)
+	for _, repo := range []string{"api", "web"} {
+		moveWrite(t, filepath.Join(c.dir(repo), "big.bin"), strings.Repeat("x", 4<<20))
+	}
+	stored := func() string {
+		t.Helper()
+		var names []string
+		for _, repo := range []string{"", "api", "docs", "web"} {
+			if err := filepath.WalkDir(filepath.Join(c.root, repo, ".git", "objects"), func(path string, _ os.DirEntry, err error) error {
+				names = append(names, path)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return strings.Join(names, "\n")
+	}
+	preview := func() error {
+		_, err := c.svc.PreviewMove(context.Background(), "ws-1", true)
+		return err
+	}
+	var free uint64
+	c.svc.readVolume = func(string) (diskspace.Volume, error) {
+		return diskspace.Volume{ID: "one", Total: 1 << 30, Free: free}, nil
+	}
+	c.svc.reclaimable = func(_ string, v diskspace.Volume) diskspace.Volume { return v }
+	objects := stored()
+
+	// Room for either big file, not for both.
+	free = 8 << 20
+	for name, move := range map[string]func() error{"preview": preview, "export": func() error { _, err := c.export(); return err }} {
+		refusal := moveRefusal(t, move())
+		if refusal.Code != "MOVE_NO_SPACE" || refusal.Details["freeBytes"] != free || refusal.Details["neededBytes"].(uint64) < 8<<20 {
+			t.Fatalf("%s = %s %q %v", name, refusal.Code, refusal.Message, refusal.Details)
+		}
+	}
+	if got := stored(); got != objects {
+		t.Fatalf("a refused move wrote to the full disk:\n%s\nwant\n%s", got, objects)
+	}
+	if c.st.sessions["ws-1"].MoveStarted != "" {
+		t.Fatal("a refused move was recorded")
+	}
+
+	free = 100 << 20
+	moveGit(t, c.dir("web"), "config", "remote.origin.pushurl", filepath.Join(origins, "gone.git"))
+	if preview() == nil {
+		t.Fatal("preview passed though web cannot be pushed")
+	}
+	moveGit(t, c.dir("web"), "config", "--unset", "remote.origin.pushurl")
+	if err := preview(); err != nil {
+		t.Fatalf("preview with room: %v", err)
+	}
+	if got := stored(); got != objects {
+		t.Fatalf("a preview left objects behind:\n%s\nwant\n%s", got, objects)
+	}
+	if _, err := c.export(); err != nil {
+		t.Fatalf("export with room: %v", err)
 	}
 }
 

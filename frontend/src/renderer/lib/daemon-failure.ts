@@ -4,6 +4,7 @@ import { appI18n } from "../i18n";
 
 export function daemonFailureMessage(status: DaemonStatus, t: TFunction = appI18n.t): string {
 	if (status.exitReason === "schema_newer") return t("daemon.message.schemaNewer");
+	if (status.exitReason === "disk_full") return t("daemon.message.diskFull");
 	// Prefer the daemon-provided English diagnostic when present.
 	if (status.message) return status.message;
 	if (status.state === "starting") return t("daemon.message.starting");
@@ -12,6 +13,7 @@ export function daemonFailureMessage(status: DaemonStatus, t: TFunction = appI18
 
 export function daemonFailureTitle(status: DaemonStatus, t: TFunction = appI18n.t): string {
 	if (status.exitReason === "schema_newer") return t("daemon.title.schemaNewer");
+	if (status.exitReason === "disk_full") return t("daemon.title.diskFull");
 	switch (status.code) {
 		case "not_ready":
 		case "port_unconfirmed":

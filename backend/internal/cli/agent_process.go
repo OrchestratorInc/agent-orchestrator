@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentexit"
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 )
 
 const supervisedExitReportTimeout = 5 * time.Second
@@ -97,10 +100,30 @@ func (c *commandContext) runSupervisedProcess(ctx context.Context, sessionID, re
 	// alive long enough to reap the child and publish the exit observation.
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
-	failed := crashed(child.Wait())
+	waitErr := child.Wait()
+	failed := crashed(waitErr)
 	signal.Stop(interrupts)
+	if failed && reviewID == "" {
+		c.reportAgentExit(sessionID, launchID, waitErr)
+	}
 
 	c.reportSupervisedExit(sessionID, reviewID, launchID, failed)
+}
+
+// reportAgentExit says how the agent ended, before the exit itself is reported: the daemon looks for a full disk or
+// memory behind it even when it cannot write the exit down.
+func (c *commandContext) reportAgentExit(sessionID, launchID string, waitErr error) {
+	report, ok := agentexit.New(sessionID, launchID, waitErr, "")
+	if !ok {
+		return
+	}
+	cfg, err := config.Load()
+	if err == nil {
+		err = agentexit.Deliver(context.Background(), cfg.RunFilePath, cfg.DataDir, report)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(c.deps.Err, agentexit.Undelivered(report))
+	}
 }
 
 func crashed(err error) bool {

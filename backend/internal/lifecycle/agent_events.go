@@ -56,3 +56,36 @@ func (m *Manager) reportTurnEndAndReply(ctx context.Context, rec domain.SessionR
 	}
 	m.reportTurnEnd(rec, event, failedTurn)
 }
+
+// ResourceStops looks for a full disk or memory behind an agent's failure. Its methods must not block.
+type ResourceStops interface {
+	ObserveFailure(ctx context.Context, id domain.SessionID, err error)
+	ObserveOwnWrite(ctx context.Context, id domain.SessionID, err error)
+}
+
+// SetResourceStops late-binds where agent failures are judged.
+func (m *Manager) SetResourceStops(stops ResourceStops) {
+	m.operationGateMu.Lock()
+	defer m.operationGateMu.Unlock()
+	m.resourceStops = stops
+}
+
+func (m *Manager) currentResourceStops() ResourceStops {
+	m.operationGateMu.RLock()
+	defer m.operationGateMu.RUnlock()
+	return m.resourceStops
+}
+
+// ObserveFailure hands on a turn that failed with err.
+func (m *Manager) ObserveFailure(ctx context.Context, id domain.SessionID, err error) {
+	if stops := m.currentResourceStops(); stops != nil {
+		stops.ObserveFailure(ctx, id, err)
+	}
+}
+
+// ObserveOwnWrite hands on a write of AO's that failed and stopped the session's agent.
+func (m *Manager) ObserveOwnWrite(ctx context.Context, id domain.SessionID, err error) {
+	if stops := m.currentResourceStops(); stops != nil {
+		stops.ObserveOwnWrite(ctx, id, err)
+	}
+}

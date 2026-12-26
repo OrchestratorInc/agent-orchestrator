@@ -262,6 +262,7 @@ type Manager struct {
 	guard         *sessionguard.Guard
 	notifications notificationSink
 	agentEvents   ports.AgentEvents
+	resourceStops ResourceStops
 	turnRecorder  TurnRecorder
 	// completionTerminator is late-bound because Session Manager itself depends
 	// on this lifecycle reducer. It is required before the SCM observer starts.

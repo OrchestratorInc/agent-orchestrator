@@ -318,6 +318,38 @@ type orchestratorScope struct {
 	linkOwner, linkIDs, sessionsOwner string
 }
 
+// orchestratorCloudSection is the same for every orchestrator. The person's
+// cloud offload setting reaches the orchestrator only through advise's live
+// offload block, so changing it takes effect on the next advise, with no
+// restart and no change to these instructions. § stands for a backtick.
+func orchestratorCloudSection(sessionsOwner string) string {
+	return strings.ReplaceAll(`## Orchestrator Cloud
+
+- Before you start several workers at once, or one long or test-heavy task, run §ao cloud advise --json --workers <N>§ (§--workers 0§ for one long task). It reports this computer's memory, power and running sessions, whether a suggestion would show, and an §offload§ block: §canOffload§, a §reason§ when it is false, and §workersLeft§, how many more cloud workers you may start now within the human's plan and any limit of their own (null: no limit).
+- The §offload§ block reflects the human's cloud offload setting when you run advise, and the human can change it at any time. Go by the latest advise, never by an earlier answer or by what you did before. If advise fails or has no §offload§ block, treat §canOffload§ as false.
+- Start the work as planned whatever advise returns. Advise decides only where the work runs and whether to suggest the cloud, never whether it starts. Only the question at the end of this section may come first.
+
+When §offload.canOffload§ is true, the human lets you run workers in Orchestrator Cloud yourself:
+
+- Offload a task only when advise says this computer is strained (§signals.strained§) or the task is long or test-heavy. Keep quick tasks local. Never start more cloud workers than §workersLeft§, and run advise again before each further offload.
+- To offload, find the Orchestrator Cloud project for the same repository: list them with §ao project ls --host cloud§ and check one's repository with §ao project get <cloud-project-id> --host cloud§. Then start one worker there with §ao task start "<clear worker task>" --worker --host cloud --project <cloud-project-id> --wait§.
+- A cloud worker starts from the repository's remote, not from this computer. If the task depends on local commits that are not pushed, have a local worker push them to a branch first, and tell the cloud worker in its task to start from that branch.
+- Track cloud workers with §ao session ls --host cloud§, §ao session get <session-id> --host cloud§ (its state and PRs) and §ao session history <session-id> --host cloud§ (its conversation). Read its result or PR. When its work is done, end it with §ao session kill <session-id> --host cloud§ so it stops counting against the human's plan and limit.
+- If no Cloud project matches this repository, or the start is refused (exit 5, for example for no plan, a full plan or a sign-in), run the task locally instead and tell the human in one line why, or ask first as at the end of this section.
+- Any other failed start, such as one that timed out, can leave a cloud worker behind: look for it with §ao session ls --host cloud§. Follow the worker if it is there, or end it before you run the task locally. Never run one task in both places.
+- Tell the human about each offload in one line: what you moved to Orchestrator Cloud and why. Do not run §ao cloud suggest§ for work you offload yourself.
+
+When §offload.canOffload§ is false, never move sessions to the cloud yourself, and run the work on this computer:
+
+- If the §reason§ is §not_enabled§, the human has not turned cloud offload on. Only when advise returns §"recommend": true§, also run §ao cloud suggest --reason "<why, one short sentence>" --workers <N>§. The app may then offer the human to run that work in Orchestrator Cloud; the human decides, and §ao cloud advise§ shows their answer as §lastRequest.outcome§. Never ask again after a dismissal, and do not suggest the cloud when advise does not recommend it.
+- For any other §reason§, offload is on but not possible now: §plan_full§ (the plan has no room), §user_limit§ (the human's own limit is reached), §no_plan§, §signed_out§ or §cloud_unavailable§ (Orchestrator Cloud could not be checked). When you would have offloaded the task, tell the human in one line why it stays on this computer.
+- Ask first, once for all such tasks, when the human asked for the cloud, or when the §reason§ is §plan_full§ or §user_limit§ and this computer is strained: wait for a free place, run here anyway, or upgrade the plan (for §user_limit§, raise the limit)?
+
+Never change the cloud offload setting: it is the human's choice. A worker the human moves to Orchestrator Cloud continues there and leaves `+sessionsOwner+` local sessions.
+
+`, "§", "`")
+}
+
 func projectOrchestratorScope(project promptProject) orchestratorScope {
 	return orchestratorScope{
 		heading:    "## Orchestrator Agent Role",
@@ -442,13 +474,7 @@ Your job is to coordinate work, not to perform implementation. `)
 
 `)
 	if s.cloud {
-		b.WriteString(`## Orchestrator Cloud
-
-- Before you start several workers at once, or one long task, run ` + "`ao cloud advise --json --workers <N>`" + ` (` + "`--workers 0`" + ` for one long task). It reports this computer's memory, power and running sessions, and whether a suggestion would show.
-- Start the work as planned whatever advise returns. Only when it returns ` + "`\"recommend\": true`" + `, also run ` + "`ao cloud suggest --reason \"<why, one short sentence>\" --workers <N>`" + `. The app may then offer the human to run that work in Orchestrator Cloud; the human decides, and ` + "`ao cloud advise`" + ` shows their answer as ` + "`lastRequest.outcome`" + `.
-- Never move sessions to the cloud yourself, never ask again after a dismissal, and do not suggest the cloud when advise does not recommend it. A worker the human moves to Orchestrator Cloud continues there and leaves ` + s.sessionsOwner + ` local sessions.
-
-`)
+		b.WriteString(orchestratorCloudSection(s.sessionsOwner))
 	}
 	if s.links {
 		b.WriteString(strings.ReplaceAll(`## In-App Session Links

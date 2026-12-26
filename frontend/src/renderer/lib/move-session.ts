@@ -88,7 +88,7 @@ function movePushed(m: { branch: string; tip: string; wip: boolean; repositories
 export type MoveFollowUp = "settle" | "unknown";
 
 /**
- * A failed move. rolledBack says the source agent was resumed. pushed is set
+ * A failed move. rolledBack says the source agent is as it was. pushed is set
  * once the export pushed the branch: the uncommitted files are then a commit
  * on it, here and on origin, so the session is no longer as it was.
  */
@@ -102,6 +102,8 @@ export class MoveError extends Error {
 		readonly followUp?: MoveFollowUp,
 		/** The branch Orchestrator Cloud may already have pushed when its export did not finish. */
 		readonly mayBePushed?: string,
+		/** The source agent had stopped before the move began, so rolling back left it stopped. */
+		readonly agentWasStopped = false,
 	) {
 		super(message);
 	}
@@ -357,7 +359,7 @@ export async function moveSession(
 			await deps.source
 				.POST("/api/v1/sessions/{sessionId}/move/abandon", { ...path, body: { moveId } })
 				.catch(() => undefined);
-			throw new MoveError(refusal, step, apiErrorCode(error), true, pushed);
+			throw new MoveError(refusal, step, apiErrorCode(error), true, pushed, undefined, undefined, true);
 		}
 		let resumed: boolean | undefined;
 		try {

@@ -5989,3 +5989,33 @@ describe("Sidebar pins in their home group", () => {
 		expect(screen.queryByRole("button", { name: "Open pinned note" })).not.toBeInTheDocument();
 	});
 });
+
+it("shows agents that stopped for lack of disk space, whatever session is open", async () => {
+	const answer = getMock.getMockImplementation();
+	getMock.mockImplementation((path: string) =>
+		path === "/api/v1/desktop/resource-stops"
+			? Promise.resolve({ data: { stops: [{ sessionId: "gone", projectId: "p", name: "Fix login", cause: "out_of_disk", stoppedAt: "2026-12-22T10:00:00Z" }] } })
+			: answer?.(path) ?? Promise.resolve({ data: undefined }),
+	);
+	renderSidebar({ workspaces: [] });
+	expect(await screen.findByTestId("resource-stop-sidebar")).toHaveTextContent("Fix login");
+});
+
+it("does not start an agent again on hover when it stopped for lack of disk space", async () => {
+	const answer = getMock.getMockImplementation();
+	getMock.mockImplementation((path: string) =>
+		path === "/api/v1/desktop/resource-stops"
+			? Promise.resolve({ data: { stops: [{ sessionId: session.id, projectId: "p", name: "fix login", cause: "out_of_disk", stoppedAt: "2026-12-22T10:00:00Z" }] } })
+			: answer?.(path) ?? Promise.resolve({ data: undefined }),
+	);
+	vi.useFakeTimers();
+	try {
+		trustedApi.current = true;
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [{ ...session, mode: "chat", activity: { state: "exited", lastActivityAt: session.updatedAt } }] }] });
+		fireEvent.mouseEnter(screen.getByLabelText("Open fix login"));
+		await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+		expect(postMock).not.toHaveBeenCalled();
+	} finally {
+		vi.useRealTimers();
+	}
+});

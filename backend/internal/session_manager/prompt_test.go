@@ -134,7 +134,7 @@ func TestBuildSystemPrompt_OrchestratorAsksTheAppBeforeSuggestingCloud(t *testin
 		"`\"recommend\": true`",
 		"ao cloud suggest --reason",
 		"the human decides",
-		"Never move sessions to the cloud yourself",
+		"never move sessions to the cloud yourself",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("orchestrator prompt missing %q:\n%s", want, got)
@@ -155,6 +155,64 @@ func TestBuildSystemPrompt_OrchestratorAsksTheAppBeforeSuggestingCloud(t *testin
 	})
 	if strings.Contains(worker, "ao cloud suggest") {
 		t.Fatal("worker prompt carries the orchestrator's cloud suggestion paragraph")
+	}
+}
+
+// The cloud offload setting never changes an orchestrator's instructions:
+// its text covers both answers, and advise's live offload block picks
+// between them. A live chat therefore follows a change at its next advise,
+// with no restart (a resumed provider session may keep its old prompt).
+func TestBuildSystemPrompt_OrchestratorCloudSectionFollowsAdviseOffload(t *testing.T) {
+	got := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, Project: promptProject{ID: "mer", Name: "Mercury"}})
+	start := strings.Index(got, "## Orchestrator Cloud")
+	if start < 0 {
+		t.Fatalf("no Orchestrator Cloud section:\n%s", got)
+	}
+	section := got[start:]
+	if next := strings.Index(section[3:], "\n## "); next >= 0 {
+		section = section[:next+3]
+	}
+	for _, want := range []string{
+		// Reads the setting live, every time.
+		"an `offload` block: `canOffload`, a `reason` when it is false, and `workersLeft`",
+		"Go by the latest advise, never by an earlier answer or by what you did before.",
+		"If advise fails or has no `offload` block, treat `canOffload` as false.",
+		// Allowed: offload within the limit and plan, then clean up and report.
+		"When `offload.canOffload` is true, the human lets you run workers in Orchestrator Cloud yourself:",
+		"Keep quick tasks local. Never start more cloud workers than `workersLeft`, and run advise again before each further offload.",
+		"`ao project ls --host cloud`",
+		"`ao task start \"<clear worker task>\" --worker --host cloud --project <cloud-project-id> --wait`",
+		"push them to a branch first, and tell the cloud worker in its task to start from that branch",
+		"`ao session kill <session-id> --host cloud`",
+		"run the task locally instead and tell the human in one line why, or ask first as at the end of this section",
+		"Tell the human about each offload in one line",
+		"Do not run `ao cloud suggest` for work you offload yourself.",
+		// Not allowed: today's suggestion flow when the person has not opted in.
+		"When `offload.canOffload` is false, never move sessions to the cloud yourself, and run the work on this computer:",
+		"If the `reason` is `not_enabled`, the human has not turned cloud offload on. Only when advise returns `\"recommend\": true`, also run `ao cloud suggest",
+		"Never ask again after a dismissal, and do not suggest the cloud when advise does not recommend it.",
+		"offload is on but not possible now: `plan_full` (the plan has no room), `user_limit` (the human's own limit is reached)",
+		"When you would have offloaded the task, tell the human in one line why it stays on this computer.",
+		// A full plan with a strained computer, or work the human wanted in the cloud, is their call.
+		"never whether it starts. Only the question at the end of this section may come first.",
+		"Ask first, once for all such tasks, when the human asked for the cloud, or when the `reason` is `plan_full` or `user_limit` and this computer is strained: wait for a free place, run here anyway, or upgrade the plan (for `user_limit`, raise the limit)?",
+		"Never change the cloud offload setting: it is the human's choice.",
+		"leaves this project's local sessions.",
+	} {
+		if !strings.Contains(section, want) {
+			t.Fatalf("cloud section missing %q:\n%s", want, section)
+		}
+	}
+
+	v2 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, V2: true, Project: promptProject{ID: "mer", Name: "Mercury"}})
+	for _, want := range []string{
+		"run `ao cloud advise --json --workers <N>`. Read commands/cloud.md: offload only if `offload.canOffload` is true;",
+		"otherwise start here. It says when to ask first or `ao cloud suggest`.",
+		"Never ask again after a dismissal.",
+	} {
+		if !strings.Contains(v2, want) {
+			t.Errorf("V2 prompt missing %q", want)
+		}
 	}
 }
 
