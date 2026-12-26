@@ -2474,7 +2474,8 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	needsMastraCode := !strings.Contains(schema, "'mastra-code'")
 	needsFreebuff := !strings.Contains(schema, "'freebuff'")
 	needsPerplexity := !strings.Contains(schema, "'perplexity'")
-	if !needsFreebuff && !needsPerplexity && !needsMastraCode && !needsNativeAssistant && !needsMemcode && !needsStakpak && !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode && !needsDockerAgent && !needsFX && !needsOpenCodeV2 && !needsMiniMaxCode && !needsOpenInterpreter && !needsTau {
+	needsOpenJarvis := !strings.Contains(schema, "'openjarvis'")
+	if !needsFreebuff && !needsPerplexity && !needsMastraCode && !needsNativeAssistant && !needsMemcode && !needsStakpak && !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode && !needsDockerAgent && !needsFX && !needsOpenCodeV2 && !needsMiniMaxCode && !needsOpenInterpreter && !needsTau && !needsOpenJarvis {
 		return nil
 	}
 	if _, err := db.Exec(`PRAGMA writable_schema = ON`); err != nil {
@@ -2554,6 +2555,12 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 			return errors.Errorf("schema repair: normalize Perplexity constraint: %w", err)
 		}
 		needsPerplexity = true
+	}
+	if !needsOpenJarvis {
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''openjarvis'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize OpenJarvis constraint: %w", err)
+		}
+		needsOpenJarvis = true
 	}
 	type replacement struct {
 		old string
@@ -2707,6 +2714,9 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	if needsFreebuff {
 		repairs = append(repairs, replacement{"'fake'))", "'freebuff', 'fake'))"})
 	}
+	if needsOpenJarvis {
+		repairs = append(repairs, replacement{"'fake'))", "'openjarvis', 'fake'))"})
+	}
 	for _, r := range repairs {
 		if _, err := db.Exec(
 			`UPDATE sqlite_master
@@ -2785,6 +2795,9 @@ WHERE type = 'table' AND name = 'sessions'`,
 	}
 	if !strings.Contains(schema, "'perplexity'") {
 		return errors.Errorf("schema repair: sessions harness constraint is missing Perplexity")
+	}
+	if !strings.Contains(schema, "'openjarvis'") {
+		return errors.Errorf("schema repair: sessions harness constraint is missing openjarvis")
 	}
 	if !strings.Contains(schema, "'freebuff'") {
 		return errors.Errorf("schema repair: sessions harness constraint is missing Freebuff")

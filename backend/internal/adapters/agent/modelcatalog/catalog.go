@@ -194,6 +194,7 @@ var commandSpecs = map[string]commandSpec{
 	"minimax-code":     {args: []string{"provider", "list", "--json"}, parser: parseMiniMaxModels, interruptOnCancel: true},
 	"open-interpreter": {args: []string{"debug", "models"}, parser: parseOpenInterpreterModels},
 	"perplexity":       {args: []string{"computer", "models", "--efforts", "--json"}, parser: perplexity.ParseModels},
+	"openjarvis":       {args: []string{"model", "list"}, parser: parseOpenJarvisModels, env: map[string]string{"COLUMNS": "400", "NO_COLOR": "1"}},
 }
 
 // Accepts reports whether model may launch agentID. It rejects a model only
@@ -308,7 +309,7 @@ func Manual(agentID string) ports.AgentModelCatalog {
 func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 	switch agentID {
 	case "claude-code", "codex", "opencode", "opencode-v2", "grok", "cursor", "qwen", "gemini",
-		"kimi", "muse", "aider", "goose", "autohand", "fx", "unreal-agent", "codewhale", "mimo-code", "deepseek-harness", "openhands", "devin", "hermes", "stakpak", "open-interpreter", "mastra-code":
+		"kimi", "muse", "aider", "goose", "autohand", "fx", "unreal-agent", "codewhale", "mimo-code", "deepseek-harness", "openhands", "devin", "hermes", "stakpak", "open-interpreter", "mastra-code", "openjarvis":
 		return ports.CustomModelEntryDirect
 	case "docker-agent", "minimax-code", "continue", "cline", "kilocode", "vibe", "pi", "tau", "kimchi", "prime-agent":
 		return ports.CustomModelEntryConfigured
@@ -2025,4 +2026,28 @@ func tauConfigPaths(env map[string]string) []string {
 		home = filepath.Join(userHome, ".tau")
 	}
 	return []string{filepath.Join(home, "providers.json"), filepath.Join(home, "catalog.toml"), filepath.Join(home, "models-store.json"), filepath.Join(home, "codex-models-store.json")}
+}
+
+// parseOpenJarvisModels reads the cloud engine's rows from `jarvis model list`.
+// Rows from local engines (Ollama, NIM, vLLM...) need a model server and are
+// left out.
+func parseOpenJarvisModels(output []byte) ([]ports.AgentModelInfo, error) {
+	text := ansiPattern.ReplaceAllString(string(output), "")
+	var models []ports.AgentModelInfo
+	seen := map[string]bool{}
+	for _, line := range strings.Split(text, "\n") {
+		cells := strings.Split(line, "│")
+		if len(cells) < 4 || strings.TrimSpace(cells[1]) != "cloud" {
+			continue
+		}
+		id := strings.TrimSpace(cells[2])
+		// OpenJarvis 1.0.4 still lists MiniMax M2.x, which MiniMax now rejects
+		// with "no longer available (2069)" even though /v1/models lists it.
+		if id == "" || strings.HasSuffix(id, "…") || seen[id] || strings.HasPrefix(strings.ToLower(id), "minimax-m2") {
+			continue
+		}
+		seen[id] = true
+		models = append(models, ports.AgentModelInfo{ID: id, Label: id})
+	}
+	return models, nil
 }

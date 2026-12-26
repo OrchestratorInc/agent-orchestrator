@@ -74,6 +74,10 @@ var plans = []Plan{
 	plan("open-interpreter", ActionLogin, "Log in to Open Interpreter", []string{"interpreter", "login"}, "Native sign-in for the built-in OpenAI provider; other providers use a saved API key", "https://www.openinterpreter.com/docs/terminal/install"),
 	plan("perplexity", ActionLogin, "Log in to Perplexity", []string{"perplexity", "login"}, "Native Perplexity account sign-in; approve the code shown in the terminal in your browser", "https://github.com/perplexityai/perplexity"),
 	plan("freebuff", ActionLogin, "Log in to Freebuff", []string{"freebuff", "login"}, "Native browser sign-in; the login URL is also printed for copying", "https://freebuff.com"),
+	// OpenJarvis has no login subcommand; quickstart is its guided native setup
+	// (hardware, config, engine, model, test query) and skips completed steps.
+	// The uv-installed wheel ships no example presets, so `init --preset` fails.
+	plan("openjarvis", ActionSetup, "Set up OpenJarvis", []string{"jarvis", "quickstart"}, "Native guided setup detects hardware, writes ~/.openjarvis/config.toml, checks the engine and model, then runs a test query", "https://open-jarvis.github.io/OpenJarvis/user-guide/code-assistant/"),
 }
 
 func terminalInputPlan(agentID string, action Action, title string, command []string, terminalInput, guidance, docs string) Plan {

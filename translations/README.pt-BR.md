@@ -139,6 +139,9 @@ O suporte a Worker, Chat e revisor varia de acordo com o agente; os [guias de co
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
+  <tr valign="middle">
+    <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/openjarvis.png" alt="OpenJarvis" width="24" height="24" align="middle" /> &nbsp; <b>OpenJarvis</b></td>
+  </tr>
 </table>
 
 <br />

@@ -30,6 +30,10 @@ const (
 	// Gemini's --version probe runs Node through the npm launcher; the adapter
 	// allows it 10s, and on Windows a warm probe alone takes several seconds.
 	geminiInstallCheckTimeout = 12 * time.Second
+	// openjarvisInstallCheckTimeout outlasts the adapter's 30s `jarvis
+	// --version` identity probe, which imports the whole Python dependency
+	// tree and takes 10s+ on a loaded host.
+	openjarvisInstallCheckTimeout = 35 * time.Second
 	// Hermes is a Python CLI: a warm --version identity probe takes about two
 	// seconds, and the first run after an install compiles its bytecode.
 	hermesInstallCheckTimeout = 60 * time.Second
@@ -725,6 +729,8 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 			timeout = geminiInstallCheckTimeout
 		case domain.HarnessHermes:
 			timeout = hermesInstallCheckTimeout
+		case domain.HarnessOpenJarvis:
+			timeout = openjarvisInstallCheckTimeout
 		}
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, timeout)

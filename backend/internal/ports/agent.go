@@ -13,6 +13,10 @@ import (
 var (
 	// ErrTerminalMessageNotReady refuses a paste into native decisions or drafts.
 	ErrTerminalMessageNotReady = errors.New("terminal composer is not ready for a message")
+	// ErrAgentRestoreUnsupported means native history cannot be restored.
+	ErrAgentRestoreUnsupported = errors.New("agent restore unsupported")
+	// ErrAgentInputRejected means the adapter refused unsafe or unsupported input.
+	ErrAgentInputRejected = errors.New("agent input rejected")
 	// ErrUnsupportedEffort reports a value the selected model did not advertise.
 	ErrUnsupportedEffort = errors.New("unsupported model effort")
 	// ErrModelCapabilitiesUnavailable reports tuning that cannot be validated safely.
@@ -723,6 +727,16 @@ const (
 	// AfterStartSubmitUnknown proves neither. AO never retries Enter here.
 	AfterStartSubmitUnknown AfterStartSubmitState = "unknown"
 )
+
+// TerminalMessagePreparer reshapes a message for a composer that cannot take it as written.
+type TerminalMessagePreparer interface {
+	PrepareTerminalMessage(ctx context.Context, dataDir, sessionID, message string) (string, error)
+}
+
+// UnreportedTurnStarts marks a harness with no prompt-submit hook, so AO records the turn it typed itself.
+type UnreportedTurnStarts interface {
+	MarksSubmittedTurnActive() bool
+}
 
 // AgentAfterStartSubmitConfirmer confirms native acceptance of an after-start turn.
 type AgentAfterStartSubmitConfirmer interface {

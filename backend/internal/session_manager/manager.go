@@ -7621,6 +7621,9 @@ func (m *Manager) sendWithConfirmationStop(
 			}
 		}
 	}
+	if strings.TrimSpace(message) != "" {
+		m.markSubmittedTurnActive(ctx, id)
+	}
 	// confirmActive only helps — and is only SAFE — when the harness reports
 	// both a prompt-submit signal (so the loop can observe active) and a
 	// blocked signal it can clear mid-turn (so it can tell an unsubmitted
@@ -7671,6 +7674,27 @@ func (m *Manager) deliveryEvidenceRecorded(ctx context.Context, id domain.Sessio
 	return err == nil && ok && semanticMessageAccepted(rec, evidence.coordinationID)
 }
 
+func (m *Manager) markSubmittedTurnActive(ctx context.Context, id domain.SessionID) {
+	if m.agents == nil {
+		return
+	}
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil || !ok {
+		return
+	}
+	agent, ok := m.agents.Agent(rec.Harness)
+	if !ok {
+		return
+	}
+	if starts, ok := agent.(ports.UnreportedTurnStarts); !ok || !starts.MarksSubmittedTurnActive() {
+		return
+	}
+	signal := ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Event: "terminal-submit", LaunchID: strings.TrimSpace(rec.Metadata.RuntimeLaunchID), Timestamp: m.clock()}
+	if err := m.lcm.ApplyActivitySignal(ctx, id, signal); err != nil {
+		m.logger.Warn("record submitted turn", "sessionID", id, "error", err)
+	}
+}
+
 func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionID, message string) (string, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
@@ -7678,6 +7702,13 @@ func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionI
 	}
 	if !ok {
 		return message, nil
+	}
+	if m.agents != nil {
+		if agent, found := m.agents.Agent(rec.Harness); found {
+			if preparer, prepares := agent.(ports.TerminalMessagePreparer); prepares {
+				return preparer.PrepareTerminalMessage(ctx, m.dataDir, string(id), message)
+			}
+		}
 	}
 	if rec.Harness != domain.HarnessCopilot || rec.Kind != domain.KindOrchestrator {
 		return message, nil
@@ -9844,6 +9875,7 @@ func (m *Manager) deliverAfterStartPrompt(ctx context.Context, agent ports.Agent
 		return errors.Errorf("type first-turn input: %w", err)
 	}
 	if !confirms {
+		m.markSubmittedTurnActive(ctx, id)
 		return nil
 	}
 	return m.confirmAfterStartSubmit(ctx, confirmer, cfg, handle, id, prompt)
