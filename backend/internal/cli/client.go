@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"regexp"
@@ -22,7 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
-// commandTimeout bounds a mutating daemon call. Calls do real work (tmux
+// commandTimeout bounds a mutating daemon call. Calls do real work (terminal
 // launch, hook install), so it is generous compared to the status probe
 // timeout. A spawn or a restore runs the project's Setup and has no client
 // timeout (postSetupJSON).
@@ -356,7 +357,7 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	send := c.sendToDaemon
 	if c.local != nil {
 		send = c.local.send
-	} else if c.onCloud() {
+	} else if c.onCloud() && !c.daemonHosted() {
 		send = c.sendToCloud
 	} else if c.host != "" {
 		send = c.sendToHost
@@ -470,10 +471,27 @@ func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, 
 
 var errNotDelivered = errors.New("nothing was sent")
 
+func (c *commandContext) daemonHosted() bool {
+	cfg, err := config.Load()
+	if err != nil {
+		return false
+	}
+	info, err := runfile.Read(cfg.RunFilePath)
+	return err == nil && info != nil && info.Hosted
+}
+
 // sendToHost calls --host's daemon at the address and token the account lists
 // for it. A refused token, another machine at the address, or an address that
 // stopped answering is retried once if the account now lists it differently.
 func (c *commandContext) sendToHost(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+	if c.daemonHosted() {
+		headers = maps.Clone(headers)
+		if headers == nil {
+			headers = map[string]string{}
+		}
+		headers[caller.HostHeader] = c.host
+		return c.sendToDaemon(ctx, method, path, payload, headers, timeout)
+	}
 	host, err := c.pinHost(ctx, false)
 	if err != nil {
 		return nil, err

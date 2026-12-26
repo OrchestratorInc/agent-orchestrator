@@ -336,6 +336,12 @@ describe("iOS spawn model picker", () => {
 	// As in chat: the capsule opens the model wheels over the keyboard, every
 	// agent and its models, the default first and starred; closing them on a
 	// model picks the agent and the model at once.
+	it("hands the model wheels the accounts the task can start on", async () => {
+		const accounts = { agent: "codex", options: [], onPick: vi.fn() };
+		const root = await render(baseProps({ accounts }));
+		expect(root.findByType("ModelWheelHost" as never).props.accounts).toBe(accounts);
+	});
+
 	it("opens the chat's model wheels from the capsule, and picks an agent and its model from them", async () => {
 		const props = baseProps({ agentModels: { codex: { models: [{ id: "gpt-5", label: "GPT-5" }], older: [{ id: "gpt-4", label: "GPT-4" }], total: 2, defaultLabel: "GPT-6.1-Sol" }, aider: { models: [], total: 0 } } });
 		const root = await render(props);

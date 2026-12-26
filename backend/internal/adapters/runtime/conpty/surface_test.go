@@ -156,3 +156,25 @@ func TestAlternateSurfaceResizePreservesExistingSemantics(t *testing.T) {
 		t.Fatalf("changed alternate-screen resize behavior: %q", got)
 	}
 }
+
+// Output recorded in a larger window is replayed into the current one, and a
+// program can still draw for the old size just after the window shrinks.
+func TestRenderedSurfaceAcceptsMarginsPastItsEdges(t *testing.T) {
+	for name, output := range map[string]string{
+		"insert line":     "\x1b[4;49r\x1b[4;1H\x1b[L",
+		"delete line":     "\x1b[4;49r\x1b[4;1H\x1b[M",
+		"reverse index":   "\x1b[4;49r\x1b[4;1H\x1bM",
+		"scroll up":       "\x1b[1;49r\x1b[S",
+		"region below":    "\x1b[30;49r\x1b[30;1H\x1b[L",
+		"wide margins":    "\x1b[?69h\x1b[4;200s\x1b[1;4H\x1b[L",
+		"wide characters": "\x1b[?69h\x1b[4;200s\x1b[1;4H\x1b[@\x1b[P",
+	} {
+		t.Run(name, func(t *testing.T) {
+			surface := newRenderedSurface(80, 24)
+			surface.Write([]byte(output + "\x1b[r\x1b[?69l\x1b[24;1Hstill here"))
+			if got := surface.Tail(1); !strings.Contains(got, "still here") {
+				t.Fatalf("last row = %q, want the text written after the sequence", got)
+			}
+		})
+	}
+}

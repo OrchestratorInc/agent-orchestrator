@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	vt "github.com/unixshells/vt-go"
 )
 
@@ -25,7 +26,20 @@ func newRenderedSurface(cols, rows int) *renderedSurface {
 	// makes Emulator.Write block on the first query (for example DA1), which in
 	// turn stalls the real PTY output pump and leaves the attached xterm blank.
 	go func() { _, _ = io.Copy(io.Discard, emulator) }()
+	emulator.RegisterCsiHandler('r', clampMargin(emulator.Emulator.Height))
+	emulator.RegisterCsiHandler('s', clampMargin(emulator.Emulator.Width))
 	return &renderedSurface{emulator: emulator}
+}
+
+// clampMargin limits a scroll margin's end to the grid, then lets the emulator's
+// own handler run. The emulator stores the margin as given and panics past it.
+func clampMargin(limit func() int) vt.CsiHandler {
+	return func(params ansi.Params) bool {
+		if end, _, ok := params.Param(1, 0); ok && end > limit() {
+			params[1] = ansi.Param(limit())
+		}
+		return false
+	}
 }
 
 func (s *renderedSurface) Write(p []byte) {
