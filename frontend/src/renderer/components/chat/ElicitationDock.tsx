@@ -716,6 +716,7 @@ function FormField({
 	otherOf?: OtherKind;
 	onChange: (value: InputValue) => void;
 }) {
+	const { t } = useTranslation();
 	const label = propertyLabel([name, property]);
 	const description = typeof property.description === "string" ? property.description : undefined;
 	const id = `elicitation-${name}`;
@@ -905,7 +906,7 @@ function FormField({
 						<input
 							{...answer}
 							{...bounds}
-							placeholder="Or type your own answer"
+							placeholder={t("bots.question.ownAnswer")}
 							className="h-7 w-full min-w-0 bg-transparent text-sm text-foreground outline-none placeholder:text-passive"
 						/>
 					</span>

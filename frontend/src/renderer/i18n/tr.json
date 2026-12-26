@@ -7088,6 +7088,7 @@
 	"bots.setup.ready": "Başlayalım. Ne üzerinde çalışmalıyım?",
 	"bots.repos.title": "Depolar",
 	"bots.question.somethingElse": "Başka bir şey",
+	"bots.question.ownAnswer": "Ya da kendi yanıtınızı yazın",
 	"bots.question.skip": "Atla",
 	"bots.question.back": "Geri",
 	"bots.question.next": "İleri",
