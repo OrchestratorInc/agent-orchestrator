@@ -24,7 +24,10 @@ export function SlackConnectHost() {
 	const [answers, setAnswers] = useState<SlackReturn[]>([]);
 	const answer = answers[0];
 
+	const settled = !gateLoading && !loading && status !== "loading";
 	useEffect(() => {
+		// Until it can be used, the main process keeps it, where a reload does not lose it.
+		if (!settled) return;
 		const take = async () => {
 			for (let next = await aoBridge.cloud.takePendingSlackReturn(); next; next = await aoBridge.cloud.takePendingSlackReturn()) {
 				const taken = next;
@@ -34,9 +37,8 @@ export function SlackConnectHost() {
 		const stop = aoBridge.cloud.onSlackReturn(() => void take());
 		void take();
 		return stop;
-	}, []);
+	}, [settled]);
 
-	const settled = !gateLoading && !loading && status !== "loading";
 	useEffect(() => {
 		if (!answer || !settled) return;
 		setAnswers((waiting) => waiting.slice(1));
@@ -58,6 +60,7 @@ export function SlackConnectHost() {
 			const queryKey = slackConnectionQueryKey(attempt);
 			await queryClient.cancelQueries({ queryKey });
 			queryClient.setQueryData(queryKey, response);
+			void queryClient.invalidateQueries({ queryKey });
 			showGlobalToast(t("settings.slack.connectedToast", { team: response.connection?.teamName ?? "Slack" }), undefined, "success");
 		}, (error: unknown) => failed(slackErrorMessage(error, t, t("settings.slack.tryAgain"))));
 	}, [answer, settled, ready, client, baseUrl, userId, queryClient, showGlobalToast, t]);
