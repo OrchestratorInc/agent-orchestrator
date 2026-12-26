@@ -184,6 +184,9 @@ func Kind(message string) string {
 	switch {
 	case strings.Contains(m, "seat type") || strings.Contains(m, "disabled by your admin") || strings.Contains(m, "set to $0"):
 		return "plan"
+	// Codex offers credits in its plan-limit text too.
+	case strings.Contains(m, "hit your usage limit."):
+		return "usage"
 	case strings.Contains(m, "credits") || strings.Contains(m, "extra usage") || strings.Contains(m, "add funds") ||
 		strings.Contains(m, "prepaid balance") || strings.Contains(m, "out of usage"):
 		return "credits"
