@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -490,6 +491,21 @@ func TestSavedBuildsAreListedAndDeleted(t *testing.T) {
 	}
 	if _, err := os.Stat(outside); err != nil || len(lab.saved()) != 1 {
 		t.Fatalf("an id that is a path deleted something: %v, saved %v", err, lab.saved())
+	}
+	if runtime.GOOS != "windows" && os.Getuid() != 0 {
+		app := filepath.Join(lab.svc.buildsDir(), id, "App.app")
+		if err := os.Chmod(app, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := lab.svc.DeleteStorage(ctx, StorageBuild, id); errorCode(err) != codeStorageFailed || len(builds()) != 1 {
+				t.Fatalf("a delete that failed: %v, listed %+v", err, builds())
+			}
+		}
+		lab.wantNone("s2", printA)
+		if err := os.Chmod(app, 0o700); err != nil { //nolint:gosec // a folder
+			t.Fatal(err)
+		}
 	}
 	for range 2 {
 		if err := lab.svc.DeleteStorage(ctx, StorageBuild, id); err != nil {
