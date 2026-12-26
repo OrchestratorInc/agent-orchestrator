@@ -102,7 +102,9 @@ describe("SessionCanvasView comment draft persistence", () => {
 		otherHost.unmount();
 
 		renderCanvas("canvas-sess-1");
-		expect(screen.getByRole("textbox")).toHaveValue("Tighten the header spacing");
+		const restored = screen.getByRole("textbox");
+		expect(restored).toHaveValue("Tighten the header spacing");
+		expect(restored).not.toHaveFocus();
 	});
 
 	it("keeps a pending POST locked across session switches and leaves the text for retry on failure", async () => {
