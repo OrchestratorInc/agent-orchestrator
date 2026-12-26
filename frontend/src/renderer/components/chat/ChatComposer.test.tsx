@@ -5,6 +5,7 @@ import * as dictationUpgrade from "./DictationUpgradeDialog";
 import { dictationClient } from "../../lib/dictation-client";
 import type { DictationEvent } from "../../../shared/dictation";
 import { appI18n } from "../../i18n/instance";
+import { saveSecretFile } from "../../hooks/useSecretAccounts";
 import { purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
@@ -57,6 +58,8 @@ import {
 	clearLexicalEditor,
 	drawnComposerPlaceholder as drawnPlaceholder,
 } from "../../test/lexical";
+
+vi.mock("../../hooks/useSecretAccounts", () => ({ useSecretSources: () => [], saveSecretFile: vi.fn() }));
 
 // Every button in the composer relies on the shared styled Tooltip, which needs
 // a TooltipProvider ancestor. `wrapper` survives `rerender`, so every render call
@@ -130,6 +133,22 @@ beforeEach(() => {
 	useUiStore.setState({ chatSendKeyMode: "enter", chatFollowUpMode: "queue" });
 });
 afterEach(() => clearFailedInactiveDraftWritesForTest());
+
+it("saves what follows /secret in a private file and never sends it", async () => {
+	vi.mocked(saveSecretFile).mockResolvedValue("/private/secret-1");
+	const { onSend, field } = renderComposer({ secretHostId: "local" });
+	await typeAndPressInLexicalEditor(field, "/secret sk-live-1", "Enter");
+	expect(composerWireText(field)).toBe("");
+	const dialog = await screen.findByRole("dialog");
+	expect(within(dialog).getByLabelText("Value")).toHaveAttribute("type", "password");
+	expect(within(dialog).getByLabelText("Value")).toHaveValue("sk-live-1");
+	await userEvent.type(within(dialog).getByLabelText("Name"), "API_KEY");
+	await userEvent.click(within(dialog).getByRole("button", { name: "Add to message" }));
+	await waitFor(() => expect(composerWireText(field)).toContain("API_KEY (saved in `/private/secret-1`"));
+	expect(saveSecretFile).toHaveBeenCalledWith({ value: "sk-live-1" }, "local");
+	expect(composerWireText(field)).not.toContain("sk-live-1");
+	expect(onSend).not.toHaveBeenCalled();
+});
 
 describe("send key preference", () => {
 	it("inserts a newline on Enter in the Cmd/Ctrl+Enter mode", async () => {
