@@ -353,21 +353,32 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 		if cfg.FreshBranch {
 			return ports.WorkspaceInfo{}, errors.Errorf("gitworktree: prepared workspace path %q already exists", path)
 		}
-		refs, err := w.resolveWorktreeRefsLocalWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
-		if err != nil {
-			return ports.WorkspaceInfo{}, err
+		info.BaseRef = cfg.BaseRef
+		if info.BaseRef == "" {
+			refs, err := w.resolveWorktreeRefsLocalWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
+			if err != nil {
+				return ports.WorkspaceInfo{}, err
+			}
+			info.BaseRef = refs.baseRef
 		}
-		info.BaseRef = refs.baseRef
 		return info, nil
 	}
 	seedRef := ""
 	seedSHA := ""
 	if cfg.FreshBranch && cfg.StartRef == "" {
-		resolveRefs := w.resolveWorktreeRefsWithBudget
-		if cfg.BaseRef != "" {
-			resolveRefs = w.resolveWorktreeRefsLocalWithBudget
+		var refs worktreeRefs
+		var err error
+		switch {
+		case cfg.BaseRef != "":
+			refs, err = w.resolveWorktreeRefsLocalWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
+			if errors.Is(err, ErrDefaultBranchUnresolved) {
+				refs, err = w.seedFromBaseRef(ctx, repo, cfg.Branch, cfg.BaseRef)
+			}
+		case cfg.LocalBaseOnly:
+			refs, err = w.resolveWorktreeRefsLocalWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
+		default:
+			refs, err = w.resolveWorktreeRefsWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
 		}
-		refs, err := resolveRefs(ctx, repo, cfg.Branch, cfg.BaseBranch)
 		if err != nil {
 			return ports.WorkspaceInfo{}, err
 		}
@@ -550,7 +561,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			repos[i].seedRef, repos[i].baseRef = cfg.StartRef, cfg.StartRef
 			return
 		}
-		resolveErrs[i] = w.resolveWorkspaceProjectBase(ctx, remoteCtx, &repos[i], i == 0, branch)
+		resolveErrs[i] = w.resolveWorkspaceProjectBase(ctx, remoteCtx, &repos[i], i == 0, branch, cfg.LocalBaseOnly)
 	})
 	for _, err := range resolveErrs {
 		if err != nil {
@@ -695,9 +706,9 @@ func inParallel(count int, work func(int)) {
 	group.Wait()
 }
 
-func (w *Workspace) resolveWorkspaceProjectBase(ctx, remoteCtx context.Context, repo *workspaceProjectRepo, root bool, branch string) error {
+func (w *Workspace) resolveWorkspaceProjectBase(ctx, remoteCtx context.Context, repo *workspaceProjectRepo, root bool, branch string, localOnly bool) error {
 	if root {
-		refs, err := w.resolveWorkspaceRootRefs(ctx, remoteCtx, repo.repoPath, repo.baseBranch, repo.baseRef == "")
+		refs, err := w.resolveWorkspaceRootRefs(ctx, remoteCtx, repo.repoPath, repo.baseBranch, repo.baseRef == "" && !localOnly)
 		if err != nil {
 			return errors.Errorf("gitworktree: resolve workspace repo %q base: %w", repo.name, err)
 		}
@@ -1747,7 +1758,7 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 		// when the requested branch already exists. Restore already has durable
 		// base metadata and only needs to reattach that branch; making it resolve
 		// again can fail after remote metadata becomes unavailable.
-		if resolveExistingBase {
+		if resolveExistingBase && baseRef == "" {
 			refs, err := w.resolveWorktreeRefsLocalWithBudget(ctx, repo, branch, baseBranch)
 			if err != nil {
 				if errors.Is(err, errNoBaseRef) {
@@ -2365,6 +2376,18 @@ func (w *Workspace) resolveWorktreeRefsWithBudget(ctx context.Context, repo, bra
 	remoteCtx, cancelRemote := context.WithTimeout(ctx, defaultBranchResolutionBudget)
 	defer cancelRemote()
 	return w.resolveWorktreeRefs(ctx, remoteCtx, repo, branch, baseBranch, true)
+}
+
+func (w *Workspace) seedFromBaseRef(ctx context.Context, repo, branch, baseRef string) (worktreeRefs, error) {
+	resolver := gitdefault.New(w.binary, gitdefault.Runner(w.run))
+	_, requestedRef, requestedExists, err := resolver.FindCachedRemoteBranch(ctx, repo, branch)
+	if err != nil && !errors.Is(err, gitdefault.ErrUnresolved) {
+		return worktreeRefs{}, errors.Errorf("gitworktree: inspect requested branch for %q: %w", repo, err)
+	}
+	if requestedExists {
+		return worktreeRefs{seedRef: requestedRef, baseRef: baseRef}, nil
+	}
+	return worktreeRefs{seedRef: baseRef, baseRef: baseRef}, nil
 }
 
 func (w *Workspace) resolveWorktreeRefsLocalWithBudget(ctx context.Context, repo, branch, baseBranch string) (worktreeRefs, error) {

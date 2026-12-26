@@ -759,8 +759,9 @@ type WorkspaceProjectConfig struct {
 	RootRepoPath     string
 	// BaseBranch applies only to RootRepoPath. Empty asks the workspace adapter
 	// to resolve that repository's default independently from every child.
-	BaseBranch string
-	BaseRef    string
+	BaseBranch    string
+	BaseRef       string
+	LocalBaseOnly bool
 	// StartRef starts the root worktree at exactly this commit. Only session
 	// import sets it; child repositories already start from their BaseRef.
 	StartRef string

@@ -3195,7 +3195,7 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 	}
 	var warnings []domain.SpawnWarning
 	for _, target := range targets {
-		if target.resolved.BaseRef == "" {
+		if target.resolved.BaseRef == "" || target.resolved.Remote == "" {
 			continue
 		}
 		// Resolving an automatic default can itself fetch the branch; fetching
@@ -3412,6 +3412,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 		RootRepoPath:     project.Path,
 		BaseBranch:       project.Config.WorktreeBaseBranch(),
 		BaseRef:          baseRefs[filepath.Clean(project.Path)],
+		LocalBaseOnly:    project.Config.DisableFetchBeforeSpawn,
 		StartRef:         startRef,
 		Repos:            childRepos,
 	})

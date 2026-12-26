@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestResolveDefaultBranchLocalNeverFetchesFromRemote(t *testing.T) {
@@ -49,5 +51,25 @@ func TestResolveDefaultBranchLocalNeverFetchesFromRemote(t *testing.T) {
 	}
 	if got := gitOutput(t, git, repo, "rev-parse", "refs/remotes/origin/main"); got != staleMain {
 		t.Fatalf("local resolution without a cached HEAD fetched the remote: origin/main = %s, want untouched %s", got, staleMain)
+	}
+}
+
+func TestCreateLocalOnlyFallsBackToSuppliedBaseWithoutCachedHead(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, filepath.Join(tmp, "repo"))
+	baseSHA := gitOutput(t, git, repo, "rev-parse", "origin/main")
+	runGit(t, git, repo, "remote", "set-head", "origin", "-d")
+	runGit(t, git, repo, "remote", "set-url", "origin", filepath.Join(tmp, "gone.git"))
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "local", Branch: "ao/local", FreshBranch: true, BaseRef: baseSHA, LocalBaseOnly: true})
+	if err != nil {
+		t.Fatalf("create with a supplied base and no cached HEAD: %v", err)
+	}
+	if got := gitOutput(t, git, info.Path, "rev-parse", "HEAD"); got != baseSHA {
+		t.Fatalf("worktree starts at %s, want the supplied base %s", got, baseSHA)
 	}
 }
