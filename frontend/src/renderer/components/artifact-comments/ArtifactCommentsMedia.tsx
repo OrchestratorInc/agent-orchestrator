@@ -685,7 +685,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 				{/* The seek bar, with a badge at each commented moment, over the
 				    app's VideoPlayer controls row. Narrow views (a 300 px inspector)
 				    drop the volume slider; mute still covers it. */}
-				<div className="flex shrink-0 flex-col gap-1 border-t border-border px-3 py-2 text-caption text-muted-foreground" data-testid="artifact-comments-timeline">
+				<div className="flex shrink-0 flex-col border-t border-border px-3 py-1.5 text-caption text-muted-foreground" data-testid="artifact-comments-timeline">
 					<VideoSeekBar
 						buffered={buffered}
 						crossOrigin={crossOrigin}
@@ -699,15 +699,15 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						value={Math.min(time, duration)}
 						valueText={formatArtifactCommentTime(time)}
 					/>
-					<div className="flex min-w-0 flex-wrap items-center gap-1">
-						<ControlButton label={playing ? t("artifactComments.pause") : t("artifactComments.play")} onClick={togglePlay} portal={portal}>
-							{playing ? <Pause /> : <Play />}
+					<div className="flex min-w-0 flex-wrap items-center gap-1 @max-[22rem]:gap-0">
+						<ControlButton label={playing ? t("artifactComments.pause") : t("artifactComments.play")} onClick={togglePlay} portal={portal} shortcut="K">
+							{playing ? <Pause className="size-icon-lg" /> : <Play className="size-icon-lg" />}
 						</ControlButton>
-						<ControlButton label={level === 0 ? t("artifactComments.unmute") : t("artifactComments.mute")} onClick={toggleMute} portal={portal}>
-							{level === 0 ? <VolumeX /> : <Volume2 />}
+						<ControlButton label={level === 0 ? t("artifactComments.unmute") : t("artifactComments.mute")} onClick={toggleMute} portal={portal} shortcut="M">
+							{level === 0 ? <VolumeX className="size-icon-lg" /> : <Volume2 className="size-icon-lg" />}
 						</ControlButton>
 						<MediaSlider
-							className={cn("w-16 shrink-0", COMPACT_HIDDEN)}
+							className={cn("w-20 shrink-0", COMPACT_HIDDEN)}
 							label={t("files.video.volume")}
 							max={1}
 							onChange={setLevel}
@@ -716,11 +716,11 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 							valueText={`${Math.round(level * 100)}%`}
 							volume
 						/>
-						<span className="ml-auto min-w-0 truncate pr-1 tabular-nums">{formatArtifactCommentTime(time)} / {formatArtifactCommentTime(duration)}</span>
+						<span className="mr-auto min-w-0 truncate px-2 text-label tabular-nums @max-[22rem]:px-1 @max-[22rem]:text-caption">{formatArtifactCommentTime(time)} / {formatArtifactCommentTime(duration)}</span>
 						<OptionMenu>
 							<OptionMenuTrigger
 								aria-label={t("files.video.speed")}
-								className="h-7 shrink-0 gap-1 rounded-md px-2 text-caption text-muted-foreground tabular-nums hover:text-foreground data-[state=open]:text-foreground"
+								className="h-control-form min-w-control-form shrink-0 gap-1 rounded-md px-2 text-label text-muted-foreground tabular-nums hover:text-foreground data-[state=open]:text-foreground @max-[20rem]:[&_[data-option-caret]]:hidden"
 								variant="ghost"
 							>
 								{t("files.video.speedValue", { speed })}
@@ -735,10 +735,10 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 							</OptionMenuContent>
 						</OptionMenu>
 						<ControlButton label={t("files.video.loop")} onClick={() => setLoop((on) => !on)} portal={portal} pressed={loop}>
-							<Repeat />
+							<Repeat className="size-icon-lg" />
 						</ControlButton>
-						<ControlButton label={fullscreen ? t("artifactComments.exitFullscreen") : t("artifactComments.fullscreen")} onClick={toggleFullscreen} portal={portal}>
-							{fullscreen ? <Minimize2 /> : <Maximize2 />}
+						<ControlButton label={fullscreen ? t("artifactComments.exitFullscreen") : t("artifactComments.fullscreen")} onClick={toggleFullscreen} portal={portal} shortcut="F">
+							{fullscreen ? <Minimize2 className="size-icon-lg" /> : <Maximize2 className="size-icon-lg" />}
 						</ControlButton>
 					</div>
 				</div>
