@@ -1103,6 +1103,53 @@ describe("HarnessSettingsSection", () => {
 		expect(within(page).getByRole("button", { name: "Login" })).toBeEnabled();
 	}, 10000);
 
+	it("asks before connecting Perplexity and keeps the terminal until it is closed", async () => {
+		const perplexity = agentReadiness("perplexity", "Perplexity");
+		const withDevice = (code?: string, freshness = "fresh") => ({ ...perplexity, authentication: { ...perplexity.authentication, freshness, diagnostics: code ? [{ code, method: "perplexity device status", reason: "", checkedAt: "2026-12-26T00:00:00Z" }] : [] } });
+		const readiness = { agents: [...readyCatalog().agents, withDevice("perplexity_not_connected")] } as unknown as ReturnType<typeof readyCatalog>;
+		mockInstalledOperations(undefined, readiness);
+		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
+		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [{ agentId: "perplexity", action: "login", launchMode: "terminal", available: true, connectCommand: "perplexity connect" }] } } as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [{ agentId: "perplexity", available: true, automatic: true, method: "homebrew", documentationUrl: "", methods: [{ id: "homebrew", label: "Homebrew", available: true, recommended: true, updateAvailable: true }] }] } } as never;
+			if (path === "/api/v1/agents/{agent}/update-advisory") return { data: { agentId: "perplexity", status: "behind_latest", currentVersion: "1.2.3", latestVersion: "1.3.0", maintenanceMethod: "homebrew", checkedAt: "2026-12-26T00:00:00Z" } } as never;
+			return (get as (path: string, options: unknown) => Promise<never>)(path, options);
+		});
+		let checks = 0;
+		const post = vi.mocked(apiClient.POST).getMockImplementation()!;
+		vi.mocked(apiClient.POST).mockImplementation(async (path, options) => {
+			if (path === "/api/v1/agents/{agent}/connect") return { data: { agentId: "perplexity", action: "connect", terminal: { handleId: "connect-perplexity", title: "perplexity connect", createdAt: "2026-12-26T00:00:00Z", workingDir: "/tmp" } } } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				checks += 1;
+				return { data: { agent: { id: "perplexity", authStatus: "authorized" } } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure" && checks > 0) {
+				return { data: { agents: [checks === 1 ? withDevice() : withDevice("perplexity_connected", checks === 2 ? "stale" : "fresh")] } } as never;
+			}
+			return (post as (path: string, options: unknown) => Promise<never>)(path, options);
+		});
+		vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: {} } as never);
+		renderSection();
+		const page = await findAgentRow("perplexity");
+		expect(within(page).queryByRole("button", { name: "Log in again" })).toBeNull();
+		await userEvent.click(within(page).getByRole("button", { name: "Connect" }));
+		const dialog = screen.getByRole("dialog", { name: "Connect this computer to Perplexity?" });
+		expect(dialog).toHaveTextContent("run commands and read or change files on this computer");
+		expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/connect", expect.anything());
+		await userEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
+		await userEvent.click(await within(page).findByRole("button", { name: "Complete login terminal" }));
+		// A check without a device state, then a stale one, are no proof of a connection.
+		expect(await within(page).findByText("Connected. You can close this terminal.", {}, { timeout: 8000 })).toBeInTheDocument();
+		expect(checks).toBe(3);
+		expect(within(page).getByTestId("harness-auth-terminal")).toBeInTheDocument();
+		expect(apiClient.DELETE).not.toHaveBeenCalled();
+		await userEvent.click(within(page).getByRole("button", { name: "Update" }));
+		await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything()));
+		await userEvent.click(within(page).getByRole("button", { name: "Close settings" }));
+		await waitFor(() => expect(within(page).queryByTestId("harness-auth-terminal")).toBeNull());
+	}, 15000);
+
 	it("hides logout when the harness has no native logout command", async () => {
 		mockInstalledOperations("npm");
 		renderSection();

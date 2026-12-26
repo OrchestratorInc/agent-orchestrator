@@ -108,6 +108,8 @@ func NewAgentAuthDiagnostic(method, code string) AgentAuthDiagnostic {
 	case "perplexity_not_connected":
 		d.Reason = "Signed in, but the computer its sessions run on has no running connection to Perplexity."
 		d.NextStep = "Run perplexity connect in a terminal on that computer, then check again."
+	case "perplexity_connected":
+		d.Reason = "The computer its sessions run on is connected to Perplexity."
 	case "token_renewal_pending":
 		d.Reason = "Signed in. The stored access token has expired; the harness renews it with its refresh token the next time it runs, so no action is needed."
 	case "provider_accepted":

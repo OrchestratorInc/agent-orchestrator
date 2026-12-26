@@ -17,13 +17,15 @@ Settings → Agents → Log in runs `perplexity login`. AO reads the result from
 `perplexity account status --json`, which asks Perplexity's service, and shows
 the account's email and plan. Computer has to be available on the account.
 
-The computer AO runs on must also be connected: run `perplexity connect` in a
-terminal once. It is separate from signing in, keeps running in the background,
-and also lets the account's sessions on the web use that computer, so AO does not
-run it for the user. Signing in again
+The computer AO runs on must also be connected with `perplexity connect`. It is
+separate from signing in, keeps running in the background, and also lets the
+account's sessions on the web use that computer, so AO never runs it unasked:
+**Connect** in Settings explains the access and asks first. It passes the home
+folder as `--cwd`, the default folder for web sessions, because login terminals
+run in a folder AO deletes. Signing in again
 [can stop it](https://github.com/perplexityai/perplexity/blob/main/docs/troubleshooting/troubleshooting.md).
 AO's login check also reads `perplexity device status --json`: when it says
-`offline`, Settings shows "Not connected" with the command. A Chat turn without
+`offline`, Settings shows "Not connected" with the **Connect** button. A Chat turn without
 the connection fails with a message naming it too.
 
 ## Terminal UI

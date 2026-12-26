@@ -198,10 +198,25 @@ func TestLaunchEnvironmentKeepsUserSwitches(t *testing.T) {
 }
 
 func TestAuthStatus(t *testing.T) {
-	p, _ := fakePlugin(t, "")
+	p, dir := fakePlugin(t, "")
 	status, identity, _, err := p.AuthStatusWithDiagnostics(context.Background())
 	if err != nil || status != ports.AgentAuthStatusAuthorized || identity.Email != "dev@example.test" || identity.Plan != "pro" {
 		t.Fatalf("signed in: %v %+v %v", status, identity, err)
+	}
+	for state, want := range map[string]string{`{"state":"offline"}`: "perplexity_not_connected", `{"state":"connected"}`: "perplexity_connected", `{"state":"connecting"}`: "", "broken": ""} {
+		if err := os.WriteFile(filepath.Join(dir, "device-state"), []byte(state), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, steps, _ := p.AuthStatusWithDiagnostics(context.Background())
+		got := ""
+		for _, step := range steps {
+			if step.Method == "perplexity device status" {
+				got = step.Code
+			}
+		}
+		if got != want {
+			t.Errorf("device %s reported %q, want %q", state, got, want)
+		}
 	}
 	for home, want := range map[string]ports.AgentAuthStatus{"signed-out": ports.AgentAuthStatusUnauthorized, "offline": ports.AgentAuthStatusUnknown} {
 		t.Setenv(homeEnv, home)
