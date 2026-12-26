@@ -54,6 +54,8 @@ export function afterDraftWrites(key: string, write: () => Promise<void>): Promi
 }
 
 export async function readPendingSend(key: string): Promise<PendingSendRecord | null> {
+	const writing = draftWrites.get(key);
+	if (writing) await writing.catch(() => {});
 	const raw = await AsyncStorage.getItem(key);
 	if (!raw) return null;
 	const saved = JSON.parse(raw) as PendingSendRecord;
@@ -119,8 +121,16 @@ export function pendingSendConflict(
 	return undefined;
 }
 
-export async function reservePendingSend(key: string, candidate: PendingSendRecord): Promise<PendingSendRecord> {
+export async function reservePendingSend(key: string, candidate: PendingSendRecord, replace?: { id: string; stillHere(): void }): Promise<PendingSendRecord> {
 	const existing = await readPendingSend(key);
+	if (replace) {
+		if (existing && existing.id !== replace.id) throw new Error("Resolve the previous message before sending another one.");
+		await afterDraftWrites(key, () => {
+			replace.stillHere();
+			return AsyncStorage.setItem(key, JSON.stringify(candidate));
+		});
+		return candidate;
+	}
 	if (existing) {
 		const conflict = pendingSendConflict(existing, candidate);
 		if (conflict) throw new Error(conflict);

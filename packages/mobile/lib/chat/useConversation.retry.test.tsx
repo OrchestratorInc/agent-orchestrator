@@ -117,6 +117,53 @@ it("keeps the original Retry if the chat closes during the caption's delivery ch
 	expect(conversation.pendingSends).toMatchObject([{ id: "interrupted", state: "failed", text: stagedText }]);
 });
 
+it("keeps the staged photo if the chat closes after the miss while storage reads the original", async () => {
+	await mountWithFailedSend({ id: "original", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true });
+	let finish!: () => void;
+	const wait = new Promise<void>((resolve) => { finish = resolve; });
+	storage.getItem.mockImplementationOnce(async () => { await wait; return stored.get(key)!; });
+	let result!: Promise<string>;
+	await act(async () => { result = conversation.send("Look at this"); });
+	expect(posts("/steer-or-send")).toHaveLength(1);
+	await act(async () => renderer!.unmount());
+	await act(async () => {
+		finish();
+		await expect(result).rejects.toThrow("conversation changed");
+	});
+	expect(posts("/messages")).toHaveLength(0);
+	await act(async () => { renderer = create(<Harness />); });
+	expect(conversation.pendingSends).toMatchObject([{ id: "original", text: stagedText, restored: true }]);
+});
+
+it("restores only the replacement if the chat reopens while its caption is being saved", async () => {
+	await mountWithFailedSend({ id: "original", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true });
+	let finish!: () => void;
+	const wait = new Promise<void>((resolve) => { finish = resolve; });
+	storage.setItem.mockImplementationOnce(async (name, value) => { await wait; stored.set(name, value); });
+	let result!: Promise<string>;
+	await act(async () => { result = conversation.send("Look at this"); });
+	await act(async () => renderer!.unmount());
+	await act(async () => { renderer = create(<Harness />); });
+	await act(async () => {
+		finish();
+		await expect(result).rejects.toThrow("conversation changed");
+	});
+	expect(posts("/messages")).toHaveLength(0);
+	const replacement = JSON.parse(stored.get(key)!);
+	expect(replacement.id).not.toBe("original");
+	expect(conversation.pendingSends).toMatchObject([{ id: replacement.id, text: "Look at this", hasAttachments: false }]);
+});
+
+it("leaves the photo retryable if the replacement cannot be saved", async () => {
+	await mountWithFailedSend({ id: "photo", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true });
+	storage.setItem.mockRejectedValueOnce(new Error("storage full"));
+	await act(async () => { await expect(conversation.send("Look at this")).rejects.toThrow("storage full"); });
+	expect(posts("/messages")).toHaveLength(0);
+	expect(JSON.parse(stored.get(key)!)).toMatchObject({ id: "photo", text: stagedText });
+	await act(async () => { await conversation.retrySend("photo"); });
+	expect(JSON.parse(posts("/messages")[0][2].body)).toMatchObject({ clientMessageId: "photo", text: stagedText });
+});
+
 it.each(["send", "retry"] as const)("allows only the first of Send and Retry while checking a failed photo (%s first)", async (first) => {
 	await mountWithFailedSend({ id: "race", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
 	let finish!: () => void;

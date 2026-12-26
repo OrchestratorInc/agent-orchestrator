@@ -39,6 +39,7 @@ export function InlineBanner({ tone, inComposer, icon, title, body, action, acti
 	const detail = retryDetail(title, body, action);
 	const color = tone === "danger" ? t.red : tone === "warning" ? t.amber : t.textSecondary;
 	const stack = Boolean((action && secondary) || ((action || secondary) && (detail || onDismiss)));
+	const fullTitle = inComposer || (tone === "danger" && !detail && !action && !secondary && !onDismiss);
 	const actions = <>
 		{secondary ? <BannerAction label={secondary} accessibilityLabel={secondaryLabel} secondary onPress={onSecondary} /> : null}
 		{action ? <BannerAction label={action} accessibilityLabel={actionLabel} onPress={onPress} /> : null}
@@ -57,7 +58,7 @@ export function InlineBanner({ tone, inComposer, icon, title, body, action, acti
 							accessibilityRole={accessibilityRole ?? (inComposer ? "alert" : undefined)}
 							accessibilityLabel={accessibilityLabel ?? (detail ? `${title}. ${detail}` : undefined)}
 							accessibilityLiveRegion={icon === "busy" ? "polite" : undefined}
-							style={styles.title} numberOfLines={inComposer ? undefined : 3} maxFontSizeMultiplier={fontScaleCap.body}
+							style={styles.title} numberOfLines={fullTitle ? undefined : 3} maxFontSizeMultiplier={fontScaleCap.body}
 						>{title}</Text>
 						{detail ? <Text accessible={false} importantForAccessibility="no" style={styles.body} numberOfLines={4} maxFontSizeMultiplier={fontScaleCap.body}>{detail}</Text> : null}
 					</View>

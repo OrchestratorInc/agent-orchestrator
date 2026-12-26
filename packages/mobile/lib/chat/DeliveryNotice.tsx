@@ -7,9 +7,14 @@ export function DeliveryNotice({ conversation, reviewer }: {
 	conversation: Pick<MobileConversation, "pendingSends" | "resolvingSendId" | "retrySend" | "discardSend">;
 	reviewer?: Pick<ReturnType<typeof useRefreshActions>, "retry" | "retrying">;
 }) {
-	return conversation.pendingSends.map((pending) => {
+	const { resolvingSendId, pendingSends } = conversation;
+	if (resolvingSendId && !pendingSends.some((pending) => pending.id === resolvingSendId)) {
+		const sending = pendingSends.some((pending) => pending.state === "sending");
+		return <InlineBanner tone="muted" icon="busy" title={sending ? "Sending message…" : "Refreshing conversation…"} accessibilityRole="alert" />;
+	}
+	return pendingSends.map((pending) => {
 		const historyOnly = reviewer && pending.restored && pending.hasAttachments;
-		if (pending.id === conversation.resolvingSendId || (historyOnly && reviewer.retrying)) {
+		if (pending.id === resolvingSendId || (historyOnly && reviewer.retrying)) {
 			const title = historyOnly && reviewer.retrying ? "Refreshing history…"
 				: pending.state === "waiting" ? "Reconnecting…"
 				: pending.state === "sending" ? "Retrying message…"

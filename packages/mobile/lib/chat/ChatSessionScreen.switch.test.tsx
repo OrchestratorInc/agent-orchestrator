@@ -298,6 +298,10 @@ it("replaces Retry and Discard with progress while Send checks the same failed m
 	expect(retry.props.icon).toBe("busy");
 	expect(retry.props.onPress).toBeUndefined();
 	expect(retry.props.onSecondary).toBeUndefined();
+	fixtures.conversation.pendingSends = [];
+	await rerender();
+	expect(composer().props.resolvingSend).toBe(true);
+	expect(find("InlineBanner")[0]?.props.icon).toBe("busy");
 	fixtures.conversation.pendingSends = failed;
 	Object.assign(fixtures.conversation, { resolvingSendId: undefined });
 	await rerender();
