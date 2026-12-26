@@ -760,7 +760,7 @@ function Timeline({
 	};
 	const committedEnd = () => contentEnd(drawnRects().content?.height ?? contentHeight.current, viewportHeight.current - scrollInset.current, restingTop);
 	// Following the end past a row the reader opened loses it; the follow resumes if the end hardly moved.
-	const { readerOpens, afterOpening } = useStableFunctionProps({
+	const { readerOpens, afterOpening, heldHeightGone } = useStableFunctionProps({
 		readerOpens: () => {
 			if (!followsTail.current) return;
 			const end = committedEnd();
@@ -776,25 +776,27 @@ function Timeline({
 			setFollowsTail(true);
 			requestAnimationFrame(() => latestFollowTail.current());
 		},
+		// Nothing resumes the follow while the height is held, and letting go of it may report no scroll.
+		heldHeightGone: () => {
+			if (followsTail.current || dragging.current) return;
+			// Android drops the last scroll event of a burst, so where the content is drawn has to agree.
+			const { frame, content } = drawnRects();
+			const drawn = frame && content ? frame.y - content.y : scrollOffset.current;
+			if (committedEnd() - Math.min(drawn, scrollOffset.current) >= RESUME_SLOP) return setShowJump(true);
+			setFollowsTail(true);
+			setShowJump(false);
+			requestAnimationFrame(() => latestFollowTail.current());
+		},
 	});
 	// Measured as the row opens: the next `onContentSizeChange` can be about an older page landing.
 	useLayoutEffect(() => {
 		if (!following) afterOpening();
 	}, [afterOpening, following]);
-	// Nothing resumes the follow while the height is held, and letting go of it may report no scroll.
 	const wasHeld = useRef(false);
 	useLayoutEffect(() => {
-		const letGo = wasHeld.current && !holding;
+		if (wasHeld.current && !holding) heldHeightGone();
 		wasHeld.current = holding;
-		if (!letGo || followsTail.current || dragging.current) return;
-		// Android drops the last scroll event of a burst, so where the content is drawn has to agree.
-		const { frame, content } = drawnRects();
-		const drawn = frame && content ? frame.y - content.y : scrollOffset.current;
-		if (committedEnd() - Math.min(drawn, scrollOffset.current) >= RESUME_SLOP) return setShowJump(true);
-		setFollowsTail(true);
-		setShowJump(false);
-		requestAnimationFrame(() => latestFollowTail.current());
-	}, [holding, setFollowsTail]);
+	}, [heldHeightGone, holding]);
 	// The ScrollView's own end, not FlatList's: FlatList measures to the last row
 	// and footer and leaves out the content's bottom padding, so it stopped short
 	// of the newest message by the composer's height.
