@@ -400,6 +400,7 @@
 	"chat.usageLimit.resetsAt": "Se restablece a las {{time}}.",
 	"chat.usageLimit.waiting": "La reanudación automática está esperando para volver a intentarlo.",
 	"chat.usageLimit.resume": "Reanudar",
+	"chat.usageLimit.resumeOn": "Reanudar con {{name}}",
 	"chat.usageLimit.cancelAutoResume": "Cancelar reanudación automática",
 	"chat.usageLimit.autoResume": "Reanudar automáticamente al restablecerse",
 	"chat.usageLimit.switchAgent": "Para seguir ahora, elige otro agente abajo.",

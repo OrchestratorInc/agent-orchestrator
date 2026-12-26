@@ -32,6 +32,15 @@ describe("UsageLimitNotice", () => {
 		expect(onAutoResumeChange).not.toHaveBeenCalled();
 	});
 
+	it.each([false, true])("offers only Resume on what is picked, whatever the limited agent's reset (auto-resume %s)", (autoResume) => {
+		const onResume = vi.fn();
+		render(<UsageLimitNotice usageLimit={{ resetsAt, autoResume }} onResume={onResume} resumeOn="Codex" onAutoResumeChange={vi.fn()} />);
+		expect(screen.queryByText(/Resets at|Auto-resume/)).not.toBeInTheDocument();
+		expect(screen.getAllByRole("button")).toHaveLength(1);
+		fireEvent.click(screen.getByRole("button", { name: "Resume on Codex" }));
+		expect(onResume).toHaveBeenCalledOnce();
+	});
+
 	it("opts into automatic resume and lets the user cancel it", () => {
 		const onAutoResumeChange = vi.fn();
 		const onResume = vi.fn();
