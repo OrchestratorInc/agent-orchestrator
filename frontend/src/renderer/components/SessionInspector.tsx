@@ -179,6 +179,7 @@ import {
 	type PRReviewState,
 	type ReviewRunFacts,
 } from "../lib/session-reviews";
+import { isCloudWorkerStarting } from "../lib/cloud-worker-starting";
 import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSession, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
 import { pullRequestDragProps } from "../lib/reference-drag";
 
@@ -3399,10 +3400,11 @@ function CloudReviewsSection({
 		onMutate: () => setReviewNotice(null),
 		onSuccess: (data, { request }) => {
 			queryClient.setQueryData(["cloud-session-reviews", baseUrl, orgId, session.id], data);
-			if (!data.reviews.some((review) => review.status === "running")) {
-				setReviewNotice(t("inspector.reviewAlreadyRanForCommit"));
-			} else {
+			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+			if (data.reviews.some((review) => review.status === "running")) {
 				reviewRequest.spend(request);
+			} else if (!data.reviews.some((review) => review.latestRun?.failureCode && (!request.prUrl || review.pullRequestUrl === request.prUrl))) {
+				setReviewNotice(t("inspector.reviewAlreadyRanForCommit"));
 			}
 		},
 	});
@@ -3472,12 +3474,14 @@ function CloudReviewsSection({
 	const selectedHarnessStatus = harnessesQuery.data?.harnesses.find(
 		(entry) => entry.harness === selectedReviewerHarness,
 	);
+	// A VM that is off cannot be inspected: the review waits for it instead.
+	const vmOff = session.runtimeConnected === false || isCloudWorkerStarting(harnessesQuery.error);
 	// The currently running worker proves its own harness binary exists. Keep
 	// review available while the optional inspection request is still loading
 	// (and for older control planes that do not expose it yet).
 	const selectedHarnessReady =
 		selectedHarnessStatus?.status === "ready" ||
-		(selectedHarnessStatus === undefined && selectedReviewerHarness === session.provider);
+		(selectedHarnessStatus === undefined && (vmOff || selectedReviewerHarness === session.provider));
 	const credentialHarnesses = reviewsQuery.data?.availableReviewerHarnesses ?? [];
 	const selectedCredentialReady =
 		credentialHarnesses.includes(selectedReviewerHarness) ||
@@ -3509,17 +3513,20 @@ function CloudReviewsSection({
 	const reviewState = cloudReviewsToLocal(reviewsQuery.data, effectiveReviewerHarness);
 	const reviewRequest = useReviewRequest(cloudSession, session.id);
 	const reviewScope = reviewRequest.scope(openReviewStatesFor(cloudSession, reviewState.reviews));
+	const startState = cloudReviewStartState(reviewsQuery.data);
 	const guest = session.cloud?.shared === true;
 	return (
 		<>
 			<ReviewPanel
 				cloud
+				cloudRuns={reviewsQuery.data?.runs}
+				cloudStartState={startState}
 				readOnly={guest}
 				autoReviewEnabled={autoReviewEnabled}
 				error={
 					pullRequestsQuery.error ??
 					reviewsQuery.error ??
-					harnessesQuery.error ??
+					(vmOff || startState ? null : harnessesQuery.error) ??
 					triggerReview.error ??
 					cancelReview.error ??
 					updateReviewer.error ??
@@ -3677,6 +3684,31 @@ function cloudReviewRun(run: CloudCpAOReviewRun, harness: string): ReviewRunFact
 		instructions: run.instructions,
 	};
 }
+
+/** What the running reviews wait for, unless one of them is already reviewing. */
+function cloudReviewStartState(data: CloudCpSessionReviewState | undefined): string | undefined {
+	const running = data?.reviews.filter((review) => review.status === "running") ?? [];
+	return running.every((review) => review.latestRun?.startState) ? running[0]?.latestRun?.startState : undefined;
+}
+
+const CLOUD_REVIEW_WAIT_KEYS = {
+	waking: "inspector.review.wait.waking",
+	starting: "inspector.review.wait.starting",
+	waiting_capacity: "inspector.review.wait.capacity",
+	waiting_provider: "inspector.review.wait.provider",
+	queued: "inspector.review.wait.queued",
+} as const;
+
+const CLOUD_REVIEW_FAILURE_KEYS = {
+	vm_paused: "inspector.review.failure.vmPaused",
+	vm_stopped: "inspector.review.failure.vmStopped",
+	start_timeout: "inspector.review.failure.startTimeout",
+	capacity_unavailable: "inspector.review.failure.capacity",
+	provider_unavailable: "inspector.review.failure.provider",
+	resume_failed: "inspector.review.failure.resumeFailed",
+	review_start_failed: "inspector.review.failure.reviewStart",
+	session_busy: "inspector.review.failure.sessionBusy",
+} as const;
 
 /** AO Cloud keeps its original run vocabulary; read it as the daemon's states. */
 function cloudReviewRunStatus(status: CloudCpAOReviewRun["status"]): ReviewRunFacts["status"] {
@@ -3913,6 +3945,8 @@ const AUTO_REVIEW_DECISION_KEYS = {
 
 function ReviewPanel({
 	cloud = false,
+	cloudRuns,
+	cloudStartState,
 	readOnly = false,
 	notice,
 	cloudReviewerHarnesses = [],
@@ -4004,6 +4038,10 @@ function ReviewPanel({
 	/** Cloud-only: the session's own reviewer model and effort; empty inherits. */
 	cloudReviewerModel?: string;
 	cloudReviewerEffort?: string;
+	/** Cloud-only: the recorded runs, which say why one never started. */
+	cloudRuns?: CloudCpAOReviewRun[];
+	/** Cloud-only: what the review waits for before it starts. */
+	cloudStartState?: string;
 	/** Cloud-only: what an empty reviewer model and effort run with. */
 	cloudReviewerInherited?: ReviewerModelConfig;
 	isInstallingCloudHarness?: boolean;
@@ -4050,6 +4088,7 @@ function ReviewPanel({
 	// one generic line with Retry review, for manual triggers too. An automatic
 	// pass's failure only shows while auto-review is on.
 	const reviewFailure = newestRun?.status === "failed" && (newestRun.triggerSource !== "auto" || autoReviewEnabled) ? newestRun : null;
+	const cloudFailure = reviewFailure ? cloudRuns?.find((run) => run.id === reviewFailure.id) : undefined;
 	const reviewRunning = reviewIsRunning(openReviewStates);
 	// Auto-review does not lock the reviewer or Review now: a manual pass reuses one
 	// already running, and a reviewed head asks before reviewing it again.
@@ -4235,6 +4274,8 @@ function ReviewPanel({
 					<ReviewStatusLine
 						activeHarness={activeReviewerHarness}
 						failed={Boolean(reviewFailure)}
+						failureCode={cloudFailure?.failureCode}
+						failureMessage={cloudFailure?.failureMessage}
 						hasOpenPR={hasOpenPR}
 						isCancelling={isCancelling}
 						lastCompleted={lastCompletedRun}
@@ -4243,6 +4284,7 @@ function ReviewPanel({
 						phaseRun={runningRun}
 						running={runningStates}
 						selectedHarness={selectedHarness}
+						startState={cloudStartState}
 					/>
 				</div>
 			</div>
@@ -4319,6 +4361,8 @@ function useNowWhile(active: boolean): number {
 function ReviewStatusLine({
 	activeHarness,
 	failed,
+	failureCode,
+	failureMessage,
 	hasOpenPR,
 	isCancelling,
 	lastCompleted,
@@ -4327,9 +4371,13 @@ function ReviewStatusLine({
 	phaseRun: runningRun,
 	running,
 	selectedHarness,
+	startState,
 }: {
 	activeHarness: string;
 	failed: boolean;
+	/** Why a Cloud review never started. */
+	failureCode?: string;
+	failureMessage?: string;
 	hasOpenPR: boolean;
 	isCancelling: boolean;
 	/** The newest completed pass, which says when the PR was last reviewed. */
@@ -4340,6 +4388,8 @@ function ReviewStatusLine({
 	phaseRun?: PRReviewState["latestRun"];
 	running: PRReviewState[];
 	selectedHarness: string;
+	/** What a Cloud review waits for before it starts. */
+	startState?: string;
 }) {
 	const { t } = useTranslation();
 	const startedAt = runningRun ? runningRun.startedAt || runningRun.launchingAt || runningRun.createdAt : undefined;
@@ -4347,7 +4397,14 @@ function ReviewStatusLine({
 	const lineClass = "m-0 flex min-h-5 min-w-0 items-center gap-1.5 text-xs leading-normal";
 	if (!hasOpenPR) return <p className={cn(lineClass, "text-muted-foreground")}>{t("inspector.review.noPRStatus")}</p>;
 	if (phase) {
-		const label = isCancelling || phase === "stopping"
+		const waitKey = startState && !isCancelling
+			? Object.hasOwn(CLOUD_REVIEW_WAIT_KEYS, startState)
+				? CLOUD_REVIEW_WAIT_KEYS[startState as keyof typeof CLOUD_REVIEW_WAIT_KEYS]
+				: CLOUD_REVIEW_WAIT_KEYS.queued
+			: undefined;
+		const label = waitKey
+			? t(waitKey)
+			: isCancelling || phase === "stopping"
 			? t("inspector.review.cancelling")
 			: phase === "starting"
 				? t("inspector.review.starting")
@@ -4370,11 +4427,17 @@ function ReviewStatusLine({
 			</p>
 			{model ? <p className={cn(lineClass, "text-muted-foreground")}>{model}</p> : null}
 			{runningRun?.instructions ? <p className={cn(lineClass, "text-muted-foreground")} title={runningRun.instructions}><span className="min-w-0 truncate">{t("inspector.review.focusLine", { focus: runningRun.instructions })}</span></p> : null}
+			{waitKey && waitKey !== CLOUD_REVIEW_WAIT_KEYS.queued ? <p className="m-0 text-xs leading-normal text-muted-foreground">{t("inspector.review.wait.hint")}</p> : null}
 			</>
 		);
 	}
 	if (notice) return <p className={cn(lineClass, "text-muted-foreground")} role="status">{notice}</p>;
-	if (failed) return <p className={cn(lineClass, "text-error")} role="status">{t("inspector.review.lastFailed")}</p>;
+	if (failed) {
+		const reason = failureCode && Object.hasOwn(CLOUD_REVIEW_FAILURE_KEYS, failureCode)
+			? t(CLOUD_REVIEW_FAILURE_KEYS[failureCode as keyof typeof CLOUD_REVIEW_FAILURE_KEYS])
+			: failureMessage;
+		return <p className={cn(lineClass, "text-error")} role="status">{reason || t("inspector.review.lastFailed")}</p>;
+	}
 	const lastReviewed = lastCompleted;
 	if (!lastReviewed) return <p className={cn(lineClass, "text-muted-foreground")}>{t("inspector.review.notReviewedYet")}</p>;
 	return (
