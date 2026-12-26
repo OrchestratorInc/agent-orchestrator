@@ -5702,6 +5702,7 @@ export function ApprovalCard({
 				}
 			}}
 		>
+			<RequestAlert>{approvalAnnouncement(activity)}</RequestAlert>
 			{embedded ? (
 				<>
 					{/* Laid out like the composer it stands in for: what is asked about sits where
@@ -5779,12 +5780,21 @@ function approvalSubjectKind(activity: ConversationActivity): ActivityKind | und
 	return undefined;
 }
 
+/** Reads a request out as its card arrives; the card itself may not take focus. */
+export function RequestAlert({ children }: { children: string }) {
+	return (
+		<span role="alert" className="sr-only">
+			The agent is waiting for your decision. {children}
+		</span>
+	);
+}
+
 function approvalQuestion(activity: ConversationActivity): string {
 	return activity.detail?.reason ?? (approvalPlanText(activity) !== undefined ? activity.detail?.command ?? activity.summary : approvalPrompt(approvalSubjectKind(activity)));
 }
 
 /** What a pending approval asks, as one line to read aloud. */
-export function approvalAnnouncement(activity: ConversationActivity): string {
+function approvalAnnouncement(activity: ConversationActivity): string {
 	if (approvalPlanText(activity) !== undefined) return approvalQuestion(activity);
 	const subject = activity.detail?.rawCommand ?? activity.detail?.command ?? activity.summary;
 	const question = approvalQuestion(activity).trim();

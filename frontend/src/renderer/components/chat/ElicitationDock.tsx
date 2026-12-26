@@ -5,7 +5,7 @@ import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { AnsweredQuestions, cardQuestions } from "./BotQuestionCard";
-import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelineItems";
+import { BubbleReplies, humanBubbleClass, MessageTimestamp, RequestAlert } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
@@ -71,6 +71,7 @@ export function ElicitationDock({
 			data-testid="elicitation-dock"
 			className="elicitation-dock outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
 		>
+			<RequestAlert>{questionAnnouncement(activity, harness)}</RequestAlert>
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (

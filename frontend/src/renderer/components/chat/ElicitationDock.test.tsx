@@ -635,7 +635,7 @@ describe("ElicitationDock", () => {
 				onResolve={vi.fn()}
 			/>,
 		);
-		expect(screen.getByRole("alert")).toHaveTextContent(/unsafe or invalid URL/i);
+		expect(screen.getByText(/unsafe or invalid URL/i)).toHaveAttribute("role", "alert");
 		expect(screen.getByRole("button", { name: "Open link" })).toBeDisabled();
 	});
 
@@ -748,7 +748,7 @@ describe("ElicitationDock", () => {
 
 		await user.click(screen.getByRole("button", { name: "Open console.anthropic.com" }));
 
-		const error = await screen.findByRole("alert");
+		const error = await screen.findByText(/could not be opened/);
 		expect(error).toHaveTextContent("The link could not be opened. Nothing was approved.");
 		expect(screen.getByTestId("elicitation-scroll-body")).not.toContainElement(error);
 		expect(onResolve).not.toHaveBeenCalled();

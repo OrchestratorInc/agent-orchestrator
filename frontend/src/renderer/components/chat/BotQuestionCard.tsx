@@ -7,7 +7,7 @@ import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { BubbleCopyMenu } from "./BubbleCopyMenu";
-import { MessageTimestamp } from "./ChatTimelineItems";
+import { MessageTimestamp, RequestAlert } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { answerText, enumOptions, HISTORY_ACTIONS_CLASS, otherAnswerFields, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
@@ -225,6 +225,7 @@ export function BotQuestionCard({ activity, harness, onResolve, superseded = fal
 
 	return (
 		<div className="flex min-w-0 flex-col gap-1" data-bot-question="">
+			<RequestAlert>{questions[0]?.prompt ?? question.prompt}</RequestAlert>
 			<CardRow copy={questionAsChecklist(question.prompt, question.options, cardPicks(question, values))} createdAt={activity.createdAt}>
 			<div ref={groupRef} role="group" aria-label={question.prompt} className="chat-question-card flex flex-col gap-1 p-1.5" data-testid="bot-question-card" onKeyDown={pickByNumber}>
 				<ChatMarkdown safeOrigin text={question.prompt} className="whitespace-pre-wrap break-words px-1.5 pb-1.5 pt-1 text-sm leading-body-md text-foreground" />
