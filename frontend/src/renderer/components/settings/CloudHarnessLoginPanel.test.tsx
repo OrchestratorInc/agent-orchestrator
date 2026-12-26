@@ -1,9 +1,10 @@
 import { StrictMode } from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
+import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cloudAgentAccountsQueryKey, cloudAgentAccountLimitsQueryKey } from "../../hooks/useCloudAgentAccounts";
+import { cloudAgentAccountsQueryKey, cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks/useProviderConnections";
 import { appI18n } from "../../i18n";
 import { CloudHarnessLoginPanel, type CloudHarness, type CloudHarnessLoginAccount } from "./CloudHarnessLoginPanel";
 
@@ -18,6 +19,9 @@ const cloudMocks = vi.hoisted(() => ({
 	putUserAgentConnection: vi.fn(),
 	addAgentAccount: vi.fn(),
 	replaceAgentAccountCredential: vi.fn(),
+	listUserProviderConnections: vi.fn(),
+	listAgentAccounts: vi.fn(),
+	listAgentAccountLimits: vi.fn(),
 }));
 
 vi.mock("../../lib/bridge", () => ({
@@ -33,11 +37,8 @@ vi.mock("../../lib/bridge", () => ({
 
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
-		client: {
-			putUserAgentConnection: cloudMocks.putUserAgentConnection,
-			addAgentAccount: cloudMocks.addAgentAccount,
-			replaceAgentAccountCredential: cloudMocks.replaceAgentAccountCredential,
-		},
+		client: cloudMocks,
+		userId: "user",
 		ready: true,
 		baseUrl: "https://cloud.example.test",
 	}),
@@ -58,14 +59,29 @@ function pendingLogin() {
 	});
 }
 
-function renderPanel(agent: CloudHarness = "claude-code", account?: CloudHarnessLoginAccount) {
+const limitsKey = cloudAgentAccountLimitsQueryKey("https://cloud.example.test", "user");
+const saved = { id: "saved", agent: "codex", credentialType: "access_token", validationState: "valid", isDefault: true };
+const replacement = { id: saved.id, credentialType: saved.credentialType };
+
+function ObservedLogin({ agent, account, onClose }: { agent: CloudHarness; account?: CloudHarnessLoginAccount; onClose: () => void }) {
+	useProviderConnections();
+	useCloudAgentAccounts();
+	useCloudAgentAccountLimits();
+	return <CloudHarnessLoginPanel agent={agent} account={account} onClose={onClose} />;
+}
+
+function renderPanel(agent: CloudHarness = "claude-code", account?: CloudHarnessLoginAccount, initialAccounts: unknown[] = []) {
 	const onClose = vi.fn();
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	client.setQueryData(providerConnectionsQueryKey, []);
+	client.setQueryData(cloudAgentAccountsQueryKey, initialAccounts);
+	client.setQueryData(limitsKey, []);
 	const view = render(
-		<QueryClientProvider client={new QueryClient()}>
-			<CloudHarnessLoginPanel agent={agent} account={account} onClose={onClose} />
+		<QueryClientProvider client={client}>
+			<ObservedLogin agent={agent} account={account} onClose={onClose} />
 		</QueryClientProvider>,
 	);
-	return { onClose, unmount: view.unmount };
+	return { client, onClose, unmount: view.unmount };
 }
 
 describe("CloudHarnessLoginPanel", () => {
@@ -76,7 +92,12 @@ describe("CloudHarnessLoginPanel", () => {
 		bridgeMocks.cancelProviderAuth.mockReset().mockResolvedValue(undefined);
 		cloudMocks.putUserAgentConnection.mockReset();
 		cloudMocks.addAgentAccount.mockReset();
-		cloudMocks.replaceAgentAccountCredential.mockReset();
+		cloudMocks.replaceAgentAccountCredential.mockReset().mockResolvedValue({ agentAccount: saved });
+		cloudMocks.listUserProviderConnections.mockReset().mockResolvedValue({
+			providerConnections: ["codex", "claude-code", "cursor", "agy"].map((provider) => ({ provider, label: "default", validationState: "valid" })),
+		});
+		cloudMocks.listAgentAccounts.mockReset().mockResolvedValue({ agentAccounts: [saved] });
+		cloudMocks.listAgentAccountLimits.mockReset().mockResolvedValue({ agentAccountLimits: [] });
 		bridgeMocks.openExternal.mockReset();
 	});
 
@@ -161,7 +182,7 @@ describe("CloudHarnessLoginPanel", () => {
 		const onClose = vi.fn();
 		const user = userEvent.setup();
 		render(<StrictMode><QueryClientProvider client={new QueryClient()}>
-			<CloudHarnessLoginPanel agent="codex" onClose={onClose} />
+			<ObservedLogin agent="codex" onClose={onClose} />
 		</QueryClientProvider></StrictMode>);
 		await user.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
 		expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
@@ -306,6 +327,7 @@ describe("CloudHarnessLoginPanel", () => {
 	it("saves a login as another account, leaving the local login to the main process", async () => {
 		bridgeMocks.connectProviderAuth.mockResolvedValue(undefined);
 		const user = userEvent.setup();
+		cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [{ ...saved, agent: "claude-code", credentialType: "oauth_token" }] });
 		const { onClose } = renderPanel("claude-code", { id: "new" });
 		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
 
@@ -321,9 +343,10 @@ describe("CloudHarnessLoginPanel", () => {
 	});
 
 	it("adds a pasted key as an account, or signs an account in again with it", async () => {
-		cloudMocks.addAgentAccount.mockResolvedValue({ agentAccount: { validationState: "valid" } });
+		cloudMocks.addAgentAccount.mockResolvedValue({ agentAccount: { id: "saved", validationState: "valid" } });
 		cloudMocks.replaceAgentAccountCredential.mockResolvedValue({ agentAccount: { validationState: "invalid" } });
 		const user = userEvent.setup();
+		cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [{ ...saved, agent: "cursor", credentialType: "api_key" }] });
 		const { onClose } = renderPanel("cursor", { id: "new" });
 		await user.type(screen.getByPlaceholderText("Paste your Cursor API key"), "cursor-key{Enter}");
 		expect(cloudMocks.addAgentAccount).toHaveBeenCalledWith({ agent: "cursor", credentialType: "api_key", secret: "cursor-key" });
@@ -345,41 +368,116 @@ describe("CloudHarnessLoginPanel", () => {
 		expect(screen.queryByText("Or use")).toBeNull();
 	});
 
-	it("replaces a Codex access token with the same credential type and lets limits refresh in the background", async () => {
-		const client = new QueryClient();
-		let finishLimits!: () => void;
-		let finishAccounts!: () => void;
-		const accounts = new QueryObserver(client, {
-			queryKey: cloudAgentAccountsQueryKey, initialData: "old", staleTime: Infinity,
-			queryFn: () => new Promise<string>((resolve) => { finishAccounts = () => resolve("updated"); }),
-		});
-		const limits = new QueryObserver(client, {
-			queryKey: cloudAgentAccountLimitsQueryKey("https://cloud.example.test", "user"), initialData: [], staleTime: Infinity,
-			queryFn: () => new Promise<never[]>((resolve) => { finishLimits = () => resolve([]); }),
-		});
-		const unsubscribeAccounts = accounts.subscribe(() => {});
-		const unsubscribeLimits = limits.subscribe(() => {});
-		const onClose = vi.fn();
-		cloudMocks.replaceAgentAccountCredential.mockResolvedValue({ agentAccount: { validationState: "valid" } });
-		try {
-			render(<QueryClientProvider client={client}>
-				<CloudHarnessLoginPanel agent="codex" account={{ id: "saved", credentialType: "access_token" }} onClose={onClose} />
-			</QueryClientProvider>);
-			const field = screen.getByLabelText("Access token");
-			expect(field).toHaveAttribute("type", "password");
-			expect(screen.queryByRole("button", { name: "OpenAI API key" })).toBeNull();
-			expect(screen.queryByRole("button", { name: "Log in with ChatGPT" })).toBeNull();
-			await userEvent.type(field, " synthetic{Enter}");
-			expect(cloudMocks.replaceAgentAccountCredential).toHaveBeenCalledWith("saved", { credentialType: "access_token", secret: "synthetic" });
+	it("waits for the validated provider but not an unrelated accounts observer in single-login mode", async () => {
+		const list = Promise.withResolvers<unknown>();
+		const provider = Promise.withResolvers<unknown>();
+		cloudMocks.listAgentAccounts.mockReturnValueOnce(list.promise);
+		cloudMocks.listUserProviderConnections.mockReturnValueOnce(provider.promise);
+		const { client, onClose } = renderPanel("codex");
+		await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
+		expect(client.getQueryState(providerConnectionsQueryKey)?.fetchStatus).toBe("fetching");
+		expect(onClose).not.toHaveBeenCalled();
+		await act(async () => provider.resolve({ providerConnections: [{ provider: "codex", label: "default", validationState: "valid" }] }));
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(client.getQueryState(cloudAgentAccountsQueryKey)?.fetchStatus).toBe("fetching");
+		await act(async () => list.resolve({ agentAccounts: [] }));
+	});
+
+	it.each([undefined, replacement])("does not confirm a default login with a missing provider (%j)", async (account) => {
+		cloudMocks.listUserProviderConnections.mockResolvedValueOnce({ providerConnections: [] });
+		const { onClose } = renderPanel("codex", account);
+		if (account) await userEvent.type(screen.getByLabelText("Access token"), "synthetic{Enter}");
+		else await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
+		expect(onClose).not.toHaveBeenCalled();
+		expect(screen.getByRole("alert")).toBeVisible();
+		await userEvent.keyboard("{Enter}");
+		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it("leaves a new panel alone when an old Cloud refresh fails after switching views", async () => {
+		const old = Promise.withResolvers<unknown>();
+		cloudMocks.listUserProviderConnections.mockReturnValueOnce(old.promise);
+		const previous = renderPanel("codex");
+		await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
+		previous.unmount();
+		const current = renderPanel("codex");
+		await act(async () => old.reject(new Error("Offline")));
+		expect(previous.onClose).not.toHaveBeenCalled();
+		expect(current.onClose).not.toHaveBeenCalled();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByRole("button", { name: "Log in with ChatGPT" })).toBeEnabled();
+	});
+
+	it("does not confirm a new browser login from another valid account", async () => {
+		const old = [{ ...saved, id: "old", credentialType: "auth_json" }];
+		cloudMocks.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: old })
+			.mockResolvedValueOnce({ agentAccounts: [...old, { ...old[0], id: "added" }] });
+		const { onClose } = renderPanel("codex", { id: "new" }, old);
+		await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
+		expect(onClose).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "Retry" })).toHaveFocus();
+		await userEvent.keyboard("{Enter}");
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledTimes(1);
+	});
+
+	it("retries a failed account refresh without resubmitting the credential or accepting a stale row", async () => {
+		const old = [{ ...saved, validationState: "invalid" }];
+		cloudMocks.listAgentAccounts.mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce({ agentAccounts: old });
+		const { onClose } = renderPanel("codex", replacement, old);
+		await userEvent.type(screen.getByLabelText("Access token"), "synthetic{Enter}");
+		for (let attempt = 0; attempt < 2; attempt++) {
+			const retry = await screen.findByRole("button", { name: "Retry" });
+			expect(screen.getByRole("alert")).toBeVisible();
 			expect(onClose).not.toHaveBeenCalled();
-			await act(async () => finishAccounts());
-			expect(onClose).toHaveBeenCalledTimes(1);
-			expect(limits.getCurrentResult().isFetching).toBe(true);
-		} finally {
-			finishLimits?.();
-			unsubscribeAccounts();
-			unsubscribeLimits();
+			await userEvent.click(retry);
 		}
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(cloudMocks.replaceAgentAccountCredential).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["accounts", "provider"])("verifies Codex access token replacement before closing (%s first) without waiting for limits", async (first) => {
+		const limits = Promise.withResolvers<unknown>();
+		const accounts = Promise.withResolvers<unknown>();
+		const provider = Promise.withResolvers<unknown>();
+		cloudMocks.listAgentAccountLimits.mockReturnValueOnce(limits.promise);
+		cloudMocks.listAgentAccounts.mockReturnValueOnce(accounts.promise);
+		cloudMocks.listUserProviderConnections.mockReturnValueOnce(provider.promise);
+		const { client, onClose } = renderPanel("codex", replacement);
+		const field = screen.getByLabelText("Access token");
+		expect(field).toHaveAttribute("type", "password");
+		expect(screen.queryByRole("button", { name: "OpenAI API key" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Log in with ChatGPT" })).toBeNull();
+		await userEvent.type(field, " synthetic{Enter}");
+		expect(cloudMocks.replaceAgentAccountCredential).toHaveBeenCalledWith("saved", { credentialType: "access_token", secret: "synthetic" });
+		const finishAccounts = () => accounts.resolve({ agentAccounts: [saved] });
+		const finishProvider = () => provider.resolve({ providerConnections: [{ provider: "codex", label: "default", validationState: "valid" }] });
+		await act(async () => (first === "accounts" ? finishAccounts : finishProvider)());
+		expect(onClose).not.toHaveBeenCalled();
+		expect(screen.getByRole("status")).toBeVisible();
+		await act(async () => (first === "accounts" ? finishProvider : finishAccounts)());
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(client.getQueryState(limitsKey)?.fetchStatus).toBe("fetching");
+		await act(async () => limits.resolve({ agentAccountLimits: [] }));
+	});
+
+	it("follows a manual Cloud limits refresh that supersedes a pending sign-in read", async () => {
+		const old = Promise.withResolvers<unknown>();
+		const latest = Promise.withResolvers<unknown>();
+		cloudMocks.listAgentAccounts.mockReturnValueOnce(old.promise).mockReturnValueOnce(latest.promise);
+		const { client, onClose } = renderPanel("codex", replacement);
+		const actions = renderHook(() => useCloudAgentAccountActions(), {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await userEvent.type(screen.getByLabelText("Access token"), "synthetic{Enter}");
+		await act(async () => { void actions.result.current.refreshLimits(); });
+		expect(cloudMocks.listAgentAccounts).toHaveBeenCalledTimes(2);
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(onClose).not.toHaveBeenCalled();
+		await act(async () => latest.resolve({ agentAccounts: [saved] }));
+		expect(onClose).toHaveBeenCalledTimes(1);
+		await act(async () => old.resolve({ agentAccounts: [] }));
+		expect(client.getQueryData(cloudAgentAccountsQueryKey)).toEqual([saved]);
 	});
 
 	it("signs a subscription account in again with the browser login or its setup token", async () => {

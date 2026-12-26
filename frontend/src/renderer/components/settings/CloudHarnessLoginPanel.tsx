@@ -5,14 +5,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { agentLabel } from "../../lib/agent-options";
-import type { CLOUD_AGENT_PROVIDERS } from "../../lib/cloud-agents";
+import { type CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../lib/cloud-agents";
 import { CLOUD_BROWSER_SIGN_IN } from "../../../../../packages/shared/cloud/agents";
 import { cn } from "../../lib/utils";
 import { useCloudCp, type UseCloudCpResult } from "../../hooks/useCloudCp";
 import { cloudAgentAccountsQueryKey } from "../../hooks/useCloudAgentAccounts";
 import { providerConnectionsQueryKey } from "../../hooks/useProviderConnections";
 import { aoBridge } from "../../lib/bridge";
-import type { CloudCpAddAgentAccountRequest } from "../../lib/cloud-cp";
+import type { CloudCpAddAgentAccountRequest, CloudCpAgentAccount, CloudCpProviderConnection } from "../../lib/cloud-cp";
 import { KEY_FIELD_CLASS, KeyWarning } from "./providerKeyUi";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { CloudEndpointMethod } from "./harness/CloudHarnessEndpoint";
@@ -117,8 +117,10 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	// field under its row. With no sign-in to offer, the first key opens at once.
 	const [openMethod, setOpenMethod] = useState<string | null>(endpoint?.initiallyOpen || methods.some((method) => method.kind === "browser") ? null : methods[0].value);
 	const [secret, setSecret] = useState("");
-	const [phase, setPhase] = useState<"idle" | "saving" | "browser" | "cancelling" | "refreshing">("idle");
-	const busy = phase !== "idle";
+	const [phase, setPhase] = useState<"idle" | "saving" | "browser" | "cancelling" | "refreshing" | "refreshFailed">("idle");
+	const savedAccountId = useRef(account?.id);
+	const priorAccounts = useRef<CloudCpAgentAccount[]>([]);
+	const busy = phase !== "idle" && phase !== "refreshFailed";
 	const browserPending = phase === "browser" || phase === "cancelling" || phase === "refreshing";
 	const browserAttempt = useRef<{ cancelling: boolean } | null>(null);
 	const [availability, setAvailability] = useState<"checking" | "available" | "unavailable" | "failed">("checking");
@@ -166,7 +168,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 		const panel = panelRef.current;
 		if (!panel || (document.activeElement !== document.body && !panel.contains(document.activeElement))) return;
 		if (phase === "browser") panel.querySelector<HTMLElement>("[data-login-cancel]")?.focus();
-		if (phase === "idle" && !(document.activeElement instanceof HTMLInputElement)) {
+		if ((phase === "idle" || phase === "refreshFailed") && !(document.activeElement instanceof HTMLInputElement)) {
 			panel.querySelector<HTMLElement>("[data-login-method], [data-login-retry]")?.focus({ preventScroll: true });
 		}
 	}, [phase, availability]);
@@ -216,19 +218,44 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	};
 
 	const refresh = () => {
+		const connections = queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey });
+		if (!account) {
+			void queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey });
+			return connections;
+		}
 		void queryClient.invalidateQueries({
 			queryKey: cloudAgentAccountsQueryKey,
 			predicate: (query) => query.queryKey.length > cloudAgentAccountsQueryKey.length,
 		});
-		return Promise.all([
-			queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
-			queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, exact: true }),
-		]);
+		return Promise.all([connections, queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, exact: true })]);
+	};
+
+	const confirmed = () => {
+		const connections = queryClient.getQueryState<CloudCpProviderConnection[]>(providerConnectionsQueryKey);
+		if (connections?.status !== "success" || connections.isInvalidated) return false;
+		const connected = isCloudHarnessConnected(connections.data, agent);
+		if (!account) return connected;
+		const accounts = queryClient.getQueryState<CloudCpAgentAccount[]>(cloudAgentAccountsQueryKey);
+		if (accounts?.status !== "success" || accounts.isInvalidated) return false;
+		return accounts.data?.some((row) => {
+			if (row.agent !== agent || row.validationState !== "valid" || (row.isDefault && !connected)) return false;
+			if (savedAccountId.current !== "new") return row.id === savedAccountId.current;
+			return row.credentialType === CLOUD_BROWSER_SIGN_IN[agent]?.credentialType
+				&& !priorAccounts.current.some((old) => old.id === row.id && old.updatedAt === row.updatedAt);
+		});
 	};
 
 	const finish = async () => {
+		setError(null);
+		setPhase("refreshing");
 		await refresh();
-		if (mounted.current) onClose();
+		if (!mounted.current) return;
+		if (!confirmed()) {
+			setPhase("refreshFailed");
+			return;
+		}
+		setPhase("idle");
+		onClose();
 	};
 
 	const submit = async () => {
@@ -237,20 +264,21 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 		setError(null);
 		try {
 			const input = { credentialType: openMethod, secret: secret.trim() };
-			const { validationState } = !account
+			const saved = !account
 				? (await client.putUserAgentConnection(agent, input)).providerConnection
 				: account.id === "new"
 					? (await client.addAgentAccount({ agent, ...input, credentialType: openMethod as CloudCpAddAgentAccountRequest["credentialType"] })).agentAccount
 					: (await client.replaceAgentAccountCredential(account.id, input)).agentAccount;
-			if (validationState !== "valid") {
-				setError(t("cloudCredential.invalid", { state: validationState }));
+			if (saved.validationState !== "valid") {
+				setPhase("idle");
+				setError(t("cloudCredential.invalid", { state: saved.validationState }));
 				return;
 			}
+			if (account?.id === "new") savedAccountId.current = saved.id;
 			setSecret("");
 			await finish();
 		} catch (err) {
 			setError(err instanceof Error ? err.message : t("cloudCredential.failed"));
-		} finally {
 			setPhase("idle");
 		}
 	};
@@ -259,6 +287,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 		if (busy || browserAttempt.current || (agent === "agy" && availability !== "available")) return;
 		const attempt = { cancelling: false };
 		browserAttempt.current = attempt;
+		if (account?.id === "new") priorAccounts.current = queryClient.getQueryData<CloudCpAgentAccount[]>(cloudAgentAccountsQueryKey) ?? [];
 		setPhase("browser");
 		setSecret("");
 		setOpenMethod(null);
@@ -293,9 +322,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 			void refresh();
 			return;
 		}
-		setPhase("refreshing");
 		await finish();
-		setPhase("idle");
 	};
 
 	const choose = (method: LoginMethod) => {
@@ -319,6 +346,11 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	// While a key form is open its errors show inside it, next to the field.
 	const errorInForm = openMethod !== null && !browserPending;
 
+	const retryNotice = (retry: () => void) => <div role="alert" className="flex flex-wrap items-center gap-x-2 text-xs leading-4 text-error">
+		<span>{t("settings.harness.loginUnknown")}</span>
+		<Button type="button" size="sm" variant="ghost" data-login-retry="" onClick={retry}>{t("settings.harness.retry")}</Button>
+	</div>;
+
 	return <section ref={panelRef} aria-labelledby={titleId} className="@container min-w-0 scroll-my-3 space-y-3 px-3 py-3" data-settings-inline-edit="" data-testid="cloud-harness-login" onKeyDown={(event) => {
 		if (event.key !== "Escape" || event.repeat || event.nativeEvent.isComposing || !event.currentTarget.contains(event.target as Node)) return;
 		event.stopPropagation();
@@ -327,7 +359,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 		<div className={browserPending ? "space-y-1" : "sr-only"}>
 			<h4 id={titleId} className="text-sm leading-5 font-medium text-settings-label">{t("settings.harness.loginUi.title", { agent: agentLabel(agent) })}</h4>
 		</div>
-		{browserPending ? <div className="space-y-1">
+		{phase === "refreshFailed" ? retryNotice(() => void finish()) : browserPending ? <div className="space-y-1">
 			<p role="status" aria-live="polite" className="flex items-center gap-2 text-control leading-5 text-settings-label">
 				<LoaderCircle className="size-icon-sm shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
 				{t(phase === "refreshing" ? "settings.harness.checkingLogin" : phase === "cancelling" ? "settings.harness.working" : "cloudCredential.waitingForBrowser")}
@@ -335,10 +367,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 			{phase === "browser" && <p className={cn(hintClass, "pl-5.5")}>{browserHint}</p>}
 		</div> : <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
 			{agent === "agy" && availability === "unavailable" ? <p className={hintClass}>{t("cloudCredential.googleLoginUnavailable")}</p> : null}
-			{agent === "agy" && availability === "failed" ? <div role="alert" className="flex flex-wrap items-center gap-x-2 text-xs leading-4 text-error">
-				<span>{t("settings.harness.loginUnknown")}</span>
-				<Button type="button" size="sm" variant="ghost" data-login-retry="" onClick={() => setAvailability("checking")}>{t("settings.harness.retry")}</Button>
-			</div> : null}
+			{agent === "agy" && availability === "failed" ? retryNotice(() => setAvailability("checking")) : null}
 			{/* Antigravity offers its sign-in only once this build says it has one. */}
 			{agent === "agy" && availability === "checking" ? <p role="status" className={cn(hintClass, "flex items-center gap-2")}>
 				<LoaderCircle className="size-icon-sm shrink-0 animate-spin" aria-hidden="true" />

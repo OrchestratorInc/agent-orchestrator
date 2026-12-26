@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "../../lib/api-client";
@@ -8,6 +8,7 @@ import { connectHost, disconnectHost } from "../../lib/host-clients";
 import { isAgentLoginPending, resetAgentLoginLifecycle } from "../../lib/agent-login-lifecycle";
 import { appI18n } from "../../i18n";
 import { agentReadinessQueryKey, useAgentReadinessQuery, type AgentReadiness } from "../../hooks/useAgentReadinessQuery";
+import { agentAccountsQueryKey, useAgentAccountActions } from "../../hooks/useAgentAccounts";
 import type { TerminalSessionState } from "../../hooks/useTerminalSession";
 import { agentReadiness } from "../../test/agent-readiness-fixtures";
 import { useUiStore } from "../../stores/ui-store";
@@ -1314,15 +1315,19 @@ describe("HarnessSettingsSection", () => {
 		expect(await screen.findByRole("button", { name: "Complete login terminal" })).toBeInTheDocument();
 	});
 
-	it.each([false, true])("syncs the CLI row before closing without waiting on display history (saved default: %s)", async (savedDefault) => {
+	async function beginCliLogin(savedDefault = false, missingDevice = false) {
 		accountMocks.enabled = true;
 		const initial = catalogWithInstalled("codex");
 		const agent = initial.agents.find((item) => item.id === "codex")!;
 		agent.authentication.state = savedDefault ? "authorized" : "unauthorized";
 		if (savedDefault) Object.assign(agent.authentication, { diagnostics: [{ code: "saved_default_account", method: "provider_validation" }] });
 		const display = Promise.withResolvers<void>();
+		const probe = Promise.withResolvers<void>();
 		const accounts = Promise.withResolvers<void>();
 		const reads: string[] = [];
+		const device = { id: "device", provider: "codex", device: true, signedIn: false, loggedIn: false, default: !savedDefault };
+		const fresh = { ...device, loggedIn: true, signedIn: true };
+		const manual = { ...device };
 		mockInstalledOperations("npm", initial);
 		const get = vi.mocked(apiClient.GET).getMockImplementation()! as (path: string, options: unknown) => Promise<never>;
 		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
@@ -1333,7 +1338,7 @@ describe("HarnessSettingsSection", () => {
 					reads.push("accounts");
 					await accounts.promise;
 				}
-				return { data: { accounts: [{ id: "device", provider: "codex", device: true, signedIn: refresh, loggedIn: refresh, default: !savedDefault }] } } as never;
+				return { data: { accounts: refresh && missingDevice ? [] : [{ ...(refresh ? fresh : device) }] } } as never;
 			}
 			return get(path, options);
 		});
@@ -1342,7 +1347,8 @@ describe("HarnessSettingsSection", () => {
 			if (path === "/api/v1/agents/{agent}/auth/operations") return { data: { id: "", method: "browser", status: "succeeded" } } as never;
 			if (path === "/api/v1/agents/{agent}/probe") {
 				reads.push("probe");
-				return { data: { agent: { id: "codex", authStatus: "authorized" }, installed: true, supported: true } } as never;
+				await probe.promise;
+				return { data: { agent: { id: "codex", authStatus: savedDefault ? "unauthorized" : "authorized" }, installed: true, supported: true } } as never;
 			}
 			if (path === "/api/v1/agents/readiness/ensure" && reads.length) {
 				reads.push("display");
@@ -1351,17 +1357,101 @@ describe("HarnessSettingsSection", () => {
 			}
 			return post(path, options);
 		});
-		const { client } = renderSection("codex");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryDefaults(agentAccountsQueryKey, { staleTime: 10_000 });
+		renderSection("codex", undefined, undefined, client);
 		await userEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
 		await userEvent.click(await screen.findByRole("button", { name: "ChatGPT in browser" }));
-		await waitFor(() => expect(reads).toEqual(["probe", "display", "accounts"]));
+		await waitFor(() => expect([...reads].sort()).toEqual(["accounts", "probe"]));
 		const panel = () => screen.queryByRole("region", { name: "Sign in to Codex" });
+		return { client, panel, display, probe, accounts, fresh, manual, device };
+	}
+
+	it.each([
+		{ first: "accounts", savedDefault: false },
+		{ first: "probe", savedDefault: false },
+		{ first: "probe", savedDefault: true },
+	])("checks the CLI row and probe concurrently ($first first, saved default $savedDefault)", async ({ first, savedDefault }) => {
+		const { client, panel, display, probe, accounts } = await beginCliLogin(savedDefault);
+		await act(async () => (first === "probe" ? probe : accounts).resolve());
 		expect(panel()).toBeVisible();
-		await act(async () => accounts.resolve());
+		expect(screen.getByText("Signed out")).toBeVisible();
+		expect(screen.queryByText("Connected")).toBeNull();
+		await act(async () => (first === "probe" ? accounts : probe).resolve());
 		await waitFor(() => expect(panel()).toBeNull());
 		expect(screen.queryByText("Signed out")).toBeNull();
 		await act(async () => display.resolve());
 		await waitFor(() => expect(client.getQueryData<AgentReadiness>(agentReadinessQueryKey)?.agents.find((item) => item.id === "codex")?.authentication.state).toBe("authorized"));
+	});
+
+	it("confirms the device row while the saved default's probe is delayed", async () => {
+		const { panel, display, probe, accounts } = await beginCliLogin(true);
+		await act(async () => accounts.resolve());
+		await waitFor(() => expect(panel()).toBeNull());
+		expect(screen.queryByText("Signed out")).toBeNull();
+		await act(async () => { probe.resolve(); display.resolve(); });
+	});
+
+	it("does not confirm a missing device from the probe alone on a later retry", async () => {
+		const { panel, display, probe, accounts } = await beginCliLogin(false, true);
+		vi.useFakeTimers();
+		try {
+			await act(async () => { accounts.resolve(); probe.resolve(); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(4500); });
+			expect(panel()).toBeVisible();
+			expect(screen.queryByText("Connected")).toBeNull();
+		} finally {
+			vi.useRealTimers();
+			await act(async () => display.resolve());
+		}
+	});
+
+	it.each(["signed out", "manual refresh", "account change"])("rechecks CLI sign-in after a conflicting %s", async (reason) => {
+		const { client, panel, display, probe, accounts, fresh, manual } = await beginCliLogin();
+		if (reason === "signed out") Object.assign(fresh, manual);
+		else {
+			if (reason === "account change") Object.assign(manual, { name: "Updated" });
+			vi.mocked(apiClient.GET).mockResolvedValueOnce({ data: { accounts: [manual] } } as never);
+			const actions = renderHook(() => useAgentAccountActions(), {
+				wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+			});
+			await act(async () => { await actions.result.current.refresh(); });
+			expect(client.getQueryData(agentAccountsQueryKey)).toEqual([manual]);
+		}
+		vi.useFakeTimers();
+		try {
+			await act(async () => { accounts.resolve(); probe.resolve(); });
+			expect(client.getQueryData(agentAccountsQueryKey)).toEqual([manual]);
+			expect(panel()).toBeVisible();
+			expect(screen.queryByText("Connected")).toBeNull();
+			Object.assign(fresh, manual, { signedIn: true, loggedIn: true });
+			await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+		} finally {
+			vi.useRealTimers();
+		}
+		await waitFor(() => expect(panel()).toBeNull());
+		expect(client.getQueryData(agentAccountsQueryKey)).toEqual([fresh]);
+		await act(async () => display.resolve());
+	});
+
+	it.each(["accounts", "probe"])("discards late %s in Cloud and reads the device again on return", async (late) => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.org = { id: "org-1" };
+		const { client, display, probe, accounts, device } = await beginCliLogin();
+		await act(async () => (late === "accounts" ? probe : accounts).resolve());
+		backToList();
+		await userEvent.click(screen.getByRole("button", { name: "Runs on" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Cloud" }));
+		await act(async () => { accounts.resolve(); probe.resolve(); display.resolve(); });
+		expect(client.getQueryData(agentAccountsQueryKey)).toMatchObject([{ id: "device", loggedIn: false }]);
+		expect(screen.queryByText("Connected")).toBeNull();
+		expect(screen.queryByRole("alert")).toBeNull();
+		Object.assign(device, { loggedIn: true, signedIn: true, name: "Current device" });
+		backToList();
+		await userEvent.click(screen.getByRole("button", { name: "Runs on" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "This computer" }));
+		expect(await screen.findByText("Current device")).toBeVisible();
+		expect(screen.queryByText("Signed out")).toBeNull();
 	});
 
 	// The CLI login does not depend on the accounts list: when it fails, the
