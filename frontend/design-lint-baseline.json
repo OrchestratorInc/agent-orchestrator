@@ -419,7 +419,7 @@
 		"src/renderer/components/SharedProjectPanel.tsx": 5,
 		"src/renderer/components/Sidebar.tsx": 155,
 		"src/renderer/components/SidebarHarnessUpdate.tsx": 2,
-		"src/renderer/components/SidebarV2.tsx": 130,
+		"src/renderer/components/SidebarV2.tsx": 126,
 		"src/renderer/components/TableFileView.tsx": 4,
 		"src/renderer/components/TaskComposer.tsx": 1,
 		"src/renderer/components/TaskModelControls.tsx": 12,
