@@ -37,19 +37,34 @@ export function discardArtifactDraft(keys: readonly string[]) {
 	useArtifactDraftsStore.setState(({ drafts }) => ({ drafts: withoutKeys(drafts, keys) }));
 }
 
+/** One save of an edit; `order` tells which of an edit's saves began last. */
+export type ArtifactDraftSave = { content: string; edit: string; order: number };
+
+let savesBegun = 0;
+const lastSettled = new Map<string, number>();
+
+export function beginArtifactDraftSave(draft: ArtifactDraft, content: string): ArtifactDraftSave {
+	return { content, edit: draft.edit, order: ++savesBegun };
+}
+
 /**
- * Ends an edit whose text was saved, or moves it onto the saved version when more was typed meanwhile (then true).
+ * Ends an edit whose text was saved, or moves it onto the saved version when more was typed meanwhile.
+ * A reply that comes after a later save's changes nothing: the file has moved on from what it wrote.
  * Found by the edit, not its keys: the draft may have moved to the artifact's identity since the save began.
  */
-export function settleArtifactDraft(edit: string, savedContent: string, fingerprint: string): boolean {
+export function settleArtifactDraftSave(save: ArtifactDraftSave, fingerprint: string): "ended" | "typed-on" | "superseded" {
+	if ((lastSettled.get(save.edit) ?? 0) > save.order) return "superseded";
+	lastSettled.set(save.edit, save.order);
 	const { drafts } = useArtifactDraftsStore.getState();
-	const key = Object.keys(drafts).find((candidate) => drafts[candidate]!.edit === edit);
-	if (key === undefined) return false;
+	const key = Object.keys(drafts).find((candidate) => drafts[candidate]!.edit === save.edit);
+	if (key === undefined) return "ended";
 	const draft = drafts[key]!;
-	const typedOn = draft.content !== savedContent;
-	if (typedOn) keepArtifactDraft([key], { ...draft, fingerprint });
-	else discardArtifactDraft([key]);
-	return typedOn;
+	if (draft.content === save.content) {
+		discardArtifactDraft([key]);
+		return "ended";
+	}
+	keepArtifactDraft([key], { ...draft, fingerprint });
+	return "typed-on";
 }
 
 function withoutKeys(drafts: Record<string, ArtifactDraft>, keys: readonly string[]) {

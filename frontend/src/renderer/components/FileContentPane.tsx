@@ -30,7 +30,7 @@ import { cn } from "../lib/utils";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import { fileMediaKind, type FileMediaKind } from "../lib/file-media";
 import { officeKind } from "../lib/office-files";
-import { artifactDraft, discardArtifactDraft, keepArtifactDraft, settleArtifactDraft, useArtifactDraftsStore } from "../stores/artifact-drafts-store";
+import { artifactDraft, beginArtifactDraftSave, discardArtifactDraft, keepArtifactDraft, settleArtifactDraftSave, useArtifactDraftsStore } from "../stores/artifact-drafts-store";
 import { rememberedFileDisplayMode, useUiStore, type FileDisplayMode } from "../stores/ui-store";
 import { isAbsoluteFileReference } from "../lib/workspace-file-path";
 import { statusLabel, statusTone } from "../lib/workspace-file-status";
@@ -330,7 +330,8 @@ export function FileContentPane({
 		const detail = query.data;
 		const expectedFileFingerprint = draftFingerprint || detail?.fileFingerprint;
 		if (source.kind === "snapshot" || source.kind === "local" || !path || !expectedFileFingerprint || saving) return;
-		const savedEdit = artifactDraft(draftKeys)?.edit;
+		const kept = artifactDraft(draftKeys);
+		const draftSave = kept && beginArtifactDraftSave(kept, draft);
 		setSaving(true);
 		setSaveError("");
 		try {
@@ -344,16 +345,21 @@ export function FileContentPane({
 						sessionId,
 						hostId,
 					});
-				queryClient.setQueryData(sessionArtifactFileQueryOptions(sessionId, path, source.rawUrl).queryKey, {
+				const fileQueryKey = sessionArtifactFileQueryOptions(sessionId, path, source.rawUrl).queryKey;
+				const outcome = draftSave ? settleArtifactDraftSave(draftSave, saved.fileFingerprint) : "ended";
+				if (outcome === "superseded") {
+					await queryClient.invalidateQueries({ queryKey: fileQueryKey });
+					return;
+				}
+				queryClient.setQueryData(fileQueryKey, {
 					...detail,
 					content: draft,
 					fileFingerprint: saved.fileFingerprint,
 					size: saved.size,
 				});
+				if (outcome === "ended" && !artifactDraft(draftKeys)) endEditing();
 				// The session's artifact list carries each file's modified time.
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
-				const typedOn = savedEdit !== undefined && settleArtifactDraft(savedEdit, draft, saved.fileFingerprint);
-				if (!typedOn && !artifactDraft(draftKeys)) endEditing();
 				return;
 			}
 			if (source.kind === "memory") {

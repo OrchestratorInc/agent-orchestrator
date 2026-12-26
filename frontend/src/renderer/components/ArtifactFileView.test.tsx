@@ -10,7 +10,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
-import { useArtifactDraftsStore } from "../stores/artifact-drafts-store";
+import { artifactDraft, artifactDraftKeys, keepArtifactDraft, useArtifactDraftsStore } from "../stores/artifact-drafts-store";
 import { ArtifactFileView } from "./ArtifactFileView";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -1253,6 +1253,35 @@ describe("an unsaved edit", () => {
 		await act(async () => pending.resolve({ fileFingerprint: "fp:first", size: 5 }));
 		await waitFor(() => expect(Object.values(useArtifactDraftsStore.getState().drafts)[0]?.fingerprint).toBe(left));
 		expect(screen.queryAllByRole("textbox", { name: "Markdown source" })).toHaveLength(left ? 1 : 0);
+	});
+
+	it("ignores an older save's reply that comes after a newer save's", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const older = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
+		const newer = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
+		const save = vi.fn().mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+		const first = renderWithQuery(view("sess-1", "notes.md", { save }), client);
+		await type("first");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		first.unmount();
+
+		const second = renderWithQuery(view("sess-1", "notes.md", { save }), client);
+		fireEvent.change(await editor(), { target: { value: "second" } });
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(save).toHaveBeenCalledTimes(2);
+		// Typed back to "first": the mocked editor shows that already, so its change event would not fire.
+		const drafts = artifactDraftKeys("sess-1", "notes.md");
+		act(() => keepArtifactDraft(drafts, { ...artifactDraft(drafts)!, content: "first" }));
+		disk.set(rawUrl("sess-1", "notes.md"), "second");
+		await act(async () => newer.resolve({ fileFingerprint: "fp:second", size: 6 }));
+		await act(async () => older.resolve({ fileFingerprint: "fp:first", size: 5 }));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(Object.values(useArtifactDraftsStore.getState().drafts)).toEqual([{ content: "first", edit: expect.any(String), fingerprint: "fp:second" }]);
+		second.unmount();
+
+		renderWithQuery(view("sess-1", "notes.md", { save }), client);
+		expect(await editor()).toHaveValue("first");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
 	});
 
 	it("does not move a new edit onto the version an earlier edit's save wrote", async () => {
