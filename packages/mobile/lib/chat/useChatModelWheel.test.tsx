@@ -90,6 +90,13 @@ describe("chat model wheel", () => {
 		expect(wheel.listsRunning).toBe(false);
 	});
 
+	it("ignores a wheel resting on a model no longer listed without cancelling the pending switch", () => {
+		const { onSettings, onPick } = render({ harness: "codex", modelLabel: "Default" });
+		act(() => wheel.choose("claude-code", "removed"));
+		expect(onSettings).not.toHaveBeenCalled();
+		expect(onPick).not.toHaveBeenCalled();
+	});
+
 	it("saves the running agent's model where the wheel rests, and nothing for the one already in effect", () => {
 		const { onSettings, onPick } = render();
 		act(() => wheel.choose("claude-code", "opus"));

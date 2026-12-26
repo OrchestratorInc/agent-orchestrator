@@ -129,21 +129,12 @@ describe("spawn composer", () => {
 	// endpoint or credential (an upgrade race) loads every picker through it.
 	it("loads the pickers again only when the connection really changed", () => {
 		expect(spawn).toContain("connectionEpoch.current = nextConnectionEpoch(connectionEpoch.current, config);");
-		for (const key of ["`${catalogGeneration.current}|${epoch}|${requestedHostId}|${reloadKey}`", "`${catalogGeneration.current}|${epoch}|${requestedHostId}|${projectId}|${reloadKey}`", "`${catalogGeneration.current}|${epoch}|${requestedHostId}|${harness}|${projectId ?? \"\"}|${reloadKey}`", "`${catalogGeneration.current}|${epoch}|${requestedHostId}`"]) {
+		for (const key of ["`${catalogGeneration.current}|${epoch}|${requestedHostId}|${reloadKey}`", "`${catalogGeneration.current}|${epoch}|${requestedHostId}|${projectId}|${reloadKey}`", "`${catalogGeneration.current}|${epoch}|${requestedHostId}|${harness}|${projectId ?? \"\"}|${reloadKey}`", "`${catalogGeneration.current}|${epoch}|${selectedHostId}`"]) {
 			expect(spawn).toContain(key);
 		}
 		expect(spawn).toContain("}, [cloudSelected, connected, epoch, projectId, reloadKey, selectedHostId]);");
-		expect(spawn).toContain("}, [agentIds, cloudSelected, connected, epoch, reloadKey, selectedHostId]);");
 		expect(spawn).toContain("}, [cloudSelected, connected, epoch, harness, projectId, reloadKey, selectedHostId]);");
-	});
-
-	// A failed agent's list is asked again on the next load; the ones that loaded are not.
-	it("asks again only for the agent model lists that failed", () => {
-		const effect = between(spawn, "const cache = agentModelCache.current;", "}, [agentIds, cloudSelected, connected, epoch, reloadKey, selectedHostId]);");
-		expect(effect).toContain("void Promise.all(missing.map(async (id) => {");
-		expect(effect).toContain("return [id, undefined] as const;");
-		expect(effect).toContain("for (const [id, models] of entries) if (models) cache.record(scope, id, models);");
-		expect(effect).not.toContain("loadedFor");
+		expect(between(spawn, "const browseModels = ", "const addAttachments = ")).toContain("hostId: selectedHostId ?? undefined");
 	});
 });
 

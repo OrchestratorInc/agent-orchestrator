@@ -667,6 +667,8 @@ export type CloudInterfaceTransition = {
 	policy: "drain" | "interrupt";
 	phase: "requested" | "preflighting" | "draining" | "source_stopping" | "source_stopped" | "target_starting" | "activating" | "completed" | "failed" | "cancelled" | "recovery_required";
 	nativeConversationId?: string;
+	sourceAccountId?: string;
+	targetAccountId?: string;
 	/** An agent switch's agents and models; absent on a switch of interface only. */
 	sourceHarness?: string;
 	targetHarness?: string;

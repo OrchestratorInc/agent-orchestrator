@@ -80,48 +80,44 @@ export function cloudSwitchCovers(
 	return !(mobileInterfaceTransitionIsCancellable(transition) && transition.policy === "drain" && sourceBusy);
 }
 
-type AwaitedSwitch = { id: string; targetMode: "chat" | "tui"; read: boolean };
+type AwaitedSwitch = { id: string; targetMode: "chat" | "tui"; read: boolean; vanishedAfter?: number };
 
-/**
- * A Cloud session's handoff to the interface it switched to: Cloud's version
- * of `useInterfaceHandoff`. Cloud's status names only a switch in progress, so
- * a finished one vanishes rather than reading "completed", which is what a
- * machine's handoff waits on. Once a switch this screen watched vanishes, this
- * reads the session again (`onEnded`) and stays `pending` until the screen
- * shows the new interface and that read has landed. Without it the card
- * dropped at once and the old view showed through: the terminal it had just
- * stopped read "Agent terminal ended" until the session's next read.
- *
- * A switch that failed or was cancelled stays in the status: it is read again
- * all the same (its notice says what happened), and nothing is held.
- */
+// A vanished switch may have completed or been cancelled. Only a session read started after it vanished can tell.
 export function useCloudSwitchHandoff(
 	transition: SessionInterfaceTransition | undefined,
 	screenMode: "chat" | "tui",
 	onEnded: () => Promise<void>,
+	reads: { started: number; applied: number },
 ): InterfaceHandoff {
-	const watched = useRef<{ id: string; targetMode: "chat" | "tui" } | undefined>(undefined);
+	const watched = useRef<{ id: string; sameMode: boolean; targetMode: "chat" | "tui" } | undefined>(undefined);
 	const ended = useRef(onEnded);
 	ended.current = onEnded;
 	const [awaited, setAwaited] = useState<AwaitedSwitch>();
 	const [stalledId, setStalledId] = useState<string>();
 	const activeId = transition && mobileInterfaceTransitionIsActive(transition) ? transition.id : undefined;
 	const activeTarget = activeId ? transition?.targetMode : undefined;
-	// Gone from the status: Cloud finished it. (A completed one, should Cloud ever list it, is the same.)
-	const finished = !activeId && (!transition || transition.phase === "completed");
+	const sameMode = transition?.sourceMode === activeTarget;
+	const phase = transition?.phase;
 	useEffect(() => {
 		if (activeId && activeTarget) {
-			watched.current = { id: activeId, targetMode: activeTarget };
+			setAwaited(undefined);
+			watched.current = { id: activeId, targetMode: activeTarget, sameMode };
 			return;
 		}
 		const last = watched.current;
-		if (!last) return;
 		watched.current = undefined;
-		if (finished) setAwaited({ ...last, read: false });
+		if (phase === "completed" && !last) {
+			setAwaited((current) => current?.vanishedAfter !== undefined ? { ...current, vanishedAfter: undefined } : current);
+		} else if (phase && phase !== "completed") setAwaited(undefined);
+		if (!last) return;
+		if (!last.sameMode && (!phase || phase === "completed")) {
+			setAwaited({ ...last, read: false, vanishedAfter: phase ? undefined : reads.started });
+		}
 		const markRead = () => setAwaited((current) => current?.id === last.id ? { ...current, read: true } : current);
 		void ended.current().then(markRead, markRead);
-	}, [activeId, activeTarget, finished]);
-	const arrived = awaited !== undefined && awaited.read && awaited.targetMode === screenMode;
+	}, [activeId, activeTarget, phase, reads.started, sameMode]);
+	const confirmedSource = !phase && awaited?.vanishedAfter !== undefined && reads.applied > awaited.vanishedAfter && screenMode !== awaited.targetMode;
+	const arrived = confirmedSource || (awaited !== undefined && awaited.read && awaited.targetMode === screenMode);
 	useEffect(() => {
 		if (arrived) setAwaited(undefined);
 	}, [arrived]);

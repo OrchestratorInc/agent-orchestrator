@@ -249,6 +249,8 @@ export function useInterfaceTransitionWith(
 
 	/** Shows a transition another request started, so it is followed even when the next status read fails. */
 	const adopt = useCallback((transition: SessionInterfaceTransition) => {
+		requestSeq.current++;
+		setLoading(false);
 		noteRequestLanded();
 		// A poll that already saw this transition saw it later than the request that started it.
 		setStatus((current) => current?.transition?.id === transition.id
@@ -273,12 +275,7 @@ export function useInterfaceTransitionWith(
 						() => cfg.start(sessionId, targetMode, policy, settings),
 						{ mode: targetMode },
 					);
-				noteRequestLanded();
-				setStatus((current) => ({
-					supported: current?.supported ?? true,
-					targetMode,
-					transition,
-				}));
+				adopt(transition);
 			} catch (cause) {
 				setError(cfg.describe(cause).message);
 				throw cause;
@@ -286,7 +283,7 @@ export function useInterfaceTransitionWith(
 				setStarting(false);
 			}
 		},
-		[cfg, noteRequestLanded, sessionId],
+		[adopt, cfg, sessionId],
 	);
 
 	const cancel = useCallback(async () => {

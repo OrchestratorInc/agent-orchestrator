@@ -16,6 +16,7 @@ import { SwitchModelSourceContext, type SwitchModelSource } from "../chat/Provid
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
 import { TurnRecoveryContext, type TurnRecovery } from "../chat/UsageLimitNotice";
 import { useTurnsAgain, type TurnsAgain } from "../chat/turnRetry";
+import { useCloudTurnRecovery } from "./useCloudTurnRecovery";
 import { usageLimitedTurn } from "../chat/usageLimit";
 import { composerOpening } from "../chat/composerOpening";
 import { useCardGlide } from "../chat/cardGlide";
@@ -67,7 +68,7 @@ import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from 
 import { cloudAgentLabel } from "./agents";
 import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
-import { agentModelCatalog, cloudCatalogModels } from "./modelCatalog";
+import { agentModelCatalog, catalogAccount, cloudCatalogModels } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
 import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
@@ -82,7 +83,7 @@ import { useCreditOverflow, useWakeOnCredits } from "./credits";
 import { useCloudPlan } from "./planStore";
 import { useCloudPlanWatch } from "./useCloudPlanWatch";
 import { cloudInterfaceTransitionBackend, cloudSwitchCovers, cloudSwitchNoticeShown, cloudTerminalBusy, useCloudSwitchHandoff } from "./interfaceTransition";
-import { interfaceModeName, switchNotice, switchPhaseLabel, switchPhaseShortLabel } from "./interfaceSwitchCopy";
+import { interfaceModeName, switchCopy, switchNotice } from "../session/interfaceSwitchCopy";
 import { cloudSessionNotice } from "../../../shared/cloud/session-lifecycle";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
@@ -413,8 +414,6 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		await Promise.all([refreshConversation(), refreshSessions()]);
 	}, [refreshConversation, refreshSessions]);
 	const interfaceSwitch = useInterfaceTransitionWith(interfaceBackend, sessionId, readSwitchedSession);
-	// The turn its agent's own usage limit holds: Resume runs it now, auto-resume at the reset.
-	const heldLimit = Boolean(session?.agentUsageLimit) && !readOnly && !terminated;
 	const switchTarget = tui ? "tui" as const : "chat" as const;
 	const switchTo = tui ? "chat" as const : "tui" as const;
 	// The same route switches the session's agent (a transition naming a
@@ -425,8 +424,10 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const agentSwitchRunning = runningAgentSwitch(anyTransition);
 	const transition = agentSwitchTargetOf(anyTransition) ? undefined : anyTransition;
 	const switchActive = mobileInterfaceTransitionIsActive(transition);
+	const copy = switchCopy(switchTo, transition);
+	const switchLocked = (switchActive && copy.accountMove) || Boolean(agentSwitchRunning);
 	// Holds the card until this screen shows the new interface (Cloud drops a finished switch from its status).
-	const handoff = useCloudSwitchHandoff(transition, switchTarget, readSwitchedSession);
+	const handoff = useCloudSwitchHandoff(anyTransition, switchTarget, readSwitchedSession, conversation.sessionReads);
 	const chatBusy = Boolean(snapshot?.turns.some((turn) => turn.state === "running" || turn.state === "queued"));
 	// From the tap until Cloud answers with the switch, the card is already up.
 	const [launchingSwitch, setLaunchingSwitch] = useState(false);
@@ -515,17 +516,23 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	useEffect(() => {
 		if (chosenSwitch && chosenSwitch.harness === harness) setChosenSwitch(undefined);
 	}, [chosenSwitch, harness]);
-	useEffect(() => { setChosenSwitch(undefined); }, [sessionId]);
+	const accountGeneration = catalogAccount();
+	useEffect(() => { setChosenSwitch(undefined); }, [accountGeneration, orgId, sessionId]);
 	// The agent a started switch hands the session to, until the session reads
 	// as that agent: Cloud drops a finished switch from its status before then,
 	// and the old agent's settings still show.
 	const [switchedTo, setSwitchedTo] = useState<string>();
 	const runningSwitchTarget = agentSwitchTargetOf(agentSwitchRunning);
-	useEffect(() => { if (runningSwitchTarget) setSwitchedTo(runningSwitchTarget); }, [runningSwitchTarget]);
+	const { started, applied } = conversation.sessionReads;
+	const vanishedAfter = useRef<number | undefined>(undefined);
+	useEffect(() => { setSwitchedTo(undefined); }, [orgId, sessionId]);
 	useEffect(() => {
-		if (switchedTo && agentSwitchSettled(switchedTo, harness || undefined, anyTransition)) setSwitchedTo(undefined);
-	}, [anyTransition, harness, switchedTo]);
-	useEffect(() => { setSwitchedTo(undefined); }, [sessionId]);
+		if (anyTransition || !switchedTo) vanishedAfter.current = undefined;
+		else vanishedAfter.current ??= started;
+		const confirmed = vanishedAfter.current !== undefined && applied > vanishedAfter.current;
+		if (runningSwitchTarget) setSwitchedTo(runningSwitchTarget);
+		else if (switchedTo && agentSwitchSettled(switchedTo, harness, anyTransition, confirmed)) setSwitchedTo(undefined);
+	}, [anyTransition, applied, harness, runningSwitchTarget, started, switchedTo]);
 	// Refused while the agent works or any switch runs, as on the desktop.
 	const agentSwitchBlocked = Boolean(turnLifecycle?.runningTurnId) || Boolean(agentSwitchRunning) || Boolean(switchedTo)
 		|| interfaceSwitch.starting || launchingSwitch || switchActive || handoff.pending;
@@ -533,30 +540,34 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		() => agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, disabled: agentSwitchBlocked, onPick: setChosenSwitch } : undefined,
 		[agentSwitchBlocked, agentSwitchMenu, pendingSwitch],
 	);
+	const switchPick = useRef<PendingAgentSwitch | undefined>(undefined);
+	useEffect(() => {
+		switchPick.current = switchAgents?.some((agent) => agent.id === pendingSwitch?.harness) ? pendingSwitch : undefined;
+		return () => { switchPick.current = undefined; };
+	}, [pendingSwitch, switchAgents]);
 	const startAgentSwitch = useCallback(async (pick: PendingAgentSwitch) => {
 		try {
 			const model = requestedSwitchModel(pick.model);
 			const catalog = model && orgId ? await agentModelCatalog(client, orgId, pick.harness).catch(() => undefined) : undefined;
 			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === model)?.unavailableReason;
 			if (unavailable) throw new Error(unavailable);
+			if (switchPick.current !== pick || accountGeneration !== catalogAccount()) throw new Error("Check the selected agent and try again.");
 			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model });
 			setSwitchedTo(pick.harness);
 		} catch (error) {
 			// Nothing was sent: the composer keeps the draft and says why.
 			throw new AoError("CLOUD_AGENT_SWITCH_FAILED", `Couldn't switch to ${cloudAgentLabel(pick.harness)}. ${cloudErrorMessage(error)}`);
 		} finally {
-			setChosenSwitch(undefined);
+			setChosenSwitch((current) => current === pick ? undefined : current);
 		}
-	}, [client, interfaceSwitch, orgId]);
-	// A finished switch reads the session again: its agent, and that agent's models.
-	const runningSwitchId = agentSwitchRunning?.id;
-	const watchedSwitch = useRef<string | undefined>(undefined);
-	useEffect(() => {
-		if (runningSwitchId) { watchedSwitch.current = runningSwitchId; return; }
-		if (!watchedSwitch.current) return;
-		watchedSwitch.current = undefined;
-		void readSwitchedSession().catch(() => {});
-	}, [readSwitchedSession, runningSwitchId]);
+	}, [accountGeneration, client, interfaceSwitch, orgId]);
+	const heldTurnId = !readOnly && !terminated && snapshot && session?.agentUsageLimit ? usageLimitedTurn(snapshot)?.id : undefined;
+	const limitRecovery = useCloudTurnRecovery({
+		client, orgId, sessionId, limitedTurnId: heldTurnId, harness, pick: pendingSwitch,
+		start: startAgentSwitch, switching: switching || Boolean(switchedTo),
+		switchFailed: Boolean(mobileInterfaceTransitionRecoveryMessage(agentSwitchRunning) || interfaceSwitch.fetchFailed || (switchedTo && conversation.error)),
+		shareModel: conversation.shareModelForResume, refresh: readSwitchedSession,
+	});
 	const agentNotice = agentSwitchNotice(anyTransition);
 	// A Switched line names each side's model from Cloud's catalog for that agent, not the paired machine's.
 	const switchModels = useMemo<SwitchModelSource | null>(() => orgId
@@ -659,17 +670,8 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	}), [again, pendingSwitch, queuedActions.continue, queuedActions.retry]);
 	const againRef = useRef(conversation);
 	againRef.current = conversation;
-	const limitedTurnId = heldLimit && snapshot ? usageLimitedTurn(snapshot)?.id : undefined;
-	const turnRecovery = useMemo<TurnRecovery | null>(() => orgId ? {
-		limitedTurnId,
-		resume: async (turnId) => {
-			await client.resumeAgentUsageLimit(orgId, sessionId, turnId);
-			await readSwitchedSession();
-		},
-		setAutoResume: async (turnId, enabled) => {
-			await client.setAgentUsageLimitAutoResume(orgId, sessionId, turnId, enabled);
-			await readSwitchedSession();
-		},
+	const turnRecovery = useMemo<TurnRecovery | null>(() => limitRecovery ? {
+		...limitRecovery,
 		again: turnsAgain,
 		retry: async (turnId) => {
 			await againRef.current.retryTurn(turnId, leaseGrant(leaseRef.current));
@@ -679,8 +681,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 			await againRef.current.continueTurn(turnId, leaseGrant(leaseRef.current));
 			leaseRef.current.sent();
 		},
-		accountLabel: () => undefined,
-	} : null, [client, limitedTurnId, orgId, readSwitchedSession, sessionId, turnsAgain]);
+	} : null, [limitRecovery, turnsAgain]);
 	const { promoteQueuedTurn: steerQueued, cancelQueuedTurn: deleteQueued } = conversation;
 	const promoteQueuedTurn = useCallback(async (turnId: string) => {
 		try {
@@ -819,13 +820,13 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		terminated,
 		pinned,
 		canShowAgentTerminal: tui && current === "chat",
-		interfaceSwitch: canSwitch ? { to: switchTo, switching } : undefined,
+		interfaceSwitch: canSwitch ? { to: switchTo, switching, locked: switchLocked } : undefined,
 		pullRequest: prNumber === undefined ? undefined : { number: prNumber },
 		projectName,
 		artifactCount: artifactsOffered ? artifactCount : undefined,
 		shared: isShared,
 		canShare,
-	}) : undefined, [artifactCount, artifactsOffered, canShare, canSwitch, current, hasSession, isShared, pinned, prNumber, projectName, switchTo, switching, terminated, tui]);
+	}) : undefined, [artifactCount, artifactsOffered, canShare, canSwitch, current, hasSession, isShared, pinned, prNumber, projectName, switchLocked, switchTo, switching, terminated, tui]);
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
 	useEffect(() => {
@@ -1080,7 +1081,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 				<InlineBanner
 					tone="warning"
 					icon="busy"
-					title={switchRecovery || `Switching to ${interfaceModeName(switchTo)} · ${switchPhaseShortLabel(transition?.phase)}`}
+					title={switchRecovery || copy.banner}
 					body={interfaceSwitch.fetchFailed ? `Couldn't check on it${interfaceSwitch.error ? `: ${interfaceSwitch.error}` : "."}` : undefined}
 					action={mobileInterfaceTransitionIsCancellable(transition) ? (interfaceSwitch.cancelling ? "Cancelling…" : "Cancel") : undefined}
 					onPress={interfaceSwitch.cancelling ? undefined : cancelSwitch}
@@ -1125,17 +1126,17 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	// starts stopping until this screen shows the new one.
 	const switchCard = !switchCardShown ? null : handoff.stalled ? (
 		<InterfaceSwitchCard
-			title={`${interfaceModeName(switchTo)} is ready`}
-			message="This screen hasn't switched over yet. Retry, or go back and open the session again."
-			ready
+			title={transition?.phase === "completed" ? `${interfaceModeName(transition.targetMode)} is ready` : "Checking the session"}
+			message="This screen hasn’t updated yet. Retry, or go back and open the session again."
+			ready={transition?.phase === "completed"}
 			retryable
 			retrying={readingSwitched}
 			onRetry={() => void retryHandoff()}
 		/>
 	) : (
 		<InterfaceSwitchCard
-			title={switchRecovery ? "Interface recovery blocked" : `Switching to ${switchTo === "tui" ? "Terminal" : "Chat"}`}
-			message={switchRecovery || switchPhaseLabel(switchTo, transition?.phase)}
+			title={switchRecovery ? "Interface recovery blocked" : copy.title}
+			message={switchRecovery || copy.message}
 			blocked={Boolean(switchRecovery)}
 			cancellable={mobileInterfaceTransitionIsCancellable(transition)}
 			cancelling={interfaceSwitch.cancelling}

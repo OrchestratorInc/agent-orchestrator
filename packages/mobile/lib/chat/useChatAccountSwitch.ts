@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert } from "react-native";
-import { agentAccountLabel, moveSessionAgentAccount, oneRowPerLogin, useAgentAccounts } from "../agentAccounts";
+import { agentAccountLabel, agentAccountUsable, moveSessionAgentAccount, oneRowPerLogin, useAgentAccounts } from "../agentAccounts";
 import type { ServerConfig } from "../config";
 import type { SessionInterfaceTransition } from "./api";
 import { haptics } from "../haptics";
@@ -42,8 +42,9 @@ export function useAccountMoveRestarting(move: AccountMove | undefined, moving: 
 }
 
 /** The account a chat's agent runs on, and the move to another one. */
-export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move, moving, turnActive, turnWaiting, messagesQueued, adopt, refresh }: {
+export function useChatAccountSwitch({ cfg, hostId, sessionId, harness, terminated, move, moving, turnActive, turnWaiting, messagesQueued, adopt, refresh }: {
 	cfg: ServerConfig | null;
+	hostId: string | null | undefined;
 	sessionId: string;
 	harness: string;
 	terminated: boolean;
@@ -58,8 +59,11 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 }) {
 	// Reread the binding once a move settles: it commits at the end of the move.
 	const { accounts, current: bound, reload } = useAgentAccounts(cfg, terminated ? undefined : harness, sessionId, moving ? undefined : move?.id);
-	const [asked, setAsked] = useState<{ sessionId: string; accountId: string }>();
-	const starting = asked?.sessionId === sessionId ? asked.accountId : undefined;
+	const machine = hostId || cfg?.hostId || (cfg && `${cfg.host}:${cfg.httpPort}`);
+	const chat = useMemo(() => ({ machine, sessionId, harness, terminated }), [machine, sessionId, harness, terminated]);
+	const [asked, setAsked] = useState<{ chat: typeof chat; accountId: string }>();
+	const inFlight = useRef<typeof asked>(undefined);
+	const starting = asked?.chat === chat ? asked.accountId : undefined;
 	const target = moving ? move?.targetAccountId : starting;
 	const current = target ?? bound;
 	const peers = useMemo(() => oneRowPerLogin(accounts, current), [accounts, current]);
@@ -70,42 +74,54 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 	const switching = target ? nameOf(target) ?? "another account" : undefined;
 
 	// The screen is reused for the next chat, which must not take this one's answer.
-	const scope = JSON.stringify([cfg, sessionId]);
-	const latestScope = useRef(scope);
-	latestScope.current = scope;
-	// By machine, not route: a lost answer is asked for again over whichever route comes back.
-	const chat = JSON.stringify([cfg?.hostId ?? cfg?.host, sessionId]);
-	const latest = useRef<{ chat?: string; refresh: typeof refresh }>({ refresh });
-	useEffect(() => { latest.current = { chat, refresh }; });
-	useEffect(() => () => { latest.current = { ...latest.current, chat: undefined }; }, []);
+	const route = JSON.stringify(cfg);
+	const state = { chat, route, refresh, accounts, current, moving };
+	const latest = useRef<typeof state | undefined>(state);
+	useEffect(() => {
+		latest.current = state;
+		return () => { latest.current = undefined; };
+	});
 	/** Reads the status until the machine says whether the move started. Undefined once another chat is open. */
 	const moveStarted = async (accountId: string, previousMove: string | undefined): Promise<boolean | undefined> => {
 		for (;;) {
-			const read = await latest.current.refresh();
-			if (latest.current.chat !== chat) return undefined;
-			if (read?.ok) {
+			const read = await latest.current?.refresh();
+			if (latest.current?.chat !== chat) return undefined;
+			if (read?.ok && !read.stale) {
 				const found = read.status.transition;
 				return found?.targetAccountId === accountId && found.id !== previousMove;
 			}
-			if (read?.status !== undefined && read.status < 500) return false;
+			if (read && !read.stale && !read.ok && read.status !== undefined && read.status < 500) return false;
 			await new Promise((resolve) => setTimeout(resolve, MOVE_READ_RETRY_MS));
-			if (latest.current.chat !== chat) return undefined;
+			if (latest.current?.chat !== chat) return undefined;
 		}
 	};
 	const start = async (accountId: string, stopTurn: boolean) => {
-		if (!cfg) return;
+		const live = latest.current;
+		if (!cfg || terminated || live?.chat !== chat || live.route !== route || live.moving || inFlight.current?.chat === chat) return;
+		if (accountId === live.current || !live.accounts.some((account) => account.id === accountId && agentAccountUsable(account))) return;
 		const previousMove = move?.id;
-		const answered = () => setAsked((latest) => latest?.sessionId === sessionId && latest.accountId === accountId ? undefined : latest);
-		setAsked({ sessionId, accountId });
+		const request = { chat, accountId };
+		inFlight.current = request;
+		setAsked(request);
+		const answered = () => {
+			if (inFlight.current !== request) return;
+			inFlight.current = undefined;
+			setAsked(undefined);
+		};
 		try {
 			const started = await moveSessionAgentAccount(cfg, sessionId, accountId, stopTurn);
-			if (latestScope.current !== scope) return;
+			if (latest.current?.chat !== chat) return;
+			if (latest.current.route !== route) {
+				await latest.current.refresh();
+				return;
+			}
 			if (started) {
 				adopt(started);
 				answered();
 			}
 			await refresh();
 		} catch (cause) {
+			if (latest.current?.chat !== chat || latest.current.route !== route || inFlight.current !== request) return;
 			if (isUnreachableError(cause) && await moveStarted(accountId, previousMove) !== false) return;
 			Alert.alert("Couldn't switch account", userFacingError(cause));
 		} finally {
@@ -135,7 +151,9 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 	};
 	const latestPick = useRef(pick);
 	useEffect(() => { latestPick.current = pick; });
-	const choose = useCallback((accountId: string) => latestPick.current(accountId), []);
+	const choose = useCallback((accountId: string) => {
+		if (latest.current?.chat === chat) latestPick.current(accountId);
+	}, [chat]);
 	const readAgain = useCallback(() => void reload().catch(() => undefined), [reload]);
 	const wheel = useMemo(
 		() => wheelAccounts({ agent: harness, accounts, selected: current, onPick: choose, onOpen: readAgain }),
@@ -152,6 +170,6 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 		switching,
 		name: nameOf(current),
 		nameOf,
-		canMove: peers.some((account) => account.signedIn && account.id !== current),
+		canMove: peers.some((account) => agentAccountUsable(account) && account.id !== current),
 	};
 }

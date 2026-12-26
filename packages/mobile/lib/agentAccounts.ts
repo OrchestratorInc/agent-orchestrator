@@ -27,6 +27,8 @@ export type AgentAccount = {
 	orgName?: string;
 	/** On the CLI's own login: the saved account signed in as the same login. */
 	sameLoginAs?: string;
+	kind?: string;
+	loggedIn?: boolean;
 	signedIn: boolean;
 	default: boolean;
 	/** An API key account's own name. */
@@ -61,9 +63,16 @@ export function agentAccountProviderName(provider: AgentAccountProvider): string
 	return PROVIDER_NAMES[provider] ?? (provider.charAt(0).toUpperCase() + provider.slice(1));
 }
 
-/** An account's name: its email, else what its login is. A Claude login without an email is a CLAUDE_CODE_OAUTH_TOKEN one. */
-export function agentAccountName(account: Pick<AgentAccount, "email" | "provider">): string {
-	if (account.email) return account.email;
+type AccountLogin = Pick<AgentAccount, "signedIn" | "loggedIn" | "kind">;
+
+export function agentAccountUsable(account: AccountLogin): boolean {
+	return account.kind === "api_key" || account.kind === "metered" ? account.loggedIn === true : account.signedIn;
+}
+
+export function agentAccountName(account: Pick<AgentAccount, "email" | "provider" | "kind" | "name">): string {
+	if (account.kind === "api_key") return account.name || "API key";
+	if (account.email) return account.name && account.name !== account.email ? `${account.name} · ${account.email}` : account.email;
+	if (account.name) return account.name;
 	return account.provider === "claude" ? "OAuth token" : `${agentAccountProviderName(account.provider)} CLI login`;
 }
 
@@ -82,7 +91,7 @@ export function oneRowPerLogin<T extends Pick<AgentAccount, "id" | "sameLoginAs"
 
 type LabelPeer = Pick<AgentAccount, "id" | "email" | "orgId" | "orgName">;
 
-export function agentAccountLabel(account: Pick<AgentAccount, "id" | "email" | "provider" | "device" | "orgId" | "orgName">, peers: readonly LabelPeer[]): string {
+export function agentAccountLabel(account: Pick<AgentAccount, "id" | "email" | "provider" | "device" | "orgId" | "orgName" | "name" | "kind">, peers: readonly LabelPeer[]): string {
 	const name = agentAccountName(account);
 	const email = account.email?.toLowerCase();
 	const twins = email ? peers.filter((peer) => peer.id !== account.id && peer.email?.toLowerCase() === email) : [];
@@ -135,10 +144,10 @@ export function agentAccountUsageSummary(account: Pick<AgentAccount, "limits">, 
 }
 
 /** What a screen reader says for the avatar's button. */
-export function accountUsageAccessibilityLabel(name: string | undefined, account: Pick<AgentAccount, "limits" | "signedIn"> | undefined): string {
+export function accountUsageAccessibilityLabel(name: string | undefined, account: (AccountLogin & Pick<AgentAccount, "limits">) | undefined): string {
 	if (!account || !name) return "Account, choose an account";
-	if (!account.signedIn) return `Account, ${name}, signed out`;
-	const percent = agentAccountPeakUsage(account);
+	if (!agentAccountUsable(account)) return `Account, ${name}, signed out`;
+	const percent = account.signedIn ? agentAccountPeakUsage(account) : undefined;
 	return percent === undefined ? `Account, ${name}` : `Account, ${name}, ${Math.round(percent)}% of usage limit used`;
 }
 
@@ -147,7 +156,8 @@ export function accountUsageAccessibilityLabel(name: string | undefined, account
 // so its sessions read nothing, until the answer is older than the daemon's own
 // readings (it lists agy only once agy is installed, say).
 const HARNESS_MEMORY_MS = 5 * 60_000;
-const machineHarnesses = new Map<string, { at: number; providers: ReadonlyMap<string, AgentAccountProvider> }>();
+let listRead = 0;
+const machineHarnesses = new Map<string, { read: number; at: number; providers: ReadonlyMap<string, AgentAccountProvider> }>();
 
 const machineKey = (cfg: ServerConfig) => JSON.stringify(cfg);
 
@@ -169,14 +179,17 @@ export function agentAccountProviderFor(cfg: ServerConfig, harness: string, nowM
 
 /** Every account on the machine. Remembers which harnesses they run (see `agentAccountProviderFor`). */
 export async function listAgentAccounts(cfg: ServerConfig): Promise<AgentAccount[]> {
+	const read = ++listRead;
 	const res = await apiRequest(cfg, API, undefined, READ_TIMEOUT_MS);
 	const accounts = ((await res.json())?.accounts ?? []) as AgentAccount[];
+	const key = machineKey(cfg);
+	if ((machineHarnesses.get(key)?.read ?? 0) > read) return accounts;
 	const providers = new Map<string, AgentAccountProvider>();
 	for (const account of accounts) {
 		const harness = agentAccountHarness(account);
 		if (harness && !providers.has(harness)) providers.set(harness, account.provider);
 	}
-	machineHarnesses.set(machineKey(cfg), { at: Date.now(), providers });
+	machineHarnesses.set(key, { read, at: Date.now(), providers });
 	return accounts;
 }
 
@@ -219,13 +232,14 @@ export async function moveSessionAgentAccount(cfg: ServerConfig, sessionId: stri
 export function agentAccountOptions(all: readonly AgentAccount[], keepId?: string, mark?: (account: AgentAccount) => PickerOption["mark"], nowMs = Date.now()): PickerOption[] {
 	const accounts = oneRowPerLogin(all, keepId);
 	return accounts.map((account) => {
-		const usage = account.signedIn ? agentAccountUsageSummary(account, nowMs) : undefined;
-		const detail = [!account.signedIn ? "Signed out" : account.default ? "Default" : undefined, usage].filter(Boolean).join(" · ");
+		const usable = agentAccountUsable(account);
+		const usage = usable && account.signedIn ? agentAccountUsageSummary(account, nowMs) : undefined;
+		const detail = [!usable ? "Signed out" : account.default ? "Default" : undefined, usage].filter(Boolean).join(" · ");
 		const option: PickerOption = {
 			id: account.id,
 			title: agentAccountLabel(account, accounts),
 			detail: detail || undefined,
-			disabled: !account.signedIn,
+			disabled: !usable,
 		};
 		if (usage && agentAccountUsageSeverity(agentAccountPeakUsage(account)) !== "normal") option.warn = true;
 		const drawn = mark?.(account);
@@ -261,8 +275,11 @@ export function useAgentAccounts(cfg: ServerConfig | null | undefined, harness: 
 	const cfgRef = useRef(cfg);
 	cfgRef.current = cfg;
 	// Read by a result when it lands, so it knows whether its scope is still the one shown.
-	const scopeRef = useRef(scope);
-	scopeRef.current = scope;
+	const active = useRef<{ scope: string } | undefined>(undefined);
+	useEffect(() => {
+		active.current = { scope };
+		return () => { active.current = undefined; };
+	}, [scope]);
 	// Reads overlap (opening the picker, a move settling): one that lands after a newer one is dropped.
 	const started = useRef(0);
 	const landed = useRef(0);
@@ -298,13 +315,13 @@ export function useAgentAccounts(cfg: ServerConfig | null | undefined, harness: 
 	/** Undefined when there is nothing to read, or the scope changed while it read. */
 	const reload = useCallback(async () => {
 		const cfg = cfgRef.current;
-		const startedFor = scopeRef.current;
-		if (!cfg || !harness) return undefined;
+		const startedFor = active.current;
+		if (!cfg || !harness || startedFor?.scope !== scope) return undefined;
 		const order = ++started.current;
 		const fresh = await readHarnessAccounts(cfg, harness, sessionId);
-		if (scopeRef.current !== startedFor) return undefined;
-		return land(order, { scope: startedFor, ...fresh }) ? fresh : loadedRef.current;
-	}, [harness, land, sessionId]);
+		if (active.current !== startedFor) return undefined;
+		return land(order, { scope, ...fresh }) ? fresh : loadedRef.current;
+	}, [harness, land, scope, sessionId]);
 	const mine = loaded?.scope === scope ? loaded : undefined;
 	return { accounts: mine?.accounts ?? NO_ACCOUNTS, current: mine?.current, reload };
 }

@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
-import { AUTOMATIC_MODEL, type AgentSwitchTarget } from "../agentSwitch";
+import { useEffect, useMemo } from "react";
+import type { AgentSwitchTarget } from "../agentSwitch";
 import type { AgentSwitchMenu } from "../chat/useAgentSwitchMenu";
-import type { SpawnAgentModels } from "../spawn-composer-controls.types";
-import { MENU_MODEL_LIMIT, menuModels, wholeMenuModels } from "../spawnModel";
+import { switchModels, useSwitchModels } from "../chat/useSwitchModels";
 import type { CloudClient } from "./client";
-import { agentModelCatalog } from "./modelCatalog";
+import { agentModelCatalog, catalogAccount } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
 
 /**
@@ -19,9 +18,9 @@ export function useCloudAgentSwitchMenu({ client, orgId, agents }: {
 	/** Undefined or empty: no menu. */
 	agents: readonly AgentSwitchTarget[] | undefined;
 }): AgentSwitchMenu | undefined {
-	const [models, setModels] = useState<Record<string, SpawnAgentModels>>({});
-	const [allModels, setAllModels] = useState<Record<string, () => SpawnAgentModels>>({});
 	const ids = useMemo(() => (agents ?? []).map((agent) => agent.id).join("|"), [agents]);
+	const account = catalogAccount();
+	const { show, models, allModels } = useSwitchModels(JSON.stringify([account, orgId, ids]));
 	useEffect(() => {
 		if (!orgId || !ids) return;
 		let cancelled = false;
@@ -30,12 +29,10 @@ export function useCloudAgentSwitchMenu({ client, orgId, agents }: {
 				(catalog) => cloudModelCatalog(id, catalog).models,
 				() => [],
 			).then((listed) => {
-				if (cancelled) return;
-				setModels((current) => ({ ...current, [id]: menuModels(listed, AUTOMATIC_MODEL, MENU_MODEL_LIMIT, id) }));
-				setAllModels((current) => ({ ...current, [id]: () => wholeMenuModels(listed, AUTOMATIC_MODEL, id) }));
+				if (!cancelled && account === catalogAccount()) show(id, switchModels(id, listed));
 			});
 		}
 		return () => { cancelled = true; };
-	}, [client, ids, orgId]);
-	return useMemo(() => (agents?.length ? { agents: [...agents], models, allModels } : undefined), [agents, models, allModels]);
+	}, [account, client, ids, orgId, show]);
+	return useMemo(() => (orgId && agents?.length ? { agents: [...agents], models, allModels } : undefined), [agents, models, allModels, orgId]);
 }

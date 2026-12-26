@@ -1,14 +1,38 @@
 import type { SessionInterfaceTransition } from "../chat/api";
 
-// What a cloud session's switch between Chat and Terminal UI says, in the
-// words a machine session's Chat and Terminal screens use for theirs
-// (ChatSessionScreen's interfacePhaseLabel, TerminalSessionScreen's
-// terminalInterfacePhaseLabel), for either direction.
-
 export type InterfaceMode = "chat" | "tui";
 
 export function interfaceModeName(mode: InterfaceMode): string {
 	return mode === "tui" ? "Terminal UI" : "Chat";
+}
+
+function accountPhaseLabel(phase?: string): string {
+	switch (phase) {
+		case "draining": return "Waiting for the current turn to finish.";
+		case "source_stopping": return "Stopping the agent on its current account.";
+		case "source_stopped":
+		case "target_starting": return "Resuming the same conversation on the new account.";
+		case "activating":
+		case "completed": return "The agent is ready on the new account.";
+		default: return "Checking that the agent can move to that account.";
+	}
+}
+
+function isAccountMove(transition: SessionInterfaceTransition | undefined, to?: InterfaceMode): boolean {
+	if (!transition?.targetAccountId) return false;
+	return transition.sourceMode ? transition.sourceMode === transition.targetMode : transition.targetMode !== to;
+}
+
+export function switchCopy(destination: InterfaceMode, transition?: SessionInterfaceTransition) {
+	const accountMove = isAccountMove(transition, destination);
+	const to = transition?.targetMode ?? destination;
+	const phase = transition?.phase;
+	return {
+		accountMove,
+		title: accountMove ? "Switching account" : `Switching to ${to === "tui" ? "Terminal" : "Chat"}`,
+		banner: `${accountMove ? "Switching account" : `Switching to ${interfaceModeName(to)}`} · ${switchPhaseShortLabel(phase)}`,
+		message: accountMove ? accountPhaseLabel(phase) : switchPhaseLabel(to, phase),
+	};
 }
 
 /** The banner's phase, while the screen stays readable under it. */
@@ -36,9 +60,13 @@ export function switchNotice(transition: SessionInterfaceTransition | undefined)
 	if (!transition || transition.noticeAcknowledgedAt) return undefined;
 	if (transition.phase !== "failed" && transition.phase !== "recovery_required") return undefined;
 	const recovered = transition.phase === "recovery_required" && transition.errorCode === "DAEMON_RESTARTED";
-	const text = transition.errorDetail
-		|| (recovered ? "Orchestrator restored the session in its last committed interface."
-			: transition.phase === "recovery_required" ? "The interface switch needs recovery before more work is sent."
-				: "The interface switch failed; the current interface remains available.");
+	if (transition.errorDetail) return { text: transition.errorDetail, recovered };
+	if (recovered) return { text: "Orchestrator restored the session in its last committed interface.", recovered };
+	const accountMove = isAccountMove(transition);
+	if (transition.phase === "recovery_required") {
+		return { text: `The ${accountMove ? "account" : "interface"} switch needs recovery before more work is sent.`, recovered };
+	}
+	const text = accountMove ? "The switch failed. The agent stays on its previous account."
+		: "The interface switch failed; the current interface remains available.";
 	return { text, recovered };
 }

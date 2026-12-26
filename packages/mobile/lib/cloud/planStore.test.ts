@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setAppStateForPolling } from "../appStatePoll";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
@@ -52,6 +53,29 @@ describe("cloud plan store", () => {
 		expect(getBilling).toHaveBeenCalledTimes(1);
 		await loadCloudPlan(client, "o", { now: Date.now() + 31_000 });
 		expect(getBilling).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps the last usage on a failed resume and refreshes it on the next return", async () => {
+		vi.useFakeTimers();
+		const { client, getBilling } = clientWith(async () => starter);
+		const resume = () => act(async () => {
+			setAppStateForPolling("background");
+			vi.advanceTimersByTime(31_000);
+			setAppStateForPolling("active");
+			await flush();
+		});
+		try {
+			const screen = renderPlan(client, "o");
+			await act(flush);
+			getBilling.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(free);
+			await resume();
+			expect(screen.latest()).toMatchObject({ status: "ready", summary: starter, error: expect.any(Error) });
+			await resume();
+			expect(screen.latest()?.summary).toEqual(free);
+			expect(screen.latest()?.error).toBeUndefined();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("reads it again after a refusal, so the sheet explaining it shows current numbers", async () => {

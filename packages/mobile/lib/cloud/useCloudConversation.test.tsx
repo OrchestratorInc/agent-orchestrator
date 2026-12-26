@@ -526,6 +526,59 @@ describe("a shared session's owner-set settings", () => {
 	});
 	const withSettings = () => Object.assign(cloud(), { setSessionChatSettings: vi.fn(async () => ({})) });
 
+	it("never shares an older model when its local save finishes after a newer pick", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original" } })));
+		const first = Promise.withResolvers<void>();
+		storage.setItem = async (_, value) => { if (JSON.parse(value).model === "early") await first.promise; };
+		let saving!: Promise<void>;
+		act(() => { saving = chat.chooseSettings({ model: "early" }); });
+		await act(async () => { await chat.chooseSettings({ model: "latest" }); });
+		await act(async () => { first.resolve(); await saving; });
+		expect(chat.settings.model).toBe("latest");
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "latest" });
+	});
+
+	it("hides another session's model immediately while the same harness reads its settings", async () => {
+		const client = cloud();
+		const read = Promise.withResolvers<string | null>();
+		storage.getItem = async (key) => key.endsWith("s2.cursor") ? read.promise : null;
+		const seen: (string | undefined)[] = [];
+		function Session({ id }: { id: string }) {
+			chat = useCloudConversation({ client, orgId: "org", sessionId: id, initial: SESSION, active: true });
+			seen.push(chat.settings.model);
+			return null;
+		}
+		await act(async () => { renderer = create(<Session id="s1" />); });
+		await act(async () => chat.chooseSettings({ model: "first" }));
+		const stalePick = chat.chooseSettings;
+		seen.length = 0;
+		await act(async () => renderer!.update(<Session id="s2" />));
+		await act(async () => stalePick({ model: "late" }));
+		expect(seen.every((model) => !model)).toBe(true);
+		await act(async () => read.resolve(JSON.stringify({ model: "second" })));
+		expect(chat.settings.model).toBe("second");
+	});
+
+	it("waits for the owner's in-flight model share before Resume and rejects a superseded pick", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original" } })));
+		const first = Promise.withResolvers<object>();
+		client.setSessionChatSettings.mockReturnValueOnce(first.promise);
+		await act(async () => chat.chooseSettings({ model: "next" }));
+		const saving = chat.shareModelForResume().catch((error: Error) => error);
+		expect(client.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org", "s1", { model: "next" });
+		await act(async () => chat.chooseSettings({ model: "last" }));
+		await act(async () => first.resolve({}));
+		expect(await saving).toBeInstanceOf(Error);
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "last" });
+	});
+
 	it("shows a guest the owner's settings, read-only", async () => {
 		const client = withSettings();
 		await open(client);
@@ -534,6 +587,7 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settingsLocked).toBe(true);
 		expect(chat.settings).toEqual({ model: "opus", reasoningEffort: "high", plan: true });
 		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await chat.shareModelForResume();
 		expect(chat.settings.model).toBe("opus");
 		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
 		// The stream dropping hands the composer back to the phone's own settings.

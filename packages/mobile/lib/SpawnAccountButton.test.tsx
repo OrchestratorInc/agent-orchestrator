@@ -58,6 +58,14 @@ describe("New task account button", () => {
 		expect(onPress).toHaveBeenCalledOnce();
 	});
 
+	it("opens the account picker when only an API key is usable", () => {
+		const key = { ...old, id: "key", email: undefined, kind: "api_key", loggedIn: true, name: "Work" };
+		const open = render(key, [old, key]);
+		expect(header.right?.props.label).toBe("Account, Work");
+		act(() => header.right?.props.onPress());
+		expect(open).toHaveBeenCalledOnce();
+	});
+
 	it("stays when the account picked earlier is gone, without standing in another", () => {
 		// A restored draft's account the machine no longer has: no account matches it.
 		const onPress = render(undefined, [maya, old]);

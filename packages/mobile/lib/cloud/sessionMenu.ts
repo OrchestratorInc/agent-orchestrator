@@ -29,7 +29,7 @@ export type CloudSessionMenuState = {
 	 * The session can switch interface now: a Chat session to Terminal UI, a
 	 * Terminal UI one back to Chat. `switching` while a switch starts or runs.
 	 */
-	interfaceSwitch?: { to: "chat" | "tui"; switching: boolean };
+	interfaceSwitch?: { to: "chat" | "tui"; switching: boolean; locked?: boolean };
 	/** The open (or newest) pull request, whose review page PR Review opens. */
 	pullRequest?: { number: number };
 	/** The project's name, when the session's project is known. */
@@ -64,8 +64,9 @@ export function cloudSessionMenuGroups(state: CloudSessionMenuState): Conversati
 	// The local items' labels and glyphs, so the two sheets read the same.
 	const base: ConversationMenuState = {
 		canPin: true, canCompact: false, canDelete: true, pinned: state.pinned, openingShell: false, compacting: false, turnInFlight: false, artifactCount: state.artifactCount,
-		switchingToTerminal: state.interfaceSwitch?.to === "tui" && state.interfaceSwitch.switching,
-		switchingToChat: state.interfaceSwitch?.to === "chat" && state.interfaceSwitch.switching,
+		switchLocked: state.interfaceSwitch?.locked,
+	switchingToTerminal: !state.interfaceSwitch?.locked && state.interfaceSwitch?.to === "tui" && state.interfaceSwitch.switching,
+		switchingToChat: !state.interfaceSwitch?.locked && state.interfaceSwitch?.to === "chat" && state.interfaceSwitch.switching,
 	};
 	const item = (action: ConversationMenuItem["action"]) => conversationMenuItem(action, base);
 	const open: ConversationMenuItem[] = [

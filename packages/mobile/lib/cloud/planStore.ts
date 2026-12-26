@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { subscribeAppActive } from "../appStatePoll";
 import { forgetOnCloudAccountChange } from "./accountCaches";
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
@@ -167,6 +168,10 @@ export function useCloudPlan(client: CloudClient, orgId: string | undefined): Cl
 	const reload = useCallback(async () => {
 		if (orgId) await loadCloudPlan(client, orgId);
 	}, [client, orgId]);
+	useEffect(() => {
+		if (!orgId) return;
+		return subscribeAppActive((active) => { if (active) void reload(); });
+	}, [orgId, reload]);
 	if (!orgId) return undefined;
 	if (own?.summary) return { status: "ready", summary: own.summary, ...(own.error ? { error: own.error } : {}), reload };
 	if (own?.error && !own.pending) return { status: "failed", error: own.error, reload };

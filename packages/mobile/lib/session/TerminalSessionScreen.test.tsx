@@ -458,6 +458,21 @@ describe("opening and leaving the terminal", () => {
 		expect(texts()).not.toContain("Starting terminal…");
 	});
 
+	it.each(["tui", "chat"] as const)("distinguishes a terminal account move from a switch to %s", async (targetMode) => {
+		const move = { id: "move", phase: "target_starting", sourceMode: "tui", targetMode, targetAccountId: "work" };
+		fixtures.interfaceSwitch.transition = move;
+		await mount();
+		const sameMode = targetMode === "tui";
+		expect(find(InterfaceSwitchCard as never)[0].props).toMatchObject({
+			title: sameMode ? "Switching account" : "Switching to Chat",
+			message: sameMode ? "Resuming the same conversation on the new account." : "Resuming the same native conversation in Chat.",
+		});
+		expect(action(rootMenu()!, sameMode ? "Switch to Chat" : "Switching to Chat…").props.disabled).toBe(true);
+		fixtures.interfaceSwitch.transition = { ...move, phase: "completed" };
+		await act(async () => renderer!.update(<TerminalScreen />));
+		expect(find(InterfaceSwitchCard as never)).toHaveLength(sameMode ? 0 : 1);
+	});
+
 	it("keeps the switch card up, not a terminated session, while the switch stops the terminal", async () => {
 		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "source_stopping", targetMode: "chat" };
 		await mount();

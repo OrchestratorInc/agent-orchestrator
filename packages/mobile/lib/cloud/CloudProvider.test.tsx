@@ -6,6 +6,7 @@ import { clearSessionPeople, useSessionPeople } from "./peopleStore";
 
 type Fn = Mock<(...args: any[]) => any>;
 const fixtures = vi.hoisted(() => ({
+	initialAccount: undefined as Promise<unknown> | undefined,
 	retrying: [] as Array<{ cancelled: () => boolean }>,
 	client: {} as Record<string, Fn>,
 	options: undefined as { onForbidden?: () => void } | undefined,
@@ -33,7 +34,7 @@ vi.mock("expo/fetch", () => ({ fetch: () => undefined }));
 vi.mock("expo-router", () => ({ router: { push: () => undefined } }));
 vi.mock("../account", () => ({
 	getAccountAccessToken: async () => "token",
-	loadAccountState: async () => fixtures.accountState,
+	loadAccountState: async () => fixtures.initialAccount ?? fixtures.accountState,
 	getAccountState: () => fixtures.accountState,
 	onAccountChange: (listener: (account: { id: string; email: string } | null, change?: { expired?: true }) => void) => {
 		fixtures.accountChanged = listener;
@@ -88,6 +89,7 @@ async function mount() {
 const reResolve = () => act(async () => { fixtures.options?.onForbidden?.(); await flush(); });
 
 beforeEach(() => {
+	fixtures.initialAccount = undefined;
 	fixtures.retrying = [];
 	fixtures.unregister = vi.fn(async () => true);
 	fixtures.register = vi.fn(async () => ({ ok: true }));
@@ -363,6 +365,37 @@ describe("CloudProvider", () => {
 		await act(async () => { await latest!.refreshProjects(); await flush(); });
 		await act(async () => { failA.forEach((reject) => reject(new Error("offline"))); await readA; await flush(); });
 		expect(latest).toMatchObject({ projectsError: null, error: null, projects: [{ id: "a-p" }] });
+	});
+
+	it("ignores an initial sign-in read that finishes after sign-out", async () => {
+		const initial = Promise.withResolvers<unknown>();
+		fixtures.initialAccount = initial.promise;
+		await mount();
+		await act(async () => fixtures.accountChanged?.(null));
+		await act(async () => initial.resolve(fixtures.accountState));
+		expect(latest).toMatchObject({ status: "signed-out", account: null, connections: [] });
+	});
+
+	it("refreshes provider logins on return and ignores an older success or failure", async () => {
+		fixtures.polling = true;
+		const old = Promise.withResolvers<unknown>();
+		const failed = Promise.withResolvers<never>();
+		const connected = { provider: "codex", validationState: "valid" };
+		fixtures.client.listProviderConnections.mockReturnValueOnce(old.promise).mockReturnValueOnce(failed.promise)
+			.mockResolvedValueOnce({ providerConnections: [connected] });
+		await mount();
+		const manual = latest!.refreshConnections();
+		await act(async () => {
+			for (const state of ["background", "active"]) fixtures.appState.forEach((handler) => handler(state));
+			await flush();
+		});
+		expect(latest?.connections).toEqual([connected]);
+		await act(async () => {
+			old.resolve({ providerConnections: [] });
+			failed.reject(new Error("offline"));
+			await manual;
+		});
+		expect(latest).toMatchObject({ connections: [connected], connectionsError: null, error: null });
 	});
 
 	it("keeps why the connections did not load until they do, whatever else is read since", async () => {

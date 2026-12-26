@@ -1,3 +1,7 @@
+import { useMemo } from "react";
+import { useCloudTurnRecovery } from "./useCloudTurnRecovery";
+import { daemonInterfaceTransitionBackend } from "../session/interfaceTransitionBackend";
+import type { ServerConfig } from "../config";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionInterfaceTransition } from "../chat/api";
@@ -6,19 +10,30 @@ import { useInterfaceTransitionWith } from "../session/useInterfaceTransition";
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
 import { cloudInterfaceTransitionBackend, cloudSwitchCovers, cloudSwitchNoticeShown, cloudTerminalBusy, useCloudSwitchHandoff } from "./interfaceTransition";
-import { interfaceModeName, switchNotice, switchPhaseLabel, switchPhaseShortLabel } from "./interfaceSwitchCopy";
+import { interfaceModeName, switchCopy, switchNotice, switchPhaseLabel, switchPhaseShortLabel } from "../session/interfaceSwitchCopy";
 
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 const telemetry = vi.hoisted(() => ({ tracked: [] as string[] }));
 vi.mock("../telemetry/runtime", () => ({ trackFeature: (name: string, run: () => unknown) => { telemetry.tracked.push(name); return run(); } }));
-// A machine's backend reads the paired machine's config, which needs the phone's keychain.
-vi.mock("../session/interfaceTransitionBackend", () => ({ daemonInterfaceTransitionBackend: () => null }));
+const paired = vi.hoisted(() => ({ getSessionInterfaceTransition: vi.fn(), startSessionInterfaceTransition: vi.fn(), cancelSessionInterfaceTransition: vi.fn() }));
+vi.mock("../chat/api", () => paired);
+vi.mock("../api", () => ({ ApiError: Error }));
 
 const transition = (phase: SessionInterfaceTransition["phase"], extra: Partial<SessionInterfaceTransition> = {}): SessionInterfaceTransition => ({
 	id: "t-1", sessionId: "s1", sourceMode: "chat", targetMode: "tui", policy: "drain", phase, createdAt: "2026-11-09T10:00:00Z", updatedAt: "2026-11-09T10:00:01Z", ...extra,
 });
 
 describe("a cloud session's switch between Chat and Terminal UI", () => {
+	it.each(["chat", "tui"] as const)("names an account move on %s and keeps the mode name on a cross-mode switch", (sourceMode) => {
+		const to = sourceMode === "tui" ? "chat" : "tui";
+		const move = transition("target_starting", { sourceMode, targetMode: sourceMode, targetAccountId: "work" });
+		expect(switchCopy(to, move)).toMatchObject({ title: "Switching account", message: "Resuming the same conversation on the new account.", banner: "Switching account · preparing native handoff" });
+		expect(switchNotice({ ...move, phase: "failed" })?.text).toContain("account");
+		const cross: SessionInterfaceTransition = { ...move, targetMode: to };
+		expect(switchCopy(sourceMode, cross)).toEqual(switchCopy(to, cross));
+		expect(switchCopy(to, cross)).toMatchObject({ title: to === "chat" ? "Switching to Chat" : "Switching to Terminal", message: switchPhaseLabel(to, move.phase) });
+	});
+
 	it("asks Cloud, and says its refusals in Cloud's words, never a machine's", async () => {
 		const client = {
 			getInterfaceTransition: vi.fn(async () => ({ supported: true, targetMode: "tui" })),
@@ -70,16 +85,63 @@ describe("a cloud session's switch between Chat and Terminal UI", () => {
 	});
 });
 
-describe("the switch hook over Cloud", () => {
+describe("the session switch hook", () => {
 	let renderer: ReactTestRenderer | undefined;
 	let hook: ReturnType<typeof useInterfaceTransitionWith>;
-	function Probe({ client }: { client: CloudClient }) {
-		hook = useInterfaceTransitionWith(cloudInterfaceTransitionBackend(client, "org"), "s1");
+	function Probe({ client }: { client?: CloudClient }) {
+		const backend = useMemo(() => client ? cloudInterfaceTransitionBackend(client, "org") : daemonInterfaceTransitionBackend({ hostId: "paired" } as ServerConfig), [client]);
+		hook = useInterfaceTransitionWith(backend, "s1");
 		return null;
 	}
 	const settle = () => act(async () => { for (let tick = 0; tick < 4; tick++) await new Promise((resolve) => setTimeout(resolve, 0)); });
 	beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
 	afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+
+	describe.each(["paired", "cloud"])("%s late status and start responses", (environment) => {
+		const mount = async (read: () => Promise<unknown>, start: () => Promise<SessionInterfaceTransition>, cancel = vi.fn()) => {
+			paired.getSessionInterfaceTransition.mockImplementation(read);
+			paired.startSessionInterfaceTransition.mockImplementation(start);
+			paired.cancelSessionInterfaceTransition.mockImplementation(cancel);
+			const cloud = { cancelInterfaceTransition: cancel, getInterfaceTransition: read, startInterfaceTransition: async () => ({ transition: await start() }) };
+			await act(async () => { renderer = create(<Probe client={environment === "cloud" ? cloud as unknown as CloudClient : undefined} />); });
+		};
+
+		it("keeps a failed cancellation actionable and releases the switch after retry", async () => {
+			const idle = { supported: true, targetMode: "tui" };
+			const read = vi.fn().mockResolvedValueOnce({ ...idle, transition: transition("draining") })
+				.mockResolvedValue(environment === "cloud" ? idle : { ...idle, transition: transition("cancelled") });
+			const cancel = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ ok: true });
+			await mount(read, async () => transition("requested"), cancel);
+			await act(async () => { await expect(hook.cancel()).rejects.toThrow("offline"); });
+			expect(hook.transition?.phase).toBe("draining");
+			expect(hook.cancelling).toBe(false);
+			await act(async () => hook.cancel());
+			expect(hook.transition?.phase).toBe(environment === "cloud" ? undefined : "cancelled");
+			expect(hook.error).toBeUndefined();
+			expect(hook.cancelling).toBe(false);
+			expect(cancel).toHaveBeenCalledTimes(2);
+		});
+
+		it("keeps a switch when an idle poll started before it answers last", async () => {
+			const old = Promise.withResolvers<unknown>();
+			await mount(() => old.promise, async () => transition("requested"));
+			await act(async () => hook.start("tui", "drain"));
+			await act(async () => old.resolve({ supported: true, targetMode: "tui" }));
+			expect(hook.transition?.phase).toBe("requested");
+			expect(hook.loading).toBe(false);
+		});
+
+		it("never reopens a cancelled transition from a delayed start response", async () => {
+			const started = Promise.withResolvers<SessionInterfaceTransition>();
+			const status = vi.fn().mockResolvedValueOnce({ supported: true, targetMode: "tui" })
+				.mockResolvedValue({ supported: true, targetMode: "tui", transition: transition("cancelled") });
+			await mount(status, () => started.promise);
+			act(() => { void hook.start("tui", "drain"); });
+			await act(async () => { await hook.refresh(); });
+			await act(async () => started.resolve(transition("requested")));
+			expect(hook.transition?.phase).toBe("cancelled");
+		});
+	});
 
 	// Cloud answers a dismissal with only "ok": the notice clears once the status is read again.
 	it("reads the status again after dismissing a notice", async () => {
@@ -154,16 +216,35 @@ describe("when the switch card covers a cloud session", () => {
 // iPhone: once the card dropped, the terminal it had just stopped read "Agent
 // terminal ended" until the session was read again.
 describe("a cloud switch's handoff to the new interface", () => {
-	type Props = { transition?: SessionInterfaceTransition; mode: "chat" | "tui" };
+	type Props = { transition?: SessionInterfaceTransition; mode: "chat" | "tui"; started?: number; applied?: number };
 	let renderer: ReactTestRenderer | undefined;
 	let handoff: ReturnType<typeof useCloudSwitchHandoff>;
 	let finishRead: () => void;
 	const ended = vi.fn(() => new Promise<void>((resolve) => { finishRead = resolve; }));
-	function Watch({ transition: current, mode }: Props) { handoff = useCloudSwitchHandoff(current, mode, ended); return null; }
+	function Watch({ transition: current, mode, started = 0, applied = 0 }: Props) {
+		handoff = useCloudSwitchHandoff(current, mode, ended, { started, applied });
+		return null;
+	}
 	const render = (props: Props) => act(() => { if (renderer) renderer.update(<Watch {...props} />); else renderer = create(<Watch {...props} />); });
 	const toChat = (phase: SessionInterfaceTransition["phase"]) => transition(phase, { sourceMode: "tui", targetMode: "chat", policy: "interrupt" });
 	beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); ended.mockClear(); });
 	afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+	it.each(["chat", "tui"] as const)("refreshes a finished %s account move without waiting on the other interface", (mode) => {
+		const move = transition("target_starting", { sourceMode: mode, targetMode: mode, targetAccountId: "work" });
+		render({ transition: move, mode });
+		render({ mode });
+		expect(ended).toHaveBeenCalledTimes(1);
+		expect(handoff.pending).toBe(false);
+	});
+
+	it("reads the session once after a harness switch without showing an interface handoff", () => {
+		render({ transition: transition("activating", { targetMode: "chat", targetHarness: "codex" }), mode: "chat" });
+		render({ mode: "chat" });
+		render({ mode: "chat", started: 1, applied: 1 });
+		expect(ended).toHaveBeenCalledOnce();
+		expect(handoff.pending).toBe(false);
+	});
 
 	it("holds the card until the screen shows the new interface and the session has been read again", async () => {
 		render({ mode: "tui" });
@@ -179,6 +260,45 @@ describe("a cloud switch's handoff to the new interface", () => {
 		expect(handoff.pending).toBe(false);
 		render({ mode: "chat" });
 		expect(ended).toHaveBeenCalledTimes(1);
+		expect(handoff.pending).toBe(false);
+	});
+
+	it("releases the old screen when a vanished drain is confirmed cancelled by a fresh source row", async () => {
+		render({ transition: toChat("draining"), mode: "tui" });
+		render({ mode: "tui", started: 1 });
+		await act(async () => { finishRead(); });
+		render({ mode: "tui", started: 2, applied: 1 });
+		expect(handoff.pending).toBe(true);
+		render({ mode: "tui", started: 3, applied: 3 });
+		expect(handoff.pending).toBe(false);
+	});
+
+	it.each(["cancelled", "failed", "recovery_required"] as const)("releases a vanished switch when its %s status arrives late", async (phase) => {
+		render({ transition: toChat("draining"), mode: "tui" });
+		render({ mode: "tui" });
+		render({ transition: toChat(phase), mode: "tui" });
+		await act(async () => { finishRead(); });
+		expect(handoff.pending).toBe(false);
+	});
+
+	it("waits for the target after explicit completion even when a session read is behind", async () => {
+		render({ transition: toChat("activating"), mode: "tui" });
+		render({ transition: toChat("completed"), mode: "tui" });
+		await act(async () => { finishRead(); });
+		render({ mode: "tui", started: 1, applied: 1 });
+		expect(handoff.pending).toBe(true);
+		render({ mode: "chat", started: 2, applied: 2 });
+		expect(handoff.pending).toBe(false);
+	});
+
+	it("remembers a late explicit completion when the status disappears again", async () => {
+		render({ transition: toChat("activating"), mode: "tui" });
+		render({ mode: "tui" });
+		render({ transition: toChat("completed"), mode: "tui" });
+		await act(async () => { finishRead(); });
+		render({ mode: "tui", started: 1, applied: 1 });
+		expect(handoff.pending).toBe(true);
+		render({ mode: "chat", started: 2, applied: 2 });
 		expect(handoff.pending).toBe(false);
 	});
 
@@ -199,5 +319,90 @@ describe("a cloud switch's handoff to the new interface", () => {
 		expect(handoff).toEqual({ pending: true, stalled: true });
 		render({ mode: "chat" });
 		expect(handoff).toEqual({ pending: false, stalled: false });
+	});
+});
+
+describe("resuming the held Cloud turn", () => {
+	const pick = { harness: "codex", model: "next", modelLabel: "Next" };
+	const client = { resumeAgentUsageLimit: vi.fn(), setAgentUsageLimitAutoResume: vi.fn() };
+	const refresh = vi.fn(async () => {});
+	const start = vi.fn(async () => {});
+	const shareModel = vi.fn(async () => {});
+	let renderer: ReactTestRenderer;
+	let recovery: ReturnType<typeof useCloudTurnRecovery>;
+	function Held({ chosen = false, harness = "cursor", switching = false, failed = false, id = "turn" }: { chosen?: boolean; switching?: boolean; failed?: boolean; harness?: string; id?: string }) {
+		recovery = useCloudTurnRecovery({ client, orgId: "org", sessionId: "s1", limitedTurnId: id, harness,
+			pick: chosen ? pick : undefined, switching, switchFailed: failed, start, shareModel, refresh });
+		return null;
+	}
+	beforeEach(() => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		vi.clearAllMocks();
+	});
+	afterEach(() => { act(() => renderer.unmount()); vi.unstubAllGlobals(); });
+
+	it("waits for the picked harness to take over and resumes the same turn once", async () => {
+		act(() => { renderer = create(<Held chosen />); });
+		const started = Promise.withResolvers<void>();
+		start.mockReturnValueOnce(started.promise);
+		let result!: Promise<void>;
+		act(() => { result = recovery!.resume("turn"); void recovery!.resume("turn"); });
+		expect(start).toHaveBeenCalledExactlyOnceWith(pick);
+		await act(async () => { renderer.update(<Held switching />); started.resolve(); });
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+		await act(async () => renderer.update(<Held harness="codex" />));
+		await result;
+		expect(client.resumeAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org", "s1", "turn");
+		expect(shareModel).not.toHaveBeenCalled();
+		expect(refresh).toHaveBeenCalledOnce();
+	});
+
+	it("leaves the turn held when the switch ends on the original harness", async () => {
+		act(() => { renderer = create(<Held chosen />); });
+		const result = recovery!.resume("turn").catch((error: Error) => error);
+		await act(async () => renderer.update(<Held switching />));
+		await act(async () => renderer.update(<Held />));
+		expect(await result).toBeInstanceOf(Error);
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+	});
+
+	it("ends a blocked confirmation without resuming, including when a late read sees the target", async () => {
+		act(() => { renderer = create(<Held chosen />); });
+		let result!: Promise<void | Error>;
+		await act(async () => {
+			result = recovery!.resume("turn").catch((error: Error) => error);
+			renderer.update(<Held switching />);
+		});
+		await act(async () => renderer.update(<Held switching failed />));
+		expect(await result).toBeInstanceOf(Error);
+		await act(async () => renderer.update(<Held harness="codex" />));
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+	});
+
+	it("leaves auto-resume on its original route and ignores a callback from a previous turn", async () => {
+		act(() => { renderer = create(<Held chosen />); });
+		const previous = recovery!;
+		await previous.setAutoResume("turn", true);
+		expect(client.setAgentUsageLimitAutoResume).toHaveBeenCalledExactlyOnceWith("org", "s1", "turn", true);
+		act(() => renderer.update(<Held id="other" />));
+		await previous.resume("turn");
+		expect(start).not.toHaveBeenCalled();
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+	});
+
+	it("keeps a failed model save retryable and never resumes another turn", async () => {
+		act(() => { renderer = create(<Held />); });
+		shareModel.mockRejectedValueOnce(new Error("offline"));
+		await expect(recovery!.resume("turn")).rejects.toThrow("offline");
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+		const save = Promise.withResolvers<void>();
+		shareModel.mockReturnValueOnce(save.promise);
+		const result = recovery!.resume("turn");
+		act(() => renderer.update(<Held id="next-turn" />));
+		await act(async () => save.resolve());
+		await result;
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+		await recovery!.resume("next-turn");
+		expect(client.resumeAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org", "s1", "next-turn");
 	});
 });

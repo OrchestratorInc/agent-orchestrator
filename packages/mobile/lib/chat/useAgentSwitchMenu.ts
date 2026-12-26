@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { rankAgents } from "../agentPicker";
-import { AUTOMATIC_MODEL, agentSwitchTargets, type AgentFastModels, type AgentSwitchTarget } from "../agentSwitch";
+import { agentSwitchTargets, type AgentFastModels, type AgentSwitchTarget } from "../agentSwitch";
 import { getAgentModels, getAgents, getSettings } from "../api";
 import type { ServerConfig } from "../config";
 import { createReadMemo } from "../reuseOnReturn";
 import { STANDALONE_PROJECT } from "../projectFilter";
 import type { SpawnAgentModels } from "../spawn-composer-controls.types";
-import { MENU_MODEL_LIMIT, menuModels, wholeMenuModels } from "../spawnModel";
+import { switchModels, useSwitchModels } from "./useSwitchModels";
 
 export type AgentSwitchMenu = {
 	requestModels?: () => void;
@@ -26,36 +26,36 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 	projectId?: string;
 	enabled: boolean;
 }): AgentSwitchMenu | undefined {
-	const [agents, setAgents] = useState<AgentSwitchTarget[]>();
 	const [requested, requestModels] = useReducer(() => true, false);
-	const [models, setModels] = useState<Record<string, SpawnAgentModels>>({});
-	const [allModels, setAllModels] = useState<Record<string, () => SpawnAgentModels>>({});
-	const [fast, setFast] = useState<Record<string, AgentFastModels>>({});
+	const [listedAgents, setAgents] = useState<{ machine: string; agents: AgentSwitchTarget[] }>();
+	const machine = cfg ? machineOf(cfg) : listedAgents?.machine;
+	const agents = enabled && current && listedAgents?.machine === machine ? listedAgents?.agents : undefined;
 	const catalogProject = projectId && projectId !== STANDALONE_PROJECT ? projectId : undefined;
 	// What each agent list and model list read returned, by key (reuseOnReturn.ts).
 	const [readAgents] = useState(() => createReadMemo<AgentSwitchTarget[]>());
-	const [readModels] = useState(() => createReadMemo<SpawnAgentModels>());
-	const [readAllModels] = useState(() => createReadMemo<() => SpawnAgentModels>());
-	// Which of an agent's models have a Fast mode, kept and recalled with its list.
-	const [readFast] = useState(() => createReadMemo<AgentFastModels>());
+	const [readModels] = useState(() => createReadMemo<ReturnType<typeof switchModels>>());
 
 	useEffect(() => {
 		if (!enabled || !current) { setAgents(undefined); return; }
 		// The connection drops on every app switch: the menu keeps the agents it
 		// listed until the verified one is back and lists them again.
 		if (!cfg) return;
-		const key = `agents|${machineOf(cfg)}|${current}`;
+		const machine = machineOf(cfg);
+		const key = `agents|${machine}|${current}`;
 		// Listed for this agent a moment ago: shown again, not the list read for
 		// the agent the chat ran before.
 		const kept = readAgents.recall(key);
-		if (kept) { setAgents(kept.value); return; }
+		if (kept) {
+			setAgents((previous) => previous?.machine === machine && previous.agents === kept.value ? previous : { machine, agents: kept.value });
+			return;
+		}
 		let cancelled = false;
 		Promise.all([getAgents(cfg), getSettings(cfg)])
 			.then(([catalog, settings]) => {
 				if (cancelled) return;
 				const listed = agentSwitchTargets(rankAgents(catalog), current, settings.chatHarnesses);
 				readAgents.mark(key, listed);
-				setAgents(listed);
+				setAgents({ machine, agents: listed });
 			})
 			.catch(() => { if (!cancelled) setAgents(undefined); });
 		return () => { cancelled = true; };
@@ -64,15 +64,8 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 	const targets = useMemo(() => (agents ?? []).map((agent) => agent.id).join("|"), [agents]);
 	// What the model lists were read for: other agents or another project start
 	// them over, a connection dropped and verified again does not.
-	const modelsFor = useRef("");
+	const { show, models, allModels, fast } = useSwitchModels(JSON.stringify([machine, catalogProject, targets]));
 	useEffect(() => {
-		const listing = `${catalogProject ?? ""}|${targets}`;
-		if (modelsFor.current !== listing) {
-			modelsFor.current = listing;
-			setModels({});
-			setAllModels({});
-			setFast({});
-		}
 		if (!cfg || !targets || !requested) return;
 		let cancelled = false;
 		// getAgentModels keeps polling while an agent is still discovering its
@@ -87,40 +80,27 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 			const key = `models|${machine}|${catalogProject ?? ""}|${id}`;
 			const kept = readModels.recall(key);
 			if (kept) {
-				setModels((current) => current[id] === kept.value ? current : { ...current, [id]: kept.value });
-				const keptAll = readAllModels.recall(key);
-				if (keptAll) setAllModels((current) => current[id] === keptAll.value ? current : { ...current, [id]: keptAll.value });
-				const keptFast = readFast.recall(key);
-				if (keptFast) setFast((current) => current[id] === keptFast.value ? current : { ...current, [id]: keptFast.value });
-				if (keptAll) continue;
+				show(id, kept.value);
+				continue;
 			}
 			void getAgentModels(cfg, id, catalogProject, abort.signal)
 				.then((catalog) => {
 					if (cancelled) return;
 					const reported = catalog?.models ?? [];
-					const listed = menuModels(reported, AUTOMATIC_MODEL, MENU_MODEL_LIMIT, id);
-					const all = () => wholeMenuModels(reported, AUTOMATIC_MODEL, id);
-					const fastModels: AgentFastModels = {
+					const listed = switchModels(id, reported, {
 						models: reported.filter((model) => model.supportsFast).map((model) => model.id),
 						byDefault: Boolean(reported.find((model) => model.isDefault)?.supportsFast),
-					};
+					});
 					// Only a list worth keeping: a failed or empty read is read again
 					// on the next return rather than showing "Automatic" alone for minutes.
-					if (catalog?.refreshState !== "error" && catalog?.models?.length) {
-						readModels.mark(key, listed);
-						readAllModels.mark(key, all);
-						readFast.mark(key, fastModels);
-					}
-					setModels((current) => ({ ...current, [id]: listed }));
-					setAllModels((current) => ({ ...current, [id]: all }));
-					setFast((current) => ({ ...current, [id]: fastModels }));
+					if (catalog?.refreshState !== "error" && reported.length) readModels.mark(key, listed);
+					show(id, listed);
 				}, () => {
-					if (cancelled) return;
-					setModels((current) => ({ ...current, [id]: menuModels([], AUTOMATIC_MODEL) }));
+					if (!cancelled) show(id, switchModels(id, []));
 				});
 		}
 		return () => { cancelled = true; abort.abort(); };
-	}, [catalogProject, cfg, targets, requested, readModels, readAllModels, readFast]);
+	}, [catalogProject, cfg, targets, requested, readModels, show]);
 
 	// Never the running agent, even one listed before the chat moved to it while
 	// the connection was away (and the list could not be read again).

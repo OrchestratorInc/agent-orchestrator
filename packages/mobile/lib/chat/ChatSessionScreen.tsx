@@ -25,6 +25,7 @@ import {
 	mobileInterfaceTransitionStoppingSource,
 	useInterfaceTransition,
 } from "../session/useInterfaceTransition";
+import { switchCopy, switchNotice } from "../session/interfaceSwitchCopy";
 import { InterfaceSwitchCard } from "../session/InterfaceSwitchCard";
 import { useInterfaceHandoff } from "../session/useInterfaceHandoff";
 import type { Theme } from "../theme";
@@ -390,7 +391,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// stopped controller.
 	const handoff = useInterfaceHandoff(interfaceSwitch.transition, "chat");
 	const switchingToTerminal = interfaceTransitionActive || handoff.pending;
-	const accountMove = interfaceSwitch.transition?.targetAccountId ? interfaceSwitch.transition : undefined;
+	const copy = switchCopy("tui", interfaceSwitch.transition);
+	const accountMove = copy.accountMove ? interfaceSwitch.transition : undefined;
 	const accountMoving = mobileInterfaceTransitionIsActive(accountMove);
 	const accountRestarting = useAccountMoveRestarting(accountMove, accountMoving, conversation.refresh);
 
@@ -578,25 +580,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		if (latestSnapshot.current) listener(latestSnapshot.current);
 		return () => { snapshotListeners.current.delete(listener); };
 	}, []);
-	const interfaceTransitionNotice =
-		!interfaceTransitionActive &&
-		!interfaceSwitch.transition?.noticeAcknowledgedAt &&
-		(interfaceSwitch.transition?.phase === "failed" ||
-			interfaceSwitch.transition?.phase === "recovery_required")
-			? interfaceSwitch.transition
-			: undefined;
-	const interfaceTransitionRecovered =
-		interfaceTransitionNotice?.phase === "recovery_required" &&
-		interfaceTransitionNotice.errorCode === "DAEMON_RESTARTED";
-	const interfaceTransitionNoticeText =
-		interfaceTransitionNotice?.errorDetail ||
-		(interfaceTransitionRecovered
-			? "Orchestrator restored the session in its last committed interface."
-			: interfaceTransitionNotice?.phase === "recovery_required"
-				? "The interface switch needs recovery before more work is sent."
-				: interfaceTransitionNotice?.targetAccountId
-					? "The switch failed. The agent stays on its previous account."
-					: "The interface switch failed; the current interface remains available.");
+	const notice = switchNotice(interfaceSwitch.transition);
+	const noticeId = interfaceSwitch.transition?.id;
 	const turnActive = Boolean(
 		conversation.snapshot?.turns.some((turn) => turn.state === "running" || turn.state === "queued"),
 	);
@@ -1058,6 +1043,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const menuSwitching = interfaceSwitch.starting || switchingToTerminal;
 	const accountSwitch = useChatAccountSwitch({
 		cfg: config,
+		hostId: currentHostId,
 		sessionId: session.id,
 		harness: headerHarness,
 		terminated,
@@ -1178,14 +1164,15 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		canDelete: !isOrchestrator,
 		canCompact: menuCanCompact,
 		canSwitchToTerminal: menuCanSwitch,
-		switchingToTerminal: menuSwitching,
+		switchingToTerminal: menuSwitching && !accountMoving,
+		switchLocked: accountMoving,
 		pinned: menuPinned,
 		openingShell,
 		compacting: menuCompacting,
 		turnInFlight: turnActive,
 		contextPercent: menuContextPercent,
 		account: menuAccountName ? { name: menuAccountName, moving: accountSwitching, canMove: menuAccountCanMove } : undefined,
-	}) : undefined, [accountSwitching, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuDeviceName, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
+	}) : undefined, [accountMoving, accountSwitching, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuDeviceName, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
 	// The actions sheet follows what it shows while it is up (see `ConversationActionsEntry`).
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
@@ -1300,7 +1287,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		}
 	}, [interfaceSwitch]);
 	const interfaceRecoveryMessage = mobileInterfaceTransitionRecoveryMessage(interfaceSwitch.transition);
-	const interfaceTransitionPhaseText = interfaceRecoveryMessage || `${accountMove ? "Switching account" : "Switching to Terminal UI"} · ${interfacePhaseShortLabel(interfaceSwitch.transition?.phase)}`;
+	const interfaceTransitionPhaseText = interfaceRecoveryMessage || copy.banner;
 	const interfaceTransitionBanner = {
 		text: interfaceSwitch.fetchFailed
 			? `${interfaceTransitionPhaseText}. Couldn't check on it${interfaceSwitch.error ? `: ${interfaceSwitch.error}` : ""}`
@@ -1408,11 +1395,11 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					onPress={interfaceTransitionBanner.onPress}
 					onSecondary={interfaceTransitionBanner.onSecondary}
 				/>
-			) : interfaceTransitionNotice ? (
+			) : notice && noticeId ? (
 				<InlineBanner
-					tone={interfaceTransitionRecovered ? "warning" : "danger"}
-					icon={interfaceTransitionRecovered ? "checkCircle" : "warning"}
-					title={`${interfaceTransitionNoticeText}${
+					tone={notice.recovered ? "warning" : "danger"}
+					icon={notice.recovered ? "checkCircle" : "warning"}
+					title={`${notice.text}${
 						interfaceSwitch.acknowledgeNoticeError
 							? ` Couldn't dismiss: ${interfaceSwitch.acknowledgeNoticeError}`
 							: ""
@@ -1423,7 +1410,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 							? undefined
 							: () =>
 									void interfaceSwitch
-										.acknowledgeNotice(interfaceTransitionNotice.id)
+										.acknowledgeNotice(noticeId)
 										.catch(() => {})
 					}
 				/>
@@ -1550,8 +1537,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					/>
 				) : (
 					<InterfaceSwitchCard
-						title={interfaceRecoveryMessage ? "Interface recovery blocked" : accountMove ? "Switching account" : "Switching to Terminal"}
-						message={interfaceRecoveryMessage || (accountMove ? accountPhaseLabel : interfacePhaseLabel)(interfaceSwitch.transition?.phase)}
+						title={interfaceRecoveryMessage ? "Interface recovery blocked" : copy.title}
+						message={interfaceRecoveryMessage || copy.message}
 						blocked={Boolean(interfaceRecoveryMessage)}
 						cancellable={mobileInterfaceTransitionIsCancellable(interfaceSwitch.transition)}
 						cancelling={interfaceSwitch.cancelling}
@@ -1746,36 +1733,6 @@ function useGlassHeaderOverlap(): number {
 }
 
 function sessionTitle(session: MobileChatSession): string { return "displayName" in session ? session.displayName || session.issueTitle || session.issueLabel || session.id : session.projectName || session.id; }
-/** The banner's phase, while the conversation stays readable under it. */
-function interfacePhaseShortLabel(phase?: string): string {
-	switch (phase) {
-		case "draining": return "finishing current work";
-		default: return "preparing native handoff";
-	}
-}
-/** The card's phase, from the moment the Chat controller starts stopping. */
-function interfacePhaseLabel(phase?: string): string {
-	switch (phase) {
-		case "draining": return "Waiting for the current turn to finish.";
-		case "source_stopping": return "Stopping the Chat controller before the terminal starts.";
-		case "source_stopped": return "Chat controller stopped. The worktree and native conversation are unchanged.";
-		case "target_starting": return "Resuming the same native conversation in the terminal.";
-		case "activating": return "Opening the Terminal UI.";
-		case "completed": return "Terminal UI is ready. Opening it now.";
-		default: return "Checking that the terminal can resume this agent's native conversation.";
-	}
-}
-function accountPhaseLabel(phase?: string): string {
-	switch (phase) {
-		case "draining": return "Waiting for the current turn to finish.";
-		case "source_stopping": return "Stopping the agent on its current account.";
-		case "source_stopped":
-		case "target_starting": return "Resuming the same conversation on the new account.";
-		case "activating":
-		case "completed": return "The agent is ready on the new account.";
-		default: return "Checking that the agent can move to that account.";
-	}
-}
 function signInCommand(harness: string): string | undefined { return harness === "codex" ? "codex login" : harness === "claude-code" || harness === "claude" ? "claude auth login" : undefined; }
 
 const makeStyles = (t: Theme) => StyleSheet.create({

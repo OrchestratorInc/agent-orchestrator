@@ -1,7 +1,7 @@
 import { StyleSheet, Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { AppSymbol } from "./AppSymbol";
-import { agentAccountInitial, agentAccountPeakUsage, agentAccountUsageSeverity, type AgentAccount } from "./agentAccounts";
+import { agentAccountInitial, agentAccountUsable, agentAccountPeakUsage, agentAccountUsageSeverity, type AgentAccount } from "./agentAccounts";
 import { useTheme } from "./ThemeProvider";
 import { font } from "./tokens";
 
@@ -14,7 +14,7 @@ import { font } from "./tokens";
  * person, so nothing stands in for an account the task would not start on.
  */
 export function AccountUsageAvatar({ account, size = 32, disc: withDisc = true }: {
-	account?: Pick<AgentAccount, "email" | "name" | "provider" | "limits" | "signedIn">;
+	account?: Pick<AgentAccount, "email" | "name" | "provider" | "limits" | "signedIn" | "kind" | "loggedIn">;
 	size?: number;
 	/** False draws the letter straight on what is behind it, such as a header button's own circle. */
 	disc?: boolean;
@@ -54,7 +54,7 @@ export function AccountUsageAvatar({ account, size = 32, disc: withDisc = true }
 				{account ? (
 					<Text
 						allowFontScaling={false}
-						style={{ fontFamily: font.semibold, fontSize: letterSize, lineHeight: Math.round(letterSize * 1.25), color: account.signedIn ? t.textPrimary : t.textTertiary }}
+						style={{ fontFamily: font.semibold, fontSize: letterSize, lineHeight: Math.round(letterSize * 1.25), color: agentAccountUsable(account) ? t.textPrimary : t.textTertiary }}
 					>
 						{agentAccountInitial(account)}
 					</Text>

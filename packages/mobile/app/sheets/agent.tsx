@@ -1,5 +1,5 @@
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { AgentPickerSheet } from "../../lib/AgentPickerSheet";
 import { agentErrorCopy } from "../../lib/agentError";
 import { rankAgents } from "../../lib/agentPicker";
@@ -7,6 +7,7 @@ import { getAgents, refreshAgents } from "../../lib/api";
 import { haptics } from "../../lib/haptics";
 import { releaseSheetResult, takeSheetResult } from "../../lib/sheetResult";
 import { hostConfig, useAppSelector, useAppSnapshot } from "../../lib/store";
+import { usePickerCatalog } from "../../lib/usePickerCatalog";
 import { backOr } from "../../lib/backNavigation";
 
 // The agent picker, as a native form sheet.
@@ -21,43 +22,13 @@ export default function AgentSheetRoute() {
 	const config = useAppSelector((state) => hostConfig(state, hostId));
 	const getAppState = useAppSnapshot();
 
-	const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof getAgents>> | null>(null);
-	const [error, setError] = useState<string | null>(null);
-	const [refreshing, setRefreshing] = useState(false);
-
 	useEffect(() => () => releaseSheetResult(resultKey), [resultKey]);
-
-	useEffect(() => {
+	const machine = useAppSelector((state) => hostId ?? state.currentHostId);
+	const read = useCallback((refresh: boolean) => {
 		if (!config || hostConfig(getAppState(), hostId) !== config) return;
-		let cancelled = false;
-		getAgents(config)
-			.then((c) => {
-				if (cancelled) return;
-				setCatalog(c);
-				setError(null);
-			})
-			.catch((e) => {
-				if (!cancelled) setError(agentErrorCopy(e));
-			});
-		return () => {
-			cancelled = true;
-		};
+		return refresh ? refreshAgents(config) : getAgents(config);
 	}, [config, getAppState, hostId]);
-
-	async function onRefresh() {
-		if (!config || refreshing) return;
-		setRefreshing(true);
-		try {
-			// No success haptic: the refresh control already answered the pull.
-			setCatalog(await refreshAgents(config));
-			setError(null);
-		} catch (e) {
-			haptics.error();
-			setError(agentErrorCopy(e));
-		} finally {
-			setRefreshing(false);
-		}
-	}
+	const { catalog, error, refreshing, onRefresh } = usePickerCatalog(machine ?? "", read, agentErrorCopy, haptics.error);
 
 	const title = mode === "chat" ? "Chat agent" : "Agent";
 	const allowedSet = useMemo(() => allowed === undefined ? undefined : new Set(allowed.split("|").filter(Boolean)), [allowed]);
