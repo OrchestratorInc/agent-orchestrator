@@ -46,6 +46,7 @@ import type {
   WorkspaceSummary,
 } from "../types/workspace";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
+import { CloudCpError } from "../lib/cloud-cp/errors";
 import { noPRDetails } from "../lib/pr-display";
 
 const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock, postMock } = vi.hoisted(
@@ -7845,6 +7846,67 @@ describe("SessionInspector Cloud reviews", () => {
       }),
     ).not.toBeInTheDocument();
     expect(onOpenReviewerTerminal).not.toHaveBeenCalled();
+  });
+  describe("a cloud review whose VM is off", () => {
+    const url = "https://github.com/acme/repo/pull/7";
+    const state = (status: string, run?: Record<string, unknown>) => {
+      const latestRun = run && {
+        id: "run-1", reviewId: "run-1", sessionId: "sess-1", batchId: "run-1", harness: "codex", triggerSource: "manual",
+        pullRequestUrl: url, targetSha: "abc1234", verdict: "", body: "", providerReviewId: "",
+        createdAt: new Date().toISOString(), autoInjectReview: false, ...run,
+      };
+      return {
+        sessionId: "sess-1", reviewerHarness: "codex", availableReviewerHarnesses: ["codex"],
+        reviews: [{ pullRequestUrl: url, pullRequestNumber: 7, title: "Cloud review", targetSha: "abc1234", status, latestRun }],
+        runs: latestRun ? [latestRun] : [],
+      };
+    };
+    const open = async (runtimeConnected = false) => {
+      cloudCpMock.listSessionPullRequests.mockResolvedValue({
+        sessionId: "sess-1", pullRequests: [{ url, number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" }],
+      });
+      const view = renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" }, runtimeConnected })} />);
+      await openPanel("reviews");
+      return view;
+    };
+
+    it("accepts Review now, says what it waits for and shows it again after a reload", async () => {
+      cloudCpMock.getSessionReviewState.mockResolvedValue(state("needs_review"));
+      cloudCpMock.triggerSessionReviews.mockResolvedValue(state("running", { status: "running", startState: "waking" }));
+      const view = await open();
+      await userEvent.click(await screen.findByRole("button", { name: "Review now" }));
+      expect(await screen.findByText("VM paused, waking it")).toBeInTheDocument();
+      expect(screen.getByText("The review starts once the VM is on.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Stop review" })).toBeEnabled();
+      view.unmount();
+
+      cloudCpMock.getSessionReviewState.mockResolvedValue(state("running", { status: "running", startState: "starting" }));
+      await open();
+      expect(await screen.findByText("VM starting")).toBeInTheDocument();
+    });
+
+    it("accepts Review now when only the reviewer check has noticed the VM is off", async () => {
+      cloudCpMock.getSessionReviewState.mockResolvedValue(state("needs_review"));
+      cloudCpMock.inspectSessionReviewerHarnesses.mockRejectedValue(
+        new CloudCpError("The session worker is not connected.", { status: 409, code: "WORKER_UNAVAILABLE" }),
+      );
+      await open(true);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Review now" })).toBeEnabled(), { timeout: 5000 });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["a state this version does not know", state("running", { status: "running", startState: "new-state" }), "Waiting to review"],
+      ["an older control plane's running review", state("running", { status: "running" }), "Reviewing #7"],
+      ["a known reason", state("needs_review", { status: "failed", failureCode: "vm_paused", failureMessage: "server" }), "The VM was paused before the review started."],
+      ["a reason only the server knows", state("needs_review", { status: "failed", failureCode: "disk_full", failureMessage: "The disk is full." }), "The disk is full."],
+      ["an older control plane's failure", state("needs_review", { status: "failed" }), "Last review failed."],
+    ])("shows %s", async (_name, reviews, text) => {
+      cloudCpMock.getSessionReviewState.mockResolvedValue(reviews);
+      await open();
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      if (reviews.reviews[0].status === "needs_review") expect(screen.getByRole("button", { name: "Retry review" })).toBeEnabled();
+    });
   });
   it("shows the worker's own cloud reviewer as ready when no credentials are listed", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({

@@ -10650,6 +10650,12 @@ export interface components {
              * @enum {string}
              */
             interfaceMode?: "chat";
+            /** @description What a running review that has not started yet waits for: waking (the VM is paused and is being started), starting (the VM is starting), waiting_capacity, waiting_provider, or queued (the VM is on and the review is about to start). Absent once the reviewer is working, and from an older control plane. A client treats a value it does not know as queued. */
+            startState?: string;
+            /** @description Why a failed review never started, such as vm_paused, start_timeout or a VM startup error code. Absent for any other failure. */
+            failureCode?: string;
+            /** @description A sentence for failureCode that can be shown to a person. */
+            failureMessage?: string;
         };
         AOPullRequestReviewState: {
             pullRequestUrl: string;
@@ -18029,7 +18035,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionReviewState"];
                 };
             };
-            /** @description A reviewer terminal was started. */
+            /** @description A review was accepted. It starts at once when the session's VM is on, else once the VM, which this request wakes, is ready (see AOReviewRun.startState). */
             201: {
                 headers: {
                     [name: string]: unknown;

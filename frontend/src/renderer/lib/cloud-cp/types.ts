@@ -2127,6 +2127,11 @@ export interface CloudCpAOReviewRun {
 	reviewerTerminalId?: string;
 	/** "chat" for a review that runs as a Chat conversation (an older control plane omits it). */
 	interfaceMode?: "chat";
+	/** What a running review that has not started waits for; absent once it reviews and from an older control plane. */
+	startState?: string;
+	/** Why a failed review never started; absent for any other failure. */
+	failureCode?: string;
+	failureMessage?: string;
 	createdAt: string;
 	deliveredAt?: string;
 	autoInjectReview: boolean;
