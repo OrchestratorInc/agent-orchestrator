@@ -50,6 +50,7 @@ import { OfficePreview } from "./office/OfficePreview";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
 import { AoDiffFile } from "./diffs/AoDiffFile";
 import { AO_PIERRE_FILES_REVIEW_CSS } from "./diffs/pierreTheme";
+import { useMainViewVisible } from "../lib/main-view-visibility";
 import { AppBrowserLinkContext } from "./AppLink";
 import { BrowserIcon } from "./icons";
 import { Button } from "./ui/button";
@@ -297,6 +298,7 @@ export function FileContentPane({
 		onDirtyChange?.(hasUnsavedChanges);
 	}, [hasUnsavedChanges, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+	const mainViewVisible = useMainViewVisible();
 	const saveEditing = useCallback(async () => {
 		const detail = query.data;
 		const expectedFileFingerprint = draftFingerprint || detail?.fileFingerprint;
@@ -381,7 +383,7 @@ export function FileContentPane({
 		}
 	}, [commitSha, draft, draftFingerprint, initialMode, path, query, queryClient, saving, scope, sessionId, source, hostId, t]);
 	useEffect(() => {
-		if (!active || !editing) return;
+		if (!active || !editing || !mainViewVisible) return;
 		const onSaveShortcut = (event: KeyboardEvent) => {
 			if (
 				event.key.toLowerCase() !== "s"
@@ -394,7 +396,7 @@ export function FileContentPane({
 		};
 		window.addEventListener("keydown", onSaveShortcut, true);
 		return () => window.removeEventListener("keydown", onSaveShortcut, true);
-	}, [active, editing, hasUnsavedChanges, saveEditing, saving]);
+	}, [active, editing, hasUnsavedChanges, mainViewVisible, saveEditing, saving]);
 	const refetch = refreshSource;
 	const retryAction = <span data-file-annotation-retry={annotationRange?.requestKey}><RetryButton onClick={() => void refetch()} /></span>;
 
