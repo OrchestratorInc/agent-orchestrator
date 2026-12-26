@@ -17,6 +17,11 @@ describe("composerLinks", () => {
 				end: 33,
 			},
 		]);
+		expect(splitComposerLinks("<https://example.com>")).toEqual([
+			{ text: "<", start: 0, end: 1 },
+			{ text: "https://example.com", href: "https://example.com", start: 1, end: 20 },
+			{ text: ">", start: 20, end: 21 },
+		]);
 	});
 
 	it("splits URLs in prose and strips trailing sentence punctuation", () => {
@@ -62,9 +67,13 @@ describe("composerLinks", () => {
 			{ text: "Run `curl\nhttps://inside.example` and ", start: 0, end: 38 },
 			{ text: "https://outside.example", href: "https://outside.example", start: 38, end: 61 },
 		]);
-		expect(splitComposerLinks("See [docs](https://example.com/docs)")).toEqual([
-			{ text: "See [docs](https://example.com/docs)", start: 0, end: 36 },
-		]);
+		for (const text of [
+			"See [docs](https://example.com/docs)",
+			"See [Release [draft]](<https://example.com/a_(b)>)",
+			"See [Release [draft]]( https://example.com/a_(b))",
+		]) {
+			expect(splitComposerLinks(text)).toEqual([{ text, start: 0, end: text.length }]);
+		}
 	});
 
 	it("skips URLs without a leading boundary", () => {
@@ -91,7 +100,10 @@ describe("composerLinks", () => {
 	it("detects invalid leading context and inline backticks (including multi-backtick runs)", () => {
 		expect(precedesComposerUrlInvalidly("check ")).toBe(false);
 		expect(precedesComposerUrlInvalidly("(")).toBe(false);
+		expect(precedesComposerUrlInvalidly("<")).toBe(false);
 		expect(precedesComposerUrlInvalidly("[docs](")).toBe(true);
+		expect(precedesComposerUrlInvalidly("[docs](<")).toBe(true);
+		expect(precedesComposerUrlInvalidly("[docs]( ")).toBe(true);
 		expect(precedesComposerUrlInvalidly("foo")).toBe(true);
 		expect(isInsideInlineCode("run `curl ", 10)).toBe(true);
 		expect(isInsideInlineCode("run `curl` ", 11)).toBe(false);

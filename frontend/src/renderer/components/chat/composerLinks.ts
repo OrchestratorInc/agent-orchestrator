@@ -81,8 +81,10 @@ export function continuesComposerUrl(text: string): boolean {
 export function precedesComposerUrlInvalidly(text: string): boolean {
 	if (!text) return false;
 	const last = text[text.length - 1]!;
-	if (text.endsWith("](")) return true;
-	return !ALLOWED_BEFORE.test(last);
+	if (!ALLOWED_BEFORE.test(last)) return true;
+	let end = text.length - (last === "<" ? 1 : 0);
+	while (text[end - 1] === " " || text[end - 1] === "\t") end -= 1;
+	return text.endsWith("](", end);
 }
 
 /** Fast pre-check before running the full splitter. */
