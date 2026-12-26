@@ -652,7 +652,10 @@ func catalogCredentialFingerprint(resolved claudeProviderContext, workingDir str
 	if json.Unmarshal(data, &config) != nil || strings.TrimSpace(config.OAuthAccount.AccountUUID) == "" {
 		return credential.Fingerprint()
 	}
-	credential.Secret = config.OAuthAccount.AccountUUID + "\x00" + config.OAuthAccount.OrganizationUUID
+	credential.Secret = strings.Join([]string{
+		config.OAuthAccount.AccountUUID, config.OAuthAccount.OrganizationUUID,
+		resolved.opts.Env("CLAUDE_SECURESTORAGE_CONFIG_DIR"),
+	}, "\x00")
 	return credential.Fingerprint()
 }
 

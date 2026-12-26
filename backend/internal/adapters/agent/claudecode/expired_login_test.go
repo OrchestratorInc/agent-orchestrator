@@ -237,12 +237,11 @@ func TestProviderCatalogFingerprintFollowsTheAccountNotItsToken(t *testing.T) {
 	}
 	t.Cleanup(func() { claudeModelAuthReport = previous })
 
-	fingerprint := func(t *testing.T, account, organization, token string, expiresAt time.Time) string {
+	fingerprint := func(t *testing.T, dir, storage, account, organization, token string, expiresAt time.Time) string {
 		t.Helper()
 		clearClaudeCredentialEnv(t)
-		dir := t.TempDir()
 		t.Setenv("CLAUDE_CONFIG_DIR", dir)
-		t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", dir)
+		t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", storage)
 		config := map[string]any{}
 		if account != "" {
 			config["oauthAccount"] = map[string]any{"accountUuid": account, "organizationUuid": organization}
@@ -286,11 +285,19 @@ func TestProviderCatalogFingerprintFollowsTheAccountNotItsToken(t *testing.T) {
 		{"unnamed login replaced", "", "", "", "token-2", current, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			base := fingerprint(t, tc.baseAccount, "org-1", "token-1", current)
-			got := fingerprint(t, tc.account, tc.organization, tc.token, tc.expiresAt)
+			dir := t.TempDir()
+			base := fingerprint(t, dir, dir, tc.baseAccount, "org-1", "token-1", current)
+			got := fingerprint(t, dir, dir, tc.account, tc.organization, tc.token, tc.expiresAt)
 			if (got == base) != tc.same {
 				t.Fatalf("fingerprint %q -> %q, want same = %v", base, got, tc.same)
 			}
 		})
 	}
+	t.Run("another credential store", func(t *testing.T) {
+		dir := t.TempDir()
+		base := fingerprint(t, dir, dir, "account-1", "org-1", "token-1", current)
+		if got := fingerprint(t, dir, t.TempDir(), "account-1", "org-1", "token-2", current); got == base {
+			t.Fatal("a login from another credential store kept the fingerprint")
+		}
+	})
 }
