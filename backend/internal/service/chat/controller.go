@@ -2192,14 +2192,10 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 
 	// The replay check comes before the busy check on purpose: returning an
 	// already-recorded attempt must stay true even while that attempt runs.
-	if existingID, found, lookupErr := c.store.RetryTurnIDForSource(ctx, c.conversation.ID, turnID); lookupErr != nil {
+	if existing, lookupErr := recordedRetryTurn(ctx, c.store, c.conversation.ID, turnID); lookupErr != nil {
 		return domain.ConversationTurn{}, lookupErr
-	} else if found {
-		existing, existingErr := c.store.TurnByID(ctx, existingID)
-		if existingErr != nil {
-			return domain.ConversationTurn{}, existingErr
-		}
-		return existing, nil
+	} else if existing != nil {
+		return *existing, nil
 	}
 
 	if c.busy() {
@@ -2258,10 +2254,8 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 	if !created {
 		// Lost a race with a concurrent identical click. Report the turn it
 		// created rather than opening a second one.
-		if existingID, found, lookupErr := c.store.RetryTurnIDForSource(ctx, c.conversation.ID, turnID); lookupErr == nil && found {
-			if existing, existingErr := c.store.TurnByID(ctx, existingID); existingErr == nil {
-				return existing, nil
-			}
+		if existing, lookupErr := recordedRetryTurn(ctx, c.store, c.conversation.ID, turnID); lookupErr == nil && existing != nil {
+			return *existing, nil
 		}
 		return domain.ConversationTurn{}, ErrTurnNotRetryable
 	}
@@ -2277,6 +2271,18 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 		c.reportLimitResolved(source, resolution)
 	}
 	return turn, err
+}
+
+func recordedRetryTurn(ctx context.Context, store Store, conversationID, sourceTurnID string) (*domain.ConversationTurn, error) {
+	retryID, found, err := store.RetryTurnIDForSource(ctx, conversationID, sourceTurnID)
+	if err != nil || !found {
+		return nil, err
+	}
+	turn, err := store.TurnByID(ctx, retryID)
+	if err != nil {
+		return nil, err
+	}
+	return &turn, nil
 }
 
 // retryPromptContent reconstructs provider-neutral durable prompt blocks and

@@ -29,11 +29,14 @@ const usageLimitAdviceBudget = 5 * time.Second
 // leaving the rest for the cached fallback and the account lookup.
 const usageLimitRefreshBudget = 3 * time.Second
 
+// MapRelaunchError classifies a lifecycle failure for an API response.
+func MapRelaunchError(err error) error { return toAPIError(err) }
+
 // relaunchAPIError maps a failed restore (terminated) or resume, naming the
 // model a usage limit is for.
 func (s *Service) relaunchAPIError(ctx context.Context, id domain.SessionID, err error, terminated bool) error {
 	if !errors.Is(err, ports.ErrChatUsageLimited) {
-		return toAPIError(err)
+		return MapRelaunchError(err)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), usageLimitAdviceBudget)
 	defer cancel()

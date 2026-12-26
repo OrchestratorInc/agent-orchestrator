@@ -471,6 +471,7 @@ func (a *API) Register(root chi.Router) {
 				computerUse := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				question := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				stackMerge := middleware.Timeout(max(timeout, 3*time.Minute))(next)
+				retryTurn := middleware.Timeout(max(timeout, ports.AgentResumeRequestBudget))(next)
 				connectorTest := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				browserCommand := middleware.Timeout(max(timeout, browserCommandBudget))(next)
 				deviceCommand := middleware.Timeout(max(timeout, deviceCommandBudget))(next)
@@ -524,22 +525,24 @@ func (a *API) Register(root chi.Router) {
 						stackMerge.ServeHTTP(w, req)
 						return
 					}
+					if req.Method == http.MethodPost && chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/retry" {
+						retryTurn.ServeHTTP(w, req)
+						return
+					}
 					// A spawn, an orchestrator start or a restore runs the project's
 					// Setup inside the request, and a Setup step may take far longer
 					// than one REST request: the operation extends this budget by its
 					// Setup steps' limits once it knows its project.
 					if setupRoute(req) {
 						budget := max(timeout, setupRequestBudget)
-						// Resuming an agent reads its whole native history, which takes
-						// over a minute for a large imported Codex thread. A move from
-						// AO Cloud fetches its branch from origin before the spawn.
+						// A move from AO Cloud fetches its branch from origin before the spawn.
 						if attachmentUploadRoute(req) ||
-							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" ||
 							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
 							budget = max(timeout, 10*time.Minute)
 						}
 						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
-							budget = max(budget, 3*ports.ChatStartLimit+time.Minute)
+							// Resuming a large imported Codex thread can take over a minute.
+							budget = max(budget, ports.AgentResumeRequestBudget)
 						}
 						serveWithSetupBudget(next, w, req, budget)
 						return

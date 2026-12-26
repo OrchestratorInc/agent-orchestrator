@@ -102,6 +102,8 @@ type Service struct {
 	sideCleanupStartDelay time.Duration
 	wakeChat              func(context.Context, domain.SessionID) error
 	resumeAgent           func(context.Context, domain.SessionID) error
+	retryResumeMu         sync.Mutex
+	retryResumes          map[domain.SessionID]*retryResume
 	coldSwitchLaunch      ColdSwitchLauncher
 	hibernationEnabled    func() bool
 	// orchestratorsBypass reports Orchestrator V2, whose orchestrators always run with permissions bypassed.
@@ -3771,6 +3773,16 @@ func (s *Service) RetryTurn(
 
 func (s *Service) retryTurn(ctx context.Context, id domain.SessionID, turnID string, autoResume bool) (domain.ConversationTurn, error) {
 	controller, release, err := s.workingController(ctx, id)
+	if errors.Is(err, ErrNoController) && !autoResume && s.resumeAgent != nil {
+		replay, recoveryErr := s.resumeRefusedRetry(ctx, id, turnID)
+		if recoveryErr != nil {
+			return domain.ConversationTurn{}, recoveryErr
+		}
+		if replay != nil {
+			return *replay, nil
+		}
+		controller, release, err = s.workingController(ctx, id)
+	}
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
@@ -3785,6 +3797,118 @@ func (s *Service) retryTurn(ctx context.Context, id domain.SessionID, turnID str
 		return domain.ConversationTurn{}, err
 	}
 	return result, nil
+}
+
+type retryResume struct {
+	done chan struct{}
+	err  error
+}
+
+// RetryResumeError wraps a lifecycle failure from retry-triggered resume.
+type RetryResumeError struct{ Cause error }
+
+func (e *RetryResumeError) Error() string { return e.Cause.Error() }
+func (e *RetryResumeError) Unwrap() error { return e.Cause }
+
+// resumeRefusedRetry admits only an explicit retry of this conversation's
+// failed authentication turn. Provider processes and native history stay owned
+// by the existing session resume path, regardless of harness or operating system.
+func (s *Service) resumeRefusedRetry(ctx context.Context, id domain.SessionID, turnID string) (*domain.ConversationTurn, error) {
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if record.IsTerminated {
+		return nil, ErrNoController
+	}
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	turn, err := s.store.TurnByID(ctx, turnID)
+	if err != nil {
+		return nil, err
+	}
+	if turn.ConversationID != conversation.ID {
+		return nil, domain.ErrNoConversationTurn
+	}
+	if turn.State != domain.TurnStateFailed || turn.RolledBackAt != nil {
+		return nil, ErrTurnNotRetryable
+	}
+	if turn.FailureCode != domain.ConversationFailureAuthRequired {
+		return nil, ErrNoController
+	}
+	// Refuse unsafe retries before resuming a provider process. The controller
+	// checks these again after resume, since the active branch may have changed.
+	prompt, err := s.store.RetryPrompt(ctx, conversation.ID, turnID)
+	if errors.Is(err, domain.ErrNoConversationTurn) {
+		return nil, ErrTurnNotRetryable
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !prompt.ActiveLineage {
+		return nil, ErrRetryStaleBranch
+	}
+	if prompt.Origin != domain.MessageOriginHuman && prompt.Origin != domain.MessageOriginAutomation {
+		return nil, ErrTurnNotRetryable
+	}
+	if turn.ProviderTurnID == "" {
+		return nil, ErrRetryDeliveryUncertain
+	}
+	if replay, err := recordedRetryTurn(ctx, s.store, conversation.ID, turnID); err != nil || replay != nil {
+		return replay, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	s.retryResumeMu.Lock()
+	pending := s.retryResumes[id]
+	if pending == nil {
+		// Another retry may have finished recovery before this caller took the lock.
+		if s.HasLiveChatController(id) {
+			s.retryResumeMu.Unlock()
+			return nil, nil
+		}
+		pending = &retryResume{done: make(chan struct{})}
+		if s.retryResumes == nil {
+			s.retryResumes = make(map[domain.SessionID]*retryResume)
+		}
+		s.retryResumes[id] = pending
+
+		budget := ports.AgentResumeRequestBudget
+		if deadline, ok := ctx.Deadline(); ok {
+			budget = max(budget, time.Until(deadline))
+		}
+		resumeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
+		go func() {
+			defer cancel()
+			resumeErr := s.resumeAgent(resumeCtx, id)
+			if errors.Is(resumeErr, ports.ErrAgentAuthRequired) {
+				resumeErr = ports.ErrChatAuthRequired
+			}
+			s.retryResumeMu.Lock()
+			pending.err = resumeErr
+			delete(s.retryResumes, id)
+			close(pending.done)
+			s.retryResumeMu.Unlock()
+		}()
+	}
+	s.retryResumeMu.Unlock()
+
+	select {
+	case <-pending.done:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if pending.err != nil {
+			return nil, &RetryResumeError{Cause: pending.err}
+		}
+		return nil, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // SetTurnSettings records the provider choices for this session's next turn.

@@ -972,13 +972,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if wake, ok := sessMgr.(interface {
 		WakeHibernatedChat(context.Context, domain.SessionID) error
 	}); ok {
-		chatSvc.SetWakeCallback(func(requestCtx context.Context, id domain.SessionID) error {
-			wakeCtx, cancel := context.WithCancel(requestCtx)
-			stopOnShutdown := context.AfterFunc(ctx, cancel)
-			defer stopOnShutdown()
-			defer cancel()
-			return wake.WakeHibernatedChat(wakeCtx, id)
-		})
+		chatSvc.SetWakeCallback(chatLifecycleCallback(ctx, wake.WakeHibernatedChat))
 	}
 	if check, ok := sessMgr.(interface {
 		ImportedChatWrittenElsewhere(context.Context, domain.SessionRecord, time.Time) (bool, bool)
@@ -991,16 +985,16 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		join, joins := sessMgr.(interface {
 			WakeHibernatedChat(context.Context, domain.SessionID) error
 		})
-		chatSvc.SetResumeAgentCallback(func(ctx context.Context, id domain.SessionID) error {
+		chatSvc.SetResumeAgentCallback(chatLifecycleCallback(ctx, func(resumeCtx context.Context, id domain.SessionID) error {
 			if joins {
 				// Waits for a resume the user already started (Resume clicked while
 				// the switch runs) and resumes only if that left no controller, so
 				// the two never refuse each other as "already in progress".
-				return join.WakeHibernatedChat(ctx, id)
+				return join.WakeHibernatedChat(resumeCtx, id)
 			}
-			_, err := resume.ResumeAgentWithMode(ctx, id)
+			_, err := resume.ResumeAgentWithMode(resumeCtx, id)
 			return err
-		})
+		}))
 	}
 	if cold, ok := sessMgr.(interface {
 		LaunchColdChatSwitch(context.Context, domain.SessionID, domain.AgentHarness, func(context.Context, sessionmanager.ChatStart) error) error
@@ -2539,6 +2533,19 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 		roots.DeepSeekSessions,
 		roots.AgyCLIConversations,
 		roots.AgyACPConversations,
+	}
+}
+
+func chatLifecycleCallback(daemonCtx context.Context, run func(context.Context, domain.SessionID) error) func(context.Context, domain.SessionID) error {
+	return func(requestCtx context.Context, id domain.SessionID) error {
+		if err := daemonCtx.Err(); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithCancel(requestCtx)
+		defer cancel()
+		stopOnShutdown := context.AfterFunc(daemonCtx, cancel)
+		defer stopOnShutdown()
+		return run(ctx, id)
 	}
 }
 

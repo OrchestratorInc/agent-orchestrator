@@ -47,6 +47,16 @@ type timeoutProbeSessionService struct {
 	resumeSetup   time.Duration
 }
 
+type timeoutProbeRetryService struct {
+	controllers.ConversationService
+	budget time.Duration
+}
+
+func (s *timeoutProbeRetryService) RetryTurn(ctx context.Context, _ domain.SessionID, _ string) (domain.ConversationTurn, error) {
+	s.budget = remainingRequestBudget(ctx)
+	return domain.ConversationTurn{ID: "retry"}, nil
+}
+
 // Spawn extends the request's budget by spawnSetup (none when negative), runs
 // past the ordinary budget, and reports whether its context was still live.
 func (s *timeoutProbeSessionService) Spawn(ctx context.Context, _ ports.SpawnConfig) (domain.Session, int, int, error) {
@@ -601,6 +611,26 @@ func TestResumeAgentRouteUsesExtendedTimeout(t *testing.T) {
 	budget := <-svc.resumeBudget
 	if budget < want-5*time.Second || budget > want {
 		t.Fatalf("resume-agent budget = %s, want about %s", budget, want)
+	}
+}
+
+func TestRetryTurnRouteUsesResumeTimeout(t *testing.T) {
+	svc := &timeoutProbeRetryService{}
+	router := NewRouterWithControl(
+		config.Config{RequestTimeout: 250 * time.Millisecond},
+		discardLogger(),
+		nil,
+		APIDeps{Conversations: svc},
+		ControlDeps{},
+	)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/ao-1/conversation/turns/source/retry", nil))
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("POST retry status = %d, want 202; body=%s", response.Code, response.Body.String())
+	}
+	want := 3*ports.ChatStartLimit + time.Minute
+	if svc.budget < want-5*time.Second || svc.budget > want {
+		t.Fatalf("retry budget = %s, want about %s", svc.budget, want)
 	}
 }
 

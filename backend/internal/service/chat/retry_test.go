@@ -3,7 +3,10 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -421,7 +424,7 @@ func TestRetryTurnRefusesFailedTurnOutsideActiveBranch(t *testing.T) {
 	}
 	h.conv.emit(ports.ChatEvent{
 		Kind: ports.ChatEventTurnCompleted, ProviderTurnID: stale.ProviderTurnID,
-		TurnState: domain.TurnStateFailed, Err: errors.New("source failed"),
+		TurnState: domain.TurnStateFailed, Err: ports.NewChatProviderFailure("login required", "", ports.ErrChatAuthRequired),
 	})
 	failedTurnSnapshot(t, h, stale.ID)
 
@@ -444,6 +447,16 @@ func TestRetryTurnRefusesFailedTurnOutsideActiveBranch(t *testing.T) {
 
 	if _, err := h.svc.RetryTurn(ctx, testSession, stale.ID); !errors.Is(err, chatsvc.ErrRetryStaleBranch) {
 		t.Fatalf("RetryTurn outside active branch = %v, want ErrRetryStaleBranch", err)
+	}
+	if err := h.svc.Stop(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.SetResumeAgentCallback(func(context.Context, domain.SessionID) error {
+		t.Error("stale branch must not resume a provider")
+		return nil
+	})
+	if _, err := h.svc.RetryTurn(ctx, testSession, stale.ID); !errors.Is(err, chatsvc.ErrRetryStaleBranch) {
+		t.Fatalf("stopped retry outside active branch = %v", err)
 	}
 }
 
@@ -747,5 +760,230 @@ func TestRetryTurnRefusesUnconfirmedDispatch(t *testing.T) {
 	}
 	if sent := h.conv.sentTexts(); len(sent) != 0 {
 		t.Fatalf("provider received %d sends after refused retry, want 0: %v", len(sent), sent)
+	}
+}
+
+type retryWaitContext struct {
+	context.Context
+	preflightDone atomic.Bool
+	waiting       chan struct{}
+	signal        sync.Once
+}
+
+func (c *retryWaitContext) Done() <-chan struct{} {
+	if c.preflightDone.Load() {
+		c.signal.Do(func() { close(c.waiting) })
+	}
+	return c.Context.Done()
+}
+
+type retryWaitStore struct{ *store.Store }
+
+func (s retryWaitStore) RetryTurnIDForSource(ctx context.Context, conversationID, sourceID string) (string, bool, error) {
+	id, found, err := s.Store.RetryTurnIDForSource(ctx, conversationID, sourceID)
+	if waiter, ok := ctx.(*retryWaitContext); ok {
+		waiter.preflightDone.Store(true)
+	}
+	return id, found, err
+}
+
+func TestRetryRecoversAnExitedAuthenticationController(t *testing.T) {
+	resumed := newFakeConversation()
+	h, old := hibernationHarnessWith(t, "", func(opts *chatsvc.Options) {
+		opts.Store = retryWaitStore{Store: opts.Store.(*store.Store)}
+		driver := opts.Drivers.(fakeRegistry).driver.(fakeDriver)
+		driver.resume = func(ports.ChatResumeConfig) (ports.ChatConversation, error) {
+			return resumed, nil
+		}
+		opts.Drivers = fakeRegistry{driver: driver}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	source, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "retry after login", ClientMessageID: "login-recovery-source"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: source.ProviderTurnID, TurnState: domain.TurnStateFailed, Err: ports.NewChatProviderFailure("login required", "", ports.ErrChatAuthRequired)})
+	failedTurnSnapshot(t, h, source.ID)
+	if err := h.svc.Stop(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+
+	resumed.turnSeq = 1
+	resuming := make(chan context.Context, 3)
+	allowResume := make(chan struct{})
+	workspace := t.TempDir()
+	var attempts atomic.Int32
+	h.svc.SetResumeAgentCallback(func(resumeCtx context.Context, id domain.SessionID) error {
+		if attempts.Add(1) == 1 {
+			return ports.ErrAgentAuthRequired
+		}
+		resuming <- resumeCtx
+		select {
+		case <-allowResume:
+		case <-resumeCtx.Done():
+			return resumeCtx.Err()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		_, err := h.svc.Start(resumeCtx, chatsvc.StartConfig{SessionID: id, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: workspace, ProviderConversationID: old.ProviderConversationID()})
+		return err
+	})
+
+	if _, err := h.svc.RetryTurn(ctx, testSession, source.ID); !errors.Is(err, ports.ErrChatAuthRequired) {
+		t.Fatalf("signed-out retry = %v", err)
+	}
+	if len(resumed.sentTexts()) != 0 {
+		t.Fatal("sent a prompt while signed out")
+	}
+
+	leaderCtx, stopLeader := context.WithCancel(ctx)
+	defer stopLeader()
+	leaderResult := make(chan error, 1)
+	go func() {
+		_, err := h.svc.RetryTurn(leaderCtx, testSession, source.ID)
+		leaderResult <- err
+	}()
+	var resumeCtx context.Context
+	select {
+	case resumeCtx = <-resuming:
+		deadline, _ := resumeCtx.Deadline()
+		if remaining := time.Until(deadline); remaining < ports.AgentResumeRequestBudget-5*time.Second {
+			t.Fatalf("shared resume has %s remaining, want about %s", remaining, ports.AgentResumeRequestBudget)
+		}
+	case <-ctx.Done():
+		t.Fatal("first retry did not start resuming")
+	}
+
+	type outcome struct {
+		turn domain.ConversationTurn
+		err  error
+	}
+	waiterResults := make(chan outcome, 2)
+	for range 2 {
+		waiterCtx := &retryWaitContext{Context: ctx, waiting: make(chan struct{})}
+		go func() {
+			turn, err := h.svc.RetryTurn(waiterCtx, testSession, source.ID)
+			waiterResults <- outcome{turn, err}
+		}()
+		select {
+		case <-waiterCtx.waiting:
+		case result := <-waiterResults:
+			t.Fatalf("retry returned before resume finished: %v", result.err)
+		case <-ctx.Done():
+			t.Fatal("retry did not wait for the shared resume")
+		}
+	}
+	stopLeader()
+	select {
+	case err := <-leaderResult:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled first retry = %v, want context.Canceled", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("canceled first retry did not return while resume was pending")
+	}
+	if err := resumeCtx.Err(); err != nil {
+		t.Fatalf("first caller canceled the shared resume: %v", err)
+	}
+	close(allowResume)
+
+	var retryID string
+	for range 2 {
+		select {
+		case result := <-waiterResults:
+			if result.err != nil || result.turn.ID == "" || result.turn.ID == source.ID {
+				t.Fatalf("retry = %+v, err=%v", result.turn, result.err)
+			}
+			if retryID != "" && result.turn.ID != retryID {
+				t.Fatalf("concurrent retries returned different IDs: %s and %s", retryID, result.turn.ID)
+			}
+			retryID = result.turn.ID
+		case <-ctx.Done():
+			t.Fatal("retry did not finish")
+		}
+	}
+	awaitSent(t, resumed, "retry after login")
+	if err := h.svc.Stop(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	replay, err := h.svc.RetryTurn(ctx, testSession, source.ID)
+	if err != nil || replay.ID != retryID {
+		t.Fatalf("replay without a controller = %+v, err=%v", replay, err)
+	}
+	if attempts.Load() != 2 || len(resumed.sentTexts()) != 1 || h.svc.HasLiveChatController(testSession) {
+		t.Fatalf("resume attempts=%d deliveries=%v live=%v", attempts.Load(), resumed.sentTexts(), h.svc.HasLiveChatController(testSession))
+	}
+}
+
+func TestRetryDoesNotResumeAnExitedControllerForOtherFailures(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	source, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "failed task", ClientMessageID: "non-auth-source"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: source.ProviderTurnID, TurnState: domain.TurnStateFailed, Err: errors.New("network unavailable")})
+	failedTurnSnapshot(t, h, source.ID)
+	if err := h.svc.Stop(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.SetResumeAgentCallback(func(context.Context, domain.SessionID) error { t.Error("unexpected resume"); return nil })
+	if _, err := h.svc.RetryTurn(ctx, testSession, source.ID); !errors.Is(err, chatsvc.ErrNoController) {
+		t.Fatalf("retry=%v", err)
+	}
+}
+
+func TestRetryRecoveryRefusalsPreserveTheFailedTurn(t *testing.T) {
+	resumeFailure := errors.New("native resume unavailable")
+	for _, tc := range []struct {
+		name         string
+		terminated   bool
+		resumeErr    error
+		want         error
+		wantAttempts int
+	}{
+		{name: "archived session", terminated: true, want: chatsvc.ErrNoController},
+		{name: "resume failure", resumeErr: resumeFailure, want: resumeFailure, wantAttempts: 1},
+		{name: "resume without controller", want: chatsvc.ErrNoController, wantAttempts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			ctx := context.Background()
+			source, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "preserve this prompt", ClientMessageID: "recovery-refusal"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: source.ProviderTurnID, TurnState: domain.TurnStateFailed, Err: ports.NewChatProviderFailure("login required", "", ports.ErrChatAuthRequired)})
+			failedTurnSnapshot(t, h, source.ID)
+			if err := h.svc.Stop(ctx, testSession); err != nil {
+				t.Fatal(err)
+			}
+			if tc.terminated {
+				rec, _, err := h.st.GetSession(ctx, testSession)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec.IsTerminated = true
+				if err := h.st.UpdateSession(ctx, rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			attempts := 0
+			h.svc.SetResumeAgentCallback(func(context.Context, domain.SessionID) error { attempts++; return tc.resumeErr })
+			if _, err := h.svc.RetryTurn(ctx, testSession, source.ID); !errors.Is(err, tc.want) {
+				t.Fatalf("retry=%v, want %v", err, tc.want)
+			}
+			if attempts != tc.wantAttempts {
+				t.Fatalf("resume attempts=%d, want %d", attempts, tc.wantAttempts)
+			}
+			stored, err := h.st.TurnByID(ctx, source.ID)
+			if err != nil || stored.State != domain.TurnStateFailed || stored.FailureCode != domain.ConversationFailureAuthRequired {
+				t.Fatalf("failed turn changed: %+v, err=%v", stored, err)
+			}
+			if len(h.conv.sentTexts()) != 1 {
+				t.Fatal("refused retry sent another prompt")
+			}
+		})
 	}
 }

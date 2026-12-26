@@ -490,7 +490,10 @@ func (c *ConversationsController) setTurnAutoResume(w http.ResponseWriter, r *ht
 
 // writeConversationRetryError maps retry refusals to their HTTP meanings.
 func writeConversationRetryError(w http.ResponseWriter, r *http.Request, err error) {
+	var resumeErr *chatsvc.RetryResumeError
 	switch {
+	case errors.As(err, &resumeErr):
+		envelope.WriteError(w, r, sessionsvc.MapRelaunchError(resumeErr.Cause))
 	case errors.Is(err, chatsvc.ErrTurnNotRetryable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_RETRY_NOT_RETRYABLE",
