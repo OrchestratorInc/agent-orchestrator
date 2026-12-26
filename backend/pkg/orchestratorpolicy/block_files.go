@@ -19,8 +19,9 @@ func init() {
 		return func(s *scan, args []value) { s.writeAll(operands(args, valued...)) }
 	}
 	// into writes its last operand or the folder -t names. follows is set for a
-	// command that writes through a symlink already in that folder.
-	into := func(follows bool) func(*scan, []value) {
+	// command that writes through a symlink already in that folder, and merges for
+	// one that always copies whole folders.
+	into := func(follows, merges bool) func(*scan, []value) {
 		return func(s *scan, args []value) {
 			ops := operands(args, "-t", "--target-directory", "-m", "-o", "-g", "-e", "--exclude", "--include", "--rsh")
 			target, ok := flagValue(args, "-t", "--target-directory")
@@ -36,7 +37,11 @@ func init() {
 					return
 				}
 			}
-			s.write(target)
+			if merges || short(args, "r") || short(args, "R") || short(args, "a") || long(args, "--recursive", "--archive", "--parents", "--relative") {
+				s.merge(target)
+			} else {
+				s.write(target)
+			}
 			if follows {
 				s.writeInto(target, ops)
 			}
@@ -80,7 +85,7 @@ func init() {
 		"mkdir": mkdirWrites, "touch": every("-t", "-d", "-r"), "tee": every(), "sponge": every(),
 		"truncate": every("-s", "--size", "-r"), "mv": mvWrites,
 		"chmod": recursive(1, "R"), "chown": recursive(1, "R"), "chgrp": recursive(1, "R"),
-		"cp": into(true), "ln": into(false), "install": into(false), "rsync": into(false), "scp": into(true), "ditto": into(false),
+		"cp": into(true, false), "ln": into(false, false), "install": into(false, false), "rsync": into(false, false), "scp": into(true, false), "ditto": into(false, true),
 		"gofmt": fixer("-w"), "goimports": fixer("-w"), "gofumpt": fixer("-w"), "prettier": fixer("-w", "--write"),
 		"eslint": fixer("--fix"), "ruff": fixer("--fix"), "biome": fixer("--write", "--fix"),
 		"sort": output("-o", "--output"), "tree": output("-o"), "base64": output("-o", "--output"),
@@ -225,14 +230,14 @@ func patchWrites(s *scan, args []value) {
 		return
 	}
 	if dir, ok := flagValue(args, "-d", "--directory"); ok {
-		s.write(dir)
+		s.merge(dir)
 		return
 	}
 	if ops := operands(args, "-i", "--input", "-p"); len(ops) > 0 {
 		s.write(ops[0])
 		return
 	}
-	s.write(here)
+	s.merge(here)
 }
 
 func curlWrites(s *scan, args []value) {
@@ -375,7 +380,9 @@ func tarWrites(s *scan, args []value) {
 		if len(dirs) == 0 {
 			dirs = append(dirs, here)
 		}
-		s.writeAll(dirs)
+		for _, dir := range dirs {
+			s.merge(dir)
+		}
 	case changes:
 		s.writeAll(archives)
 	}
@@ -386,10 +393,10 @@ func unzipWrites(s *scan, args []value) {
 		return
 	}
 	if dir, ok := flagValue(args, "-d"); ok {
-		s.write(dir)
+		s.merge(dir)
 		return
 	}
-	s.write(here)
+	s.merge(here)
 }
 
 func zipWrites(s *scan, args []value) {

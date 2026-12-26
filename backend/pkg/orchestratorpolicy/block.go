@@ -93,6 +93,48 @@ func (p Policy) hosts(path string) bool {
 	})
 }
 
+// holdsHost reports a folder that one of the Protected folders is in.
+func (p Policy) holdsHost(path string) bool {
+	return slices.ContainsFunc(p.Protected, func(dir string) bool {
+		return dir != "" && (inside(resolveLinks(path), resolveLinks(dir)) || inside(filepath.Clean(path), filepath.Clean(dir)))
+	})
+}
+
+// mayHost reports a glob that may name something in one of the Protected
+// folders. It reads a quoted glob as one too.
+func (p Policy) mayHost(glob string) bool {
+	if len(p.Protected) == 0 || !strings.ContainsAny(glob, "*?[{") {
+		return false
+	}
+	if matches, _ := filepath.Glob(glob); slices.ContainsFunc(matches, p.hosts) {
+		return true
+	}
+	if p.Artifacts != "" && inside(p.Artifacts, filepath.Clean(glob)) {
+		return false
+	}
+	parts := strings.Split(filepath.Clean(glob), string(filepath.Separator))
+	return slices.ContainsFunc(p.Protected, func(dir string) bool {
+		return dir != "" && (globCovers(parts, filepath.Clean(dir)) || globCovers(parts, resolveLinks(dir)))
+	})
+}
+
+// globCovers reports whether the first of parts may name dir. What brackets and
+// braces match is not worked out: they may match anything.
+func globCovers(parts []string, dir string) bool {
+	for i, name := range strings.Split(dir, string(filepath.Separator)) {
+		if i == len(parts) {
+			return false
+		}
+		if strings.Contains(parts[i], "{") { // may hold a separator
+			return true
+		}
+		if matched, err := filepath.Match(parts[i], name); !matched && err == nil && !strings.Contains(parts[i], "[") {
+			return false
+		}
+	}
+	return true
+}
+
 // protected reports a path in the workspace or in any git repo or worktree,
 // before and after its symlinks are resolved.
 func (p Policy) protected(path string) bool {
@@ -426,6 +468,9 @@ func (s *scan) write(target value) {
 			break
 		}
 		reason := s.policy.Edit(path)
+		if reason == "" && s.policy.mayHost(path) {
+			reason = "an orchestrator can't change Orchestrator's own files or the agent's settings, which " + path + " may match; write the path out"
+		}
 		if s.found != "" && reason == "" && inside(s.found, filepath.Clean(path)) {
 			reason = s.policy.holdsRepo(filepath.Dir(s.found), s.foundDepth, false)
 		}
@@ -436,6 +481,24 @@ func (s *scan) write(target value) {
 	}
 	if unread {
 		s.block("can't tell which file this writes; name it with an absolute path outside any repo")
+	}
+}
+
+// merge checks a change that may write anywhere under target, such as unpacking
+// an archive there.
+func (s *scan) merge(target value) {
+	s.write(target)
+	if len(s.policy.Protected) == 0 {
+		return
+	}
+	for _, path := range s.paths(target.text) {
+		matches, _ := filepath.Glob(path)
+		for _, at := range append(matches, path) {
+			if s.policy.holdsHost(at) {
+				s.block("an orchestrator can't copy or unpack into a folder that holds Orchestrator's own files (" + at + "); use a folder of its own")
+				return
+			}
+		}
 	}
 }
 

@@ -16,11 +16,12 @@ type Fixture struct {
 	WorkDir, Artifacts, Repo string
 }
 
-// New creates the folders of a Fixture. The workspace is itself a checkout.
+// New creates the folders of a Fixture. The workspace is itself a checkout, and
+// the artifacts are in the repo, so only the policy's exemption lets them be written.
 func New(t testing.TB) Fixture {
 	t.Helper()
 	root := t.TempDir()
-	f := Fixture{WorkDir: filepath.Join(root, "work"), Artifacts: filepath.Join(root, "artifacts", "ao-1"), Repo: filepath.Join(root, "repo")}
+	f := Fixture{WorkDir: filepath.Join(root, "work"), Artifacts: filepath.Join(root, "repo", "artifacts", "ao-1"), Repo: filepath.Join(root, "repo")}
 	for _, dir := range []string{filepath.Join(f.WorkDir, ".git"), f.Artifacts, filepath.Join(f.Repo, ".git")} {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			t.Fatal(err)

@@ -103,7 +103,8 @@ type scan struct {
 	steps  *int                    // shared with subshells
 	reason string
 	depth  int
-	input  string // what the command reads, as far as known
+	input  string   // what the command reads, as far as known
+	passed []string // what the functions and loops being read were given (refuse)
 
 	traps   []string // commands this shell runs on a signal or at its end
 	visited state    // its folders and functions since the first trap
@@ -365,7 +366,8 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 			break
 		}
 		if bodies := s.at.funcs[args[0].text]; len(bodies) > 0 && args[0].known {
-			return s.functions(bodies, args)
+			s.passing(n.Args[1:], func() { failed, sure = s.functions(bodies, args) })
+			return failed, sure
 		}
 		return s.call(args)
 	case *syntax.Block:
@@ -392,12 +394,20 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 			s.at = join(join(s.at, failed), after)
 		})
 	case *syntax.ForClause:
+		s.refuse(n.Loop)
 		s.substitutions(n.Loop)
-		s.loop(func() {
-			if iter, ok := n.Loop.(*syntax.WordIter); ok {
-				delete(s.at.vars, iter.Name.Value)
-			}
-			s.settle(s.list(n.Do))
+		iter, words := n.Loop.(*syntax.WordIter)
+		var items []*syntax.Word
+		if words {
+			items = iter.Items
+		}
+		s.passing(items, func() {
+			s.loop(func() {
+				if words {
+					delete(s.at.vars, iter.Name.Value)
+				}
+				s.settle(s.list(n.Do))
+			})
 		})
 	case *syntax.CaseClause:
 		s.caseClause(n)

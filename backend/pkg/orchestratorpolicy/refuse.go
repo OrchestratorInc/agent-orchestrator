@@ -1,6 +1,7 @@
 package orchestratorpolicy
 
 import (
+	"cmp"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,16 +14,19 @@ import (
 // commands of their own.
 var speakers = []string{"ao", "gh", "glab"}
 
-// refuse blocks a command, an assignment or a redirection that contains one of
-// the policy's Refused texts, as written or once its known variables are read.
+// refuse blocks a command, an assignment, a loop's words or a redirection that
+// contains one of the policy's Refused texts, as written or once its known
+// variables are read.
 func (s *scan) refuse(node syntax.Node) {
 	if len(s.policy.Refused) == 0 || s.reason != "" {
 		return
 	}
-	program, texts := "", []string{}
-	add := func(word *syntax.Word) {
-		if word != nil {
-			texts = append(texts, source(word), s.render(word))
+	var texts, programs []string
+	add := func(words ...*syntax.Word) {
+		for _, word := range words {
+			if word != nil {
+				texts = append(texts, source(word), s.render(word))
+			}
 		}
 	}
 	assigned := func(assigns []*syntax.Assign) {
@@ -38,58 +42,114 @@ func (s *scan) refuse(node syntax.Node) {
 	switch n := node.(type) {
 	case *syntax.CallExpr:
 		assigned(n.Assigns)
-		if len(n.Args) > 0 {
-			program = filepath.Base(s.word(n.Args[0]).text)
+		if len(n.Args) == 0 {
+			break
 		}
-		if !slices.Contains(speakers, program) {
-			script := s.script(program, n.Args)
-			for i, word := range n.Args {
-				if i != script {
-					add(word)
-				}
+		args := s.values(n.Args)
+		at := runs(args)
+		program := programName(args[at])
+		programs = append([]string{program}, finds(program, args[at+1:])...)
+		script := s.script(args, at)
+		for i, word := range n.Args {
+			// A function may take a speaker's name.
+			spoken := i > at && slices.Contains(speakers, program) && len(s.at.funcs[program]) == 0
+			if i != script && !spoken {
+				add(word)
 			}
 		}
 	case *syntax.DeclClause:
 		assigned(n.Args)
+	case *syntax.WordIter:
+		add(n.Items...)
 	case *syntax.Redirect:
-		add(n.Word)
-		add(n.Hdoc)
+		add(n.Word, n.Hdoc)
+	}
+	scoped := texts
+	if call, ok := node.(*syntax.CallExpr); ok && slices.ContainsFunc(s.values(call.Args), func(a value) bool { return !a.known }) {
+		scoped = append(slices.Clone(texts), s.passed...)
 	}
 	for _, refusal := range s.policy.Refused {
-		for _, text := range texts {
-			if !strings.Contains(text, refusal.Text) {
+		read := texts
+		if len(refusal.Programs) > 0 {
+			if !slices.ContainsFunc(programs, func(name string) bool { return slices.Contains(refusal.Programs, name) }) {
 				continue
 			}
-			// A wrapper (timeout 5 curl ...) names the program among its arguments.
-			if len(refusal.Programs) == 0 || slices.ContainsFunc(refusal.Programs, func(name string) bool {
-				return program == name || slices.ContainsFunc(texts, func(text string) bool { return filepath.Base(text) == name })
-			}) {
-				s.block(refusal.Reason)
-				return
-			}
+			read = scoped
+		}
+		if slices.ContainsFunc(read, func(text string) bool { return strings.Contains(text, refusal.Text) }) {
+			s.block(cmp.Or(refusal.Reason, "an orchestrator can't use "+refusal.Text))
+			return
 		}
 	}
 }
 
-// script is the index of the word a shell runs with -c, or -1. It is read as a
-// command of its own, or blocked when it can't be.
-func (s *scan) script(program string, words []*syntax.Word) int {
+// passing runs read with words as what a function's arguments or a loop's
+// variable may hold. They were checked where they are written, except for a
+// Refusal with Programs, which needs the program that gets them.
+func (s *scan) passing(words []*syntax.Word, read func()) {
+	outer := s.passed
+	s.passed = slices.Clone(outer)
+	for _, word := range words {
+		s.passed = append(s.passed, source(word), s.render(word))
+	}
+	read()
+	s.passed = outer
+}
+
+func (s *scan) values(words []*syntax.Word) []value {
+	values := make([]value, len(words))
+	for i, word := range words {
+		values[i] = s.word(word)
+	}
+	return values
+}
+
+func programName(arg value) string { return filepath.Base(strings.TrimPrefix(arg.text, "=")) }
+
+// runs is the index of the program args run, past the wrappers before it.
+func runs(args []value) int {
+	at := 0
+	for {
+		options, ok := wrappers[programName(args[at])]
+		if !ok {
+			return at
+		}
+		_, inner := options.wrapped(args[at+1:])
+		if len(inner) == 0 {
+			return at
+		}
+		at = len(args) - len(inner)
+	}
+}
+
+// finds are the programs find runs on what it finds.
+func finds(program string, args []value) []string {
+	var programs []string
+	for i, a := range args {
+		if program == "find" && slices.Contains([]string{"-exec", "-execdir", "-ok", "-okdir"}, a.text) && i+1 < len(args) {
+			command := args[i+1:]
+			programs = append(programs, programName(command[runs(command)]))
+		}
+	}
+	return programs
+}
+
+// script is the index of the word the shell at args[at] runs with -c, or -1. It
+// is read as a command of its own, or blocked when it can't be.
+func (s *scan) script(args []value, at int) int {
+	program := programName(args[at])
 	options, ok := shells[program]
 	if !ok || program == "fish" {
 		return -1
 	}
-	args := make([]value, 0, len(words))
-	for _, word := range words[1:] {
-		args = append(args, s.word(word))
-	}
-	given, rest := options.read(args)
+	given, rest := options.read(args[at+1:])
 	if len(rest) > 0 && rest[0].text == "-" {
 		rest = rest[1:]
 	}
 	if len(rest) == 0 || !slices.ContainsFunc(given, func(o option) bool { return o.name == "-c" }) {
 		return -1
 	}
-	return len(words) - len(rest)
+	return len(args) - len(rest)
 }
 
 // source is a word as it is written, with its quotes left out.
