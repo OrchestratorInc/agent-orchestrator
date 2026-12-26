@@ -14465,6 +14465,7 @@ func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
 	for _, want := range []string{
 		"call Orchestrator's `ao` tool `browser_run` directly",
 		"`display()` for screenshots",
+		"Read `commands/browser-run.md` first",
 		"Scope reads to the requested records",
 		"Never automatically repeat a write",
 		"if `browser_run` returns `BROWSER_ENGINE_UNAVAILABLE`",

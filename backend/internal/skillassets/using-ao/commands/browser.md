@@ -57,12 +57,15 @@ page = await openTab('https://app.example.com/dashboard');
 const s = await snapshot(page);
 console.log(s);
 
-// 2. Act using refs or semantic locators, then auto-diff:
-await page.getByRole('button', { name: 'Continue' }).click();
+// 2. Act on a ref the snapshot printed, then auto-diff:
+await page.ref('e12').click();
 const s2 = await snapshot(page);
 console.log(s2);
 
-// 3. Pass reset: true to browser_run to clear persistent QuickJS bindings (and any viewport override).
+// 3. Once you know the layout, print only the lines you need, not the page again:
+console.log(s2.tree.match(/.+/g).filter((l) => /total/i.test(l)).join('\n'));
+
+// 4. Pass reset: true to browser_run to clear persistent QuickJS bindings (and any viewport override).
 ```
 
 Follow this workflow discipline inside `browser_run`:
@@ -70,11 +73,12 @@ Follow this workflow discipline inside `browser_run`:
 1. **Reading escalation:** When the target URL is known and no task page is open
    yet, open and read it in Call 1 (`page = await openTab(url); console.log(await snapshot(page));`)
    instead of snapping `about:blank` first — never open a page and answer
-   without reading it. Start with `snapshot(page)` (returning
-   `{ tree, diff, refs }`, plus `scroll`, `truncated`, and
-   `modalScoped`/`modalLabel`) or `snapshot(page, { interactive: true })` (for
-   controls; preserves dialogs, headings, landmarks, canvas, and contextual
-   text) on unknown pages — never pass `{ selector: 'main, [role="main"]' }` or
+   without reading it. Never guess the address of a page inside a site: follow a
+   link or search for it. To act on a page, start with
+   `snapshot(page, { interactive: true })` (controls, plus dialogs, headings,
+   landmarks, canvas, and contextual text); to read its text, use
+   `snapshot(page)`. Both return `{ tree, diff, refs }`, plus `scroll`,
+   `truncated`, and `modalScoped`/`modalLabel`. But never pass `{ selector: 'main, [role="main"]' }` or
    guessed selectors before confirming they exist in a snapshot (missing
    selectors throw `ELEMENT_NOT_FOUND`), and avoid `{ viewport: true }` on
    initial form/filter pages where controls sit below the fold. `snapshot(page)`
@@ -91,9 +95,12 @@ Follow this workflow discipline inside `browser_run`:
    `snapshot(page)` over `page.evaluate(() => document.body.innerText)`, raw
    `.innerText.slice(...)`, or `$$eval`/`evaluateAll` for input values and
    radio/checkbox labels (native inputs often have empty `innerText` and
-   `aria-label` — `snapshot()` computes both). On long or truncated pages
-   (`s.truncated`), narrow with a confirmed `{ selector }` or `{ ref }`, extract
-   just the needed visible fields with scoped locators or `evaluateAll`, or pair
+   `aria-label` — `snapshot()` computes both). Everything you print stays in
+   context for the rest of the chat, so once you know a page's layout, print
+   only the facts the task needs (matching snapshot lines, or `evaluateAll`), not the
+   page again; in loops print one short record per item, never a snapshot each.
+   On long or truncated pages
+   (`s.truncated`), narrow with a confirmed `{ selector }` or `{ ref }`, or pair
    `await page.scroll("down", { pages: 1 })` (or `locator.scroll(...)`;
    directions `"down" | "up" | "left" | "right" | "top" | "bottom"`,
    `{ pages?, amount? }`) with `{ viewport: true | "auto" | { margin } }`
@@ -142,22 +149,29 @@ Follow this workflow discipline inside `browser_run`:
 3. **Pack vs. split & multi-tab discipline:** Pack predictable multi-step flows
    into a single call — navigation + snapshot, form fill + submit + snapshot,
    and conditional intermediate screens (T&C, cookie banners, or skip-add-on
-   modals) — using refs or semantic locators and `selectOption`. Once a flow
-   works on one item, loop over the rest in one call and snapshot once at the
-   end. Use `Promise.allSettled` across tabs for **independent read-only checks
-   only** — never run concurrent `.click()` or mutating actions across multiple
-   tabs in `Promise.allSettled` (layout shifts or focus changes can fail one tab
-   and leave tabs out of sync); run clicks sequentially and check every settled
-   result before retrying.
+   modals) — only when you already know every step. If the next step depends on
+   the page an action leads to, end the call with a snapshot and act on its refs
+   in the next call. Do not write clicks for a page you have not seen. Once a flow
+   works on one item, do the rest in one call: write a helper once, reuse it, and
+   carry on from the page you have open instead of going back to the start for
+   each item. For several independent lookups (comparing items, reading several
+   pages), give each its own tab, look at them all in one call, then act on each
+   tab's own ref in the next (see "Several tabs at once" in
+   [browser-run.md](browser-run.md)). Keep the tabs open, do the next step in the same tabs, and close them in the
+   call that finishes with them. Clicks are fine as long as they **change
+   nothing**; anything that changes data runs one at a time. Check every result,
+   and if one tab fails, retry only that tab.
 4. **Snapshot & wait hygiene:** Top-level bindings persist across calls and can
    be safely redeclared (`const s = await snapshot(page)`), or save sequential
-   reads in `const s1`, `const s2`. Always print `console.log(s)` — it prints
+   reads in `const s1`, `const s2`. When you print a snapshot, use `console.log(s)` — it prints
    the full tree on the first read of a scope and only the diff on repeated
    calls; `s.tree` always holds the full tree (or pass `{ full: true }`), so do
    **not** pass `{ full: true }` or log `s.tree` by default on repeated reads.
-   NEVER truncate or filter snapshots with `.split()`, `.slice()`, or
-   `.substring()` (doing so hides modals and verification checks and triggers an
-   engine warning), and never print both `s.tree` and `s.diff`.
+   To print less, keep only the matching lines of `s.tree`; they keep their
+   refs. NEVER cut a snapshot by length with
+   `.split()`, `.slice()`, or `.substring()` (doing so hides modals and
+   verification checks and triggers an engine warning), and never print both
+   `s.tree` and `s.diff`.
    **Settling is built in.** After navigation or an action, take a fresh scoped
    snapshot to see the actual state; no routine `waitFor()`,
    `waitForFunction()` or fixed `sleep()`. An error or explicit no-results
