@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	agentpi "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -141,6 +142,8 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		argv = append(argv, "--append-system-prompt", inv.SystemPromptFile)
 	}
 	argv = append(argv, "--append-system-prompt", policyPath)
+	agentbase.AppendModelFlag(&argv, inv.Config, "--model")
+	agentbase.AppendEffortFlag(&argv, inv.Config, "--thinking")
 	if inv.Prompt != "" {
 		argv = append(argv, inv.Prompt)
 	}

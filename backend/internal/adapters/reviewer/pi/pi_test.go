@@ -100,6 +100,7 @@ func TestExtensionRejectsCommandInjectionSurfaces(t *testing.T) {
 
 func TestReviewCommandIsInteractiveAndIsolated(t *testing.T) {
 	inv := testInvocation(t, "run-1", "https://github.com/acme/widgets/pull/42", "0123456789abcdef")
+	inv.Config = ports.AgentConfig{Model: "  provider-b/vendor/model-b  ", Effort: " high "}
 	r := testReviewer("")
 	inv.Prompt = "Read and follow the AO review task in `/ao/task.md`."
 	inv.SystemPromptFile = filepath.Join(inv.TaskPromptRoot, "system.md")
@@ -121,8 +122,9 @@ func TestReviewCommandIsInteractiveAndIsolated(t *testing.T) {
 	if !strings.Contains(joined, "ao_read,ao_search,git_inspect,github_post_review,ao_review_submit") {
 		t.Fatalf("argv missing exact tool allowlist: %#v", spec.Argv)
 	}
-	if got := spec.Argv[len(spec.Argv)-1]; got != "Read and follow the AO review task in `/ao/task.md`." {
-		t.Fatalf("terminal-visible prompt = %q", got)
+	want := []string{"--model", "provider-b/vendor/model-b", "--thinking", "high", inv.Prompt}
+	if len(spec.Argv) < len(want) || !slices.Equal(spec.Argv[len(spec.Argv)-len(want):], want) {
+		t.Fatalf("expected reviewer model and effort before prompt, got %#v", spec.Argv)
 	}
 	if spec.Env["AO_PI_REVIEW_SESSION"] != "worker-1" || spec.Env["AO_PI_REVIEW_PROMPT_ROOT"] != inv.TaskPromptRoot || spec.Env["AO_PI_REVIEW_MANIFEST_POINTER"] == "" {
 		t.Fatalf("env = %#v", spec.Env)
@@ -283,8 +285,12 @@ func TestReviewCommandSeedsHostPiConfigWithoutMutatingIt(t *testing.T) {
 func TestReviewCommandWithoutHostPiConfigStillLaunches(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(t.TempDir(), "missing"))
 	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
-	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if slices.Contains(spec.Argv, "--model") || slices.Contains(spec.Argv, "--thinking") {
+		t.Fatalf("unexpected override of Pi defaults: %#v", spec.Argv)
 	}
 }
 
