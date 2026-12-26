@@ -3654,6 +3654,7 @@ type retryResume struct {
 	err  error
 }
 
+// RetryResumeError wraps a lifecycle failure from retry-triggered resume.
 type RetryResumeError struct{ Cause error }
 
 func (e *RetryResumeError) Error() string { return e.Cause.Error() }
