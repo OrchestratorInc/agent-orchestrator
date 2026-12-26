@@ -8435,7 +8435,7 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: List a project's open orchestrator follow-ups and those that fired
-        into its chat in the last 30 days (V2)
+        into its chat in the last 30 days, without the orchestrator's own (V2)
       tags:
       - projects
   /api/v1/projects/{id}/follow-ups/{followUpId}/cancel:
@@ -32344,6 +32344,14 @@ components:
             is about.
           maxLength: 200
           type: string
+        requestedBy:
+          description: 'Whose idea it is: user when the user asked for this reminder
+            or watch, orchestrator for the orchestrator''s own check, which the user
+            is not shown. Shown when omitted.'
+          enum:
+          - user
+          - orchestrator
+          type: string
         state:
           description: Report state to watch for (silent fires when the worker stops
             mid-task without reporting); on a timer with workerId, the state that
@@ -33497,6 +33505,12 @@ components:
           type: string
         relatedRef:
           description: What a user follow-up is about, or the watched PR as owner/repo#12.
+          type: string
+        requestedBy:
+          description: Whose idea it was. Empty when it was not recorded.
+          enum:
+          - user
+          - orchestrator
           type: string
         state:
           type: string

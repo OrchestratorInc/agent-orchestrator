@@ -1,34 +1,31 @@
 /**
  * Conversation state that is not a timeline entry.
  *
- * Each of these answers a question the timeline structurally cannot. A tool server
- * that failed to start produces no rows at all — the agent simply never calls those
- * tools, which reads as a choice. A provider demanding credentials leaves every
- * later turn failing for a reason that looks generic. A thread the provider has put
- * into `system_error` looks, from AO's side, like an agent that has gone quiet.
+ * Each of these answers a question the timeline structurally cannot. A provider
+ * demanding credentials leaves every later turn failing for a reason that looks
+ * generic. A thread the provider has put into `system_error` looks, from AO's side,
+ * like an agent that has gone quiet.
  *
- * The persistent ones live above the scroller rather than in it because they are
- * current state: scrolling away from them must not scroll away from the reason the
- * session is stuck. The MCP note is a one-time heads-up, so it docks by the composer
- * without displacing the conversation.
+ * They live above the scroller rather than in it because they are current state:
+ * scrolling away from them must not scroll away from the reason the session is stuck.
  */
 
-import { memo, useEffect, useState } from "react";
+import { memo } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleArrowUp, Download, KeyRound, Plug, RotateCcw, TriangleAlert } from "@/components/app-icons";
+import { CircleArrowUp, Download, KeyRound, RotateCcw, TriangleAlert } from "@/components/app-icons";
 import { agentAccountProviderFor, useSessionAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useSettings } from "../../hooks/useSettings";
 import { versionLabel } from "../../hooks/useHarnessUpdates";
 import { agentLabel } from "../../lib/agent-options";
 import type { AgentBlock } from "../../lib/session-import";
 import { labelForHost } from "../../lib/host-clients";
-import { cn, truncateMiddle } from "../../lib/utils";
+import { truncateMiddle } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import type { SessionStaleBinary } from "../../types/workspace";
 import { Button } from "../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-import type { ConversationAccount, ConversationThreadState, McpServer } from "../../types/conversation";
+import type { ConversationAccount, ConversationThreadState } from "../../types/conversation";
 
 export function ImportedAgentBlocked({ agent, block }: { agent: string; block: AgentBlock }) {
 	const { t } = useTranslation();
@@ -172,96 +169,6 @@ export const ThreadStateBanner = memo(function ThreadStateBanner({
 					</span>
 				) : null}
 			</div>
-		</div>
-	);
-});
-
-const MCP_NOTICE_MS = 3_000;
-const MCP_NOTICE_FADE_MS = 200;
-const MCP_NOTICE_STORAGE_PREFIX = "ao:mcp-notice-shown:";
-// The set covers pane remounts; storage keeps the note from replaying after a reload.
-const mcpNoticeShownSessions = new Set<string>();
-
-function mcpNoticeWasShown(sessionId: string): boolean {
-	if (mcpNoticeShownSessions.has(sessionId)) return true;
-	try {
-		return window.localStorage.getItem(`${MCP_NOTICE_STORAGE_PREFIX}${sessionId}`) === "1";
-	} catch {
-		return false;
-	}
-}
-
-function rememberMcpNotice(sessionId: string): void {
-	mcpNoticeShownSessions.add(sessionId);
-	try {
-		window.localStorage.setItem(`${MCP_NOTICE_STORAGE_PREFIX}${sessionId}`, "1");
-	} catch {
-		// Best-effort: the in-memory set still covers this renderer's lifetime.
-	}
-}
-
-/**
- * A brief, once-per-session note that some tool servers did not start.
- *
- * The agent never mentions tools it does not have, so without this a user sees a
- * worse answer with no cause. There is nothing to do from here, so say it once,
- * quietly, and get out of the way; a restarted session gets its own note.
- */
-export const McpServerBanner = memo(function McpServerBanner({
-	sessionId,
-	incarnation,
-	servers,
-	placement = "above",
-	active = true,
-}: {
-	sessionId: string;
-	/** Which run of the session; a restart starts its tool servers again. */
-	incarnation?: string;
-	/** Only the broken ones. The caller filters, so an empty list means nothing to say. */
-	servers: McpServer[];
-	/** Relative to the composer, which the parent wraps in a positioned box. */
-	placement?: "above" | "below";
-	/** A hidden chat panel must not use up the session's one note. */
-	active?: boolean;
-}) {
-	const { t } = useTranslation();
-	const [phase, setPhase] = useState<"waiting" | "shown" | "fading" | "done">("waiting");
-	const hasFailures = servers.length > 0;
-	const noticeKey = incarnation ? `${sessionId}:${incarnation}` : sessionId;
-
-	useEffect(() => {
-		if (phase !== "waiting" || !active || !hasFailures || mcpNoticeWasShown(noticeKey)) return;
-		rememberMcpNotice(noticeKey);
-		setPhase("shown");
-	}, [active, hasFailures, noticeKey, phase]);
-
-	useEffect(() => {
-		if (phase !== "shown" && phase !== "fading") return;
-		const timer = window.setTimeout(
-			() => setPhase(phase === "shown" ? "fading" : "done"),
-			phase === "shown" ? MCP_NOTICE_MS : MCP_NOTICE_FADE_MS,
-		);
-		return () => window.clearTimeout(timer);
-	}, [phase]);
-
-	if (!hasFailures || (phase !== "shown" && phase !== "fading")) return null;
-	const names = servers
-		.map((server) => server.name.charAt(0).toUpperCase() + server.name.slice(1))
-		.join(", ");
-
-	return (
-		<div
-			role={phase === "shown" ? "status" : undefined}
-			className={cn(
-				"pointer-events-none absolute left-1/2 z-10 flex w-max max-w-full -translate-x-1/2 items-center gap-1.5 rounded-md bg-background px-2 py-0.5 text-xs text-muted-foreground transition-opacity duration-moderate ease-out motion-reduce:transition-none",
-				placement === "below" ? "top-full mt-1.5" : "bottom-full mb-1.5",
-				phase === "fading" && "opacity-0",
-			)}
-		>
-			<Plug aria-hidden="true" className="size-icon-xs shrink-0" />
-			<span className="truncate">
-				{t("chat.mcpNotice.unavailable", { names, count: servers.length })}
-			</span>
 		</div>
 	);
 });

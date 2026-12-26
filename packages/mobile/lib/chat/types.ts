@@ -457,7 +457,3 @@ export function pendingInput(snapshot: ConversationSnapshot): ConversationActivi
 			item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending",
 	);
 }
-
-export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
-	return (snapshot.mcpServers ?? []).filter((server) => server.status === "failed" || server.status === "cancelled");
-}
