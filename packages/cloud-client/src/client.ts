@@ -2,6 +2,11 @@ import type {
   CreatedServiceKey,
   CreateServiceKeyInput,
   ServiceKeyList,
+  ConnectSlackInput,
+  SlackAuthorization,
+  SlackBotResponse,
+  SlackConnectionResponse,
+  UpdateSlackBotInput,
   SetServiceKeyComputersInput,
   AgentProfile,
   ClientEvent,
@@ -527,6 +532,47 @@ export class CloudClient {
     await this.request<unknown>(this.orgPath(orgId, `/service-keys/${encodeURIComponent(keyId)}`), {
       method: "DELETE", signal: options.signal,
     });
+  }
+
+  getSlackConnection(orgId: string, options: RequestOptions = {}): Promise<SlackConnectionResponse> {
+    return this.request(this.orgPath(orgId, "/slack"), options);
+  }
+
+  authorizeSlack(orgId: string, options: RequestOptions = {}): Promise<SlackAuthorization> {
+    return this.request(this.orgPath(orgId, "/slack/authorize"), { method: "POST", signal: options.signal });
+  }
+
+  connectSlack(orgId: string, input: ConnectSlackInput, options: RequestOptions = {}): Promise<SlackConnectionResponse> {
+    return this.request(this.orgPath(orgId, "/slack/connection"), { method: "POST", body: input, signal: options.signal });
+  }
+
+  async disconnectSlack(orgId: string, options: RequestOptions = {}): Promise<void> {
+    await this.request<unknown>(this.orgPath(orgId, "/slack"), { method: "DELETE", signal: options.signal });
+  }
+
+  getSlackBot(orgId: string, projectId: string, options: RequestOptions = {}): Promise<SlackBotResponse> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/slack-bot`), options);
+  }
+
+  createSlackBot(orgId: string, projectId: string, options: RequestOptions = {}): Promise<SlackBotResponse> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/slack-bot`), {
+      method: "POST", signal: options.signal,
+    });
+  }
+
+  updateSlackBot(orgId: string, projectId: string, input: UpdateSlackBotInput, options: RequestOptions = {}): Promise<SlackBotResponse> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/slack-bot`), {
+      method: "PATCH",
+      body: input,
+      signal: options.signal,
+    });
+  }
+
+  /** forget also drops a bot whose app Slack does not let the caller delete; the app stays in Slack. */
+  async deleteSlackBot(orgId: string, projectId: string, options: RequestOptions & { forget?: boolean } = {}): Promise<void> {
+    await this.request<unknown>(this.withQuery(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/slack-bot`), {
+      forget: options.forget ? "true" : undefined,
+    }), { method: "DELETE", signal: options.signal });
   }
 
   listAutomationRuns(orgId: string, automationId: string, options: PaginationOptions = {}): Promise<AutomationRunList> {
