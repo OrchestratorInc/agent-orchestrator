@@ -8255,9 +8255,9 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		RequestedOutput:    cfg.RequestedOutput,
 		OutputType:         domain.SessionOutputNone,
 		TerminateOnPRMerge: resolveTerminateOnPRMerge(cfg, projectConfig, defaultPolicy),
-		AutoReviewEnabled:  projectConfig.AutoReview,
-		AutoInjectReview:   boolOrTrue(projectConfig.AutoInjectReview),
-		AutoInjectCI:       boolOrTrue(projectConfig.AutoInjectCI),
+		AutoReviewEnabled:  *cmp.Or(cfg.AutoReview, &projectConfig.AutoReview),
+		AutoInjectReview:   boolOrTrue(cmp.Or(cfg.AutoInjectReview, projectConfig.AutoInjectReview)),
+		AutoInjectCI:       boolOrTrue(cmp.Or(cfg.AutoInjectCI, projectConfig.AutoInjectCI)),
 	}
 }
 
