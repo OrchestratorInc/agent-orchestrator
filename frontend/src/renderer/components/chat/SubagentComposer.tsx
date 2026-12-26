@@ -1,10 +1,10 @@
-import { useContext, useEffect } from "react";
+import { useContext, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { activeTurn, latestPendingInteraction, providerLive, type ConversationSnapshot } from "../../types/conversation";
 import { ChatComposer } from "./ChatComposer";
-import { ApprovalCard } from "./ChatTimelineItems";
-import { ElicitationDock } from "./ElicitationDock";
+import { ApprovalCard, approvalAnnouncement } from "./ChatTimelineItems";
+import { ElicitationDock, questionAnnouncement } from "./ElicitationDock";
 
 /** Messages, answers and stops a subagent from the Subagents tab. */
 export function SubagentComposer({ sessionId, hostId, snapshot }: {
@@ -24,6 +24,11 @@ export function SubagentComposer({ sessionId, hostId, snapshot }: {
 	const live = providerLive(snapshot);
 	const approval = latestPendingInteraction(snapshot.items, "approval", turn, live);
 	const question = latestPendingInteraction(snapshot.items, "user_input", turn, live);
+	const harness = snapshot.harness;
+	const requestAnnouncement = useMemo(
+		() => (approval ? approvalAnnouncement(approval) : question ? questionAnnouncement(question, harness) : undefined),
+		[approval, harness, question],
+	);
 	return (
 		<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3" data-testid="subagent-composer">
 			<ChatComposer
@@ -37,6 +42,7 @@ export function SubagentComposer({ sessionId, hostId, snapshot }: {
 				emptyPlaceholder={t("chat.subagent.messagePlaceholder")}
 				approval={approval ? <ApprovalCard activity={approval} onDecide={commands.resolve} busy={commands.busy} embedded /> : undefined}
 				elicitation={question ? <ElicitationDock key={question.id} activity={question} harness={snapshot.harness} onResolve={commands.resolveInput} /> : undefined}
+				requestAnnouncement={requestAnnouncement}
 			/>
 		</div>
 	);

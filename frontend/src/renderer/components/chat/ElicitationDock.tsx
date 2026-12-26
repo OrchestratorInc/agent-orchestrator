@@ -5,7 +5,7 @@ import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { AnsweredQuestions, cardQuestions } from "./BotQuestionCard";
-import { BubbleReplies, humanBubbleClass, MessageTimestamp, RequestAlert } from "./ChatTimelineItems";
+import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
@@ -71,7 +71,6 @@ export function ElicitationDock({
 			data-testid="elicitation-dock"
 			className="elicitation-dock outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
 		>
-			<RequestAlert>{questionAnnouncement(activity, harness)}</RequestAlert>
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (
@@ -960,12 +959,12 @@ export function questionForm(properties: PropertyEntry[], harness?: string): Que
 	return undefined;
 }
 
-/** The question a pending request shows first, to read aloud. */
+/** The question a pending request opens on, to read aloud: a half-answered form opens on a later one. */
 export function questionAnnouncement(activity: ConversationActivity, harness?: string): string {
 	const schema = activity.detail?.schema;
 	const form = questionForm(Object.entries(schema?.properties ?? {}), harness);
-	const first = form?.groups[0]?.[0];
-	return form && first ? questionFormPrompt(form, first, activity.detail?.message) : activity.detail?.message ?? schema?.title ?? activity.summary;
+	const shown = form?.groups[Math.min(questionDraft(activity.id)?.step ?? 0, form.groups.length - 1)]?.[0];
+	return form && shown ? questionFormPrompt(form, shown, activity.detail?.message) : activity.detail?.message ?? schema?.title ?? activity.summary;
 }
 
 /** The prompt above a question: its description, else a single question's message, else its title. */

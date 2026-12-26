@@ -86,7 +86,7 @@ describe("BotQuestionCard", () => {
 		fireEvent.click(screen.getByText("Something else"));
 		fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), { target: { value: "both" } });
 		await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send answer" })); });
-		expect(screen.getByText("Offline")).toHaveAttribute("role", "alert");
+		expect(screen.getByRole("alert")).toHaveTextContent("Offline");
 		expect(screen.getByRole("textbox", { name: "Something else" })).toHaveValue("both");
 	});
 
