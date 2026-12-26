@@ -13,7 +13,7 @@ import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
 import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
-import { autoAttemptedReleases, refusedHarnessStarts, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
+import { autoAttemptedReleases, autoDeferredReleases, refusedHarnessStarts, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
 import { useHarnessUpdateActivityStore } from "../stores/harness-update-activity-store";
 import { useUiStore } from "../stores/ui-store";
 import { AgentAvatar } from "./AgentAvatar";
@@ -135,7 +135,16 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		try {
 			const result = await startHarnessUpdate({ agentId, methodId, canStart });
 			if (!result.sent && reservation) autoAttemptedReleases.delete(reservation);
-			if (result.sent && result.advisory?.latestVersion) autoAttemptedReleases.add(harnessUpdateNoticeKey(agentId, result.advisory.latestVersion));
+			const sentKey = result.sent && result.advisory?.latestVersion ? harnessUpdateNoticeKey(agentId, result.advisory.latestVersion) : undefined;
+			if (result.inUse && reservation) {
+				// No installer ran, so the release does not count as tried.
+				const refusedAt = Date.now();
+				for (const key of [reservation, sentKey]) {
+					if (!key) continue;
+					autoAttemptedReleases.delete(key);
+					autoDeferredReleases.set(key, refusedAt);
+				}
+			} else if (sentKey) autoAttemptedReleases.add(sentKey);
 			if (result.inUse) {
 				// The notice only updates; a refusal is explained, never a session list.
 				const refusal = result.inUse.starting ? t("settings.harness.inUseStarting", { agent: agentLabel(agentId) })
@@ -181,6 +190,8 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			if (!installed.has(agentId) || query?.isError || !hasConfirmedHarnessUpdate(advisory) || advisoryInUse(advisory)) return [];
 			const key = harnessUpdateNoticeKey(agentId, advisory!.latestVersion!);
 			if (autoAttemptedReleases.has(key)) return [];
+			const refusedAt = autoDeferredReleases.get(key);
+			if (refusedAt !== undefined && (query?.dataUpdatedAt ?? 0) <= refusedAt) return [];
 			const method = installers.data?.find((plan) => plan.agentId === agentId)?.methods.find((candidate) => candidate.id === maintenanceMethodId(advisory));
 			if (!method?.available || !method.updateAvailable) return [];
 			if (needsHarnessLogin(authPlans.data?.find((plan) => plan.agentId === agentId), readinessById.get(agentId)?.authentication.state)) return [];
@@ -188,7 +199,10 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		})[0];
 		if (!target) return;
 		autoAttemptedReleases.add(target.key);
+		autoDeferredReleases.delete(target.key);
+		// startHarnessUpdate caches its click-time probe before it calls canStart.
 		void startUpdate(target.agentId, target.advisory, target.methodId, () => useHarnessAutoUpdateStore.getState().enabled
+			&& !advisoryInUse(queryClient.getQueryData<AgentUpdateAdvisory>(updateAdvisoryQueryKey(target.agentId)))
 			&& [...startingRef.current].every((agentId) => agentId === target.agentId)
 			&& !installRequestPending()
 			&& !queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.some((job) => AGENT_IDS.has(job.target) && isActiveInstallJob(job)), target.key);
