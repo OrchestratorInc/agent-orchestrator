@@ -72,8 +72,14 @@ func typedByUser(q domain.QueuedTurn) bool {
 // steerRelayedLocked records a relayed steer before steering it, so a refused one waits. It never stops the running turn.
 func (c *Controller) steerRelayedLocked(ctx context.Context, msg ports.ChatUserMessage) (SteerOrSendResult, error) {
 	turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
-	if err != nil || turn.State != domain.TurnStateQueued || !c.busy() || c.userWaits(ctx) {
+	if err != nil || turn.State != domain.TurnStateQueued {
 		return SteerOrSendResult{Turn: turn}, err
+	}
+	if current, err := c.store.TurnByID(ctx, turn.ID); err != nil {
+		c.log.Warn("chat: a relayed steer stays queued", "session", c.sessionID, "turn", turn.ID, "error", err)
+		return SteerOrSendResult{Turn: turn}, nil
+	} else if current.State != domain.TurnStateQueued || !c.busy() || c.userWaits(ctx) {
+		return SteerOrSendResult{Turn: current}, nil
 	}
 	promoted, err := c.promoteQueuedTurnLocked(ctx, turn.ID, "")
 	switch {

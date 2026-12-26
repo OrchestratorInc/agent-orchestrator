@@ -59,7 +59,7 @@ the JSON result.
 |---|---|---|
 | `--message string` | Message body | Required unless given as an argument, or with `--recover-only` |
 | `--session string` | Session id | Required unless given as the first argument |
-| `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle | Optional |
+| `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle; it can wait in an Orchestrator V2 chat, see [Steering and recovery](#steering-and-recovery) | Optional |
 | `--client-message-id string` | Stable delivery handle for steering and safe retries | Generated automatically with `--steer` |
 | `--recover-only` | Recover the outcome for an existing delivery handle without resending | Requires `--steer` and `--client-message-id` |
 | `--wait` | After sending, block until the session next finishes a turn or asks for an answer | Optional; not with `--recover-only` |
