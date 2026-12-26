@@ -3016,7 +3016,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days (V2) */
+        /** List a project's open orchestrator follow-ups and those that fired into its chat in the last 30 days, without the orchestrator's own (V2) */
         get: operations["listProjectFollowUps"];
         put?: never;
         post?: never;
@@ -3194,6 +3194,58 @@ export interface paths {
         put?: never;
         /** Pause or resume one of a project's orchestrator routines (V2) */
         post: operations["setProjectRoutinePaused"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/session-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create a session folder, or file sessions in the one that has the name */
+        post: operations["createSessionFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/session-folders/{folderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a session folder; its sessions stay */
+        delete: operations["deleteSessionFolder"];
+        options?: never;
+        head?: never;
+        /** Rename a session folder */
+        patch: operations["renameSessionFolder"];
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/session-folders/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move sessions into a folder, or out of any folder */
+        post: operations["assignSessionFolder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3926,6 +3978,23 @@ export interface paths {
         };
         /** Search past sessions by title, message text, tool output, and touched file paths */
         get: operations["searchSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the folders that group sessions in a project's list */
+        get: operations["listSessionFolders"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8744,6 +8813,12 @@ export interface components {
             /** @enum {string} */
             status: "answered" | "skipped" | "pending";
         };
+        AssignSessionFolderRequest: {
+            /** @description Folder to move them into. Omit to take them out of any folder. */
+            folderId?: string;
+            /** @description Worker sessions of the project. All of them move, or none. */
+            sessionIds: string[];
+        };
         AttachmentInput: {
             data?: string;
             mimeType?: string;
@@ -10816,6 +10891,7 @@ export interface components {
             /** @enum {string} */
             role: "user" | "assistant";
             senderDisplayName?: string;
+            senderHost?: components["schemas"]["MessageSenderHost"];
             senderProjectId?: string;
             senderSessionId?: string;
             /** Format: int64 */
@@ -11075,6 +11151,11 @@ export interface components {
             /** @description The notification, question or digest item a user follow-up is about. */
             relatedRef?: string;
             /**
+             * @description Whose idea it is: user when the user asked for this reminder or watch, orchestrator for the orchestrator's own check, which the user is not shown. Shown when omitted.
+             * @enum {string}
+             */
+            requestedBy?: "user" | "orchestrator";
+            /**
              * @description Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for; with pr, the PR event to watch for.
              * @enum {string}
              */
@@ -11109,6 +11190,16 @@ export interface components {
         };
         CreateReportResponse: {
             id: string;
+        };
+        CreateSessionFolderRequest: {
+            name: string;
+            /** @description Worker sessions of the project to file in it. */
+            sessionIds?: string[];
+        };
+        CreateSessionFolderResponse: {
+            /** @description False when the project already had a folder with this name, which was used. */
+            created: boolean;
+            folder: components["schemas"]["SessionFolderResponse"];
         };
         DegradedProject: {
             id: string;
@@ -11516,6 +11607,11 @@ export interface components {
             outcome?: string;
             /** @description What a user follow-up is about, or the watched PR as owner/repo#12. */
             relatedRef?: string;
+            /**
+             * @description Whose idea it was. Empty when it was not recorded.
+             * @enum {string}
+             */
+            requestedBy?: "user" | "orchestrator";
             state?: string;
             /** @enum {string} */
             status: "open" | "fired" | "canceled" | "timed_out" | "satisfied";
@@ -11886,6 +11982,9 @@ export interface components {
         ListSessionConnectorsResponse: {
             connectors: components["schemas"]["SessionConnectorResponse"][];
         };
+        ListSessionFoldersResponse: {
+            folders: components["schemas"]["SessionFolderResponse"][];
+        };
         ListSessionMemoryResponse: {
             app?: components["schemas"]["AppMemoryResponse"];
             sessions: components["schemas"]["SessionMemoryResponse"][];
@@ -12025,6 +12124,11 @@ export interface components {
             stateChangedAt: string;
             /** @enum {string} */
             status: "merged" | "enqueued" | "pending";
+        };
+        MessageSenderHost: {
+            hostId: string;
+            projectId?: string;
+            sessionId: string;
         };
         MobileDeviceResponse: {
             /** Format: date-time */
@@ -12817,6 +12921,9 @@ export interface components {
             projectId: string;
             removedStorageDir: boolean;
         };
+        RenameSessionFolderRequest: {
+            name: string;
+        };
         RenameSessionRequest: {
             displayName: string;
         };
@@ -13204,6 +13311,7 @@ export interface components {
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
             message: string;
+            senderHost?: components["schemas"]["MessageSenderHost"];
             senderName?: string;
             senderSessionId?: string;
             userAuthored?: boolean;
@@ -13369,6 +13477,22 @@ export interface components {
             lease: null | components["schemas"]["DeviceLease"];
             /** @description Every device the session holds (at most one per platform), oldest first. Set when reading the session's device. */
             leases?: components["schemas"]["DeviceLease"][];
+        };
+        SessionFolderEnvelope: {
+            folder: components["schemas"]["SessionFolderResponse"];
+        };
+        SessionFolderResponse: {
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            createdBy: "user" | "agent";
+            createdBySessionId?: string;
+            id: string;
+            name: string;
+            /** @description Project id, or __standalone__ for a folder of standalone sessions. */
+            projectId: string;
+            /** @description Sessions in the folder, archived ones included. */
+            sessionIds: string[];
         };
         SessionHistoryResponse: {
             offset: number;
@@ -14483,6 +14607,7 @@ export interface components {
             clientMessageId?: string;
             excerpts?: components["schemas"]["ConversationExcerptReferenceRequest"][];
             recoverOnly?: boolean;
+            senderHost?: components["schemas"]["MessageSenderHost"];
             senderName?: string;
             senderSessionId?: string;
             text: string;
@@ -27192,6 +27317,290 @@ export interface operations {
             };
         };
     };
+    createSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSessionFolderRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateSessionFolderResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deleteSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Session folder id (fld_...). */
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    renameSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Session folder id (fld_...). */
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameSessionFolderRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFolderEnvelope"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    assignSessionFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignSessionFolderRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     prepareTask: {
         parameters: {
             query?: never;
@@ -29808,6 +30217,56 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listSessionFolders: {
+        parameters: {
+            query?: {
+                /** @description Project id, or __standalone__ for standalone sessions. Omit for the folders of every project and of standalone sessions. */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListSessionFoldersResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

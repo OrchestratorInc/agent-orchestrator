@@ -371,6 +371,7 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 		Text: queued.Text, Content: content, Origin: queued.Origin,
 		AuthoredByUser: queued.AuthoredByUser, ClientMessageID: queued.ClientMessageID,
 		SenderDisplayName: queued.SenderDisplayName,
+		SenderHost:        queued.SenderHost,
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	providerMessage.Text = reportsvc.AppendNoteToUserMessage(providerMessage.Text, note)
@@ -1065,6 +1066,9 @@ func makeSteerActivity(
 	}
 	if msg.SenderDisplayName != "" {
 		detail["senderDisplayName"] = msg.SenderDisplayName
+	}
+	if msg.SenderHost.HostID != "" {
+		detail["senderHost"] = msg.SenderHost
 	}
 	if msg.ClientMessageID != "" {
 		detail["clientMessageId"] = msg.ClientMessageID

@@ -485,7 +485,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const sessionsWithOpenPRs = useMemo(
 		() =>
 			(reviewActionsReady ? workspaces : []).flatMap((workspace) =>
-				workerSessions(workspace.sessions).filter((session) => openPRs(session).length > 0),
+				workerSessions(workspace.sessions).filter((session) => !session.cloud && openPRs(session).length > 0),
 			),
 		[reviewActionsReady, workspaces],
 	);

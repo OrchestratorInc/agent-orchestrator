@@ -192,7 +192,9 @@ describe("createEventTransport", () => {
 		remoteA.emit("session_updated", JSON.stringify({ sessionId: "closed", payload: { conversationId: "closed-conversation" } }));
 		remoteA.emit("review_run_updated", JSON.stringify({ sessionId: "same", payload: { reviewId: "review-1", conversationId: "review-conversation" } }));
 		remoteA.emit("session_updated", JSON.stringify({ sessionId: "same", type: "session_updated", payload: { id: "same", sessionId: "same", reviewId: "review-2", reviewSurface: true, reviewerHandleId: "" } }));
-		// Conversation and review-surface events refresh only their target caches, not the host's lists.
+		remoteA.emit("session_updated", JSON.stringify({ projectId: "shop", type: "session_updated", payload: { sessionFolders: true } }));
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["session-folders", "box-a"] }, { cancelRefetch: false });
+		// Conversation, folder and review-surface events refresh only their target caches, not the host's lists.
 		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "box-a"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "box-a", "review-1"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["session-reviews", "box-a", "same"] }, { cancelRefetch: false });

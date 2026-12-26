@@ -1,3 +1,4 @@
+import { ChatPROwners, useChatPROwners } from "../hooks/usePullRequestPreview";
 import { WorkerLabelContext } from "./WorkerLabelContext";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -144,7 +145,7 @@ import { closeSidebarTab, isDockableView, panelTabId, panelTabView } from "../li
 import { DockedPanelChip, DockedPanelHost, DockedSessionChip } from "./DockedPanel";
 import { samePRUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
-import type { ArtifactOpenRequest } from "./SessionArtifactsView";
+import { useFullscreenArtifact, type ArtifactOpenRequest } from "./SessionArtifactsView";
 import { SessionTopbarActions } from "./SessionTopbarActions";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { PageTopbar, PageTopbarTrailingAction } from "./PageTopbar";
@@ -1059,6 +1060,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// no PR tab is open.
 	const prSummaryQuery = useSessionScmSummary(session?.id, prTabs.open.length > 0 && Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
 	const prSummaries = prSummaryQuery.data?.prs;
+	const chatPROwners = useChatPROwners(session, (routedWorkspace ?? sessionWorkspace)?.sessions, prSummaries);
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {
 		if (sessionPRUrls === undefined) return;
@@ -3433,8 +3435,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		}
 	}, [hostId, queryClient, sessionId, t]);
 
+	const { fullscreenArtifact, openFullscreenArtifact } = useFullscreenArtifact(session, hostId);
+	const fullscreenArtifactOpen = fullscreenArtifact !== null;
 	const handleOpenArtifact = useCallback(
-		(target: { feedback?: boolean; path: string }) => {
+		(target: { feedback?: boolean; fullscreen?: boolean; path: string }) => {
+			if (target.fullscreen) {
+				openFullscreenArtifact(target.path);
+				return;
+			}
 			setBrowserPopOutState({ sessionId, phase: "docked" });
 			setFilesPoppedOut(false);
 			transitionInspectorView("artifacts");
@@ -3444,7 +3452,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				[uiSessionId]: { feedback: target.feedback, path: target.path, key: nextArtifactRequestKey() },
 			}));
 		},
-		[sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
+		[openFullscreenArtifact, sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
 	);
 
 	// A deliverable the agent registers with `ao artifact add` while the user
@@ -3486,7 +3494,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		for (const file of registered) baseline.keys.add(keyOf(file));
 		if (added.length === 0 || terminated) return;
 		const inspector = useUiStore.getState().inspectorSessions[uiSessionId];
-		const busy = filesPoppedOut || (browserPoppedOut && hasBrowserContent)
+		const busy = fullscreenArtifactOpen || filesPoppedOut || (browserPoppedOut && hasBrowserContent)
 			|| Boolean(inspector?.isOpen && (inspector.view === "files" || (isBrowserInspectorView(inspector.view) && hasBrowserContent)));
 		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
 		if (busy) {
@@ -3503,7 +3511,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			return;
 		}
 		handleOpenArtifact({ path: newest.path });
-	}, [artifactFiles, browserPoppedOut, filesPoppedOut, handleOpenArtifact, hasBrowserContent, artifactListUnsettled, hasInspector, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
+	}, [artifactFiles, browserPoppedOut, filesPoppedOut, fullscreenArtifactOpen, handleOpenArtifact, hasBrowserContent, artifactListUnsettled, hasInspector, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
 
 	// The toast's Open writes this session's inspector state through its own
 	// closure, so it must not outlive the session it was raised for.
@@ -4392,7 +4400,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							    asks this machine's daemon, which has never heard of a Cloud
 							    session and answers "session not found". */}
 							{showChatSurface && session?.cloud ? (
-								<>
+								<ChatPROwners.Provider value={chatPROwners}>
 								<CloudSessionChatSurface
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
@@ -4438,13 +4446,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									subagentContainer={subagentContainer}
 									onRevealSubagents={revealSubagentsPanel}
 								/>
-								</>
+								</ChatPROwners.Provider>
 							) : null}
 							{/* Recent chats stay mounted, hidden, so switching back shows them at once. Other
 							    sessions' chats stay kept while a terminal session is shown; this session's own
 							    chat is dropped when it leaves Chat. */}
 							<KeepRecentAlive activeKey={uiSessionId} show={Boolean(showChatSurface && !session?.cloud)}>
 							{showChatSurface && chatSession && !session?.cloud ? (
+								<ChatPROwners.Provider value={chatPROwners}>
 								<SessionTopbarScope>
 								<OrchestratorBotEra session={chatSession}>
 								<SessionChatSurface
@@ -4510,6 +4519,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								/>
 								</OrchestratorBotEra>
 								</SessionTopbarScope>
+								</ChatPROwners.Provider>
 							) : null}
 							</KeepRecentAlive>
 							{!showChatSurface ? (
@@ -4916,6 +4926,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				}}
 				onOpenChange={(open) => { if (!open) setPaneDraftClose(null); }}
 			/>
+			{fullscreenArtifact}
 			{pendingFileClose?.sessionId === uiSessionId ? <DirtyFileCloseDialog
 				key={pendingFileClose.kind === "close" ? `${uiSessionId}:${pendingFileClose.path}` : `${uiSessionId}:${pendingFileClose.kind}`}
 				intent={pendingFileClose.kind}
@@ -5037,7 +5048,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// own `active`, which also moves focus, so closing the Browser leaves focus
 	// where it was.
 	return (
-		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted}>
+		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted && !fullscreenArtifact}>
 			<WorkerLabelContext.Provider value={workerLabels}>
 				<AppBrowserLinkContext.Provider value={browserLink}>{view}</AppBrowserLinkContext.Provider>
 			</WorkerLabelContext.Provider>

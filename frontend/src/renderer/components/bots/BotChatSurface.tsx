@@ -19,6 +19,7 @@ import { STALLED_SETUP_MS } from "../chat/ChatTimelineItems";
 import { TimelineStartTime } from "../chat/chatTimeStamps";
 import { BotChatReader } from "./BotChatReader";
 import { TurnFollowUpsProvider } from "./OrchestratorFollowUpLine";
+import { MainViewVisibleContext, useMainViewVisible } from "../../lib/main-view-visibility";
 import { useBotInspector } from "./BotInspector";
 import { BotMascot } from "./BotMascot";
 import { BotPanel } from "./BotPanel";
@@ -161,9 +162,11 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	useLayoutEffect(() => {
 		if (panelOpen) setSettledClosed(false);
 	}, [panelOpen]);
+	const mainViewVisible = useMainViewVisible();
 	const inspector = useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive, settledClosed, splitRef });
 
 	return (
+		<MainViewVisibleContext.Provider value={mainViewVisible && !(inspector.enabled && inspector.fullscreenArtifact)}>
 		<OpenSessionInPanel.Provider value={inspector.enabled ? inspector.openSessionInPanel : undefined}>
 		<div className="flex h-full min-h-0 flex-col" data-bot-id={bot.id}>
 			<div
@@ -248,6 +251,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 						</aside>
 					)}
 				</SessionInspectorRail>
+				{inspector.enabled ? inspector.fullscreenArtifact : null}
 			</div>
 			<PageTopbarTrailingAction>
 				{inspector.enabled ? inspector.trigger : null}
@@ -271,5 +275,6 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 			</PageTopbarTrailingAction>
 		</div>
 		</OpenSessionInPanel.Provider>
+		</MainViewVisibleContext.Provider>
 	);
 }
