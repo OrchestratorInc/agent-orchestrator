@@ -37,6 +37,7 @@ import { GlobalToast } from "../components/GlobalToast";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
+import { SlackConnectHost } from "../components/SlackConnectHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
 import { chatDraftDialogCopy, flushAndGetWindowChatDraftRisks } from "../lib/chat-draft-boundary";
@@ -280,6 +281,7 @@ function ShellLayoutWithSettings() {
 			{/* Outside ShellLayout, so a running move stays in its dialog while the daemon restarts. */}
 			<MoveSessionDialog />
 			<MoveSessionsDialog />
+			<SlackConnectHost />
 		</SettingsProvider>
 	);
 }
