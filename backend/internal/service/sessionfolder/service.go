@@ -60,6 +60,9 @@ func (s *Service) Create(ctx context.Context, projectID domain.ProjectID, name s
 	if name, err = cleanName(name); err != nil {
 		return domain.SessionFolder{}, false, err
 	}
+	if err := requireSessionIDs(sessions); err != nil {
+		return domain.SessionFolder{}, false, err
+	}
 	raw := make([]byte, 6)
 	if _, err := rand.Read(raw); err != nil {
 		return domain.SessionFolder{}, false, errors.Errorf("make folder id: %w", err)
@@ -118,6 +121,9 @@ func (s *Service) File(ctx context.Context, projectID domain.ProjectID, folderID
 	}
 	if len(sessions) == 0 {
 		return apierr.Invalid("SESSIONS_REQUIRED", "Name at least one session.", nil)
+	}
+	if err := requireSessionIDs(sessions); err != nil {
+		return err
 	}
 	found, refused, err := s.store.FileSessions(ctx, projectID, folderID, sessions)
 	switch {
@@ -183,6 +189,13 @@ func cleanName(name string) (string, error) {
 		return "", apierr.Invalid("INVALID_FOLDER_NAME", fmt.Sprintf("A folder name has 1 to %d characters.", MaxNameLength), nil)
 	}
 	return name, nil
+}
+
+func requireSessionIDs(sessions []domain.SessionID) error {
+	if slices.ContainsFunc(sessions, func(id domain.SessionID) bool { return strings.TrimSpace(string(id)) == "" }) {
+		return apierr.Invalid("INVALID_SESSION_ID", "A session id cannot be empty.", nil)
+	}
+	return nil
 }
 
 func notFound(id string) error {

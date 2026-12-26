@@ -5,7 +5,6 @@ package e2e
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -95,6 +94,9 @@ func TestSessionFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = stream.Body.Close() }()
+	if stream.StatusCode != http.StatusOK {
+		t.Fatalf("events stream: HTTP %d", stream.StatusCode)
+	}
 
 	d.mustAO(a, shop, "folder", "create", "Checkout redesign", a, b)
 	expect("agent creates", shop, map[string][]string{"Checkout redesign": {a, b}})
@@ -102,7 +104,7 @@ func TestSessionFolders(t *testing.T) {
 	for buf := make([]byte, 4096); !strings.Contains(seen, `"sessionFolders":true`); {
 		n, err := stream.Body.Read(buf)
 		seen += string(buf[:n])
-		if err != nil && err != io.EOF {
+		if err != nil && !strings.Contains(seen, `"sessionFolders":true`) {
 			t.Fatalf("no folder event on the stream: %v\n%s", err, seen)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -260,10 +261,11 @@ func (c *commandContext) findSessionFolder(ctx context.Context, project, nameOrI
 		return "", sessionFolderDTO{}, err
 	}
 	want := strings.Join(strings.Fields(nameOrID), " ")
-	for _, f := range folders {
-		if f.ID == want || strings.EqualFold(f.Name, want) {
-			return base, f, nil
-		}
+	if i := slices.IndexFunc(folders, func(f sessionFolderDTO) bool { return f.ID == want }); i >= 0 {
+		return base, folders[i], nil
+	}
+	if i := slices.IndexFunc(folders, func(f sessionFolderDTO) bool { return strings.EqualFold(f.Name, want) }); i >= 0 {
+		return base, folders[i], nil
 	}
 	return "", sessionFolderDTO{}, fmt.Errorf("no folder %q in this project; see `ao folder list`", nameOrID)
 }

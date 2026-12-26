@@ -34,15 +34,16 @@ function hostFoldersQuery(hostId?: HostId) {
 			const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/session-folders");
 			if (response?.status === 404) return null;
 			if (error) throw error;
-			const byProject: Record<string, SessionFolder[]> = {};
+			const byProject = new Map<string, SessionFolder[]>();
 			for (const folder of data?.folders ?? []) {
-				(byProject[sessionUiKey(folder.projectId, hostId)] ??= []).push({
+				const key = sessionUiKey(folder.projectId, hostId);
+				byProject.set(key, [...(byProject.get(key) ?? []), {
 					id: folder.id,
 					name: folder.name,
 					sessionKeys: folder.sessionIds.map((id) => sessionUiKey(id, hostId)),
-				});
+				}]);
 			}
-			return byProject;
+			return Object.fromEntries(byProject);
 		},
 		enabled: !usesPreviewWorkspaceData && (Boolean(hostId) || hasTrustedApiBaseUrl()),
 		initialData: usesPreviewWorkspaceData ? {} : undefined,
@@ -51,6 +52,11 @@ function hostFoldersQuery(hostId?: HostId) {
 }
 
 const NO_FOLDERS: readonly SessionFolder[] = [];
+
+/** The folders kept under key, ignoring inherited properties such as a project named "constructor". */
+export function foldersOf<T>(byScope: Readonly<Record<string, readonly T[]>>, key: string): readonly T[] | undefined {
+	return Object.hasOwn(byScope, key) ? byScope[key] : undefined;
+}
 
 function withCollapsed(folders: readonly SessionFolder[], collapsed: ReadonlySet<string>): readonly ListedFolder[] {
 	return folders.map((folder) => ({ ...folder, collapsed: collapsed.has(folder.id) }));
@@ -63,7 +69,7 @@ export function useProjectFolders(scope: FolderScope | null): readonly ListedFol
 	const { data } = useQuery({
 		...query,
 		enabled: scope !== null && query.enabled,
-		select: (hosted: HostFolders) => (scope && hosted ? (hosted[scope.key] ?? NO_FOLDERS) : null),
+		select: (hosted: HostFolders) => (scope && hosted ? (foldersOf(hosted, scope.key) ?? NO_FOLDERS) : null),
 	});
 	return useMemo(() => (scope && data ? withCollapsed(data, collapsed) : undefined), [collapsed, data, scope]);
 }
@@ -87,7 +93,7 @@ function sessionIds(scope: FolderScope, sessionKeys: readonly string[]) {
 }
 
 function writeFolders(queryClient: QueryClient, scope: FolderScope, update: (folders: readonly SessionFolder[]) => readonly SessionFolder[]) {
-	queryClient.setQueryData<HostFolders>(sessionFoldersQueryKey(scope.hostId), (hosted) => (hosted ? { ...hosted, [scope.key]: update(hosted[scope.key] ?? []) } : hosted));
+	queryClient.setQueryData<HostFolders>(sessionFoldersQueryKey(scope.hostId), (hosted) => (hosted ? { ...hosted, [scope.key]: update(foldersOf(hosted, scope.key) ?? []) } : hosted));
 }
 
 function reportFailure(error: unknown) {

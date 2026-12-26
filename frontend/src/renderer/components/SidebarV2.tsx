@@ -36,7 +36,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { flushSync } from "react-dom";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
 import { useKeptArtifacts } from "../hooks/useKeptArtifacts";
-import { folderScope as folderScopeOf, useListedFolders, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
+import { folderScope as folderScopeOf, foldersOf, useListedFolders, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type WorkspaceSummary, sessionLastMessageTimestamp, sortedWorkerSessions, workerSessions, sessionIsActive, CLOUD_PROJECT_KIND, ownScratchpadWorkspaces, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { getSessionRowIndicator, getSessionRowMarker, isSessionRowWorkingIndicator } from "../lib/session-presentation";
@@ -882,35 +882,42 @@ export const SidebarV2 = memo(function SidebarV2({
 	const standaloneFolders = useProjectFolders(STANDALONE_FOLDER_SCOPE);
 	const [standaloneRootOver, setStandaloneRootOver] = useState(false);
 	const openFolderOf = useLatestCallback((owner: string | null, key: string) => {
-		const folders = owner === null ? standaloneFolders : projectFolders[owner];
+		const folders = owner === null ? standaloneFolders : foldersOf(projectFolders, owner);
 		const folder = folders?.find((candidate) => candidate.sessionKeys.includes(key));
 		if (folder?.collapsed) useSidebarViewStore.getState().setFolderCollapsed(folder.id, false);
+		return folder !== undefined;
 	});
 	const lastSelection = useRef(activeListKey);
+	const pendingReveal = useRef<{ owner: string | null; key: string } | null>(null);
 	useEffect(() => {
 		const changed = lastSelection.current !== activeListKey;
+		if (changed) pendingReveal.current = null;
 		if (activeListKey) {
 			const owner = nestedOwners.get(activeListKey);
 			if (owner) {
 				if (changed || !expandedBots.has(owner)) setWorkersExpanded(owner, true);
-				if (changed) openFolderOf(owner, activeListKey);
+				if (changed) pendingReveal.current = { owner, key: activeListKey };
 			} else if (changed) {
 				if (!listEntries.some((entry) => entry.key === activeListKey)) {
 					lastSelection.current = undefined;
 					return;
 				}
 				setSessionsOpen(true);
-				openFolderOf(null, activeListKey);
+				pendingReveal.current = { owner: null, key: activeListKey };
 			}
 		}
 		lastSelection.current = activeListKey;
-	}, [activeListKey, expandedBots, nestedOwners, listEntries, openFolderOf, setWorkersExpanded, setSessionsOpen]);
+	}, [activeListKey, expandedBots, nestedOwners, listEntries, setWorkersExpanded, setSessionsOpen]);
+	useEffect(() => {
+		const reveal = pendingReveal.current;
+		if (reveal && openFolderOf(reveal.owner, reveal.key)) pendingReveal.current = null;
+	}, [activeListKey, nestedOwners, listEntries, projectFolders, standaloneFolders, openFolderOf]);
 	useEffect(() => {
 		const visible: string[] = [];
 		const all: string[] = [];
 		for (const project of listedBots) {
 			const key = sessionUiKey(project.id, project.hostId);
-			const { pinned, folders, rest } = arrangeProjectSessions(workersByProject.get(key) ?? [], (folderScopeOf(project) && projectFolders[key]) || []);
+			const { pinned, folders, rest } = arrangeProjectSessions(workersByProject.get(key) ?? [], (folderScopeOf(project) && foldersOf(projectFolders, key)) || []);
 			const add = (workers: readonly SidebarListEntry[], shown = true) => {
 				for (const worker of workers) {
 					all.push(worker.key);
@@ -1708,7 +1715,7 @@ function OrchestratorsSection({
 			return row.top + row.bottom > view.top + view.bottom ? block.bottom > view.bottom + 1 : block.top < view.top - 1;
 		},
 	}), [dragBlockRect]);
-	const hasStickyRows = listed.some((project) => Boolean(workersByProject.get(sessionUiKey(project.id, project.hostId))?.length || (folderScopeOf(project) && projectFolders[sessionUiKey(project.id, project.hostId)]?.length)));
+	const hasStickyRows = listed.some((project) => Boolean(workersByProject.get(sessionUiKey(project.id, project.hostId))?.length || (folderScopeOf(project) && foldersOf(projectFolders, sessionUiKey(project.id, project.hostId))?.length)));
 	useLayoutEffect(() => {
 		const list = listRef.current;
 		const scroller = list?.closest<HTMLElement>("[data-sidebar-section-scroller]");

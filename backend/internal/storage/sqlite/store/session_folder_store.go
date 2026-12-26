@@ -17,11 +17,17 @@ func (s *Store) ListSessionFolders(ctx context.Context, projectID domain.Project
 	if projectID == "" {
 		every = 1
 	}
-	folders, err := s.qr.ListSessionFolders(ctx, gen.ListSessionFoldersParams{EveryProject: every, ProjectID: folderProject(projectID)})
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, errors.Errorf("list session folders: %w", err)
 	}
-	members, err := s.qr.ListSessionFolderMembers(ctx, gen.ListSessionFolderMembersParams{EveryProject: every, ProjectID: folderProject(projectID)})
+	defer func() { _ = tx.Rollback() }()
+	q := s.txQueries(tx)
+	folders, err := q.ListSessionFolders(ctx, gen.ListSessionFoldersParams{EveryProject: every, ProjectID: folderProject(projectID)})
+	if err != nil {
+		return nil, errors.Errorf("list session folders: %w", err)
+	}
+	members, err := q.ListSessionFolderMembers(ctx, gen.ListSessionFolderMembersParams{EveryProject: every, ProjectID: folderProject(projectID)})
 	if err != nil {
 		return nil, errors.Errorf("list session folder members: %w", err)
 	}
