@@ -57,7 +57,7 @@ func TestLauncherEndpointEnvAppliesProjectValues(t *testing.T) {
 		"OPENAI_API_KEY":                "sk-native",
 		"UNRELATED":                     "x",
 	}
-	env, err := l.endpointEnv(spec)
+	env, err := l.endpointEnv(spec, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestLauncherEndpointEnvAppliesProjectValues(t *testing.T) {
 
 	// A project URL on the saved origin keeps the saved key and model.
 	spec.ProjectEnv = map[string]string{harnessendpoint.CodexBaseURLEnv: "https://stored.example.com/v2"}
-	if env, err = l.endpointEnv(spec); err != nil {
+	if env, err = l.endpointEnv(spec, nil); err != nil {
 		t.Fatal(err)
 	}
 	if env[harnessendpoint.CodexBaseURLEnv] != "https://stored.example.com/v2" || env[harnessendpoint.CodexAPIKeyEnv] != "sk-stored" || env[harnessendpoint.CodexModelEnv] != "stored-model" {
@@ -88,12 +88,12 @@ func TestLauncherEndpointEnvAppliesProjectValues(t *testing.T) {
 	// A project URL on another origin with no key of its own stops the
 	// launch rather than send the saved key, or any other, there.
 	spec.ProjectEnv = map[string]string{harnessendpoint.CodexBaseURLEnv: "https://project.example.com"}
-	if env, err = l.endpointEnv(spec); !errors.Is(err, harnessendpoint.ErrIncompleteOverride) || env != nil {
+	if env, err = l.endpointEnv(spec, nil); !errors.Is(err, harnessendpoint.ErrIncompleteOverride) || env != nil {
 		t.Fatalf("URL-only project override: env=%t err=%v", env != nil, err)
 	}
 
 	empty := &agentLauncher{dataDir: t.TempDir()}
-	if env, err := empty.endpointEnv(launchSpec()); err != nil || env == nil || len(env) != 0 {
+	if env, err := empty.endpointEnv(launchSpec(), nil); err != nil || env == nil || len(env) != 0 {
 		t.Fatalf("no stored or project endpoint: env = %v, err = %v, want a resolved empty env", env, err)
 	}
 }
@@ -279,5 +279,43 @@ func TestLauncherKeepsClearedVariablesBlankOverProjectEnv(t *testing.T) {
 	}
 	if env["ANTHROPIC_AUTH_TOKEN"] != "sk-endpoint" {
 		t.Fatalf("endpoint key = %q, want the saved key", env["ANTHROPIC_AUTH_TOKEN"])
+	}
+}
+
+func TestLauncherKeepsSavedAccountKeyOffProjectGateway(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		project map[string]string
+		wantKey string
+		wantErr bool
+	}{
+		{name: "bare project key", project: map[string]string{"ANTHROPIC_API_KEY": "project-key"}, wantKey: "account-key"},
+		{name: "gateway without key", project: map[string]string{"ANTHROPIC_BASE_URL": "https://project.example.com"}, wantErr: true},
+		{name: "gateway with its own key", project: map[string]string{"ANTHROPIC_BASE_URL": "https://project.example.com", "ANTHROPIC_AUTH_TOKEN": "project-key"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reviewer := &fakeReviewer{}
+			rt := &fakeRuntime{}
+			accounts := &fakeReviewerAccounts{accountID: "saved", env: map[string]string{"ANTHROPIC_API_KEY": "account-key"}}
+			launcher := NewLauncher(fakeReviewerResolver{reviewer: reviewer, ok: true}, rt, t.TempDir(), WithAccountEnv(accounts))
+			spec := launchSpec()
+			spec.ProjectEnv = tc.project
+			_, err := launcher.Spawn(t.Context(), spec)
+			if tc.wantErr {
+				if !errors.Is(err, harnessendpoint.ErrIncompleteOverride) || rt.createCfg.Env != nil {
+					t.Fatalf("expected the gateway without a key to fail before spawn: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rt.createCfg.Env["ANTHROPIC_API_KEY"]; got != tc.wantKey {
+				t.Fatalf("unexpected API key in reviewer environment")
+			}
+			if got := rt.createCfg.Env["ANTHROPIC_AUTH_TOKEN"]; got != tc.project["ANTHROPIC_AUTH_TOKEN"] {
+				t.Fatalf("unexpected bearer token in reviewer environment")
+			}
+		})
 	}
 }

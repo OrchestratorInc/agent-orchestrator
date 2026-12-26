@@ -1984,6 +1984,8 @@ func (s *Service) SessionAccount(ctx context.Context, id domain.SessionID, p dom
 	if bound {
 		if account, err := s.find(ctx, accountID); err == nil {
 			return account, true, nil
+		} else if !errors.Is(err, ports.ErrAgentAccountUnknown) {
+			return domain.AgentAccount{}, false, err
 		}
 	}
 	def, err := s.defaultID(ctx, p)
@@ -2008,6 +2010,22 @@ func (s *Service) SessionAccounts(ctx context.Context, id domain.SessionID) (map
 		out[p] = account.ID
 	}
 	return out, nil
+}
+
+func (s *Service) ReviewerLaunchEnv(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (map[string]string, error) {
+	p, ok := domain.AgentAccountProviderFor(harness)
+	provider := s.providers[p]
+	if !ok || provider == nil {
+		return nil, nil
+	}
+	account, _, err := s.SessionAccount(ctx, id, p)
+	if err != nil || account.Device() {
+		return nil, err
+	}
+	if s.beingRemoved(account.ID) || account.Provider != p {
+		return nil, ports.ErrAgentAccountChanged
+	}
+	return s.accountLaunchEnv(provider, account)
 }
 
 // SessionLaunchEnv is the environment that runs each provider's CLI under the
