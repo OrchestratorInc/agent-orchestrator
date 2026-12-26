@@ -104,7 +104,7 @@ import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { menuFocusReturnTarget } from "./ui/menu-focus";
 import { lastProjectId } from "../lib/last-project";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger, openOnKeyboardFocusOnly } from "./ui/tooltip";
 import { CloudMark } from "./CloudMark";
 import { AgentAvatar } from "./AgentAvatar";
 import { agentLabel } from "../lib/agent-options";
@@ -1347,7 +1347,7 @@ export const SidebarV2 = memo(function SidebarV2({
 						/>
 						{railBell}
 						<Tooltip>
-							<TooltipTrigger asChild>
+							<TooltipTrigger asChild onFocus={openOnKeyboardFocusOnly}>
 								<Pressable
 									data-telemetry-id="sidebar.settings"
 									aria-label={t("shell.settings")}
@@ -2743,7 +2743,7 @@ function SidebarStripButton({
 }) {
 	return (
 		<Tooltip>
-			<TooltipTrigger asChild>
+			<TooltipTrigger asChild onFocus={openOnKeyboardFocusOnly}>
 				<Button
 					{...props}
 					aria-current={active ? "page" : undefined}
@@ -3421,7 +3421,7 @@ const SessionRow = memo(function SessionRow({
 						detailed ? detailedRowClass : cn("h-8 py-0 pr-1", tree ? "pl-0.5" : "pl-1"),
 						active && "text-foreground",
 					)}
-					data-session-row=""
+					data-session-row={sessionUiKey(session.id, session.hostId)}
 				>
 					<NavRowHighlight active={active} />
 					{detailed ? (
@@ -3466,7 +3466,7 @@ const SessionRow = memo(function SessionRow({
 						"hover:text-foreground",
 						active && "text-foreground",
 					)}
-					data-session-row=""
+					data-session-row={sessionUiKey(session.id, session.hostId)}
 					data-dragging={reorder?.isDragging ? "true" : undefined}
 					data-preview-open={preview.open ? "" : undefined}
 					onFocusCapture={prefetchMenu}

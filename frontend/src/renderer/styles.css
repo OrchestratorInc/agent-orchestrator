@@ -1958,6 +1958,11 @@ textarea,
 		cursor: default;
 	}
 
+	/* The ring follows the control's own corners; one without any gets these. */
+	[data-keyboard-focus]:focus-visible {
+		border-radius: var(--radius-sm);
+	}
+
 	input,
 	textarea,
 	[contenteditable="true"],
@@ -3908,6 +3913,10 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 :where([data-keyboard-focus]):focus-visible {
 	outline: 2px solid var(--color-ring);
 	outline-offset: -2px;
+}
+/* Rows and tabs squared off at rest still get a rounded ring, like every other control. */
+[data-keyboard-focus]:focus-visible:is(.rounded-none, .settings-grouped-rows .settings-row-bar) {
+	border-radius: var(--radius-sm);
 }
 /* A filled control wears the ring outside its fill, as button.css and switch.css ask. */
 :where([data-keyboard-focus]):focus-visible:where(.button-raised, [role="switch"], [role="checkbox"]) {
@@ -10147,6 +10156,14 @@ html[data-new-desktop-ui] [data-composer-suggest-menu] [role="option"][aria-sele
  * (settings menus) paint the box itself, so they keep the row corner. */
 html[data-new-desktop-ui] .settings-menu-surface :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"])[class*="before:absolute"] {
 	border-radius: 0;
+}
+/* So the focus ring goes on the highlight too. */
+.settings-menu-surface :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"])[class*="before:absolute"][data-keyboard-focus]:focus-visible {
+	outline: none;
+}
+.settings-menu-surface :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"])[class*="before:absolute"][data-keyboard-focus]:focus-visible::before {
+	outline: 2px solid var(--color-ring);
+	outline-offset: -2px;
 }
 
 /* A segmented switch inside an overlay (the model picker's Auto/200k/1M):
