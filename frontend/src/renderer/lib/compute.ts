@@ -13,6 +13,8 @@ const PROVIDER_LABELS: Readonly<Record<string, string>> = {
 	daytona: "Daytona",
 	e2b: "E2B",
 	boat: "boat.dev",
+	agent37: "Agent37",
+	nodeops: "NodeOps",
 	coder: "Coder",
 };
 

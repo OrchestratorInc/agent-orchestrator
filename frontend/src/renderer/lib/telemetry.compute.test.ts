@@ -14,6 +14,10 @@ describe("bring-your-own compute telemetry", () => {
 			.toEqual({ provider: "freestyle", result: "invalid", code: "quota_exceeded" });
 		expect(await sanitizeRendererProperties("ao.compute_connections.prepared", { provider: "boat" }))
 			.toEqual({ provider: "boat" });
+		expect(await sanitizeRendererProperties("ao.compute_connections.prepared", { provider: "agent37" }))
+			.toEqual({ provider: "agent37" });
+		expect(await sanitizeRendererProperties("ao.compute_connections.prepared", { provider: "nodeops" }))
+			.toEqual({ provider: "nodeops" });
 		expect(await sanitizeRendererProperties("ao.compute_connections.failed", { provider: "e2b", stage: "rotate", code: "Invalid token for team acme" }))
 			.toEqual({ provider: "e2b", stage: "rotate", code: "other" });
 		// A provider type added later, or free text, is never passed through.
